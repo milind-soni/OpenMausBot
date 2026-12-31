@@ -355,6 +355,49 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 30_000);
 
+  run("waits for a partially loaded script sequence before the body", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/setup.js", { type: "text/javascript", body: 'document.title = "First"', delayMs: 220 });
+    fx.route("/head-slow.js", { type: "text/javascript", body: 'document.title += " Ready"', delayMs: 2_700 });
+    const url = fx.page("/head-stages", '<!doctype html><head><script src="/setup.js"></script><script src="/head-slow.js"></script></head><body><button>Choose</button></body>');
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    await expect.poll(() => read('!document.body && document.title === "First"')).toBe(true);
+    const deadline = Date.now() + 1_250;
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true, () => deadline - Date.now())).toBe(false);
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(true);
+    expect(await read("document.title")).toBe("First Ready");
+    expect(await read("document.body.innerText")).toBe("Choose");
+    expect(fx.requests.filter(request => request.endsWith("/head-stages"))).toHaveLength(1);
+  }, 20_000);
+
+  run("ignores an unrelated async response when a lone script blocks the body", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/unrelated.js", { type: "text/javascript", body: 'document.title = "Unrelated"' });
+    fx.route("/blocking.js", { type: "text/javascript", body: 'document.title = "Complete"', delayMs: 3_500 });
+    const url = fx.page("/head-async", '<!doctype html><head><script async src="/unrelated.js"></script><script src="/blocking.js"></script></head><body><button>Choose</button></body>');
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async () => (await command({ action: "evaluate", script: "document.title" })).data?.result;
+    await expect.poll(read).toBe("Unrelated");
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(false);
+    expect(await read()).toBe("Unrelated");
+  }, 15_000);
+
+  run("keeps waiting when one deferred script finishes and another is still loading", async () => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    fx.route("/first-stage.js", { type: "text/javascript", body: 'document.title = "First"', delayMs: 2_500 });
+    fx.route("/last-stage.js", { type: "text/javascript", body: 'document.querySelector("button").textContent = document.title + " choice"', delayMs: 17_500 });
+    const url = fx.page("/slow-stages", '<!doctype html><button>Pending</button><script defer src="/first-stage.js"></script><script defer src="/last-stage.js"></script>');
+    expect((await command({ action: "navigate", url, waitUntil: "none" })).success).toBe(true);
+    const read = async (script: string) => (await command({ action: "evaluate", script })).data?.result;
+    await expect.poll(() => read('document.readyState === "interactive" && performance.getEntriesByType("paint").length > 0')).toBe(true);
+    expect(await recoverDocument(command, { url, timeoutMs: 1 }, () => true)).toBe(true);
+    expect(await read("document.body.innerText")).toBe("First choice");
+    for (const path of ["/slow-stages", "/first-stage.js", "/last-stage.js"]) {
+      expect(fx.requests.filter(request => request.endsWith(path))).toHaveLength(1);
+    }
+  }, 45_000);
+
   run("leaves an unfinished document alone and lets the next page receive input", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/before-body.css", { type: "text/css", body: "button { color: red }", delayMs: 15_000 });

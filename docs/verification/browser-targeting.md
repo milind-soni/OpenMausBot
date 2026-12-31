@@ -67,17 +67,25 @@ changed record and confirm that a fresh reference works.
 
 Test the deadline with a script that runs after parsing, a parser-blocking
 script, an image, and a navigation away. When a visible document has finished
-parsing and is waiting for DOMContentLoaded, recovery can wait up to 15
-seconds after the navigation timeout. It checks the remaining call budget and
-whether the person took over between waits. A deferred script that never
-returns can therefore delay an error by ten more seconds. Verify that a script
-finishing just before a recheck can still complete the paint check. A recovered
-open must retain its timeout warning.
+parsing and is waiting for DOMContentLoaded, recovery normally waits up to
+15 seconds after the navigation timeout. It checks the remaining call budget
+and whether the person took over between waits. A recovered open must retain
+its timeout warning.
+
+Test two different same-origin classic scripts. Let one respond successfully
+and hold the other before the body or defer it until after parsing. Recovery
+can then wait up to 30 seconds in total for the document. Release the second
+script after 17 seconds, then repeat near the deadline. Check the **final**
+button, one request per resource and a trusted click. Keep the script stuck
+in another run and report the cost of the longer wait. A failed response,
+an async script, a third-party script, an inert script or a duplicate URL
+alone should not trigger it. Test a short call budget and a change of page
+during the extra wait. Check that the next page can still receive input.
 
 Delay a parser-blocking script and a deferred script on the same page. Start
 recovery while the document is painted but still parsing. Check that the
 deferred script's final control is available when parsing progresses. Compare
-with a page that keeps the parser blocked past five seconds. When holding an
+with a lone script that blocks the parser past five seconds. When holding an
 asset on a public page, measure its release from the document commit. Record
 the commit time, the arrival of the response and the actual time held.
 
@@ -86,7 +94,7 @@ headers separately from a slow stylesheet, script or image. Test a second
 navigation to the same URL, a different active tab, a new document taking
 over, a short remaining budget and a first page that never responds. The
 local agent can wait up to 15 seconds for a pending navigation to reach the
-requested URL, then up to 15 seconds for the new document. These limits
+requested URL, then apply the document limits above. These waits
 share the tool's remaining budget. Include time spent waiting for actions
 that never become possible. Verify the original tab, the document start
 time, one request, a usable first reference and a working follow-up page.
