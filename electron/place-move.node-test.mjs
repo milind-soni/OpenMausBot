@@ -22,7 +22,7 @@ const naming = (method, route, held) => {
 /** Two fake places and a fake send between them. Each place answers the routes a move asks, keeps its hold on the bot as
  * a server does, and writes every request down (`calls`); `hang` makes a route wait until its request is aborted. */
 function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversations: 1, rows: 4, cap: 200_000, overCap: false }, attachments = [], memory = { files: [], journal: [] }, free = 10 * 1024 ** 3,
-  hereMoves = 1, thereMoves = 1, shared = false, busy = 0, limits, checks = [] } = {}) {
+  hereMoves = 1, thereMoves = 1, shared = false, untouched = false, busy = 0, limits, checks = [] } = {}) {
   const flags = { shared };
   let journal = null, clock = 1_000_000;
   const timers = [];
@@ -49,6 +49,7 @@ function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversation
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: hereMoves ? { botMove: 1 } : {} });
     if (route === "/api/bots?messages=0") return json(200, { bots: bot ? [{ ...bot, ...(w.here.movedTo ? { movedTo: w.here.movedTo } : {}) }] : [] });
     if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === "/api/cloud-send?move=1&scope=scope-1") return json(200, { v: 1, items: untouched ? [] : [{ key: `bot:${ROVER.id}`, kind: "bot", id: ROVER.id, parts: {} }] });
     if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, ...size });
     if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments });
     if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, memory);
@@ -255,6 +256,14 @@ test("a server that does not say it moves one bot: older, or with other people o
   const mine = world({ hereMoves: 0 });
   await mine.moves.start({ bot: ROVER, key: KEY });
   assert.equal(mine.view().code, "sharedHere");
+});
+
+test("a bot nobody used yet has nothing to move: said before anything is held or copied, and not tried again", async () => {
+  const w = world({ untouched: true });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual([w.view().state, w.view().error], ["refused", "These bots have nothing to move yet."]);
+  for (let i = 0; i < 3; i++) await w.tick();
+  assert.deepEqual([w.view().state, w.sends, w.here.movedTo, w.there.bot], ["refused", [], null, null]);
 });
 
 test("a bot that is answering is waited for, and the move can be cancelled meanwhile", async () => {
@@ -538,6 +547,7 @@ function backWorld() {
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...w.far.bot, ...(w.far.held ? { movedTo: { team: w.far.held.team, state: w.far.held.state } } : {}) }] });
     if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === "/api/cloud-send?move=1&scope=scope-1") return json(200, { v: 1, items: [{ key: `bot:${ROVER.id}`, kind: "bot", id: ROVER.id, parts: {} }] });
     if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, bytes: 100, files: 3, cap: 200_000, overCap: false });
     if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments: [] });
     if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, { files: [], journal: [] });
@@ -684,6 +694,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...w.far.bot, ...(w.far.held ? { movedTo: { team: w.far.held.team, state: w.far.held.state } } : {}) }] });
     if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === "/api/cloud-send?move=1&scope=scope-1") return json(200, { v: 1, items: [{ key: `bot:${ROVER.id}`, kind: "bot", id: ROVER.id, parts: {} }] });
     if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, bytes: 100, files: 3, cap: 200_000, overCap: false });
     if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments: [] });
     if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, { files: [], journal: [] });

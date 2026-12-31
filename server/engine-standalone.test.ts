@@ -22,6 +22,7 @@ import {
   resetStandaloneStateForTests,
   standaloneAssetFor,
   standaloneEngineDir,
+  standaloneInstallProgress,
   standalonePlatformKey,
   standaloneRunEnv,
   type CodesignRunner,
@@ -405,6 +406,14 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
       expect(askedAfterCut()).toEqual(["bytes=40-", "bytes=70-"]);
     });
 
+    it("counts the bytes already here in the progress it reports", async () => {
+      const release = await cutAt(40);
+      blob({ stallAfter: 5 });
+      const stalled = refusal(install(release, { stallMs: 500 }));
+      await expect.poll(() => standaloneInstallProgress(release, base).step).toEqual({ phase: "downloading", bytes: 45, total: body().length });
+      expect((await stalled).message).toMatch(/stopped partway/);
+    });
+
     it("keeps what arrived while the download site is down", async () => {
       const release = await cutAt(40);
       blob({ status: 503 });
@@ -455,6 +464,42 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
       registerStandaloneBinDirs(base, [release]);
       expect(leftovers()).toEqual([]);
     });
+  });
+
+  it("says how many bytes have arrived while it downloads, and nothing once it ends", async () => {
+    const release = await served("raw");
+    const body = Buffer.from(script());
+    server.routes.set("assets.example.test/blob/fake", { body, trickle: { bytes: 40, everyMs: 30 } });
+    expect(standaloneInstallProgress(release, base)).toEqual({ installing: false });
+    const seen: number[] = [];
+    let running = true;
+    const run = install(release).finally(() => { running = false; });
+    while (running) {
+      const { installing, step } = standaloneInstallProgress(release, base);
+      if (running) expect(installing).toBe(true);
+      if (step) {
+        expect(step).toMatchObject({ phase: "downloading", total: body.length });
+        seen.push(step.bytes);
+      }
+      await new Promise((next) => setTimeout(next, 10));
+    }
+    await run;
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    expect(new Set(seen).size).toBeGreaterThan(2);
+    expect(seen.at(-1)).toBeLessThanOrEqual(body.length);
+    expect(standaloneInstallProgress(release, base)).toEqual({ installing: false });
+  });
+
+  it("names the pinned size when the server gives none, and leaves no progress behind a stalled download, so it can be tried again", async () => {
+    const release = await served("raw");
+    const body = Buffer.from(script());
+    server.routes.set("assets.example.test/blob/fake", { body, stallAfter: 10 });
+    const stalled = refusal(install(release, { stallMs: 500 }));
+    await expect.poll(() => standaloneInstallProgress(release, base).step).toEqual({ phase: "downloading", bytes: 10, total: body.length });
+    expect((await stalled).message).toMatch(/stopped partway/);
+    expect(standaloneInstallProgress(release, base)).toEqual({ installing: false });
+    server.routes.set("assets.example.test/blob/fake", { body });
+    await expect(install(release)).resolves.toMatchObject({ version: VERSION });
   });
 
   it("lets a slow download finish while bytes keep arriving", async () => {

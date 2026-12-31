@@ -46,11 +46,12 @@ describe("which way a viewer signs Claude in", () => {
     }
   });
 
-  it("copies the bare command, an added account's own command, or none the app's own copy cannot be reached by", () => {
+  it("copies the server's command, the bare one without it, or none when only that would reach the app's own copy", () => {
     expect(claudeSignInCommand(claude())).toBe("claude auth login");
     const account = { configDir: "/x/.claude-work", signInCommand: "(export CLAUDE_CONFIG_DIR=…; claude auth login)", signInShell: "sh", isDefault: false } as const;
     expect(claudeSignInCommand(claude({ claudeAccount: account }))).toBe(account.signInCommand);
-    expect(claudeSignInCommand(claude({ claudeAccount: { ...account, isDefault: true, configDir: "" } }))).toBe("claude auth login");
+    const found = "('/home/a b/.local/bin/claude' 'auth' 'login')";
+    expect(claudeSignInCommand(claude({ claudeAccount: { ...account, signInCommand: found, isDefault: true, configDir: "" } }))).toBe(found);
     expect(claudeSignInCommand(claude({ install: { appCopy: true } as InstanceInfo["install"] }))).toBeNull();
   });
 });
