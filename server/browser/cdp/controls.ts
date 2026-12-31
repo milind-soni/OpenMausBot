@@ -84,6 +84,12 @@ const FORM_TARGET = `(element, form, page = location.href) => {
 
 export const SNAPSHOT_INDEX = "Symbol.for('omb.snapshot.nodes')";
 
+export const SNAPSHOT_FOR = `token => {
+  const index = globalThis[${SNAPSHOT_INDEX}];
+  if (index?.token === token) return index;
+  if (index?.first?.token === token) return index.first;
+}`;
+
 export const FIELD_ROLES = new Set(["textbox", "searchbox", "combobox", "spinbutton"]);
 
 export const FIELD_SELECTOR = 'input:not([type=hidden],[type=radio],[type=checkbox],[type=button],[type=image],[type=submit],[type=reset],[type=file],[type=color],[type=range]),textarea,[contenteditable]:not([contenteditable=false i])';

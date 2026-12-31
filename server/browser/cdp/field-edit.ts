@@ -1,7 +1,7 @@
 // The editable-field rule follows T3 Code's apps/server/src/preview/ServerBrowserPage.ts,
 // Copyright 2026 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
 
-import { FIELD_BINDING, SNAPSHOT_INDEX } from "./controls.ts";
+import { FIELD_BINDING, SNAPSHOT_FOR } from "./controls.ts";
 import { DriverError, isGone } from "./errors.ts";
 import { callOnNode, valueInWorld } from "./evaluate.ts";
 import type { FrameTree } from "./frames.ts";
@@ -148,8 +148,8 @@ export async function textEntry(frames: FrameTree, handle: NodeHandle, token?: s
         this.closest("[aria-disabled]")?.getAttribute("aria-disabled")?.toLowerCase() === "true") return null;
     const binding = (${FIELD_BINDING})(this);
     if (token) {
-      const index = globalThis[${SNAPSHOT_INDEX}];
-      if (index?.token !== token) return "changed";
+      const index = (${SNAPSHOT_FOR})(token);
+      if (!index) return "changed";
       if (index.fields.has(this)) {
         if (index.fields.get(this) !== binding) return "changed";
       } else {

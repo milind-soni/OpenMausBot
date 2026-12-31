@@ -1407,57 +1407,181 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
-  run("checks a closed frame action that changes during document indexing", async () => {
+  run.each([
+    { role: "button", before: true, icon: false }, { role: "button", before: false, icon: false },
+    { role: "textbox", before: true, icon: false }, { role: "textbox", before: false, icon: false },
+    { role: "button", before: false, icon: true },
+  ])("checks a changing page $role (before snapshot = $before, icon = $icon)", async ({ role, before, icon }) => {
+    const indexed = Promise.withResolvers<void>();
+    let armed = false;
+    let ready = false;
+    let changed = false;
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      if (!armed || command.action !== "snapshot") return relayCommand(spec, session, command, ms);
+      const result = before ? undefined : await relayCommand(spec, session, command, ms);
+      await Promise.race([indexed.promise, new Promise<void>(resolve => setTimeout(resolve, 1_500))]);
+      armed = false;
+      const ack = await relayCommand(spec, session, { action: "evaluate", script: "changeReport()" }, 5_000);
+      changed = ack.data?.result === true;
+      return result ?? relayCommand(spec, session, command, ms);
+    });
+    const send = CdpSession.prototype.send;
+    const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, method, params, options) {
+      const answer = await send.call(this, method, params, options);
+      const result = answer as { result?: { value?: { counts?: unknown }; deepSerializedValue?: { value?: { value?: unknown }[] } } };
+      if (armed && method === "Runtime.evaluate" &&
+          (result.result?.value?.counts || (before && typeof result.result?.deepSerializedValue?.value?.[0]?.value === "string"))) {
+        ready = true;
+        indexed.resolve();
+      }
+      return answer;
+    });
+    try {
+      await host.call("agent_browser_open", { url: host.fx.page("/warm-report", "<title>Ready</title>") });
+      const control = icon ? '<button><span role="img" aria-label="Open report"></span></button>' :
+        role === "button" ? "<button>Report</button>" : "<input>";
+      const url = host.fx.page("/report", `<title>Ready</title><div id="report"></div><script>
+        const area = ${before ? "report" : 'report.attachShadow({ mode: "closed" })'};
+        area.innerHTML = '<form action="/one">${control}</form>';
+        const target = area.querySelector("input,button");
+        if (!${icon}) target.setAttribute("aria-label", "${before ? "Old report" : "Open report"}");
+        window.changeReport = () => {
+          if (${before}) target.setAttribute("aria-label", "Open report");
+          target.form.action = "/two";
+          return true;
+        };
+        for (const type of ["pointerdown", "click", "input"]) {
+          target.addEventListener(type, event => {
+            if (type === "click") event.preventDefault();
+            if (event.isTrusted) document.title += ":" + type + new URL(target.form.action).pathname + target.value;
+          });
+        }
+      </script>`);
+      const act = (view: string) => {
+        const ref = /(?:button|textbox) "Open report".*?ref=(e\d+)/u.exec(view)?.[1];
+        expect(ref, view).toBeTruthy();
+        const selector = "@" + ref;
+        return role === "button" ? host.call("agent_browser_click", { selector }) : host.call("agent_browser_fill", { selector, text: "42" });
+      };
+      const title = async () => textOf(await host.call("agent_browser_eval", { script: "document.title" }));
+      armed = true;
+      const opened = await host.call("agent_browser_open", { url });
+      expect(ready && changed, textOf(opened)).toBe(true);
+      let answer = await act(textOf(opened));
+      if (!before) {
+        expect(answer.isError, textOf(answer)).toBe(true);
+        expect(textOf(answer)).toMatch(/fresh snapshot/iu);
+        expect(await title()).toBe('"Ready"');
+        answer = await act(textOf(await host.call("agent_browser_snapshot", {})));
+      }
+      expect(answer.isError, textOf(answer)).not.toBe(true);
+      expect(await title()).toBe(role === "button" ? '"Ready:pointerdown/two:click/two"' : '"Ready:input/two42"');
+    } finally {
+      armed = false;
+      indexed.resolve();
+      intercept.mockRestore();
+      await host.close();
+    }
+  }, 60_000);
+
+  run.each([
+    "document indexing", "the snapshot reply", "snapshot preparation", "a frame reload",
+    "a field rename", "a large snapshot reply", "a nearby rename", "a menu update", "an icon update",
+  ])("checks a closed frame action that changes during %s", async phase => {
     const snapshot = Promise.withResolvers<void>();
+    const indexed = Promise.withResolvers<void>();
+    const reload = phase === "a frame reload";
+    const rename = phase === "a field rename";
+    const neighbor = phase === "a nearby rename";
+    const menu = phase === "a menu update";
+    const prior = rename || reload || phase === "snapshot preparation";
+    const duringIndex = phase === "document indexing";
     let armed = false;
     let observed = false;
+    let changed = false;
+    const wait = (job: Promise<void>) => Promise.race([job, new Promise<void>(resolve => setTimeout(resolve, 1_500))]);
+    async function changeReport() {
+      armed = false;
+      const ack = await relayCommand(host.spec, host.session, { action: "evaluate", script: "changeReport()" }, 5_000);
+      changed = ack.data?.result === true;
+    }
     const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
-      if (armed && !observed && command.action === "tab_list") {
-        await Promise.race([snapshot.promise, new Promise(resolve => setTimeout(resolve, 1_500))]);
+      if (armed && duringIndex && !observed && command.action === "tab_list") await wait(snapshot.promise);
+      if (armed && (prior || neighbor) && command.action === "snapshot") {
+        await wait(indexed.promise);
+        if (neighbor) {
+          const ack = await relayCommand(spec, session, { action: "evaluate", script: "changeReport('rename')" }, 5_000);
+          expect(ack.data?.result).toBe(true);
+        } else {
+          await changeReport();
+        }
       }
       const result = await relayCommand(spec, session, command, ms);
       if (armed && command.action === "snapshot") {
         observed = result.success;
         snapshot.resolve();
+        if (!duringIndex) {
+          await wait(indexed.promise);
+          await changeReport();
+        }
       }
       return result;
     });
     const send = CdpSession.prototype.send;
-    let changed = false;
     const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, method, params, options) {
       const answer = await send.call(this, method, params, options);
-      const result = answer as { result?: { value?: { counts?: unknown } } };
-      if (armed && observed && result.result?.value?.counts) {
-        armed = false;
-        const ack = await relayCommand(host.spec, host.session, { action: "evaluate", script: "changeReport()" }, 5_000);
-        changed = ack.data?.result === true;
+      const result = answer as { result?: { value?: { counts?: unknown; actions?: unknown } } };
+      if (armed && result.result?.value?.counts) {
+        if (Array.isArray(result.result.value.actions)) indexed.resolve();
+        if (observed && duringIndex) await changeReport();
       }
       return answer;
     });
     try {
       await host.call("agent_browser_open", { url: host.fx.page("/warm-frame", "<title>Ready</title>") });
+      const links = phase === "a large snapshot reply" ? Array.from({ length: 32 }, (_, i) => `<a href="#${i}">Record ${i}</a>`).join(" ") : "";
+      const extra = neighbor ? '<input aria-label="Old code">' :
+        menu ? "<label>Month<select><option>April</option><option>May</option></select></label>" : "";
+      const caption = phase === "an icon update" ? '<svg role="img" aria-label="Open report" width="24" height="24"></svg>' :
+        prior ? "Old report" : "Open report";
       host.fx.page("/report", `<div id="widget"></div><script>
         const root = widget.attachShadow({ mode: "closed" });
-        root.innerHTML = '<form action="/one"><button>Open report</button></form>';
+        root.innerHTML = '<form action="/one">${rename ? '<input aria-label="Old number">' :
+          `<button>${caption}</button>`}</form>${links}${extra}';
         addEventListener("message", event => {
-          if (event.source !== parent || event.data !== "switch") return;
-          root.querySelector("form").action = "/two";
+          if (event.source !== parent) return;
+          if (event.data === "rename") {
+            root.querySelector("input").setAttribute("aria-label", "New code");
+          } else if (event.data === "switch") {
+            root.querySelector("form").action = "/two";
+            if (${rename}) root.querySelector("input").setAttribute("aria-label", "Report number");
+            else if (${prior}) root.querySelector("button").textContent = "Open report";
+          } else return;
           parent.postMessage("changed", "*");
+        });
+        root.addEventListener("input", event => {
+          if (event.isTrusted && event.target.value === "42") parent.postMessage("42", "*");
         });
         root.addEventListener("submit", event => {
           event.preventDefault();
           parent.postMessage(new URL(event.target.action).pathname, "*");
         });
       </script>`);
+      host.fx.page("/replacement", `<button onclick="parent.postMessage('/two', '*')">Open report</button>`);
       const url = host.fx.page("/reports", `<title>Ready</title><button>Account</button>
         <iframe id="reports" title="Reports" src="${host.fx.crossSiteUrl("/report")}"></iframe>
         <script>
           addEventListener("message", event => {
             if (event.source === reports.contentWindow && event.data !== "changed") document.title += event.data;
           });
-          window.changeReport = () => new Promise(resolve => {
+          window.changeReport = (action = "switch") => new Promise(resolve => {
+            if (${reload}) {
+              reports.onload = () => resolve(true);
+              reports.src = ${JSON.stringify(host.fx.crossSiteUrl("/replacement"))};
+              return;
+            }
             addEventListener("message", e => { if (e.source === reports.contentWindow && e.data === "changed") resolve(true); });
-            reports.contentWindow.postMessage("switch", "*");
+            reports.contentWindow.postMessage(action, "*");
           });
         </script>`);
       const report = (view: string) => {
@@ -1468,16 +1592,30 @@ describe("a browser script on agent-browser and its Chrome", () => {
       armed = true;
       const opened = await host.call("agent_browser_open", { url });
       expect(changed, textOf(opened)).toBe(true);
-      const stale = await host.call("agent_browser_click", report(textOf(opened)));
-      expect(stale.isError, textOf(stale)).toBe(true);
-      expect(textOf(stale)).toMatch(/fresh snapshot/iu);
-      const view = await host.call("agent_browser_snapshot", {});
-      const fresh = await host.call("agent_browser_click", report(textOf(view)));
-      expect(fresh.isError, textOf(fresh)).not.toBe(true);
+      if (neighbor) expect(textOf(opened)).toContain('textbox "New code"');
+      if (rename) {
+        const ref = /textbox "Report number".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+        expect(ref, textOf(opened)).toBeTruthy();
+        const filled = await host.call("agent_browser_fill", { selector: "@" + ref, text: "42" });
+        expect(filled.isError, textOf(filled)).not.toBe(true);
+        await expect.poll(async () => textOf(await host.call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready42"');
+        return;
+      }
+      const first = await host.call("agent_browser_click", report(textOf(opened)));
+      if (prior) {
+        expect(first.isError, textOf(first)).not.toBe(true);
+      } else {
+        expect(first.isError, textOf(first)).toBe(true);
+        expect(textOf(first)).toMatch(/fresh snapshot/iu);
+        const view = await host.call("agent_browser_snapshot", {});
+        const fresh = await host.call("agent_browser_click", report(textOf(view)));
+        expect(fresh.isError, textOf(fresh)).not.toBe(true);
+      }
       await expect.poll(async () => textOf(await host.call("agent_browser_eval", { script: "document.title" }))).toBe('"Ready/two"');
     } finally {
       armed = false;
       snapshot.resolve();
+      indexed.resolve();
       intercept.mockRestore();
       await host.close();
     }
