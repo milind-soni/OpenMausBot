@@ -530,3 +530,35 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.equal(reads, 7);
   owner.abort();
 });
+
+test("signed-in picker exposes main chat and quiet thread metadata without leaking private fields", async () => {
+  const { options, owner } = fixture();
+  options.page.session.fetch = async () => Response.json({
+    bots: [{
+      id: "ada", name: "Ada", mainThreadId: "main-1", threadId: "selected-1", secret: true,
+      tasks: [
+        { threadId: "quiet-open", quiet: true, title: "Show and tell", messages: ["private"] },
+        { threadId: "quiet-closed", quiet: true, closedBy: { kind: "user" } },
+        { threadId: "quiet-archived", quiet: true, archivedAt: 123 },
+        { threadId: "shared-1", sharedChat: true },
+      ],
+    }],
+  });
+  const picker = await signedInPicker({ ...options, title: "Show and tell" });
+  assert.deepEqual(await picker.list(), [{
+    id: "ada", name: "Ada", mainThreadId: "main-1", threadId: "selected-1",
+    tasks: [
+      { threadId: "quiet-open", quiet: true },
+      { threadId: "quiet-closed", quiet: true, closed: true },
+      { threadId: "quiet-archived", quiet: true, archived: true },
+      { threadId: "shared-1", sharedChat: true },
+    ],
+  }]);
+  const delivery = new AbortController();
+  const mainTarget = await picker.target("ada", "main-1", delivery.signal);
+  const quietTarget = await picker.target("ada", "quiet-open", delivery.signal);
+  assert.ok(mainTarget && !mainTarget.signal.aborted);
+  assert.ok(quietTarget && !quietTarget.signal.aborted);
+  assert.equal(await picker.target("ada", "unlisted", delivery.signal), null);
+  owner.abort();
+});
