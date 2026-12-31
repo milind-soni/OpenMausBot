@@ -234,7 +234,7 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
   }
 
   async function readAll() {
-    const mine = epoch, data = file(), taken = new Set();
+    const mine = epoch, data = file(), taken = new Set(), jobs = [];
     load();
     const entries = candidates(), ids = new Set(entries.map((entry) => entry.id));
     for (const id of held.keys()) if (!ids.has(id)) held.delete(id);
@@ -253,15 +253,26 @@ export function createOwnPlaces({ environments, fetch: fetchImpl, local, tunnels
         continue;
       }
       taken.add(result.key);
-      const { pinned, ...place } = result;
+      const { pinned, loadAvatars, ...place } = result;
       if (pinned && !data.pins[entry.id]) data.pins[entry.id] = place.environmentId;
-      held.set(entry.id, { ...place, name: nameOf(entry) });
+      const stored = { ...place, name: nameOf(entry) };
+      held.set(entry.id, stored);
+      if (loadAvatars) jobs.push([entry.id, stored, loadAvatars]);
     }
     keep();
     const next = said();
-    if (next === told) return;
-    told = next;
-    tell();
+    if (next !== told) { told = next; tell(); }
+    for (const [id, stored, loadAvatars] of jobs) {
+      const alive = () => mine === epoch && on() && held.get(id) === stored;
+      void loadAvatars(alive).then((updated) => {
+        if (!updated || !alive()) return;
+        held.set(id, { ...stored, ...updated });
+        const after = said();
+        if (after === told) return;
+        told = after;
+        tell();
+      }).catch((error) => log(`own places: ${error?.message ?? error}`));
+    }
   }
 
   /** On: the person's switch is on. */

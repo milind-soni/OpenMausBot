@@ -781,6 +781,7 @@ test("both directions carry bounded raster avatar pictures and framing without l
 
   // Cloud bots on this computer's page.
   await f.together.refresh("cloud");
+  await settle();
   const cloudRows = f.together.state("computer").other.bots;
   assert.deepEqual(cloudRows[0], {
     home: "cloud", id: "there", threadId: "t-there", name: "There", color: "blue", mascotBody: "classic",
@@ -800,6 +801,7 @@ test("both directions carry bounded raster avatar pictures and framing without l
   f.bots.cloud[0].avatarCrop = "square";
   f.later();
   await f.together.refresh("cloud");
+  await settle();
   assert.equal(cloudImgHits, 1);
   assert.equal(f.together.state("computer").other.bots[0].avatarCrop, "square");
 
@@ -807,10 +809,12 @@ test("both directions carry bounded raster avatar pictures and framing without l
   f.bots.cloud[0].avatarUrl = "/api/attachments/cloud-2.png";
   f.later();
   await f.together.refresh("cloud");
+  await settle();
   assert.equal(f.together.state("computer").other.bots[0].avatarPicture, `data:image/jpeg;base64,${jpegBytes.toString("base64")}`);
 
   // This computer's bots on My Cloud's page.
   await f.together.refresh("computer");
+  await settle();
   const localRows = f.together.state("cloud").other.bots;
   assert.deepEqual(localRows[0], {
     home: "computer", id: "here", threadId: "t-here", name: "Here", color: "blue", mascotBody: "classic",
@@ -833,7 +837,40 @@ test("My Cloud going to sleep while fetching an avatar keeps the last list and r
   f.bots.cloud = [bot("nova", "Nova", { avatarUrl: "/api/attachments/cloud-1.png", avatarCrop: "circle" })];
   f.later();
   await f.together.refresh("cloud");
+  await settle();
   assert.equal(f.napped, 1);
   assert.equal(f.together.state("computer").other.state, "asleep");
+});
+
+test("cloud bot rows publish before slow uncached avatars finish, and scope change stops queued fetches without contacting the new origin", async () => {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const release = [];
+  const imgUrls = [];
+  const f = setup({
+    deps: {
+      cloudFetch: async (url) => {
+        if (url.includes("/api/attachments/")) {
+          imgUrls.push(url);
+          await new Promise((done) => release.push(done));
+          return { ok: true, status: 200, headers: { get: () => String(pngBytes.byteLength) }, arrayBuffer: async () => pngBytes, body: { cancel: async () => {} } };
+        }
+        return answer(200, { bots: f.bots.cloud });
+      },
+    },
+  });
+  f.bots.cloud = Array.from({ length: 6 }, (_, i) => bot(`c${i}`, `C${i}`, { avatarUrl: `/api/attachments/c${i}.png`, avatarCrop: "circle" }));
+  await f.together.refresh("cloud");
+  assert.equal(f.together.state("computer").other.state, "ready");
+  assert.equal(f.together.state("computer").other.bots.length, 6);
+  assert.equal(imgUrls.length, 4);
+
+  // Switch Cloud A -> Cloud B before the first four complete; queued items must never hit Cloud B.
+  f.cloud = { origin: "https://other.cloud.test", account: "acct-b", asleep: false };
+  f.together.scopeChanged();
+  while (release.length) release.shift()();
+  await settle();
+  await settle();
+  assert.equal(imgUrls.length, 4);
+  assert.equal(imgUrls.every((url) => url.startsWith(CLOUD)), true);
 });
 

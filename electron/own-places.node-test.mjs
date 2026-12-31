@@ -492,3 +492,61 @@ test("own server rows carry bounded raster avatar pictures without leaking paths
   assert.equal(JSON.stringify(ownRow).includes("/api/attachments/"), false);
   assert.equal(JSON.stringify(seen).includes("data:image/"), false);
 });
+
+test("own server bot lists publish and again() resolves without waiting for slow uncached avatar downloads, stopping queued fetches when turned off", async () => {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const release = [];
+  const imgRequests = [];
+  let on = true;
+  let clock = 1_000_000;
+  const g = createPlacesTogether({
+    pref: { read: () => ({ v: 1, on }), write: (v) => { on = v.on; } },
+    cloud: () => ({ origin: CLOUD, account: "acct-a", asleep: false }), computer: () => "computer:/data", powerChecked: async () => true,
+    local: async (route) => (route === "/.well-known/openmausbot/environment"
+      ? { ok: true, status: 200, json: async () => ({ environmentId: SELF }), headers: { get: () => null }, body: { cancel: async () => {} } }
+      : { ok: true, status: 200, json: async () => ({ bots: [] }), headers: { get: () => null }, body: { cancel: async () => {} } }),
+    cloudFetch: async () => ({ ok: true, status: 200, json: async () => ({ bots: [] }), headers: { get: () => null }, body: { cancel: async () => {} } }),
+    shown: () => "computer", focused: () => true, openPlace: () => new Promise(() => {}), send: () => {}, changed: () => {},
+    now: () => clock, setTimer: () => ({}), clearTimer: () => {}, later: () => ({}), cancelLater: () => {}, startQuietMs: 0,
+    own: {
+      environments: () => [saved("a", A), saved("b", B)], tunnels: () => null, mine: () => CLOUD, home: () => null,
+      seen: { read: () => null, write: () => {} },
+      fetch: async (url) => {
+        const at = new URL(url);
+        const id = at.origin === A ? ID_A : ID_B;
+        if (at.pathname === "/.well-known/openmausbot/environment") return { ok: true, status: 200, text: async () => JSON.stringify({ environmentId: id, capabilities: { selfUpdate: "operator" } }) };
+        if (at.pathname === "/api/auth/session") return { ok: true, status: 200, text: async () => JSON.stringify({ kind: "session", own: true, environmentId: id }) };
+        if (at.pathname === "/api/bots") {
+          const bots = at.origin === A
+            ? Array.from({ length: 6 }, (_, i) => bot(`a${i}`, `A${i}`, { avatarUrl: `/api/attachments/a${i}.png`, avatarCrop: "circle" }))
+            : [bot("b0", "B0")];
+          return { ok: true, status: 200, text: async () => JSON.stringify({ bots }) };
+        }
+        if (at.pathname.startsWith("/api/attachments/")) {
+          imgRequests.push(at.pathname);
+          await new Promise((done) => release.push(done));
+          return { ok: true, status: 200, headers: { get: () => String(pngBytes.byteLength) }, arrayBuffer: async () => pngBytes, body: { cancel: async () => {} } };
+        }
+        return { ok: false, status: 404, text: async () => "{}", body: { cancel: async () => {} } };
+      },
+    },
+  });
+  g.state("computer");
+  for (let turn = 0; turn < 6; turn += 1) { await g.ownPlaces()?.settled(); await settle(); }
+  const places = g.state("computer").places;
+  assert.equal(places.find((place) => place.key === KEY_A)?.state, "ready");
+  assert.equal(places.find((place) => place.key === KEY_A)?.bots.length, 6);
+  assert.equal(places.find((place) => place.key === KEY_B)?.state, "ready");
+  assert.equal(places.find((place) => place.key === KEY_B)?.bots[0].name, "B0");
+  assert.equal(imgRequests.length, 4);
+
+  // again() resolves without waiting for the hanging avatar requests, and turning off stops queued waves.
+  await g.ownPlaces().again();
+  const afterAgain = imgRequests.length;
+  g.ownPlaces().switchedOff();
+  on = false;
+  while (release.length) release.shift()();
+  await settle();
+  await settle();
+  assert.equal(imgRequests.length, afterAgain);
+});
