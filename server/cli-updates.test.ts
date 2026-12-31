@@ -77,7 +77,7 @@ describe("cliInstallOf", () => {
     const windows = facts({ platform: "win32", files: ["C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@google\\gemini-cli", "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd"] });
     const shim = "C:\\Users\\a\\AppData\\Roaming\\npm\\gemini.cmd";
     expect(cliInstallOf(GEMINI, shim, shim, false, windows))
-      .toEqual({ kind: "npm", program: "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd", prefix: "C:\\Users\\a\\AppData\\Roaming\\npm", pkg: "@google/gemini-cli", command: "npm install -g @google/gemini-cli@latest" });
+      .toEqual({ kind: "npm", program: "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd", prefix: "C:\\Users\\a\\AppData\\Roaming\\npm", pkg: "@google/gemini-cli", command: "npm.cmd install -g @google/gemini-cli@latest" });
   });
 
   it("upgrades a Homebrew cask with that Homebrew, and only shows the command for a formula, whose dependencies it would upgrade too", () => {
