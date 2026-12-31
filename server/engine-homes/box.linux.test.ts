@@ -1,7 +1,7 @@
 // The engine homes in a real box, where one can run: Linux with an unprivileged bubblewrap (a Cloud home, the Fly test
 // machine). Elsewhere the suite says so and skips, like the box's own self-check.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -87,6 +87,25 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
     expect(JSON.parse(readFileSync(join(serverHome, ".kimi-code", "credentials", "kimi-code.json"), "utf8")).refresh_token).toBe("rt-1");
     // The lock is the team's too, so two audiences never refresh one token at once.
     expect(existsSync(join(serverHome, ".kimi-code", "oauth", "kimi-code.lock"))).toBe(true);
+  }, 60_000);
+
+  it("allows temp-file rename over unbound fx auth.json in a box and syncs the refresh back while keeping settings.json per audience", () => {
+    const teamAuth = join(serverHome, ".fx", "auth.json");
+    put(teamAuth, '{"token":"fx-0"}');
+    const older = new Date(Date.now() - 60_000);
+    utimesSync(teamAuth, older, older);
+    syncSignIns(homed.shared);
+    const output = runInBox({ env: homed.env, home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders }, [
+      'cat "$HOME/.fx/auth.json"; echo',
+      'printf \'{"token":"fx-1"}\' > "$HOME/.fx/.auth.json.tmp" && mv "$HOME/.fx/.auth.json.tmp" "$HOME/.fx/auth.json" && echo FX-RENAMED || echo FX-RENAME-REFUSED',
+      'printf \'{"mode":"ask"}\' > "$HOME/.fx/settings.json"',
+    ].join("\n"));
+    expect(output).toContain('"token":"fx-0"');
+    expect(output).toContain("FX-RENAMED");
+    syncSignIns(homed.shared.filter((file) => file.noBind), () => [], Date.now(), { settledMs: 0 });
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("fx-1");
+    expect(existsSync(join(serverHome, ".fx", "settings.json"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(owner, ".fx", "settings.json"), "utf8")).mode).toBe("ask");
   }, 60_000);
 
   it("without an engine home (the box as it was) the same shell reads the shared home's transcripts", () => {

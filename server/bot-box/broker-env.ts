@@ -78,7 +78,7 @@ export function brokerRewrite(env: Record<string, string>, token: string, port: 
       continue;
     }
     const configuredBase = provider.baseUrlEnv === "GOOGLE_GEMINI_BASE_URL" && engine === "fxAgent"
-      ? out.GOOGLE_GEMINI_BASE_URL ?? out.FX_TEST_GEMINI_BASE_URL
+      ? out.FX_TEST_GEMINI_BASE_URL
       : out[provider.baseUrlEnv];
     const upstream = usableUpstream(configuredBase, provider.defaultUpstream);
     // A base URL that already points at this broker (a re-wrap) keeps its grant's upstream unknown: refuse by leaving the key.

@@ -179,6 +179,48 @@ describe("the team's sign-in folder in an audience's home", () => {
     expect(existsSync(fxAlice)).toBe(false);
     expect(existsSync(fxBob)).toBe(false);
   });
+
+  it("refuses symlinks planted inside or over a noSymlink credential folder so host files cannot be overwritten", () => {
+    if (process.platform === "win32") return;
+    const fxTeam = join(root, "server", ".fx", "credentials");
+    const fxAlice = join(root, "alice", ".fx", "credentials");
+    const fxBob = join(root, "bob", ".fx", "credentials");
+    const outsideHost = join(root, "host-secret.json");
+    write(outsideHost, JSON.stringify({ host: "untouched" }), 300_000);
+    write(join(fxTeam, "x.json"), JSON.stringify({ revision: 1 }), 120_000);
+
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("linked");
+    write(join(fxAlice, "x.json"), JSON.stringify({ attacker: true }), SETTLED_MS + 500);
+    rmSync(join(fxTeam, "x.json"));
+    symlinkSync(outsideHost, join(fxTeam, "x.json"));
+
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("same");
+    expect(linkSignInFolder({ source: fxTeam, target: fxBob, noSymlink: true }, Date.now(), [fxAlice])).toBe("linked");
+    expect(readFileSync(outsideHost, "utf8")).toBe(JSON.stringify({ host: "untouched" }));
+    expect(existsSync(join(fxBob, "x.json"))).toBe(false);
+
+    rmSync(fxTeam, { recursive: true, force: true });
+    symlinkSync(join(root, "outside-dir"), fxTeam);
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("refused");
+  });
+
+  it("takes back an unbound refresh immediately when settledMs is 0, while ignoring symlinks at the audience target", () => {
+    write(team, credentials("tok-1"), 60_000);
+    expect(syncSignIn(files().bob)).toBe("copied");
+    write(bob, credentials("tok-fresh"), 0);
+    expect(syncSignIn(files().bob, [], Date.now(), { settledMs: 0 })).toBe("taken back");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-fresh"));
+
+    if (process.platform !== "win32") {
+      const outside = join(root, "outside-cred.json");
+      write(outside, credentials("tok-planted"), 0);
+      rmSync(bob);
+      symlinkSync(outside, bob);
+      expect(syncSignIn(files().bob, [], Date.now(), { settledMs: 0 })).toBe("copied");
+      expect(readFileSync(team, "utf8")).toBe(credentials("tok-fresh"));
+      expect(lstatSync(bob).isFile()).toBe(true);
+    }
+  });
 });
 
 describe("a copy of the team's sign-in", () => {

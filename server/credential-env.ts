@@ -118,6 +118,7 @@ export const PROVIDER_CREDENTIAL_ENV = [
 
 /** Provider keys OpenCode reads from its environment (with ANTHROPIC_API_KEY set it lists Anthropic's models). */
 export const OPENCODE_PROVIDER_ENV = [
+  "AI_GATEWAY_API_KEY",
   "CLINE_API_KEY",
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",

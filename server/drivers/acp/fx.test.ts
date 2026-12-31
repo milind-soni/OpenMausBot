@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hasNativeAutoReview, supportsApprovalMode } from "../../../shared/approval-mode.ts";
 import { formatQuestionAnswers } from "../../../shared/ask-question.ts";
 import { assertToolScopeSupported } from "../../../shared/tool-scope-support.ts";
+import { distrustHomePrograms } from "../../bot-box/program-trust.ts";
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { EngineInstall, ProviderInstance, SendTurnInput } from "../../contracts.ts";
+import { findCliCandidates, resetPathCache } from "../../env-path.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { BUILT_IN_DRIVERS } from "../builtIn.ts";
-import { FxAgentDriver, createFxAgentDriver, isFxKeychainRpcError, parseFxStatusAuth } from "./fx.ts";
+import { FxAgentDriver, createFxAgentDriver, isFxKeychainRpcError, parseFxStatusAuth, probeFxStatus } from "./fx.ts";
 
 const CLI = join(import.meta.dirname, "../../testing/fake-fx-cli.ts");
 const MODELS = ["gateway/alpha", "gateway/beta"];
@@ -205,6 +207,24 @@ describe("fx ACP", () => {
     expect(methods).toEqual(["api-key", "api-key", null, null]);
   });
 
+  it("reports inconclusive fx status --json timeouts and kills as unavailable + busy while keeping auth fail-closed", async () => {
+    const fast = createFxAgentDriver("linux", { statusTimeoutMs: 200 });
+    await create({ FAKE_FX_STATUS_DELAY_MS: "5000" }, false, fast);
+    const timedOut = await instance.snapshot();
+    expect(timedOut).toMatchObject({ state: "unavailable", busy: true });
+    expect(timedOut.reason).toContain("timed out");
+    const timedOutProbe = await probeFxStatus({ ...process.env, FAKE_FX_LOG: join(scratch, "probe.jsonl"), FAKE_FX_STATUS_DELAY_MS: "5000" }, CLI, undefined, 200);
+    expect(timedOutProbe).toMatchObject({ valid: false, authenticated: false, inconclusive: true });
+    await instance.dispose();
+
+    if (process.platform !== "win32") {
+      await create({ FAKE_FX_STATUS_SIGNAL: "SIGKILL" });
+      expect(await instance.snapshot()).toMatchObject({ state: "unavailable", busy: true });
+      const killedProbe = await probeFxStatus({ ...process.env, FAKE_FX_LOG: join(scratch, "probe.jsonl"), FAKE_FX_STATUS_SIGNAL: "SIGKILL" }, CLI);
+      expect(killedProbe).toMatchObject({ valid: false, authenticated: false, inconclusive: true });
+    }
+  });
+
   it.each([
     [-32000, "Authentication required", "auth_required", "fx login", true],
     [-32600, "Saved credential storage is unavailable. Unlock the Keychain.", "rpc_error", "FX_DISABLE_KEYCHAIN=1", false],
@@ -270,6 +290,26 @@ describe("fx ACP", () => {
     }
     expect(integrations.custom.notes.command).toBe("uvx");
     expect(integrations.custom.local.command).toBe("./bin/tool");
+  });
+
+  it.skipIf(process.platform === "win32")("resolves bare MCP commands in HOME program dirs when host HOME programs are distrusted for bot-box", async () => {
+    const fakeHome = join(scratch, "boxed-home");
+    const localBin = join(fakeHome, ".local", "bin");
+    const toolName = "omb-fx-home-only-mcp";
+    const toolPath = join(localBin, toolName);
+    mkdirSync(localBin, { recursive: true });
+    writeFileSync(toolPath, "#!/bin/sh\n", { mode: 0o755 });
+    distrustHomePrograms(fakeHome);
+    resetPathCache();
+    try {
+      expect(findCliCandidates(toolName)).toEqual([]);
+      await create({ HOME: fakeHome });
+      expect(await send({ integrations: { custom: { homeTool: { command: toolName, args: ["--serve"], env: {} } } } })).toMatchObject({ ok: true });
+      expect(read(".mcp.json")).toContainEqual({ name: "homeTool", command: toolPath, args: ["--serve"], env: [] });
+    } finally {
+      distrustHomePrograms(null);
+      resetPathCache();
+    }
   });
 
   it.each([

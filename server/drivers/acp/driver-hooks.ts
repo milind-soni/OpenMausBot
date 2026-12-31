@@ -40,7 +40,7 @@ export interface AcpDriverHooks {
   processStarted?(child: ChildProcess, instanceId: string): void;
   /** Extra session/new, session/load and session/resume parameters, from the agent's initialize answer. `system` is the
    * session's system prompt when sessionSystemPrompt holds; `mcpServers` is the session's resolved MCP server list. */
-  sessionSetupParams?(initializeResult: unknown, system?: string, mcpServers?: readonly AcpMcpServer[], cwd?: string): Record<string, unknown>;
+  sessionSetupParams?(initializeResult: unknown, system?: string, mcpServers?: readonly AcpMcpServer[], cwd?: string, env?: Record<string, string | undefined>): Record<string, unknown>;
   /** Whether this instance's agent takes the system prompt through sessionSetupParams instead of in the prompt text, where
    * it would read words of it as the person's commands. A changed system prompt then loads the live session again. */
   sessionSystemPrompt?(initializeResult: unknown, instanceId: string): boolean;

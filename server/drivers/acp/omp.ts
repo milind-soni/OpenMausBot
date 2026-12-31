@@ -5,13 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ModelCatalog } from "../../contracts.ts";
-import { PROVIDER_CREDENTIAL_ENV, VERCEL_CREDENTIAL_ENV, WORKSPACE_CREDENTIAL_ENV } from "../../credential-env.ts";
+import { PROVIDER_CREDENTIAL_ENV, WORKSPACE_CREDENTIAL_ENV } from "../../credential-env.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
 import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
 
 const AGENT_DEFAULT = { id: "agent-default", label: "OMP default (configured)" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [{ ...AGENT_DEFAULT, custom: true }] };
-const EXCLUDED_CREDENTIALS = new Set<string>([...WORKSPACE_CREDENTIAL_ENV, ...VERCEL_CREDENTIAL_ENV]);
+const EXCLUDED_CREDENTIALS = new Set<string>([...WORKSPACE_CREDENTIAL_ENV, "VERCEL_OIDC_TOKEN"]);
 const CREDENTIAL_ENV = PROVIDER_CREDENTIAL_ENV.filter((key) => !EXCLUDED_CREDENTIALS.has(key));
 const MAX_DISCOVERED_MODELS = 4096;
 const VARIANT_DISCOVERY_MODEL_LIMIT = 128;

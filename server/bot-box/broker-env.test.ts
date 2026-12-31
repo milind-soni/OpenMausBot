@@ -52,6 +52,21 @@ describe("the broker's rewrite of a spawn's environment", () => {
     }, token, 18080, "fxAgent");
     expect(alreadyBrokered.grants).toEqual({});
     expect(alreadyBrokered.env.GEMINI_API_KEY).toBe("real-gemini-key");
+
+    const bothUrls = brokerRewrite({
+      GEMINI_API_KEY: "real-gemini-key",
+      GOOGLE_GEMINI_BASE_URL: "https://other-gemini.example",
+      FX_TEST_GEMINI_BASE_URL: "https://fx-gemini.example/",
+    }, token, 18080, "fxAgent");
+    expect(bothUrls.grants.gemini?.upstream).toBe("https://fx-gemini.example");
+    expect(bothUrls.env.FX_TEST_GEMINI_BASE_URL).toBe(expectedUrl);
+
+    const googleOnlyUrl = brokerRewrite({
+      GEMINI_API_KEY: "real-gemini-key",
+      GOOGLE_GEMINI_BASE_URL: "https://other-gemini.example",
+    }, token, 18080, "fxAgent");
+    expect(googleOnlyUrl.grants.gemini?.upstream).toBe("https://generativelanguage.googleapis.com");
+    expect(googleOnlyUrl.env.FX_TEST_GEMINI_BASE_URL).toBe(expectedUrl);
   });
 
   it("changes nothing without a key, and leaves a token or a broker address alone", () => {

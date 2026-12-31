@@ -58,6 +58,9 @@ export interface EngineFolder {
   /** True when the engine opens `folders` with `follow_symlinks = false` and requires private `0o700` directories rather
    * than symlinks: a box bind-mounts the team's folder directly at the audience target, and non-boxed runs sync real dirs. */
   noSymlinkFolders?: boolean;
+  /** Those of `shared` the engine replaces by temp-file + rename in a folder holding per-audience state: left unbound as
+   * regular copies inside a box (so rename never hits EBUSY) and synced back on process exit and next spawn. */
+  renameReplaced?: readonly string[];
 }
 
 /** kimi-code 2.4.1 (resolveKimiCodeOAuthKey) names a kimi.ai sign-in after its region's OAuth host and API address. */
@@ -74,9 +77,11 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
     // (oauth/<name>.lock) has to be one for every audience too.
     folders: ["credentials", "oauth"] },
   // fx 0.0.21 (oauth_session.zig) keeps multi-account entries in logins/<key>.json and tokens in credentials/<id>.json,
-  // opening ~/.fx, logins/, and credentials/ with follow_symlinks=false and mode 0o700. settings.json stays per-audience.
+  // opening ~/.fx, logins/, and credentials/ with follow_symlinks=false and mode 0o700. Top-level auth JSON files are
+  // replaced by temp-file + rename, while settings.json stays per-audience.
   { env: "FX_HOME", home: ".fx", drivers: ["fxAgent"],
     shared: ["auth.json", "logins.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json", "api-key", "gemini-api-key"],
+    renameReplaced: ["auth.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json"],
     folders: ["logins", "credentials"],
     noSymlinkFolders: true },
   { env: "DSH_HOME", home: ".dsh", shared: [".credentials.yaml", ".env"], drivers: ["deepseekAgent"] },
@@ -99,6 +104,8 @@ export interface SharedFile {
   source: string;
   /** Where the audience's engine looks for it. */
   target: string;
+  /** True when the engine replaces this file by rename, so a box must not bind-mount the file directly (EBUSY). */
+  noBind?: boolean;
 }
 
 export interface HomedSpawn {
@@ -155,7 +162,11 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
       if (!signInFolders.some((known) => known.target === entry.target)) signInFolders.push(entry);
     }
     for (const file of folder.shared) {
-      const entry = { source: join(source, file), target: join(target, file) };
+      const entry: SharedFile = {
+        source: join(source, file),
+        target: join(target, file),
+        ...(folder.renameReplaced?.includes(file) ? { noBind: true } : {}),
+      };
       const linked = signInFolders.find((known) => under(entry.target, known.target));
       const list = folder.personal?.includes(file) ? personal : linked ? linked.files : shared;
       if (!list.some((known) => known.target === entry.target)) list.push(entry);

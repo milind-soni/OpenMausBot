@@ -191,6 +191,48 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(fxWrapped.unbrokered).toEqual([]);
     expect(ompWrapped.env.FX_HOME).toBeUndefined();
     expect(unnamedWrapped.env.FX_HOME).toBeUndefined();
+
+    for (const configuredFxHome of [customFxHome, "~/.fx-work", "$HOME/.fx-work"]) {
+      const configuredRunner = new BoxRunner({
+        bwrap: "/usr/bin/bwrap", bridge: { socat: null, bridgeScript: "/bridge.js", node: "/node" }, setup: cloud.setup, denyEnv: new Set(),
+        instanceEnvs: () => [{ HOME: home, FX_HOME: configuredFxHome }],
+      });
+      for (const engine of ["ompAgent", "claudeAgent", undefined] as const) {
+        const foreign = configuredRunner.wrap({ command: "sh", args: [], cwd: cloud.cwd, env: { HOME: home }, ...(engine ? { engine } : {}) });
+        for (const file of customFiles) expect(visibleInBox(foreign.plan, file), `${configuredFxHome} ${engine ?? "unnamed"} ${file}`).toBe("none");
+      }
+      const defaultFx = configuredRunner.wrap({ command: "fx", args: ["acp"], cwd: cloud.cwd, env: { HOME: home }, engine: "fxAgent" });
+      for (const file of customFiles) expect(visibleInBox(defaultFx.plan, file), `default fx ${configuredFxHome} ${file}`).toBe("none");
+      expect(visibleInBox(defaultFx.plan, signIns.fx)).toBe("rw");
+    }
+  });
+
+  it("never lets a symlinked sign-in folder hide HOME or own auth, while still hiding relocated credential folders", () => {
+    const planted = volume("symlink-folder-cloud");
+    rmSync(join(planted.home, ".fx", "logins"), { recursive: true, force: true });
+    symlinkSync(planted.home, join(planted.home, ".fx", "logins"));
+    const masks = signInMasks({ home: planted.home, dataDir: planted.dataDir, env: { HOME: planted.home }, engine: "claudeAgent" });
+    expect(masks.hidden).not.toContain(planted.home);
+    const plan = planted.plan({ env: { HOME: planted.home }, engine: "claudeAgent" });
+    expect(visibleInBox(plan, planted.signIns.claude)).toBe("rw");
+    expect(visibleInBox(plan, planted.cwd)).toBe("rw");
+    for (const file of planted.botFiles) expect(visibleInBox(plan, file), file).toBe("rw");
+    for (const other of [planted.signIns.codex, planted.signIns.grok, planted.signIns.fx, planted.signIns.fxCredential]) {
+      expect(visibleInBox(plan, other), other).toBe("none");
+    }
+
+    rmSync(join(planted.home, ".fx", "logins"), { force: true });
+    symlinkSync(join(planted.home, ".claude"), join(planted.home, ".fx", "logins"));
+    const claudePlan = planted.plan({ env: { HOME: planted.home }, engine: "claudeAgent" });
+    expect(visibleInBox(claudePlan, planted.signIns.claude)).toBe("rw");
+    expect(visibleInBox(claudePlan, planted.signIns.codex)).toBe("none");
+
+    const relocated = join(planted.home, ".real-fx-logins");
+    put(join(relocated, "acct.json"), '{"token":"relocated"}');
+    rmSync(join(planted.home, ".fx", "logins"), { force: true });
+    symlinkSync(relocated, join(planted.home, ".fx", "logins"));
+    const foreignPlan = planted.plan({ env: { HOME: planted.home }, engine: "ompAgent" });
+    expect(visibleInBox(foreignPlan, join(relocated, "acct.json"))).toBe("none");
   });
 
   it("a Copilot bot keeps the login `copilot login` left on this server, and no other engine's bot reads it", () => {

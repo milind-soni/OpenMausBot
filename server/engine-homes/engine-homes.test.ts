@@ -144,4 +144,21 @@ posix("a bot's engine spawned on a Team Cloud", () => {
     engineHomes.stop();
     expect(await engineHomes.within("t-bob", () => homeOf("bot"))).toBe(home);
   });
+
+  it("takes back rename-replaced fx auth files immediately when a homed child exits", async () => {
+    const teamAuth = join(home, ".fx", "auth.json");
+    mkdirSync(join(home, ".fx"), { recursive: true, mode: 0o700 });
+    writeFileSync(teamAuth, JSON.stringify({ token: "old" }), { mode: 0o600 });
+    const older = new Date(Date.now() - 60_000);
+    utimesSync(teamAuth, older, older);
+
+    engineHomes.start(setup());
+    const script = 'printf \'{"token":"refreshed"}\' > "$HOME/.fx/.auth.json.tmp" && mv "$HOME/.fx/.auth.json.tmp" "$HOME/.fx/auth.json"';
+    await engineHomes.within("t-bob", () => new Promise<void>((resolve, reject) => {
+      const child = spawnCli("/bin/sh", ["-c", script], { env: { PATH: "/usr/bin:/bin", HOME: home }, stdio: ["ignore", "pipe", "pipe"] }, "bot");
+      child.once("error", reject);
+      child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`exit ${code}`)));
+    }));
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("refreshed");
+  });
 });

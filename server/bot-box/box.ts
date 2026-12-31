@@ -88,6 +88,8 @@ export interface RunnerOptions {
   toolCaches?: boolean;
   /** Makes and marks a HOME's cache folder (tool-caches.ts ensureToolCacheRoot); a test passes its own. */
   cacheRoot?: (root: string) => boolean | null;
+  /** Configured provider instance environments so sign-in masks also cover custom engine homes (e.g. FX_HOME) on foreign spawns. */
+  instanceEnvs?: () => readonly Record<string, string | undefined>[];
 }
 
 /** Wraps spawns for one setup (the server's, or a self-check fixture's). */
@@ -164,7 +166,10 @@ export class BoxRunner {
     const request: BoxRequest = { ...given, ...(lent.length ? { rw: [...(given.rw ?? []), ...lent] } : {}), ...(audience ? { audience } : {}) };
     const extraFds: number[] = [];
     const seccomp = this.options.seccompFile && !this.options.setup.mutate?.has("no-seccomp") ? this.options.seccompFile : null;
-    const signIns = request.home ? undefined : signInMasks({ home: this.options.setup.home, dataDir: this.options.setup.dataDir, env: request.env, engine: request.engine });
+    const signIns = request.home ? undefined : signInMasks({
+      home: this.options.setup.home, dataDir: this.options.setup.dataDir, env: request.env, engine: request.engine,
+      instanceEnvs: this.options.instanceEnvs?.(),
+    });
     const plan = planBox({ ...this.options.setup, seccompFd: seccomp ? BOX_SECCOMP_FD : undefined }, request, signIns);
     const mutate = this.options.setup.mutate;
     const env = mutate?.has("env-all")
@@ -300,6 +305,8 @@ export interface StartOptions {
   ownPorts?: Pick<ReadonlySet<number>, "has">;
   /** A server someone runs themselves, not the desktop app: the log says what a missing box means there. */
   selfHosted?: boolean;
+  /** Configured provider instance environments so sign-in masks cover custom engine homes on foreign spawns. */
+  instanceEnvs?: () => readonly Record<string, string | undefined>[];
   /** Overrides for tests. */
   detect?: (env: Record<string, string | undefined>) => BoxDetection;
 }
@@ -422,6 +429,7 @@ export class BotBox {
       denyEnv: options.denyEnv, seccompFile: this.seccompFile,
       broker: { port: BOX_BROKER_PORT, mintForProcess: this.credentials.mintForProcess, revoke: this.credentials.revoke },
       toolCaches: toolCachesOn(env),
+      instanceEnvs: options.instanceEnvs,
     });
     this.runner.scopeAudiences(this.audiences);
     distrustHomePrograms(options.home, [options.dataDir], ["workspaces", "task-workspaces", "engine-homes", "team-files"].map((name) => join(options.dataDir, name)));

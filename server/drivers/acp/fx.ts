@@ -1,15 +1,20 @@
 import { accessSync, constants, statSync } from "node:fs";
-import { delimiter, isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
 
+import { botBox } from "../../bot-box/box.ts";
 import { spawnAllowEnv } from "../../bot-box/env.ts";
+import { homeProgramsDistrusted } from "../../bot-box/program-trust.ts";
 import type { ModelCatalog, ProviderErrorCode, SendTurnInput } from "../../contracts.ts";
 import { VERCEL_CREDENTIAL_ENV } from "../../credential-env.ts";
-import { findCliCandidates } from "../../env-path.ts";
-import { busyOf } from "../../harness/probe-hold.ts";
+import { engineHomes } from "../../engine-homes/engine-homes.ts";
+import { engineHomesRoot } from "../../engine-homes/layout.ts";
+import { augmentedPath, findCliCandidates, homeProgramDirs } from "../../env-path.ts";
+import { busyOf, inconclusiveFailure } from "../../harness/probe-hold.ts";
 import { execCliBoxed } from "../../procs.ts";
 import { elicitationContent, elicitationForm } from "../mcp-elicitation-form.ts";
 import type { AcpMcpServer } from "../turn-mcp.ts";
-import { createAcpDriver, type AcpSupport } from "./core.ts";
+import { createAcpDriver } from "./core.ts";
 import { discoverAcpModels, discoverAcpModelVariants, type AcpDiscoveryOptions } from "./custom-model-catalog.ts";
 import type { AcpElicitationFormResult } from "./elicitation.ts";
 import { AcpReportedFailure } from "./failure-words.ts";
@@ -42,6 +47,8 @@ export interface FxStatusAuth {
   authenticated: boolean;
   auth?: string;
   expired?: boolean;
+  inconclusive?: true;
+  reason?: string;
 }
 
 /** Parses `fx status --json` stdout; exits 0 even when `auth` is `"missing"` or `auth_expired` is `true`. */
@@ -71,15 +78,22 @@ export function parseFxStatusAuth(stdout: string): FxStatusAuth {
 }
 
 // fx 0.0.21 reads the macOS Keychain, ~/.fx, and selected-provider env vars. Its status command exits zero even when signed out.
-function probeFxStatus(
+export function probeFxStatus(
   env: Record<string, string | undefined>,
   cli: string,
   allowEnv?: readonly string[],
+  timeout = 8_000,
 ): Promise<FxStatusAuth> {
   const boxAllow = [...new Set([...(allowEnv ?? []), ...BOX_ALLOW_ENV.filter((name) => env[name] !== undefined)])];
   return new Promise<FxStatusAuth>((resolvePromise) => {
-    execCliBoxed(cli, ["status", "--json"], { env, timeout: 8_000, box: { engine: DRIVER, allowEnv: boxAllow } },
-      (error, stdout) => resolvePromise(error ? { valid: false, authenticated: false } : parseFxStatusAuth(stdout)));
+    execCliBoxed(cli, ["status", "--json"], { env, timeout, box: { engine: DRIVER, allowEnv: boxAllow } },
+      (error, stdout) => {
+        if (!error) return resolvePromise(parseFxStatusAuth(stdout));
+        if (inconclusiveFailure(error)) {
+          return resolvePromise({ valid: false, authenticated: false, inconclusive: true, reason: error.message });
+        }
+        resolvePromise({ valid: false, authenticated: false });
+      });
   });
 }
 
@@ -98,11 +112,6 @@ function fxApiKeyAccount(
   if (!source || !CREDENTIALS.includes(source)) return {};
   return env[source]?.trim() ? { account: { method: "api-key" } } : {};
 }
-
-const signedIn: AcpSupport["isAuthenticated"] = async (env, { cli }, _instanceId, allowEnv) => {
-  const status = await probeFxStatus(env, cli, allowEnv);
-  return status.valid && status.authenticated;
-};
 
 function rpcErrorInfo(error: unknown): { code: unknown; message: string } {
   if (!error || typeof error !== "object") return { code: undefined, message: "" };
@@ -146,7 +155,18 @@ function missingMcpExecutable(name: string): Error {
   );
 }
 
-function fxMcpServer(server: AcpMcpServer, cwd?: string): AcpMcpServer {
+function mcpLookupPath(env?: Record<string, string | undefined>): string {
+  const base = augmentedPath();
+  if (!homeProgramsDistrusted() && !botBox.enabled()) return base;
+  const place = engineHomes.place(), scope = engineHomes.scope();
+  const audienceDir = place && scope ? join(engineHomesRoot(place.dataDir), scope) : null;
+  const boxHome = audienceDir ?? (env?.HOME && isAbsolute(env.HOME) ? env.HOME : botBox.startOptions()?.home ?? homedir());
+  const existing = new Set(base.split(delimiter).filter(Boolean));
+  const extra = homeProgramDirs(resolve(boxHome)).filter((dir) => !existing.has(dir));
+  return extra.length ? [base, ...extra].filter(Boolean).join(delimiter) : base;
+}
+
+function fxMcpServer(server: AcpMcpServer, cwd?: string, env?: Record<string, string | undefined>): AcpMcpServer {
   if (!("command" in server) || isAbsolute(server.command)) return server;
   if (/[/\\]/.test(server.command)) {
     const candidate = cwd ? resolve(cwd, server.command) : "";
@@ -155,7 +175,7 @@ function fxMcpServer(server: AcpMcpServer, cwd?: string): AcpMcpServer {
   }
   const rawPath = server.env.find((entry) =>
     entry.name === "PATH" || (process.platform === "win32" && entry.name.toUpperCase() === "PATH"))?.value;
-  const path = rawPath === undefined ? undefined : rawPath
+  const path = rawPath === undefined ? mcpLookupPath(env) : rawPath
     .split(delimiter)
     .filter(Boolean)
     .map((dir) => isAbsolute(dir) ? dir : cwd ? resolve(cwd, dir) : "")
@@ -316,8 +336,9 @@ function fxQuestions(params: Record<string, unknown>): AcpElicitationFormResult 
   };
 }
 
-export function createFxAgentDriver(platform: NodeJS.Platform) {
+export function createFxAgentDriver(platform: NodeJS.Platform, options?: { statusTimeoutMs?: number }) {
   const supported = platform === "darwin" || platform === "linux";
+  const statusTimeoutMs = options?.statusTimeoutMs ?? 8_000;
   return createAcpDriver({
     driverKind: DRIVER,
     displayName: "fx",
@@ -341,7 +362,8 @@ export function createFxAgentDriver(platform: NodeJS.Platform) {
     },
     pickAuthMethod: () => null,
     authFailure: "continue",
-    isAuthenticated: signedIn,
+    isAuthenticated: (env, { cli }, _instanceId, allowEnv) =>
+      probeFxStatus(env, cli, allowEnv, statusTimeoutMs).then((status) => status.valid && status.authenticated),
     classifyError,
     reportedFailure: fxReportedFailure,
     describeAccountError: (code) => code === "invalid_credentials" ? LOGIN_NOTE
@@ -357,7 +379,14 @@ export function createFxAgentDriver(platform: NodeJS.Platform) {
           ...busyOf(probe),
         };
       }
-      const status = await probeFxStatus(env, config.cli, spawnAllowEnv({}, env, BOX_ALLOW_ENV));
+      const status = await probeFxStatus(env, config.cli, spawnAllowEnv({}, env, BOX_ALLOW_ENV), statusTimeoutMs);
+      if (status.inconclusive) {
+        return {
+          state: "unavailable",
+          reason: status.reason ?? "`fx status --json` did not finish in time.",
+          busy: true,
+        };
+      }
       const authenticated = status.valid && status.authenticated;
       return {
         state: "available",
@@ -378,7 +407,7 @@ export function createFxAgentDriver(platform: NodeJS.Platform) {
     selectModel: { configId: "model", agentDefault: AGENT_DEFAULT.id },
     modelVariants: true,
     ownMcpOverHttp: true,
-    sessionSetupParams: (_init, _system, servers = [], cwd) => ({ mcpServers: servers.map((server) => fxMcpServer(server, cwd)) }),
+    sessionSetupParams: (_init, _system, servers = [], cwd, env) => ({ mcpServers: servers.map((server) => fxMcpServer(server, cwd, env)) }),
     resumeMethod: "resume",
     closeBeforeLiveLoad: true,
     elicitation: { parseForm: fxQuestions },

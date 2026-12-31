@@ -114,6 +114,14 @@ export class EngineHomes {
     return { ...homed, shared, signInFolders: linked };
   }
 
+  /** Takes back sign-in copies left unbound for temp-file + rename engines once the child process has exited. */
+  afterExit(homed: HomedSpawn): void {
+    if (!this.#setup) return;
+    const unbound = homed.shared.filter((file) => file.noBind);
+    if (!unbound.length) return;
+    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0 });
+  }
+
   #own(setup: EngineHomesSetup, audience: Audience): boolean {
     return setup.ownAudience ? setup.ownAudience(audience) : audienceMember(audience) !== null;
   }

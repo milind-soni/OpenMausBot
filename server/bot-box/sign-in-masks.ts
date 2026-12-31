@@ -29,27 +29,51 @@ export function serverOnlyHomePaths(home: string, dataDir: string, fs: SignInFil
     .filter((path): path is string => path !== null && under(path, realHome) && !under(path, realData) && fs.isDirectory(path));
 }
 
+function expandEnvPath(value: string | undefined, home: string): string | null {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  if (trimmed === "~") return home;
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) return join(home, trimmed.slice(2));
+  if (trimmed === "$HOME" || trimmed === "${HOME}") return home;
+  if (trimmed.startsWith("$HOME/") || trimmed.startsWith("$HOME\\")) return join(home, trimmed.slice(6));
+  if (trimmed.startsWith("${HOME}/") || trimmed.startsWith("${HOME}\\")) return join(home, trimmed.slice(8));
+  return isAbsolute(trimmed) ? trimmed : null;
+}
+
 /** Only paths that exist now: bubblewrap makes a missing mount target, which in a read-write HOME would leave an empty
  * sign-in file on the server's own disk. Real paths, so a link into HOME is masked where it points; returned under HOME
  * as the box has it. */
-export function signInMasks(input: { home: string; dataDir: string; env: Record<string, string | undefined>; engine?: string | null }, fs: SignInFiles = files): SignInMasks {
+export function signInMasks(input: {
+  home: string;
+  dataDir: string;
+  env: Record<string, string | undefined>;
+  engine?: string | null;
+  instanceEnvs?: readonly Record<string, string | undefined>[];
+}, fs: SignInFiles = files): SignInMasks {
   const home = fs.realpath(input.home) ?? resolve(input.home), dataDir = fs.realpath(input.dataDir) ?? resolve(input.dataDir);
   const spawnHome = input.env.HOME && isAbsolute(input.env.HOME) ? input.env.HOME : input.home;
   const lexical = (path: string) => under(resolve(path), resolve(input.home)) ? join(home, relative(resolve(input.home), resolve(path))) : resolve(path);
   const inHome = (path: string) => under(path, home) && !under(path, dataDir);
   const bases = (folder: EngineFolder): string[] => {
     const defaultBase = join(home, folder.home);
-    const named = folder.env ? input.env[folder.env] : undefined;
-    const customBase = named && isAbsolute(named) ? lexical(named) : null;
-    return customBase && customBase !== defaultBase ? [defaultBase, customBase] : [defaultBase];
+    const out = [defaultBase];
+    if (!folder.env) return out;
+    for (const source of [input.env, ...(input.instanceEnvs ?? [])]) {
+      const envHome = source.HOME && isAbsolute(source.HOME) ? source.HOME : spawnHome;
+      const expanded = expandEnvPath(source[folder.env], envHome);
+      if (!expanded) continue;
+      const customBase = lexical(expanded);
+      if (!out.includes(customBase)) out.push(customBase);
+    }
+    return out;
   };
   const fileCandidates = ENGINE_FOLDERS.flatMap((folder) => bases(folder).flatMap((base) => folder.shared.map((name) => join(base, name))));
   const folderCandidates = ENGINE_FOLDERS.flatMap((folder) => bases(folder).flatMap((base) => (folder.folders ?? []).map((name) => join(base, name))));
   const ownFiles = new Set<string>(), ownFolders = new Set<string>(), aliases = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
     if (!input.engine || !folder.drivers.includes(input.engine)) continue;
-    const named = folder.env ? input.env[folder.env] : undefined;
-    const base = named && isAbsolute(named) ? named : join(spawnHome, folder.home);
+    const named = folder.env ? expandEnvPath(input.env[folder.env], spawnHome) : null;
+    const base = named ?? join(spawnHome, folder.home);
     for (const name of folder.shared) {
       const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
       // Security: the folders are a bot's to write, so a link is followed only to this same file in HOME (MausBot's own
@@ -77,6 +101,11 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   for (const alias of folderCandidates) {
     const real = fs.realpath(alias);
     if (!real || !inHome(real) || !fs.isDirectory(real)) continue;
+    // Security: a symlink planted in writable HOME must never hide HOME, an ancestor of dataDir/alias, or own auth.
+    const unsafeAncestor = real === home || under(home, real) || under(dataDir, real)
+      || (real !== alias && under(alias, real))
+      || own.some((path) => under(path, real)) || [...ownFolders].some((path) => under(path, real));
+    if (unsafeAncestor) continue;
     aliases.add(alias);
     if (!ownFolders.has(real) && !hidden.includes(real)) hidden.push(real);
   }

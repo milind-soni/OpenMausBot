@@ -82,8 +82,8 @@ export interface BoxRequest {
   /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has
    * but the team's sign-in folders (`signInFolders`). */
   home?: string;
-  /** Files bound read-write over their names in `home`: the team's engine sign-ins. */
-  shared?: ReadonlyArray<{ source: string; target: string }>;
+  /** Files bound read-write over their names in `home`: the team's engine sign-ins (unless `noBind`, kept as copies so rename works). */
+  shared?: ReadonlyArray<{ source: string; target: string; noBind?: boolean }>;
   /** The team's sign-in folders that `home` links to (engine-homes/sign-ins.ts), each bound read-write at its own path so
    * the link reaches it and an engine can rename a refresh into it. */
   signInFolders?: ReadonlyArray<{ source: string; target: string; noSymlink?: boolean }>;
@@ -333,7 +333,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   for (const path of request.rw ?? []) if (!covered(resolve(path))) rw(resolve(path));
   if (ownHome) {
     for (const file of request.shared ?? []) {
-      if (under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
+      if (!file.noBind && under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
     }
     for (const folder of request.signInFolders ?? []) {
       if (!under(resolve(folder.target), ownHome)) continue;
@@ -400,7 +400,11 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     const inHome = (path: string) => under(path, home) && !under(path, dataDir);
     for (const file of signIns.own) if (inHome(file)) mounts.push({ kind: "bind", source: file, target: file, optional: true });
     for (const file of signIns.masked) if (inHome(file)) mounts.push({ kind: "mask", target: file });
-    for (const folder of signIns.hidden) if (inHome(folder)) mounts.push({ kind: "tmpfs", target: folder });
+    for (const folder of signIns.hidden) {
+      if (inHome(folder) && folder !== home && !under(dataDir, folder) && (!cwd || !under(cwd, folder)) && !signIns.own.some((file) => under(file, folder))) {
+        mounts.push({ kind: "tmpfs", target: folder });
+      }
+    }
   }
 
   const options = ["--unshare-user", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent", "--hostname", BOX_HOSTNAME];

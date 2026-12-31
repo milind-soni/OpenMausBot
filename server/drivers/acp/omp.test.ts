@@ -103,14 +103,30 @@ describe("OMP ACP driver", () => {
     expect(instance.modelsUnconfirmed).toBe(true);
   });
 
-  it("does not treat fx's Vercel credentials as an OMP provider key", async () => {
-    const { instance } = await create({
-      ...Object.fromEntries(PROVIDER_CREDENTIAL_ENV.map((name) => [name, ""])),
-      AI_GATEWAY_API_KEY: "fixture", VERCEL_OIDC_TOKEN: "fixture",
+  it("passes AI_GATEWAY_API_KEY to OMP while stripping and ignoring VERCEL_OIDC_TOKEN", async () => {
+    const cleared = Object.fromEntries(PROVIDER_CREDENTIAL_ENV.map((name) => [name, ""]));
+    const { instance: oidcOnly, recorder: oidcRecorder } = await create({ ...cleared, VERCEL_OIDC_TOKEN: "oidc-fixture" });
+    const oidcSnapshot = await oidcOnly.snapshot();
+    expect(oidcSnapshot).toMatchObject({ state: "available", authenticated: true });
+    expect(oidcSnapshot.account).toBeUndefined();
+    const { turnId: oidcTurn } = await oidcOnly.adapter.sendTurn({ threadId: "omp-oidc", text: "hi", approvalMode: "ask" });
+    await oidcRecorder.until((event) => event.type === "turn.completed" && event.turnId === oidcTurn);
+    expect(JSON.parse(readFileSync(join(scratch, "launch.json"), "utf8")).env.VERCEL_OIDC_TOKEN).toBeUndefined();
+    oidcRecorder.stop();
+    await oidcOnly.dispose();
+
+    const { instance: gateway, recorder: gatewayRecorder } = await create({
+      ...cleared,
+      AI_GATEWAY_API_KEY: "gateway-fixture-key",
+      VERCEL_OIDC_TOKEN: "oidc-fixture",
     });
-    const snapshot = await instance.snapshot();
-    expect(snapshot).toMatchObject({ state: "available", authenticated: true });
-    expect(snapshot.account).toBeUndefined();
+    const gatewaySnapshot = await gateway.snapshot();
+    expect(gatewaySnapshot).toMatchObject({ state: "available", authenticated: true, account: { method: "api-key" } });
+    const { turnId: gwTurn } = await gateway.adapter.sendTurn({ threadId: "omp-gw", text: "hi", approvalMode: "ask" });
+    await gatewayRecorder.until((event) => event.type === "turn.completed" && event.turnId === gwTurn);
+    const launch = JSON.parse(readFileSync(join(scratch, "launch.json"), "utf8"));
+    expect(launch.env.AI_GATEWAY_API_KEY).toBe("gateway-fixture-key");
+    expect(launch.env.VERCEL_OIDC_TOKEN).toBeUndefined();
   });
 
   it("runs `omp acp` with its local credentials and the picked model", async () => {

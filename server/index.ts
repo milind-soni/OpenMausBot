@@ -744,8 +744,8 @@ if (CLOUD_HOME) {
 holdIncludedServices(CLOUD_ENV);
 for (const key of CLOUD_HOME_SECRET_KEYS) delete process.env[key];
 const HOSTED_WORKSPACE = hostedWorkspaceConfigured(); const DESKTOP_MANAGED = process.env.OMB_DESKTOP_PARENT === "1";
-let boxAllow: () => readonly string[] | undefined = () => undefined;
-await startBotBoxAtBoot({ dataDir: DATA_DIR, port: PORT, webhookPort: WEBHOOK_PORT, selfHosted: !CLOUD_HOME && !HOSTED_WORKSPACE && !DESKTOP_MANAGED, allow: () => boxAllow() }); // The bot box (server/bot-box): on a Cloud home every bot turn runs in it, decided before any engine starts.
+let boxAllow: () => readonly string[] | undefined = () => undefined, boxInstanceEnvs: () => readonly Record<string, string | undefined>[] = () => [];
+await startBotBoxAtBoot({ dataDir: DATA_DIR, port: PORT, webhookPort: WEBHOOK_PORT, selfHosted: !CLOUD_HOME && !HOSTED_WORKSPACE && !DESKTOP_MANAGED, allow: () => boxAllow(), instanceEnvs: () => boxInstanceEnvs() }); // The bot box (server/bot-box): on a Cloud home every bot turn runs in it, decided before any engine starts.
 if (CLOUD_HOME && Object.keys(CLOUD_SECRETS).length === 0) {
   console.warn("cloud home: its secrets came in this process's environment, which anything running as the same user can read in /proc; start it with cloud-home-start");
 }
@@ -799,7 +799,7 @@ let companionMutationToken: string | undefined = DESKTOP_MANAGED ? "" : undefine
 const FALLBACK_PUBLIC_URL = process.env.OMB_PUBLIC_URL?.trim().replace(/\/+$/, "") || null; const tailnetShare = createTailnetShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), log: (line) => console.log(line) }); const lanShare = createLanShare({ port: PORT, primaryAddress: () => server.address(), handle: (req, res) => handleRequest(req, res), attach: (listener, handle) => upgrades.attach(listener, handle), wanted: () => (managedPolicy.remoteAccessRefusal() ? [] : sessions.homeAddresses()), log: (line) => console.log(line) });
 const cfg = loadConfig(); boxAllow = () => cfg.browserEngine?.egress?.allow;
 const hostedModels = hostedModelPolicy(DATA_DIR);
-const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg);
+const providerConfigs = () => hostedModels ? hostedModels.configs() : instanceConfigs(cfg); boxInstanceEnvs = () => Object.values(providerConfigs()).map((instance) => instanceEnvironment(process.env, instance));
 const decorateHostedProvider = hostedModels ? (instance: ProviderInstance) => hostedModels.decorate(instance) : undefined;
 if (hostedModels) {
   const selection = hostedModels.select(cfg.defaultModelSelection);

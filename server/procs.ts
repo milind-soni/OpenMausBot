@@ -461,6 +461,7 @@ export function spawnCli(
   child.once("error", (error: NodeJS.ErrnoException) => { if (!child.pid) refused(error.code); });
   // The broker token minted for this process dies with it.
   if (boxed?.token) child.once("exit", boxed.release);
+  if (homed) child.once("exit", () => engineHomes.afterExit(homed));
   if (github) { child.once("exit", github.release); child.once("error", () => { if (!child.pid) github.release(); }); }
   if (process.platform !== "win32") cliGroups.add(child);
   if ((process.platform === "linux" || process.platform === "darwin") && child.pid) {
@@ -490,7 +491,7 @@ export function execCliBoxed(
   cli: string,
   args: string[],
   opts: { env: NodeJS.ProcessEnv | Record<string, string | undefined>; cwd?: string; timeout: number; maxBuffer?: number; box: NonNullable<BoxSpawnOptions["box"]> },
-  cb: (err: (Error & { code?: number | string | null; killed?: boolean }) | null, stdout: string, stderr: string) => void,
+  cb: (err: (Error & { code?: number | string | null; killed?: boolean; signal?: NodeJS.Signals | null }) | null, stdout: string, stderr: string) => void,
 ): void {
   const limit = opts.maxBuffer ?? 1024 * 1024;
   let child: ChildProcessByStdio<Writable, Readable, Readable>;
@@ -502,7 +503,7 @@ export function execCliBoxed(
   }
   child.stdin.end();
   let stdout = "", stderr = "", done = false, timedOut = false;
-  const finish = (err: (Error & { code?: number | string | null; killed?: boolean }) | null) => {
+  const finish = (err: (Error & { code?: number | string | null; killed?: boolean; signal?: NodeJS.Signals | null }) | null) => {
     if (done) return;
     done = true;
     clearTimeout(timer);
@@ -518,9 +519,9 @@ export function execCliBoxed(
   }, opts.timeout);
   timer.unref?.();
   child.once("error", (error) => finish(error));
-  child.once("close", (code) => {
+  child.once("close", (code, signal) => {
     if (timedOut) finish(cutOffError(cli, opts.timeout));
-    else finish(code === 0 ? null : Object.assign(new Error(`${cli} exited with code ${code}`), { code }));
+    else finish(code === 0 ? null : Object.assign(new Error(signal ? `${cli} killed by ${signal}` : `${cli} exited with code ${code}`), { code, ...(signal ? { signal } : {}) }));
   });
 }
 
