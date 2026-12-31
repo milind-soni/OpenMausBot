@@ -1,6 +1,6 @@
 // Per-agent isolated JSONL stores with cross-process directory locking and read-only migration from legacy flat stores.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
@@ -12,7 +12,7 @@ import type {
   LocalAgentStoreRunEvents,
   LocalAgentStoreRuns,
 } from "@cursor/sdk";
-import { isWindowsSharingRace, retryWindowsSharing, RM_RETRY_OPTIONS, sleep } from "./fs-retry.ts";
+import { isWindowsSharingRace, retryWindowsSharing, rmSyncWithRetry, sleep } from "./fs-retry.ts";
 
 export type GrokBuildStore = NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
 export type JsonlStoreCtor = new (rootDir: string) => GrokBuildStore;
@@ -518,7 +518,7 @@ export async function prepareResumeStore(
         await commitMigration(stagingDir, dir);
       } finally {
         try {
-          rmSync(stagingDir, { recursive: true, force: true, ...RM_RETRY_OPTIONS });
+          rmSyncWithRetry(stagingDir, { recursive: true });
         } catch {
         }
       }

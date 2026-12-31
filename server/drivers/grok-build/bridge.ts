@@ -2,7 +2,7 @@
 // `@cursor/sdk`. OpenMausBot starts it like any ACP engine, so the bot box, engine homes and its MCP servers apply.
 //   bridge.js [--sandbox on|off] [--auto-review on|off] [--settings user,team,…] [--model <id>] [--sdk-dir <dir>]
 //   bridge.js login [--sdk-dir <dir>]   the SDK's own browser sign-in; the minted key goes to $OMB_GROK_BUILD_DIR/pending.json only
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +11,7 @@ import type { CursorConfigureOptions, SettingSource, StoredSdkCredentials } from
 import { readStdioLines } from "../../stdio-lines.ts";
 import { followParent } from "../follow-parent.ts";
 import { AgentHost, BridgeError, type GrokBuildSdk, type GrokBuildToolSelection } from "./agent-host.ts";
-import { renameSyncWithRetry, RM_RETRY_OPTIONS } from "./fs-retry.ts";
+import { renameSyncWithRetry, rmSyncWithRetry } from "./fs-retry.ts";
 
 const KEY_ENV = ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"];
 const SETTING_SOURCES: readonly SettingSource[] = ["project", "user", "team", "mdm", "plugins"];
@@ -65,7 +65,7 @@ async function login(sdk: SdkModule, directory: string | undefined): Promise<voi
   // to OpenMausBot's file for this instance and nowhere else (not the SDK's default ~/.cursor/sdk/auth.json).
   const store = {
     load: async () => undefined,
-    clear: async () => { rmSync(out, { force: true, ...RM_RETRY_OPTIONS }); },
+    clear: async () => { rmSyncWithRetry(out); },
     save: async (credentials: StoredSdkCredentials) => {
       const staged = `${out}.${process.pid}.tmp`;
       try {
@@ -75,7 +75,7 @@ async function login(sdk: SdkModule, directory: string | undefined): Promise<voi
         renameSyncWithRetry(staged, out);
       } catch (error) {
         try {
-          rmSync(staged, { force: true, ...RM_RETRY_OPTIONS });
+          rmSyncWithRetry(staged);
         } catch {
         }
         throw error;

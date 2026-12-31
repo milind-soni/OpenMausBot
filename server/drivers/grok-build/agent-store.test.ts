@@ -334,7 +334,8 @@ describe("Grok Build migration commit", () => {
       const cleanup = vi.spyOn(syncFs, "rmSync").mockImplementationOnce(() => { throw errno("EBUSY"); });
       const store = await resume();
       expect(rename).toHaveBeenCalledTimes(1);
-      expect(cleanup).toHaveBeenCalledWith(rename.mock.calls[0]![0], { recursive: true, force: true, maxRetries: 5, retryDelay: 25 });
+      expect(cleanup).toHaveBeenCalledWith(rename.mock.calls[0]![0], { recursive: true, force: true });
+      expect(cleanup).toHaveBeenCalledTimes(platform === "win32" ? 2 : 1);
       expect(await store.agents.get({ agentId: agent.agentId })).toMatchObject({ cwd: "winner" });
     });
   });

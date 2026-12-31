@@ -1,8 +1,7 @@
-import { renameSync } from "node:fs";
+import { renameSync, rmSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
 export { sleep };
-export const RM_RETRY_OPTIONS = { maxRetries: 5, retryDelay: 25 } as const;
 
 /** Windows can refuse to open, rename or remove a path until another handle finishes closing. */
 export function isWindowsSharingRace(code: string | undefined, platform: NodeJS.Platform = process.platform): boolean {
@@ -24,19 +23,33 @@ export async function retryWindowsSharing(attempts: number, operation: () => Pro
   }
 }
 
-export function renameSyncWithRetry(
-  from: string,
-  to: string,
-  rename: (from: string, to: string) => void = renameSync,
-  platform: NodeJS.Platform = process.platform,
-): void {
+function retryWindowsSharingSync(operation: () => void, platform: NodeJS.Platform = process.platform): void {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      rename(from, to);
+      operation();
       return;
     } catch (error) {
       if (attempt >= 6 || !isWindowsSharingRace((error as NodeJS.ErrnoException).code, platform)) throw error;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, backoffMs(attempt));
     }
   }
+}
+
+export function renameSyncWithRetry(
+  from: string,
+  to: string,
+  rename: (from: string, to: string) => void = renameSync,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  retryWindowsSharingSync(() => rename(from, to), platform);
+}
+
+// Node <= 24.20's native rmSync retry divides retryDelay by 1000 as an integer and skips Windows sharing violations.
+export function rmSyncWithRetry(
+  path: string,
+  options?: { recursive?: boolean },
+  remove: (path: string, options: { force: true; recursive?: boolean }) => void = rmSync,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  retryWindowsSharingSync(() => remove(path, { force: true, ...options }), platform);
 }

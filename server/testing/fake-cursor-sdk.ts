@@ -163,14 +163,20 @@ export const Agent = {
   },
 };
 
-function simulateWindowsLogin(busyRenames: number): void {
+function simulateWindowsLogin(busyRenames: number, busyRemoves: number): void {
   Object.defineProperty(process, "platform", { value: "win32" });
   const rename = fs.renameSync;
+  const rm = fs.rmSync;
   fs.chmodSync = () => { throw new Error("Unexpected chmod on Windows"); };
   fs.renameSync = (from, to) => {
     log({ call: "rename" });
     if (busyRenames-- > 0) throw Object.assign(new Error("pending file busy"), { code: "EBUSY" });
     rename(from, to);
+  };
+  fs.rmSync = (target, options) => {
+    log({ call: "rm" });
+    if (busyRemoves-- > 0) throw Object.assign(new Error("staged file busy"), { code: "EPERM" });
+    rm(target, options);
   };
   syncBuiltinESMExports();
 }
@@ -184,7 +190,8 @@ export const Cursor = {
       if (process.env.FAKE_GROK_BUILD_LOGIN_FAIL) throw new NamedError("CursorSdkError", process.env.FAKE_GROK_BUILD_LOGIN_FAIL);
       const credentials = { version: 1, backendUrl: "https://api2.cursor.sh", apiKey: "key_fake_minted_9z9z", email: "person@example.com", apiKeyExpiresAtMs: Date.now() + 86_400_000, createdAtMs: Date.now() };
       const busy = process.env.FAKE_GROK_BUILD_LOGIN_WIN32_BUSY;
-      if (busy) simulateWindowsLogin(Number(busy));
+      const busyRm = process.env.FAKE_GROK_BUILD_LOGIN_WIN32_RM_BUSY;
+      if (busy || busyRm) simulateWindowsLogin(Number(busy ?? 0), Number(busyRm ?? 0));
       await options.store?.save(credentials);
       return { apiKey: credentials.apiKey, email: credentials.email, apiKeyExpiresAtMs: credentials.apiKeyExpiresAtMs };
     },

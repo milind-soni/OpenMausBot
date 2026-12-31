@@ -1,6 +1,6 @@
 // Grok Build: the official `@cursor/sdk` agent, run in an engine process of its own (bridge.ts) that speaks ACP, so
 // OpenMausBot's ACP runtime drives it like its other engines. The sign-in is the SDK's own login, kept per instance.
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, ProviderSnapshot, SendTurnInput } from "../../contracts.ts";
@@ -16,6 +16,7 @@ import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
 import { AcpReportedFailure } from "../acp/failure-words.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { isCorruptCheckpointError } from "./agent-store.ts";
+import { rmSyncWithRetry } from "./fs-retry.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
@@ -278,7 +279,7 @@ export const GrokBuildDriver: ProviderDriver<AcpConfig> = {
       },
       onAuthenticated: async () => { await base.refreshModels?.(); },
     });
-    const dropPending = () => rmSync(pendingCredentialPath(directory), { force: true, maxRetries: 3, retryDelay: 20 });
+    const dropPending = () => rmSyncWithRetry(pendingCredentialPath(directory));
     return {
       ...base,
       get models() { return base.models; },

@@ -279,9 +279,10 @@ describe("Grok Build engine", () => {
 
 describe("Grok Build sign-in", () => {
   it.each([
-    { busy: 1, attempts: 2, status: 0 },
-    { busy: 10, attempts: 6, status: 1 },
-  ])("skips chmod on Windows and cleans up the staged key after $busy busy renames", ({ busy, attempts, status }) => {
+    { busy: 1, busyRm: 0, attempts: 2, rmAttempts: 0, status: 0 },
+    { busy: 10, busyRm: 0, attempts: 6, rmAttempts: 1, status: 1 },
+    { busy: 10, busyRm: 2, attempts: 6, rmAttempts: 3, status: 1 },
+  ])("skips chmod on Windows and cleans up the staged key after $busy busy renames and $busyRm busy removes", ({ busy, busyRm, attempts, rmAttempts, status }) => {
     const directory = join(scratch, "login");
     const login = spawnSync(process.execPath, [join(import.meta.dirname, "bridge.ts"), "login", "--sdk-module", FAKE_SDK], {
       encoding: "utf8",
@@ -292,10 +293,12 @@ describe("Grok Build sign-in", () => {
         FAKE_GROK_BUILD_LOG: join(scratch, "sdk.jsonl"),
         FAKE_GROK_BUILD_LOGIN_MS: "0",
         FAKE_GROK_BUILD_LOGIN_WIN32_BUSY: String(busy),
+        ...(busyRm ? { FAKE_GROK_BUILD_LOGIN_WIN32_RM_BUSY: String(busyRm) } : {}),
       },
     });
     expect(login.status, login.stderr).toBe(status);
     expect(log().filter((entry) => entry.call === "rename")).toHaveLength(attempts);
+    expect(log().filter((entry) => entry.call === "rm")).toHaveLength(rmAttempts);
     expect(readdirSync(directory)).toEqual(status === 0 ? ["pending.json"] : []);
     if (status !== 0) expect(login.stderr).toContain("pending file busy");
   });
