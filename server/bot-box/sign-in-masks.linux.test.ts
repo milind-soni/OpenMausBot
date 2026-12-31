@@ -81,4 +81,26 @@ describe.skipIf(!available)(`sign-in masks in a real box (${available ? "bubblew
     expect(readdirSync(home)).not.toContain(".grok");
     expect(readdirSync(home)).not.toContain(".gemini");
   }, 60_000);
+
+  it("an fx bot on a My Cloud renames auth.json into place without EBUSY, while other engines still cannot read it", () => {
+    const fxAuth = join(home, ".fx", "auth.json");
+    put(fxAuth, '{"token":"fx-1"}');
+    try {
+      const fxOut = runInBox("fxAgent", [
+        `cat "${fxAuth}"; echo`,
+        `printf '%s' '{"token":"fx-2"}' > "${home}/.fx/.auth.json.tmp" && mv "${home}/.fx/.auth.json.tmp" "${fxAuth}" && echo FX-RENAMED || echo FX-RENAME-REFUSED`,
+      ].join("\n"));
+      expect(fxOut).toContain('"token":"fx-1"');
+      expect(fxOut).toContain("FX-RENAMED");
+      expect(readFileSync(fxAuth, "utf8")).toBe('{"token":"fx-2"}');
+
+      for (const other of ["ompAgent", "claudeAgent"]) {
+        const otherOut = runInBox(other, `cat "${fxAuth}"; echo " OTHER-END"`);
+        expect(otherOut, other).not.toContain("fx-2");
+        expect(otherOut, other).toContain(" OTHER-END");
+      }
+    } finally {
+      rmSync(join(home, ".fx"), { recursive: true, force: true });
+    }
+  }, 60_000);
 });

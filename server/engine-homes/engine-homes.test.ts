@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -85,6 +85,33 @@ describe("engine homes at run time", () => {
     homes.within("t-owner", () => homes.forSpawn(env));
     expect(existsSync(join(bob, ".fx", "credentials"))).toBe(false);
     expect(existsSync(join(owner, ".fx", "credentials"))).toBe(false);
+  });
+
+  it("refuses a symlinked audience .fx directory during forSpawn and afterExit so outside host files stay untouched", () => {
+    if (process.platform === "win32") return;
+    const outside = join(root, "outside-host");
+    mkdirSync(join(outside, "credentials"), { recursive: true });
+    writeFileSync(join(outside, "credentials", "keep.json"), '{"keep":"cred"}');
+    writeFileSync(join(outside, "auth.json"), '{"keep":"auth"}');
+    const teamAuth = join(home, ".fx", "auth.json");
+    mkdirSync(join(home, ".fx", "credentials"), { recursive: true });
+    writeFileSync(teamAuth, '{"team":"fx"}');
+    writeFileSync(join(home, ".fx", "credentials", "acct.json"), '{"team":"acct"}');
+    const older = new Date(Date.now() - 60_000);
+    utimesSync(teamAuth, older, older);
+
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const bobHome = audienceHome(dataDir, "member:p_bob");
+    mkdirSync(bobHome, { recursive: true });
+    symlinkSync(outside, join(bobHome, ".fx"));
+
+    const homed = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    homes.afterExit(homed);
+    expect(readFileSync(join(outside, "credentials", "keep.json"), "utf8")).toBe('{"keep":"cred"}');
+    expect(existsSync(join(outside, "credentials", "acct.json"))).toBe(false);
+    expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe('{"keep":"auth"}');
+    expect(readFileSync(teamAuth, "utf8")).toBe('{"team":"fx"}');
   });
 
   it("wrap every turn, keep-warm ping and warm summary in its conversation", async () => {

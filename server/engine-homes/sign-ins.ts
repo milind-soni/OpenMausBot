@@ -4,9 +4,11 @@
 // takes the newest settled copy back into the team's file.
 // An engine that renames each refresh into a folder of its own (EngineFolder.folders) gets no copies: the audience's
 // folder is a link to the team's, which a box binds at its own path, so every audience reads and refreshes one sign-in.
-import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync, type Stats } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import { under } from "../bot-box/plan.ts";
 import type { SharedFile } from "./layout.ts";
 
 /** A copy written this recently may be half-written by its engine. */
@@ -56,12 +58,29 @@ const whole = (path: string, bytes: Buffer): boolean => {
   try { JSON.parse(bytes.toString("utf8")); return true; } catch { return false; }
 };
 
-function copyInto(target: string, bytes: Buffer, from: Stats): void {
+function copyInto(target: string, bytes: Buffer, from: Stats, targetRoot?: string): boolean {
+  if (!safeTargetParent(target, targetRoot)) return false;
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const temporary = join(dirname(target), `.${basename(target)}.${process.pid}.omb`);
-  writeFileSync(temporary, bytes, { mode: 0o600 });
-  utimesSync(temporary, from.atime, from.mtime);
-  renameSync(temporary, target);
+  if (!safeTargetParent(target, targetRoot)) return false;
+  const temporary = join(dirname(target), `.${basename(target)}.${process.pid}.${randomBytes(8).toString("hex")}.omb`);
+  const fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW, 0o600);
+  let closed = false;
+  try {
+    writeFileSync(fd, bytes);
+    futimesSync(fd, from.atime, from.mtime);
+    closeSync(fd);
+    closed = true;
+    if (!safeTargetParent(target, targetRoot)) {
+      try { rmSync(temporary, { force: true }); } catch {}
+      return false;
+    }
+    renameSync(temporary, target);
+    return true;
+  } catch (error) {
+    if (!closed) try { closeSync(fd); } catch {}
+    try { rmSync(temporary, { force: true }); } catch {}
+    throw error;
+  }
 }
 
 /** In place, so a box that has the team's file bound keeps seeing it. Uses the open descriptor for truncate and timestamps. */
@@ -93,6 +112,63 @@ export interface SyncSignInOptions {
   noFollowSource?: boolean;
   /** Minimum age in ms before an audience copy is taken back; `0` after the writing process has already exited. */
   settledMs?: number;
+  /** Fixed audience home root: refuse any operation when an existing path component below it is not a real directory. */
+  targetRoot?: string;
+}
+
+export type LinkSignInFolderOptions = Pick<SyncSignInOptions, "targetRoot">;
+
+/** Security: verifies every existing component below `root` down to `dir` is a real directory (never a symlink) and
+ * that `dir`'s real path matches its lexical position under `root`. When `root` is omitted, checks `dir` itself. */
+function safeDirChain(dir: string, root?: string): boolean {
+  const resolvedDir = resolve(dir);
+  if (root === undefined) {
+    try {
+      return lstatSync(resolvedDir).isDirectory();
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+  }
+  const resolvedRoot = resolve(root);
+  if (!under(resolvedDir, resolvedRoot)) return false;
+  let rootExists = true;
+  try {
+    if (!lstatSync(resolvedRoot).isDirectory()) return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") rootExists = false;
+    else return false;
+  }
+  if (!rootExists) return true;
+  const relDir = relative(resolvedRoot, resolvedDir);
+  let cursor = resolvedRoot;
+  let dirExists = true;
+  for (const segment of relDir ? relDir.split(sep) : []) {
+    cursor = join(cursor, segment);
+    let info: Stats;
+    try {
+      info = lstatSync(cursor);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        dirExists = false;
+        break;
+      }
+      return false;
+    }
+    if (!info.isDirectory()) return false;
+  }
+  if (!dirExists) return true;
+  const realRoot = real(resolvedRoot);
+  const realDir = real(resolvedDir);
+  return realRoot !== null && realDir !== null && realDir === (relDir ? join(realRoot, relDir) : realRoot);
+}
+
+function safeTargetParent(target: string, root?: string): boolean {
+  const resolvedTarget = resolve(target);
+  if (root !== undefined) {
+    const resolvedRoot = resolve(root);
+    if (!under(resolvedTarget, resolvedRoot) || resolvedTarget === resolvedRoot) return false;
+  }
+  return safeDirChain(dirname(resolvedTarget), root);
 }
 
 /** kimi-code 2.5.2 (revokedTombstone) marks a sign-in its provider refused by emptying both tokens. One audience's copy
@@ -124,24 +200,40 @@ export function syncSignIn(
 ): SignInSync {
   const noFollowSource = options.noFollowSource === true;
   const settledMs = options.settledMs ?? SETTLED_MS;
+  const target = resolve(file.target);
+  const { targetRoot } = options;
+  if (!safeTargetParent(target, targetRoot)) return "same";
   const sourceRead = readRegularFile(file.source, noFollowSource);
   if (sourceRead.kind === "non-regular" && noFollowSource) return "same";
 
-  const targetRead = readRegularFile(file.target, true);
-  let copy = targetRead.kind === "ok" ? targetRead : null;
+  const targetRead = readRegularFile(target, true);
+  const copy = targetRead.kind === "ok" ? targetRead : null;
   if (targetRead.kind === "non-regular") {
-    rmSync(file.target, { recursive: true, force: true });
+    if (!safeTargetParent(target, targetRoot)) return "same";
+    rmSync(target, { recursive: true, force: true });
   }
   if (sourceRead.kind !== "ok") {
     if (!copy) return "same";
-    rmSync(file.target, { force: true });
+    if (!safeTargetParent(target, targetRoot)) return "same";
+    rmSync(target, { force: true });
     return "removed";
   }
 
   let team = sourceRead.stats;
   let teamBytes = sourceRead.bytes;
   let taken: SignInSync = "same";
-  const newest = [file.target, ...peers].map((path) => newerCopy(path, team, now, settledMs)).filter((found) => found !== null)
+  const peerSafe = (path: string): boolean => {
+    const resolvedPeer = resolve(path);
+    if (targetRoot === undefined) return safeTargetParent(resolvedPeer);
+    const rel = relative(resolve(targetRoot), target);
+    const suffix = `${sep}${rel}`;
+    if (resolvedPeer.endsWith(suffix)) {
+      const peerRoot = resolvedPeer.slice(0, resolvedPeer.length - suffix.length);
+      if (peerRoot) return safeTargetParent(resolvedPeer, peerRoot);
+    }
+    return safeTargetParent(resolvedPeer);
+  };
+  const newest = [target, ...peers].filter(peerSafe).map((path) => newerCopy(path, team, now, settledMs)).filter((found) => found !== null)
     .sort((a, b) => b.stats.mtimeMs - a.stats.mtimeMs)[0];
   if (newest) {
     const written = writeInPlace(file.source, newest.bytes, newest.stats, noFollowSource);
@@ -153,7 +245,7 @@ export function syncSignIn(
   const at = (stats: Stats) => Math.floor(stats.mtimeMs);
   if (copy && at(copy.stats) > at(team) && now - copy.stats.mtimeMs < settledMs) return taken;
   if (copy && at(copy.stats) === at(team) && copy.stats.size === team.size && copy.bytes.equals(teamBytes)) return taken;
-  copyInto(file.target, teamBytes, team);
+  if (!copyInto(target, teamBytes, team, targetRoot)) return "same";
   return taken === "same" ? "copied" : taken;
 }
 
@@ -182,11 +274,15 @@ export function linkSignInFolder(
   folder: SharedFile & { noSymlink?: boolean },
   now = Date.now(),
   peerFolders: readonly string[] = [],
+  options: LinkSignInFolderOptions = {},
 ): SignInFolderLink {
-  const found = stat(folder.target, false);
+  const target = resolve(folder.target);
+  const { targetRoot } = options;
+  if (!safeTargetParent(target, targetRoot)) return "refused";
+  const found = stat(target, false);
   if (!stat(dirname(folder.source), true)?.isDirectory()) {
-    if (found?.isSymbolicLink()) rmSync(folder.target, { force: true });
-    else if (folder.noSymlink && found) rmSync(folder.target, { recursive: true, force: true });
+    if (found?.isSymbolicLink()) rmSync(target, { force: true });
+    else if (folder.noSymlink && found) rmSync(target, { recursive: true, force: true });
     return "absent";
   }
   if (folder.noSymlink) {
@@ -194,24 +290,30 @@ export function linkSignInFolder(
     if (sourceInfo && !sourceInfo.isDirectory()) return "refused";
     mkdirSync(folder.source, { recursive: true, mode: 0o700 });
     const existed = found?.isDirectory() === true && !found.isSymbolicLink();
-    if (found && !existed) rmSync(folder.target, { recursive: true, force: true });
-    mkdirSync(dirname(folder.target), { recursive: true, mode: 0o700 });
-    mkdirSync(folder.target, { recursive: true, mode: 0o700 });
+    if (found && !existed) {
+      if (!safeTargetParent(target, targetRoot)) return "refused";
+      rmSync(target, found.isSymbolicLink() ? { force: true } : { recursive: true, force: true });
+    }
+    if (!safeTargetParent(target, targetRoot)) return "refused";
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+    if (!safeTargetParent(target, targetRoot)) return "refused";
+    mkdirSync(target, { recursive: true, mode: 0o700 });
+    if (!safeTargetParent(target, targetRoot) || !safeDirChain(target, targetRoot)) return "refused";
     if (process.platform !== "win32") {
       try { chmodSync(folder.source, 0o700); } catch {}
-      try { chmodSync(dirname(folder.target), 0o700); } catch {}
-      try { chmodSync(folder.target, 0o700); } catch {}
+      try { chmodSync(dirname(target), 0o700); } catch {}
+      try { chmodSync(target, 0o700); } catch {}
     }
     const names = new Set<string>();
     try { for (const name of readdirSync(folder.source)) if (name.endsWith(".json")) names.add(name); } catch {}
-    try { for (const name of readdirSync(folder.target)) if (name.endsWith(".json")) names.add(name); } catch {}
+    try { for (const name of readdirSync(target)) if (name.endsWith(".json")) names.add(name); } catch {}
     for (const name of names) {
       try {
         syncSignIn(
-          { source: join(folder.source, name), target: join(folder.target, name) },
+          { source: join(folder.source, name), target: join(target, name) },
           peerFolders.map((dir) => join(dir, name)),
           now,
-          { noFollowSource: true },
+          { noFollowSource: true, targetRoot: targetRoot ?? target },
         );
       } catch {}
     }
@@ -219,19 +321,24 @@ export function linkSignInFolder(
   }
   mkdirSync(folder.source, { recursive: true, mode: 0o700 });
   const team = real(folder.source);
-  if (found?.isSymbolicLink() && team !== null && real(folder.target) === team) return "same";
+  if (found?.isSymbolicLink() && team !== null && real(target) === team) return "same";
   if (found?.isDirectory()) {
-    for (const name of readdirSync(folder.target)) {
+    for (const name of readdirSync(target)) {
       const teamFile = stat(join(folder.source, name), true);
       if (!teamFile?.isFile()) continue;
-      const newest = newerCopy(join(folder.target, name), teamFile, now, SETTLED_MS);
+      const newest = newerCopy(join(target, name), teamFile, now, SETTLED_MS);
       if (newest) writeInPlace(join(folder.source, name), newest.bytes, newest.stats, false);
     }
   }
-  if (found) rmSync(folder.target, { recursive: true, force: true });
-  mkdirSync(dirname(folder.target), { recursive: true, mode: 0o700 });
+  if (found) {
+    if (!safeTargetParent(target, targetRoot)) return "refused";
+    rmSync(target, found.isSymbolicLink() ? { force: true } : { recursive: true, force: true });
+  }
+  if (!safeTargetParent(target, targetRoot)) return "refused";
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  if (!safeTargetParent(target, targetRoot)) return "refused";
   try {
-    symlinkSync(folder.source, folder.target, process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(folder.source, target, process.platform === "win32" ? "junction" : "dir");
     return "linked";
   } catch {
     return "refused";

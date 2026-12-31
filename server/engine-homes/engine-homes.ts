@@ -106,10 +106,10 @@ export class EngineHomes {
     const peersOf = (target: string) => others.map((dir) => join(dir, relative(home, target)));
     // A folder that could not be linked keeps copies of its sign-ins, bound file by file in a box, as before.
     const linked = homed.signInFolders.filter((folder) => {
-      try { const link = linkSignInFolder(folder, Date.now(), peersOf(folder.target)); return link === "linked" || link === "same"; } catch { return false; }
+      try { const link = linkSignInFolder(folder, Date.now(), peersOf(folder.target), { targetRoot: home }); return link === "linked" || link === "same"; } catch { return false; }
     });
     const shared = [...homed.shared, ...homed.signInFolders.filter((folder) => !linked.includes(folder)).flatMap((folder) => folder.files)];
-    syncSignIns(shared, peersOf);
+    syncSignIns(shared, peersOf, Date.now(), { targetRoot: home });
     settleOwnSignIns(homed.personal, this.#own(setup, setup.audienceOf(threadId)));
     return { ...homed, shared, signInFolders: linked };
   }
@@ -119,7 +119,7 @@ export class EngineHomes {
     if (!this.#setup) return;
     const unbound = homed.shared.filter((file) => file.noBind);
     if (!unbound.length) return;
-    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0 });
+    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0, targetRoot: homed.home });
   }
 
   #own(setup: EngineHomesSetup, audience: Audience): boolean {

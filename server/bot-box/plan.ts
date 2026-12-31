@@ -117,6 +117,9 @@ export interface SignInMasks {
   /** The spawn's own sign-in files, bound over themselves read-write: a refresh then writes in place instead of renaming a
    * new file over the old one, which would lift that file's mask in every other running box. */
   own: readonly string[];
+  /** The spawn's own sign-in files left unbound because the engine replaces them by temp-file + rename (avoiding EBUSY),
+   * tracked so `hidden` tmpfs mounts never cover them or their parent folder. */
+  ownUnbound?: readonly string[];
   /** Other engines' and accounts' sign-in files, each replaced by an empty read-only file. */
   masked: readonly string[];
   /** Folders only the server reads, replaced by an empty private one. */
@@ -398,10 +401,11 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   // Security: last, so no line above puts another engine's or account's sign-in back. Only in the server's HOME.
   if (!ownHome && signIns) {
     const inHome = (path: string) => under(path, home) && !under(path, dataDir);
+    const owned = [...signIns.own, ...(signIns.ownUnbound ?? [])];
     for (const file of signIns.own) if (inHome(file)) mounts.push({ kind: "bind", source: file, target: file, optional: true });
     for (const file of signIns.masked) if (inHome(file)) mounts.push({ kind: "mask", target: file });
     for (const folder of signIns.hidden) {
-      if (inHome(folder) && folder !== home && !under(dataDir, folder) && (!cwd || !under(cwd, folder)) && !signIns.own.some((file) => under(file, folder))) {
+      if (inHome(folder) && folder !== home && !under(dataDir, folder) && (!cwd || !under(cwd, folder)) && !owned.some((file) => under(file, folder))) {
         mounts.push({ kind: "tmpfs", target: folder });
       }
     }

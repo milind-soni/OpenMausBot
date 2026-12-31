@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { linkSignInFolder, SETTLED_MS, syncSignIn } from "./sign-ins.ts";
@@ -220,6 +220,68 @@ describe("the team's sign-in folder in an audience's home", () => {
       expect(readFileSync(team, "utf8")).toBe(credentials("tok-fresh"));
       expect(lstatSync(bob).isFile()).toBe(true);
     }
+  });
+
+  it("never writes through a planted predictable temp-file symlink when copying credentials", () => {
+    if (process.platform === "win32") return;
+    write(team, credentials("tok-safe"));
+    const outsideVictim = join(root, "outside-victim.json");
+    write(outsideVictim, "untouched");
+    mkdirSync(dirname(bob), { recursive: true });
+    const plantedTemp = join(dirname(bob), `.${basename(bob)}.${process.pid}.omb`);
+    symlinkSync(outsideVictim, plantedTemp);
+
+    expect(syncSignIn(files().bob)).toBe("copied");
+    expect(readFileSync(bob, "utf8")).toBe(credentials("tok-safe"));
+    expect(readFileSync(outsideVictim, "utf8")).toBe("untouched");
+    expect(lstatSync(plantedTemp).isSymbolicLink()).toBe(true);
+  });
+
+  it("refuses audience ancestor symlinks under targetRoot (and at dirname(target)) before deleting, chmodding, mkdirring, or copying", () => {
+    if (process.platform === "win32") return;
+    const bobHome = join(root, "bob-home");
+    const outside = join(root, "outside-aws");
+    mkdirSync(bobHome, { recursive: true });
+    write(join(outside, "credentials", "victim.json"), JSON.stringify({ keep: "victim-cred" }));
+    write(join(outside, "auth.json"), JSON.stringify({ keep: "victim-auth" }));
+    chmodSync(outside, 0o755);
+    chmodSync(join(outside, "credentials"), 0o755);
+    symlinkSync(outside, join(bobHome, ".fx"));
+
+    const teamFxCreds = join(root, "server", ".fx", "credentials");
+    const teamFxLogins = join(root, "server", ".fx", "logins");
+    const teamFxAuth = join(root, "server", ".fx", "auth.json");
+    const bobFxCreds = join(bobHome, ".fx", "credentials");
+    const bobFxLogins = join(bobHome, ".fx", "logins");
+    const bobFxAuth = join(bobHome, ".fx", "auth.json");
+
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true }, Date.now(), [], { targetRoot: bobHome })).toBe("refused");
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true })).toBe("refused");
+    expect(syncSignIn({ source: teamFxAuth, target: bobFxAuth }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
+    expect(readFileSync(join(outside, "credentials", "victim.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-cred" }));
+    expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-auth" }));
+
+    write(join(teamFxCreds, "acct.json"), JSON.stringify({ team: "acct" }));
+    write(teamFxAuth, JSON.stringify({ team: "auth" }));
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true }, Date.now(), [], { targetRoot: bobHome })).toBe("refused");
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true })).toBe("refused");
+    expect(linkSignInFolder({ source: teamFxLogins, target: bobFxLogins, noSymlink: true }, Date.now(), [], { targetRoot: bobHome })).toBe("refused");
+    expect(syncSignIn({ source: teamFxAuth, target: bobFxAuth }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
+    expect(statSync(outside).mode & 0o777).toBe(0o755);
+    expect(statSync(join(outside, "credentials")).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(outside, "logins"))).toBe(false);
+    expect(existsSync(join(outside, "credentials", "acct.json"))).toBe(false);
+    expect(readFileSync(join(outside, "credentials", "victim.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-cred" }));
+    expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-auth" }));
+
+    const nestedOutside = join(root, "outside-nested");
+    write(join(nestedOutside, "share", "opencode", "auth.json"), JSON.stringify({ keep: "nested" }));
+    symlinkSync(nestedOutside, join(bobHome, ".local"));
+    const teamOpencode = join(root, "server", ".local", "share", "opencode", "auth.json");
+    const bobOpencode = join(bobHome, ".local", "share", "opencode", "auth.json");
+    write(teamOpencode, JSON.stringify({ team: "opencode" }));
+    expect(syncSignIn({ source: teamOpencode, target: bobOpencode }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
+    expect(readFileSync(join(nestedOutside, "share", "opencode", "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "nested" }));
   });
 });
 

@@ -77,11 +77,11 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
     // (oauth/<name>.lock) has to be one for every audience too.
     folders: ["credentials", "oauth"] },
   // fx 0.0.21 (oauth_session.zig) keeps multi-account entries in logins/<key>.json and tokens in credentials/<id>.json,
-  // opening ~/.fx, logins/, and credentials/ with follow_symlinks=false and mode 0o700. Top-level auth JSON files are
+  // opening ~/.fx, logins/, and credentials/ with follow_symlinks=false and mode 0o700. All top-level auth files are
   // replaced by temp-file + rename, while settings.json stays per-audience.
   { env: "FX_HOME", home: ".fx", drivers: ["fxAgent"],
     shared: ["auth.json", "logins.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json", "api-key", "gemini-api-key"],
-    renameReplaced: ["auth.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json"],
+    renameReplaced: ["auth.json", "logins.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json", "api-key", "gemini-api-key"],
     folders: ["logins", "credentials"],
     noSymlinkFolders: true },
   { env: "DSH_HOME", home: ".dsh", shared: [".credentials.yaml", ".env"], drivers: ["deepseekAgent"] },

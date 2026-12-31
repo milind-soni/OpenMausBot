@@ -74,9 +74,11 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
 
   it("an engine that renames its refresh into its sign-in folder (kimi-code 2.5.2) writes the team's sign-in from the box", () => {
     put(join(serverHome, ".kimi-code", "credentials", "kimi-code.json"), '{"access_token":"at-0","refresh_token":"rt-0"}');
-    for (const folder of homed.signInFolders) expect(linkSignInFolder(folder)).toMatch(/^(?:linked|same)$/);
+    const kimiFolders = homed.signInFolders.filter((folder) => folder.target.includes(".kimi-code"));
+    expect(kimiFolders.length).toBeGreaterThan(0);
+    for (const folder of kimiFolders) expect(linkSignInFolder(folder, Date.now(), [], { targetRoot: homed.home })).toMatch(/^(?:linked|same)$/);
     const kimi = '"$HOME/.kimi-code/credentials"';
-    const output = runInBox({ env: homed.env, home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders }, [
+    const output = runInBox({ env: homed.env, home: homed.home, shared: homed.shared, signInFolders: kimiFolders }, [
       `cat ${kimi}/kimi-code.json; echo`,
       `printf '%s' '{"access_token":"at-1","refresh_token":"rt-1"}' > ${kimi}/.kimi-code.json.tmp && mv ${kimi}/.kimi-code.json.tmp ${kimi}/kimi-code.json && echo RENAMED || echo RENAME-REFUSED`,
       'mkdir "$HOME/.kimi-code/oauth/kimi-code.lock" && echo LOCKED',
@@ -94,7 +96,10 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
     put(teamAuth, '{"token":"fx-0"}');
     const older = new Date(Date.now() - 60_000);
     utimesSync(teamAuth, older, older);
-    syncSignIns(homed.shared);
+    const fxFolders = homed.signInFolders.filter((folder) => folder.target.includes(".fx"));
+    expect(fxFolders.length).toBeGreaterThan(0);
+    for (const folder of fxFolders) expect(linkSignInFolder(folder, Date.now(), [], { targetRoot: homed.home })).toMatch(/^(?:linked|same)$/);
+    syncSignIns(homed.shared, () => [], Date.now(), { targetRoot: homed.home });
     const output = runInBox({ env: homed.env, home: homed.home, shared: homed.shared, signInFolders: homed.signInFolders }, [
       'cat "$HOME/.fx/auth.json"; echo',
       'printf \'{"token":"fx-1"}\' > "$HOME/.fx/.auth.json.tmp" && mv "$HOME/.fx/.auth.json.tmp" "$HOME/.fx/auth.json" && echo FX-RENAMED || echo FX-RENAME-REFUSED',
@@ -102,7 +107,7 @@ describe.skipIf(!available)(`engine homes in a real box (${available ? "bubblewr
     ].join("\n"));
     expect(output).toContain('"token":"fx-0"');
     expect(output).toContain("FX-RENAMED");
-    syncSignIns(homed.shared.filter((file) => file.noBind), () => [], Date.now(), { settledMs: 0 });
+    syncSignIns(homed.shared.filter((file) => file.noBind), () => [], Date.now(), { settledMs: 0, targetRoot: homed.home });
     expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("fx-1");
     expect(existsSync(join(serverHome, ".fx", "settings.json"))).toBe(false);
     expect(JSON.parse(readFileSync(join(owner, ".fx", "settings.json"), "utf8")).mode).toBe("ask");

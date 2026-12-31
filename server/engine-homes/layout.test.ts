@@ -96,12 +96,9 @@ linux("an audience's engine home", () => {
 
   it("plans fx's multi-account login store with private no-symlink folders and keeps settings.json per audience", () => {
     const homed = homedSpawn({ HOME: serverHome }, { dataDir, serverHome, home: bob });
-    const renameReplaced = ["auth.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json"];
+    const renameReplaced = ["auth.json", "logins.json", "chatgpt-auth.json", "grok-auth.json", "google-auth.json", "api-key", "gemini-api-key"];
     for (const file of renameReplaced) {
       expect(homed.shared).toContainEqual({ source: `/data/.fx/${file}`, target: `${bob}/.fx/${file}`, noBind: true });
-    }
-    for (const file of ["logins.json", "api-key", "gemini-api-key"]) {
-      expect(homed.shared).toContainEqual({ source: `/data/.fx/${file}`, target: `${bob}/.fx/${file}` });
     }
     expect(homed.shared.some((file) => file.target.endsWith("/.fx/settings.json"))).toBe(false);
     const fxFolders = homed.signInFolders.filter((folder) => folder.source.startsWith("/data/.fx/"));
@@ -116,14 +113,13 @@ linux("an audience's engine home", () => {
     );
     expect(boxPlan.mounts).toContainEqual({ kind: "bind", source: "/data/.fx/logins", target: `${bob}/.fx/logins`, optional: true });
     expect(boxPlan.mounts).toContainEqual({ kind: "bind", source: "/data/.fx/credentials", target: `${bob}/.fx/credentials`, optional: true });
-    expect(boxPlan.mounts).toContainEqual({ kind: "bind", source: "/data/.fx/logins.json", target: `${bob}/.fx/logins.json`, optional: true });
     for (const file of renameReplaced) {
       expect(boxPlan.mounts.some((mount) => mount.kind === "bind" && mount.target === `${bob}/.fx/${file}`), file).toBe(false);
     }
 
     const custom = homedSpawn({ HOME: serverHome, FX_HOME: "/data/.fx-work" }, { dataDir, serverHome, home: bob });
     expect(custom.env.FX_HOME).toBe(`${bob}/.fx-work`);
-    expect(custom.shared).toContainEqual({ source: "/data/.fx-work/logins.json", target: `${bob}/.fx-work/logins.json` });
+    expect(custom.shared).toContainEqual({ source: "/data/.fx-work/logins.json", target: `${bob}/.fx-work/logins.json`, noBind: true });
     expect(custom.signInFolders).toContainEqual({ source: "/data/.fx-work/credentials", target: `${bob}/.fx-work/credentials`, files: [], noSymlink: true });
 
     const scratch = mkdtempSync(join(tmpdir(), "omb-fx-layout-"));

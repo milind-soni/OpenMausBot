@@ -135,10 +135,18 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
 
   it("only fx can use the saved fx login store and gateway key, and a custom FX_HOME hides the default store", () => {
     const fx = cloud.plan({ env: { HOME: home }, engine: "fxAgent" });
+    const fxMasks = signInMasks({ home, dataDir, env: { HOME: home }, engine: "fxAgent" });
     const other = cloud.plan({ env: { HOME: home }, engine: "ompAgent" });
     for (const file of [signIns.fx, signIns.fxLogins, signIns.fxLoginEntry, signIns.fxCredential, signIns.fxKey]) {
       expect(visibleInBox(fx, file), file).toBe("rw");
       expect(visibleInBox(other, file), file).toBe("none");
+    }
+    expect(fxMasks.folders).toContain(join(home, ".fx"));
+    expect(fx.mounts).toContainEqual({ kind: "bind", source: join(home, ".fx"), target: join(home, ".fx"), optional: true });
+    for (const file of [signIns.fx, signIns.fxLogins, signIns.fxKey]) {
+      expect(fxMasks.own, file).not.toContain(file);
+      expect(fxMasks.ownUnbound, file).toContain(file);
+      expect(fx.mounts.some((mount) => mount.kind === "bind" && mount.target === file), file).toBe(false);
     }
     expect(visibleInBox(fx, signIns.gemini)).toBe("none");
 
@@ -225,6 +233,23 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     symlinkSync(join(planted.home, ".claude"), join(planted.home, ".fx", "logins"));
     const claudePlan = planted.plan({ env: { HOME: planted.home }, engine: "claudeAgent" });
     expect(visibleInBox(claudePlan, planted.signIns.claude)).toBe("rw");
+
+    rmSync(join(planted.home, ".fx", "logins"), { recursive: true, force: true });
+    rmSync(join(planted.home, ".fx", "credentials"), { recursive: true, force: true });
+    const otherFxHome = join(planted.home, ".fx-other");
+    mkdirSync(otherFxHome, { recursive: true });
+    symlinkSync(join(planted.home, ".fx"), join(otherFxHome, "logins"));
+    const fxMasks = signInMasks({
+      home: planted.home, dataDir: planted.dataDir, env: { HOME: planted.home }, engine: "fxAgent",
+      instanceEnvs: [{ FX_HOME: otherFxHome }],
+    });
+    expect(fxMasks.hidden).not.toContain(join(planted.home, ".fx"));
+    const fxDirectPlan = planBox(
+      planted.setup,
+      { command: "fx", args: ["acp"], cwd: planted.cwd, env: { HOME: planted.home }, engine: "fxAgent" },
+      { folders: [], own: [], ownUnbound: [planted.signIns.fx], masked: [], hidden: [join(planted.home, ".fx")] },
+    );
+    expect(visibleInBox(fxDirectPlan, planted.signIns.fx)).toBe("rw");
     expect(visibleInBox(claudePlan, planted.signIns.codex)).toBe("none");
 
     const relocated = join(planted.home, ".real-fx-logins");
@@ -283,6 +308,41 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     const muse = linked.plan({ env: { HOME: linked.home }, engine: "museCode" });
     expect(visibleInBox(muse, join(real, "muse", "auth.json"))).toBe("rw");
     expect(visibleInBox(linked.plan({ env: { HOME: linked.home }, engine: "claudeAgent" }), join(real, "muse", "auth.json"))).toBe("none");
+
+    for (const configuredXdg of ["~/dotfiles/config", real]) {
+      const museWithEnv = planBox(
+        linked.setup,
+        { command: "muse", args: [], cwd: linked.cwd, env: { HOME: linked.home }, engine: "museCode" },
+        signInMasks({
+          home: linked.home, dataDir: linked.dataDir, env: { HOME: linked.home }, engine: "museCode",
+          instanceEnvs: [{ XDG_CONFIG_HOME: configuredXdg }],
+        }),
+      );
+      expect(visibleInBox(museWithEnv, join(real, "muse", "auth.json")), configuredXdg).toBe("rw");
+      const claudeWithEnv = planBox(
+        linked.setup,
+        { command: "claude", args: [], cwd: linked.cwd, env: { HOME: linked.home }, engine: "claudeAgent" },
+        signInMasks({
+          home: linked.home, dataDir: linked.dataDir, env: { HOME: linked.home }, engine: "claudeAgent",
+          instanceEnvs: [{ XDG_CONFIG_HOME: configuredXdg }],
+        }),
+      );
+      expect(visibleInBox(claudeWithEnv, join(real, "muse", "auth.json")), configuredXdg).toBe("none");
+    }
+
+    const separate = volume("separate-xdg-cloud");
+    put(join(separate.home, ".config-work", "muse", "auth.json"), '{"token":"work-muse"}');
+    rmSync(join(separate.home, ".config", "muse"), { recursive: true, force: true });
+    symlinkSync(join(separate.home, ".config-work", "muse"), join(separate.home, ".config", "muse"));
+    const crossAccountMuse = planBox(
+      separate.setup,
+      { command: "muse", args: [], cwd: separate.cwd, env: { HOME: separate.home }, engine: "museCode" },
+      signInMasks({
+        home: separate.home, dataDir: separate.dataDir, env: { HOME: separate.home }, engine: "museCode",
+        instanceEnvs: [{ XDG_CONFIG_HOME: "~/.config-work" }],
+      }),
+    );
+    expect(visibleInBox(crossAccountMuse, join(separate.home, ".config-work", "muse", "auth.json"))).toBe("none");
 
     const alias = join(root, "home-link");
     symlinkSync(cloud.home, alias);
