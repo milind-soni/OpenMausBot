@@ -199,6 +199,64 @@ Include a stable page and a frame that also has matching controls outside
 the component. The browser can still change between the initial snapshot
 and indexing. Vary the timing and count missed changes separately.
 
+Hold a reply on each side of the snapshot. First let a form's name and
+destination change before the engine reads it. The returned reference should
+work on the first attempt. Then let only the destination change after the
+read. The old reference should stop before sending any input. A new reference
+should work once. Match each case with an unchanged control and the same
+delay. Count unnecessary refusals as losses, even when a retry works.
+
+Run those checks on a page and in embedded documents. Include text fields,
+image and SVG labels, nearby dropdowns, a long list before the target and an
+unrelated field renamed at the same time. Reload a frame while keeping its
+owner. Check which form actually receives each press or edit.
+
+Nest the control two to four levels deep. Include same-origin documents,
+cross-site documents, alternating origins, identical frame titles and many
+siblings. Check the full event list and the final input separately. A field
+may show the right value even if it received an extra empty input first.
+Count the number of calls to Chrome and the time for opening and acting
+separately. Keep the ordinary timing samples free of the deliberate hold.
+
+After the pointer moves, cover the control inside an intermediate document
+just before sending the press. Repeat with a scaled and rotated parent.
+Observe the cover, the intended control and the result of the call. Neither
+element should receive a press or a click. Check these events separately.
+With two rotated parents, Chrome can give a fractional coordinate for
+pointer-down and a whole number for the matching click. Verify that the
+action works once after the cover is removed. Then cover different parts
+of the same control at two levels and leave one edge clear. That edge must
+still work.
+
+Repeat with a button in every sibling document. Place the target last with
+12, 13, 16 and 24 frames. Record frame setup commands, the first edit and
+the first press. Change the form destination after a successful action.
+The old reference should stop even when every frame has a visible control.
+
+While filling a field, have a cross-site child select a different text field
+and immediately blur it before the window gains focus. Check the child's
+selection change, the trusted input events in each document and both final
+values. A reported refusal still counts as a wrong edit if the other field
+changed. Compare with an ordinary fill and an intentional transfer of focus
+after the intended field has received its edit.
+
+Check late presses with two separate recorders. A capture listener already
+registered on the window can see an attempted press before the guard. Record
+that aim separately from events that reach the document or the button. A
+blocked delivery does not guarantee that an earlier listener had no effect.
+
+Delay dispatch for 380 ms after the final position check. Leave the target
+unchanged in one case and put a different button over it in another. The
+unchanged action should work and the cover should receive no input. Cancel a
+press before dispatch and click the new control directly. Check that it can
+receive this independent press. Repeat on the main page and in a frame.
+
+Inside a frame, have pointer entry start a short timer. Wait for it to update
+the page before accepting a trusted click. Repeat with a timer that changes
+the button to a different action. Slow the page timer and the browser check
+together in a disposable frame. A repaint can happen before either timer.
+Record early presses even if the intended button was still present.
+
 The network tests distinguish a connection that never answers from a long
 response on an established connection. The default ten-second deadline applies
 only while connecting. Tests with an explicit connection budget use that budget.
@@ -261,8 +319,10 @@ node --experimental-strip-types scripts/compare-browser-targets.ts \
   base/agent-02.json candidate/agent-02.json
 ```
 
-The comparison rejects a different case order, expectation, timeout or number
-of trials. It exits with status 1 for a previously passing trial that fails or
+The comparison rejects mismatched case orders, expectations, timeouts or
+trial counts. Each sample must have a nonnegative finite action time and
+exactly one observation time. Use the same observation clock for every trial
+in the report. It exits with status 1 for a previously passing trial that fails or
 a new wrong target. A gain elsewhere does not cancel a loss. Inspect the
 individual samples for failures that persist on both versions. Time alone
 does not change the exit status.
@@ -283,6 +343,14 @@ on **both** versions in every measured round. Use the median for a typical
 call and the nearest-rank 95th percentile for slower calls. `totalMs` adds
 `actionMs` to the agent runtime's navigation and snapshot time (`openMs`), or
 to the Chrome driver's `snapshotMs`. A negative time delta is faster.
+
+For each timing group, `paired` counts faster, slower and tied trials. Its
+`medianDelta` is the median of the individual changes in milliseconds. The
+`p50.delta` is the difference between the two overall medians. For example,
+if times of 1, 50 and 100 ms became 51, 49 and 99 ms, two trials improved
+by 1 ms each. The overall median rose by 1 ms. Report both changes with the
+number of comparable pairs. Keep timeouts, refusals and lost actions visible
+when explaining why a pair did not enter the speed comparison.
 
 These cases deliberately include difficult pages. They test the browser
 implementation once given a specific target. Model selection of a target,
