@@ -573,7 +573,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           tools.definitions.push(ASK_USER_TOOL_DEFINITION);
         }
         for (let round = 0; ; round++) {
-          abort.signal.throwIfAborted();
+          abort.signal.throwIfAborted(); if (round > 0 && toolFailed && turn.stepEscalate && model !== turn.stepEscalate) { model = turn.stepEscalate; emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(`Next step on ${model} after a tool failure`) }); }
             // Between rounds, never inside a tool batch.
           unread = turnEntry.asides.splice(0);
           if (unread.length) {

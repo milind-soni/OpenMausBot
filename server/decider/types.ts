@@ -10,9 +10,10 @@ export type OpenRouterApi = "chat" | "decisions";
 export type CustomApi = "systemone" | "decisions" | "chat";
 
 /** turnEffort: Auto effort picks a person's turn's reasoning level; off unless switched on (it waits on the decision and
- * can restart a warm session). */
-export type DeciderJob = "roomRouting" | "inboxTriage" | "turnEffort";
-export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "turnEffort"];
+ * can restart a warm session). turnModel: Auto (task-routed) classifies the turn as light, balanced or deep; off unless
+ * switched on, and a bot still routes by its own heuristic when this job is off. */
+export type DeciderJob = "roomRouting" | "inboxTriage" | "turnEffort" | "turnModel";
+export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "turnEffort", "turnModel"];
 
 /** botDecide: a bot's own `decide` tool call. */
 export type DeciderSeam = DeciderJob | "meetingRouting" | "keyCheck" | "botDecide";

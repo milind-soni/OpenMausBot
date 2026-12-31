@@ -167,6 +167,7 @@ export function DecisionModelSettings() {
   const enabled = decider?.enabled ?? false;
   const roomRouting = decider?.jobs.roomRouting ?? true;
   const turnEffort = decider?.jobs.turnEffort === true;
+  const turnModel = decider?.jobs.turnModel === true;
   const timeouts = decider?.timeouts;
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
@@ -445,6 +446,16 @@ export function DecisionModelSettings() {
               checked={enabled && !included && turnEffort}
               disabled={!enabled || included || switching}
               onClick={() => void patch({ jobs: { turnEffort: !turnEffort } })}
+              className="cursor-pointer"
+            />
+          </SettingRow>
+          <SettingRow title={t("decider.jobs.turnModel")} subtitle={t("decider.jobs.turnModelWait")}>
+            <Switch
+              data-testid="decider-job-turnModel"
+              aria-label={t("decider.jobs.turnModel")}
+              checked={enabled && !included && turnModel}
+              disabled={!enabled || included || switching}
+              onClick={() => void patch({ jobs: { turnModel: !turnModel } })}
               className="cursor-pointer"
             />
           </SettingRow>

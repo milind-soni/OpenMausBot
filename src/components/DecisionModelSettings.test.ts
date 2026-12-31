@@ -146,7 +146,7 @@ describe("DecisionModelSettings", () => {
   it("lists only the jobs that work: no coming-soon rows", () => {
     const view = render();
     for (const label of ["Browser clicks", "Tool selection", "Where work runs", "Coming soon"]) expect(view.html).not.toContain(label);
-    expect(view.switches).toHaveLength(3);
+    expect(view.switches).toHaveLength(4);
   });
 
   it("offers the per-message reasoning effort job, off until switched on, and saves only that job", async () => {

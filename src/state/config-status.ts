@@ -170,7 +170,7 @@ export interface ConfigStatus {
     sharedKey?: boolean;
     included?: boolean;
     enabled: boolean;
-    jobs: { roomRouting: boolean; turnEffort?: boolean };
+    jobs: { roomRouting: boolean; turnEffort?: boolean; turnModel?: boolean };
     /** Who answers in a room meeting. `by`: the person's own Jev key or their Cloud plan; absent when neither is here.
      * `refused`: Cloud said this computer's sign-in gets none. Absent on an older server, or with every decision off. */
     meetings?: { enabled: boolean; by?: "key" | "plan"; refused?: boolean };

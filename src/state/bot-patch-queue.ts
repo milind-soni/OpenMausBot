@@ -34,6 +34,8 @@ export type BotUpdatePatch = Partial<
     | "mayCallPhone"
     | "voiceNoteEveryReply"
     | "xResearch"
+    | "taskRouting"
+    | "taskRoutingTiers"
     | "teamFilesEdit"
     | "toolsOff"
     | "pinned"
