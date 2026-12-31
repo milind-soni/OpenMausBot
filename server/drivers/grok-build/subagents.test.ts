@@ -217,6 +217,24 @@ describe("Grok Build subagents", () => {
     expect(events.at(-1)).toEqual({ type: "subagent.completed", agentId: "active", status: "done", output: "after flush" });
   });
 
+  it("redacts an oversized chunk together with the preceding chunk for active and early deltas", () => {
+    const { events, start, finish, text } = observe();
+    const oversizedTail = "prefix.sk-" + "a".repeat(32) + ".private-tail " + "x".repeat(17_000);
+    text("early", "password=");
+    text("early", oversizedTail);
+    start("early");
+    finish("early");
+    start("active");
+    text("active", "password=");
+    text("active", oversizedTail);
+    finish("active");
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("prefix.");
+    expect(serialized).not.toContain("private-tail");
+    expect(serialized).not.toContain("sk-aa");
+    expect(serialized).toContain("redacted");
+  });
+
   it("bounds early activity by call and delta count, freeing a slot on start", () => {
     const { events, start, text } = observe();
     for (let i = 0; i < 70; i++) text("0", "x");

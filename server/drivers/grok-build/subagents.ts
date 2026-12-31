@@ -17,10 +17,7 @@ interface TrackedTask {
   lastText?: string;
 }
 
-type Activity =
-  | { kind: "text"; text: string; truncated: boolean }
-  | Extract<SubagentEntry, { kind: "tool" }>
-  | { kind: "heartbeat" };
+type Activity = SubagentEntry | { kind: "heartbeat" };
 
 function short(value: unknown, max = 200): string | undefined {
   return typeof value === "string" && value.trim() ? redactSecretsInText(value.trim()).slice(0, max) : undefined;
@@ -39,7 +36,7 @@ function activity(delta: GrokBuildSubagentUpdate): Activity | undefined {
       return { kind: "heartbeat" };
     case "text":
       if (typeof delta.text !== "string" || !delta.text) return;
-      return { kind: "text", ...boundedText(delta.text) };
+      return { kind: "text", text: delta.text };
     case "tool_started":
     case "tool_completed": {
       if (typeof delta.callId !== "string" || !delta.callId) return;
@@ -103,7 +100,7 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
           if (task.truncated) return;
           const next = boundedText(task.rawText + item.text);
           task.rawText = next.text;
-          task.truncated = item.truncated || next.truncated;
+          task.truncated = next.truncated;
           emit({ type: "subagent.updated", agentId, liveText: liveText(task) });
           break;
         }
