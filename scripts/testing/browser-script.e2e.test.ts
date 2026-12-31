@@ -1408,10 +1408,11 @@ describe("a browser script on agent-browser and its Chrome", () => {
   }, 60_000);
 
   run.each([
-    { role: "button", before: true, icon: false }, { role: "button", before: false, icon: false },
-    { role: "textbox", before: true, icon: false }, { role: "textbox", before: false, icon: false },
-    { role: "button", before: false, icon: true },
-  ])("checks a changing page $role (before snapshot = $before, icon = $icon)", async ({ role, before, icon }) => {
+    { role: "button", before: true, icon: false, list: false }, { role: "button", before: false, icon: false, list: false },
+    { role: "textbox", before: true, icon: false, list: false }, { role: "textbox", before: false, icon: false, list: false },
+    { role: "button", before: false, icon: true, list: false },
+    { role: "button", before: false, icon: false, list: true },
+  ])("checks a changing page $role (before snapshot = $before, icon = $icon, list = $list)", async ({ role, before, icon, list }) => {
     const indexed = Promise.withResolvers<void>();
     let armed = false;
     let ready = false;
@@ -1429,10 +1430,12 @@ describe("a browser script on agent-browser and its Chrome", () => {
     const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, method, params, options) {
       const answer = await send.call(this, method, params, options);
       const result = answer as { result?: { value?: { counts?: unknown }; deepSerializedValue?: { value?: { value?: unknown }[] } } };
-      if (armed && method === "Runtime.evaluate" &&
-          (result.result?.value?.counts || (before && typeof result.result?.deepSerializedValue?.value?.[0]?.value === "string"))) {
-        ready = true;
-        indexed.resolve();
+      if (armed && method === "Runtime.evaluate") {
+        if (typeof result.result?.deepSerializedValue?.value?.[0]?.value === "string") ready = true;
+        if (result.result?.value?.counts || (before && ready)) {
+          ready = true;
+          indexed.resolve();
+        }
       }
       return answer;
     });
@@ -1440,7 +1443,8 @@ describe("a browser script on agent-browser and its Chrome", () => {
       await host.call("agent_browser_open", { url: host.fx.page("/warm-report", "<title>Ready</title>") });
       const control = icon ? '<button><span role="img" aria-label="Open report"></span></button>' :
         role === "button" ? "<button>Report</button>" : "<input>";
-      const url = host.fx.page("/report", `<title>Ready</title><div id="report"></div><script>
+      const labels = list ? "<span>Record</span> ".repeat(80) : "";
+      const url = host.fx.page("/report", `<title>Ready</title>${labels}<div id="report"></div><script>
         const area = ${before ? "report" : 'report.attachShadow({ mode: "closed" })'};
         area.innerHTML = '<form action="/one">${control}</form>';
         const target = area.querySelector("input,button");
@@ -1487,6 +1491,7 @@ describe("a browser script on agent-browser and its Chrome", () => {
   run.each([
     "document indexing", "the snapshot reply", "snapshot preparation", "a frame reload",
     "a field rename", "a large snapshot reply", "a nearby rename", "a menu update", "an icon update",
+    "a long list update", "a third frame update",
   ])("checks a closed frame action that changes during %s", async phase => {
     const snapshot = Promise.withResolvers<void>();
     const indexed = Promise.withResolvers<void>();
@@ -1544,7 +1549,8 @@ describe("a browser script on agent-browser and its Chrome", () => {
         menu ? "<label>Month<select><option>April</option><option>May</option></select></label>" : "";
       const caption = phase === "an icon update" ? '<svg role="img" aria-label="Open report" width="24" height="24"></svg>' :
         prior ? "Old report" : "Open report";
-      host.fx.page("/report", `<div id="widget"></div><script>
+      const labels = phase === "a long list update" ? "<span>Record</span> ".repeat(80) : "";
+      host.fx.page("/report", `${labels}<div id="widget"></div><script>
         const root = widget.attachShadow({ mode: "closed" });
         root.innerHTML = '<form action="/one">${rename ? '<input aria-label="Old number">' :
           `<button>${caption}</button>`}</form>${links}${extra}';
@@ -1568,7 +1574,9 @@ describe("a browser script on agent-browser and its Chrome", () => {
         });
       </script>`);
       host.fx.page("/replacement", `<button onclick="parent.postMessage('/two', '*')">Open report</button>`);
-      const url = host.fx.page("/reports", `<title>Ready</title><button>Account</button>
+      const siblings = phase === "a third frame update" ?
+        '<iframe title="Note" srcdoc="Note"></iframe><iframe title="Tip" srcdoc="Tip"></iframe>' : "";
+      const url = host.fx.page("/reports", `<title>Ready</title><button>Account</button>${siblings}
         <iframe id="reports" title="Reports" src="${host.fx.crossSiteUrl("/report")}"></iframe>
         <script>
           addEventListener("message", event => {

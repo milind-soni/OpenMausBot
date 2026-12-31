@@ -381,7 +381,10 @@ const CAPTURE_DOCUMENT = `function capture(document, token, hosts, firstToken) {
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         nodes.add(node);
         if (node.localName === "iframe" && node.checkVisibility({ visibilityProperty: true }) && !node.closest('${HIDDEN}')) frames++;
-        if (hosts && hosts.length < 32 && !node.shadowRoot && canHost(node)) hosts.push(node);
+        if (hosts && hosts.length < 64 && !node.shadowRoot &&
+            (hosts.length < 32 || node.id || !node.hasChildNodes() || node.localName.includes("-")) && canHost(node)) {
+          hosts.push(node);
+        }
         if (node.shadowRoot && !node.closest('${HIDDEN}')) collect(node.shadowRoot);
       }
       for (const element of root.querySelectorAll('${ACTION_SELECTOR}')) {
@@ -441,7 +444,8 @@ const INDEX_FRAME_OWNERS = `function (token, includePage, firstToken) {
     const hosts = [];
     try {
       const child = frame.contentDocument;
-      if (child && !frame.hasAttribute("sandbox") && location.origin !== "null" && child.location.origin === location.origin) {
+      if (child && !frame.hasAttribute("sandbox") && location.origin !== "null" &&
+          (child.location.origin === location.origin || (child.location.protocol === "about:" && child.defaultView?.origin === location.origin))) {
         const captured = capture(child, token, hosts, firstToken);
         if (!captured.focusHost) ({ counts, actions } = captured);
       }
@@ -536,9 +540,9 @@ async function inspectFrame(frames: FrameTree, frameId: string, token: string) {
 
 async function prepareFrames(frames: FrameTree, token: string, signal: AbortSignal) {
   const boxes = await indexFrameOwners(frames, token, true).catch(() => []);
-  if (boxes.length <= 2 && !signal.aborted) {
-    await Promise.allSettled(boxes.map(async box => {
-      if (box.counts && !box.roots.length) return;
+  const targets = boxes.filter(box => !box.counts || box.roots.length);
+  if (targets.length <= 2 && !signal.aborted) {
+    await Promise.allSettled(targets.map(async box => {
       const [target] = await frameTargets(frames, [box.owner]);
       if (!target || signal.aborted) return;
       const { frameId } = target;
@@ -671,7 +675,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
   const pageIndex = frames.world(main).then(async () => {
     if (withFrames !== undefined) return withFrames ? null : indexDocument(frames, main, token);
     const { page, roots } = await inspectFrame(frames, main, token);
-    if (withFrames === undefined && !signal.aborted && !page.loadingUrl && page.frames > 0 && page.frames <= 2) {
+    if (withFrames === undefined && !signal.aborted && !page.loadingUrl && page.frames > 0 && page.frames <= FRAME_LIMIT) {
       pending = prepareFrames(frames, token, signal);
     }
     if (!roots.length || signal.aborted) return page;
