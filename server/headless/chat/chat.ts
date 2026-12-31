@@ -690,7 +690,7 @@ export class Chat {
     if (!place.room && wait?.kind === "approval") return "Answer the approval in MausBot to continue";
     if (running) {
       const who = bot?.name ?? name;
-      if (!steers) return place.room ? `${who} is working. Enter queues your message` : `${who} is working. Sends when this turn finishes`;
+      if (!steers) return place.room ? `${who} is working. Enter queues your message` : `${who} is working. Enter changes the running task`;
       return queued.length ? `${who} is working. Enter sends the queued message into the running turn` : `${who} is working. Enter sends this into the running turn`;
     }
     return conversation.state === "ready" && !conversation.shown.length && !place.room ? `Ask ${name} anything` : `Message ${name}`;

@@ -921,7 +921,8 @@ export type SteerQueueReason = "capacity" | "group-turn";
 
 /** Pending steer-queue chips, as `queuedSteerSnapshot` emits them and the `bot.queued` frame carries them: threadId → queued items. */
 export type BotQueuedMessages = Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; /** The reason in plain words, shown as it is. */ why?: string;
-  /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender }>>;
+  /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender;
+  /** Waiting to change the task already running, rather than to start a new one after the turn. */ modification?: true }>>;
 
 /** Skills library browse surface: one row per library entry, with the bots currently assigned to it. Version is null for locally imported skills. */
 export interface SkillsLibrarySkillWire {

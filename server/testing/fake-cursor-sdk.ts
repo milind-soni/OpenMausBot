@@ -11,6 +11,7 @@
 //   FAKE_GROK_BUILD_LOGIN_MS   how long the login waits before it mints its key (default 50)
 //   FAKE_GROK_BUILD_LOGIN_FAIL the login throws this message
 import { appendFileSync, existsSync } from "node:fs";
+import { steeredWords } from "../task-modification.ts";
 import { randomUUID } from "node:crypto";
 
 type Delta = Record<string, unknown> & { type: string };
@@ -118,7 +119,7 @@ class FakeRun {
   async steer(text: string) {
     log({ call: "steer", text });
     const outcome = process.env.FAKE_GROK_BUILD_STEER ?? "revert_to_followup";
-    if (outcome === "complete_delivered") this.steered.push(text);
+    if (outcome === "complete_delivered") this.steered.push(steeredWords(text));
     return outcome;
   }
 
