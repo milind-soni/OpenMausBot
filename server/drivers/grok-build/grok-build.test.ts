@@ -135,7 +135,7 @@ describe("Grok Build engine", () => {
     expect(done).toMatchObject({ type: "turn.completed", ok: true });
     expect(textOf(turnId)).toBe("Hello from Grok Build");
     const create = log().find((entry) => entry.call === "create")!;
-    expect(create).toMatchObject({ apiKey: true, keyEnd: "ab12", sandbox: false, autoReview: false, store: true, envKeys: [] });
+    expect(create).toMatchObject({ apiKey: true, keyEnd: "ab12", sandbox: false, autoReview: false, store: true, envKeys: [], subagentInherit: false });
     expect(log().find((entry) => entry.call === "send")).toMatchObject({ model: "composer-2.5", text: expect.stringContaining("Say hello.") });
     const tool = recorder!.events.find((event) => event.turnId === turnId && event.type === "item.started" && event.itemType === "tool");
     expect(tool).toMatchObject({ title: "echo hi" });
@@ -160,13 +160,13 @@ describe("Grok Build engine", () => {
     await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
     const selection = { allow: ["native:*"], deny: ["native:generateImage", "native:task"] };
     await turn("First.", { toolScope: selection });
-    expect(log().find((entry) => entry.call === "create")).toMatchObject({ disallowedTools: ["generateImage", "task"], tools: null });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ disallowedTools: ["generateImage", "task"], tools: null, subagentInherit: true });
 
     const started = recorder!.events.find((event) => event.type === "session.started") as { sessionId: string } | undefined;
     await instance!.adapter.stopAll();
     await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Second.", cwd: scratch, approvalMode: "full", model: "composer-2.5", resumeCursor: started!.sessionId, toolScope: selection });
     await recorder!.until((event) => event.type === "turn.completed" && recorder!.events.filter((e) => e.type === "turn.completed").length === 2, 20_000);
-    expect(log().find((entry) => entry.call === "resume")).toMatchObject({ agentId: started!.sessionId, disallowedTools: ["generateImage", "task"] });
+    expect(log().find((entry) => entry.call === "resume")).toMatchObject({ agentId: started!.sessionId, disallowedTools: ["generateImage", "task"], subagentInherit: true });
   });
 
   it("offers only the built-in tools an Allow list names, beside the servers the turn mounts", async () => {
@@ -178,7 +178,51 @@ describe("Grok Build engine", () => {
     expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: ["read", "mcp"], mcpServers: ["agents"] });
 
     await turn("Third.", { threadId: "thread-3", toolScope: { deny: ["native:*"] } });
-    expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: [], disallowedTools: null });
+    expect(log().filter((entry) => entry.call === "create").at(-1)).toMatchObject({ tools: [], disallowedTools: null, subagentInherit: true });
+  });
+
+  it("keeps a task's nested text and read call on the child transcript", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "task" });
+    const { turnId, done } = await turn("Delegate.", { toolScope: { allow: ["native:read", "native:task"] } });
+    expect(done).toMatchObject({ ok: true });
+    expect(log().find((entry) => entry.call === "create")).toMatchObject({ tools: ["read", "task"], subagentInherit: true });
+    const events = recorder!.events.filter((event) => event.turnId === turnId);
+    const child = events.filter((event) => event.type.startsWith("subagent."));
+    expect(child).toMatchObject([
+      { type: "subagent.started", agentId: "task-1", parentItemId: "task-1", description: "Read the brief", prompt: "Summarize the brief", subagentType: "explore", model: "auto" },
+      { type: "subagent.updated", agentId: "task-1", liveText: "Checking the file" },
+      { type: "subagent.updated", agentId: "task-1", liveText: "", entries: [
+        { kind: "text", text: "Checking the file" },
+        { kind: "tool", itemId: "read-1", name: "read brief.md", input: expect.stringContaining("brief.md") },
+      ] },
+      { type: "subagent.updated", agentId: "task-1", entries: [
+        { kind: "tool", itemId: "read-1", name: "read brief.md", ok: true, output: expect.stringContaining("draft") },
+      ] },
+      { type: "subagent.completed", agentId: "task-1", status: "done", output: "Brief reviewed" },
+    ]);
+    expect(events.filter((event) => "itemType" in event && event.itemType === "tool")).toMatchObject([
+      { type: "item.started", itemId: "task-1", title: "Read the brief" },
+      { type: "item.completed", itemId: "task-1", ok: true },
+    ]);
+    expect(textOf(turnId)).toBe("Hello from Grok Build");
+    expect(events.flatMap((event) => event.type === "content.delta" ? [event.delta] : [])).toEqual([
+      "Thinking it over. ", "Hello from Grok Build",
+    ]);
+  });
+
+  it("continues streaming after a task handoff and completes the child immediately before the turn", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "background-task" });
+    const { turnId, done } = await turn("Delegate.");
+    expect(done).toMatchObject({ ok: true });
+    const events = recorder!.events.filter((event) => event.turnId === turnId);
+    const handoff = events.findIndex((event) => event.type === "item.completed" && event.itemId === "task-1");
+    expect(handoff).toBeGreaterThan(-1);
+    expect(events.slice(handoff + 1)).toContainEqual(expect.objectContaining({
+      type: "subagent.updated", agentId: "task-1", liveText: "Background report",
+    }));
+    expect(events.filter((event) => event.type === "subagent.completed")).toHaveLength(1);
+    expect(events.at(-2)).toMatchObject({ type: "subagent.completed", agentId: "task-1", status: "done", output: "Background report" });
+    expect(textOf(turnId)).toBe("Hello from Grok Build");
   });
 
   it("closes a reset session in the shared bridge process, which holds its memory otherwise", async () => {
@@ -231,12 +275,15 @@ describe("Grok Build engine", () => {
   });
 
   it("stops a running turn with the SDK's cancel", async () => {
-    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: join(scratch, "never") });
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: join(scratch, "never"), FAKE_GROK_BUILD_TOOL: "background-task" });
     const { turnId } = await instance!.adapter.sendTurn({ threadId: "thread-1", text: "Long job.", cwd: scratch, approvalMode: "full" });
     await recorder!.until((event) => event.turnId === turnId && event.type === "content.delta" && event.streamKind === "assistant_text", 20_000);
     await instance!.adapter.interruptTurn("thread-1", turnId);
     await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
     expect(log().some((entry) => entry.call === "cancel")).toBe(true);
+    expect(recorder!.events.filter((event) => event.type === "subagent.completed")).toMatchObject([
+      { agentId: "task-1", status: "failed" },
+    ]);
   });
 
   it("steers a message the run takes into the running turn", async () => {

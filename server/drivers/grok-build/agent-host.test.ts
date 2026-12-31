@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JsonlLocalAgentStore, type AgentOptions, type LocalAgentStore, type ModelListItem, type SDKAgent, type SendOptions } from "@cursor/sdk";
 
+import type { ToolScope } from "../../../shared/tool-scope.ts";
 import { ensureDirs } from "../../config.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { AgentHost, type GrokBuildSdk } from "./agent-host.ts";
+import { grokBuildToolOptions } from "./driver.ts";
 
 const PLUS_CATALOG: ModelListItem[] = [
   {
@@ -38,10 +40,11 @@ function fakeSdk(list: () => Promise<ModelListItem[]>) {
   const created: AgentOptions[] = [];
   const sent: SendOptions[] = [];
   const listKeys: (string | undefined)[] = [];
+  const close = vi.fn();
   const agent = {
     agentId: "agent-plus",
     model: { id: "grok-4.7" },
-    close() {},
+    close,
     async reload() {},
     async send(_message: unknown, options: SendOptions) {
       sent.push(options);
@@ -56,7 +59,7 @@ function fakeSdk(list: () => Promise<ModelListItem[]>) {
     },
     Cursor: { models: { async list(options) { listKeys.push(options?.apiKey); return list(); } } },
   };
-  return { sdk, created, sent, listKeys };
+  return { sdk, created, sent, listKeys, close };
 }
 
 function host(sdk: GrokBuildSdk, defaultModel: string): AgentHost {
@@ -64,6 +67,65 @@ function host(sdk: GrokBuildSdk, defaultModel: string): AgentHost {
   out.authenticate("key_plus_1234");
   return out;
 }
+
+describe("AgentHost subagent tool inheritance", () => {
+  it.each<{ scope: ToolScope | undefined; inherit: boolean; native?: string[]; excluded?: string[] }>([
+    { scope: undefined, inherit: false },
+    { scope: {}, inherit: false },
+    { scope: { allow: ["native:*"] }, inherit: false },
+    { scope: { allow: ["native:*", "mcp:a:x"] }, inherit: false },
+    { scope: { deny: ["mcp:a:x"] }, inherit: false },
+    { scope: { allow: ["native:read", "native:task"] }, inherit: true, native: ["read", "task"] },
+    { scope: { allow: ["native:read"] }, inherit: true, native: ["read"] },
+    { scope: { allow: ["mcp:a:x"] }, inherit: true, native: [] },
+    { scope: { allow: [] }, inherit: true, native: [] },
+    { scope: { deny: ["native:*"] }, inherit: true, native: [] },
+    { scope: { deny: ["native:shell"] }, inherit: true, excluded: ["shell"] },
+    { scope: { allow: ["native:*"], deny: ["native:shell"] }, inherit: true, excluded: ["shell"] },
+    {
+      scope: { allow: ["native:read", "native:task", "native:shell"], deny: ["native:shell"] },
+      inherit: true, native: ["read", "task", "shell"], excluded: ["shell"],
+    },
+  ])("sets inheritance to $inherit on create and resume for $scope", async ({ scope, inherit, native, excluded }) => {
+    for (const hasMcp of [false, true]) {
+      const servers = hasMcp ? [{ name: "a", command: "node" }] : [];
+      const selection = grokBuildToolOptions(scope, hasMcp);
+      const fake = fakeSdk(async () => []);
+      const agents = host(fake.sdk, "grok-4.7");
+      const id = await agents.newSession(scratch, servers, selection);
+      agents.close(id);
+      await agents.loadSession(id, scratch, servers, selection);
+      expect(fake.created).toHaveLength(2);
+      for (const options of fake.created) {
+        expect(options.tools).toEqual(native && [...native, ...(hasMcp ? ["mcp"] : [])]);
+        expect(options.disallowedTools).toEqual(excluded);
+        expect(options.local?.subagentInherit).toStrictEqual(inherit ? {} : undefined);
+      }
+    }
+  });
+
+  it("omits inheritance for an empty exclusion list alone", async () => {
+    const fake = fakeSdk(async () => []);
+    await host(fake.sdk, "grok-4.7").newSession(scratch, [], { disallowedTools: [] });
+    expect(fake.created[0]?.local).not.toHaveProperty("subagentInherit");
+  });
+
+  it("replaces the cached agent when restricting shell and again when restoring defaults", async () => {
+    const fake = fakeSdk(async () => []);
+    const agents = host(fake.sdk, "grok-4.7");
+    const id = await agents.newSession(scratch, []);
+    const restricted = grokBuildToolOptions({ deny: ["native:shell"] }, false);
+    await agents.loadSession(id, scratch, [], restricted);
+    await agents.loadSession(id, scratch, [], restricted);
+    expect(fake.close).toHaveBeenCalledTimes(1);
+    expect(fake.created[1]).toMatchObject({ disallowedTools: ["shell"], local: { subagentInherit: {} } });
+    await agents.loadSession(id, scratch, []);
+    expect(fake.close).toHaveBeenCalledTimes(2);
+    expect(fake.created).toHaveLength(3);
+    expect(fake.created[2]?.disallowedTools).toBeUndefined();
+    expect(fake.created[2]?.local).not.toHaveProperty("subagentInherit");
+  });
+});
 
 describe("AgentHost model selection", () => {
   it("sends the one variant a plan allows with the model, on create and on every prompt", async () => {

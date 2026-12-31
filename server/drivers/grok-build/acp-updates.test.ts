@@ -1,10 +1,58 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ToolCall } from "@cursor/sdk";
+import type { NestedTaskUpdate, ToolCall } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates } from "./acp-updates.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { promptMessage, sdkMcpServers } from "./agent-host.ts";
 
 const call = (value: unknown) => value as ToolCall;
+const nested = (taskUpdate: NestedTaskUpdate) =>
+  interactionUpdates({ type: "tool-call-delta", callId: "task-1", modelCallId: "m", taskUpdate });
+
+describe("Grok Build task updates", () => {
+  it.each([
+    { description: "Look up names", subagentType: { name: "Helper", kind: "search" }, title: "Look up names" },
+    { description: "", subagentType: { name: "Helper", kind: "search" }, title: "Helper" },
+    { description: "", subagentType: { name: "", kind: "search" }, title: "search" },
+    { description: "", subagentType: { kind: "unspecified" }, title: "task" },
+  ])("tags both ends of a task titled $title, including queued runs", ({ description, subagentType, title }) => {
+    const args = { description, subagentType, prompt: "Find names" };
+    const toolCall = call({ type: "task", args });
+    const message = { type: "tool_call", agent_id: "a", run_id: "r", call_id: "c", name: "task", args } as const;
+    const tagged = { toolCallId: "c", title, _meta: { grokBuild: { toolType: "task" } } };
+    const start = { ...tagged, sessionUpdate: "tool_call", rawInput: args, kind: "think", status: "in_progress" };
+    const end = { ...tagged, sessionUpdate: "tool_call_update", status: "completed", rawOutput: null };
+    expect(interactionUpdates({ type: "tool-call-started", callId: "c", modelCallId: "m", toolCall })).toEqual([start]);
+    expect(interactionUpdates({ type: "tool-call-completed", callId: "c", modelCallId: "m", toolCall })).toEqual([end]);
+    expect(streamMessageUpdates({ ...message, status: "running" })).toEqual([start]);
+    expect(streamMessageUpdates({ ...message, status: "error" })).toEqual([{ ...end, status: "failed" }]);
+  });
+
+  it("keeps the parent call active without forwarding file text or reasoning", () => {
+    const frame = (subagentUpdate: unknown) => [{
+      sessionUpdate: "tool_call_update", toolCallId: "task-1", _meta: { grokBuild: { subagentUpdate } },
+    }];
+    expect(nested({ type: "text-delta", text: "Checking" })).toEqual(frame({ kind: "text", text: "Checking" }));
+    expect(nested({ type: "thinking-delta", text: "private thoughts" })).toEqual(frame({ kind: "heartbeat" }));
+    const write = { type: "write", args: { path: "draft", fileText: "private" } };
+    const result = { status: "error", error: { message: "no" } };
+    expect(nested({ type: "tool-call-started", callId: "w", modelCallId: "child", toolCall: call(write) }))
+      .toEqual(frame({ kind: "tool_started", callId: "w", title: "write draft", rawInput: { path: "draft", bytes: 7 } }));
+    expect(nested({ type: "tool-call-completed", callId: "w", modelCallId: "child", toolCall: call({ ...write, result }) }))
+      .toEqual(frame({ kind: "tool_completed", callId: "w", title: "write draft", ok: false, rawOutput: result }));
+  });
+
+  it("ignores empty, partial and bookkeeping deltas", () => {
+    const ignored: NestedTaskUpdate[] = [
+      { type: "text-delta", text: "" },
+      { type: "partial-tool-call", callId: "w", modelCallId: "child", toolCall: call({ type: "write", args: {} }) },
+      { type: "thinking-completed", thinkingDurationMs: 40 },
+      { type: "step-started", stepId: 1 },
+      { type: "step-completed", stepId: 1, stepDurationMs: 80 },
+      { type: "tool-requests-listed", callCount: 1 },
+    ];
+    expect(ignored.flatMap(nested)).toEqual([]);
+  });
+});
 
 describe("Grok Build updates as ACP", () => {
   it("names a shell call by its command and keeps the command for the person's card", () => {

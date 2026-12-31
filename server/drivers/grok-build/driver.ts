@@ -16,6 +16,7 @@ import { AcpReportedFailure } from "../acp/failure-words.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { isCorruptCheckpointError } from "./agent-store.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
+import { createGrokBuildSubagentObserver } from "./subagents.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
 export const GROK_BUILD_DRIVER = "grokBuild";
@@ -166,6 +167,7 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
   ownMcpOverHttp: "advertised",
   shareProcess: true,
+  turnObserver: createGrokBuildSubagentObserver(),
   coldStartCost: "expensive",
   steer: {
     kind: "prompt",

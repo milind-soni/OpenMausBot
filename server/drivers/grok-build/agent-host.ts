@@ -32,6 +32,9 @@ export interface GrokBuildToolSelection {
   disallowedTools?: string[];
 }
 
+const inheritSubagentTools = (selection: GrokBuildToolSelection): boolean =>
+  selection.tools !== undefined || (selection.disallowedTools?.length ?? 0) > 0;
+
 const sameSelection = (left: GrokBuildToolSelection, right: GrokBuildToolSelection) =>
   JSON.stringify([left.tools ?? null, left.disallowedTools ?? null]) === JSON.stringify([right.tools ?? null, right.disallowedTools ?? null]);
 
@@ -189,7 +192,7 @@ export class AgentHost {
       model: await this.modelSelection(model),
       name: "OpenMausBot",
       mcpServers,
-      ...(selection.tools ? { tools: selection.tools } : {}),
+      ...(selection.tools !== undefined ? { tools: selection.tools } : {}),
       ...(selection.disallowedTools ? { disallowedTools: selection.disallowedTools } : {}),
       local: {
         cwd,
@@ -198,6 +201,7 @@ export class AgentHost {
         sandboxOptions: { enabled: policy.sandbox },
         settingSources: policy.settingSources,
         enableAgentRetries: true,
+        ...(inheritSubagentTools(selection) ? { subagentInherit: {} } : {}),
       },
     };
   }
