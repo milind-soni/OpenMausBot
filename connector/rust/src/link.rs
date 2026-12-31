@@ -70,7 +70,11 @@ pub fn log_line(msg: &str) {
 /// "connected to <cloud> as \"<name>\"", with the Cloud-supplied name escaped as `shown` does (the Node connector's
 /// `shown(config.name)`), so a name can add no log line or terminal control.
 fn connected_line(config: &ConnectorConfig) -> String {
-    format!("connected to {} as \"{}\"", config.cloud, shown(&config.name))
+    format!(
+        "connected to {} as \"{}\"",
+        config.cloud,
+        shown(&config.name)
+    )
 }
 
 /// "enrolled as \"<name>\"; saved <path>. Edit its \"allow\" list to narrow what this connector reaches."
