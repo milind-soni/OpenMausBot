@@ -763,6 +763,81 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(JSON.parse(textOf(read))).toEqual(["Ready", "#details"]);
   }, 30_000);
 
+  run("does not click a linked action when a nested button gains a form owner", async () => {
+    const url = fx.page("/linked-form", `<!doctype html><title>Ready</title>
+      <a href="#detail" style="display:block;width:180px;height:52px">
+        <button style="display:block;width:100%;height:100%">Details</button>
+      </a><form id="plan" onsubmit="event.preventDefault();document.title='Sent'"></form>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /link "Details".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: `document.querySelector("button").setAttribute("form", "plan")` });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    const check = await call("agent_browser_eval", { script: "[document.title, location.hash]" });
+    expect(JSON.parse(textOf(check))).toEqual(["Ready", ""]);
+    expect(result.isError, textOf(result)).toBe(true);
+  }, 30_000);
+
+  run("guards a custom choice when the associated form changes", async () => {
+    const url = fx.page("/custom-form", `<!doctype html><title>Ready</title>
+      <form action="/activate"><label for="updates">
+        <span role="switch" aria-checked="false" onpointerdown="document.title='Pressed'">Alerts</span>
+      </label><input type="checkbox" hidden id="updates" name="alerts" aria-label="Alerts"></form>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /switch "Alerts".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: `document.querySelector("form").action = "/deactivate"` });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    const check = await call("agent_browser_eval", { script: "[document.title, document.querySelector('input').checked]" });
+    expect(JSON.parse(textOf(check))).toEqual(["Ready", false]);
+    expect(result.isError, textOf(result)).toBe(true);
+  }, 30_000);
+
+  run("clicks a custom choice with a matching native field and rejects a changed label", async () => {
+    const url = fx.page("/custom-label", `<!doctype html><title>Ready</title>
+      <label for="plan"><span role="switch" aria-checked="false">Subscribe</span></label>
+      <input type="checkbox" id="plan" hidden aria-label="Subscribe">
+      <script>plan.onchange = () => document.querySelector("span").ariaChecked = String(plan.checked)</script>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /switch "Subscribe".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    await call("agent_browser_eval", { script: `document.querySelector("input").setAttribute("aria-label","Cancel")` });
+    expect((await call("agent_browser_click", { selector: "@" + ref })).isError).toBe(true);
+    const check = await call("agent_browser_eval", { script: "[document.querySelector('input').checked, document.querySelector('span').ariaChecked]" });
+    expect(JSON.parse(textOf(check))).toEqual([true, "true"]);
+  }, 30_000);
+
+  run("rechecks an enclosing label when a tab gets a new activation target", async () => {
+    const url = fx.page("/enclosing-tab", `<!doctype html><title>Ready</title>
+      <label for="missing"><span role="tab" tabindex="0" onpointerdown="document.title='Pressed'">Details</span></label>
+      <input type="checkbox" id="plan" hidden>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /tab "Details".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await call("agent_browser_eval", { script: `document.querySelector("label").htmlFor = "plan"` });
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    const check = await call("agent_browser_eval", { script: "[document.title, document.querySelector('input').checked]" });
+    expect(JSON.parse(textOf(check))).toEqual(["Ready", false]);
+    expect(result.isError, textOf(result)).toBe(true);
+  }, 30_000);
+
+  run("keeps a link click from activating a nested label for a different field", async () => {
+    const url = fx.page("/nested-label", `<!doctype html><title>Ready</title>
+      <input id="plan" type="checkbox" hidden>
+      <a href="#details" aria-label="Details" style="display:contents" onpointerdown="document.title='Wrong'">
+        <label for="plan" style="display:block;width:180px;height:50px"><b>Join</b></label>
+      </a>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /link "Details".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    const check = await call("agent_browser_eval", { script: "[document.title, location.hash, document.querySelector('input').checked]" });
+    expect(JSON.parse(textOf(check))).toEqual(["Ready", "", false]);
+    expect(result.isError, textOf(result)).toBe(true);
+  }, 30_000);
+
   run("keeps background controls and fields with button roles from hiding a closed input", async () => {
     for (const [id, background, modal] of [
       ["input", '<input role="button" aria-label="Other">', false],

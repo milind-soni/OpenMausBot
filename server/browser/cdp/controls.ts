@@ -108,10 +108,17 @@ const BINDING = `(element, record, opening) => {
   const context = record || panel || popover || download !== null
     ? [record, panel, popover, popover && (element.getAttribute("popovertargetaction") || "toggle"), download] : null;
   const choice = element.localName === "input" && element.matches("${CHOICE_SELECTOR}");
+  const destination = ${FORM_TARGET};
+  if (!choice && /^(?:checkbox|radio|switch)$/i.test(element.getAttribute("role")?.trim())) {
+    const field = element.closest("label")?.control;
+    if (field?.matches("${CHOICE_SELECTOR}") && (field.form || field.name || field.hasAttribute("value"))) {
+      return JSON.stringify([field.id, field.type, field.name, field.value, field.form && destination(field, field.form), context]);
+    }
+  }
   const form = element.form;
   if (!choice && (!form || !["submit", "image"].includes(element.type))) return context && JSON.stringify(context);
   const value = choice || (element.name && element.type === "submit") ? element.value : null;
-  return JSON.stringify([element.name, value, form && (${FORM_TARGET})(element, form), context]);
+  return JSON.stringify([element.name, value, form && destination(element, form), context]);
 }`;
 
 export const FIELD_BINDING = `(element, hint) => (${FIELD_DETAILS})(element, (${RECORD_LABEL})(element), hint)`;

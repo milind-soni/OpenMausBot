@@ -118,6 +118,21 @@ icon and a wrapped caption as separate targets. Include a partial cover and
 an offscreen link in a scrollable panel. A nested button that fills the
 link should receive no input when the link is requested.
 
+Check both a label inside a card and a card inside a label. A label can
+forward a second trusted click to its associated control. Verify the
+checkbox state and all recipients, even when the first click looks correct.
+When a custom checkbox, radio or switch represents a native choice, verify
+that it changes the matching input exactly once. Repeat after changing the
+input's label, value or form.
+
+A button can occupy the whole area of a link. Include an ordinary button
+with the same caption and another with its own submit action, popover or
+JavaScript handler. The local driver checks [listeners on the button](https://github.com/ChromeDevTools/devtools-protocol/blob/master/pdl/domains/DOMDebugger.pdl)
+before pressing through it. If the actions could differ, the link should
+receive no press. A separate request for the button should still work.
+A handler can record analytics alone. The browser cannot infer its purpose,
+so a listener can cause a conservative refusal.
+
 For controls that move on pointer entry, record the control's bounds at
 pointer-down and click. Verify both the target and its final position.
 Include delayed, stepped and slow-start transitions. Also animate a container
@@ -242,6 +257,12 @@ matched successes and separately report all attempts, including failures.
 Report the number of faster and slower pairs and the median of the paired
 differences. This median can differ from the difference between two pooled
 medians, especially when the sample includes a few slow sites.
+
+Use a local fixture with empty and populated diagnostics, including failed
+requests. Only after reading the console, errors and requests can the local
+browser start both clears together. Check that the next message appears
+exactly once. In the remote path verify that the console clear finishes
+before the request clear starts.
 
 To isolate snapshot speed, load the page once in a fresh signed-out profile.
 Alternate which implementation reads it first. Give each call its own

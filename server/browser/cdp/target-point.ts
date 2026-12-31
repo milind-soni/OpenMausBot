@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { actionCaption, ACTION_DETAILS, ACTION_SELECTOR, CONTENT_RECTS, CONTROL_SELECTOR, type AXName } from "./controls.ts";
+import { actionCaption, ACTION_DETAILS, ACTION_LABEL, ACTION_SELECTOR, CONTENT_RECTS, CONTROL_SELECTOR, type AXName } from "./controls.ts";
 import { DriverError, isGone, messageOf } from "./errors.ts";
-import { callOnNode, valueInWorld } from "./evaluate.ts";
+import { callInWorld, callOnNode, valueInWorld } from "./evaluate.ts";
 import type { FrameTree } from "./frames.ts";
 import type { Point } from "./input.ts";
 import type { NodeHandle } from "./refs.ts";
@@ -10,7 +10,7 @@ type Probe =
   | { problem: "gone" | "hidden" | "disabled" }
   | { problem: "moving"; remainingMs?: number }
   | { problem: "covered"; covering: string }
-  | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
+  | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; linkedButton?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
 
 export interface PointerGuard {
   retryMove?: boolean;
@@ -199,17 +199,38 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
     return { left, top, w: Math.min(innerWidth, r.right) - left, h: Math.min(innerHeight, r.bottom) - top };
   }).filter(r => r.w > 0 && r.h > 0);
   if (!labelable) candidates.sort((a, b) => b.w * b.h - a.w * a.h);
+  const actionLabel = ${ACTION_LABEL};
+  let linkedButton;
   const acceptsChild = child => {
     if (!wantEnabled || this.control === child) return true;
     if (this.matches('[role="combobox"]') && child.matches('input,[role=textbox]')) return true;
-    if (this.matches(control) && !(this.matches("a[href]") && child.matches("button"))) return false;
+    if (this.matches(control)) {
+      if (!this.matches("a[href]") || !child.matches("button")) return false;
+      if (child.matches(':disabled,[aria-disabled="true" i],[onclick],[popovertarget],[commandfor],[aria-controls],[aria-pressed],[aria-expanded]') ||
+          (child.form && child.type !== "button")) return false;
+      if (actionLabel(child).name !== actionLabel(this).name) return false;
+      linkedButton = child;
+    }
     const a = this.getBoundingClientRect(), b = child.getBoundingClientRect();
     return a.width > 0 && a.height > 0 && b.left <= a.left + 1 && b.top <= a.top + 1 && b.right >= a.right - 1 && b.bottom >= a.bottom - 1;
   };
   const receives = hit => {
+    linkedButton = undefined;
     if (hit && !this.matches(control) && this.closest(control) === hit && getComputedStyle(this).pointerEvents === "none") return true;
     for (let node = hit; node; node = parent(node)) {
-      if (node === this || (labelable && node.control === this)) return true;
+      if (node === this) {
+        const label = wantEnabled && this.closest("label");
+        if (!label || label === this || !label.control || label.control === this) return true;
+        if (!this.matches(control) || this.matches("a[href],button,input,select,textarea,summary,iframe,audio[controls],video[controls]")) return true;
+        const field = label.control;
+        if (field.localName !== "input" || field.matches(':disabled,[aria-disabled="true" i]')) return false;
+        const role = this.getAttribute("role")?.trim().toLowerCase();
+        if (field.type === "radio" ? role !== "radio" : field.type !== "checkbox" || (role !== "checkbox" && role !== "switch")) return false;
+        const name = actionLabel(this).name;
+        return !!name && actionLabel(field).name === name;
+      }
+      if (labelable && node.control === this) return true;
+      if (wantEnabled && node.localName === "label" && node.control && node.control !== this) return false;
       if (node.matches?.(control) && !acceptsChild(node)) return false;
     }
     return false;
@@ -255,12 +276,17 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
         (${WATCH_HOVER})(token, received);
       } else if (preferred && x === preferred.x && y === preferred.y && result.hovered !== false && (result.identity ?? null) === identity) {
         result.armed = true;
+        const button = linkedButton;
         (${WATCH_PRESS})(token, preferred, (event, initial) => {
-          if (!this.isConnected || !received(event)) return false;
+          if (!this.isConnected || !received(event) || linkedButton !== button) return false;
           const current = actionDetails(initial ? undefined : result);
           if (initial) return !disabled() && current.identity === result.identity;
           return current.url === result.url && current.actionBinding === result.actionBinding;
         });
+        if (button) {
+          globalThis[${WATCH}].button = button;
+          result.linkedButton = true;
+        }
       }
     }
     result.points.push({ x, y });
@@ -366,6 +392,24 @@ async function throughFrame(frames: FrameTree, frameId: string, points: FramePoi
   return throughFrame(frames, root, visible, outerWidth, outerHeight, hitTest, preferred);
 }
 
+// Chrome 151 hides a page's click handlers from the isolated world's onclick getter.
+async function hasButtonHandler(frames: FrameTree, frameId: string, token: string) {
+  const { session, result } = await callInWorld(frames, frameId, `function (token) {
+    const press = globalThis[${WATCH}];
+    return press?.token === token && press.button;
+  }`, [token]);
+  const { objectId } = result;
+  if (!objectId) return true;
+  try {
+    const { listeners } = await session.send<{ listeners: { type: string }[] }>("DOMDebugger.getEventListeners", {
+      objectId, depth: 1, pierce: true,
+    }, { timeoutMs: 150, readOnly: true });
+    return listeners.some(({ type }) => /^(?:click|dblclick|(?:pointer|mouse)(?:down|up))$/u.test(type));
+  } finally {
+    void session.send("Runtime.releaseObject", { objectId }).catch(() => {});
+  }
+}
+
 export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTest = true, wantEnabled = true, waitForStable = true, preferred, guard }: { hitTest?: boolean; wantEnabled?: boolean; waitForStable?: boolean; preferred?: Point; guard?: PointerGuard } = {}): Promise<Point> {
   const inFrame = handle.frameId !== frames.mainFrameId;
   const local = inFrame && preferred ? guard?.local : preferred;
@@ -382,6 +426,10 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
       case "disabled": throw new DriverError("not-editable", "The element is disabled.");
       case "covered": throw covered(probe.covering);
     }
+  }
+  if (token && probe.linkedButton && await hasButtonHandler(frames, handle.frameId, token).catch(() => true)) {
+    await checkPress(frames, { token, childFrame: inFrame ? handle.frameId : undefined });
+    throw new DriverError("ambiguous", "A button over this link may run another action. Check the button before clicking.");
   }
   if (guard && token && probe.armed) guard.token = token;
   if (guard && wantEnabled) {

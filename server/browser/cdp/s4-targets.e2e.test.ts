@@ -406,6 +406,114 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("[document.title, location.hash]")).toEqual(["Ready", ""]);
   });
 
+  it("avoids an independent handler on a linked button with the same caption", async () => {
+    for (const install of [
+      "button.onclick = change",
+      'button.addEventListener("click", change)',
+      'button.addEventListener("pointerdown", change)',
+    ]) {
+      await page.navigate(fx.page("/linked-handler", `<!doctype html><title>Ready</title>
+        <a id="card" href="#details" style="display:block;width:180px;height:52px">
+          <button style="display:block;width:100%;height:100%">Details</button>
+        </a><script>
+          const button = document.querySelector("button");
+          const change = () => document.title = "Wrong";
+          ${install};
+        </script>`));
+      await expect(page.click({ selector: "#card" }, { timeoutMs: 500 })).rejects.toThrow();
+      expect(await page.evaluate("[document.title, location.hash]")).toEqual(["Ready", ""]);
+      await page.click({ selector: "button" }, { timeoutMs: 500 });
+      expect(await page.evaluate("document.title")).toBe("Wrong");
+    }
+  });
+
+  it("does not submit a form through a nested submit button covering the link", async () => {
+    await page.navigate(fx.page("/nested-submit", `<!doctype html><title>Ready</title>
+      <form id="order" onsubmit="event.preventDefault();document.title='Sent'"></form>
+      <a id="details" style="display:block;width:180px;height:52px" href="#details">
+        <button form="order" style="display:block;width:100%;height:100%" onpointerdown="document.title='Pressed'">Details</button>
+      </a>`));
+    await expect(page.click({ selector: "#details" }, { timeoutMs: 300 })).rejects.toThrow();
+    expect(await page.evaluate("[document.title, location.hash]")).toEqual(["Ready", ""]);
+  });
+
+  it("keeps an unbound button inside a link working but avoids a different action", async () => {
+    await page.navigate(fx.page("/linked-action", `<!doctype html><title>Ready</title>
+      <a id="card" href="#details" style="display:block;width:180px;height:52px" aria-label="Details">
+        <button style="display:block;width:100%;height:100%">Details</button>
+      </a>`));
+    await page.click({ selector: "#card" }, { timeoutMs: 500 });
+    expect(await page.evaluate("location.hash")).toBe("#details");
+    await page.evaluate(`const button = document.querySelector("button");
+      button.setAttribute("aria-label", "Cancel");
+      button.addEventListener("click", () => document.title = "Wrong")`);
+    await expect(page.click({ selector: "#card" }, { timeoutMs: 300 })).rejects.toThrow();
+    expect(await page.evaluate("document.title")).toBe("Ready");
+  });
+
+  it("binds a custom choice to its underlying form and value", async () => {
+    await page.navigate(fx.page("/choice-binding", `<!doctype html><title>Ready</title>
+      <form action="/signup"><label for="native">
+        <span role="checkbox" aria-checked="false" onpointerdown="document.title='Pressed'">Alerts</span>
+      </label><input type="checkbox" hidden id="native" name="alerts" value="daily" aria-label="Alerts"></form>`));
+    const { tree } = await page.snapshot();
+    const ref = /checkbox "Alerts".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    await page.evaluate('document.querySelector("input").value = "hourly"');
+    await expect(page.click({ ref: ref! }, { timeoutMs: 500 })).rejects.toThrow();
+    expect(await page.evaluate("[document.title,document.querySelector('input').checked]")).toEqual(["Ready", false]);
+  });
+
+  it("allows a custom choice to activate its matching hidden input", async () => {
+    await page.navigate(fx.page("/matching-check", `<!doctype html><title>Ready</title>
+      <label><input type="checkbox" hidden><span role="checkbox" aria-checked="false" id="choice">Subscribe</span></label>
+      <script>document.querySelector("input").onchange = e => choice.setAttribute("aria-checked", e.target.checked)</script>`));
+    await page.click({ selector: "#choice" }, { timeoutMs: 500 });
+    expect(await page.evaluate("[document.querySelector('input').checked, document.getElementById('choice').ariaChecked]")).toEqual([true, "true"]);
+  });
+
+  it("rejects a custom choice connected to a different field", async () => {
+    await page.navigate(fx.page("/wrong-check", `<!doctype html><title>Ready</title>
+      <label for="plan"><span role="checkbox" aria-checked="false" id="choice">Subscribe</span></label>
+      <input type="checkbox" hidden id="plan" aria-label="Cancel" oninput="document.title='Wrong'">`));
+    await expect(page.click({ selector: "#choice" }, { timeoutMs: 300 })).rejects.toThrow();
+    expect(await page.evaluate("[document.title,document.querySelector('input').checked]")).toEqual(["Ready", false]);
+  });
+
+  it("prevents an enclosing label from forwarding a custom action to another control", async () => {
+    await page.navigate(fx.page("/enclosing-label", `<!doctype html><title>Ready</title>
+      <label for="plan">
+        <span role="button" tabindex="0" id="custom" onpointerdown="document.title='Pressed'">Details</span>
+        <a href="#help" id="help">Help</a>
+        <button id="more" onclick="document.title='Opened'">More</button>
+      </label><input type="checkbox" id="plan" hidden>`));
+    await expect(page.click({ selector: "#custom" }, { timeoutMs: 300 })).rejects.toThrow();
+    expect(await page.evaluate("[document.title, document.querySelector('input').checked]")).toEqual(["Ready", false]);
+    await page.click({ selector: "#more" }, { timeoutMs: 500 });
+    await page.click({ selector: "#help" }, { timeoutMs: 500 });
+    expect(await page.evaluate("[document.title, location.hash, document.querySelector('input').checked]")).toEqual(["Opened", "#help", false]);
+  });
+
+  it("avoids a nested label that activates another control and keeps the rest of the card clickable", async () => {
+    await page.navigate(fx.page("/plan-label", `<!doctype html><title>Ready</title>
+      <input type="checkbox" id="plan" hidden>
+      <div id="details" role="button" aria-label="Details" style="width:240px;height:64px"
+        onclick="if (event.isTrusted) document.title='Opened'">
+        <label for="plan" style="display:block;width:160px;height:64px;margin-left:40px"><span>Join</span></label>
+      </div>`));
+    await page.click({ selector: "#details" }, { timeoutMs: 500 });
+    expect(await page.evaluate("[document.title, document.querySelector('input').checked]")).toEqual(["Opened", false]);
+  });
+
+  it("stops before pressing a card fully covered by an implicit label", async () => {
+    await page.navigate(fx.page("/covered-implicit", `<!doctype html><title>Ready</title>
+      <div id="card" role="button" style="width:220px;height:48px" onpointerdown="document.title='Pressed'">
+        <label style="display:block;width:100%;height:100%"><input type="checkbox" hidden>Join</label>
+      </div>`));
+    await expect(page.click({ selector: "#card" }, { timeoutMs: 300 })).rejects.toThrow();
+    expect(await page.evaluate("[document.title, document.querySelector('input').checked]")).toEqual(["Ready", false]);
+  });
+
   it("allows a disclosure to expand and attach its panel on press", async () => {
     await page.navigate(fx.page("/expand", `<!doctype html><title>Ready</title>
       <button id="details" aria-expanded="false" onclick="if(event.isTrusted)document.title='Opened'">Details</button>
