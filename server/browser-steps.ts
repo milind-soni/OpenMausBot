@@ -541,8 +541,9 @@ export class BrowserSteps {
       state.noDaemon = !probe && state.aliveBefore === false;
       if (!probe?.connected || !state.action) return state;
       const read = this.reader(target, probe);
-      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId, probe.remote ? "remote" : "local");
-      await this.health.clear(call.session, read);
+      const transport = probe.remote ? "remote" : "local";
+      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId, transport);
+      await this.health.clear(call.session, read, transport);
       if (ON_TARGET.has(call.tool) && typeof call.args.selector === "string" && call.args.selector) {
         state.disabled = (await read({ action: "isenabled", selector: call.args.selector }))?.data?.enabled === false;
         if (TYPING.has(call.tool)) state.typedOn = parseGeometry((await read({ action: "evaluate", script: PAGE_SCRIPT }))?.data?.result);

@@ -223,10 +223,12 @@ export class PageHealthReader {
   }
 
   /** Also stops the engine holding request bodies. Errors cannot be cleared (the engine ignores it). */
-  async clear(session: string, read: RelayRead): Promise<void> {
+  async clear(session: string, read: RelayRead, transport: "local" | "remote" = "local"): Promise<void> {
     const state = this.state(session);
-    if ((await read({ action: "console", clear: true }))?.success) state.console = { ready: state.console.ready, count: 0, tail: [] };
-    await read({ action: "requests", clear: true });
+    const messages = read({ action: "console", clear: true });
+    if (transport === "remote") await messages;
+    const [cleared] = await Promise.all([messages, read({ action: "requests", clear: true })]);
+    if (cleared?.success) state.console = { ready: state.console.ready, count: 0, tail: [] };
   }
 
   visible(session: string, delta: HealthDelta): HealthDelta {

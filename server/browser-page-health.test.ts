@@ -244,6 +244,25 @@ describe("reading a session's page health", () => {
     expect((await health.read("s", read, "t"))?.console.map(line => line.text)).toEqual(["still new"]);
   });
 
+  it.each(["local", "remote"] as const)("orders %s clears and keeps the cursor if clearing the console failed", async transport => {
+    const health = new PageHealthReader();
+    const { lists, read } = engine();
+    lists.console.push({ type: "error", text: "old" });
+    await health.read("s", read, "t");
+    const calls: unknown[] = [];
+    const pending = health.clear("s", async command => {
+      calls.push(command.action);
+      expect(command.clear).toBe(true);
+      return command.action === "console" ? null : read(command);
+    }, transport);
+    const started = calls.slice();
+    await pending;
+    expect(started).toEqual(transport === "local" ? ["console", "requests"] : ["console"]);
+    expect(calls).toEqual(["console", "requests"]);
+    lists.console.push({ type: "error", text: "new" });
+    expect((await health.read("s", read, "t"))?.console.map(line => line.text)).toEqual(["new"]);
+  });
+
   it("stops reading the remote browser at the first missing answer", async () => {
     const health = new PageHealthReader();
     const calls: unknown[] = [];
