@@ -1,7 +1,7 @@
 import { noticeFailure } from "../../chat-notices.ts";
 import type { ProviderErrorCode } from "../../contracts.ts";
 import { AcpReportedFailure, type AcpLimitFacts } from "../acp/failure-words.ts";
-import { engineFailure, engineFailureKind, httpStatusOf, refusalResetsAt } from "../engine-errors.ts";
+import { engineFailure, engineFailureKind, refusalResetsAt } from "../engine-errors.ts";
 import { isCorruptCheckpointError } from "./agent-store.ts";
 
 const AUTH = new Set([
@@ -15,13 +15,21 @@ const CREDITS = new Set([
   "INSUFFICIENT_FUNDS", "insufficient_funds", "insufficient_credits", "insufficient_balance",
   "payment_required", "prepaid_balance_exhausted", "spend_limit_reached",
 ]);
-const USAGE = new Set(["PRO_USER_USAGE_LIMIT", "FREE_USER_USAGE_LIMIT", "USAGE_LIMIT_EXCEEDED", "usage_limit_exceeded", "RESOURCE_EXHAUSTED", "resource_exhausted"]);
+const USAGE = new Set(["PRO_USER_USAGE_LIMIT", "FREE_USER_USAGE_LIMIT", "USAGE_LIMIT_EXCEEDED", "usage_limit_exceeded"]);
+const RESOURCE_EXHAUSTED = new Set(["RESOURCE_EXHAUSTED", "resource_exhausted"]);
 const REGION = new Set(["UNSUPPORTED_REGION", "TENANT_RESTRICTION_VIOLATION"]);
 
 const MODEL_EXCLUDED = /\bnot included in (?:your )?(?:weekly |included )?(?:usage|plan)\b|\bmodel (?:is )?not (?:available|included|enabled) (?:on|in|for) (?:your )?(?:current )?(?:plan|subscription|tier|weekly usage)\b|\bdoes not include this model\b|\bcannot use this model:/i;
 const ADD_CREDITS = /\b(?:buy|add) (?:prepaid )?credits?\b/i;
-const PREPAID = /\bprepaid (?:balance|credits?)\b.*\b(?:used up|exhausted|empty|insufficient|low|depleted)\b|\bspend(?:ing)? limit\b.*\b(?:reached|exceeded)\b/i;
+const PREPAID = /(?<!\b(?:if|when|once|unless|whether|in case)\s+(?:your\s+|the\s+|its\s+)?)\bprepaid (?:balance|credits?)\b.*\b(?:used up|exhausted|empty|insufficient|low|depleted)\b|\bspend(?:ing)? limit\b.*\b(?:reached|exceeded)\b/i;
 const WEEKLY_LIMIT = /\bweekly usage\b.*\b(?:limit|reached|exhausted|used up|exceeded)\b|\b(?:reached|exceeded|hit|used up) your (?:weekly |monthly |daily |included )?usage\b|\busage[_ ]limit[_ ]exceeded\b/i;
+const API_STATUS = /^(?:internal error:\s*)?API error \(status (\d{3})\b[^)]*\)/i;
+const MODEL_REQUIRES_CREDITS = "This model isn't included in your weekly subscription usage and requires prepaid credits.";
+
+function apiErrorStatus(text: string): number {
+  const status = Number(API_STATUS.exec(text.trim())?.[1]);
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : 0;
+}
 
 export type GrokBuildFailureClass =
   | "corrupt_checkpoint" | "invalid_credentials" | "model_unavailable" | "model_not_in_plan"
@@ -34,7 +42,7 @@ export function classifyGrokBuildFailure(error: unknown) {
   const rawMessage = typeof source?.message === "string" ? source.message : typeof error === "string" ? error : "";
   const code = source?.data?.code ?? source?.code;
   const rawCode = typeof code === "string" && code.trim() ? code.trim() : undefined;
-  const status = typeof source?.status === "number" ? source.status : rawCode === undefined ? httpStatusOf(rawMessage) ?? 0 : 0;
+  const status = typeof source?.status === "number" ? source.status : rawCode === undefined ? apiErrorStatus(rawMessage) : 0;
   const failure = (kind: GrokBuildFailureClass, providerCode?: ProviderErrorCode) => ({ kind, providerCode, rawMessage, rawCode });
 
   if (sdkKind === "corrupt_checkpoint" || isCorruptCheckpointError(error instanceof Error ? error : rawMessage)) return failure("corrupt_checkpoint");
@@ -61,11 +69,12 @@ export function classifyGrokBuildFailure(error: unknown) {
     return failure("prepaid_credits_exhausted", "insufficient_funds");
   }
   if (sdkKind === "auth") return failure("invalid_credentials", "invalid_credentials");
-  if (rawCode === undefined ? words === "usage_limit" || WEEKLY_LIMIT.test(rawMessage) : USAGE.has(rawCode)) {
+  const hasUsageWords = () => (words ?? engineFailureKind(rawMessage, null)) === "usage_limit" || WEEKLY_LIMIT.test(rawMessage);
+  if (rawCode === undefined ? hasUsageWords() : USAGE.has(rawCode) || (RESOURCE_EXHAUSTED.has(rawCode) && hasUsageWords())) {
     return failure("weekly_usage_exhausted", "quota_or_region_restriction");
   }
   if (rawCode && REGION.has(rawCode)) return failure("unsupported_region", "quota_or_region_restriction");
-  if (status === 429 || sdkKind === "rate_limit" || (rawCode && (rawCode === "SLOW_POOL" || /(?:^|_)RATE_LIMIT/i.test(rawCode)))) {
+  if (status === 429 || sdkKind === "rate_limit" || (rawCode && (RESOURCE_EXHAUSTED.has(rawCode) || rawCode === "SLOW_POOL" || /(?:^|_)RATE_LIMIT/i.test(rawCode)))) {
     return failure("rate_limit");
   }
   return sdkKind === "network" ? failure("network", "upstream_outage") : null;
@@ -97,7 +106,7 @@ export function grokBuildReportedFailure(error: unknown): GrokBuildReportedFailu
       return new GrokBuildReportedFailure(noticeFailure("chat.notice.modelNoRouteUnnamed", { provider: "Grok Build" }), false);
     case "model_not_in_plan":
       return new GrokBuildReportedFailure({
-        message: "This model isn't included in your weekly usage and your Grok Build account is out of credits. Add prepaid credits or switch this bot to a Grok or Composer model.",
+        message: `${MODEL_REQUIRES_CREDITS} Add prepaid credits or switch this bot to a Grok or Composer model.`,
       }, true, providerCode);
     case "prepaid_credits_exhausted":
       return new GrokBuildReportedFailure(engineFailure("Grok Build", rawMessage, { kind: "credits", status: null })!, true, providerCode);
@@ -116,5 +125,5 @@ export function grokBuildReportedFailure(error: unknown): GrokBuildReportedFailu
 }
 
 export function grokBuildLimitFacts(text: string, _model?: string): AcpLimitFacts {
-  return { limit: engineFailureKind(text) === "credits" ? "credits" : "engine" };
+  return { limit: text.startsWith(MODEL_REQUIRES_CREDITS) || engineFailureKind(text) === "credits" ? "credits" : "engine" };
 }

@@ -303,9 +303,9 @@ describe("Grok Build run failures on a paid account", () => {
   });
 
   it.each([
-    ["", excluded, "auth_required", "credits", /weekly usage.*out of credits.*Grok or Composer/],
-    ["USAGE_PRICING_REQUIRED", excluded, "auth_required", "credits", /out of credits/],
-    ["PRO_USER_ONLY", excluded, "auth_required", "credits", /out of credits/],
+    ["", excluded, "auth_required", "credits", /weekly subscription usage.*requires prepaid credits.*Grok or Composer/],
+    ["USAGE_PRICING_REQUIRED", excluded, "auth_required", "credits", /requires prepaid credits/],
+    ["PRO_USER_ONLY", excluded, "auth_required", "credits", /requires prepaid credits/],
     ["MODEL_BLOCKED", excluded, "rpc_error", undefined, /choose another model/],
     ["", "Your prepaid balance is used up...", "auth_required", "credits", /out of credits/],
     ["INSUFFICIENT_FUNDS", "Payment needed", "auth_required", "credits", /out of credits/],

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { signedOutStop } from "../../host/limit-takeover.ts";
 import { AcpReportedFailure, acpUsageLimit } from "../acp/failure-words.ts";
 import { engineFailureKind } from "../engine-errors.ts";
 import { GrokBuildAccountError } from "./account.ts";
@@ -41,7 +42,11 @@ describe("Grok Build failures through the ACP hooks", () => {
     [run(undefined, "Offline", "network"), "network", "upstream_outage", undefined],
     [run("CUSTOM_MESSAGE", free), undefined, undefined, undefined],
     [run("CUSTOM_MESSAGE", "Tool call failed: HTTP 401 Unauthorized"), undefined, undefined, undefined],
+    [run(undefined, "Tool call failed: HTTP 401 Unauthorized"), undefined, undefined, undefined],
     [run("CUSTOM_MESSAGE", "Upstream webhook returned HTTP 402"), undefined, undefined, undefined],
+    [run(undefined, "Upstream webhook returned HTTP 402"), undefined, undefined, undefined],
+    [run(undefined, "Internal error: API error (status 401 Unauthorized): Invalid key"), "invalid_credentials", "invalid_credentials", undefined],
+    [run(undefined, "API error (status 402 Payment Required): Insufficient credits"), "prepaid_credits_exhausted", "insufficient_funds", true],
     [run(undefined, "User asked about free tier plan pricing"), undefined, undefined, undefined],
     [run(undefined, "Error while checking your free plan notes"), undefined, undefined, undefined],
     [run(undefined, "Command failed while searching docs for how to buy credits"), undefined, undefined, undefined],
@@ -112,11 +117,36 @@ describe("Grok Build limit boundaries", () => {
     expect(classifyGrokBuildFailure(run("PRO_USER_ONLY", message))?.kind).toBe("model_unavailable");
   });
 
-  it.each(["FREE_USER_USAGE_LIMIT", "USAGE_LIMIT_EXCEEDED", "usage_limit_exceeded", "RESOURCE_EXHAUSTED", "resource_exhausted"])("holds the engine for %s despite conflicting credit wording", (code) => {
+  it.each(["FREE_USER_USAGE_LIMIT", "USAGE_LIMIT_EXCEEDED", "usage_limit_exceeded"])("holds the engine for %s despite conflicting credit wording", (code) => {
     const reported = grokBuildReportedFailure(run(code, "Out of credits", "rate_limit"))!;
     expect(reported.acpUsageLimit).toBe(true);
     expect(grokBuildLimitFacts(reported.message)).toEqual({ limit: "engine" });
     expect("limitResetsAt" in reported.facts).toBe(false);
+  });
+
+  it.each(["RESOURCE_EXHAUSTED", "resource_exhausted"])("keeps %s as a transient rate limit without usage evidence and holds only with usage evidence", (code) => {
+    const transient = grokBuildReportedFailure(run(code, "Too many requests", "rate_limit"))!;
+    expect(classifyGrokBuildFailure(run(code, "Too many requests", "rate_limit"))?.kind).toBe("rate_limit");
+    expect(transient.acpUsageLimit).toBe(false);
+    expect(transient.grokBuildCode).toBeUndefined();
+    const exhausted = grokBuildReportedFailure(run(code, "You've reached your weekly usage limit", "rate_limit"))!;
+    expect(exhausted.acpUsageLimit).toBe(true);
+    expect(exhausted.grokBuildCode).toBe("quota_or_region_restriction");
+    expect(grokBuildLimitFacts(exhausted.message)).toEqual({ limit: "engine" });
+  });
+
+  it("uses neutral credit-requirement wording for excluded models without triggering false sign-out", () => {
+    const reported = grokBuildReportedFailure(run(undefined, excluded))!;
+    expect(reported.facts.message).not.toContain("out of credits");
+    expect(reported.acpUsageLimit).toBe(true);
+    expect(reported.grokBuildCode).toBe("insufficient_funds");
+    expect(grokBuildLimitFacts(reported.message)).toEqual({ limit: "credits" });
+    expect(signedOutStop("auth_required", reported.message)).toBe(false);
+  });
+
+  it("does not misclassify a conditional prepaid-credit sentence on a 429 as credit exhaustion", () => {
+    const msg = "Too many requests. If your prepaid balance is exhausted, add credits.";
+    expect(classifyGrokBuildFailure(account(429, msg))?.kind).toBe("rate_limit");
   });
 
   it.each(["Weekly usage exhausted", "You've reached your weekly usage", "Usage_limit_exceeded", "You hit your monthly limit", "You've reached your weekly usage limit (resets in 2 hours). Buy credits to continue."])("recognizes %s without a code", (message) => {
