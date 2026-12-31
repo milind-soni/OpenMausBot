@@ -254,7 +254,7 @@ const support: AcpSupport = {
   resumeIfAdvertised: true,
   sessionScopedApproval: true,
   shareProcess: true,
-  selectModel: { configId: "model", allowLegacy: true },
+  selectModel: { configId: "model", allowLegacy: true, setModelWhenUnlisted: true },
   loginNote: "Droid CLI is not signed in — choose Sign in to Droid in engine setup, run `droid` once and log in, or set FACTORY_API_KEY",
 
   install: {

@@ -85,6 +85,18 @@ describe("ACP session model controls", () => {
     await expect(controls.select(async () => ({}), "s", 100)).rejects.toThrow("did not switch to two");
   });
 
+  it("uses session/set_model when a legacy driver lists no models", async () => {
+    let state: any = {};
+    const controls = new SessionModelControls({
+      selection: { configId: "model", allowLegacy: true, setModelWhenUnlisted: true }, variants: false,
+      displayName: "Droid", model: () => "two", reportedModel: () => "two",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    const request = vi.fn(async (_method, _params, _timeout, receive) => { receive?.({}); return {}; });
+    await expect(controls.select(request, "s", 100)).resolves.toBe("two");
+    expect(request).toHaveBeenCalledWith("session/set_model", { sessionId: "s", modelId: "two" }, 100, expect.any(Function));
+  });
+
   it("accepts a legacy model response with model-specific thought options and preserves the model on thought updates", async () => {
     const { controls, state } = fixture();
     controls.receive(legacy("one"), true);

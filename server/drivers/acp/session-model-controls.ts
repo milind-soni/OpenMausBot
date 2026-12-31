@@ -11,6 +11,8 @@ export interface AcpModelSelection {
   agentDefault?: string;
   /** Accept ACP's legacy models state and session/set_model when no model config option exists. */
   allowLegacy?: boolean;
+  /** With `allowLegacy`: call session/set_model even when the session lists no models. */
+  setModelWhenUnlisted?: boolean;
   /** Ids a successful set confirms by leaving `currentValue` unset. Every other id still needs the string. */
   unsetIds?: readonly string[];
 }
@@ -125,8 +127,9 @@ export class SessionModelControls {
     if (!wanted || this.usesAgentDefault() || wanted === selected) return selected;
     const configId = this.input.selection?.configId ?? "model";
     const option = this.input.selection?.allowLegacy ? acpModelOption(this.input.state(), configId) : undefined;
-    if (option && option.configId === undefined) {
-      if (!option.options.some((entry) => entry.id === wanted)) {
+    if (this.input.selection?.allowLegacy && option?.configId === undefined
+      && (option !== undefined || this.input.selection.setModelWhenUnlisted === true)) {
+      if (option && !option.options.some((entry) => entry.id === wanted)) {
         throw new Error(`${this.input.displayName} does not advertise model ${wanted}`);
       }
       const before = this.revision;
@@ -134,7 +137,7 @@ export class SessionModelControls {
         if (response?.models || Array.isArray(response?.configOptions)) this.receive(response, true);
         if (this.revision === before) {
           // ACP's legacy set_model succeeds with an empty result; it does not confirm the new model's thought options.
-          this.receive({ models: { availableModels: option.options.map(({ id, label }) => ({ modelId: id, name: label })), currentModelId: wanted } }, true);
+          this.receive({ models: { availableModels: (option?.options ?? []).map(({ id, label }) => ({ modelId: id, name: label })), currentModelId: wanted } }, true);
         }
       });
     } else {
