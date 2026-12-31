@@ -431,7 +431,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
       flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection, ...(resetApprovalToAsk ? { resetApprovalToAsk } : {}) }));
     const patch = (fields: Extract<Action, { type: "updateTask" }>["patch"]) =>
       flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: fields }));
-    const applied = () => json({ bot: bot("made", ["a", "made"]), task: { threadId: "made" }, replacementApplied: true }, 201);
+    const applied = () => json({ bot: { ...bot("made", ["a", "made"]), approvalMode: "ask" }, task: { threadId: "made", approvalMode: "ask" }, replacementApplied: true }, 201);
 
     it("stays the conversation's model when an approval pick separates it from an earlier model", async () => {
       createAnswer = Promise.resolve(applied());

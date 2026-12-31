@@ -620,7 +620,7 @@ export function Composer({
       });
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
-      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
+      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id, left: { held: [] } });
       const points = effectiveChannelMode === "goal" ? null : takeAllPointed(sentThread, attachments); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
       const pointed = points?.pointed;
       const sending: ComposerDraftSnapshot = {

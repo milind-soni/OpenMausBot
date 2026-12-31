@@ -4,6 +4,7 @@ import type { FollowUp } from "../../shared/follow-up.js";
 import type { BrowserPick } from "../../shared/browser-pick.js";
 import type { ScreenPick } from "../../shared/screen-pick.js";
 import type { DemonstrationPick } from "../../shared/demonstration.js";
+import type { ApprovalMode } from "../../shared/approval-mode.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -579,9 +580,9 @@ export function failedComposerSends(id: string): FailedComposerSend[] {
 
 /** A send the server has not confirmed, kept where a reload or a relaunch finds it. */
 type UnsentSend = FailedComposerSendInput & { draftId: string; sender: string | null };
-/** The blank chat a send was made in: its folder, the choices its conversation still needs, and the key that makes that
- * conversation once, whichever page asks for it. */
-export type UnsentNewChat = { projectId?: string; held: readonly object[]; key?: string };
+/** The blank chat a send was made in: its folder, the choices its conversation still needs, the key that makes that
+ * conversation once, whichever page asks for it, and the approval level the chat showed. */
+export type UnsentNewChat = { projectId?: string; held: readonly object[]; key?: string; level?: ApprovalMode };
 
 /** The blank chat of each send still waiting. A full or blocked store cannot lose it. */
 const blankChats = new Map<string, UnsentNewChat>();
@@ -596,13 +597,13 @@ const heldBeforeSender = new Set<string>();
 export function showUnsentSendsOf(who: string): void {
   if (sender !== null) return;
   sender = who;
-  const stored = storedUnsentSends();
+  const saved = storedUnsentSends(), stored = saved.map((send) => withOwnKey(send, saved));
   for (const { draftId, ...send } of stored) {
     if (send.sender !== who) continue;
     failedSends.set(draftId, [...failedComposerSends(draftId), { ...send, id: send.sendId }]);
     publishFailedSends(draftId);
   }
-  if (heldBeforeSender.size) storeUnsentSends(stored.map((send) => heldBeforeSender.has(send.sendId) ? { ...send, sender: who } : send));
+  if (heldBeforeSender.size || stored.some((send, index) => send !== saved[index])) storeUnsentSends(stored.map((send) => heldBeforeSender.has(send.sendId) ? { ...send, sender: who } : send));
   for (const listener of senderListeners) listener();
 }
 
@@ -621,6 +622,14 @@ function storedUnsentSends(): UnsentSend[] {
   } catch {
     return [];
   }
+}
+
+/** A key saved for blank chats in two folders names a conversation in only one of them, and nothing here says which. Each
+ * gets a key of its own, the same one on every page. */
+function withOwnKey(send: UnsentSend, saved: readonly UnsentSend[]): UnsentSend {
+  const { newChat } = send, key = newChat?.key;
+  if (!key || saved.every((other) => other.newChat?.key !== key || other.newChat.projectId === newChat.projectId)) return send;
+  return { ...send, newChat: { ...newChat, key: `${key}-${newChat.projectId ?? "none"}` } };
 }
 
 function storeUnsentSends(sends: UnsentSend[]): void {
@@ -657,7 +666,7 @@ export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): 
     followUp: sent.followUp,
     pointed: sent.pointed,
     commentIds: sent.commentIds,
-    newChat: sent.newChat ?? blankChats.get(sent.sendId),
+    newChat: blankChats.get(sent.sendId) ?? sent.newChat,
   }]);
 }
 
@@ -682,7 +691,7 @@ export function rememberFailedComposerSend(
   id: string,
   input: FailedComposerSendInput,
 ): FailedComposerSend {
-  const newChat = input.newChat ?? blankChats.get(input.sendId);
+  const newChat = blankChats.get(input.sendId) ?? input.newChat;
   const failed = { ...input, newChat, id: `${Date.now().toString(36)}-${++failedSendSequence}` };
   failedSends.set(id, [...failedComposerSends(id), failed]);
   holdUnsentSend(id, failed);

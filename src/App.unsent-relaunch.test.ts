@@ -32,6 +32,7 @@ let session: object;
 let stuck: boolean;
 /** The server makes the conversation, and its answer never arrives. */
 let creationUnheard: boolean;
+let creationRefused: boolean;
 let creates: Array<{ sendId: string; projectId?: string }>;
 let sends: Array<{ text: string; threadId: string; sendId: string }>;
 let page: { root: Root; host: HTMLElement } | null = null;
@@ -40,7 +41,7 @@ beforeEach(() => {
   localStorage.clear();
   session = LOOPBACK;
   stuck = false;
-  creationUnheard = false;
+  creationUnheard = creationRefused = false;
   creates = [];
   sends = [];
   vi.stubGlobal("EventSource", FixtureEventSource);
@@ -52,6 +53,7 @@ beforeEach(() => {
     if (path === "/api/bots/pepper/tasks") {
       const body = JSON.parse(String(init?.body));
       if (body.prepare) return Response.json({ prepared: null });
+      if (creationRefused) return Response.json({ error: "no room" }, { status: 500 });
       // One conversation per key, as the server makes them.
       if (!creates.some((made) => made.sendId === body.sendId)) creates.push(body);
       if (creationUnheard) return new Promise(() => {});
@@ -258,6 +260,32 @@ it("keeps a new thread's stuck message out of a new thread in another folder, an
   expect(creates).toHaveLength(2);
   await launch();
   expect(notSent()).toEqual([]);
+});
+
+it("keeps a half-written message in the new thread it is written in when Retry sends another folder's message", async () => {
+  localStorage.setItem("omb-advanced-mode", "1");
+  await launch();
+  await open("pepper");
+  await newThreadIn("Alpha");
+  const enter = await write("Alpha's plan");
+  creationUnheard = true;
+  await enter();
+
+  await launch();
+  await newThreadIn("Beta");
+  await write("Beta's");
+  creationRefused = true;
+  retry();
+  await settle();
+  expect(notSent()).toEqual([expect.stringContaining("Alpha's plan")]);
+  creationRefused = false;
+  retry();
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+  await settle();
+  expect(box()!.value).toBe("Beta's");
+  await (await write("Beta's plan"))();
+  await vi.waitFor(() => expect(sends).toHaveLength(2));
+  expect(sends.map((sent) => [sent.text, creates[Number(sent.threadId.slice("made-".length)) - 1]!.projectId])).toEqual([["Alpha's plan", "alpha"], ["Beta's plan", "beta"]]);
 });
 
 it("does not offer a new chat's stuck message on another server, nor give its thread's key to that server", async () => {
