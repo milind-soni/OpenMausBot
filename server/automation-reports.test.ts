@@ -213,7 +213,7 @@ describe("automation reports", () => {
     f.store.patchTask(f.bot.id, f.main, { unread: false });
     f.reports.runSettled({ ...f.runs.get(run.id)! }, `turn-${run.id}`);
     expect(f.added()).toEqual([]);
-    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet" });
+    expect(f.runs.get(run.id)!.report).toEqual({ state: "quiet", postedElsewhere: true });
     expect(f.notified).toEqual([]);
     expect(f.store.taskByThread(f.bot.id, f.main)?.unread).toBe(false);
     const next = f.finished("Nothing posted anywhere: here is the plan.", "Keep an eye on my day");
@@ -237,7 +237,7 @@ describe("automation reports", () => {
     f.busy.delete(f.main);
     f.reports.flush();
     expect(f.lines(), "nothing new is written once the chat frees up").toHaveLength(1);
-    expect(f.runs.get(done.id)!.report).toEqual({ state: "quiet" });
+    expect(f.runs.get(done.id)!.report).toEqual({ state: "quiet", postedElsewhere: true });
   });
 
   it("ignores a post from a conversation that is not a running automation run", () => {

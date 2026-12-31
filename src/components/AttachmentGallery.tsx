@@ -114,7 +114,8 @@ export function replyAttachmentGroup(text: string, attachments: readonly Message
 } {
   const attached = splitMessageAttachments(attachments);
   const links = collectMessageFiles(text);
-  const linkedNames = new Set(links.map((link) => link.name));
+  const linkedName = (link: GalleryFile) => attachmentBasename(localFilePath(link.path) ?? link.path);
+  const linkedNames = new Set(links.map(linkedName));
   const delivered: Record<string, string> = {};
   const files: GalleryFile[] = [];
   const deliveredNames = new Map<string, number>();
@@ -125,7 +126,7 @@ export function replyAttachmentGroup(text: string, attachments: readonly Message
   }
   const taken = new Set([...attached.images, ...attached.files.map((file) => file.path)].map(fileIdentity));
   for (const link of links) {
-    if (Object.hasOwn(delivered, link.name) || taken.has(fileIdentity(link.path))) continue;
+    if (Object.hasOwn(delivered, linkedName(link)) || taken.has(fileIdentity(link.path))) continue;
     if (isVideoAttachment(link.path) || isAudioAttachment(link.path)) files.push(link);
   }
   return { images: attached.images, files, delivered, originals: attached.originals };
@@ -193,8 +194,12 @@ export function loadMessageVideo(
   return withStallRetry(signal, t("attach.videoUnavailable"), (attempt, progress) => readMessageVideo(file, message, attempt, progress));
 }
 
+/** Another computer lets a paired desktop app read a message's file, but not play from a link to it. */
+const playsFromLinks = () => typeof window === "undefined" || window.ogb?.remoteClient?.active !== true;
+
 /** The link a clip plays from without being downloaded first; null when this server has none for it. */
 export async function messageVideoLink(file: GalleryFile, message: MessageAttachmentContext, signal: AbortSignal): Promise<string | null> {
+  if (!playsFromLinks()) return null;
   const response = await requestMessageFile(file.path, message, signal, { mediaLink: true });
   if (response.headers.get("x-openmausbot-media") !== "1") {
     await response.body?.cancel();
@@ -209,7 +214,7 @@ async function readMessageVideo(
   signal: AbortSignal,
   progress: () => void,
 ): Promise<Blob | string> {
-  const response = await requestMessageFile(file.path, message, signal, { mediaLink: true });
+  const response = await requestMessageFile(file.path, message, signal, { mediaLink: playsFromLinks() });
   progress();
   if (response.headers.get("x-openmausbot-media") === "1") return messageMediaLink(await response.json().catch(() => null), message, VIDEO_MIMES, t("attach.videoUnavailable"));
   const mime = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
@@ -450,7 +455,7 @@ async function readMessageAudio(
   progress: () => void,
 ): Promise<Blob | string> {
   // A server that links only videos answers 415; it still sends the bytes to a plain request.
-  const response = await requestMessageFile(file.path, message, signal, { mediaLink: true }).catch((reason: unknown) => {
+  const response = await requestMessageFile(file.path, message, signal, { mediaLink: playsFromLinks() }).catch((reason: unknown) => {
     if ((reason as { status?: unknown } | null)?.status !== 415) throw reason;
     return requestMessageFile(file.path, message, signal);
   });

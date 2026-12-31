@@ -12,6 +12,7 @@ describe("attachment notices", () => {
     expect(attachNoticeText([{ kind: "unsupported", names: ["a.bin", "b.bin"] }, { kind: "upload-failed", name: "c.pdf", reason: "disk full" }]))
       .toBe("Unable to attach a.bin, b.bin. Choose a supported image, document, or audio file. (c.pdf: disk full)");
     expect(attachNoticeText([{ kind: "too-large", name: "big.png", limitMb: 10 }])).toBe("big.png exceeds 10 MB");
+    expect(attachNoticeText([{ kind: "upload-failed", name: "big.zip", reason: "upload failed", tooBig: true }])).toBe("big.zip: That's too large to send. Try a smaller file or a shorter message.");
   });
 
   it("keeps image limits first, then unsupported files and upload failures", () => {

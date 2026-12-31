@@ -17,7 +17,7 @@ import type { BotRecord, GroupRecord } from "../store.ts";
 import { createTeamTemplates } from "../team-templates.ts";
 import { createShareGithubAccess, type ShareGithubAccessDeps } from "./share-github-access.ts";
 
-export interface ShareWiringDeps extends Pick<ShareHostDeps, "dataDir" | "groups" | "brief" | "botFolder" | "collectTeamSkills" | "skillFiles"> {
+export interface ShareWiringDeps extends Pick<ShareHostDeps, "dataDir" | "groups" | "brief" | "botFolder" | "collectTeamSkills" | "skillFiles" | "mcpServers"> {
   bots(): readonly BotRecord[];
   routines(): readonly Routine[];
   access(): PagesAccess | null;
@@ -62,7 +62,7 @@ export function createShareWiring(deps: ShareWiringDeps) {
   const profileName = () => (deps.team ? undefined : deps.github.cfg().profile?.name?.trim() || undefined);
   const host = createShareHost({
     dataDir: deps.dataDir, bots: deps.bots, groups: deps.groups, routines: deps.routines, brief: deps.brief, botFolder: deps.botFolder,
-    collectTeamSkills: deps.collectTeamSkills, skillFiles: deps.skillFiles, picture: botPicture,
+    collectTeamSkills: deps.collectTeamSkills, skillFiles: deps.skillFiles, picture: botPicture, mcpServers: deps.mcpServers,
     publisher: createCommunityPublisher({ access: deps.access, notOffered: deps.notOffered, selfHosted: deps.selfHosted }),
     personNames: () => [systemUserName(), profileName()], suggestedCredit: profileName,
     patch: (threadId, messageId, text, template) => deps.patchMessage(threadId, messageId, { text, template }),

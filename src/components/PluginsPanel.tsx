@@ -101,7 +101,7 @@ export function connectorSetupNotice(state: {
   if (state.setup === "needs-setup") {
     return { key: state.remoteClient ? "connectors.setupNeededRemote" : "connectors.setupNeeded", tone: "info" };
   }
-  return { key: "connectors.notConfigured", tone: "warning" };
+  return { key: state.setup === "service-retrying" ? "connectors.serviceRetrying" : "connectors.notConfigured", tone: "warning" };
 }
 
 export type AppsFilter = "all" | "connected" | "mcp";

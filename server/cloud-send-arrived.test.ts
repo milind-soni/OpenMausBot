@@ -38,6 +38,16 @@ describe("POST /api/cloud-send/arrived", () => {
     expect(told).toEqual(["de"]);
   });
 
+  it("names each bot that is live here now, and an app from before it did so names none", async () => {
+    const { ask, deps } = cloud();
+    const landed: string[] = [];
+    (deps as { landed?: (id: string) => void }).landed = (id) => { landed.push(id); };
+    expect((await ask({ v: 1, computer: "MacBook Air", webhooks: [] })).status).toBe(200);
+    expect(landed).toEqual([]);
+    expect((await ask({ v: 1, computer: "MacBook Air", webhooks: [], bots: ["scout", "ada"] })).status).toBe(200);
+    expect(landed).toEqual(["scout", "ada"]);
+  });
+
   it("keeps the computer the bots came from, and each webhook's bot says its new address is on its card, once", async () => {
     const { dataDir, lines, ask } = cloud();
     expect(await ask({ v: 1, computer: "MacBook Air", webhooks: ["w1", "w2", "w9"] })).toEqual({ status: 200, body: { v: 1, told: 1 } });

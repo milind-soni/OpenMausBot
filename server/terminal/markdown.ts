@@ -5,7 +5,7 @@ import { gfm } from "micromark-extension-gfm";
 
 import { highlight } from "./highlight.ts";
 import { clip, hang, lineText, lineWidth, pad, restyle, span, wrap, type Line, type Style } from "./style.ts";
-import { plainLines, textWidth } from "./text.ts";
+import { glyphs, glyphWidth, plainLines, textWidth } from "./text.ts";
 import type { Theme } from "./theme.ts";
 
 const EXTENSIONS = { extensions: [gfm({ singleTilde: false })], mdastExtensions: [gfmFromMarkdown()] };
@@ -110,9 +110,24 @@ function table(node: Table, columns: number, context: Context): Line[] {
   const room = columns - GAP.length * (count - 1);
   if (room < count * MIN_COLUMN && natural.reduce((sum, width) => sum + width, 0) > room) {
     const [head = [], ...body] = rows;
+    const indentWidth = Math.min(2, Math.max(0, columns - 2));
+    const indent = indentWidth > 0 ? [span(" ".repeat(indentWidth))] : [];
     return body.flatMap((row, at) => [
       ...(at > 0 ? [[]] : []),
-      ...row.flatMap((cell, column) => hang([...(head[column] ?? []), span(": ", theme.muted)], [span("  ")], split(cell)[0] ?? [], columns)),
+      ...row.flatMap((cell, column) => {
+        const label = split(head[column] ?? []).flatMap((line, index) => [...(index > 0 ? [span(" ")] : []), ...line]);
+        const heading = [...label, span(":", theme.muted)];
+        const prefix = [...heading, span(" ", theme.muted)];
+        const cellLines = split(cell);
+        const firstLineHasWideGlyph = cellLines[0]?.some(({ text }) => glyphs(text).some((glyph) => glyphWidth(glyph) === 2));
+        const labelOnOwnLine = lineWidth(prefix) + (firstLineHasWideGlyph ? 2 : 1) > columns;
+        if (labelOnOwnLine && cell.length === 0) return wrap(heading, columns).map((line) => clip(line, columns));
+
+        const values = cellLines.flatMap((line, index) =>
+          hang(index === 0 && !labelOnOwnLine ? prefix : indent, indent, line, columns));
+        const stacked = labelOnOwnLine ? [...wrap(heading, columns), ...values] : values;
+        return stacked.map((line) => clip(line, columns));
+      }),
     ]);
   }
   const widths = columnWidths(natural, room);

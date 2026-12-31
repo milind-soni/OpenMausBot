@@ -6,10 +6,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ModelSelection } from "./contracts.ts";
 import { DATA_DIR } from "./config.ts";
 import { json, readBody } from "./harness/http.ts";
-import { pageMessage } from "./host/message-pages.ts";
+import { messagePages, pageMessage } from "./host/message-pages.ts";
+import { ownersOwnAsk } from "./memory-forget.ts";
 import { inputOrigin } from "./message-origin.ts";
 import type { RequestAuth } from "./request-auth.ts";
-import { Store } from "./store.ts";
+import { Store, type Message } from "./store.ts";
 import { createThreadRoutes, type ThreadRouteDeps } from "./routes/threads.ts";
 import { dispatchRoutes } from "./routes/table.ts";
 
@@ -115,6 +116,70 @@ describe("message origin", () => {
     expect(retried.peerAsk).toEqual({ botId: "helper", name: "Helper" });
     expect(edited.origin).toBe("client");
     expect(edited.peerAsk).toBeUndefined();
+  });
+
+  const guest = { id: "p_guest", name: "Guest" };
+  const phone = { id: "p_phone", name: "Me" };
+  const rerun = (store: Store, threadId: string, of: Message, sender?: Message["sender"], text = of.text!) => store.branchMessage(threadId, of.id, text, undefined, sender)!;
+
+  it("keeps whose words a line sent again carries, beside who pressed, and the first author through every rerun", () => {
+    const store = new Store(() => sonnet);
+    const { id: botId, threadId } = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const theirs = store.appendMessage(threadId, { role: "user", kind: "text", text: "Call the baker", sender: guest });
+    const pressed = rerun(store, threadId, theirs);
+    expect(pressed.sender).toBeUndefined();
+    expect(pressed.wordsFrom).toEqual(guest);
+    expect(rerun(store, threadId, pressed)).toMatchObject({ wordsFrom: guest });
+    expect(rerun(store, threadId, pressed, phone)).toMatchObject({ sender: phone, wordsFrom: guest });
+    const back = rerun(store, threadId, pressed, guest);
+    expect(back.sender).toEqual(guest);
+    expect(back).not.toHaveProperty("wordsFrom");
+    expect(rerun(store, threadId, theirs, undefined, "Call the butcher")).not.toHaveProperty("wordsFrom");
+
+    const again = rerun(store, threadId, theirs);
+    expect(ownersOwnAsk(store.activePath(threadId), sender => !sender)).toBe(false);
+    const fork = store.forkTask(botId, threadId, again.id)!;
+    expect(store.messagesFor(fork.threadId).at(-1)).toMatchObject({ text: "Call the baker", wordsFrom: guest });
+    expect(new Store(() => sonnet).messagesFor(threadId).at(-1)).toMatchObject({ id: again.id, wordsFrom: guest });
+  });
+
+  it("leaves the owner's own rerun without a mark, and a guest's rerun of it the guest's, with no more rights than before", () => {
+    const store = new Store(() => sonnet);
+    const { threadId } = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const mine = store.appendMessage(threadId, { role: "user", kind: "text", text: "Call the baker" });
+    expect(rerun(store, threadId, mine)).not.toHaveProperty("wordsFrom");
+    const pressed = rerun(store, threadId, mine, guest);
+    expect(pressed).toMatchObject({ sender: guest, wordsFrom: null });
+    expect(ownersOwnAsk(store.activePath(threadId), sender => !sender)).toBe(false);
+    expect(rerun(store, threadId, pressed)).not.toHaveProperty("wordsFrom");
+    expect(ownersOwnAsk(store.activePath(threadId), sender => !sender)).toBe(true);
+  });
+
+  it("never takes another app's words for the person's who sent them again", () => {
+    const store = new Store(() => sonnet);
+    const { threadId } = store.createBot({ name: "Scout" }, { seedMessages: false });
+    for (const line of [{ relayed: true }, { relayed: true, sender: phone }, { via: "api" as const }]) {
+      const relayed = store.appendMessage(threadId, { role: "user", kind: "text", text: "From Slack", ...line });
+      const again = rerun(store, threadId, relayed, line.sender);
+      expect(again.wordsFrom, JSON.stringify(line)).toEqual({ name: line.sender?.name ?? "" });
+      expect(rerun(store, threadId, relayed, line.sender, "My own words")).not.toHaveProperty("wordsFrom");
+    }
+  });
+
+  it("tells no client whose words they are", async () => {
+    const store = new Store(() => sonnet);
+    const { threadId } = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const live: unknown[] = [];
+    store.onChange((change) => { if (change.type === "message") live.push(pageMessage(change.message)); });
+    rerun(store, threadId, store.appendMessage(threadId, { role: "user", kind: "text", text: "Call the baker", sender: guest }));
+    const base = await serve(store);
+    const read = async (path: string) => (await fetch(`${base}/api/threads/${threadId}/${path}`)).text();
+    const pages = messagePages(store);
+    const seen = [JSON.stringify(live), JSON.stringify(pages.messagePage(threadId, undefined)), JSON.stringify(pages.messagePage(threadId, 10)), await read("export?format=json"), await read("export")];
+    for (const answer of seen) {
+      expect(answer).toContain("Call the baker");
+      expect(answer).not.toContain("wordsFrom");
+    }
   });
 
   it("gives a message ID the same origin in the live event and the JSON export", async () => {

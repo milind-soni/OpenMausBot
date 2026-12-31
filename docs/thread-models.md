@@ -26,6 +26,13 @@ and the line says how many were kept: press **Switch them too** again when they 
 To put every thread of a bot on one model, set that model as the bot's model in **Bot settings → Model**, then press
 **Switch them too**. There is no single switch for all bots: do it for each bot.
 
+## Seeing where the model changed
+
+When a reply came from another model than the reply before it, the chat shows a line above the message it answers:
+**Context handoff**, the model before and the model after. The line appears once that reply is finished, and it also
+marks a change nobody picked, such as a backup AI that took over. A short message answered by the engine's quick model
+gets no line: **Quick reply with …** under the message already says so. Rooms with several bots don't show it.
+
 ## When a thread's own model can't run
 
 If a thread's own model can't run (its engine was removed, turned off, can't start, or isn't allowed), the turn runs on

@@ -1,11 +1,21 @@
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { removeTempDir } from "../testing/cleanup.ts";
 import { readLogTail, readQueueRecords, readThreadOwners, readToolRecords, readTurnRecords, type LogOffset } from "./sources.ts";
 import { fixtureDataDir, turnCompleted, type FixtureDataDir } from "./testing.ts";
+
+const windowsId = vi.hoisted(() => ({ of: undefined as (() => bigint) | undefined }));
+vi.mock("node:fs", async (load) => {
+  const fs = await load<typeof import("node:fs")>();
+  return { ...fs, fstatSync: (...args: Parameters<typeof fs.fstatSync>) => {
+    const stat = fs.fstatSync(...args);
+    if (windowsId.of) stat.ino = args[1]?.bigint ? windowsId.of() as never : Number(windowsId.of());
+    return stat;
+  } };
+});
 
 describe("sentinel sources", () => {
   let dir: string;
@@ -15,6 +25,7 @@ describe("sentinel sources", () => {
     fixture = fixtureDataDir(dir, [{ id: "b1", name: "Probe", threadId: "t1", tasks: [{ threadId: "t2" }] }]);
   });
   afterEach(() => {
+    windowsId.of = undefined;
     fixture.close();
     removeTempDir(dir);
   });
@@ -75,12 +86,31 @@ describe("sentinel sources", () => {
     expect(rotated.skipThrough).toBe(1_000);
 
     // truncation in place: same inode, smaller than the offset
-    const before = statSync(file).ino;
+    const before = rotated.offset.ino;
     writeFileSync(file, `${turnCompleted({ eventId: "e3", threadId: "t1", at: 3_000 })}\n`);
-    expect(statSync(file).ino).toBe(before);
+    expect(readLogTail(file, undefined)!.offset.ino).toBe(before);
     const truncated = readLogTail(file, { ino: before, offset: 10_000, hwm: 2_000 })!;
     expect(truncated.lines).toHaveLength(1);
     expect(truncated.offset.offset).toBe(statSync(file).size);
+  });
+
+  it("tells files apart whose ids differ only in the last digit, as Windows' 64-bit ids do", () => {
+    const file = join(dir, "events", "t1.ndjson");
+    writeFileSync(file, `${turnCompleted({ eventId: "e1", threadId: "t1", at: 1_000 })}\n`);
+    windowsId.of = () => (40n << 48n) + 123_456n;
+    const first = readLogTail(file, undefined)!;
+    writeFileSync(file, `${turnCompleted({ eventId: "e2", threadId: "t1", at: 2_000 })}\n`);
+    windowsId.of = () => (40n << 48n) + 123_457n;
+    expect(readLogTail(file, first.offset)!.lines).toHaveLength(1);
+  });
+
+  it("reads on after an update from a version that saved the id as a number", () => {
+    const file = join(dir, "events", "t1.ndjson");
+    writeFileSync(file, `${turnCompleted({ eventId: "e1", threadId: "t1", at: 1_000 })}\n`);
+    const saved: LogOffset = { ino: statSync(file).ino, offset: statSync(file).size, hwm: 1_000 };
+    expect(readLogTail(file, saved)!.lines).toEqual([]);
+    appendFileSync(file, `${turnCompleted({ eventId: "e2", threadId: "t1", at: 2_000 })}\n`);
+    expect(readLogTail(file, saved)!.lines).toHaveLength(1);
   });
 
   it("counts each turn.completed once across rotation and deletion of its log", () => {

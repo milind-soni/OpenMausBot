@@ -31,10 +31,15 @@ function setup(t, options = {}) {
   return { dir, state, local, cloud, folder, share, outputs, write, read, trashed, marked };
 }
 
+const LISTS = [["", true], [" (always the full list)", false]];
+/** What a pass does never depends on whether My Cloud may answer "same" instead of its list. */
+function eitherList(name, work) {
+  for (const [how, same] of LISTS) test(`${name}${how}`, (t) => work(t, (options = {}) => setup(t, { ...options, same })));
+}
 /** A bot's work comes down by the same rules whether files share a request or go one at a time. */
 function bothWays(name, work) {
-  for (const together of [true, false]) test(`bots' work, ${together ? "files together" : "one at a time"}: ${name}`, async (t) => {
-    const s = setup(t, { together });
+  for (const together of [true, false]) for (const [how, same] of LISTS) test(`bots' work, ${together ? "files together" : "one at a time"}: ${name}${how}`, async (t) => {
+    const s = setup(t, { together, same });
     await work(t, s);
     assert.equal(s.cloud.calls.some(([kind]) => kind === "downloadTogether"), together);
   });
@@ -47,8 +52,8 @@ function arrivesAs(s, change) {
   return () => { Object.assign(s.cloud.client, { download, downloadTogether }); };
 }
 
-test("shared: this computer's files go to My Cloud, a second pass sends nothing, and a bot's change there is replaced", async (t) => {
-  const s = setup(t);
+eitherList("shared: this computer's files go to My Cloud, a second pass sends nothing, and a bot's change there is replaced", async (t, setup) => {
+  const s = setup();
   s.write("brief.docx", "v1");
   s.write("notes/plan.md", "plan");
   assert.equal((await s.share()).status, "synced");
@@ -66,8 +71,8 @@ test("shared: this computer's files go to My Cloud, a second pass sends nothing,
   assert.equal(existsSync(join(s.local, "bot-made.md")), false);
 });
 
-test("shared: a file removed here is removed from My Cloud; many at once wait for the person, and Keep keeps them", async (t) => {
-  const s = setup(t);
+eitherList("shared: a file removed here is removed from My Cloud; many at once wait for the person, and Keep keeps them", async (t, setup) => {
+  const s = setup();
   for (let n = 0; n < 12; n++) s.write(`f${n}.txt`, `file ${n}`);
   await s.share();
   rmSync(join(s.local, "f0.txt"));
@@ -85,8 +90,8 @@ test("shared: a file removed here is removed from My Cloud; many at once wait fo
   assert.equal(s.cloud.get("f1", "f5.txt"), "file 5");
 });
 
-test("shared: Remove from My Cloud carries the deletes out", async (t) => {
-  const s = setup(t);
+eitherList("shared: Remove from My Cloud carries the deletes out", async (t, setup) => {
+  const s = setup();
   s.write("a.txt", "a");
   await s.share();
   rmSync(join(s.local, "a.txt"));
@@ -95,8 +100,8 @@ test("shared: Remove from My Cloud carries the deletes out", async (t) => {
   assert.equal(s.cloud.get("f1", "a.txt"), undefined);
 });
 
-test("shared: a missing folder, a link and a hard-linked file never read as deleted", async (t) => {
-  const s = setup(t);
+eitherList("shared: a missing folder, a link and a hard-linked file never read as deleted", async (t, setup) => {
+  const s = setup();
   s.write("a.txt", "a");
   s.write("b.txt", "b");
   s.write("sub/c.txt", "c");
@@ -117,8 +122,8 @@ test("shared: a missing folder, a link and a hard-linked file never read as dele
   assert.equal(s.cloud.get("f1", "a.txt"), "a");
 });
 
-test("shared: a full My Cloud leaves the rest waiting, smallest first", async (t) => {
-  const s = setup(t, { freeBytes: GB + 10 });
+eitherList("shared: a full My Cloud leaves the rest waiting, smallest first", async (t, setup) => {
+  const s = setup({ freeBytes: GB + 10 });
   s.write("small.txt", "12345");
   s.write("big.txt", "x".repeat(100));
   const result = await s.share();
@@ -307,3 +312,58 @@ for (const direction of ["share", "outputs"]) {
     });
   }
 }
+
+test("shared: while My Cloud holds exactly what was recorded, its list is not sent again; any other file there brings it back", async (t) => {
+  const s = setup(t);
+  s.write("Caf\u00e9/a.txt", "a");
+  s.write("A.txt", "A");
+  await s.share();
+  await s.share();
+  s.write("A.txt", "changed", AT + 1_000);
+  await s.share();
+  await s.share();
+  assert.deepEqual(s.cloud.listings.splice(0), ["full", "same", "same", "same"]);
+  assert.equal(s.cloud.get("f1", "A.txt"), "changed");
+  s.cloud.put("f1", "bot-made.md", "mine");
+  await s.share();
+  s.cloud.folders.get("f1").files.clear();
+  await s.share();
+  assert.deepEqual(s.cloud.listings, ["full", "full"]);
+  assert.equal(s.cloud.get("f1", "A.txt"), "changed");
+  assert.equal(s.cloud.get("f1", "Caf\u00e9/a.txt"), "a");
+});
+
+test("shared: a file sent but never recorded, as when the app is closed in between, brings the full list", async (t) => {
+  const s = setup(t);
+  s.write("a.txt", "a");
+  s.write("b.txt", "b");
+  await s.share();
+  s.write("a.txt", "a2", AT + 1_000);
+  s.write("c.txt", "c", AT + 1_000);
+  const { recordBase, setBase } = s.state;
+  Object.assign(s.state, { recordBase: () => {}, setBase: () => {} });
+  await s.share();
+  Object.assign(s.state, { recordBase, setBase });
+  s.cloud.listings.length = 0;
+  const sent = s.cloud.calls.length;
+  assert.equal((await s.share()).status, "synced");
+  assert.equal((await s.share()).status, "synced");
+  assert.deepEqual(s.cloud.listings, ["full", "same"]);
+  assert.equal(s.cloud.calls.length, sent);
+  assert.deepEqual(["a.txt", "b.txt", "c.txt"].map((path) => s.cloud.get("f1", path)), ["a2", "b", "c"]);
+});
+
+test("bots' work: a file the person edited or removed here stays so while My Cloud's list is the recorded one", async (t) => {
+  const s = setup(t);
+  for (const path of ["edited.md", "removed.md", "newer.md"]) s.cloud.put("f1", path, "v1");
+  await s.outputs();
+  s.write("edited.md", "my longer edit", AT + 1_000);
+  s.write("newer.md", "my edit", AT + 1_000);
+  rmSync(join(s.local, "removed.md"));
+  s.cloud.put("f1", "newer.md", "v2");
+  await s.outputs();
+  await s.outputs();
+  assert.deepEqual(s.cloud.listings, ["full", "full", "same"]);
+  assert.deepEqual([s.read("edited.md"), s.read("newer.md"), existsSync(join(s.local, "removed.md"))], ["my longer edit", "my edit", false]);
+  assert.equal(readdirSync(s.local).length, 3);
+});

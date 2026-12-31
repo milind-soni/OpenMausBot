@@ -10,7 +10,7 @@ import type { SessionRecord } from "../sessions.ts";
 import type { Store } from "../store.ts";
 import type { Delivery, Item } from "./person-inbox.ts";
 import { createTeamAway } from "./team-away.ts";
-import { roomUnreadFor, threadReadKey } from "./room-reads.ts";
+import { roomReadKey, roomUnreadFor, threadReadKey } from "./room-reads.ts";
 import { createTeamAwayEvents } from "./team-away-events.ts";
 
 export interface TeamAwayHostDeps {
@@ -24,7 +24,7 @@ export interface TeamAwayHostDeps {
   audienceOf(threadId: string): Audience;
   store: Pick<Store, "bot" | "groupByThread" | "activePath" | "messagesFor" | "branchEnd">;
   unseen(person: string): readonly { id: string }[];
-  /** Where this person has read a shared conversation (a group chat's id, or `threadReadKey`) up to (room-reads.ts). */
+  /** Where this person has read a shared conversation (`roomReadKey` in a group chat, else `threadReadKey`) up to (room-reads.ts). */
   readUpTo(key: string, person: string): string | undefined;
   session(auth: RequestAuth): SessionRecord | null;
 }
@@ -48,7 +48,11 @@ export function createTeamAwayHost(deps: TeamAwayHostDeps): TeamAwayHost {
     log: (line) => console.log(`team cloud: ${line}`), ...(windowMs > 0 ? { windowMs } : {}),
   });
   const events = createTeamAwayEvents({ audienceOf: deps.audienceOf, store: deps.store, unseen: deps.unseen, noticed: away.noticed,
-    unread: (person, threadId, groupId) => roomUnreadFor(deps.store.branchEnd(threadId), deps.readUpTo(groupId ?? threadReadKey(threadId), person), true, { joinedAt: deps.joinedAt(person) }) });
+    unread: (person, threadId) => {
+      const branch = deps.store.branchEnd(threadId), room = deps.store.groupByThread(threadId);
+      const readUpTo = deps.readUpTo(room ? roomReadKey(room.id, threadId) : threadReadKey(threadId), person);
+      return roomUnreadFor(branch, readUpTo, true, { joinedAt: deps.joinedAt(person), atOf: (id) => branch.find(id)?.at });
+    } });
   return {
     delivered: events.delivered,
     notified: (original, routed, how) => { if (original) events.notified(original, routed, how); },

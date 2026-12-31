@@ -353,7 +353,7 @@ it("a server on a release from before it moved one bot: no move, and the page is
   const oldKey = ownPlaceKey(environmentId);
   await placesKnown([garageKey, oldKey]);
   const { bot } = await seeded("Waiter");
-  expect((await main.page("place-move:state")).places).toContainEqual({ key: oldKey, name: "Old server", state: "update" });
+  expect((await main.page("place-move:state")).places).toContainEqual({ key: oldKey, kind: "own-server", name: "Old server", state: "update" });
   await expect(main.page("place-move:start", bot.id, oldKey)).rejects.toThrow("Update Old server to move bots here.");
   await main.moves.start({ bot: { id: bot.id, name: bot.name }, key: oldKey });
   await settled(bot.id, ["refused", "done", "failed"]);
@@ -377,7 +377,7 @@ it("once someone else can sign in at the destination, it takes no move", async (
   main.close();
   main = wire();
   await placesKnown([garageKey]);
-  expect((await main.page("place-move:state")).places).toContainEqual({ key: garageKey, name: "Garage server", state: "shared" });
+  expect((await main.page("place-move:state")).places).toContainEqual({ key: garageKey, kind: "own-server", name: "Garage server", state: "shared" });
   sent.length = 0;
   await expect(main.page("place-move:start", bot.id, garageKey)).rejects.toThrow("Garage server has other people on it, so bots don't move there.");
   await main.moves.start({ bot: { id: bot.id, name: bot.name }, key: garageKey });

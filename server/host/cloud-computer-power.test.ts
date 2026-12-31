@@ -35,7 +35,7 @@ vi.mock("../boat-create-idempotency.ts", async (importOriginal) => ({
   boatCreateRecoverySnapshot: () => [...fake.creating].map(botId => ({ botId, resolved: false, boxId: null })),
 }));
 
-const { CLOUD_COMPUTER_IDLE_MS, ROUTINE_DUE_SOON_MS, createCloudComputerPower } = await import("./cloud-computer-power.ts");
+const { CLOUD_COMPUTER_DID_NOT_START, CLOUD_COMPUTER_IDLE_MS, ROUTINE_DUE_SOON_MS, createCloudComputerPower } = await import("./cloud-computer-power.ts");
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -328,6 +328,7 @@ describe("cloud computer power", () => {
             : { ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later): the provider read it archiving for 150 s", miss: null };
         },
         started: (owner, boxId) => { seen.push(`started ${owner} ${boxId}`); },
+        up: (boxId) => { seen.push(`up ${boxId}`); },
         used: async (owner) => { seen.push(`used ${owner}`); },
       },
     });
@@ -342,13 +343,162 @@ describe("cloud computer power", () => {
     expect(seen).toContain("started new bx_new");
     expect(seen.filter((line) => line.startsWith("wake"))).toEqual(["wake stuck bx_stuck archiving", "wake stuck bx_stuck archiving", "wake stuck bx_stuck archiving"]);
     expect(seen).toContain("used stuck");
+    expect(seen.filter((line) => line.startsWith("up"))).toEqual([]);
+    fake.states.set("stuck", "ready");
+    expect(await owned.start(bot("stuck"), turn("t5"))).toMatchObject({ state: "ready" });
+    expect(seen.filter((line) => line.startsWith("up"))).toEqual(["up bx_stuck"]);
     owned.close();
   });
 
-  it("waking a stopped computer waits the whole start budget, not a shorter wait of its own", async () => {
+  it("a computer that keeps not waking is replaced before the turn waits on it again, or once its wait meets the rule, and the turn goes on on the new one", async () => {
+    const asked: string[] = [];
+    let replaceBefore = false, replaceAfter = false;
+    const healing = createCloudComputerPower({
+      cfg: { box: { token: "box_test" } }, busy: () => false, claim: () => () => {}, owners: () => [], routines: () => [], routineComputer: () => null,
+      broadcast: () => {}, log: line => logs.push(line),
+      lifecycle: {
+        wake: async () => ({ ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later): …", miss: null }),
+        started: () => {}, up: () => {}, used: async () => {},
+      },
+      replaceIfStuck: async (owner, boxId, ctx) => {
+        asked.push(`${owner} ${boxId} ${ctx.turn.threadId}`);
+        const now = asked.length % 2 === 1 ? replaceBefore : replaceAfter;
+        if (now) fake.states.set(owner, "ready-new");
+        return now ? { next: true, why: "set aside for a new computer" } : asked.length % 2 === 1 ? { next: false, why: "no wait has failed to wake it", quiet: true } : { next: false, why: "not replaced: 1 of the 3" };
+      },
+    });
+    fake.findBoat = vi.fn(async (_cfg, owner: string) => fake.states.get(owner) === "ready-new" ? { id: "bx_new", state: "ready" } : fake.states.has(owner) ? { id: boxIdOf(owner), state: fake.states.get(owner) } : null);
+    fake.states.set("stuck", "archiving");
+    // Neither rule met: nothing is replaced, and the start ends with no computer, as before.
+    expect(await healing.start(bot("stuck"), turn("t1"))).toBeNull();
+    expect(logs).toContain("cloud computer stuck: bx_stuck keeps not waking: not replaced: 1 of the 3");
+    // Met by the wait just now: the turn goes on on the new computer.
+    replaceAfter = true;
+    expect(await healing.start(bot("stuck"), turn("t2"))).toEqual({ id: "bx_new", state: "ready" });
+    // Met already: replaced before waking it again.
+    fake.states.set("stuck", "archiving");
+    replaceBefore = true; replaceAfter = false;
+    expect(await healing.start(bot("stuck"), turn("t3"))).toEqual({ id: "bx_new", state: "ready" });
+    expect(asked).toEqual(["stuck bx_stuck t1", "stuck bx_stuck t1", "stuck bx_stuck t2", "stuck bx_stuck t2", "stuck bx_stuck t3"]);
+    healing.close();
+  });
+
+  it("waking a stopped computer waits the whole start budget but its last seconds, not a shorter wait of its own", async () => {
     fake.states.set("asleep", "archived");
     await power.start(bot("asleep"), turn("t1"), { budgetMs: 150_000 });
     expect(fake.readyBoat.mock.calls[0]![2]).toBeGreaterThan(140_000);
+  });
+
+  describe("a turn's start on a computer that keeps not waking", () => {
+    const BUDGET = 150_000, SWAP = 4 * MINUTE;
+    const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
+    /** A provider whose wakes use up their whole time, and a recovery that takes SWAP to set `stuck`'s computer aside. */
+    function healing(over: { rule: "met" | "met by this wait" | "not met"; replacing?: () => Promise<void> | null }) {
+      const seen = { wakeBudgets: [] as number[], replacements: 0, waitedAsWoken: [] as Array<[string, boolean]> };
+      const local = createCloudComputerPower({
+        cfg: { box: { token: "box_test" } }, busy: () => false, claim: () => () => {}, owners: () => [], routines: () => [], routineComputer: () => null,
+        broadcast: () => {}, log: () => {},
+        lifecycle: {
+          wake: async (_owner, _machine, budgetMs) => {
+            seen.wakeBudgets.push(budgetMs);
+            return after(budgetMs, { ok: false, verdict: { reason: "still_stopping", retry: "later", newComputerHelps: false }, detail: "still_stopping (retry later)", miss: null });
+          },
+          started: () => {}, up: () => {}, used: async () => {},
+        },
+        replaceIfStuck: async (_owner, _boxId, asker) => {
+          if (over.rule === "not met" || (over.rule === "met by this wait" && !seen.wakeBudgets.length)) return { next: false, why: "not replaced: 2 of the 3" };
+          if (asker.signal?.aborted) return { next: false, why: "not replaced: the run that asked for it was stopped" };
+          seen.replacements++;
+          await after(SWAP, null);
+          fake.states.set("stuck", "ready-new");
+          return { next: true, why: "set aside for a new computer" };
+        },
+        ...(over.replacing ? { replacing: over.replacing } : {}),
+        readiness: { awaitAnswer: async (_cfg, boxId, opts = {}) => { seen.waitedAsWoken.push([boxId, opts.woke === true]); return { ok: true, waitedMs: 0 }; } },
+      });
+      return { local, seen };
+    }
+    beforeEach(() => {
+      fake.findBoat = vi.fn(async (_cfg, owner: string) => fake.states.get(owner) === "ready-new" ? { id: "bx_new", state: "ready" } : { id: boxIdOf(owner), state: fake.states.get(owner) });
+      fake.states.set("stuck", "archiving");
+    });
+
+    it.each(["met", "met by this wait"] as const)("goes on on the new computer however long the replacement takes (rule %s), and waits for it as for one just woken", async (rule) => {
+      const { local, seen } = healing({ rule });
+      const ready = local.ready(bot("stuck"), turn("t1"), { budgetMs: BUDGET });
+      await vi.advanceTimersByTimeAsync(BUDGET + SWAP);
+      await expect(ready).resolves.toEqual({ id: "bx_new", state: "ready" });
+      expect(seen.replacements).toBe(1);
+      expect(seen.wakeBudgets).toHaveLength(rule === "met" ? 0 : 1);
+      expect(seen.waitedAsWoken).toEqual([["bx_new", true]]);
+      local.close();
+    });
+
+    it.each([
+      ["stopped", (local: ReturnType<typeof createCloudComputerPower>) => local.released(turn("t1"))],
+      ["followed by a newer one in its conversation", (local: ReturnType<typeof createCloudComputerPower>) => local.attached(turn("t1", "g2"), "stuck")],
+    ])("asks for no replacement for a turn that was %s while its computer was being woken", async (_how, end) => {
+      const { local, seen } = healing({ rule: "met by this wait" });
+      const failed = expect(local.start(bot("stuck"), turn("t1"), { budgetMs: BUDGET })).rejects.toThrow(CLOUD_COMPUTER_DID_NOT_START);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      local.released(turn("t1", "g0"));
+      end(local);
+      await vi.advanceTimersByTimeAsync(BUDGET);
+      expect(seen.wakeBudgets).toHaveLength(1);
+      expect(seen.replacements).toBe(0);
+      await failed;
+      local.close();
+    });
+
+    it("waits for a replacement another run asked for, however long it takes, instead of starting one or waking the old computer, and then as for one just woken", async () => {
+      let underWay: Promise<void> | null = after(SWAP, undefined).then(() => { fake.states.set("stuck", "ready-new"); local.created("stuck", "bx_new"); underWay = null; });
+      const { local, seen } = healing({ rule: "met", replacing: () => underWay });
+      const ready = local.ready(bot("stuck"), turn("t1"), { budgetMs: BUDGET });
+      await vi.advanceTimersByTimeAsync(SWAP);
+      await expect(ready).resolves.toEqual({ id: "bx_new", state: "ready" });
+      expect(seen).toMatchObject({ replacements: 0, wakeBudgets: [], waitedAsWoken: [["bx_new", true]] });
+      local.close();
+    });
+
+    it("waits as usual for the same computer when the replacement another run asked for was declined", async () => {
+      let underWay: Promise<void> | null = after(MINUTE, undefined).then(() => { fake.states.set("stuck", "ready"); underWay = null; });
+      const { local, seen } = healing({ rule: "not met", replacing: () => underWay });
+      const ready = local.ready(bot("stuck"), turn("t1"), { budgetMs: BUDGET });
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await expect(ready).resolves.toEqual({ id: boxIdOf("stuck"), state: "ready" });
+      expect(seen.waitedAsWoken).toEqual([[boxIdOf("stuck"), false]]);
+      local.close();
+    });
+
+    it.each(["replaced", "gone"] as const)("does not start again for a turn stopped while its silent computer was being restarted (%s), nor end the newer turn", async (kind) => {
+      let recovered = (_outcome: { kind: "replaced" | "gone" }) => {};
+      const local = createCloudComputerPower({
+        cfg: { box: { token: "box_test" } }, busy: () => false, claim: () => () => {}, owners: () => [], routines: () => [], routineComputer: () => null,
+        broadcast: () => {}, log: () => {},
+        readiness: { awaitAnswer: async () => ({ ok: false, phase: "waking", waitedMs: 0 }) },
+        wakeTimedOut: () => new Promise((resolve) => { recovered = resolve; }),
+      });
+      fake.states.set("stuck", "archived");
+      const failed = expect(local.ready(bot("stuck"), turn("t1"), { budgetMs: BUDGET })).rejects.toThrow("the turn that asked for the cloud computer is over");
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      const looked = fake.findBoat.mock.calls.length;
+      local.released(turn("t1"));
+      const newer = local.attached(turn("t1", "g2"), "stuck");
+      recovered({ kind });
+      await failed;
+      expect(newer.aborted).toBe(false);
+      expect(fake.findBoat).toHaveBeenCalledTimes(looked);
+      local.close();
+    });
+
+    it("ends at its budget, as any start that did not get its computer, when nothing is replaced", async () => {
+      const { local, seen } = healing({ rule: "not met" });
+      const failed = expect(local.ready(bot("stuck"), turn("t1"), { budgetMs: BUDGET })).rejects.toThrow(CLOUD_COMPUTER_DID_NOT_START);
+      await vi.advanceTimersByTimeAsync(BUDGET);
+      await failed;
+      expect(seen).toMatchObject({ replacements: 0, waitedAsWoken: [] });
+      local.close();
+    });
   });
 
   it("a create that meets the previous computer still being removed waits for the removal, then creates", async () => {

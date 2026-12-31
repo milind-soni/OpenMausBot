@@ -16,16 +16,16 @@ const HARD_CAP = 2000;
 const LISTED_FROM = 1000;
 
 const LINES: Record<string, number> = {
-  "server/index.ts": 14305,
+  "server/index.ts": 14299,
   "src/state/store.tsx": 3164,
   "electron/main.mjs": 2998,
   "electron/home-window.node-test.mjs": 1013,
-  "server/store.ts": 2220,
+  "server/store.ts": 2206,
   "src/components/Sidebar.tsx": 1579,
   "server/drivers/claude.ts": 1771,
   "server/drivers/acp/core.ts": 1511,
   "server/drivers/codex.ts": 1537,
-  "server/routines.ts": 1510,
+  "server/routines.ts": 1507,
   "src/components/ComputerPanel.tsx": 1763,
   "src/components/RoutineCalendarPage.tsx": 1397,
   "server/config.ts": 1177,
@@ -34,12 +34,12 @@ const LINES: Record<string, number> = {
   "src/components/LocalComputerSection.tsx": 1310,
   "src/components/CursorAvatar.tsx": 1037,
   "server/skills.ts": 1312,
-  "server/vps-computer.ts": 1220,
+  "server/vps-computer.ts": 1183,
   "scripts/mcp-server.ts": 1295,
   "server/boat.ts": 1198,
   "server/container-computer.ts": 1139,
   "src/components/PhoneSetupFlow.tsx": 1082,
-  "server/cli.ts": 1037,
+  "server/cli.ts": 1033,
   "server/meetings/meetbot.ts": 1047,
   "server/request-auth.ts": 1001, // Request authentication chain: session, loopback and service-token scoping all resolve through one shared gate.
   "server/browser/viewers/core.ts": 1005, // Held-away-viewer screencast frame pipeline: viewer policy, buffer accounting and the cast lifecycle share per-frame state.

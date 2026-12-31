@@ -72,6 +72,29 @@ describe("the exchange with the control plane", () => {
     }
   });
 
+  it("says when no code was sent, and until when to wait", async () => {
+    const stub = await startControlPlaneStub();
+    try {
+      const signIn = createEmailSignIn({ allow: { admins: ["her@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
+      stub.codeRefusals.push(
+        { status: 429, error: "rate_limited", retryAfter: 600 },
+        { status: 429, error: "rate_limited" },
+        { status: 503, error: "email_not_sent" },
+      );
+      const before = Date.now();
+      const limited = await signIn.start("her@example.test");
+      expect(limited).toMatchObject({ ok: false, status: 429, errorKey: "serverError.email.sendLimited", errorParams: { until: expect.any(Number) } });
+      const until = limited.ok ? 0 : Number(limited.errorParams?.until);
+      expect(until).toBeGreaterThanOrEqual(before + 600_000);
+      expect(until).toBeLessThanOrEqual(Date.now() + 600_000);
+      expect(await signIn.start("her@example.test")).toMatchObject({ ok: false, status: 429, errorKey: "serverError.email.tooMany" });
+      expect(await signIn.start("her@example.test")).toMatchObject({ ok: false, status: 502, errorKey: "serverError.email.notSent" });
+      expect(await signIn.start("her@example.test")).toEqual({ ok: true });
+    } finally {
+      await stub.close();
+    }
+  });
+
   it("is off with an empty allow-list and says so when the sign-in service is down", async () => {
     const off = createEmailSignIn({ allow: () => ({ admins: [], members: [] }) });
     expect(off.enabled()).toBe(false);

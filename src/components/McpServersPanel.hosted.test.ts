@@ -28,7 +28,7 @@ vi.mock("./bot-panel/panel-link", () => ({ openBotSettings: fixture.openBotSetti
 import { openExternalLink } from "@/lib/app-links";
 import { McpServersPanel } from "./McpServersPanel";
 
-interface Listing { name: string; type: "http"; url: string; headerKeys: string[]; enabled: boolean; auth: "signed-in" | "needs-sign-in"; managedBy?: string }
+interface Listing { name: string; type: "http"; url: string; headerKeys: string[]; enabled: boolean; auth: "signed-in" | "needs-sign-in"; managedBy?: string; botAccess?: unknown }
 const listing = (app: HostedApp, extra: Partial<Listing> = {}): Listing => ({ name: app.id, type: "http", url: app.url, headerKeys: [], enabled: false, auth: "needs-sign-in", ...extra });
 
 let host: HTMLDivElement;
@@ -85,6 +85,10 @@ beforeEach(() => {
     }
     if (server && named[2] === "/sign-out") { server.auth = "needs-sign-in"; return Promise.resolve({ servers: structuredClone(servers) }); }
     if (server && init?.method === "PATCH") { server.enabled = body.enabled; return Promise.resolve({ servers: structuredClone(servers) }); }
+    if (named === null && /^\/api\/mcp\/servers\/[^/]+\/bots$/.test(path) && !init?.method) {
+      return Promise.resolve({ enabled: true, optIn: true, newBots: false, templateDecides: false, state: { kind: "selected", bots: 2, selected: 1 }, fingerprint: "f1",
+        bots: [{ id: "atlas", name: "Atlas", hidden: false, busy: false, inherits: true, selected: true, status: "on", editable: true }, { id: "bo", name: "Bo", hidden: false, busy: false, inherits: true, selected: false, status: "not-selected", editable: true }] });
+    }
     return Promise.reject(new Error(`unexpected ${init?.method ?? "GET"} ${path}`));
   });
 });
@@ -213,13 +217,24 @@ describe.each(HOSTED_MCP_APPS.filter((app) => !("key" in app)))("The $label card
     expect((button(app, "Connect") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("opens each visible bot's Access settings on its MCP page from Bot access", async () => {
+  it("says to connect first when it is not connected, and does not offer to choose bots yet", async () => {
     await mount();
-    const buttons = [...card(app).querySelectorAll("details button")];
-    expect(buttons.map((element) => element.textContent)).toEqual(["Manage Atlas’s access"]);
-    await act(async () => (buttons[0] as HTMLButtonElement).click());
-    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: false });
-    expect(fixture.openBotSettings).toHaveBeenCalledWith(fixture.dispatch, "access", { botId: "atlas", page: "mcp" });
+    const details = card(app).querySelector("details")!;
+    expect(details.textContent).toContain("Connect it first");
+    expect([...details.querySelectorAll("button")]).toEqual([]);
+  });
+
+  it("shows who has it once connected, and reads the bots only when Change is pressed", async () => {
+    servers = [listing(app, { enabled: true, botAccess: { state: { kind: "selected", bots: 2, selected: 1 }, newBots: false, templateDecides: false } })];
+    await mount();
+    const section = card(app).querySelector("[data-mcp-access]")!;
+    expect(section.querySelector("[data-mcp-access-summary]")!.textContent).toBe("Selected bots · 1 of 2 · new bots don't get it");
+    expect(fixture.api.mock.calls.map(([path]) => path)).not.toContain(`/api/mcp/servers/${listing(app).name}/bots`);
+    await act(async () => ([...section.querySelectorAll("button")].find((element) => element.textContent === "Change") as HTMLButtonElement).click());
+    await settle();
+    expect(fixture.api.mock.calls.map(([path]) => path)).toContain(`/api/mcp/servers/${listing(app).name}/bots`);
+    expect([...section.querySelectorAll("[data-mcp-bot-row]")].map((row) => row.getAttribute("data-mcp-bot-row"))).toEqual(["atlas", "bo"]);
+    expect(section.querySelector("[data-mcp-access-sheet]")).not.toBeNull();
   });
 
   it("shows its logo, or its glyph and no image when the service publishes no logo we may ship", async () => {

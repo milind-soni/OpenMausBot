@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CONTROL_BUSY, CONTROL_CALL_LATE, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_TURN_ENDED, CONTROL_WAIT_MS, CONTROL_WAITED_HELD, controlRefusal, type ControlState } from "../control-client.ts";
+import { CONTROL_BUSY, CONTROL_CALL_LATE, CONTROL_HANDED_BACK, CONTROL_NOT_READY, CONTROL_RESTARTING, CONTROL_TURN_ENDED, CONTROL_WAIT_MS, CONTROL_WAITED_HELD, controlRefusal, type ControlState } from "../control-client.ts";
 import { computerBusyText, computerParkedRefusal, computerPersonAwayText, computerQueuedText } from "../computer-wait.ts";
 import { ChatMcpClient } from "../drivers/chat-mcp-tools.ts";
 import { createGateInterceptor } from "../mcp-bridge.ts";
@@ -116,6 +116,7 @@ describe("callOutcome", () => {
     ["the turn that had it has ended", { held: true, helpOpen: false, blockedReason: CONTROL_TURN_ENDED }, {}],
     ["another thread holds it, with its queue place", { held: true, helpOpen: false, blockedReason: computerBusyText({ position: 2, heldForMs: 60_000, estimateMs: 90_000 }) }, {}],
     ["it is queued between turns", { held: true, helpOpen: false, blockedReason: computerQueuedText({ position: 2 }) }, {}],
+    ["its helper is still starting again", { held: true, helpOpen: false, blockedReason: CONTROL_RESTARTING }, {}],
     ["it is not ready yet", { held: true, helpOpen: false, blockedReason: CONTROL_NOT_READY }, {}],
     ["this turn now has it after waiting", { held: true, helpOpen: false, blockedReason: CONTROL_WAITED_HELD }, {}],
     ["the turn parked waiting for it", { held: true, helpOpen: false, blockedReason: computerParkedRefusal(30 * 60_000) }, {}],

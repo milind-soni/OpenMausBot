@@ -29,6 +29,9 @@ export const READ_AND_DRAFT_PARTS: ReadonlySet<string> = new Set(["user-profile"
  * by call) and the engine's hooks. */
 export const READ_AND_DRAFT_TOOLS: ReadonlySet<string> = new Set(["agents", "composio", "hooks"]);
 
+/** Every tool outside the allowlist must reach the server's request handler. */
+export const isReadAndDraftEngine = (driverKind: string | undefined): boolean => driverKind === "claudeAgent";
+
 export const READ_AND_DRAFT_REFUSAL = "This work reads and drafts only: OpenMausBot refused this. Do not try another way.";
 const RULE = "read-and-draft";
 

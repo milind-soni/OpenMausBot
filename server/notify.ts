@@ -47,6 +47,13 @@ const TITLE: Partial<Record<NotifyKind, ServerLineKey>> = {
   "delegation-settled": "server.notify.delegationSettled",
   mention: "server.notify.mention",
   wait: "server.notify.wait",
+  suggestion: "server.notify.suggestion",
+};
+
+export const URGENT_TITLE: Record<NonNullable<Notification["urgent"]>, ServerLineKey> = {
+  today: "server.notify.dueToday",
+  tomorrow: "server.notify.dueTomorrow",
+  clash: "server.notify.clash",
 };
 
 export function buildNotification(
@@ -54,19 +61,20 @@ export function buildNotification(
   bot: Omit<NotifyBot, "threadId"> & { threadId?: string },
   threadId: string,
   detail: string,
-  extra?: { denial?: Notification["denial"]; avatarUrl?: string; group?: { id: string; name: string }; site?: string; label?: string; app?: string; handoff?: boolean; routine?: boolean; pushLine?: string },
+  extra?: { denial?: Notification["denial"]; avatarUrl?: string; group?: { id: string; name: string }; site?: string; label?: string; app?: string; handoff?: boolean; routine?: boolean; pushLine?: string; urgent?: Notification["urgent"] },
 ): Notification | null {
   if (bot.notifications === false) return null;
 
   const body = summarize(detail);
   const language = conversationLanguage(threadId);
   const who = extra?.group ? serverLine(language, "server.notify.inRoom", { bot: bot.name, room: extra.group.name }) : bot.name;
+  const urgent = kind === "suggestion" ? extra?.urgent : undefined;
   const title = kind === "secret" ? serverLine(language, "server.notify.secret", { who, label: extra?.label ?? "" })
     : kind === "sign-in"
       ? extra?.handoff ? serverLine(language, "server.notify.handoff", { who })
         : extra?.app ? serverLine(language, "server.notify.connect", { who, app: extra.app })
         : extra?.site ? serverLine(language, "server.notify.signIn", { who, site: extra.site }) : serverLine(language, "server.notify.signInWebsite", { who })
-      : serverLine(language, TITLE[kind] ?? "server.notify.done", { who });
+      : serverLine(language, urgent ? URGENT_TITLE[urgent] : TITLE[kind] ?? "server.notify.done", { who });
 
   if ((kind === "done" || kind === "mention") && !body) return null;
 
@@ -76,6 +84,7 @@ export function buildNotification(
   if (extra?.group) notification.groupId = extra.group.id;
   if (extra?.routine && kind === "done") notification.routine = true;
   if (extra?.pushLine && kind === "done") notification.pushLine = extra.pushLine;
+  if (urgent) notification.urgent = urgent;
   return notification;
 }
 

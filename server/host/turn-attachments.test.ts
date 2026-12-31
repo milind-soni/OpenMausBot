@@ -88,6 +88,10 @@ it("takes a settling turn's own files and any the thread parked under another tu
   expect(takeParkedFiles(parked, "th", "t3")).toEqual({ files: [], strays: [] });
 });
 
+it("discards both images and voice transcripts when source authority expires before release",()=>{
+  expect(settleParkedFiles([image,note],redact,false,false)).toEqual({land:[],discard:[image,note]});
+});
+
 it("discards files only for the retiring turn, using its chosen cleanup function", () => {
   const other = { ...image, path: "/a/other.png" };
   const parked = new Map([[parkedFilesKey("th", "t1"), [image]], [parkedFilesKey("th", "t2"), [other]]]);

@@ -2,7 +2,7 @@ import type { JournalEntry } from "./driver-wire.ts";
 
 export interface JournalScope { botId: string; threadId: string; generation: string }
 /** `replay`: minted by the server for a Skill Burger's own replay of the turn's computer; never handed to an engine. */
-export type JournalCapability = JournalScope & { kind: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string; replay?: boolean };
+export type JournalCapability = JournalScope & { kind: string; localVmTarget?: unknown; boxId?: string | null; teamComputerId?: string; replay?: boolean; turnStartedAt?: number };
 
 export function hostScope(capability: JournalCapability): JournalScope | null {
   if (capability.kind !== "computer" || capability.localVmTarget || capability.boxId !== undefined || capability.teamComputerId) return null;

@@ -22,6 +22,22 @@ it("takes a model's window from its engine's catalog before its name, and knows 
   expect(contextWindowFor("MiniMax-M3", catalog)).toBe(DEFAULT_CONTEXT_WINDOW);
 });
 
+it("uses Grok's 500k window for a size-less reading unless the engine supplies a window", () => {
+  const model = "grok-4.6";
+  expect(knownContextWindow(model)).toBe(500_000);
+  expect(Math.round(390_940 / contextWindowFor(model) * 100)).toBe(78);
+  expect(contextWindowFor("grok-4.5")).toBe(500_000);
+  expect(contextWindowFor("grok-4.7")).toBe(500_000);
+  expect(contextWindowFor("grok-4.60")).toBe(256_000);
+  const managed = { default: model, options: [{ id: model, label: model }] };
+  expect(contextWindowFor(model, managed)).toBe(256_000);
+  expect(contextWindowFor(model, managed, 300_000)).toBe(300_000);
+  expect(contextWindowFor("grok-4.6-local")).toBe(256_000);
+  const catalog = { default: model, options: [{ id: model, label: "Grok 4.6", contextWindow: 200_000 }] };
+  expect(contextWindowFor(model, catalog)).toBe(200_000);
+  expect(contextWindowFor(model, catalog, 128_000)).toBe(128_000);
+});
+
 it("rejects invalid window values and ignores invalid provider readings", () => {
   for (const value of [NaN, Infinity, 0, -1]) {
     expect(() => compactBudget(value)).toThrow();

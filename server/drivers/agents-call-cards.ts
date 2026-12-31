@@ -1,10 +1,14 @@
 // The agents tools that put something in front of the person: the Watcher's options card, the widget tools and the
 // page tools.
+import { randomUUID } from "node:crypto";
+
 import { agentsCallMember } from "../../shared/agents-tool-names.ts";
 import { appUsesList, parseShowHtmlInput, parseUpdateHtmlInput } from "../../shared/app.ts";
 import { parseOptionsCardInput, WATCHER_OPTIONS_CARD_BOT_ID } from "../../shared/options-card.ts";
 import { parseWidgetInput, widgetAdvice } from "../../shared/widget.ts";
 
+import type { PageCheck } from "../page-check.ts";
+import { INLINE_PAGE_CHECK_GUIDE } from "./agents-app-tools.ts";
 import type { ToolCallContext, ToolCallResult } from "./agents-call.ts";
 import type { Json } from "./agents-client.ts";
 
@@ -14,7 +18,66 @@ const CARD_ROUTE = "/api/internal/options-card";
 
 const MASKED = " Something in it read as a secret and was masked before it was stored. Never put secrets in a page or a widget.";
 
-async function callAppTool(name: "show_html" | "update_html", args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+/** Pages that passed a check, so showing one does not send it again, for this run only. Security: conversations can share
+ * this process, so a page is handed back only to the bot and conversation it was checked for. */
+const CHECKED = new Map<string, { owner: string; call: Json; at: number }>();
+const CHECKED_KEEP = { pages: 20, ms: 30 * 60_000 } as const;
+const PAGE_FIELDS = ["html", "jsx", "path"] as const;
+
+const ownerOf = (context: ToolCallContext) => JSON.stringify([context.botId, context.threadId]);
+
+function rememberChecked(call: Json, context: ToolCallContext): string {
+  const id = `chk_${randomUUID().slice(0, 8)}`;
+  const now = Date.now();
+  for (const [key, kept] of CHECKED) if (now - kept.at > CHECKED_KEEP.ms) CHECKED.delete(key);
+  CHECKED.set(id, { owner: ownerOf(context), call, at: now });
+  while (CHECKED.size > CHECKED_KEEP.pages) CHECKED.delete(CHECKED.keys().next().value!);
+  return id;
+}
+
+/** The call as if it carried the page its check_id names, or why it cannot. */
+function withCheckedPage(args: Json, context: ToolCallContext): Json | string {
+  const { check_id: id, ...given } = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== null));
+  if (id === undefined || id === "") return args;
+  if (PAGE_FIELDS.some((field) => given[field] !== undefined)) return "check_id: shows the page as it was checked, so leave html, jsx and path out. For another page, leave check_id out.";
+  const kept = typeof id === "string" ? CHECKED.get(id) : undefined;
+  if (!kept || kept.owner !== ownerOf(context) || Date.now() - kept.at > CHECKED_KEEP.ms) return "check_id: no checked page with that id is kept for this conversation (they are kept half an hour at most); send the page again.";
+  return { ...kept.call, ...given };
+}
+
+/** show_html `check`: the page drawn unshown; the bot sees what the person would. */
+async function checkAppPage(args: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const call: Json = {};
+  for (const field of [...PAGE_FIELDS, "title", "height", "uses"]) if (args[field] !== undefined && args[field] !== null) call[field] = args[field];
+  const replaces = agentsCallMember("show_html", args) === "update_html" ? { app_id: args.app_id } : {};
+  const answer = await context.client.apiResponse(CARD_ROUTE, { method: "POST", body: JSON.stringify({
+    tool: "show_html", check: true, ...call, ...replaces, ...(typeof args.width === "number" ? { width: args.width } : {}),
+    ...(args.appearance === "light" || args.appearance === "dark" ? { appearance: args.appearance } : {}),
+  }) });
+  if (!answer.ok) return { text: String(answer.body.error ?? "Could not check that page."), isError: true };
+  const check = answer.body.check as Omit<PageCheck, "loops">;
+  const refusal = typeof answer.body.refusal === "string" ? answer.body.refusal : "";
+  const lines = check.console.map((line) => `${line.level}: ${line.text}`).join("\n");
+  const showWith = refusal ? [] : [
+    `check_id "${rememberChecked(call, context)}"`,
+    ...("app_id" in replaces ? [`app_id "${String(replaces.app_id)}"`] : call.title === undefined ? ["its title"] : []),
+  ];
+  const text = [
+    refusal ? `Not ready to show. ${refusal}` : `Ready to show: call show_html with ${showWith.join(" and ")}, and leave the page out.`,
+    `width ${check.width}px, contentHeight ${check.contentHeight}px${check.cut ? " (the picture stops at 4000px)" : ""}.`,
+    lines ? `Console:\n${lines}` : "Console: nothing.",
+    // What the description has no room for, with a page that has to change anyway.
+    ...(refusal ? [INLINE_PAGE_CHECK_GUIDE] : []),
+  ].join("\n");
+  const failed = refusal ? { isError: true as const } : {};
+  return { text, ...failed, passthrough: { content: [{ type: "image", data: check.png, mimeType: "image/png" }, { type: "text", text }], ...failed } };
+}
+
+async function callAppTool(given: Json, context: ToolCallContext): Promise<ToolCallResult> {
+  const args = withCheckedPage(given, context);
+  if (typeof args === "string") return { text: args, isError: true };
+  if (args.check === true) return checkAppPage(args, context);
+  const name = agentsCallMember("show_html", args) === "update_html" ? "update_html" : "show_html";
   const updating = name === "update_html";
   const parsed = updating ? parseUpdateHtmlInput(args) : parseShowHtmlInput(args);
   if (!parsed.ok) return { text: parsed.error, isError: true };
@@ -71,7 +134,7 @@ export async function callCardTool(name: string, args: Json, context: ToolCallCo
   }
 
   if (name === "show_draft") return callDraftTool(args, context);
-  if (name === "show_html") return callAppTool(agentsCallMember(name, args) === "update_html" ? "update_html" : "show_html", args, context);
+  if (name === "show_html") return callAppTool(args, context);
 
   const parsed = parseWidgetInput(args.widget);
   if (!parsed.ok) return { text: parsed.error, isError: true };

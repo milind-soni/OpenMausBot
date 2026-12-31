@@ -35,6 +35,10 @@ export function installCloudSend(deps: {
   handoff(what: { kind: string; [key: string]: unknown }): Promise<any>;
   move(options?: { final?: boolean; scope?: string; files?: boolean }): Promise<CloudSendOutcome>;
   check(options?: { scope?: string; stopped?(): boolean }): Promise<CloudMoveCheck>;
+  /** The copies a move of chosen bots made on My Cloud that have not arrived, by bot; `line`: it is this computer's line. */
+  halfway(): Record<string, { team?: string; line?: true; refused?: true }>;
+  settled(ids: string[]): void;
+  leaveLines(ids: string[], mine: { id: string; name: string }): Promise<string[]>;
   /** A copy of everything to My Cloud, which changes nothing on this computer, and its check. */
   copyPass(): Promise<CloudSendOutcome>;
   copyCheck(options?: { stopped?(): boolean }): Promise<CloudMoveCheck>;

@@ -290,6 +290,11 @@ describe("order and the grey line", () => {
   it("says a run that found nothing to tell found nothing new, whatever its last words were", () => {
     expect(runLine(run("completed", at(0, 9, 2), { output: "Checked 14 emails.\nNOTHING NEW", report: { state: "quiet" } }), NOW)).toEqual({ when: "Today 9:02 AM", mark: "✓", text: "Nothing new" });
   });
+
+  it("says a run posted in another chat when that is where its result went", () => {
+    const posted = run("completed", at(0, 9, 2), { output: "Posted today's plan in #family.", report: { state: "quiet", postedElsewhere: true } });
+    expect(runLine(posted, NOW)).toEqual({ when: "Today 9:02 AM", mark: "✓", text: "Posted in another chat" });
+  });
 });
 
 describe("a routine with a script", () => {

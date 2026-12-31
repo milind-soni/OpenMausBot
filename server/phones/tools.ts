@@ -69,6 +69,9 @@ const tools: PhoneTool[] = [
   tool("PHONE_SEND_WHATSAPP", "Prepare a WhatsApp message. It opens a sheet on the phone and is sent only when the person taps Send.", { to: TEXT(200, "Contact name or phone number."), text: { type: "string", minLength: 1, maxLength: 4000 } }, ["to", "text"]),
 ];
 
+/** The device server's listed tool names at mount, comma-separated: what the session tool budget sizes it by. */
+export const DEVICE_TOOLS_ENV = "OMB_DEVICE_TOOLS";
+
 /** Catalog in PHONE_TOOL_NAMES order. */
 export const PHONE_TOOLS: ReadonlyArray<PhoneTool> = PHONE_TOOL_NAMES.map((name) => tools.find((t) => t.name === name)!);
 

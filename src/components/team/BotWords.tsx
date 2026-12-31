@@ -1,3 +1,4 @@
+import { JobMemory } from "@/components/workflows/JobMemory";
 import { useEffect, useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from "react";
 import { X } from "lucide-react";
 
@@ -99,6 +100,7 @@ export function MemoryPage({ bot }: BotPageContext) {
   };
   return (
     <div key={`${bot.id}:${bot.threadId}`} data-panel-memory="" className="flex flex-col gap-6">
+      <JobMemory botId={bot.id} reload={memory.reload}/>
       {thread && (thread.scoped || thread.text.trim()) && (
         <MemoryText field={NOTES} attr="thread" label={t("memoryPage.thisThread")} doc={thread} placeholder={t("memoryPage.empty")} save={(text, hash) => saveThreadNotes(bot.id, bot.threadId, text, hash)} />
       )}

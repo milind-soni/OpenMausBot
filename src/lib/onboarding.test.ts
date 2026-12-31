@@ -100,7 +100,7 @@ describe("welcomeViewer", () => {
 
 describe("first run on an OMB Cloud home", () => {
   const connected = welcomeViewer({ kind: "session", scopes: ["admin", "client"], via: "cookie", cloudHome: true });
-  const engine = (id: string, authenticated: boolean | undefined, state = "available") => ({ id, state, authenticated });
+  const engine = (id: string, authenticated: boolean | undefined, state = "available", creditReturns?: boolean) => ({ id, state, authenticated, creditReturns });
   const ready = (instance: ReturnType<typeof engine>) => instance.state === "available" && instance.authenticated !== false;
   const signedOut = [engine("claude", false), engine("codex", false), engine("opencodeGo", undefined, "unavailable")];
 
@@ -113,6 +113,12 @@ describe("first run on an OMB Cloud home", () => {
     for (const signedIn of [engine("claude", true), engine("codex", true), engine("anthropic-key", undefined)]) {
       expect(cloudSignInDue(connected, { connected: true, instances: [...signedOut, signedIn] }, ready)).toBe(false);
     }
+  });
+
+  it("never covers the chats while a plan's credit is due back", () => {
+    const credit = (returns?: boolean) => engine("trial-credit", undefined, "unavailable", returns);
+    expect(cloudSignInDue(connected, { connected: true, instances: [...signedOut, credit()] }, ready)).toBe(true);
+    expect(cloudSignInDue(connected, { connected: true, instances: [...signedOut, credit(true)] }, ready)).toBe(false);
   });
 
   it("waits for the server, and changes nothing anywhere else", () => {

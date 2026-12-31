@@ -34,12 +34,10 @@ export function claudeSignInOffered(instance: InstanceInfo, way: ClaudeSignInWay
   return claudePlanAccount(instance) && (claudeWayFor(instance, way) === "terminal" || instance.authentication?.method === "paste-code");
 }
 
-/** An added account signs in to its own folder, which only its own command reaches; the app's own copy of Claude Code
- * is not on a terminal's PATH, so only the full command reaches it. */
+/** The server's command runs the copy of Claude Code it found; the bare name reaches only one on the terminal's PATH,
+ * where the app's own copy never is. */
 export function claudeSignInCommand(instance: Pick<InstanceInfo, "claudeAccount" | "install">): string | null {
-  const account = instance.claudeAccount;
-  if (account && !account.isDefault && account.configDir) return account.signInCommand;
-  return instance.install?.appCopy ? account?.signInCommand ?? null : DEFAULT_SIGN_IN_COMMAND;
+  return instance.claudeAccount?.signInCommand ?? (instance.install?.appCopy ? null : DEFAULT_SIGN_IN_COMMAND);
 }
 
 /** "Claude Max" from the CLI's "max"; nothing when it names no plan. */

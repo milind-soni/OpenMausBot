@@ -48,8 +48,11 @@ export interface EnvironmentDescriptor {
     moveBack?: 1;
     /** A computer's own server, or a server one person owns, while nobody else can sign in there: it holds and takes one
      * bot moving between that person's places (the place states of POST /api/bot-moves/:bot, GET
-     * /api/bot-moves/:bot/size, and a bot made held from a `place-s…` or `computer-…` place). */
-    botMove?: 1;
+     * /api/bot-moves/:bot/size, and a bot made held from a `place-s…` or `computer-…` place). 2, from a computer's own
+     * server: a hold another computer asks for lapses there too, and two moves never take one bot. */
+    botMove?: 1 | 2;
+    /** The Git project a bot works in can go along when it moves to or from here (/api/bot-moves/:bot/code…). */
+    botCode?: 1;
     /** One person's own place (their Cloud, or a server or computer nobody else signs in to) that takes the link its
      * owner's other places make to it, and holds several such links at once (server/bot-link/protocol.ts, level 3). */
     botLink?: 3;
@@ -65,6 +68,9 @@ export interface EnvironmentDescriptor {
     selfUpdate: "desktop-managed" | "operator";
     /** For an operator's server: how it was installed, so a client offers the update command that fits it. */
     install?: ServerInstall;
+    /** `openmausbot`, or `serve` with a way in, started this server in a terminal and shows its sign-in code there.
+     * Security: it says how the server was started, never whether a code is open. */
+    terminalStart?: true;
     /** Whether /pair offers "sign in with your email" (an allow-list is set). */
     emailSignIn?: boolean;
     /** The phone app may sign in here by emailed code: POST /api/auth/email/app-verify with platform `ios` or `android` and no Origin. */

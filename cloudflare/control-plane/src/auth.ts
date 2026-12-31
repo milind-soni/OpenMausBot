@@ -9,6 +9,7 @@ export function createAuth(
   ctx: ExecutionContext,
   config: ControlPlaneConfig,
   requestId: string,
+  onSignInCode: (sent: Promise<boolean>) => void = () => {},
 ) {
   return betterAuth({
     appName: "OpenMausBot",
@@ -29,6 +30,8 @@ export function createAuth(
       max: 60,
       customRules: {
         "/email-otp/send-verification-otp": { window: 60, max: 5 },
+        "/email-otp/request-password-reset": { window: 60, max: 5 },
+        "/forget-password/email-otp": { window: 60, max: 5 },
         "/sign-in/email-otp": { window: 60, max: 10 },
       },
     },
@@ -59,11 +62,16 @@ export function createAuth(
         disableSignUp: false,
         rateLimit: { window: 60, max: 5 },
         async sendVerificationOTP(input) {
-          await sendOTPEmail({
+          const sent = sendOTPEmail({
             async send(message) {
               await env.EMAIL.send(message);
             },
           }, config.emailFrom, input, requestId);
+          // Security: only sign-in reports its outcome. Its code goes to every
+          // address, known or not; the other types skip unknown addresses, so
+          // their outcome would reveal which addresses have an account.
+          if (input.type === "sign-in") onSignInCode(sent);
+          await sent;
         },
       }),
       bearer({ requireSignature: true }),

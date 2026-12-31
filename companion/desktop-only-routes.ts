@@ -22,6 +22,7 @@ const TEST_HOOKS = "Test hooks only";
 const NOT_A_ROUTE = "Not a route of this server: another program's API that the server calls (Ollama, dweb, OpenCode, OpenRouter)";
 
 export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
+  "/api/chat-feedback": "Private preference review is offered by the desktop chat composer.",
   "/api/me": TEAM_CLOUD,
   "/api/me/welcome": TEAM_CLOUD,
   "/api/customers": "Self-hosted SDK customer administration",
@@ -30,6 +31,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/sidebar-sections/empty": "Empty section creation is currently desktop-only",
   // Not on the phone yet
   "/api/groups/:/meetings/:/blockers": NOT_YET,
+  "/api/mcp/servers/:/bots": NOT_YET,
+  "/api/mcp/servers/:/bots/undo": NOT_YET,
   "/api/hindsight/connect": NOT_YET,
   "/api/vault/masked/:/reveal": NOT_YET,
   "/api/vault/masked/words/:": NOT_YET,
@@ -251,6 +254,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/cloud-move": CLOUD_LINK,
   "/api/cloud-send/*": CLOUD_LINK,
   "/api/cloud/*": CLOUD_LINK,
+  "/api/move-asks": CLOUD_LINK,
+  "/api/move-asks/*": CLOUD_LINK,
   "/api/move/*": CLOUD_LINK,
   "/api/places/*": CLOUD_LINK,
   "/api/shared-computers/*": CLOUD_LINK,
