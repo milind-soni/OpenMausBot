@@ -11160,6 +11160,7 @@
   "chat.notice.backupAlreadyRan": "已切换到 {name}。你的请求有一部分已经运行过，因此没有再次发送。请发送剩余待办的部分。",
   "chat.notice.backupContinuingLimit": "达到使用上限后改在 {name} 上继续",
   "chat.notice.backupContinuingSignedOut": "在 {engine} 退出登录期间改在 {name} 上继续",
+  "chat.notice.backupAccountRefused": "{from} 拒绝了已登录的账户，所以改由 {to} 接手。",
   "chat.notice.backupCouldNotContinue": "无法在 {name} 上继续：{error}",
   "serverError.setup.mausbotMissing": "没有这个 MausBot",
   "serverError.setup.mausbotOwnerOnly": "只有 MausBot 的主人本人可以这样做",

@@ -165,6 +165,7 @@ export const CHAT_NOTICE = {
   "chat.notice.backupAlreadyRan": "switched to {name}. Part of your request had already run, so it was not sent again. Send what is still to do.",
   "chat.notice.backupContinuingLimit": "continuing on {name} after hitting the usage limit",
   "chat.notice.backupContinuingSignedOut": "continuing on {name} while {engine} is signed out",
+  "chat.notice.backupAccountRefused": "{from} refused the signed-in account, so {to} took over.",
   "chat.notice.backupCouldNotContinue": "could not continue on {name}: {error}",
   "chat.notice.waitDone.urlContains": "{label}: done. {url} now says “{text}”.",
   "chat.notice.waitDone.urlMissing": "{label}: done. {url} no longer says “{text}”.",

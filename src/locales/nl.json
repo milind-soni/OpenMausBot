@@ -11860,6 +11860,7 @@
   "chat.notice.backupAlreadyRan": "overgeschakeld naar {name}. Een deel van je verzoek was al uitgevoerd, dus het is niet opnieuw verstuurd. Verstuur wat nog moet gebeuren.",
   "chat.notice.backupContinuingLimit": "gaat verder op {name} nadat de gebruikslimiet is bereikt",
   "chat.notice.backupContinuingSignedOut": "gaat verder op {name} zolang {engine} is uitgelogd",
+  "chat.notice.backupAccountRefused": "{from} heeft het ingelogde account geweigerd, dus {to} heeft het overgenomen.",
   "chat.notice.backupCouldNotContinue": "kon niet verdergaan op {name}: {error}",
   "serverError.setup.mausbotMissing": "deze MausBot bestaat niet",
   "serverError.setup.mausbotOwnerOnly": "alleen de eigen persoon van MausBot kan dit doen",

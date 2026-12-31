@@ -13550,6 +13550,7 @@
   "chat.notice.backupAlreadyRan": "{name} modeline geçildi. İsteğinizin bir kısmı zaten işlendiği için tamamı yeniden gönderilmedi. Kalan işi yeni bir mesajla gönderin.",
   "chat.notice.backupContinuingLimit": "kullanım sınırına ulaştıktan sonra {name}'ye devam ediliyor",
   "chat.notice.backupContinuingSignedOut": "{engine} oturumu kapalıyken {name}'ye devam ediliyor",
+  "chat.notice.backupAccountRefused": "{from} oturum açılan hesabı reddettiği için {to} görevi devraldı.",
   "chat.notice.backupCouldNotContinue": "{name} üzerinde devam edilemedi: {error}",
   "serverError.setup.mausbotMissing": "öyle bir şey yok MausBot",
   "serverError.setup.mausbotOwnerOnly": "Bu işlemi yalnızca MausBot’un sahibi yapabilir.",

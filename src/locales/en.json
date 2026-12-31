@@ -12925,6 +12925,7 @@
   "chat.notice.backupAlreadyRan": "switched to {name}. Part of your request had already run, so it was not sent again. Send what is still to do.",
   "chat.notice.backupContinuingLimit": "continuing on {name} after hitting the usage limit",
   "chat.notice.backupContinuingSignedOut": "continuing on {name} while {engine} is signed out",
+  "chat.notice.backupAccountRefused": "{from} refused the signed-in account, so {to} took over.",
   "chat.notice.backupCouldNotContinue": "could not continue on {name}: {error}",
   "serverError.setup.mausbotMissing": "no such MausBot",
   "serverError.setup.mausbotOwnerOnly": "only MausBot's own person can do this",

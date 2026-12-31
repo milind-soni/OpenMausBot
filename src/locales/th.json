@@ -11264,6 +11264,7 @@
   "chat.notice.backupAlreadyRan": "สลับไปใช้ {name} บางส่วนของคำขอทำงานไปแล้ว จึงไม่ได้ส่งซ้ำ ส่งเฉพาะสิ่งที่ยังต้องทำ",
   "chat.notice.backupContinuingLimit": "ทำต่อบน {name} หลังใช้ถึงเพดานการใช้งาน",
   "chat.notice.backupContinuingSignedOut": "ทำต่อบน {name} ระหว่างที่ {engine} ออกจากระบบ",
+  "chat.notice.backupAccountRefused": "{from} ปฏิเสธบัญชีที่ลงชื่อเข้าใช้ {to} จึงรับช่วงต่อ",
   "chat.notice.backupCouldNotContinue": "ทำต่อบน {name} ไม่ได้: {error}",
   "serverError.setup.mausbotMissing": "ไม่พบ MausBot นี้",
   "serverError.setup.mausbotOwnerOnly": "ทำรายการนี้ได้เฉพาะเจ้าของ MausBot นี้",

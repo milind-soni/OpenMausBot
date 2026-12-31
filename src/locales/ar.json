@@ -11867,6 +11867,7 @@
   "chat.notice.backupAlreadyRan": "تم التبديل إلى {name}. كان جزء من طلبك قد نُفّذ بالفعل، لذا لم يُرسل مرة أخرى. أرسل ما تبقّى منه.",
   "chat.notice.backupContinuingLimit": "المتابعة على {name} بعد بلوغ حد الاستخدام",
   "chat.notice.backupContinuingSignedOut": "المتابعة على {name} أثناء تسجيل خروج {engine}",
+  "chat.notice.backupAccountRefused": "رفض {from} الحساب المسجّل الدخول، لذا تولّى {to} المهمة.",
   "chat.notice.backupCouldNotContinue": "تعذّرت المتابعة على {name}: {error}",
   "serverError.setup.mausbotMissing": "لا يوجد MausBot كهذا",
   "serverError.setup.mausbotOwnerOnly": "وحده صاحب MausBot يمكنه فعل ذلك",

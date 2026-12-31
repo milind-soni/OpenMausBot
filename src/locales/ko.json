@@ -14970,6 +14970,7 @@
   "chat.notice.backupAlreadyRan": "{name}(으)로 전환했어요. 요청의 일부가 이미 실행돼서 다시 보내지 않았어요. 아직 남은 일을 보내세요.",
   "chat.notice.backupContinuingLimit": "사용 한도에 도달해서 {name}에서 이어서 진행해요",
   "chat.notice.backupContinuingSignedOut": "{engine}이(가) 로그아웃된 동안 {name}에서 이어서 진행해요",
+  "chat.notice.backupAccountRefused": "{from}이(가) 로그인된 계정을 거부해서 {to}이(가) 이어받았어요.",
   "chat.notice.backupCouldNotContinue": "{name}에서 이어가지 못했어요: {error}",
   "serverError.setup.mausbotMissing": "해당 MausBot이 없어요",
   "serverError.setup.mausbotOwnerOnly": "MausBot의 주인 본인만 할 수 있어요",

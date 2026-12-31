@@ -11171,6 +11171,7 @@
   "chat.notice.backupAlreadyRan": "passato a {name}. Una parte della richiesta era già stata eseguita, quindi non è stata inviata di nuovo. Invia ciò che resta da fare.",
   "chat.notice.backupContinuingLimit": "proseguo su {name} dopo aver raggiunto il limite di utilizzo",
   "chat.notice.backupContinuingSignedOut": "continuo su {name} mentre {engine} è disconnesso",
+  "chat.notice.backupAccountRefused": "{from} ha rifiutato l'account connesso, quindi {to} ha preso il controllo.",
   "chat.notice.backupCouldNotContinue": "impossibile continuare su {name}: {error}",
   "serverError.setup.mausbotMissing": "nessun MausBot corrispondente",
   "serverError.setup.mausbotOwnerOnly": "solo la persona a cui appartiene MausBot può farlo",

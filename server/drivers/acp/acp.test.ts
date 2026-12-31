@@ -2381,7 +2381,9 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
 
     expect(done, "refused at session/new: the prompt never went out").toMatchObject({ ok: false, stopReason: "auth_required", unsent: true });
-    expect(recorder.events.find((e) => e.type === "runtime.error")).toMatchObject({ setup: true });
+    const error = recorder.events.find((e) => e.type === "runtime.error");
+    expect(error).toMatchObject({ setup: true });
+    expect(error, "a sign-out is no refused account").not.toHaveProperty("accountRefused");
   });
 
   it("selectModel confirms the requested model before prompting", async () => {

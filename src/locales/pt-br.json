@@ -11889,6 +11889,7 @@
   "chat.notice.backupMessageMissing": "Mudou para {name}, mas não foi possível encontrar sua mensagem para reenviar. Envie novamente.",
   "chat.notice.backupContinuingLimit": "Continuando em {name} depois de atingir o limite de uso",
   "chat.notice.backupContinuingSignedOut": "Continuando em {name} enquanto {engine} está sem login",
+  "chat.notice.backupAccountRefused": "{from} recusou a conta conectada, então {to} assumiu.",
   "chat.notice.backupCouldNotContinue": "Não foi possível continuar em {name}: {error}",
   "serverError.setup.mausbotMissing": "Esse MausBot não existe",
   "serverError.setup.mausbotOwnerOnly": "Só a pessoa a quem este MausBot pertence pode fazer isso",

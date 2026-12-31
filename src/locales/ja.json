@@ -11529,6 +11529,7 @@
   "chat.notice.backupAlreadyRan": "{name} に切り替えました。リクエストの一部はすでに実行されていたため、再送信されませんでした。まだ残っている内容を送信してください。",
   "chat.notice.backupContinuingLimit": "利用上限に達したため、{name} で続行しています",
   "chat.notice.backupContinuingSignedOut": "{engine} がサインアウトしているため、{name} で続行しています",
+  "chat.notice.backupAccountRefused": "{from} がサインイン中のアカウントを拒否したため、{to} が引き継ぎました。",
   "chat.notice.backupCouldNotContinue": "{name} で続行できませんでした：{error}",
   "serverError.setup.mausbotMissing": "その MausBot は存在しません",
   "serverError.setup.mausbotOwnerOnly": "これを行えるのは、MausBot 本人の担当者だけです",

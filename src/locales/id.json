@@ -12185,6 +12185,7 @@
   "chat.notice.backupAlreadyRan": "beralih ke {name}. Sebagian permintaan Anda sudah dijalankan, sehingga tidak dikirim ulang. Kirim bagian yang masih perlu dikerjakan.",
   "chat.notice.backupContinuingLimit": "melanjutkan di {name} setelah mencapai batas penggunaan",
   "chat.notice.backupContinuingSignedOut": "melanjutkan di {name} selama {engine} keluar",
+  "chat.notice.backupAccountRefused": "{from} menolak akun yang sedang masuk, sehingga {to} mengambil alih.",
   "chat.notice.backupCouldNotContinue": "tidak dapat melanjutkan di {name}: {error}",
   "serverError.setup.mausbotMissing": "MausBot tidak ditemukan",
   "serverError.setup.mausbotOwnerOnly": "hanya pemilik MausBot ini yang dapat melakukan ini",

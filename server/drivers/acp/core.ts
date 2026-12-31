@@ -1369,7 +1369,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (!state.stopped) emit({
                 ...base(threadId, turnId), type: "runtime.error",
                 ...acpRuntimeFailure(e, support.displayName, accountError ? { message: support.describeAccountError?.(code, cliTurn.model), text: support.accountErrorText?.(code) } : undefined),
-                ...(needsAuth ? { setup: true } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
+                ...(needsAuth ? { setup: true } : {}), ...(code === "inactive_subscription" || code === "insufficient_funds" ? { accountRefused: true as const } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
                 ...acpLimitFacts({ error: e, message, code, words: LIMIT_WORDS, scope: (resolve) => modelControls.usageLimit(resolve), limitFacts: support.limitFacts }), // waited out, or the engine gave up: another AI can carry on
                 ...(!state.promptSent ? { unsent: true as const } : {}),
               });
