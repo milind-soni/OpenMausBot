@@ -96,8 +96,7 @@ import { createCardAnswering } from "./card-answering.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { atLeast } from "../shared/bot-access.ts";
 import { captureSpeechTarget, refuseSpeech } from "./direct-speech.ts";
-import { DirectSendRefused, createDirectDelivery, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
-import { busySendIsModification, modificationSteerPrompt } from "./task-modification.ts";
+import { DirectSendRefused, createDirectDelivery, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts"; import { endedTurnModificationReceipt, modificationSteerPrompt, personBusySendIsModification } from "./task-modification.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
 import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
@@ -6951,8 +6950,7 @@ async function acceptDirectSend(
           followUp: chiefInbox ? "queue" : followUp, ownTurn: instance?.adapter.capabilities.agentsMcp === true && isTurnCommand(text),
         });
         // A chosen wait (queue, or restart's Stop) is never cut short by person-first.
-        const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
-        const asModification = busySendIsModification(followUp, chose) && !chiefInbox && personsOwn && !isTurnCommand(text);
+        const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined, asModification = personBusySendIsModification(followUp, chose, chiefInbox, personsOwn, isTurnCommand(text));
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           const prompt = modificationSteerPrompt(withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId)));
           if (speech && (!stillCurrent() || carriesImages)) refuseSpeech();
@@ -6980,8 +6978,7 @@ async function acceptDirectSend(
               current: stillCurrent,
               requeue: confirmed ? (note) => void queueSteeredMessage(current.id, threadId, text, {
                 prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at,
-                replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, tagAnswers, aheadOfOthers: runOwners.askerFirst(threadId),
-                modification: true,
+                replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, tagAnswers, aheadOfOthers: runOwners.askerFirst(threadId), modification: true,
               }) : undefined,
             });
           }
@@ -6989,16 +6986,7 @@ async function acceptDirectSend(
         }
         if (speech) refuseSpeech();
         if (!current.busy) {
-          if (asModification) {
-            const queued = queueSteeredMessage(botId, threadId, text, {
-              replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers,
-              prompt: queuedPrompt, sender, trigger, via, callId, modification: true,
-            });
-            drainQueuedSends();
-            const message = store.messagesFor(threadId).find((row) => row.queueId === queued.id);
-            if (message) return { ok: true as const, threadId, message, steered: true as const };
-            return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, modification: true as const };
-          }
+          if (asModification) { const queued = queueSteeredMessage(botId, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers, prompt: queuedPrompt, sender, trigger, via, callId, modification: true }); drainQueuedSends(); return endedTurnModificationReceipt(threadId, queued, store.messagesFor(threadId).find((row) => row.queueId === queued.id)); }
           return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers);
         }
         const priority = personsOwn && stillCurrent();
@@ -7011,8 +6999,7 @@ async function acceptDirectSend(
           trigger,
           via,
           callId,
-          first: priority || chose === "restart", aheadOfOthers: runOwners.askerFirst(threadId),
-          ...(asModification ? { modification: true as const } : {}),
+          first: priority || chose === "restart", aheadOfOthers: runOwners.askerFirst(threadId), ...(asModification ? { modification: true as const } : {}),
         });
         if (priority && !chose && !chiefInbox) personFirst.wait(threadId, { alone: isTurnCommand(text), note: (note) => noteQueuedMessage(threadId, queued.id, note),
           current: () => stillCurrent() && isSteeredMessageQueued(botId, threadId, queued.id) }); // deleted from the queue, it waits no more

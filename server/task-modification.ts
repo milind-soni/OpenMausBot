@@ -47,3 +47,12 @@ export function originalTaskRequest(
 export function busySendIsModification(followUp: string | undefined, chose: string | undefined): boolean {
   return followUp !== "queue" && followUp !== "restart" && chose !== "queue" && chose !== "restart";
 }
+
+export function personBusySendIsModification(followUp: string | undefined, chose: string | undefined, chiefInbox: boolean, personsOwn: boolean, turnCommand: boolean): boolean {
+  return busySendIsModification(followUp, chose) && !chiefInbox && personsOwn && !turnCommand;
+}
+
+export function endedTurnModificationReceipt<T>(threadId: string, queued: { id: string; queuedAt: number }, message: T | undefined) {
+  if (message) return { ok: true as const, threadId, message, steered: true as const };
+  return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, modification: true as const };
+}
