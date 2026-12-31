@@ -26,12 +26,12 @@ export interface PointerGuard {
 
 const WATCH = "Symbol.for('omb.pointer.press')";
 
-// Chrome can re-hit-test between the DOM probe and Input.dispatchMouseEvent. Only intercept the verified mouse press.
+// Chrome 151 and 159 can round click coordinates differently from pointerdown in transformed frames.
 const WATCH_PRESS = `(token, point, permitted) => {
   const slot = ${WATCH};
   globalThis[slot]?.finish();
   const listeners = new AbortController();
-  let started = false;
+  let pointerId;
   let blocked = false;
   const finish = () => {
     listeners.abort();
@@ -43,18 +43,19 @@ const WATCH_PRESS = `(token, point, permitted) => {
   globalThis[slot] = { token, finish };
   const intercept = event => {
     if (!event.isTrusted) return;
-    if (started && event.type === "pointerdown") return listeners.abort();
-    if (event.button !== 0 || Math.abs(event.clientX - point.x) > 1 || Math.abs(event.clientY - point.y) > 1) return;
+    if (pointerId !== undefined && event.type === "pointerdown") return listeners.abort();
+    if (event.button !== 0) return;
     if (event.type === "pointerdown") {
+      if (Math.abs(event.clientX - point.x) > 1 || Math.abs(event.clientY - point.y) > 1) return;
       if (event.pointerType !== "mouse") {
         listeners.abort();
         return;
       }
-      started = true;
+      pointerId = event.pointerId;
       clearTimeout(timer);
       timer = setTimeout(finish, 15_000);
       if (!permitted(event, true)) blocked = "press";
-    } else if (!started) return;
+    } else if (pointerId === undefined || (event.pointerId !== undefined && event.pointerId !== pointerId)) return;
     else if (!blocked && (event.type === "pointerup" || event.type === "click") && !permitted(event, false)) {
       blocked = "release";
     }

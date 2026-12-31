@@ -349,7 +349,7 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     const button = fx.page("/pay", '<button style="margin:30px" onpointerdown="document.title=42">Pay</button>');
     const leaf = layout === "local" ? button : fx.crossSiteUrl("/pay");
     const middle = fx.page("/billing", `<iframe src="${leaf}" style="margin:10px"></iframe>
-      <script>document.addEventListener("pointerdown", () => document.title = "Wrong", true)</script>`);
+      <script>for (const type of ["pointerdown", "click"]) document.addEventListener(type, () => document.title = "Wrong", true)</script>`);
     const outer = layout === "remote" ? fx.crossSiteUrl("/billing") : middle;
     const transform = layout === "scaled" ? "scale(.85) rotate(2deg)" : "none";
     await page.navigate(fx.page("/checkout", `<iframe width="450" height="240" src="${outer}"
@@ -374,6 +374,42 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     }
     expect(await page.evaluate("document.title", { frameId: owner })).toBe("");
     expect(await page.evaluate("document.title", { frameId: child })).toBe("");
+  });
+
+  it.each([false, true])("blocks a late cover through two rotated parents (remote button %s)", async cross => {
+    const listen = `<script>for (const type of ["pointerdown", "click"]) {
+      document.addEventListener(type, event => document.title += " " + event.type + " " + event.target.id, true);
+    }</script>`;
+    const child = (path: string, body: string) => fx.page(path, '<!doctype html><style>body{margin:0}</style>' + body + listen);
+    const frame = (url: string, width: number, height: number, transform = "rotate(2deg) scale(.93)") =>
+      `<iframe width="${width}" height="${height}" src="${url}" style="border:4px solid #ddd;margin:14px;transform:${transform}"></iframe>`;
+    const leaf = child("/button", '<button id="goal" style="width:152px;height:42px;margin:22px">Open invoice</button>');
+    const owner = child("/orders", frame(cross ? fx.crossSiteUrl("/button") : leaf, 320, 185));
+    const outer = child("/accounts", frame(owner, 420, 270, "rotate(-1deg) scale(.91)"));
+    await page.navigate(fx.page("/rotated", "<!doctype html>" + frame(outer, 520, 355)));
+    const { tree } = await page.snapshot();
+    const ref = /"Open invoice".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const frameId = page.frames.all().find(frame => frame.url === owner)!.id;
+    const target = page.frames.all().find(frame => frame.parentId === frameId)!.id;
+    const click = page.mouse.clickHere.bind(page.mouse);
+    const inject = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
+      await page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<button id="other" style="position:fixed;inset:0">Other</button>');
+        new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))`,
+        { frameId });
+      await click(button, count);
+    });
+    try {
+      await expect(page.click({ ref: ref! }, { timeoutMs: 1_500 })).rejects.toThrow(/changed at pointerdown/u);
+      expect(inject).toHaveBeenCalledTimes(1);
+    } finally {
+      inject.mockRestore();
+    }
+    expect(await page.evaluate("document.title", { frameId })).toBe("");
+    expect(await page.evaluate("document.title", { frameId: target })).toBe("");
+    await page.evaluate("document.querySelector('#other').remove()", { frameId });
+    await page.click({ ref: ref! }, { timeoutMs: 1_500 });
+    expect(await page.evaluate("document.title", { frameId: target })).toBe("pointerdown goal click goal");
   });
 
   it("finds a clear edge under covers at two different frame levels", async () => {
