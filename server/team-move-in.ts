@@ -163,6 +163,8 @@ export function createTeamMoveIn(deps: TeamMoveInDeps) {
         const elsewhere = routineWhereOf(deps.routines(), (held) => held.id === routine[1] && held.botId !== bot);
         if (elsewhere) return refused;
         const own = body.record;
+        // A routine arrives for the bot being moved only: other lanes would run its prompt on the team's other bots.
+        if (own.botIds !== undefined && (!Array.isArray(own.botIds) || own.botIds.some((id) => id !== bot))) return refused;
         // A routine reports into a conversation of the mover's that came with it, never into the team's main chat.
         const reports = typeof own.resultsThreadId === "string" && deps.store.botByThread(own.resultsThreadId)?.id === bot && deps.starters.get(own.resultsThreadId) === move.person;
         return !reports && move.threadId ? { ...body, record: { ...own, resultsThreadId: move.threadId } } : body;
