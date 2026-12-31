@@ -13,7 +13,8 @@ import { DeviceAuthController, type DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "../acp/core.ts";
 import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
 import { AcpReportedFailure } from "../acp/failure-words.ts";
-import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
+import { DRIVER_NOTICE } from "../driver-notices.ts";
+import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan, requiresCredits } from "./account.ts";
 import { isCorruptCheckpointError } from "./agent-store.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
@@ -197,7 +198,9 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
       plans.forget();
       return "inactive_subscription";
     }
-    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
+    const data = (error as { data?: { grokBuild?: unknown; code?: unknown } } | null)?.data;
+    const kind = data?.grokBuild;
+    if (kind === "run_error" && requiresCredits(data?.code, error instanceof Error ? error.message : undefined)) return "insufficient_funds";
     if (kind === "auth" || (error instanceof GrokBuildAccountError && error.signedOut)) return "invalid_credentials";
     if (kind === "rate_limit") return "quota_or_region_restriction";
     if (kind === "network") return "upstream_outage";
@@ -205,8 +208,10 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   },
   describeAccountError: (code) => code === "invalid_credentials"
     ? "Grok Build refused this sign-in. Sign in to Grok Build again in engine setup."
-    : code === "inactive_subscription" ? paidPlanMessage("login") : undefined,
-  accountErrorText: (code) => code === "inactive_subscription" ? { key: "chat.notice.grokBuildPaidPlan" } : undefined,
+    : code === "inactive_subscription" ? paidPlanMessage("login")
+    : code === "insufficient_funds" ? DRIVER_NOTICE["chat.notice.grokBuildCredits"] : undefined,
+  accountErrorText: (code) => code === "inactive_subscription" ? { key: "chat.notice.grokBuildPaidPlan" }
+    : code === "insufficient_funds" ? { key: "chat.notice.grokBuildCredits" } : undefined,
   reportedFailure: (error) => {
     const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
     if (kind !== "corrupt_checkpoint" && !isCorruptCheckpointError(error)) return undefined;

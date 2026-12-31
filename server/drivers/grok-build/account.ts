@@ -21,6 +21,13 @@ export function refusesPlan(code: unknown, message?: unknown): boolean {
   return typeof message === "string" && /\[plan_required\]|not available for free users/i.test(message);
 }
 
+/** A model can cost extra even when the account's plan lets it run Grok Build. */
+export function requiresCredits(code: unknown, message?: string): boolean {
+  if (code === "USAGE_PRICING_REQUIRED" || code === "USAGE_PRICING_REQUIRED_CHANGEABLE") return true;
+  return /\bnot (?:included in|available on) (?:your |this |the )?(?:weekly usage|(?:current )?plan)\b/i.test(message ?? "")
+    || /\brequires? credits?\b|\bcredits? (?:are )?(?:required|exhausted)\b/i.test(message ?? "");
+}
+
 export class GrokBuildAccountError extends Error {
   readonly status: number;
   readonly code: string | undefined;

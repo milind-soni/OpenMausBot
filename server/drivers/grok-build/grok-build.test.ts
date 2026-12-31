@@ -5,12 +5,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { failedTurnTool } from "../../../shared/failed-turn.ts";
+import { settingFix } from "../../../shared/setting-fixes.ts";
 import { DATA_DIR, ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { engineFailureKind } from "../engine-errors.ts";
 import { credentialPath, grokBuildDirectory, pendingCredentialPath } from "./credentials.ts";
-import { GrokBuildDriver, grokBuildPolicy, grokBuildSettings } from "./driver.ts";
+import { GROK_BUILD_SUPPORT, GrokBuildDriver, grokBuildPolicy, grokBuildSettings } from "./driver.ts";
 
 const FAKE_SDK = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-cursor-sdk.ts");
 
@@ -220,6 +223,38 @@ describe("Grok Build engine", () => {
     expect(recorder!.events.some((event) => event.turnId === second.turnId && event.type === "item.completed" && event.itemType === "tool" && event.ok)).toBe(true);
     expect(recorder!.events.filter((event) => event.turnId === second.turnId && event.type === "item.completed" && event.itemType === "assistant_image"))
       .toEqual([]);
+  });
+
+  it.each([
+    "Claude Opus 5.6 is not included in your weekly usage. Buy credits or switch to a Grok model to continue.",
+    "Your credits are exhausted.",
+  ])("offers a model switch or credits without rejecting a paid account: %s", async (message) => {
+    await start({ CURSOR_API_KEY: "key_paid_account_p2p2", FAKE_GROK_BUILD_FAIL: message, FAKE_GROK_BUILD_FAIL_CODE: "PROVIDER_ERROR" });
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: true });
+    const { turnId, done } = await turn("Try.");
+    expect(done).toMatchObject({ ok: false, stopReason: "auth_required" });
+    const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
+    if (error?.type !== "runtime.error") throw new Error("Missing Grok Build refusal");
+    expect(error).toMatchObject({ message: "Grok Build reports insufficient credits for this model. Switch this bot to another model included in your plan or add credits.", setup: true, text: { key: "chat.notice.grokBuildCredits" } });
+    expect(engineFailureKind(error.message)).toBe("credits");
+    expect(settingFix(failedTurnTool(error.message, error))).toBe("model");
+    expect(error).not.toHaveProperty("limit");
+    expect(await instance!.snapshot()).toMatchObject({ authenticated: true });
+  });
+
+  it.each([
+    ["USAGE_PRICING_REQUIRED", "Request denied."],
+    ["USAGE_PRICING_REQUIRED_CHANGEABLE", "Request denied."],
+    ["PROVIDER_ERROR", "This model is not included in your plan."],
+    ["PROVIDER_ERROR", "This model requires credits."],
+  ])("recognizes model pricing refusals (%s: %s)", (code, message) => {
+    const error = Object.assign(new Error(message), { data: { grokBuild: "run_error", code } });
+    expect(GROK_BUILD_SUPPORT.classifyError!(error)).toBe("insufficient_funds");
+  });
+
+  it("leaves a weekly limit to the usage-limit handler", () => {
+    const error = Object.assign(new Error("Weekly limit reached."), { data: { grokBuild: "run_error" } });
+    expect(GROK_BUILD_SUPPORT.classifyError!(error)).toBeUndefined();
   });
 
   it("ends a failed run as an error the person can read", async () => {
