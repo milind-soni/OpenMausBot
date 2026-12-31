@@ -1633,7 +1633,7 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
-  run.each(["local", "cross-site", "alternating", "many siblings"])("follows the referenced frame with the %s layout", async layout => {
+  run.each(["local", "cross-site", "alternating", "many siblings", "active siblings"])("follows the referenced frame with the %s layout", async layout => {
     const host = await startAgentBrowserFixture();
     try {
       const content = host.fx.page("/billing", `<form action="/submit">
@@ -1654,12 +1654,14 @@ describe("a browser script on agent-browser and its Chrome", () => {
         <iframe title="Billing" width="320" height="100" src="${url}"></iframe>
         <script>onmessage = event => { if (event.source === parent) frames[0].postMessage(event.data, "*"); };</script>`);
       let target = layout === "local" ? content : host.fx.crossSiteUrl("/billing");
-      if (layout !== "many siblings") target = outer("/account", target);
+      if (layout !== "many siblings" && layout !== "active siblings") target = outer("/account", target);
       if (layout === "alternating") {
         outer("/portal", target);
         target = host.fx.crossSiteUrl("/portal");
       }
-      const siblings = layout === "many siblings" ? '<iframe srcdoc="Note" width="24" height="12"></iframe>'.repeat(12) : "";
+      const siblings = layout === "active siblings" ? Array.from({ length: 15 }, (_, i) =>
+        `<iframe title="Group ${i}" srcdoc="<button>Note ${i}</button>" width="35" height="32"></iframe>`).join("") :
+        layout === "many siblings" ? '<iframe srcdoc="Note" width="24" height="12"></iframe>'.repeat(12) : "";
       const url = host.fx.page("/book", `<title>Account</title>${siblings}
         <iframe title="Invoices" id="invoices" width="400" height="180" src="${target}"></iframe>
         <script>

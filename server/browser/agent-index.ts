@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   controlKey, type FrameBox, indexClosedRoots, indexDocument, indexFrameOwners, indexIsolatedFrame, inspectFrame, prepareFrames,
 } from "./agent-capture.ts";
-import { FRAME_LIMIT, frameOwners, frameTargets } from "./agent-frames.ts";
+import { FRAME_LIMIT, frameOwners, frameTargets, OWNER_LIMIT } from "./agent-frames.ts";
 import type { OpeningCheck } from "./agent-page.ts";
 import { attach, connect, type AgentCommand } from "./agent-tab.ts";
 import { ACTION_ROLES, FIELD_ROLES } from "./cdp/controls.ts";
@@ -85,7 +85,7 @@ async function indexFrames(
     names.set(id, entry.name);
     if (entry.refs.length || entry.children.size) groups.set(id, entry.refs);
   }
-  if (!groups.size || groups.size > FRAME_LIMIT || (anchor.path?.length ?? 0) >= FRAME_LIMIT) return;
+  if (!groups.size || groups.size > OWNER_LIMIT || (anchor.path?.length ?? 0) >= FRAME_LIMIT) return;
   let boxes = prepared;
   const original = anchor;
   const positions = new Map<string, Promise<Record<string, unknown> | null>>();
@@ -122,6 +122,7 @@ async function indexFrames(
   const byName = new Map(boxes.map(box => [box.name, box.owner]));
   const named = known && byName.size === boxes.length && byName.size === names.size && !byName.has("") &&
     new Set(names.values()).size === names.size && [...names.values()].every(name => byName.has(name));
+  let remaining = FRAME_LIMIT;
   await Promise.allSettled([...groups].map(async ([frameRef, refs]) => {
     const owner = named && byName.get(names.get(frameRef) ?? "");
     let box: Record<string, unknown> | undefined;
@@ -137,7 +138,12 @@ async function indexFrames(
     }
     const captured = known ? boxes.find(entry => entry.owner === selected[0]) : undefined;
     const descendants = children.get(frameRef)!.children;
-    const open = async () => captured?.target ?? (await frameTargets(frames, selected, known ? undefined : box, parentId))[0];
+    const open = async () => {
+      if (captured?.target) return captured.target;
+      if (!remaining) return;
+      remaining--;
+      return (await frameTargets(frames, selected, known ? undefined : box, parentId))[0];
+    };
     const targetFrame = descendants.size ? await open() : undefined;
     if (targetFrame && !signal.aborted) {
       const path = [...original.path ?? [], targetFrame.frameOwner];
