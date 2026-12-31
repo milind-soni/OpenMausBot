@@ -225,6 +225,9 @@ it("a genuine first install stays unset until its provider account becomes ready
   try {
     const starter = (await api("GET", "/api/bots")).bots[0];
     expect(starter.modelSelection).toEqual(EMPTY);
+    const early = await fetch(`${url}/api/bots/${starter.id}/messages`, { method: "POST", headers: { "content-type": "application/json", origin: url },
+      body: JSON.stringify({ threadId: starter.threadId, text: "SENT_BEFORE_ANY_PROVIDER_5V" }), signal: AbortSignal.timeout(30_000) });
+    expect({ status: early.status, body: await early.json() }).toMatchObject({ status: 409, body: { code: "no_ai", error: "Connect an AI first, so bots can answer." } });
     const signedInCli = join(dataDir, "signed-in-claude.mjs");
     writeFileSync(signedInCli,
       `#!/usr/bin/env node\nprocess.env.FAKE_CLAUDE_AUTH = "in";\nprocess.env.FAKE_CLAUDE_MODE = "happy";\nawait import(${JSON.stringify(new URL("./testing/fake-claude-cli.ts", import.meta.url).href)});\n`,

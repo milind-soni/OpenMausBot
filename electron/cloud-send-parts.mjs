@@ -121,14 +121,15 @@ export function holdUnsaid(planned, theirs) {
  * `theirs[key]`: the parts a copy left as My Cloud's own (settleDiffering); each stays My Cloud's, whatever changes here
  * after, until both sides hold the same or the person chooses this computer's. `made`: the bots a send made on My Cloud
  * whose fields are not all recorded yet; the ones not recorded go whatever My Cloud's defaults are. `held`: the ids of
- * bots My Cloud holds though its summary leaves them out (cloud-send.mjs `unlisted`).
+ * bots My Cloud holds though its summary leaves them out (cloud-send.mjs `unlisted`). `repair`: a bot coming back to My
+ * Cloud keeps what changed there since it last went, as any other thing does, and gets the rest.
  *
  * @returns {{ rows: Array<{ key: string, kind: string, label: string, detail?: string, id?: string, bot?: string,
  *   state: "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off" | "unsaid", parts?: string[], differs?: string[] }>,
  *   cloudOnly: Array<{ key: string, kind: string, label: string, detail?: string, bot?: string }>,
  *   baseline: Record<string, Record<string, [string, string]>>, removed: string[] }}
  */
-export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs: left = {}, made = [], held = [] }) {
+export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs: left = {}, made = [], held = [], repair = false }) {
   const forced = new Set(force), fresh = new Set(made), unlisted = new Set(held), unread = new Set(cloud?.unread ?? []);
   const there = new Map((cloud?.items ?? []).map((item) => [item.key, item]));
   const here = new Set();
@@ -160,18 +161,21 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs
     }
     const parts = [], differs = [];
     // What the other side kept of a bot coming back to it (server/cloud-send.ts `returning`) is older than this side's.
-    const returning = theirs.returning === true;
+    // In a repair the bot was already moved and only never arrived, so what changed there since that move is the newer.
+    const back = theirs.returning === true, returning = back && !repair;
     const own = new Set(Array.isArray(left[item.key]) ? left[item.key] : []);
     for (const [part, mine] of Object.entries(item.parts)) {
       const cloudHash = theirs.parts[part] ?? EMPTY;
       const pair = Array.isArray(last?.[part]) ? last[part] : null;
-      if (mine === cloudHash || (!returning && !pair && !CONTENT_COMPARED.has(item.kind) && cloudHash !== EMPTY)) {
+      if (back && repair && mine !== cloudHash) (unchangedThere(pair, cloudHash) ? parts : differs).push(part);
+      else if (mine === cloudHash || (!returning && !pair && !CONTENT_COMPARED.has(item.kind) && cloudHash !== EMPTY)) {
         if (!pair || pair[0] !== mine || pair[1] !== cloudHash) (baseline[item.key] ??= {})[part] = [mine, cloudHash];
       } else if (!returning && own.has(part) && !forced.has(item.key)) differs.push(part);
       else if (!returning && pair && mine === pair[0]) continue;
       else if (returning || (pair && cloudHash === pair[1]) || (cloudHash === EMPTY && mine !== EMPTY) || forced.has(item.key) || (fresh.has(item.key) && !pair)) parts.push(part);
       else differs.push(part);
     }
+    if (back && repair && differs.length && writtenWhole(item.kind)) differs.push(...parts.splice(0));
     settled({ ...base, state: parts.length ? "to-update" : differs.length ? "differs" : "on-both",
       ...(parts.length ? { parts } : {}), ...(differs.length ? { differs } : {}) });
   }
@@ -179,6 +183,9 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs
     .map((item) => ({ key: item.key, kind: item.kind, label: item.label, ...(item.detail ? { detail: item.detail } : {}), ...(item.bot ? { bot: item.bot } : {}) }));
   return { rows, cloudOnly, baseline, removed };
 }
+
+/** Nobody changed this part on My Cloud since it last went, or was last compared (`pair`, cloud-send.mjs `sent`). */
+export const unchangedThere = (pair, cloudHash) => (Array.isArray(pair) ? pair[1] === cloudHash : cloudHash === EMPTY);
 
 /** A plan that carries everything has nobody to ask, so a part both sides hold otherwise is My Cloud's (§2.2).
  *
@@ -313,7 +320,7 @@ export function prove(kept, row, mine, theirs, recorded) {
   }
 }
 
-export function settleDiffering(planned, kept, mine, theirs, copy) {
+export function settleDiffering(planned, kept, mine, theirs, copy, repair = false) {
   const here = new Map((mine?.items ?? []).map((item) => [item.key, item])), there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
   const own = {};
   let changed = false;
@@ -334,7 +341,8 @@ export function settleDiffering(planned, kept, mine, theirs, copy) {
       delete row.parts;
       row.state = "differs";
     }
-    for (const part of copy ? [] : row.differs ?? []) {
+    // Settled, a part My Cloud changed since would read as unchanged there to the next try of a repair, and go over it.
+    for (const part of copy || (repair && there.get(row.key)?.returning) ? [] : row.differs ?? []) {
       kept.sent[row.key] = { ...kept.sent[row.key], [part]: [here.get(row.key).parts[part], there.get(row.key)?.parts[part] ?? EMPTY] };
       changed = true;
     }

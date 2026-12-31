@@ -23,7 +23,7 @@ afterEach(() => {
 const deadTool = (at: number) => `MCP server "crm" could not start (pid ${4000 + (at / MINUTE) % 997}) at ${new Date(at).toISOString()}; check its command and installation`;
 const spawnRefused = (at: number) => `spawn /usr/local/bin/claude EAGAIN (pid ${30000 + Math.floor(at / MINUTE) % 997})`;
 
-function world(botCount: number, failure: (at: number) => string, refuseStart = false) {
+function world(botCount: number, failure: (at: number) => string, refuseStart = false, everyMinutes = 5) {
   const dir = mkdtempSync(join(tmpdir(), "omb-chief-incident-spend-"));
   dirs.push(dir);
   let now = START, made = 0;
@@ -63,7 +63,7 @@ function world(botCount: number, failure: (at: number) => string, refuseStart = 
     startTurn: async (botId, text, opts) => { if (botId === "chief") chiefTurns.push(text); store.appendMessage(opts.threadId, { role: "user", kind: "text", text }); },
     assignerOf: () => undefined, schedule: (run) => run(), now: () => now,
   });
-  const routineTurns: string[] = [];
+  const routineTurns: string[] = [], told: string[] = [];
   const manager = new RoutineManager({
     file: join(dir, "routines.json"), now: () => now, botState: () => "ready",
     createTask: (botId, title) => store.createTask(botId, title),
@@ -73,18 +73,20 @@ function world(botCount: number, failure: (at: number) => string, refuseStart = 
       if (refuseStart) throw new Error(failure(now));
     },
     promptSaid: (threadId, prompt) => store.messagesFor(threadId).some((line) => line.role === "user" && line.text === prompt),
-    // As the host wires it: a failure the owner was already told of (alert null) reaches neither them nor a Chief.
+    // As the host wires it: a failure the owner was already told of (alert null) reaches neither them nor a Chief, a reminder only them.
     onRunFailed: (run, alert) => {
       const bot = store.bot(run.botId);
       if (!bot || alert === null) return;
+      told.push(bot.id);
+      if (alert?.reminder) return;
       const said = alert?.detail ?? run.error;
       notices.reportIncident({ kind: "routine-failed", bot: bot as never, threadId: run.threadId ?? bot.threadId, detail: said ? `${run.routineName}: ${said}` : run.routineName });
     },
   });
-  for (const bot of bots.slice(1)) manager.create({ name: `Sync for ${bot.name}`, prompt: "Read new leads from the CRM and file them", botId: bot.id, schedule: { type: "interval", everyMinutes: 5, anchorAt: START } });
+  for (const bot of bots.slice(1)) manager.create({ name: `Sync for ${bot.name}`, prompt: "Read new leads from the CRM and file them", botId: bot.id, schedule: { type: "interval", everyMinutes, anchorAt: START } });
   const running = () => manager.listRuns().filter((run: RoutineRun) => run.status === "running");
   return {
-    routineTurns, chiefTurns, lines, notified, report: notices.reportIncident, bot: (id: string) => store.bot(id), task: (botId: string, title: string) => store.createTask(botId, title),
+    routineTurns, chiefTurns, lines, notified, told, report: notices.reportIncident, bot: (id: string) => store.bot(id), task: (botId: string, title: string) => store.createTask(botId, title),
     /** A scheduler pass every minute up to `to`; each turn the pass before left running fails. */
     async passTo(to: number) {
       while (now < to) {
@@ -154,6 +156,15 @@ describe("a routine every 5 minutes on a server whose engines cannot start, for 
     console.log(`requests in 24 hours: ${w.routineTurns.length} routine starts tried + ${w.chiefTurns.length} Chief turns`);
     expect(w.routineTurns).toHaveLength(18);
     expect(new Set(w.routineTurns).size).toBe(9);
+    expect(w.chiefTurns).toHaveLength(2);
+  });
+});
+
+describe("two bots with a routine every 12 hours, signed out for three days", () => {
+  it("start one Chief turn each, on the first failure, while the owner is told of each once a day", async () => {
+    const w = world(2, () => "Not logged in · Please run /login", false, 12 * 60);
+    await w.passTo(START + 72 * HOUR);
+    expect(w.told.toSorted()).toEqual(["bot-0", "bot-0", "bot-0", "bot-1", "bot-1", "bot-1"]);
     expect(w.chiefTurns).toHaveLength(2);
   });
 });

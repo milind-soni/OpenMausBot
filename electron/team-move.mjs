@@ -15,6 +15,9 @@
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const sentence = (value) => (typeof value === "string" && value.trim() ? value.trim().replace(/\s+/gu, " ").slice(0, 300) : null);
 
+/** What a move says of a bot nobody used since it was made, which the list of what goes along leaves out (server/cloud-send.ts `unused`). */
+export const NOTHING_TO_MOVE = "These bots have nothing to move yet.";
+
 const MINUTE = 60_000;
 export const CHECK_PASSES = 3;
 export const RETRY_MS = [2 * MINUTE, 5 * MINUTE, 15 * MINUTE, 30 * MINUTE, 60 * MINUTE];
@@ -123,14 +126,16 @@ export function createTeamMove(deps) {
     update(move.bot.id, null);
   }
 
-  /** The move fails before the switch: My Cloud's bot goes on, and the move tries again later from the copy. */
+  /** The move fails before the switch: My Cloud's bot goes on, and the move tries again later from the copy. One whose code
+   * is not what the person agreed to (`refused`, move-code.mjs) stops there: only they can say yes to it. */
   async function failed(io, move, error, frozen) {
     if (cancelled(move.bot.id)) return current(move.bot.id);
     const said = sentence(error?.message) ?? "The team did not answer.";
     log(`team move: ${move.bot.name} to ${move.team.name}: ${move.phase} failed (${said})`);
     const tries = (move.tries ?? 0) + 1;
     const released = frozen ? await thaw(io, move) : true;
-    return update(move.bot.id, { phase: "copy", passes: 0, tries, error: said, failing: true, retryAt: now() + RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)],
+    return update(move.bot.id, { phase: "copy", passes: 0, tries, error: said, failing: true,
+      ...(released && error?.refused === true ? { stopped: true, retryAt: undefined } : { retryAt: now() + RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)] }),
       ...(released ? { thaw: undefined } : { thaw: true }) });
   }
 

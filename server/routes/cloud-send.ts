@@ -24,6 +24,7 @@ import { cloudSendChatsRoute, type CloudSendChatsDeps } from "../cloud-send-chat
 import { moveFacts, type MoveChangesDeps } from "../move-changes.ts";
 import { loginFingerprints, VERIFY_NONCE } from "../cloud-send-verify.ts";
 import type { AppConfig } from "../config.ts";
+import { spokenTo } from "../default-bot.ts";
 import { TEAM_READER, type VaultStore } from "../vault-store.ts";
 import type { MoveAutomations } from "../move-freeze.ts";
 import { threadHeads } from "../message-db.ts";
@@ -48,6 +49,8 @@ export interface CloudSendRouteDeps extends Pick<CloudSendSources, "appVersion" 
   connectionFingerprints?(nonce: string): Record<string, string>;
   /** The move ended: the person hears which connections stayed on the computer it came from. */
   connectionsMoved?(language?: string): void;
+  /** A bot is live here now, brought by a move. */
+  landed?(botId: string): void;
   /** What only a move carries: automations, skill extras and bot fields, memory, and bot files. */
   move?: MoveKindsDeps & Omit<MoveMemoryDeps, "bot" | "owner">;
   /** This server's automations, which a Cloud home stops for a computer whose bots go home to it. */
@@ -69,6 +72,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
       const tail = deps.messagesTail(threadId, 2);
       return !tail.hasMore && tail.messages.length === 1 && tail.messages[0]!.role === "bot" && Boolean(tail.messages[0]!.text?.includes(name));
     },
+    spokenTo: (bot) => !deps.chats || spokenTo(deps.chats.store, bot),
     inRoom: (botId) => (deps.chats?.store.groups ?? []).some((group) => !group.dm && group.memberIds.includes(botId)),
     automated: (botId) => Boolean(deps.move && automatedBot(deps.move, botId)),
     brought: () => new Set(deps.move ? Object.keys(copiedBots(deps.move.dataDir)) : []),
@@ -107,7 +111,7 @@ export function createCloudSendRoutes(deps: CloudSendRouteDeps): RouteHandler {
     if (move && await moveMemoryRoute({ ...move, bot: (id) => move.store.bot(id) ?? undefined }, ctx)) return;
     if (move && await moveFilesRoute({ dataDir: move.dataDir, bots: () => (bot ? move.store.bots.filter((entry) => entry.id === bot) : scope ? move.store.bots.filter((entry) => scope.has(entry.id)) : move.store.bots), owner: move.owner }, ctx)) return;
     if (move && home && await moveLeaseRoute({ leases, owner: move.owner }, ctx)) return;
-    if (move && home && await arrivedRoute({ dataDir: move.dataDir, store: move.store, webhooks: move.webhooks, owner: move.owner, lineLanguage: deps.lineLanguage ?? (() => deps.config().language), ...(deps.connectionsMoved ? { stayed: deps.connectionsMoved } : {}) }, ctx)) return;
+    if (move && home && await arrivedRoute({ dataDir: move.dataDir, store: move.store, webhooks: move.webhooks, owner: move.owner, lineLanguage: deps.lineLanguage ?? (() => deps.config().language), ...(deps.connectionsMoved ? { stayed: deps.connectionsMoved } : {}), ...(deps.landed ? { landed: deps.landed } : {}) }, ctx)) return;
     if (move && deps.cloudHome && deps.automations && await automationsOffRoute({ automations: deps.automations, owner: move.owner }, ctx)) return;
     if (move && !deps.cloudHome && await homeRoute({ dataDir: move.dataDir, store: move.store, webhooks: move.webhooks }, ctx)) return;
     if (path === "/api/cloud-send/manifest") {

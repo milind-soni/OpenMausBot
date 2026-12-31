@@ -560,7 +560,8 @@ function eventNotes(name: string, routines: readonly GrokRoutine[]): string {
  * already here: one of those is skipped, never overwritten or shared. */
 export function grokMovePlan(bot: GrokBot, options: { timeZone?: string; takenServers?: ReadonlySet<string> } = {}): GrokMovePlan {
   const timeZone = options.timeZone?.trim() || "UTC";
-  const name = clip(bot.name || "Grok Bot", 100);
+  const sourceName = bot.name || "Grok Bot";
+  const name = clip(sourceName, 100);
   const agentKey = slug(name, 60) || "grok-bot";
   const soul = fitBytes(bot.instructions.trim(), BOT_PROFILE_LIMITS.soul);
 
@@ -639,7 +640,7 @@ export function grokMovePlan(bot: GrokBot, options: { timeZone?: string; takenSe
 
   const description = bot.description.trim();
   const summary = clip(description || bot.title || `${name}, brought over from Grok Bot.`, 2_000);
-  const hash = shortHash(`${name}\n${soul}`);
+  const hash = shortHash(`${sourceName}\n${soul}`);
   const packageId = `${agentKey}-${hash.toString(16).padStart(8, "0").slice(0, 6)}`;
   const draft: PackageDocument = {
     format: PACKAGE_FORMAT,

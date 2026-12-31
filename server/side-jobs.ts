@@ -51,9 +51,10 @@ export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { 
  * or on an engine without one (Codex, ACP engines) its background call, which runs with no MCP servers in an empty folder. */
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
 /** "meeting-director": the one model that runs a live room meeting, on the room's own engine. */
-export type SideJob = "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director";
+/** "suggestion": what a bot brings up unprompted. It reads private chats, so only the bot's own account and model. */
+export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director" | "suggestion";
 
-export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
+export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "generateComparisonText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
 };
 
@@ -68,6 +69,7 @@ export interface SideJobBot {
 }
 
 export interface SideJobText {
+  comparison?: { fingerprint:string; cost():number|null };
   via: "engine" | "helper";
   memoryModel?: MemoryModelStatus;
   generateText: (prompt: string, options?: SideJobTextOptions) => Promise<string>;
@@ -103,6 +105,7 @@ interface SideJobContext {
   threadId?: string;
   instance?: SideJobInstance | null;
   modelSelection?: SideJobBot["modelSelection"];
+  comparisonUsage?: TextGenerationOptions["onUsage"];
   titleModel?: Pick<ModelSelection, "instanceId" | "model"> | null;
   ownOnly?: boolean;
   /** The one person this work is done for, by email; absent when it could be anyone else's or nobody's. */
@@ -121,7 +124,7 @@ type TextCall = (prompt: string, options?: TextGenerationOptions) => Promise<str
 
 /** Jobs someone is waiting on, and the representative, which must never get tools, run only on a one-off text call:
  * generateMemoryText starts a whole agent process. */
-const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
+const ONE_OFF_ONLY: ReadonlySet<SideJob> = new Set(["chat-feedback", "workflow-compare", "compaction", "setup-suggestions", "quick-actions", "representative", "status-reply", "skill-burger", "thread-title"]);
 
 function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined {
   const call = ONE_OFF_ONLY.has(job) ? instance.generateText : instance.generateText ?? instance.generateMemoryText;
@@ -131,7 +134,7 @@ function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined 
 /** A turn or a person is waiting on these, or the caller already holds a slot. */
 const NEVER_QUEUED: ReadonlySet<SideJob> = new Set(["compaction", "representative", "status-reply", "thread-title", "side-question", "meeting-route", "meeting-director"]);
 /** A person sees these soon (a new bot's suggestions card): they wait ahead of memory upkeep and skill review. */
-const SEEN_SOON: ReadonlySet<SideJob> = new Set(["setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
+const SEEN_SOON: ReadonlySet<SideJob> = new Set(["chat-feedback", "setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
 
 function memoryModelFailure(error: unknown): MemoryModelFailure {
   if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
@@ -190,7 +193,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "thread-title" || job === "meeting-route" || job === "meeting-director" ? bot.id : undefined;
+      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || job === "meeting-route" || job === "meeting-director" || job === "suggestion" ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -319,7 +322,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     }, { signal: options.signal, interactive: SEEN_SOON.has(job), onWait: waiting }) }
     : found;
 
-  function meetingSelection(bot: SideJobBot, own: SideJobInstance) {
+  function ownModelSelection(bot: SideJobBot, own: SideJobInstance) {
     const selection = bot.modelSelection;
     if (own.instanceId !== selection.instanceId || !own.enabled) return null;
     const model = selection.model || own.models.default;
@@ -335,7 +338,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     if (!record) return null;
     const bot = at.threadId ? { ...record, threadId: at.threadId } : record;
     const person = at.askedBy ? { email: at.askedBy } : {}, trigger: UsageTrigger = { kind: "bot", botId, ...person };
-    const selection = (job === "thread-title" ? at.modelSelection : undefined) ?? bot.modelSelection;
+    const selection = (job === "thread-title" || job === "chat-feedback" || job === "workflow-compare" ? at.modelSelection : undefined) ?? bot.modelSelection;
     const own = at.instance ?? deps.instance(selection.instanceId);
     if (!own || deps.refusal(own)) return null;
     const ownTitleModel = selection.instanceId === own.instanceId ? selection.model : undefined;
@@ -351,9 +354,41 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       }
       if (own.driverKind === "claudeAgent" && ownTitleModel && !ONE_OFF_MODEL_ID.test(ownTitleModel)) return null;
     }
+    if (job === "chat-feedback" || job === "workflow-compare") {
+      const choose = (current: SideJobBot) => ownModelSelection(at.modelSelection
+        ? { ...current, modelSelection: at.modelSelection } : current, own);
+      const selected = choose(bot);
+      const compare = own.generateComparisonText ?? own.generateText;
+      if (!compare || !selected) return null;
+      const pinned = JSON.stringify([own.instanceId, selected]);
+      const fingerprint = [own.instanceId, selected.model, selected.variant, selected.effort].filter(Boolean).join(" · ");
+      let cost = 0, calls = 0, reports = 0, unknown = false;
+      const write = booked(job, bot, own, compare.bind(own), trigger, () => ({
+        ...selected, requireModel: true, finalTextOnly: true,
+        onUsage(info) {
+          at.comparisonUsage?.(info);
+          reports++;
+          if (info.costUsd == null || !Number.isFinite(info.costUsd) || info.costUsd < 0) unknown = true;
+          else cost += info.costUsd;
+        },
+      }));
+      return {
+        via: "engine",
+        comparison: { fingerprint, cost: () => !unknown && calls > 0 && calls === reports ? cost : null },
+        generateText(prompt, options) {
+          const current = deps.bot(botId);
+          if (!current || deps.instance(own.instanceId) !== own || deps.refusal(own) ||
+              JSON.stringify([own.instanceId, choose(current)]) !== pinned) {
+            throw Object.assign(new Error("The comparison model changed."), {status:409});
+          }
+          calls++;
+          return write(prompt, options);
+        },
+      };
+    }
     if (job === "suggested-reply") return lightText(bot, own, trigger);
-    if (job === "meeting-route" || job === "meeting-director") {
-      const selected = meetingSelection(bot, own);
+    if (job === "meeting-route" || job === "meeting-director" || job === "suggestion") {
+      const selected = ownModelSelection(bot, own);
       const call = ownCall(job, own);
       if (!selected || !call) return null;
       return { via: "engine", generateText: booked(job, bot, own, call, trigger, () => ({ requireModel: true, effort: null, ...selected })) };
@@ -392,12 +427,12 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
     const bot = deps.bot(botId);
     const own = bot && deps.instance(bot.modelSelection.instanceId);
     if (!bot || !own?.enabled || !own.openTextSession || deps.refusal(own)) return null;
-    const selected = meetingSelection(bot, own);
+    const selected = ownModelSelection(bot, own);
     if (!selected) return null;
     const changed = () => {
       const live = deps.bot(botId);
       if (!live || deps.instance(live.modelSelection.instanceId) !== own || deps.refusal(own)) return true;
-      const next = meetingSelection(live, own);
+      const next = ownModelSelection(live, own);
       return !next || next.model !== selected.model || next.effort !== selected.effort || next.variant !== selected.variant;
     };
     const threadId = `${job}-${randomUUID()}`;
@@ -422,5 +457,20 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   return {
     text: (job, botId, at = {}) => queued(job, find(job, botId, at)),
     session,
+  };
+}
+
+/** Both sides of a trial share one pinned, budgeted text provider. */
+export function workflowCompareModel(jobs: SideJobs, botId: string,
+  at?: Pick<SideJobContext,"modelSelection"|"comparisonUsage"|"askedBy">) {
+  const writer = jobs.text("workflow-compare", botId, at);
+  const comparison = writer?.comparison;
+  if (!writer || !comparison) return;
+  return {
+    fingerprint: comparison.fingerprint,
+    get costUsd() { return comparison.cost(); },
+    generate(prompt: string, signal: AbortSignal, verify: () => void) {
+      return writer.generateText(prompt, { signal, started:verify, timeoutMs: 30_000, maxOutputTokens: 512 });
+    },
   };
 }

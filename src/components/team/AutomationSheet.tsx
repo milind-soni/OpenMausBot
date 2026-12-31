@@ -1,3 +1,5 @@
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { automationStatus, isDue, runLine, type Automation } from "@/lib/automations";
@@ -19,7 +21,7 @@ import { failureOf } from "./TeamPageRow";
 import { INPUT, TEXTAREA, WhenFields } from "./WhenFields";
 
 export const AUDIENCE = "mt-0 gap-1.5 ps-2 text-[13px] leading-5 text-ink-secondary";
-const RUNS_SHOWN = 3;
+const RUNS_SHOWN = 4; // Keep all four cycles needed for weekly review accessible.
 
 export const Problem = ({ children }: { children: ReactNode }) => (children ? <p role="alert" className="ps-2 text-[14px] leading-5 text-danger">{children}</p> : null);
 
@@ -91,11 +93,12 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           {automation.schedule && <WhenFields draft={draft} kept={automation.schedule} onChange={setDraft} />}
         </> : <p dir="auto" className="whitespace-pre-wrap px-2 text-[15px] leading-[22px] text-ink [overflow-wrap:anywhere]">{automation.instructions.trim()}</p>}
         {routine && !routine.groupId && <RoutineAudience team={config?.team} bot={bot} value={routine.resultsThreadId} madeIn={routine.sourceThreadId} className={AUDIENCE} />}
+        {routine && <WorkflowCopy routineId={routine.id}/> }
         <Problem>{schedule === null ? t("teamAutomations.past") : problem}</Problem>
         {runs.length > 0 && <section aria-label={t("automations.panel.recent")}>
           <h3 className={cn(FIELD_LABEL, "font-normal")}>{t("automations.panel.recent")}</h3>
           <ul className="mt-1 flex flex-col">
-            {runs.map((run) => <li key={run.id}><Run run={run} onOpen={run.threadId ? () => { onClose(); actions.openRun(automation, run); } : undefined} /></li>)}
+            {runs.map((run) => <li key={run.id}><Run run={run} onOpen={run.threadId ? () => { onClose(); actions.openRun(automation, run); } : undefined} />{run.status === "completed" && <OutcomeRow origin={{ kind: "routine", routineId: run.routineId }} runId={run.id} />}</li>)}
           </ul>
         </section>}
       </div>

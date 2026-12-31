@@ -13,6 +13,7 @@ export type OneHomeSlow = { until: number };
 export type OneHomeQueued = { name: string };
 /** A connector that stayed on this computer. */
 export type OneHomeStayed = { name: string; needs?: string };
+export type OneHomeCode = { bot: string; left: string; folder: string };
 type OneHomePhase =
   /** `chats`: conversations gone of those to go; `failing`: it has failed for a day, or its check found things missing pass
    * after pass, with why and what did not go; `updating`: My Cloud is too old
@@ -35,8 +36,9 @@ type OneHomePhase =
    * `elsewhere`, they came back to that other computer and this one keeps its own copy from `since`, with automations off.
    * `kept`: My Cloud goes on, and this computer's bots came home because the person keeps them here. `gone`: the Cloud this
    * computer moved to was deleted, or ended while another Cloud is My Cloud; its own copy is open as it was at the move, with
-   * every automation off. */
-  | { phase: "home-again" | "back"; lost?: true; elsewhere?: { name: string; since?: number }; kept?: true; gone?: true };
+   * every automation off. `code`: projects a bot has here twice now, `left` as it was here, as it holds work My Cloud never
+   * had, and `folder` as it came from My Cloud. */
+  | { phase: "home-again" | "back"; lost?: true; elsewhere?: { name: string; since?: number }; kept?: true; gone?: true; code?: OneHomeCode[] };
 export interface OneHomeCounts { bots: number; skills: number; logins: number; onePassword: boolean; chats: number; routines: number }
 
 export interface OneHomeCloud {

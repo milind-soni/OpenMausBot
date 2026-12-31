@@ -1,5 +1,6 @@
 // A bot's widget tree is normalised, scrubbed of secrets and given its text fallback here, once; everything after reads the stored message.
 import { tagsDevs } from "../shared/devs-mention.ts";
+import { buttonSpecOf, readWidgetText } from "../shared/widget-text.ts";
 import {
   parseWidgetInput, resolveWidgetAction, widgetActions, widgetFieldOptions, widgetFields, widgetToText, WIDGET_LIMITS,
   type WidgetAction, type WidgetNode, type WidgetPayload, type WidgetRoot, type WidgetSettled,
@@ -102,6 +103,12 @@ function canonicalWidget(input: Record<string, unknown>): CanonicalWidget {
   if (given !== undefined && given !== null && typeof given !== "string") {
     return { ok: false, status: 400, error: "fallback_text: must be a string." };
   }
+  // The parser keeps `i18n` on nodes only, and these two are none.
+  for (const key of ["confirm", "cancel"] as const) {
+    const spec = buttonSpecOf(parsed.value, key);
+    const said = spec && isRecord(input.widget) && isRecord(input.widget[key]) ? readWidgetText(input.widget[key].i18n) : undefined;
+    if (said) parsed.value[key] = { ...spec, i18n: said };
+  }
   const root = redactNode(parsed.value);
   if (!stillDistinct(root)) {
     return { ok: false, status: 400, error: "widget: two actions or fields read the same once secrets were removed; give each a plain, distinct label and name." };
@@ -122,6 +129,8 @@ export interface AgentCardArgs {
   authored?(messageId: string): void;
   /** The server built this card from records, not the bot. */
   serverCard?: true;
+  /** With `serverCard`: the card is the bot's own suggestion. */
+  botSuggestion?: true;
   apps?: Pick<ChatApps, "createAppCard" | "recordMcpAppCall">;
   /** The bot's own folders, for a page shown from a folder. */
   folders?: BotFolders;
@@ -151,7 +160,7 @@ export function createAgentCard(args: AgentCardArgs): AgentCardResult | Promise<
   if (input.tool === "show_widget") {
     const widget = canonicalWidget(input);
     if (!widget.ok) return widget;
-    const message = store.appendMessage(threadId, { role: "bot", kind: "widget", text: widget.text, widget: { v: 1, root: widget.root }, ...speakerIn(store, threadId, bot), ...(args.serverCard ? { serverCard: true as const } : {}) });
+    const message = store.appendMessage(threadId, { role: "bot", kind: "widget", text: widget.text, widget: { v: 1, root: widget.root }, ...speakerIn(store, threadId, bot), ...(args.serverCard ? { serverCard: true as const, ...(args.botSuggestion ? { botSuggestion: true as const } : {}) } : {}) });
     args.authored?.(message.id);
     return { ok: true, messageId: message.id, ...(widget.masked ? { masked: true as const } : {}) };
   }

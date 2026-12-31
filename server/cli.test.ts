@@ -111,7 +111,7 @@ describe("openmausbot command line", () => {
   describe("the pairing block", () => {
     const now = Date.parse("2026-11-07T10:00:00");
     const link = "https://mini.example/pair#code=ABCD-EFGH-JKLM";
-    const base = { code: "ABCD-EFGH-JKLM", expiresAt: now + 10 * 60_000, chatOnly: false, link, prefix: "npx openmausbot", now };
+    const base = { code: "ABCD-EFGH-JKLM", expiresAt: now + 10 * 60_000, chatOnly: false, link, command: (name = "") => `npx openmausbot ${name}`, now };
 
     it("shows one code, its link to paste into the desktop app, a QR, and the phone command the way the CLI was started", () => {
       const out = pairingBlock(base);
@@ -129,7 +129,7 @@ describe("openmausbot command line", () => {
       const out = pairingBlock({ ...base, link: null, localLink: local });
       expect(out).toContain("reachable from this machine only");
       expect(out).toContain(`Browser on this machine     ${local}`);
-      expect(out).toContain("pick a way in first: npx openmausbot serve --help");
+      expect(out).toContain("pick a way in first: openmausbot serve --help");
       expect(out).not.toMatch(/[▀▄█]/);
       expect(pairingBlock({ ...base, link: null, localLink: "http://localhost:8080/pair#code=X", localPlace: "docker" })).toContain("Browser on the Docker host   http://localhost:8080/pair#code=X");
     });
@@ -161,17 +161,17 @@ describe("openmausbot command line", () => {
   });
 
   it("lists sessions as a table with relative last-seen times", () => {
-    const now = Date.parse("2026-09-05T12:00:00Z");
+    const now = Date.parse("2026-09-05T12:00:00Z"), command = (name = "") => `openmausbot ${name}`;
     const table = formatSessions([
       { id: "a1", label: "My MacBook", scopes: ["admin", "client"], lastSeenAt: now - 30_000, expiresAt: now + 86_400_000 },
       { id: "b2", label: "", scopes: ["client"], lastSeenAt: now - 3 * 3_600_000, expiresAt: now + 86_400_000 },
-    ], now);
+    ], command, now);
     expect(table).toContain("My MacBook");
     expect(table).toContain("(unnamed)");
     expect(table).toMatch(/a1\s+My MacBook\s+admin\s+just now/);
     expect(table).toMatch(/b2\s+\(unnamed\)\s+client\s+3 h ago/);
     expect(table).toContain("devices revoke <id>");
-    expect(formatSessions([{ id: "c3", label: "Nightly CI", scopes: ["client"], lastSeenAt: now, expiresAt: now, token: true }], now)).toContain("Nightly CI (token)");
+    expect(formatSessions([{ id: "c3", label: "Nightly CI", scopes: ["client"], lastSeenAt: now, expiresAt: now, token: true }], command, now)).toContain("Nightly CI (token)");
   });
 
   it("finds the server next to itself: bundled index.js in a package, the TypeScript source in a checkout", () => {
@@ -198,7 +198,7 @@ describe("openmausbot command line", () => {
       expect(out).toContain('server "cli test"');
       expect(out).toMatch(/Reach {4}✗ https:\/\/mini\.example doesn't reach this server/);
       expect(out, "not a terminal: no code goes into a log").not.toMatch(/Pairing code {3}[A-Z2-9]{4}-/);
-      expect(out).toContain("Get a pairing code: openmausbot pair");
+      expect(out).toContain(`Get a pairing code: openmausbot pair --port ${port}`);
       expect(out).not.toContain("Ctrl+C");
       const paired = spawnSync(process.execPath, [...CLI, "pair", "--port", String(port)], { cwd: join(SERVER_DIR, ".."), env: { ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}), PATH: process.env.PATH ?? "", HOME: home }, encoding: "utf8" });
       expect(paired.stdout).toMatch(/Pairing code {3}[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4} {3}works once, until .+ · everything/);
@@ -507,7 +507,7 @@ describe.skipIf(process.platform === "win32")("serve --tunnel", () => {
     child.stderr?.on("data", (chunk) => (err += String(chunk)));
     try {
       expect(await exited(child)).toBe(1);
-      expect(err).toContain("run openmausbot account login first");
+      expect(err).toContain(`run openmausbot account login --port ${port} --data-dir ${join(home, "data")} first`);
       let dead = false;
       try {
         await fetch(`http://127.0.0.1:${port}/api/health`);

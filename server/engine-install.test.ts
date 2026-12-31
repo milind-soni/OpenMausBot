@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StandaloneRelease } from "./contracts.ts";
+import { ClaudeDriver } from "./drivers/claude.ts";
+import { CodexDriver } from "./drivers/codex.ts";
 import { enginesBinDir, enginesPrefix, installNpmEngine, npmPackageOf, registerEnginesBinDir, serverInstallFor, standaloneEnginePath } from "./engine-install.ts";
 import { standaloneEngineDir, standalonePlatformKey } from "./engine-standalone.ts";
 import { augmentedPath, findCliCandidates, registerPathDir, resetPathCacheForTests } from "./env-path.ts";
@@ -211,6 +213,16 @@ describe("which installer Settings offers", () => {
     const elsewhere = release("plan9-x64");
     expect(serverInstallFor({ command: npm, standalone: elsewhere }, true)).toEqual({ package: "fake-engine" });
     expect(serverInstallFor({ command: npm, standalone: elsewhere }, false)).toBeNull();
+  });
+
+  it("gives Claude and Codex a terminal command that needs no Node.js, and still installs them from npm when npm is here", () => {
+    for (const [install, npmPackage] of [[ClaudeDriver.install, "@anthropic-ai/claude-code"], [CodexDriver.install, "@openai/codex"]] as const) {
+      expect(Object.keys(install?.command ?? {}).sort()).toEqual(["darwin", "linux", "win32"]);
+      for (const command of Object.values(install?.command ?? {})) expect(command).not.toMatch(/\bnpm\b/);
+      expect(install?.needsNode).toBeUndefined();
+      expect(serverInstallFor(install, false)).toBeNull();
+      expect(serverInstallFor(install, true)).toEqual({ package: npmPackage });
+    }
   });
 
   it("leaves a managed engine to its own installer", () => {

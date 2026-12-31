@@ -37,14 +37,14 @@ import { appSandboxRelayRefusal, connectedAppGrantSlugs, withheldFileLinks, serv
 import { parseMcpResponse, withToolsListFallback } from "./connector-tools-list.ts";
 import { cachedConnectorTools, cachedDuringTransientFailure, pendingConnectorTools, rememberConnectorTools, trackConnectorTools, type ConnectorToolInventory, type ConnectorToolListing } from "./connector-tools-cache.ts";
 import { freshConnectionHeaders, retryTransientResponse } from "./transient-retry.ts";
-import { brokerAccess, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
+import { brokerAccess, brokerRetrying, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
 import { brokerRead, brokerRequest, throwBrokerError } from "./composio-broker-http.ts";
 import { readRelayBody } from "./composio-relay-body.ts";
-export { applyManagedBrokerMessage, brokerAccess, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
+export { applyManagedBrokerMessage, brokerAccess, brokerRetrying, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
 export type { ConnectorToolListing } from "./connector-tools-cache.ts";
 export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, projectApiKey, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
-import { connectionStarted, forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt } from "./composio-inventory-cache.ts";
+import { connectionStarted, forgetInventory, inventoryDiffers, ownerChanges, ownerMayDiffer, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt, ownerChanges } from "./composio-inventory-cache.ts";
 export { onCatalogChange, rememberCatalogIn, toolkitCategories, type CatalogPagination, type CatalogStopReason, type ToolkitCard } from "./composio-catalog.ts";
 
 function toolkitBase() {
@@ -168,15 +168,17 @@ export function connectorAvailability(
   return storeState === "unavailable" ? "unreadable" : "unconfigured";
 }
 
-/** Only a host the managed service comes with (the desktop app, OMB_DESKTOP_PARENT=1, or a Cloud home) calls a missing one an outage. */
-export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable";
+/** Only a host the managed service comes with (the desktop app, OMB_DESKTOP_PARENT=1, or a Cloud home) calls a missing one an
+ * outage; "service-retrying" while that host still tries to register by itself. */
+export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable" | "service-retrying";
 
 export function connectorSetup(
   cfg: AppConfig,
   managedHost: boolean = process.env.OMB_DESKTOP_PARENT === "1",
 ): ConnectorSetup {
   if (configured(cfg)) return "ready";
-  return managedHost && !managedComposioBrokerOff() ? "service-unavailable" : "needs-setup";
+  if (!managedHost || managedComposioBrokerOff()) return "needs-setup";
+  return brokerRetrying() ? "service-retrying" : "service-unavailable";
 }
 
 function trustedAuthUrl(value: string | undefined, slug: string): string {
@@ -480,6 +482,20 @@ export function connectionsChanged(cfg: AppConfig, as?: BrokerAccess): void {
   forgetInventory(identity);
   if (connectorServiceSlugsCache?.identity === identity) connectorServiceSlugsCache = { ...connectorServiceSlugsCache, at: -Infinity };
   if (connectorServiceSlugsRequest?.identity === identity) connectorServiceSlugsRequest = null;
+}
+
+/** Another key, organization or user brought its own connected apps. */
+export function connectionsOwnerChanged(cfg: AppConfig): void { ownerMayDiffer(); connectionsChanged(cfg); }
+
+/** Security: whose connected apps this server reaches. Another value means a finished sign-in may be someone else's; the
+ * managed service can move an installation to another user under the same token, so the backend alone does not tell. */
+export const connectionsOwner = (cfg: AppConfig): string =>
+  [ownerChanges(), cfg.composio?.personal?.orgId, cfg.composio?.personal?.projectId, connectorToolsIdentity(cfg)].join("/");
+
+/** Call before Composio settings are saved, and the answer once `cfg` holds them: saving the same ones again is no change of owner. */
+export function connectionsSaving(cfg: AppConfig): () => void {
+  const owner = connectionsOwner(cfg);
+  return () => (connectionsOwner(cfg) === owner ? connectionsChanged : connectionsOwnerChanged)(cfg);
 }
 
 export async function verifiedConnectedServiceSlugs(cfg: AppConfig, as?: BrokerAccess): Promise<readonly string[]> {

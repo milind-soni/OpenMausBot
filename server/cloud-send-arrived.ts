@@ -9,6 +9,7 @@ import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { chatNotice } from "./chat-notices.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
+import { keepCheckouts } from "./move-code/home.ts";
 import { switchAutomationsOff, type MoveAutomations } from "./move-freeze.ts";
 import { serverLine, type LineLanguage } from "./server-lines.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -39,16 +40,18 @@ const botLine = (key: "chat.notice.webhookHome", name: string) =>
 
 export interface ArrivedDeps {
   dataDir: string;
-  store: Pick<Store, "bot" | "appendMessage">;
+  store: Pick<Store, "bot" | "bots" | "appendMessage">;
   webhooks(): Pick<WebhookManager, "list"> | null;
   owner(auth: RequestAuth): CloudOwner | null;
   lineLanguage?: LineLanguage;
   /** The person hears what stayed on the computer the bots came from (cloud-connections-stayed.ts). */
   stayed?(language?: string): void;
+  /** This bot is live here now. */
+  landed?(botId: string): void;
 }
 
 const arrivedBody = z.object({ v: z.literal(1), computer: z.string().trim().min(1).max(120), webhooks: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(500),
-  place: z.string().trim().min(1).max(120).optional() });
+  place: z.string().trim().min(1).max(120).optional(), bots: z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(1_000).optional() });
 
 /** False when the path is not this route. */
 export async function arrivedRoute(deps: ArrivedDeps, { req, res, path, method, auth, json, readBody }: RouteContext): Promise<boolean> {
@@ -72,17 +75,19 @@ export async function arrivedRoute(deps: ArrivedDeps, { req, res, path, method, 
   writeFileAtomic(join(deps.dataDir, FILE), JSON.stringify({ computer: body.data.computer, at: kept?.at ?? Date.now(), told: [...told] }), { mode: 0o600 });
   for (const line of telling) deps.store.appendMessage(line.threadId, { role: "bot", kind: "text", text: webhookMovedLine(line.name, body.data.place, deps.lineLanguage?.(owner.person)) });
   deps.stayed?.(deps.lineLanguage?.(owner.person));
+  for (const id of body.data.bots ?? []) deps.landed?.(id);
   json(res, 200, { v: 1, told: telling.length });
   return true;
 }
 
 const webhookIds = z.array(z.string().regex(/^[\w-]{1,128}$/u)).max(500);
-const homeBody = z.object({ v: z.literal(1), webhooks: webhookIds.optional() });
+const homeBody = z.object({ v: z.literal(1), webhooks: webhookIds.optional(), restore: z.string().regex(/^[\w-]{1,128}$/u).optional() });
 
 /** POST /api/cloud-send/home, on this computer once the bots came home with what they did on My Cloud: each bot that said
  * on My Cloud that its webhook had a new address says once that it has an address here again; `webhooks`: only these, the
  * ones this computer brought, when My Cloud goes on with other computers' bots. The record of where the bots came from
- * came home with them and goes now. False when the path is not this route. */
+ * came home with them and goes now. `restore`: the one that brought them; the bots' checkouts here that hold what My Cloud's
+ * lack are kept beside those, and answered as `code` (move-code/home.ts). False when the path is not this route. */
 export async function homeRoute(deps: Omit<ArrivedDeps, "owner">, { req, res, path, method, json, readBody }: RouteContext): Promise<boolean> {
   if (path !== "/api/cloud-send/home") return false;
   if (method !== "POST") { req.resume(); json(res, 405, { error: "method not allowed" }); return true; }
@@ -99,7 +104,9 @@ export async function homeRoute(deps: Omit<ArrivedDeps, "owner">, { req, res, pa
   // Gone before the lines go: coming home again after a crash here never has a bot say it twice.
   rmSync(join(deps.dataDir, FILE), { force: true });
   for (const line of telling) deps.store.appendMessage(line.threadId, botLine("chat.notice.webhookHome", line.name));
-  json(res, 200, { v: 1, told: telling.length });
+  const bots = body.data.restore ? deps.store.bots : [];
+  const code = body.data.restore ? await keepCheckouts(deps.dataDir, body.data.restore, bots.map((bot) => bot.id)).catch(() => []) : [];
+  json(res, 200, { v: 1, told: telling.length, ...(code.length ? { code: code.map((entry) => ({ ...entry, bot: bots.find((bot) => bot.id === entry.bot)?.name ?? "" })) } : {}) });
   return true;
 }
 

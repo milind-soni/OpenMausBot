@@ -106,7 +106,8 @@ export function moveLine(move: OneHomeView, page: "local" | "cloud"): { kind: "s
   if (move.phase === "keeping") return { kind: "sending", text: t(move.updating ? "cloudSend.move.keepingUpdating" : "cloudSend.move.keeping"), extra: [] };
   if (move.phase === "home-again" || move.phase === "back") {
     if (page !== "local") return null;
-    if (move.phase === "back" && move.kept) return { kind: "done", text: t("cloudSend.move.kept"), extra: [] };
+    const extra = ("code" in move ? move.code ?? [] : []).map(({ bot, left, folder }) => `${bot}: ${t("placeMove.line.codeLeft", { left, folder })}`);
+    if (move.phase === "back" && move.kept) return { kind: "done", text: t("cloudSend.move.kept"), extra };
     if (move.phase === "back" && move.gone) return { kind: "done", text: t("cloudSend.move.backGone"), extra: [] };
     const elsewhere = move.phase === "back" ? move.elsewhere : undefined;
     if (elsewhere) {
@@ -114,7 +115,7 @@ export function moveLine(move: OneHomeView, page: "local" | "cloud"): { kind: "s
         ? t("cloudSend.move.elsewhere", { name: elsewhere.name, date: new Intl.DateTimeFormat(activeLocale(), { dateStyle: "long" }).format(elsewhere.since) })
         : t("cloudSend.move.elsewhereEmpty", { name: elsewhere.name }) };
     }
-    return { kind: "done", text: t(move.phase === "home-again" ? "cloudSend.move.homeAgain" : move.lost ? "cloudSend.move.backLost" : "cloudSend.move.back"), extra: [] };
+    return { kind: "done", text: t(move.phase === "home-again" ? "cloudSend.move.homeAgain" : move.lost ? "cloudSend.move.backLost" : "cloudSend.move.back"), extra };
   }
   if (move.phase === "copy" && move.updating) return { kind: "sending", text: t("cloudSend.move.updating"), extra: [] };
   const failing = "failing" in move ? move.failing : undefined;

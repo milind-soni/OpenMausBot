@@ -241,6 +241,21 @@ test("either page asks only for the move's line, its Try again and closing it; n
   }
 });
 
+test("where a project lies on this computer is told to this computer's page alone", () => {
+  const code = [{ bot: "Dev", left: "~/x/app-2", folder: "~/x/app" }], cloud = "https://cloud.example";
+  for (const [origin, told] of [[LOCAL, { phase: "back", kept: true, code }], [cloud, { phase: "back", kept: true }]]) {
+    const handlers = new Map(), page = { mainFrame: { url: `${origin}/` }, send() {} };
+    installCloudSend({
+      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null,
+      server: () => null, local: async () => new Response("{}", { status: 503 }), home: () => ({ origin: cloud }),
+      cookieFetch: async () => new Response("", { status: 401 }), reconnect: async () => false, power: { asleep: () => false },
+      file: () => "/nonexistent/cloud-send.json", window: () => ({ isDestroyed: () => false, webContents: page }), localOrigin: () => LOCAL,
+      move: () => ({ view: () => ({ phase: "back", kept: true, code }) }),
+    });
+    assert.deepEqual(handlers.get("cloud-send:notice")({ page: "any" }).move, told);
+  }
+});
+
 test("cloud-send:teams returns empty teams outside My Cloud without throwing", async () => {
   const handlers = new Map();
   installTeamMove({
@@ -267,6 +282,14 @@ function preload({ remote = false, activation = false } = {}) {
   });
   return { bridge, invoked };
 }
+
+test("the bridge: a card's yes carries what the card said of the bot's project, no words where it only said yes, and nothing where the project stays", async () => {
+  const local = preload();
+  for (const [code, sent] of [[["a", "b"], ["a", "b"]], [null, null], [true, []]]) {
+    await local.bridge.placeMove.ask({ id: "ask-1", botId: "b1", bot: "Rover", code }, "cloud");
+    assert.deepEqual(JSON.parse(JSON.stringify(local.invoked.pop())), ["place-move:ask", { id: "ask-1", botId: "b1", bot: "Rover", code: sent }, "cloud"]);
+  }
+});
 
 test("the bridge: either page gets only the move's line and the switch that keeps this computer's bots here; its Try again, moving a bot into a team, and turning that switch go only from the person's click on My Cloud's page", async () => {
   const keys = ["notice", "dismiss", "moveRetry", "teams", "moveToTeam", "moveToTeamCoded", "teamRetry", "openTeam", "teamBring", "teamBringMove", "teamBringStatus", "botMoveState", "botChoices", "moveBots", "moveChanges", "moveCode", "moveEverything", "botMoveRetry", "openMyCloud", "copyState", "copyStart", "copyPreview", "copyDecline", "copySeen", "keepHere", "setKeepHere", "onNotice"];

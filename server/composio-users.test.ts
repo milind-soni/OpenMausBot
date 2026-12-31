@@ -284,7 +284,9 @@ describe("several Composio users hold apps", () => {
     accounts = [account("default", "gmail"), account("other", "slack")];
     const cfg = await installed("openmausbot_this");
     const { call } = routes(cfg);
+    const owner = composio.connectionsOwner(cfg);
     await call("POST", { userId: "default" });
+    expect(composio.connectionsOwner(cfg)).not.toBe(owner);
     const back = await call("POST", { userId: "openmausbot_this" });
     expect(back.status).toBe(200);
     expect(cfg.composio?.userId).toBe("openmausbot_this");

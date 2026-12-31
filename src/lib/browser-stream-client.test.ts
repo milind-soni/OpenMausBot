@@ -2,7 +2,7 @@
 // Copyright (c) 2026 T3 Tools Inc.), with OpenMausBot's routes, its watching viewer's resize and its own messages.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { browserStreamAccess, createPreviewStreamClient, type PreviewStreamControl, type PreviewStreamEvents } from "./browser-stream-client";
+import { browserStreamAccess, createPreviewStreamClient, uploadPreviewStreamFiles, type PreviewStreamControl, type PreviewStreamEvents } from "./browser-stream-client";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -324,5 +324,17 @@ describe("preview stream downloads, uploads and messages", () => {
     expect(FakeSocket.current).not.toBe(first);
     expect(Object.fromEntries(new URL(FakeSocket.current.url).searchParams)).toEqual({ maxWidth: "3024", maxHeight: "1800", width: "1200", height: "900" });
     vi.useRealTimers();
+  });
+});
+
+describe("files for a page's picker", () => {
+  const chooser = { id: "c1", multiple: false, accept: "", uploadUrl: "https://cloud.test/upload?chooser=c1", credentials: false };
+  it.each([
+    [413, "<html><title>413</title></html>", "That's too large to send. Try a smaller file or a shorter message."],
+    [502, "<html><title>502</title></html>", "The upload was refused."],
+    [413, JSON.stringify({ error: "Those files are larger than 100 MB in all." }), "Those files are larger than 100 MB in all."],
+  ])("say why a %i refused them, never a proxy's page", async (status, body, words) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body, { status }));
+    try { await expect(uploadPreviewStreamFiles(chooser as never, [new File(["x"], "a.bin")])).rejects.toThrow(words); } finally { fetch.mockRestore(); }
   });
 });

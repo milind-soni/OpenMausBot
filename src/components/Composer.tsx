@@ -2,13 +2,15 @@ import { groupDisplayName } from "@/lib/group-name";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
 import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
+import { useChatFeedback } from "./workflows/useChatFeedback";
+import type { ComposerProps } from "./composer-props";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
 import { isNewChatThread, newChatThreadId } from "@/state/new-chat"; import { useSideQuestion } from "@/state/side-question";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
 import { Mic, Square } from "lucide-react";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import { useStoreRef } from "@/state/store-ref"; import { sameDrawnBots } from "@/lib/drawn-bots";
-import { visibleMessages, currentTaskBot, type Action, type Bot, type Group, type InstanceInfo, type Message } from "@/state/store";
+import { visibleMessages, currentTaskBot, type Bot, type InstanceInfo, type Message } from "@/state/store";
 import { cn } from "@/lib/cn"; import { useComposerFocusHandlers } from "@/lib/composer-focus"; import { tapHaptic } from "@/lib/haptics";
 import { PHONE_LAYOUT, useMediaQuery } from "@/lib/use-media-query";
 import { useMenuMotion } from "./MenuMotion";
@@ -26,6 +28,7 @@ import {
   appendDraftAttachments,
   changeDraftAttachmentPending,
   forgetFailedComposerSend,
+  holdUnsentSend,
   markDraftEdited,
   saveDrafts,
   prependComposerDraft,
@@ -37,12 +40,11 @@ import {
   useComposerDraft,
   useComposerChannelMode,
   useDraftAttachmentPending, useSendOnRequest, keepReadingPlaceFor,
-  useFailedComposerSends,
   type ComposerSendSnapshot,
   type FailedComposerSend,
 } from "@/lib/drafts";
 import { inMentionSections, MentionMenu, teammateChoices, typedSpaceAgain, unmatchedMention, type MentionChoice } from "./MentionMenu"; import { useMentionApps } from "./use-mention-apps"; import { appsField } from "@/lib/app-mentions"; import { useTeammates } from "@/state/team-people"; import { hiddenFromSidebar, useViewerEmail } from "@/lib/default-bot"; import { useMayAct } from "./SharedQueueLine";
-import { SlashCommandMenu } from "./SlashCommandMenu"; import { ComposerFailedSends } from "./ComposerFailedSends";
+import { SlashCommandMenu } from "./SlashCommandMenu"; import { ComposerFailedSends, useUnsentSends } from "./ComposerFailedSends";
 import { MentionTextarea, revealCaret } from "./MentionTextarea"; import { useSuggestedReply } from "./use-suggested-reply"; import { SUGGESTION_HINT_ID, SuggestedReplyGhost } from "./SuggestedReplyGhost";
 import { ComposerAttachments, localPathForFile, pathForFile } from "./ComposerAttachments";
 import { PointedChips } from "./app/PointedChips"; import { SetupRequestChip, setupRequestPlaceholder } from "./SetupOffer";
@@ -130,18 +132,7 @@ export function Composer({
   onConsumeReply,
   onRestoreReply,
   onSendGroup,
-}: {
-  bot?: Bot;
-  group?: Group;
-  members?: Bot[];
-  onEditLast?: () => void; welcome?: boolean; /** Writes under one message of a group, beside the group's own chat. */ replies?: boolean;
-  replyTo?: Message | null;
-  onClearReply?: () => void;
-  onConsumeReply?: () => void;
-  onRestoreReply?: (message: Message, threadId: string) => void;
-  /** Takes a room's send instead of the store: the room feed starts a new thread with it. */
-  onSendGroup?: (action: Extract<Action, { type: "sendGroup" }>) => void;
-}) {
+}: ComposerProps) {
   const bot = profile ? currentTaskBot(profile) : undefined;
   const locked = Boolean(bot?.awaitingThreadSnapshot);
   const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config, departmentMeta: s.departmentMeta, queued: s.pendingQueued[group?.threadId ?? bot?.threadId ?? ""] }), sameFields), dispatch = useStoreDispatch(), store = useStoreRef(), bots = useStoreSelector((s) => s.bots, sameDrawnBots);
@@ -169,7 +160,11 @@ export function Composer({
   const steerSupport = composerSteerSupport(state.instances, steerInstanceId), canSteer = steerSupport === "yes";
   const composerTask = profile?.tasks?.find((task) => task.threadId === threadId);
   // Visible branch only: an approval left on an abandoned branch must not block the composer.
-  const approvals = pendingApprovals(group ? group.messages : bot ? visibleMessages(bot) : []);
+  const messages = group ? group.messages : bot ? visibleMessages(bot) : [];
+  const approvals = pendingApprovals(messages);
+  const { checkFeedback, feedbackPrompt } = useChatFeedback({
+    messages, bot, group, members, threadId, team: Boolean(state.config?.team), eligibleTurn: !busy && Boolean(state.config), replyToId: replyTo?.id,
+  });
   const approval = approvals[0];
   // A Turn on card can wait, and one to move is overtaken by what they write, while the person walks to their computer: they can still write meanwhile.
   const blocking = Boolean(approval && !approval.message.card?.computerAsk && !approval.message.card?.moveAsk);
@@ -190,7 +185,7 @@ export function Composer({
   );
   const forkOwnerId = composerForkOwner({ phone, group, botId: bot?.id, threadId: threadId && !isNewChatThread(threadId) ? threadId : undefined, startsThread: Boolean(onSendGroup) });
   const attachmentPending = useDraftAttachmentPending(draftId);
-  const failedSends = useFailedComposerSends(draftId); const picks = mentionPicksFor(draftId);
+  const failedSends = useUnsentSends(draftId, group?.messages ?? bot?.messages); const picks = mentionPicksFor(draftId);
   const [channelMode, setChannelMode] = useComposerChannelMode(draftId);
   const editText = useCallback(
     (next: string) => {
@@ -207,7 +202,7 @@ export function Composer({
     [draftId, setAttachments],
   );
   const restoreDraft = useCallback(
-    /** `keepBeside`: the send's pointed parts no longer fit back into the message box, so it waits beside it. */
+    /** `keepBeside`: its blank chat is off screen or its pointed parts no longer fit back into the message box, so it waits beside it. */
     (sent: ComposerDraftSnapshot, keepBeside = false) => {
       const outcome = recoverFailedComposerSend(sent, keepBeside);
       if (outcome === "restored") {
@@ -524,7 +519,7 @@ export function Composer({
   const hasContent = Boolean(effectiveText.trim()) || attachments.length > 0;
   const commentsQueued = useFileComments(threadId).some((comment) => comment.status === "queued") && !group && effectiveChannelMode !== "goal";
   const sendable = hasContent || commentsQueued;
-  const suggestion = useSuggestedReply({ botId: group ? undefined : bot?.id, threadId, messages: !group && bot ? visibleMessages(bot) : [], working: busy || Boolean(bot?.waitingForTeammates), held: locked || blocking || pendingCount > 0 || Boolean(replyTo) || recording, draft: text, attached: attachments.length > 0, inputRef, fill: (value) => { editText(value); setCaret(value.length); } });
+  const suggestion = useSuggestedReply({ botId: group ? undefined : bot?.id, threadId, messages: group ? [] : messages, working: busy || Boolean(bot?.waitingForTeammates), held: !!feedbackPrompt || locked || blocking || pendingCount > 0 || Boolean(replyTo) || recording, draft: text, attached: attachments.length > 0, inputRef, fill: (value) => { editText(value); setCaret(value.length); } });
   const onCall = useOnCall();
   const media = useLiveMedia();
   const callTarget = group?.id ?? bot?.id;
@@ -547,6 +542,7 @@ export function Composer({
       return;
     }
     forgetFailedComposerSend(draftId, failed.id);
+    holdUnsentSend(draftId, failed);
     const retry = {
       sendId: failed.sendId,
       text: failed.requestText,
@@ -604,6 +600,7 @@ export function Composer({
       channelMode: effectiveChannelMode, mentions: picks.ids(body), followUp,
     };
     if (group) {
+      holdUnsentSend(sentDraftId, sentDraft);
       const points = effectiveChannelMode === "goal" ? null : takePointedChips(threadId, { files: false }); if (fromCiteCard) keepReadingPlaceFor(sentDraft.sendId);
       (onSendGroup ?? dispatch)({
         type: "sendGroup",
@@ -616,6 +613,7 @@ export function Composer({
         ...(points ? { pointed: points.pointed } : {}), ...(followUp ? { followUp } : {}),
         onError: () => { points?.restore(); restoreDraft(sentDraft); },
       });
+      checkFeedback(sentDraft.sendId, body, !onSendGroup && !points && !sentAttachments.length && effectiveChannelMode !== "goal");
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
       if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
@@ -625,11 +623,13 @@ export function Composer({
         ...sentDraft, ...(points ? { pointed: points.pointed, commentIds: points.commentIds } : {}),
         sendId: restoredSendId(sentDraftId) === undefined ? sentDraft.sendId : restoredSendIdFor(sentDraftId, points?.commentIds ?? []) ?? randomUuid(),
       }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
+      holdUnsentSend(sentDraftId, sending);
       dispatch({
         type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
-        onError: () => { if (restoreDraft(sending, points ? !points.fits() : false) === "restored") points?.restore(); },
+        onError: (left) => { if (restoreDraft(sending, left || (points ? !points.fits() : false)) === "restored") points?.restore(); },
       });
+      checkFeedback(sending.sendId, body, !freshPrompt && !points && !sentAttachments.length && effectiveChannelMode !== "goal");
       directMessageSent(state.instances, bot.modelSelection?.instanceId, busy && followUp !== "steer");
     }
     setText("");
@@ -732,6 +732,7 @@ export function Composer({
         <span role="status" className="min-w-0 flex-1 break-words">{speechError}</span><DismissWarning onDismiss={() => { dismissSpeechError(); inputRef.current?.focus(); }} /></div>}
       <div className="pointer-events-auto relative w-full">
         {side.target && <SideQuestionDrawer target={side.target} onClosed={side.focusComposer} forkable={!group} answerer={group ? members?.find((member) => member.id === side.target?.botId)?.name : undefined} />}{fork.error && <ComposerForkError message={fork.error} onRetry={() => { inputRef.current?.focus(); send(); }} />}
+        {feedbackPrompt}
         <ComposerFailedSends draftId={draftId} failedSends={failedSends} onRetry={retryFailedSend} onDismiss={(failed) => requeueFileComments(failed.threadId, failed.commentIds ?? [])} />
         <SlashCommandMenu listRef={commandListRef} motion={commandMotion} commands={commandCandidates} highlight={highlight}
           sessionLabel={state.instances.find((instance) => instance.instanceId === botInstanceId)?.displayName}
@@ -739,7 +740,7 @@ export function Composer({
         <MentionMenu listRef={mentionListRef} motion={mentionMotion} choices={candidates} highlight={highlight} unmatched={unmatched} onPick={pickMention} onHighlight={moveHighlight} />
         {approval && (
           <div className={cn("mb-2 overflow-hidden rounded-[18px]", ELEVATED_CARD)}>
-            {approval.message.card?.moveAsk ? <MoveAskPanel key={approval.requestId} message={approval.message} bot={approvalBot} threadId={threadId} /> : <PendingApprovalPanel
+            {approval.message.card?.moveAsk ? <MoveAskPanel key={`${approval.requestId} ${approval.message.card.moveAsk.error ?? ""}`} message={approval.message} bot={approvalBot} threadId={threadId} /> : <PendingApprovalPanel
               key={approval.requestId}
               pending={approval}
               botName={approvalBot?.name} asker={shell && !group && !asker ? undefined : approvalBot}

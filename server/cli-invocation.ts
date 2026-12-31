@@ -14,8 +14,8 @@ export function cliPrefix(env: NodeJS.ProcessEnv = process.env, script = process
 
 /** The command that makes a sign-in link on this server's own machine. `docker compose` finds the server only from its
  * folder, which is the installer's here, as in the licence card's command. */
-export function pairCommand(env?: NodeJS.ProcessEnv, script?: string): string {
-  const command = cliCommand("pair", env, script);
+export function pairCommand(server: ServerPlace, prefix?: string): string {
+  const command = commandFor(server, { prefix })("pair");
   return command.startsWith("docker compose ") ? `cd /opt/openmausbot && sudo ${command}` : command;
 }
 
@@ -30,9 +30,21 @@ function shellWord(text: string, platform: NodeJS.Platform): string {
   return /^[\w./:-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
 
+export type CommandWriter = (name?: string) => string;
+
+/** These start a server or read its files, so they take the folder; every other command asks the server that runs on the port. */
+const TAKES_FOLDER = /^(?:--|(?:setup|serve|service|access|account)\b|login --)/;
+
+/** `tokenFile`: this server answers pairing commands only to an admin's token. */
+export interface ServerPlace { port: number; dataDir: string; tokenFile?: string | undefined }
+
 /** Writes a command for the server on this port and data folder, to be pasted as it is; without a name, the one that starts it. */
-export function commandFor({ port, dataDir }: { port: number; dataDir: string }, platform = process.platform): (name?: string) => string {
-  const at = port === 8799 ? "" : ` --port ${port}`;
+export function commandFor({ port, dataDir, tokenFile }: ServerPlace, { platform = process.platform, prefix = cliPrefix() }: { platform?: NodeJS.Platform; prefix?: string | undefined } = {}): CommandWriter {
   const folder = dataDir === join(homedir(), ".openmausbot") ? "" : ` --data-dir ${shellWord(dataDir, platform)}`;
-  return (name) => `${cliPrefix()}${name ? ` ${name}` : ""}${at}${!name || /^(?:setup|service install)\b/.test(name) ? folder : ""}`;
+  return (name = "") => {
+    const takesFolder = !name || TAKES_FOLDER.test(name);
+    const at = port !== 8799 || (folder && !takesFolder) ? ` --port ${port}` : "";
+    const token = tokenFile && /^(?:pair|devices)\b/.test(name) ? ` --token-file ${shellWord(tokenFile, platform)}` : "";
+    return `${prefix}${name ? ` ${name}` : ""}${token}${at}${takesFolder ? folder : ""}`;
+  };
 }

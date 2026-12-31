@@ -36,12 +36,14 @@ let appsReading: Promise<void> | null = null;
 function forgetComposioIdentity(cfg: AppConfig): void {
   identity = null;
   apps = null;
-  composio.connectionsChanged(cfg);
+  composio.connectionsOwnerChanged(cfg);
 }
+
+const UNAVAILABLE = "The connected-apps service is unavailable.";
 
 async function brokerFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const access = composio.brokerAccess();
-  if (!access) throw new Error("The connected-apps service is unavailable.");
+  if (!access) throw new Error(UNAVAILABLE);
   return fetch(`${access.url}${path}`, {
     ...init, redirect: "error", signal: AbortSignal.timeout(20_000),
     headers: freshConnectionHeaders({ authorization: `Bearer ${access.token}`, ...(init.body ? { "content-type": "application/json" } : {}) }),
@@ -100,11 +102,19 @@ export type ShareOutcome = { shared: true } | { kept: true };
 
 /** Adopts the code on this Cloud's installation; a Cloud with connected apps of its own keeps them. */
 export async function adoptComposioShare(cfg: AppConfig, code: string): Promise<ShareOutcome> {
-  const response = await brokerFetch("/v1/installation/adopt", { method: "POST", body: JSON.stringify({ code }) });
-  const body = await response.json().catch(() => null) as { shared?: unknown; code?: unknown; error?: unknown } | null;
-  if (response.ok && body?.shared === true) { forgetComposioIdentity(cfg); return { shared: true }; }
-  if (response.status === 409 && body?.code === "has_connections") return { kept: true };
-  throw new Error(typeof body?.error === "string" ? body.error : `The connected-apps service did not share them (HTTP ${response.status}).`);
+  if (!composio.brokerAccess()) throw new Error(UNAVAILABLE);
+  let refused = false;
+  try {
+    const response = await brokerFetch("/v1/installation/adopt", { method: "POST", body: JSON.stringify({ code }) });
+    const body = await response.json().catch(() => null) as { shared?: unknown; code?: unknown; error?: unknown } | null;
+    if (response.ok && body?.shared === true) return { shared: true };
+    refused = response.status >= 400 && response.status < 500 && typeof body?.error === "string";
+    if (response.status === 409 && body?.code === "has_connections") return { kept: true };
+    throw new Error(typeof body?.error === "string" ? body.error : `The connected-apps service did not share them (HTTP ${response.status}).`);
+  } finally {
+    // Security: without a clear refusal the service may have moved this installation, whether or not its answer arrived.
+    if (!refused) forgetComposioIdentity(cfg);
+  }
 }
 
 /** Saves this computer's own Composio project on this Cloud, for the same user, unless this Cloud already reaches

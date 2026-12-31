@@ -37,6 +37,8 @@ export interface CompanionAccountState {
   email?: string;
   endpoint?: string;
   message?: string;
+  /** When the refusal in `message` ends (ms since the epoch); both are gone once it has passed. */
+  retryAt?: number;
   /** The address was given back after 30 days with no paired phone seen; prepare() brings it back. */
   paused?: true;
   /** The secure address was ended for old phone apps: a phone that has not used the encrypted connection must be

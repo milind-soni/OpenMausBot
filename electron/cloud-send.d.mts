@@ -137,7 +137,8 @@ export interface CloudSendPageBridge extends CloudCopyBridge {
   moveChanges?(ids: string[]): Promise<{ facts: import("../shared/move-changes.ts").MoveFacts; lending: Omit<import("../shared/move-changes.ts").MoveLending, "together"> } | null>;
   /** Whether the code in their working folders goes along: how many of them it does for, and the lines that say so. It can
    * take a while; null when it can't be read. */
-  moveCode?(ids: string[]): Promise<{ goes: number; lines: string[] } | null>;
+  /** `said`: the lines of what goes, as a yes to them carries them. */
+  moveCode?(ids: string[]): Promise<{ goes: number; lines: string[]; said?: string[] } | null>;
   /** Moves everything to My Cloud: this computer's one-time move. */
   moveEverything?(): Promise<BotMoveState>;
   /** `botId`: the move that bot is in; without it the one the line shows. */
