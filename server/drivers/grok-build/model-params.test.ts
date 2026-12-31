@@ -207,4 +207,35 @@ it("keeps both regular and Max variants that share identical parameters and pref
   expect(matchGrokBuildSelection(colliding, { id: "collide", params: params({ reasoning_effort: "high-max" }) })).toMatchObject({ variant: "high-max", maxMode: false });
   expect(matchGrokBuildSelection(colliding, { id: "collide", params: params({ reasoning_effort: "high" }) })).toMatchObject({ variant: "high", maxMode: false });
   expect(matchGrokBuildSelection(colliding, { id: "collide", params: params({ reasoning_effort: "high" }), maxMode: true })).toMatchObject({ variant: "high-max-2", maxMode: true });
+
+  const longValue = "r".repeat(253);
+  const longSecond = "r".repeat(252) + "2";
+  const longCatalog = parseGrokBuildModelList([{
+    id: "long",
+    displayName: "Long",
+    variants: [
+      { displayName: "Long A", params: params({ reasoning_effort: longValue }) },
+      { displayName: "Long A", params: params({ reasoning_effort: longValue }), isMaxMode: true },
+      { displayName: "Long B", params: params({ reasoning_effort: longSecond }) },
+      { displayName: "Long B", params: params({ reasoning_effort: longSecond }), isMaxMode: true },
+    ],
+  }]);
+  const longIds = longCatalog[0].variants?.map(({ id, isMaxMode }) => [id, isMaxMode === true]);
+  expect(longIds).toEqual([
+    [longValue, false],
+    ["r".repeat(252) + "-max", true],
+    [longSecond, false],
+    ["r".repeat(250) + "-max-2", true],
+  ]);
+  expect(longCatalog[0].variants?.every(({ id }) => id.length <= 256)).toBe(true);
+  expect(matchGrokBuildSelection(longCatalog, { id: "long", params: params({ reasoning_effort: longValue }), maxMode: true })).toMatchObject({
+    variant: "r".repeat(252) + "-max",
+    params: { reasoning_effort: longValue },
+    maxMode: true,
+  });
+  expect(matchGrokBuildSelection(longCatalog, { id: "long", params: params({ reasoning_effort: longSecond }), maxMode: true })).toMatchObject({
+    variant: "r".repeat(250) + "-max-2",
+    params: { reasoning_effort: longSecond },
+    maxMode: true,
+  });
 });

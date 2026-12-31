@@ -186,10 +186,19 @@ function parseSlice(wireId: string, name: string, definitions: Parameters, candi
   });
   const regularIds = new Set(normalized.flatMap(({ candidate, baseId }) => (!candidate.isMaxMode && isModelVariant(baseId) ? [baseId] : [])));
   const reservedIds = new Set(normalized.flatMap(({ baseId }) => (isModelVariant(baseId) ? [baseId] : [])));
+  const maxIds = new Map<string, string>();
   const maxVariantId = (baseId: string): string => {
+    const existing = maxIds.get(baseId);
+    if (existing) return existing;
     const suffix = baseId.includes("=") ? ",max" : "-max";
-    let id = `${baseId}${suffix}`;
-    for (let n = 2; reservedIds.has(id); n += 1) id = `${baseId}${suffix}-${n}`;
+    const withSuffix = (tail: string): string => {
+      const prefix = baseId.slice(0, 256 - tail.length).trimEnd();
+      return prefix ? `${prefix}${tail}` : tail.slice(1);
+    };
+    let id = withSuffix(suffix);
+    for (let n = 2; reservedIds.has(id); n += 1) id = withSuffix(`${suffix}-${n}`);
+    reservedIds.add(id);
+    maxIds.set(baseId, id);
     return id;
   };
   const variants = new Map<string, Variant>();
