@@ -72,8 +72,7 @@ export interface EventRunFields { event?: AutomationEvent; eventDefinition?: str
 export function eventReady(run: RoutineRun, routine: Routine, runs: readonly RoutineRun[], checking: ReadonlySet<string>, now: number): boolean {
   if (checking.has(routine.id) || priorEventPending(runs, run)) return false;
   const waiting = routine.scriptRun;
-  if (waiting?.result === "pending" && waiting.resume && run.event &&
-      (run.event.type === "workflow.timeout" || !matchesResume(waiting.resume, run.event))) return true;
+  if (waiting?.result === "pending" && waiting.resume && run.event) return true;
   const hold = checkHold(runs.filter(other => other.routineId === routine.id && other.status !== "queued"), routine, now);
   if (hold) { run.retryAt = now + 60_000; return false; }
   return true;

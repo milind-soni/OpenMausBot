@@ -280,17 +280,20 @@ describe("a routine's script on the scheduler", () => {
     expect(fixture.started).toHaveLength(0);
   });
 
-  it("expires a pending receipt after the daily AI allowance is used", async () => {
+  it.each(["timeout", "ready"])("settles a pending receipt on %s after the daily AI allowance is used", async (mode) => {
     const fixture = harness();
     const routine = fixture.create(`if (!runs) return {send:{prompt:'review'}};
-      return {result:'pending', resume:{types:['ready'],key:'42',at:now+10000}};`, { schedule: { type: "event" } });
+      if (state) return {result:'verified',done:true};
+      return {state:42,result:'pending', resume:{types:['ready'],key:'42',at:now+10000}};`, { schedule: { type: "event" } });
     const sent = fixture.manager.enqueueEvent(routine.id, { id: "send", type: "start" });
     await fixture.tick(); await fixture.drain(); fixture.complete(fixture.manager.runById(sent.id)!);
     fixture.manager.enqueueEvent(routine.id, { id: "park", type: "wait" });
     await fixture.tick(); await fixture.drain();
     fixture.manager.update(routine.id, { maxAiRunsPerDay: 1 });
-    fixture.advance(MINUTE); await fixture.tick(); await fixture.drain();
-    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ result: "unknown", runs: 2 });
+    if (mode === "ready") fixture.manager.enqueueEvent(routine.id, { id: "receipt", type: "ready", data: { key: "42" } });
+    else fixture.advance(MINUTE);
+    await fixture.tick(); await fixture.drain();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ result: mode === "ready" ? "verified" : "unknown", runs: mode === "ready" ? 3 : 2 });
     expect(fixture.started).toHaveLength(1);
   });
 
