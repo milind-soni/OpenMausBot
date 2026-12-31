@@ -316,7 +316,8 @@ describe("fx ACP", () => {
     [undefined, "omb-fixture-missing-executable"],
     ["fake-acp-session", "omb-fixture-missing-executable"],
     [undefined, "./bin/missing-tool"],
-    ["fake-acp-session", "./bin/nonexec-tool"],
+    ["fake-acp-session", "./bin"],
+    ...(process.platform === "win32" ? [] : [["fake-acp-session", "./bin/nonexec-tool"] as const]),
   ] as const)("refuses an unresolved or non-executable MCP command before sending a session request (cursor %s, %s)", async (resumeCursor, command) => {
     const bin = join(scratch, "bin");
     mkdirSync(bin, { recursive: true });
