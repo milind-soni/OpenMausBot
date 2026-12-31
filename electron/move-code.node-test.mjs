@@ -218,8 +218,11 @@ test("a yes to older commits that there wasn't time to check holds when a move, 
     const w = world({ said });
     w.project.agreed = unchecked;
     await w.code[step]();
-    // Only for the folder it was said of.
+    // Only for the folder it was said of, and not for another of its name.
     w.cwd = "/home/me/other";
+    await assert.rejects(w.code[step](), (error) => error.refused && error.look.now.length === 2);
+    w.cwd = "/home/me/app";
+    w.project.agreed = codeSaid({ goes: true, unchecked: true }, names, "/home/you/app");
     await assert.rejects(w.code[step](), (error) => error.refused && error.look.now.length === 2);
     w.cwd = "/home/me/app";
     w.project.agreed = codeSaid({ goes: true }, names, w.cwd);
@@ -231,7 +234,7 @@ test("a folder of the same name elsewhere is not the one agreed to, and a yes fr
   const names = { folder: "app", from: "Garage", place: null }, look = { goes: true, unchecked: true }, said = codeSaid(look, names, "/srv/a/app");
   assert.deepEqual([said.length, folderOf(said), folderOf(codeSaid(look, names))], [3, said[2], undefined]);
   assert.match(said[2], /^folder:[0-9a-f]{64}$/u);
-  const lines = ["Es kommt mit.", "Auch Älteres."], now = (cwd) => ({ lines, said: codeSaid(look, names, cwd) });
+  const lines = ["Es kommt mit.", "Auch Älteres."], now = (cwd) => ({ lines, said: codeSaid(look, names, cwd), folder: names.folder });
   assert.deepEqual(codeFresh(now("/srv/a/app"), said), []);
   assert.deepEqual(codeFresh(now("/srv/b/app"), said), [lines[0]]);
   assert.deepEqual(codeFresh(now("/srv/b/app"), said.slice(0, 2)), []);

@@ -10,8 +10,13 @@ tool output.
 - Better Auth 1.7.7 with email OTP, signed bearer sessions, hashed OTP storage,
   and D1-backed IP plus recipient rate limits.
 - A Cloudflare Email Sending binding that produces both HTML and plain-text OTP
-  messages. Authentication responses remain generic even when delivery fails;
-  email addresses, OTPs, secrets, and provider errors are never logged.
+  messages. A sign-in code the email provider refuses answers `503
+  email_not_sent`, the same for every address; password-reset and verification
+  requests stay generic, because only they skip addresses without an account.
+  Email addresses, OTPs, secrets, and provider errors are never logged.
+- A code request over a limit answers `429 rate_limited` with `Retry-After`. The
+  recipient limit (three per address in 15 minutes) counts before any account
+  lookup, so it says nothing about whether an account exists.
 - Owner-scoped desktop installations and independently revocable
   `omb_install_…` credentials. Account bearer tokens are never accepted as
   installation credentials, or vice versa.

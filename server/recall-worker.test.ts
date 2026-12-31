@@ -2,7 +2,8 @@ import { mkdirSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DATA_DIR } from "./config.ts";
-import { closeMessageDb, closeMessageSearch, insertMessage } from "./message-db.ts";
+import { closeMessageDb, closeMessageSearch, insertMessage, recallMessages } from "./message-db.ts";
+import { personOf } from "./replies.ts";
 import { buildRecall, buildRecallAsync, scopedRecall } from "./recall.ts";
 import { writeMemoryTopic } from "./workspace.ts";
 
@@ -32,6 +33,22 @@ it("returns the same scoped passages without running either FTS lookup on the ca
   const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
   expect(await buildRecallAsync(input, () => true)).toEqual(expected);
   expect(prepare.mock.calls.filter(([sql]) => /(?:memory|messages)_fts MATCH/.test(sql))).toEqual([]);
+});
+
+it("resolves speakers from worker hits without exposing sender details in session search", async () => {
+  const sender = { id: "person-1", name: "Old name" };
+  insertMessage("allowed", { id: "named", at: 101, role: "user", kind: "text", text: "Mosaic travel invoice named", sender });
+  insertMessage("allowed", { id: "guest", at: 102, role: "user", kind: "text", text: "Mosaic travel invoice guest", sender: { name: "Guest" } });
+  const result = await buildRecallAsync({
+    ...input,
+    author: hit => personOf(line => line.sender?.id === sender.id ? "Ada" : line.sender?.name ?? "Owner", hit),
+  }, () => true);
+  expect(result?.text).toContain("Ada: Mosaic travel invoice named");
+  expect(result?.text).toContain("Guest: Mosaic travel invoice guest");
+  expect(result?.text).toContain("Owner: Mosaic travel invoice allowed");
+  const hits = recallMessages(input.message, input.threadIds);
+  expect(hits).toHaveLength(3);
+  for (const hit of hits) expect(hit).not.toHaveProperty("sender");
 });
 
 it("keeps conversations out of memory-only turns", async () => {

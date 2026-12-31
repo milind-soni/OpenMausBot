@@ -398,11 +398,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
   metadata: { displayName: "Claude", supportsMultipleInstances: true, signInAccount: "Claude" },
   install: {
     command: {
-      darwin: "npm install -g @anthropic-ai/claude-code",
-      linux: "npm install -g @anthropic-ai/claude-code",
-      win32: "npm install -g @anthropic-ai/claude-code",
+      darwin: "curl -fsSL https://claude.ai/install.sh | bash",
+      linux: "curl -fsSL https://claude.ai/install.sh | bash",
+      win32: "irm https://claude.ai/install.ps1 | iex",
     },
-    needsNode: true,
+    npmPackage: "@anthropic-ai/claude-code",
     docsUrl: "https://claude.com/claude-code",
     signInCommand: "claude auth login",
   },

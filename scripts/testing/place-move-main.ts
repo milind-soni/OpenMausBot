@@ -77,7 +77,7 @@ export function placeMoveMain(fx: CloudSendFixture, { servers, environmentId, do
   const moves = installPlaceMove({
     ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => { handlers.set(channel, handler); } }, cloudPage: () => "local",
     localRequest, fetch: windowFetch, ownPlaces: () => own, installation: async () => installationOf(environmentId),
-    cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }),
+    cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }), cloudTakes: () => true,
     journal: file(journal), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50, patience: { stallMs: 0, waits: [0], blips: [] },
     // A place out of reach is looked for again after a quarter of a second, not of a minute.
     timers: { set: (work: () => void, ms: number) => setTimeout(work, Math.min(ms, 250)), clear: clearTimeout },

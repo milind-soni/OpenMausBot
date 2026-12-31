@@ -193,6 +193,11 @@ describe("needsInputQuestion", () => {
       expect(needsInputQuestion(`Imported all 8 guides.\nNEEDS INPUT: ${none}`), none).toBeUndefined();
     }
     expect(needsInputQuestion("Imported all 8 guides.\nNEEDS INPUT: 无\nDefault: 结单")).toBeUndefined();
+    expect(needsInputQuestion("Imported all 8 guides.\nNEEDS INPUT: none. Default: keep the plan.")).toBeUndefined();
+    expect(needsInputQuestion("NEEDS INPUT: none." + " ".repeat(40_000) + "Default: keep the plan.")).toBeUndefined();
+    expect(needsInputQuestion("Imported all 8 guides.\nNEEDS INPUT: none needed.")).toBeUndefined();
+    expect(needsInputQuestion("Imported all 8 guides.\nNEEDS INPUT: nothing needed. Default: done.")).toBeUndefined();
+    expect(needsInputQuestion("Imported all 8 guides.\nNEEDS INPUT: no input needed.")).toBeUndefined();
     expect(needsInputQuestion("NEEDS INPUT: None of the regions work; which one should I try?")).toBe("None of the regions work; which one should I try?");
     expect(needsInputQuestion("NEEDS INPUT: 无法登录，用哪个账号？")).toBe("无法登录，用哪个账号？");
   });

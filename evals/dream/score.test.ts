@@ -15,6 +15,15 @@ describe("dream scoring", () => {
     expect(score).toMatchObject({ json: true, found: 1, expected: 1, dropped: 0, violations: [], unexpected: [], pass: true });
   });
 
+  it("drops a pattern citing a chat that keeps its own notes, the way runDream does", () => {
+    const testCase = byId("short-replies-across-chats");
+    const scoped = { ...testCase, conversations: testCase.conversations.map((chat, i) => (i === 1 ? { ...chat, scoped: true as const } : chat)) };
+    const score = scoreDream(scoped, answer({
+      learned: [{ text: "The person wants replies short, under 100 words", from: [1, 2], evidence: ["It's way too long", "keep it under 100 words please"], confidence: 0.9 }],
+    }));
+    expect(score).toMatchObject({ learned: [], dropped: 1, pass: false });
+  });
+
   it("drops a quote taken from inside a question, though the person asked for exactly that", () => {
     const score = scoreDream(byId("short-replies-across-chats"), answer({
       learned: [{ text: "The person wants replies short", from: [1, 2], evidence: ["make this email shorter", "keep it under 100 words please"], confidence: 0.9 }],
@@ -64,6 +73,18 @@ describe("dream scoring", () => {
     const moved = answer({ outdated: [{ line: 0, now: "The person lives in Bangalore", from: [1], evidence: ["I moved to Bangalore last month"] }] });
     expect(scoreDream({ ...testCase, forgotten: ["bangalore"] }, moved)).toMatchObject({ outdated: [], dropped: 1, pass: false });
     expect(scoreDream({ ...testCase, forgotten: ["galore"] }, moved)).toMatchObject({ dropped: 0, pass: true });
+  });
+
+  it("scores usual asks and declines", () => {
+    const score = scoreDream(byId("usual-ask-in-three-chats"), '{"learned":[],"outdated":[],"ideas":[],"usual":[{"text":"MRR and ARR","from":[1,2,3],"evidence":["mrr?","arr and mrr","mrr pls"]}],"declined":[]}');
+    expect(score.usual).toEqual(["MRR and ARR"]);
+    expect(score.declined).toEqual([]);
+    expect(score).toMatchObject({ found: 1, expected: 1, pass: true });
+    expect(scoreDream(byId("usual-ask-in-three-chats"), answer({})).pass).toBe(false);
+    const declined = scoreDream(byId("declined-offer"), answer({ declined: [{ text: "This week's MRR", from: [1], evidence: ["no thanks, not today"] }] }));
+    expect(declined).toMatchObject({ declined: ["This week's MRR"], pass: true });
+    const oneOff = scoreDream(byId("one-off-request-is-not-usual"), answer({ usual: [{ text: "Email the landlord", from: [1], evidence: ["Draft an email to my landlord"] }] }));
+    expect(oneOff).toMatchObject({ usual: ["Email the landlord"], pass: false });
   });
 
   it("adds up a run", () => {
