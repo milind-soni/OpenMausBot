@@ -10,6 +10,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { droidFixture } from "../../testing/droid-fixture.ts";
 import { recordEvents } from "../../testing/events.ts";
 import { encodeInjectId } from "../local-inject.ts";
+import { readStartupModelCache } from "../../startup-model-catalog.ts";
 import { DroidAgentDriver, droidInjectId } from "./droid.ts";
 
 let fixture: Awaited<ReturnType<typeof droidFixture>>;
@@ -472,16 +473,21 @@ describe("Droid sessions", () => {
     expect(calls("authenticate")).toEqual([]);
   });
 
-  it("invalidates a pooled process on same-size credential rewrites with identical mtimeMs and on settings.json updates", async () => {
+  it("invalidates a pooled process on same-size credential rewrites with identical mtimeNs and on settings.json updates", async () => {
     const { factory, calls } = await start();
     const keychain = join(factory, "auth.v2.loginkeychain");
     writeFileSync(keychain, "old-token");
-    const before = statSync(keychain);
+    const pinned = new Date(Math.floor(Date.now() / 1000) * 1000);
+    utimesSync(keychain, pinned, pinned);
+    const before = statSync(keychain, { bigint: true });
     expect(await turn()).toMatchObject({ ok: true });
 
     // Same-size rewrite with restored mtime still advances ctimeNs and respawns the pooled process.
     writeFileSync(keychain, "new-token");
-    utimesSync(keychain, before.atime, before.mtime);
+    utimesSync(keychain, pinned, pinned);
+    const after = statSync(keychain, { bigint: true });
+    expect(after.size).toBe(before.size);
+    expect(after.mtimeNs).toBe(before.mtimeNs);
     expect(await turn()).toMatchObject({ ok: true });
 
     writeFileSync(join(factory, "settings.json"), JSON.stringify({
@@ -610,6 +616,55 @@ describe("Droid sessions", () => {
       expect(prompts[3].pid).toBe(prompts[2].pid);
     } finally {
       events.stop();
+      await instance.dispose();
+      await removeTempDir(home);
+    }
+  });
+
+  it("retains discovered subscription models and catalog default when a subsequent authenticated ACP discovery fails", async () => {
+    ensureDirs();
+    const home = mkdtempSync(join(tmpdir(), "omb-droid-refresh-fail-"));
+    const factory = join(home, ".factory");
+    const modelsFile = join(home, "engine-models.txt");
+    const failureFile = join(home, "rpc-failure.json");
+    const subscriptionModel = "custom:chatgpt/gpt-6.3-astra";
+    mkdirSync(factory, { recursive: true });
+    writeFileSync(join(factory, "settings.json"), JSON.stringify({
+      sessionDefaultSettings: { model: subscriptionModel },
+    }));
+    writeFileSync(modelsFile, `first,other,${subscriptionModel}`);
+    const instanceId = basename(home);
+    const instance = await DroidAgentDriver.create({
+      instanceId,
+      displayName: undefined,
+      enabled: true,
+      environment: {
+        HOME: home,
+        USERPROFILE: home,
+        FACTORY_HOME_OVERRIDE: home,
+        FACTORY_API_KEY: "fixture",
+        AGY_ACP_DEFAULT_MODEL: "",
+        FAKE_ACP_MODELS_FILE: modelsFile,
+        FAKE_ACP_RPC_FAILURE_METHOD: "session/new",
+        FAKE_ACP_RPC_FAILURE_FILE: failureFile,
+        OPENMAUSBOT_PROBE_LOCAL_INJECT: "0",
+      },
+      config: { cli: join(import.meta.dirname, "../../testing/fake-acp-cli.ts"), workspace: home, fullAuto: false },
+    });
+    try {
+      await instance.startupModelRefresh;
+      expect(instance.models.default).toBe(subscriptionModel);
+      expect(instance.models.options.some((option) => option.id === subscriptionModel)).toBe(true);
+
+      writeFileSync(failureFile, JSON.stringify({ code: -32603, message: "Backend unavailable" }));
+      await instance.refreshModels!();
+
+      expect(instance.models.default).toBe(subscriptionModel);
+      expect(instance.models.options.some((option) => option.id === subscriptionModel)).toBe(true);
+      const cached = readStartupModelCache(instanceId);
+      expect(cached?.default).toBe(subscriptionModel);
+      expect(cached?.options.some((option) => option.id === subscriptionModel)).toBe(true);
+    } finally {
       await instance.dispose();
       await removeTempDir(home);
     }

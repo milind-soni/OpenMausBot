@@ -10,7 +10,7 @@ import { execCliProbe } from "../../cli-probe-cache.ts";
 import { userHome } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
-import { discoverAcpModels } from "./custom-model-catalog.ts";
+import { AcpDiscoveryUnsupportedError, discoverAcpModels } from "./custom-model-catalog.ts";
 import { droidOptionVariants, normalizeDroidVariants, parseDroidHelpModels } from "./droid-catalog.ts";
 import { parseDroidElicitationForm } from "./droid-elicitation.ts";
 import { acpVendorMessage } from "./rpc-error.ts";
@@ -231,7 +231,10 @@ async function resolveModels(
   const session = isAuthenticated(env) ? await discoverAcpModels(env, config.cli, spawnArgs(), {
     engine: "droidAgent", allowEnv, variants: false, optionVariants: droidOptionVariants,
     normalizeVariants: normalizeDroidVariants, maxModels: 512, timeoutMs: 10_000,
-  }).catch(() => undefined) : undefined;
+  }).catch((error) => {
+    if (error instanceof AcpDiscoveryUnsupportedError) return undefined;
+    throw error;
+  }) : undefined;
   let settings: FactorySettings | undefined;
   try {
     settings = readSettings(env);

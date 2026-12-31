@@ -76,6 +76,13 @@ export class AcpDiscoveryRpcError extends Error {
 /** A discovery request, or the whole read, ran out of time. */
 export class AcpDiscoveryTimeoutError extends Error {}
 
+/** `session/new` succeeded without a `model` option or `models.availableModels` (older ACP CLI). */
+export class AcpDiscoveryUnsupportedError extends Error {
+  constructor() {
+    super("The ACP agent did not advertise any models. The previous catalog was kept.");
+  }
+}
+
 /** Catalogs whose per-model effort reads stopped early: every listed model is there, some without their efforts. */
 const cutShort = new WeakSet<ModelCatalog>();
 
@@ -339,7 +346,8 @@ async function runDiscovery<T>(
       ? await largerCatalog(listed, discovery.lateCatalogMs) ?? initial
       : initial;
     const modelOption = acpModelOption(catalogSource, "model", discovery.optionVariants);
-    if (!modelOption?.options.length) throw new Error("The ACP agent did not advertise any models. The previous catalog was kept.");
+    if (!modelOption) throw new AcpDiscoveryUnsupportedError();
+    if (!modelOption.options.length) throw new Error("The ACP agent did not advertise any models. The previous catalog was kept.");
     if (modelOption.options.length > (discovery.maxModels ?? MAX_MODELS)) throw new Error("The ACP model catalog exceeded the discovery limit.");
     const mark = discovery.custom ? { custom: true } : {};
     const { passthrough } = discovery;

@@ -103,7 +103,7 @@ describe("Droid browser sign-in", () => {
     }
   });
 
-  it("does not succeed pairing when 1 of 2 old auth markers is deleted, and detects same-size rewrites with identical mtimeMs", async () => {
+  it("does not succeed pairing when 1 of 2 old auth markers is deleted, and detects same-size rewrites with identical mtimeNs", async () => {
     const gateDir = tempHome();
     homes.push(gateDir);
     const gate = join(gateDir, "pair.gate");
@@ -113,7 +113,9 @@ describe("Droid browser sign-in", () => {
       const keychain = join(droid.factory, "auth.v2.loginkeychain");
       writeFileSync(oldFile, "old-file");
       writeFileSync(keychain, "old-token");
-      const before = statSync(keychain);
+      const pinned = new Date(Math.floor(Date.now() / 1000) * 1000);
+      utimesSync(keychain, pinned, pinned);
+      const before = statSync(keychain, { bigint: true });
 
       const started = await droid.instance.startAuthentication!();
       await expect.poll(() => droid.calls("authenticate").length, soon).toBe(1);
@@ -125,7 +127,10 @@ describe("Droid browser sign-in", () => {
 
       // A same-size rewrite whose mtime is restored still advances ctimeNs and completes pairing.
       writeFileSync(keychain, "new-token");
-      utimesSync(keychain, before.atime, before.mtime);
+      utimesSync(keychain, pinned, pinned);
+      const after = statSync(keychain, { bigint: true });
+      expect(after.size).toBe(before.size);
+      expect(after.mtimeNs).toBe(before.mtimeNs);
       await expect.poll(async () => (await droid.instance.getAuthentication!(started.flowId!)).phase, soon).toBe("succeeded");
     } finally {
       await droid.dispose();

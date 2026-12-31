@@ -355,7 +355,9 @@ describe("Mistral (Vibe) ACP driver", () => {
     const envFile = join(home, ".env");
     writeFileSync(cache, JSON.stringify({ customer_id: "cus-old" }));
     writeFileSync(envFile, "MISTRAL_API_KEY=old-key\n");
-    const before = statSync(cache);
+    const pinned = new Date(Math.floor(Date.now() / 1000) * 1000);
+    utimesSync(cache, pinned, pinned);
+    const before = statSync(cache, { bigint: true });
     const fakeSignin = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-vibe-acp-signin.mjs");
     const authMarker = join(scratch, "vibe-authenticating");
     const auth = new AcpBrowserAuth({ ...mistralVibeSupport.browserSignIn!, args: [fakeSignin] }, {
@@ -376,7 +378,10 @@ describe("Mistral (Vibe) ACP driver", () => {
       expect((await auth.get(started.flowId!)).phase).toBe("waiting");
 
       writeFileSync(cache, JSON.stringify({ customer_id: "cus-new" }));
-      utimesSync(cache, before.atime, before.mtime);
+      utimesSync(cache, pinned, pinned);
+      const after = statSync(cache, { bigint: true });
+      expect(after.size).toBe(before.size);
+      expect(after.mtimeNs).toBe(before.mtimeNs);
       await expect.poll(async () => (await auth.get(started.flowId!)).phase, { timeout: 10_000, interval: 50 }).toBe("succeeded");
     } finally {
       await auth.dispose();
