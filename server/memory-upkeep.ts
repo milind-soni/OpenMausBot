@@ -679,28 +679,26 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const room = makeRoom(tidied.text, today, undefined);
     const budgetArchived = room.moved.length;
     const allArchived = [...tidied.archived, ...formatMovedArchiveLines(room.moved, today)];
+    let wroteMain = false, mainChanged = false;
     if (planChanges(plan) || budgetArchived) {
       // The archive is written first: a line is never out of MEMORY.md before it is in the archive.
       await writing(botId, () => {
+        if ((readRaw(botId, "MEMORY.md") ?? "") !== before) { mainChanged = true; return; }
         if (allArchived.length) appendArchive(botId, allArchived, budgetArchived ? { skipRepeatedMove: true } : undefined);
-        writeMemoryFile(botId, room.text);
+        writeMemoryFile(botId, room.text); wroteMain = true;
       });
-      recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: readRaw(botId, "MEMORY.md") });
+      if (wroteMain) recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: readRaw(botId, "MEMORY.md") });
     }
-    const overBudget = memoryOverBudget(room.text);
+    if (mainChanged) note = [note, "The notes changed while tidy-up waited to write; changes wait for the next tidy-up."].filter(Boolean).join(" ");
+    const appliedArchived = mainChanged ? 0 : budgetArchived, currentMain = mainChanged ? (readRaw(botId, "MEMORY.md") ?? before) : room.text, overBudget = memoryOverBudget(currentMain);
     if (overBudget) {
-      const undatedCount = undatedLines(room.text).length;
+      const undatedCount = undatedLines(currentMain).length;
       const budgetNote = undatedCount
         ? `MEMORY.md is still over what loads (${MEMORY_MAX_LINES} lines / ${MEMORY_MAX_BYTES / 1000} KB) because ${undatedCount === 1 ? "1 undated line" : `${undatedCount} undated lines`} or health/safety notes never archive automatically. Trim or date them in Memory.`
         : `MEMORY.md is still over what loads (${MEMORY_MAX_LINES} lines / ${MEMORY_MAX_BYTES / 1000} KB) because protected notes fill the budget. Trim them in Memory.`;
       note = [note, budgetNote].filter(Boolean).join(" ");
     }
-    let topicExpired = 0;
-    let topicDuplicates = 0;
-    let topicSuperseded = 0;
-    let topicDeferred = 0;
-    let topicChecks = 0;
-    let topicsDeferred = 0;
+    let topicExpired = 0, topicDuplicates = 0, topicSuperseded = 0, topicDeferred = 0, topicChecks = 0, topicsDeferred = 0;
     let topicCursor = loaded().bots[botId]?.topicCursor;
     const deadline = Date.now() + MODEL_TIMEOUT_MS;
     const topics = listMemoryTopics(botId).filter(topic => topic.name !== ARCHIVE_TOPIC && topic.name !== USUAL_ASKS_FILE).sort((a, b) => a.name.localeCompare(b.name));
@@ -746,12 +744,12 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     if (topicsDeferred) note = [note, `${topicsDeferred} topic checks deferred because of the budget, a timeout or concurrent edits.`].filter(Boolean).join(" ");
     const report: TidyReport = {
       at,
-      expired: plan.expired.length + topicExpired,
-      duplicates: plan.duplicates.length + topicDuplicates,
-      superseded: plan.superseded.length + topicSuperseded,
+      expired: (mainChanged ? 0 : plan.expired.length) + topicExpired,
+      duplicates: (mainChanged ? 0 : plan.duplicates.length) + topicDuplicates,
+      superseded: (mainChanged ? 0 : plan.superseded.length) + topicSuperseded,
       deferred: plan.deferred + topicDeferred,
       ...(organized ? { organized } : {}),
-      ...(budgetArchived ? { archived: budgetArchived } : {}),
+      ...(appliedArchived ? { archived: appliedArchived } : {}),
       ...(overBudget ? { overBudget: true } : {}),
       contradictionsChecked,
       topicChecks,
@@ -759,7 +757,7 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       ...(note ? { note } : {}),
     };
     record(botId, { lastTidy: report, topicCursor });
-    if (report.expired || report.duplicates || report.superseded || organized || budgetArchived) log(`memory upkeep: tidied ${bot?.name ?? botId} — ${report.expired} expired, ${report.duplicates} duplicate(s), ${report.superseded} contradicted${budgetArchived ? `, ${budgetArchived} archived for size` : ""}`);
+    if (report.expired || report.duplicates || report.superseded || organized || appliedArchived) log(`memory upkeep: tidied ${bot?.name ?? botId} — ${report.expired} expired, ${report.duplicates} duplicate(s), ${report.superseded} contradicted${appliedArchived ? `, ${appliedArchived} archived for size` : ""}`);
     if (overBudget) log(`memory upkeep: ${bot?.name ?? botId} MEMORY.md remains over the ${MEMORY_MAX_LINES}-line / ${MEMORY_MAX_BYTES}-byte load budget after tidy`);
     return report;
   }

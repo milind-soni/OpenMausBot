@@ -1006,6 +1006,35 @@ describe("the upkeep loop", () => {
     expect(readMemoryTopic(BOT.id, "archive.md")).toBeNull();
   });
 
+  it("skips archiving and rewriting MEMORY.md when a concurrent write commits before tidy's queued write", async () => {
+    ensureWorkspace(BOT.id);
+    const big = Array.from({ length: 40 }, (_, i) => `- 2026-09-${String(1 + (i % 20)).padStart(2, "0")} · entry ${i} ${"x".repeat(700)}`);
+    const before = `${big.join("\n")}\n`;
+    const concurrent = `${before}- 2026-09-26 · Saved while tidy waited\n`;
+    writeMemoryFile(BOT.id, before);
+    const loop = createMemoryUpkeep({
+      bots: () => [BOT],
+      bot: (id) => (id === BOT.id ? BOT : undefined),
+      engine: () => null,
+      busy: () => false,
+      addToAboutMe: () => 0,
+      sourceLabel: () => 'chat "Plans"',
+      writing: (_id, write) => {
+        writeMemoryFile(BOT.id, concurrent);
+        return write();
+      },
+      quietMs: () => 60_000,
+      tidyHour: () => 3,
+      now: () => clock,
+    });
+    const report = await loop.tidy(BOT.id);
+    expect(memory()).toBe(concurrent);
+    expect(readMemoryTopic(BOT.id, "archive.md")).toBeNull();
+    expect(report.archived).toBeUndefined();
+    expect(report.overBudget).toBe(true);
+    expect(report.note).toContain("notes changed while tidy-up waited to write");
+  });
+
   it("runs the nightly tidy once a day after the hour, never while the bot is busy", async () => {
     ensureWorkspace(BOT.id);
     writeMemoryFile(BOT.id, "- 2026-09-01 · Trip · until 2026-09-02\n");

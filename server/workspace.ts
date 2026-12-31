@@ -540,8 +540,9 @@ export function makeRoom(text: string, today: string, keep: string | undefined):
   const all = text.split("\n");
   const kept = keep?.split("\n")[0]?.replace(/\r$/, "");
   const group = (e: MemoryEntryLine) => (e.struck ? 0 : isExpired(e, today) ? 1 : 2);
+  const spanBody = (e: MemoryEntryLine) => (e.end > e.line + 1 ? [e.body, ...all.slice(e.line + 1, e.end)].join("\n") : e.body);
   const order = parseMemoryEntries(text)
-    .filter((e) => e.raw !== kept && (group(e) < 2 || !alwaysCore(e.body)))
+    .filter((e) => e.raw !== kept && (group(e) < 2 || !alwaysCore(spanBody(e))))
     .sort((a, b) => group(a) - group(b) || a.date.localeCompare(b.date) || a.line - b.line)
     .map((e) => ({ line: e.line, end: e.end, text: all.slice(e.line, e.end).join("\n") }));
   const size = (e: { text: string }) => Buffer.byteLength(e.text, "utf8") + 1;
