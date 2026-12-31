@@ -13,18 +13,24 @@ interface TrackedTask {
   agentId: string;
   state: "running" | "backgrounded" | "settled";
   rawText: string;
+  truncated: boolean;
   lastText?: string;
 }
 
-type Activity = SubagentEntry | { kind: "heartbeat" };
+type Activity =
+  | { kind: "text"; text: string; truncated: boolean }
+  | Extract<SubagentEntry, { kind: "tool" }>
+  | { kind: "heartbeat" };
 
 function short(value: unknown, max = 200): string | undefined {
   return typeof value === "string" && value.trim() ? redactSecretsInText(value.trim()).slice(0, max) : undefined;
 }
 
-function boundedText(text: string): string {
+function boundedText(text: string): { text: string; truncated: boolean } {
   // A cut through a credential can leave too little of it to match.
-  return text.length <= MAX_LIVE_TEXT_CHARS ? text : redactSecretsInPrefix(text).slice(0, MAX_LIVE_TEXT_CHARS);
+  return text.length <= MAX_LIVE_TEXT_CHARS
+    ? { text, truncated: false }
+    : { text: redactSecretsInPrefix(text).slice(0, MAX_LIVE_TEXT_CHARS), truncated: true };
 }
 
 function activity(delta: GrokBuildSubagentUpdate): Activity | undefined {
@@ -33,7 +39,7 @@ function activity(delta: GrokBuildSubagentUpdate): Activity | undefined {
       return { kind: "heartbeat" };
     case "text":
       if (typeof delta.text !== "string" || !delta.text) return;
-      return { kind: "text", text: boundedText(delta.text) };
+      return { kind: "text", ...boundedText(delta.text) };
     case "tool_started":
     case "tool_completed": {
       if (typeof delta.callId !== "string" || !delta.callId) return;
@@ -83,6 +89,7 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
       }
       if (tool) entries.push(tool);
       task.rawText = "";
+      task.truncated = false;
       if (entries.length) emit({ type: "subagent.updated", agentId: task.agentId, entries, ...(text ? { liveText: "" } : {}) });
     }
 
@@ -92,11 +99,14 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
         case "heartbeat":
           emit({ type: "subagent.updated", agentId });
           break;
-        case "text":
-          if (task.rawText.length >= MAX_LIVE_TEXT_CHARS) return;
-          task.rawText = boundedText(task.rawText + item.text);
+        case "text": {
+          if (task.truncated) return;
+          const next = boundedText(task.rawText + item.text);
+          task.rawText = next.text;
+          task.truncated = item.truncated || next.truncated;
           emit({ type: "subagent.updated", agentId, liveText: liveText(task) });
           break;
+        }
         case "tool":
           flush(task, item);
           break;
@@ -106,6 +116,7 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
     function receive(agentId: string, delta: GrokBuildSubagentUpdate): void {
       const task = tracked.get(agentId);
       if (task?.state === "settled" || (!task && tracked.size >= MAX_TRACKED_SUBAGENTS)) return;
+      if (task?.truncated && delta.kind === "text") return;
       const queued = pending.get(agentId);
       if (queued && queued.length >= MAX_PENDING_DELTAS_PER_CALL) return;
       if (!task && !queued && pending.size >= MAX_PENDING_CALLS) return;
@@ -119,7 +130,7 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
     function start(agentId: string, input: unknown): TrackedTask | undefined {
       const existing = tracked.get(agentId);
       if (existing || tracked.size >= MAX_TRACKED_SUBAGENTS) return existing;
-      const task: TrackedTask = { agentId, state: "running", rawText: "" };
+      const task: TrackedTask = { agentId, state: "running", rawText: "", truncated: false };
       tracked.set(agentId, task);
       const args = record(input);
       const subagentType = short(taskSubagentLabel(args?.subagentType), 100);
@@ -158,10 +169,12 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
           start(agentId, update.rawInput);
         } else if (update.sessionUpdate === "tool_call_update" && (update.status === "completed" || update.status === "failed")) {
           const task = start(agentId, update.rawInput);
-          if (task?.state !== "running") return undefined;
+          if (!task || task.state === "settled") return undefined;
           const result = update.rawOutput;
           if (update.status === "failed" || result?.status === "error") {
             complete(task, "failed", result?.error?.message ?? result);
+          } else if (task.state !== "running") {
+            return undefined;
           } else if (result?.status === "success" && result.value?.isBackground === true) {
             task.state = "backgrounded";
             emit({ type: "subagent.updated", agentId });

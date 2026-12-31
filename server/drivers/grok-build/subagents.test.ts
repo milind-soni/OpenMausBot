@@ -139,6 +139,18 @@ describe("Grok Build subagents", () => {
     ]);
   });
 
+  it("settles a backgrounded task as failed when a later error update arrives", () => {
+    const { events, start, finish, text, settle } = observe();
+    start("bg");
+    finish("bg", success({ isBackground: true }));
+    text("bg", "working");
+    finish("bg", { status: "error", error: { message: "child crashed" } });
+    settle(true, "end_turn");
+    expect(events.filter((event) => event.type === "subagent.completed")).toEqual([
+      { type: "subagent.completed", agentId: "bg", status: "failed", output: "child crashed" },
+    ]);
+  });
+
   it("requires both a successful tool update and a successful result for handoff", () => {
     const { events, start, finish } = observe();
     start("a");
@@ -182,6 +194,27 @@ describe("Grok Build subagents", () => {
     const transcript = JSON.stringify(events);
     expect(transcript.includes("sk-zz")).toBe(false);
     expect(transcript.includes("redacted")).toBe(true);
+  });
+
+  it("stops appending after an oversized heavily redacted chunk until flush resets truncation", () => {
+    const { events, start, finish, delta, text } = observe();
+    const oversized = ("sk-" + "a".repeat(32) + " ").repeat(500) + "sk-" + "b".repeat(20);
+    const suffix = "C".repeat(20);
+    text("early", oversized);
+    text("early", suffix);
+    start("early");
+    finish("early");
+    start("active");
+    text("active", oversized);
+    text("active", suffix);
+    delta("active", { kind: "tool_started", callId: "t1", title: "read", rawInput: {} });
+    text("active", "after flush");
+    finish("active");
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain(suffix);
+    expect(serialized).not.toContain("sk-aa");
+    expect(serialized).not.toContain("sk-bb");
+    expect(events.at(-1)).toEqual({ type: "subagent.completed", agentId: "active", status: "done", output: "after flush" });
   });
 
   it("bounds early activity by call and delta count, freeing a slot on start", () => {
