@@ -124,6 +124,14 @@ describe("point destination and thread selection", () => {
     await expect(pointThreadFor(bot, "send-3", undefined, undefined, paired, "new")).resolves.toEqual({ botId: "scout", threadId: "fresh-thread" });
     expect(create).toHaveBeenCalledTimes(1);
 
+    // Tasks are newest-first: after creating a newer quiet conversation, "reused" stays on the older open quiet thread.
+    const withNewerQuiet = {
+      ...bot,
+      tasks: [{ threadId: "fresh-thread", quiet: true }, ...bot.tasks],
+    };
+    await expect(pointThreadFor(withNewerQuiet, "send-3b", undefined, undefined, paired, "reused")).resolves.toEqual({ botId: "scout", threadId: "quiet-thread" });
+    expect(create).toHaveBeenCalledTimes(1);
+
     const noOpenQuiet = { id: "scout", tasks: [{ threadId: "closed-quiet", quiet: true, closed: true }] };
     await expect(pointThreadFor(noOpenQuiet, "send-4", undefined, undefined, paired, "reused")).resolves.toEqual({ botId: "scout", threadId: "fresh-thread" });
     expect(create).toHaveBeenCalledTimes(2);

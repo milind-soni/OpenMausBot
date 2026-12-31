@@ -94,7 +94,7 @@ export function PointMenu({ disabled = false, bots, current, avatarOf, canOpen, 
       <div className="px-2 pb-0.5 pt-1.5 text-[12px] text-ink-tertiary">{t("point.chat.askBot")}</div>
       {bots.map((bot) => (
         <button key={bot.id} type="button" disabled={disabled} role="menuitemradio" aria-checked={bot.id === current} onClick={() => onPick(bot)}
-          className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-start text-[14px] text-ink hover:bg-ink/[0.06]">
+          className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-start text-[14px] text-ink enabled:hover:bg-ink/[0.06] disabled:opacity-50">
           {avatarOf(bot)}
           <bdi dir="auto" className="min-w-0 flex-1 truncate">{bot.name}</bdi>
           {bot.id === current ? <Check size={14} className="text-ink-secondary" aria-hidden="true" /> : null}
@@ -108,7 +108,7 @@ export function PointMenu({ disabled = false, bots, current, avatarOf, canOpen, 
             {POINT_DESTINATIONS.map((option) => (
               <button key={option} type="button" disabled={disabled} role="menuitemradio" aria-checked={destination === option}
                 data-point-destination={option} onClick={() => onDestination(option)}
-                className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-start text-[14px] text-ink hover:bg-ink/[0.06]">
+                className="flex w-full items-center gap-2 rounded-[10px] px-2 py-1.5 text-start text-[14px] text-ink enabled:hover:bg-ink/[0.06] disabled:opacity-50">
                 <span className="min-w-0 flex-1 truncate">{t(DESTINATION_LABEL[option])}</span>
                 {destination === option ? <Check size={14} className="text-ink-secondary" aria-hidden="true" /> : null}
               </button>

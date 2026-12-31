@@ -150,7 +150,8 @@ function isOpenTask(task: PointTask): boolean {
 }
 
 function reusableQuietThread(bot: Pick<PointBot, "tasks">): string | null {
-  return bot.tasks?.find((task) => task.quiet === true && isOpenTask(task))?.threadId ?? null;
+  const open = bot.tasks?.filter((task) => task.quiet === true && isOpenTask(task));
+  return open?.at(-1)?.threadId ?? null;
 }
 
 function mainThreadOf(bot: Pick<PointBot, "mainThreadId" | "threadId" | "tasks">): string | null {
