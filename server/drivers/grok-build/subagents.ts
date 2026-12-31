@@ -8,6 +8,7 @@ const MAX_PENDING_DELTAS_PER_CALL = 64;
 const MAX_PENDING_CALLS = 32;
 const MAX_TRACKED_SUBAGENTS = 128;
 const MAX_LIVE_TEXT_CHARS = 16_384;
+const MAX_PENDING_TEXT_CHARS = MAX_LIVE_TEXT_CHARS * 2;
 
 interface TrackedTask {
   agentId: string;
@@ -18,16 +19,25 @@ interface TrackedTask {
 }
 
 type Activity = SubagentEntry | { kind: "heartbeat" };
+type PendingActivity = Activity | { kind: "bounded_text"; text: string };
+
+interface PendingQueue {
+  items: PendingActivity[];
+  received: number;
+  rawText: string;
+  truncated: boolean;
+  committedChars: number;
+}
 
 function short(value: unknown, max = 200): string | undefined {
   return typeof value === "string" && value.trim() ? redactSecretsInText(value.trim()).slice(0, max) : undefined;
 }
 
-function boundedText(text: string): { text: string; truncated: boolean } {
+function boundedText(text: string, limit = MAX_LIVE_TEXT_CHARS): { text: string; truncated: boolean } {
   // A cut through a credential can leave too little of it to match.
-  return text.length <= MAX_LIVE_TEXT_CHARS
+  return text.length <= limit
     ? { text, truncated: false }
-    : { text: redactSecretsInPrefix(text).slice(0, MAX_LIVE_TEXT_CHARS), truncated: true };
+    : { text: redactSecretsInPrefix(text).slice(0, limit), truncated: true };
 }
 
 function activity(delta: GrokBuildSubagentUpdate): Activity | undefined {
@@ -74,7 +84,7 @@ function liveText(task: TrackedTask): string {
 export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
   return ({ emit }) => {
     const tracked = new Map<string, TrackedTask>();
-    const pending = new Map<string, Activity[]>();
+    const pending = new Map<string, PendingQueue>();
     let settled = false;
 
     function flush(task: TrackedTask, tool?: SubagentEntry): void {
@@ -90,7 +100,7 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
       if (entries.length) emit({ type: "subagent.updated", agentId: task.agentId, entries, ...(text ? { liveText: "" } : {}) });
     }
 
-    function apply(task: TrackedTask, item: Activity): void {
+    function apply(task: TrackedTask, item: PendingActivity): void {
       const { agentId } = task;
       switch (item.kind) {
         case "heartbeat":
@@ -104,24 +114,68 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
           emit({ type: "subagent.updated", agentId, liveText: liveText(task) });
           break;
         }
+        case "bounded_text":
+          task.rawText = item.text;
+          task.truncated = true;
+          emit({ type: "subagent.updated", agentId, liveText: liveText(task) });
+          break;
         case "tool":
           flush(task, item);
           break;
       }
     }
 
+    function queuePending(queue: PendingQueue, item: Activity): void {
+      queue.received += 1;
+      if (item.kind === "heartbeat") {
+        queue.items.push(item);
+        return;
+      }
+      if (item.kind === "tool") {
+        queue.committedChars += queue.rawText.length;
+        queue.rawText = "";
+        queue.truncated = false;
+        queue.items.push(item);
+        return;
+      }
+      const remaining = MAX_PENDING_TEXT_CHARS - queue.committedChars;
+      const next = boundedText(queue.rawText + item.text, Math.min(MAX_LIVE_TEXT_CHARS, remaining));
+      if (!next.truncated) {
+        queue.rawText = next.text;
+        queue.items.push(item);
+        return;
+      }
+      let lastTool = -1;
+      for (let i = queue.items.length - 1; i >= 0; i--) {
+        if (queue.items[i].kind === "tool") {
+          lastTool = i;
+          break;
+        }
+      }
+      queue.items = queue.items.filter((entry, index) => index <= lastTool || entry.kind !== "text");
+      queue.items.push({ kind: "bounded_text", text: next.text });
+      queue.committedChars += next.text.length;
+      queue.rawText = "";
+      queue.truncated = true;
+    }
+
     function receive(agentId: string, delta: GrokBuildSubagentUpdate): void {
       const task = tracked.get(agentId);
       if (task?.state === "settled" || (!task && tracked.size >= MAX_TRACKED_SUBAGENTS)) return;
       if (task?.truncated && delta.kind === "text") return;
-      const queued = pending.get(agentId);
-      if (queued && queued.length >= MAX_PENDING_DELTAS_PER_CALL) return;
+      const queued = task ? undefined : pending.get(agentId);
+      if (queued && queued.received >= MAX_PENDING_DELTAS_PER_CALL) return;
       if (!task && !queued && pending.size >= MAX_PENDING_CALLS) return;
+      if (queued && delta.kind === "text" && (queued.truncated || queued.committedChars >= MAX_PENDING_TEXT_CHARS)) return;
       const item = activity(delta);
       if (!item) return;
-      if (task) apply(task, item);
-      else if (queued) queued.push(item);
-      else pending.set(agentId, [item]);
+      if (task) {
+        apply(task, item);
+        return;
+      }
+      const queue = queued ?? { items: [], received: 0, rawText: "", truncated: false, committedChars: 0 };
+      if (!queued) pending.set(agentId, queue);
+      queuePending(queue, item);
     }
 
     function start(agentId: string, input: unknown): TrackedTask | undefined {
@@ -140,7 +194,7 @@ export function createGrokBuildSubagentObserver(): AcpTurnObserverFactory {
         ...(model ? { model } : {}),
         ...(prompt !== undefined ? { prompt } : {}),
       });
-      for (const item of pending.get(agentId) ?? []) apply(task, item);
+      for (const item of pending.get(agentId)?.items ?? []) apply(task, item);
       pending.delete(agentId);
       return task;
     }

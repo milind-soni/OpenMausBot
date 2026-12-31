@@ -252,6 +252,29 @@ describe("Grok Build subagents", () => {
     expect(events.at(-1)).toMatchObject({ agentId: "next", liveText: "new" });
   });
 
+  it("bounds pending text across oversized early deltas and tool boundaries while preserving split redaction", () => {
+    const { events, start, finish, delta, text } = observe();
+    const oversizedSecret = "prefix.sk-" + "a".repeat(32) + ".tail " + "x".repeat(40_000);
+    text("early", "password=");
+    text("early", oversizedSecret);
+    text("early", "ignored-after-overflow");
+    delta("early", { kind: "tool_started", callId: "t1", title: "read", rawInput: {} });
+    text("early", "y".repeat(40_000));
+    delta("early", { kind: "tool_completed", callId: "t1", title: "read", ok: true, rawOutput: null });
+    text("early", "dropped-past-pending-budget");
+    start("early");
+    text("early", "live-after-start");
+    finish("early");
+
+    const serialized = JSON.stringify(events);
+    expect(serialized).not.toContain("prefix.");
+    expect(serialized).not.toContain("sk-aa");
+    expect(serialized).not.toContain("ignored-after-overflow");
+    expect(serialized).not.toContain("dropped-past-pending-budget");
+    expect(serialized).toContain("redacted");
+    expect(events.at(-1)).toEqual({ type: "subagent.completed", agentId: "early", status: "done", output: "live-after-start" });
+  });
+
   it("bounds live text and keeps settled IDs within the per-turn cap", () => {
     const { events, start, finish, text, settle } = observe();
     start("0");
