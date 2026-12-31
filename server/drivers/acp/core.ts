@@ -133,7 +133,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false, withdrawn: support.withdrawnModels,
         resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv))),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
-      const refreshModels = (fresh?: boolean) => catalog.refresh(fresh); const targetedVariants = createTargetedModelVariantDiscovery({ resolve: support.resolveModelVariants, environment: () => childEnv(), config, instanceId, catalog, agentDefault: support.selectModel?.agentDefault });
+      const refreshModels = (fresh?: boolean) => catalog.refresh(fresh); const targetedVariants = createTargetedModelVariantDiscovery({ resolve: support.resolveModelVariants, environment: () => childEnv(), allowEnv: (env) => spawnAllowEnv(input.environment, env, support.credentialEnv), config, instanceId, catalog, agentDefault: support.selectModel?.agentDefault });
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
       if (support.resolveModels && support.resolveModelsOnCreate !== false) {
         startupModelRefresh = (await openStartupModelCatalog({

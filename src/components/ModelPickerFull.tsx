@@ -72,23 +72,38 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
   );
 }
 
-export function FollowBotModelRow({ name, model, follows, resetsNewThreads, disabled = false, onPick }: { name: string; model: string; follows: boolean; resetsNewThreads?: boolean; disabled?: boolean; onPick: () => void }) {
+export function FollowBotModelRow({ name, model, follows, resetsNewThreads, disabled = false, disabledReason, onPick }: {
+  name: string;
+  model: string;
+  follows: boolean;
+  resetsNewThreads?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+  onPick: () => void;
+}) {
+  const reason = disabled ? disabledReason : undefined;
   return (
     <button
       type="button"
       data-follow-bot-model
       data-menu-row
       aria-pressed={follows}
+      aria-label={reason ? `${t("model.useBotModel", { name })} · ${model} · ${reason}` : undefined}
+      title={reason ? `${model} · ${reason}` : undefined}
       disabled={disabled}
       onClick={onPick}
-      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06] disabled:cursor-not-allowed disabled:text-ink-tertiary disabled:hover:bg-transparent"
+      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06] disabled:cursor-not-allowed disabled:opacity-50 disabled:text-ink-tertiary disabled:hover:bg-transparent"
     >
       <span className="min-w-0 py-1">
         <span className="flex items-baseline gap-2">
           <span className="truncate font-medium">{t("model.useBotModel", { name })}</span>
           <span className="truncate text-[12px] leading-4 text-ink-tertiary">{model}</span>
         </span>
-        {!follows && <span className="block text-[12px] leading-4 text-ink-secondary">{t(resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}</span>}
+        {!follows && (
+          <span className="block text-[12px] leading-4 text-ink-secondary">
+            {reason ?? t(resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}
+          </span>
+        )}
       </span>
       {follows && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>

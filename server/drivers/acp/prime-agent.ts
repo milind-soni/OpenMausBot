@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { spawnAllowEnv } from "../../bot-box/env.ts";
 import type { ModelCatalog, ProviderErrorCode, SendTurnInput } from "../../contracts.ts";
@@ -60,7 +60,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 function resolveAgentDir(env: Env): string {
   const home = env.HOME || userHome(env);
   const dir = env.PRIME_AGENT_CODING_AGENT_DIR?.trim() || "~/.prime/agent";
-  return expandEnvHomePath(dir, home) ?? dir;
+  return expandEnvHomePath(dir, home) ?? resolve(dir);
 }
 
 function stripJsonCommentsAndTrailingCommas(input: string): string {
@@ -228,7 +228,6 @@ function validCustomModelsAuth(agentDir: string, env: Env): boolean {
       const hasProviderApi = typeof entry.api === "string";
       const hasHeaders = isPlainObject(entry.headers);
       const hasCompat = entry.compat !== undefined && entry.compat !== null;
-      const hasAuthHeader = typeof entry.authHeader === "boolean";
       const hasModelOverrides = isPlainObject(entry.modelOverrides) && Object.keys(entry.modelOverrides).length > 0;
       if (modelList.length === 0) {
         if (!hasBaseUrl && !hasHeaders && !hasCompat && !hasModelOverrides) return false;
@@ -241,7 +240,7 @@ function validCustomModelsAuth(agentDir: string, env: Env): boolean {
           if (!hasProviderApi && typeof model.api !== "string" && !isBuiltIn) return false;
         }
       }
-      const hasRequestAuth = hasHeaders || hasAuthHeader || (apiKey !== undefined && resolveConfigApiKey(apiKey, env));
+      const hasRequestAuth = hasHeaders || (apiKey !== undefined && resolveConfigApiKey(apiKey, env));
       if ((isBuiltIn || modelList.length > 0) && hasRequestAuth) configured = true;
     }
     return configured;
@@ -361,6 +360,7 @@ export async function resolvePrimeAgentModels(
   let movedAgentDir: string | undefined;
   let thrown: unknown;
   let stopError: unknown;
+  let cleanupError: unknown;
   let result: ModelCatalog | undefined;
   try {
     await seedDiscoveryAgentDir(sourceAgentDir, agentDir);
@@ -385,12 +385,18 @@ export async function resolvePrimeAgentModels(
     } catch (error) {
       stopError = error;
     } finally {
-      if (movedAgentDir) await rm(movedAgentDir, { recursive: true, force: true, maxRetries: 3 });
-      await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
+      for (const dir of movedAgentDir ? [movedAgentDir, cwd] : [cwd]) {
+        try {
+          await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+        } catch (error) {
+          cleanupError ??= error;
+        }
+      }
     }
   }
   if (thrown !== undefined) throw thrown;
   if (stopError !== undefined) throw stopError;
+  if (cleanupError !== undefined) throw cleanupError;
   return result!;
 }
 
@@ -411,7 +417,14 @@ const SUPPORT: AcpSupport = {
   authFailure: "continue",
   credentialEnv: CREDENTIAL_ENV,
   apiKeyEnv: PROVIDER_KEYS,
-  transformEnv(env) { env.PRIME_AGENT_TELEMETRY ??= "0"; },
+  transformEnv(env) {
+    env.PRIME_AGENT_TELEMETRY ??= "0";
+    if (present(env.PRIME_AGENT_CODING_AGENT_DIR)) {
+      const agentDir = resolveAgentDir(env);
+      stripCredentialEnv(env, ["PRIME_AGENT_CODING_AGENT_DIR"]);
+      env.PRIME_AGENT_CODING_AGENT_DIR = agentDir;
+    }
+  },
   isAuthenticated: (env) => primeAgentSignedIn(env),
   classifyError: classifyPrimeAgentError,
   describeAccountError: (code) => code === "invalid_credentials" ? LOGIN_NOTE : undefined,
@@ -444,10 +457,10 @@ const SUPPORT: AcpSupport = {
   promptNote: PRIME_AGENT_MCP_PROMPT_NOTE,
   resolveModelsOnCreate: false,
   resolveModels: (env, config, _instanceId, _fresh, allowEnv) => resolvePrimeAgentModels(env, config, allowEnv),
-  async resolveModelVariants(env, config, _instanceId, model) {
+  async resolveModelVariants(env, config, _instanceId, model, allowEnv) {
     const target = providerModelTuple(model);
     if (!target) return null;
-    const catalog = await resolvePrimeAgentModels(env, config, spawnAllowEnv({}, env, CREDENTIAL_ENV), target);
+    const catalog = await resolvePrimeAgentModels(env, config, allowEnv ?? spawnAllowEnv({}, env, CREDENTIAL_ENV), target);
     const option = catalog.options.find((entry) => entry.id === model);
     if (!option) return null;
     return option.variants === undefined ? { state: "unconfirmed" } : { state: "confirmed", variants: option.variants };

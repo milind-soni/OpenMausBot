@@ -35,7 +35,7 @@ export interface SimpleModelListProps extends SimpleMenuActions {
   menu: SimpleMenu;
   query: string;
   bot: Pick<Bot, "name" | "color" | "avatarUrl" | "avatarCrop" | "avatarZoom" | "avatarFocusX" | "avatarFocusY" | "mascotBody">;
-  botModel: { label: string; title: string; resetsNewThreads?: boolean; disabled?: boolean };
+  botModel: { label: string; title: string; resetsNewThreads?: boolean; disabled?: boolean; disabledReason?: string };
   thinking?: SimpleThinking | null;
   idPrefix: string;
   /** Left out where the list is one AI's and something above it already names that AI. */
@@ -312,12 +312,18 @@ export function SimpleModelList(props: SimpleModelListProps) {
             </button>
           )}
           {menu.follow && (
-            <button type="button" data-menu-row data-follow-bot-model aria-pressed="false" tabIndex={-1} title={props.botModel.title}
+            <button type="button" data-menu-row data-follow-bot-model aria-pressed="false" tabIndex={-1}
+              title={props.botModel.disabled && props.botModel.disabledReason ? `${props.botModel.title} · ${props.botModel.disabledReason}` : props.botModel.title}
+              aria-label={props.botModel.disabled && props.botModel.disabledReason ? `${t("model.useBotModel", { name: props.bot.name })} · ${props.botModel.title} · ${props.botModel.disabledReason}` : undefined}
               disabled={props.botModel.disabled} onClick={props.onFollowBot} className={SIMPLE_MENU_ROW}>
               <Gutter><BotAvatar bot={props.bot} size={16} state="happy" animated={false} label="" /></Gutter>
               <RowLines label={t("model.useBotModel", { name: props.bot.name })}>
                 <span className={SIMPLE_MENU_META}>{props.botModel.label}</span>
-                <span className="text-[12px] leading-4 text-ink-secondary">{t(props.botModel.resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}</span>
+                <span className="text-[12px] leading-4 text-ink-secondary">
+                  {props.botModel.disabled && props.botModel.disabledReason
+                    ? props.botModel.disabledReason
+                    : t(props.botModel.resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}
+                </span>
               </RowLines>
             </button>
           )}

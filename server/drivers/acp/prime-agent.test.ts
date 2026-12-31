@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -21,6 +21,18 @@ import {
   classifyPrimeAgentError, PRIME_AGENT_MCP_PROMPT_NOTE, PrimeAgentDriver, primeAgentDaemonSocket, primeAgentSessionDir, primeAgentSignedIn,
   resolvePrimeAgentModels,
 } from "./prime-agent.ts";
+
+const spawns = vi.hoisted(() => [] as Array<{ box?: { allowEnv?: readonly string[]; engine?: string } } | undefined>);
+vi.mock("../../procs.ts", async (original) => {
+  const procs = await original<typeof import("../../procs.ts")>();
+  return {
+    ...procs,
+    spawnCli: (...args: Parameters<typeof procs.spawnCli>) => {
+      spawns.push(args[2] as { box?: { allowEnv?: readonly string[]; engine?: string } } | undefined);
+      return procs.spawnCli(...args);
+    },
+  };
+});
 
 const cli = fileURLToPath(new URL("../../testing/fake-prime-agent.ts", import.meta.url));
 const FIRST = '["prime-inference","PrimeIntellect/INTELLECT-4"]';
@@ -42,6 +54,7 @@ describe("Prime Agent over ACP", () => {
   let recorder: EventRecorder | undefined;
   beforeEach(() => {
     ensureDirs();
+    spawns.length = 0;
     scratch = mkdtempSync(join(tmpdir(), "omb-prime-contract-"));
     log = join(scratch, "requests.jsonl");
     instanceId = `prime-${randomUUID()}`;
@@ -141,6 +154,53 @@ describe("Prime Agent over ACP", () => {
     await instance.dispose();
     expect((await create()).instance.models).toEqual(catalog);
     expect(entries("launch")).toHaveLength(3);
+  });
+
+  it("preserves instance-configured env vars in box allowEnv during discoverModelVariants", async () => {
+    const { instance } = await create({ MY_PROVIDER_TOKEN: "custom-secret" });
+    await instance.refreshModels!();
+    spawns.length = 0;
+    expect(await instance.discoverModelVariants!(SECOND)).toBe(true);
+    const allowEnv = spawns.at(-1)?.box?.allowEnv ?? [];
+    expect(allowEnv).toEqual(expect.arrayContaining(["MY_PROVIDER_TOKEN", "FAKE_PRIME_LOG"]));
+    expect(boxEnvironment({ MY_PROVIDER_TOKEN: "custom-secret", FAKE_PRIME_LOG: log }, new Set(), new Set(allowEnv))).toEqual({
+      MY_PROVIDER_TOKEN: "custom-secret",
+      FAKE_PRIME_LOG: log,
+    });
+  });
+
+  it("normalizes a relative PRIME_AGENT_CODING_AGENT_DIR identically for readiness, discovery, and turns", async () => {
+    const relRoot = mkdtempSync(join(isAbsolute(relative(process.cwd(), scratch)) ? process.cwd() : scratch, ".omb-prime-rel-"));
+    try {
+      const targetDir = join(relRoot, "agent");
+      const turnCwd = join(scratch, "other-workspace");
+      mkdirSync(targetDir, { recursive: true });
+      mkdirSync(turnCwd, { recursive: true });
+      writeFileSync(join(targetDir, "auth.json"), JSON.stringify({ "prime-inference": { type: "api_key", key: "stored" } }));
+      writeFileSync(join(targetDir, "models.json"), JSON.stringify({ providers: {} }));
+      const relDir = relative(process.cwd(), targetDir);
+      expect(isAbsolute(relDir)).toBe(false);
+      const expectedAbs = resolve(relDir);
+
+      instance = await PrimeAgentDriver.create({
+        instanceId, displayName: "Prime Agent", enabled: true,
+        environment: { HOME: scratch, USERPROFILE: scratch, FAKE_PRIME_LOG: log, PRIME_AGENT_CODING_AGENT_DIR: relDir },
+        config: { cli, fullAuto: true, workspace: turnCwd },
+      });
+      recorder = recordEvents(instance.adapter);
+
+      expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true });
+      await instance.refreshModels!();
+      expect(entries("launch")[0]).toMatchObject({ seededAuth: true, seededModels: true });
+
+      expect(await turn({ cwd: turnCwd })).toMatchObject({ ok: true });
+      const turnLaunch = entries("launch").at(-1);
+      expect(turnLaunch?.agentDir).toBe(expectedAbs);
+      expect(turnLaunch?.seededAuth).toBe(true);
+      expect(turnLaunch?.seededModels).toBe(true);
+    } finally {
+      await removeTempDir(relRoot);
+    }
   });
 
   it("stops the pinned daemon and detached worker even when session/new refuses discovery, and preserves original discovery errors when shutdown also fails", async () => {
@@ -522,6 +582,9 @@ describe("Prime Agent over ACP", () => {
       ["built-in provider with apiKey alone fails validation", { openai: { apiKey: "fixture" } }, false],
       ["mixed valid built-in and invalid custom rejects whole file", { openai: { apiKey: "fixture", models: [{ id: "my-model" }] }, bad: { ...validBase, authHeader: true } }, false],
       ["empty env var apiKey", { custom: { ...validBase, apiKey: "PRIME_EMPTY_KEY" } }, false, { PRIME_EMPTY_KEY: "" }],
+      ["empty env var apiKey with authHeader true", { custom: { ...validBase, apiKey: "PRIME_EMPTY_KEY", authHeader: true } }, false, { PRIME_EMPTY_KEY: "" }],
+      ["empty env var apiKey with authHeader false", { custom: { ...validBase, apiKey: "PRIME_EMPTY_KEY", authHeader: false } }, false, { PRIME_EMPTY_KEY: "" }],
+      ["built-in provider with baseUrl and authHeader only", { openai: { baseUrl: validBase.baseUrl, authHeader: true } }, false],
       ["empty literal apiKey", { custom: { ...validBase, apiKey: "" } }, true],
       ["invalid model reasoning type", { custom: { ...validBase, apiKey: "fixture", models: [{ id: "my-model", reasoning: "high" }] } }, false],
       ["invalid model input type", { custom: { ...validBase, apiKey: "fixture", models: [{ id: "my-model", input: "text" }] } }, false],

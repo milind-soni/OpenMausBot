@@ -77,28 +77,46 @@ function spawnDetachedWorker(): Promise<{ pid: number; port: number }> {
   });
 }
 
-function stopWorker(pid: number, port: number): Promise<boolean> {
-  if (!processAlive(pid)) return Promise.resolve(true);
-  return new Promise((resolve) => {
+async function waitForProcessExit(pid: number, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (processAlive(pid)) {
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  return true;
+}
+
+async function stopWorker(pid: number, port: number): Promise<boolean> {
+  if (!processAlive(pid)) return true;
+  let sentStop = false;
+  let timedOut = false;
+  await new Promise<void>((resolve) => {
     const conn = createConnection({ host: "127.0.0.1", port });
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      if (processAlive(pid)) {
-        try { process.kill(pid, "SIGKILL"); } catch {}
-      }
-      resolve(!processAlive(pid));
+    let done = false;
+    const settle = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      conn.destroy();
+      resolve();
     };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      settle();
+    }, 1_000);
     conn.once("connect", () => {
+      sentStop = true;
       conn.write("stop\n");
     });
-    conn.once("close", finish);
-    conn.once("error", () => {
-      try { process.kill(pid, "SIGTERM"); } catch {}
-      finish();
-    });
+    conn.once("close", settle);
+    conn.on("error", settle);
   });
+  if (!processAlive(pid)) return true;
+  if (sentStop && !timedOut && await waitForProcessExit(pid, 1_000)) return true;
+  try { process.kill(pid, "SIGTERM"); } catch {}
+  if (await waitForProcessExit(pid, 1_000)) return true;
+  try { process.kill(pid, "SIGKILL"); } catch {}
+  return waitForProcessExit(pid, 2_000);
 }
 
 const agentDir = resolveAgentDir();

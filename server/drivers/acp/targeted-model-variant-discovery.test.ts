@@ -41,4 +41,21 @@ describe("createTargetedModelVariantDiscovery", () => {
     expect(resolve).toHaveBeenCalledExactlyOnceWith({}, { cli: "fixture" }, "devin", "first");
     expect(mergeVariants).not.toHaveBeenCalled();
   });
+
+  it("forwards computed allowEnv for the same environment snapshot to resolve", async () => {
+    const env = { MY_PROVIDER_TOKEN: "secret", FAKE_PRIME_LOG: "/tmp/log" };
+    const resolve = vi.fn(async () => ({ state: "confirmed", variants: [{ id: "high", label: "High" }] }) as AcpModelVariantRead);
+    const mergeVariants = vi.fn(() => true);
+    const targeted = createTargetedModelVariantDiscovery({
+      resolve,
+      environment: () => env,
+      allowEnv: (snapshot) => Object.keys(snapshot),
+      config: { cli: "fixture" },
+      instanceId: "prime",
+      catalog: { mergeVariants },
+    });
+    await expect(targeted.discover!("model")).resolves.toBe(true);
+    expect(resolve).toHaveBeenCalledExactlyOnceWith(env, { cli: "fixture" }, "prime", "model", ["MY_PROVIDER_TOKEN", "FAKE_PRIME_LOG"]);
+    expect(mergeVariants).toHaveBeenCalledExactlyOnceWith("model", [{ id: "high", label: "High" }]);
+  });
 });

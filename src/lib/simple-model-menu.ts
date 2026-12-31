@@ -164,10 +164,19 @@ export function isPickerPaneBlocked(instance: InstanceInfo | undefined, pane: "m
   return needsCli(instance) || ((pane !== "custom" || customSignInEngine(instance)) && needsSignIn(instance));
 }
 
-export function isSelectionBlocked(instance: InstanceInfo | undefined, model: string): boolean {
-  if (!instance) return false;
+export function selectionBlockReason(instance: InstanceInfo | undefined, model: string): string | undefined {
+  if (!instance) return undefined;
   const option = instance.models.options.find((candidate) => candidate.id === model);
-  return Boolean(instance.policy || needsCli(instance) || requiresEngineSignIn(instance, option) || option?.orgBlocked || option?.needsCliUpdate !== undefined);
+  if (instance.policy) return t("policy.managedBy", { organization: instance.policy.organizationName });
+  if (needsCli(instance)) return t("model.setupRequired");
+  if (requiresEngineSignIn(instance, option)) return t("model.signInRequired");
+  if (option?.orgBlocked) return t("model.orgBlocked");
+  if (option?.needsCliUpdate !== undefined) return t("engines.updateClaude");
+  return undefined;
+}
+
+export function isSelectionBlocked(instance: InstanceInfo | undefined, model: string): boolean {
+  return selectionBlockReason(instance, model) !== undefined;
 }
 
 function listedModels(instance: InstanceInfo, expandVariants: boolean, hidden: ReadonlySet<string>, keepId?: string) {

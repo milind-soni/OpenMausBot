@@ -1164,6 +1164,49 @@ describe("a thread's picker and its bot's model", () => {
     expect(fixture.dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ type: "setModel", threadId: "thread-scout", updateBotDefault: false }));
     expect(open(forBot).html).not.toContain("data-thread-models-notice");
   });
+
+  it("explains why Use bot's model is disabled in both Simple and Full modes when the bot's default is signed-out Prime Agent", () => {
+    const signedOutPrime: InstanceInfo = {
+      ...engine("prime", "primeAgent", "Prime Agent", "custom", [{ id: "agent-default", label: "Prime Agent default", custom: true }]),
+      snapshot: { state: "available", version: "0.10.10", authenticated: false },
+      modelsUnconfirmed: true,
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
+    };
+    fixture.instances = [claude(), signedOutPrime];
+    const profile: Bot = {
+      ...bot(undefined, "prime", "agent-default"),
+      tasks: [{ threadId: "thread-scout", title: "This one", createdAt: 1, modelSelection: haiku, followsBotModel: false }],
+    };
+    fixture.bots = [profile];
+    const onHaiku: Bot = { ...profile, modelSelection: haiku };
+
+    const simpleOpened = open(onHaiku);
+    const simpleHtml = menu(go(simpleOpened, onHaiku, "model").html);
+    const simpleFollow = region(simpleHtml, "data-follow-bot-model", 'role="separator"');
+    expect(simpleFollow).toContain('disabled=""');
+    expect(simpleFollow).toContain("Sign-in required");
+    expect(simpleFollow).toContain('title="Prime Agent · Prime Agent default · Sign-in required"');
+    expect(simpleFollow).toContain('aria-label="Use Scout&#x27;s model · Prime Agent · Prime Agent default · Sign-in required"');
+    expect(simpleFollow).not.toContain("Reset the model and effort");
+    pane(simpleOpened)!.props.onFollowBot();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+
+    fixture.advanced = true;
+    fixture.values = [];
+    const fullOpened = open(onHaiku);
+    const fullRow = fullOpened.nodes.find((node) => node.type === FollowBotModelRow)!;
+    expect(fullRow.props.disabled).toBe(true);
+    expect(fullRow.props.disabledReason).toBe("Sign-in required");
+    const fullHtml = menu(fullOpened.html);
+    const fullFollow = fullHtml.slice(fullHtml.indexOf("data-follow-bot-model"), fullHtml.indexOf("</button>", fullHtml.indexOf("data-follow-bot-model")));
+    expect(fullFollow).toContain('disabled=""');
+    expect(fullFollow).toContain("Sign-in required");
+    expect(fullFollow).toContain('title="Prime Agent · Prime Agent default · Sign-in required"');
+    expect(fullFollow).toContain('aria-label="Use Scout&#x27;s model · Prime Agent · Prime Agent default · Sign-in required"');
+    expect(fullFollow).not.toContain("Reset the model and effort");
+    (fullRow.props.onPick as () => void)();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
+  });
 });
 
 describe("every capability of the picker stays reachable", () => {

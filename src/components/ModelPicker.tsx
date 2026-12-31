@@ -9,7 +9,7 @@ import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
 import { pickerModelGroups, useHiddenModels } from "@/lib/hidden-models";
 import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
-import { isPickerPaneBlocked, isSelectionBlocked, modelName, requiresEngineSignIn, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
+import { isPickerPaneBlocked, modelName, selectionBlockReason, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
 import { modelSelectionForPick, takesTypedModels, withTypedModels } from "@/lib/model-choices";
 export { modelSelectionForPick } from "@/lib/model-choices";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
@@ -456,7 +456,8 @@ export function ModelPicker({
   const follows = threadId ? profile.tasks?.find((task) => task.threadId === threadId)?.followsBotModel : undefined;
   const botModelInstance = state.instances.find((instance) => instance.instanceId === profile.modelSelection.instanceId);
   const botModelName = botModelInstance ? `${engineDisplayName(botModelInstance)} · ${modelLabel(botModelInstance, profile.modelSelection.model)}${variantSuffix(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant)}` : profile.modelSelection.model;
-  const botModelBlocked = isSelectionBlocked(botModelInstance, profile.modelSelection.model);
+  const botModelBlockReason = selectionBlockReason(botModelInstance, profile.modelSelection.model);
+  const botModelBlocked = botModelBlockReason !== undefined;
 
   const pickBotModel = () => {
     if (bot.busy || (follows === false && botModelBlocked)) return;
@@ -577,11 +578,7 @@ export function ModelPicker({
     else close(true);
   };
 
-  const currentOption = active?.models.options.find((option) => option.id === selection.model);
-  const attention = !active ? undefined
-    : active.policy ? t("policy.managedBy", { organization: active.policy.organizationName })
-      : needsCli(active) ? t("model.setupRequired")
-        : requiresEngineSignIn(active, currentOption) ? t("model.signInRequired") : currentOption?.orgBlocked ? t("model.orgBlocked") : currentOption?.needsCliUpdate ? t("engines.updateClaude") : undefined;
+  const attention = selectionBlockReason(active, selection.model);
   const summary = active
     ? `${engineDisplayName(active)} · ${modelLabel(active, selection.model)}${
         modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
@@ -684,7 +681,7 @@ export function ModelPicker({
         </div>
       )}
       {follows !== undefined && (
-        <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} resetsNewThreads={ownerOrAdmin === true} disabled={!follows && botModelBlocked} onPick={pickBotModel} />
+        <FollowBotModelRow name={profile.name} model={botModelName} follows={follows} resetsNewThreads={ownerOrAdmin === true} disabled={!follows && botModelBlocked} disabledReason={!follows ? botModelBlockReason : undefined} onPick={pickBotModel} />
       )}
       <div className="flex min-h-0 min-w-0 flex-1">
         {(pickerInstances.length > 0 || canSetUpGlm) && <ModelEngineRail instances={pickerInstances} used={new Set([...warnedInstances, selection.instanceId])} selectedInstance={railInstance} claudeInstance={claudeRailInstance} openaiInstance={openaiRailInstance} onSelect={selectRail}
@@ -936,7 +933,7 @@ export function ModelPicker({
           page={page} onPage={goPage}
           query={query}
           bot={profile}
-          botModel={{ resetsNewThreads: ownerOrAdmin === true, disabled: follows === false && botModelBlocked, label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
+          botModel={{ resetsNewThreads: ownerOrAdmin === true, disabled: follows === false && botModelBlocked, disabledReason: follows === false ? botModelBlockReason : undefined, label: modelName(botModelInstance, profile.modelSelection.model, profile.modelSelection.variant), title: botModelName }}
           thinking={thinking}
           idPrefix={menuId}
           onQuery={setQuery}

@@ -12,12 +12,14 @@ export type AcpModelVariantResolver<Config> = (
   config: Config,
   instanceId: string,
   model: string,
+  allowEnv?: readonly string[],
 ) => Promise<AcpModelVariantRead>;
 
 /** Serializes targeted reads of one instance and invalidates their writes when that instance is disposed. */
 export function createTargetedModelVariantDiscovery<Config>(input: {
   resolve?: AcpModelVariantResolver<Config>;
   environment(): Record<string, string | undefined>;
+  allowEnv?: (env: Record<string, string | undefined>) => readonly string[] | undefined;
   config: Config;
   instanceId: string;
   catalog: Pick<AcpModelCatalog, "mergeVariants">;
@@ -30,7 +32,11 @@ export function createTargetedModelVariantDiscovery<Config>(input: {
     const run = queue.then(async () => {
       if (disposed) return false;
       try {
-        const read = await input.resolve!(input.environment(), input.config, input.instanceId, model);
+        const env = input.environment();
+        const allowEnv = input.allowEnv?.(env);
+        const read = await (allowEnv === undefined
+          ? input.resolve!(env, input.config, input.instanceId, model)
+          : input.resolve!(env, input.config, input.instanceId, model, allowEnv));
         return disposed || !read || read.state !== "confirmed" ? false : input.catalog.mergeVariants(model, read.variants);
       } catch {
         return false;

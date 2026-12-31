@@ -112,16 +112,10 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(plan, signIns.codex)).toBe("none");
   });
 
-  it("hides Prime Agent's daemon socket, external agent dir, and $HOME/~ custom agent dirs from every other engine and unnamed spawn", () => {
-    const custom = volume("prime-custom");
+  it.skipIf(process.platform === "win32")("hides Prime Agent's POSIX daemon socket from every other engine and unnamed spawn", () => {
+    const custom = volume("prime-sock");
     const macTmp = join(root, "var-folders-t");
-    const externalPrime = join(root, "prime-external");
-    const homePrime = join(custom.home, ".prime-work");
-    for (const dir of [macTmp, externalPrime, homePrime]) mkdirSync(dir, { recursive: true });
-    for (const file of [
-      join(externalPrime, "auth.json"), join(externalPrime, "models.json"),
-      join(homePrime, "auth.json"), join(homePrime, "models.json"),
-    ]) put(file, '{"prime-inference":{"type":"api_key","key":"secret"}}');
+    mkdirSync(macTmp, { recursive: true });
 
     const sock = primeAgentDaemonSocket("prime", { HOME: custom.home, TMPDIR: macTmp });
     expect(sock.socket.startsWith("/tmp/")).toBe(true);
@@ -131,6 +125,17 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
       const otherPlan = custom.plan({ env: { HOME: custom.home, TMPDIR: macTmp, PRIME_AGENT_DAEMON_SOCKET: sock.socket }, engine });
       expect(visibleInBox(otherPlan, sock.socket), String(engine)).toBe("none");
     }
+  });
+
+  it("hides Prime Agent's external agent dir and $HOME/~ custom agent dirs from every other engine and unnamed spawn", () => {
+    const custom = volume("prime-custom");
+    const externalPrime = join(root, "prime-external");
+    const homePrime = join(custom.home, ".prime-work");
+    for (const dir of [externalPrime, homePrime]) mkdirSync(dir, { recursive: true });
+    for (const file of [
+      join(externalPrime, "auth.json"), join(externalPrime, "models.json"),
+      join(homePrime, "auth.json"), join(homePrime, "models.json"),
+    ]) put(file, '{"prime-inference":{"type":"api_key","key":"secret"}}');
 
     const primeExtPlan = custom.plan({ env: { HOME: custom.home, PRIME_AGENT_CODING_AGENT_DIR: externalPrime }, engine: "primeAgent" });
     expect(visibleInBox(primeExtPlan, join(externalPrime, "auth.json"))).toBe("rw");
