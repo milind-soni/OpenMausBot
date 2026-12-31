@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import test from "node:test";
+import { createMacPermissionPrompts } from "./mac-permission-prompts.mjs";
+import { createPointAndAsk } from "./point-main.mjs";
+
+test("defaults to enabled and persists the opt-out choice across restarts", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omb-mac-prompts-"));
+  const file = path.join(dir, "nested", "mac-permission-prompts.json");
+  try {
+    const first = createMacPermissionPrompts({ file });
+    assert.equal(first.disabled(), false);
+
+    assert.equal(first.setDisabled(true), true);
+    assert.equal(first.disabled(), true);
+
+    const reopened = createMacPermissionPrompts({ file });
+    assert.equal(reopened.disabled(), true);
+
+    assert.equal(reopened.setDisabled(false), false);
+    assert.equal(createMacPermissionPrompts({ file }).disabled(), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("treats malformed or unexpected file contents as prompts enabled", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omb-mac-prompts-bad-"));
+  const file = path.join(dir, "mac-permission-prompts.json");
+  try {
+    fs.writeFileSync(file, "{not valid json");
+    assert.equal(createMacPermissionPrompts({ file }).disabled(), false);
+
+    fs.writeFileSync(file, JSON.stringify({ disabled: "yes" }));
+    assert.equal(createMacPermissionPrompts({ file }).disabled(), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Show and tell suppresses macOS Accessibility and Screen Recording prompts when opted out", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omb-point-prompts-"));
+  const commands = [];
+  let openedAccessibility = 0;
+  let openedScreen = 0;
+  let helperProc;
+  class FakeWin {
+    static getAllWindows() { return []; }
+    constructor() {
+      this.events = new EventEmitter();
+      const mainFrame = { url: "http://127.0.0.1:8799/point" };
+      this.webContents = Object.assign(new EventEmitter(), {
+        mainFrame,
+        sent: [],
+        send: (...args) => this.webContents.sent.push(args),
+        getURL: () => mainFrame.url,
+        setWindowOpenHandler() {},
+      });
+    }
+    on(...args) { this.events.on(...args); }
+    setAlwaysOnTop() {}
+    setVisibleOnAllWorkspaces() {}
+    setContentProtection() {}
+    setBounds() {}
+    getBounds() { return { x: 0, y: 0, width: 300, height: 76 }; }
+    showInactive() {}
+    hide() {}
+    isVisible() { return true; }
+    loadURL() { queueMicrotask(() => this.webContents.emit("did-finish-load")); return Promise.resolve(); }
+    isDestroyed() { return false; }
+    destroy() {}
+    getMediaSourceId() { return "window:1:0"; }
+  }
+  let card;
+  class TrackedWin extends FakeWin {
+    constructor() { super(); card = this; }
+  }
+  const spawn = () => {
+    const stdout = new PassThrough();
+    const stdin = Object.assign(new EventEmitter(), { write: (line) => commands.push(JSON.parse(line.trim())), end() {} });
+    helperProc = Object.assign(new EventEmitter(), { stdout, stderr: new PassThrough(), stdin, kill() {} });
+    return helperProc;
+  };
+  const point = createPointAndAsk({
+    BrowserWindow: TrackedWin,
+    screen: { getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 } }] },
+    request: async () => new Response(JSON.stringify({ features: { pointAndAsk: true } }), { status: 200 }),
+    origin: () => "http://127.0.0.1:8799",
+    available: () => true,
+    helperPath: () => "/app/pointer-helper",
+    isTrusted: () => false,
+    openAccessibility: () => { openedAccessibility += 1; },
+    openScreenRecording: () => { openedScreen += 1; },
+    permissionPromptsDisabled: () => true,
+    spawn,
+    tmpdir: dir,
+    env: {},
+    packaged: true,
+  });
+  try {
+    point.start();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    helperProc.stdout.write(JSON.stringify({ type: "ready", accessibility: false, screenRecording: false }) + "\n");
+    helperProc.stdout.write(JSON.stringify({ type: "allow" }) + "\n");
+    helperProc.stdout.write(JSON.stringify({ type: "screen-access", screenRecording: false }) + "\n");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    card.webContents.emit("ipc-message", { senderFrame: card.webContents.mainFrame }, "point-card:allow-screen");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.equal(openedAccessibility, 0);
+    assert.equal(openedScreen, 0);
+    assert.equal(commands.some((cmd) => cmd.type === "ask-screen-access"), false);
+    const accessEvent = card.webContents.sent.find(([channel]) => channel === "point-card:access");
+    assert.deepEqual(accessEvent, ["point-card:access", { screenRecording: false, asked: true }]);
+  } finally {
+    point.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

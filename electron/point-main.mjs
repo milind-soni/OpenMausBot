@@ -97,7 +97,7 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, cloudPage = null, paired = null, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {} }) {
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {}, permissionPromptsDisabled = () => false }) {
   let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
@@ -128,6 +128,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         };
         helper.send("look", look);
       } else if (channel === "point-card:allow-screen") {
+        if (permissionPromptsDisabled()) return;
         askedScreen = true;
         helper.send("ask-screen-access");
       } else if (channel === "point-card:voice-cancel") {
@@ -155,7 +156,11 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     helper: { send: (type, fields) => helper.send(type, fields) }, speech, voice: localVoice, voiceInUse, tmpdir, ownerPid, log, setTimer, clearTimer,
     stop: () => t("native.point.stopRecording"),
     // Asked as a picture's Allow asks: macOS's own dialog once, then its pane; a grant starts a fresh helper.
-    noScreenAccess: () => { askedScreen = true; helper.send("ask-screen-access"); },
+    noScreenAccess: () => {
+      if (permissionPromptsDisabled()) return;
+      askedScreen = true;
+      helper.send("ask-screen-access");
+    },
     deliver: (made) => {
       if (!active()) return;
       const id = ++captures;
@@ -192,7 +197,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "ready":
           accessibility = event.accessibility;
           screenRecording = event.screenRecording;
-          card.send("point-card:access", { screenRecording, asked: askedScreen });
+          card.send("point-card:access", { screenRecording, asked: askedScreen || permissionPromptsDisabled() });
           break;
         case "access":
           accessibility = event.accessibility;
@@ -202,7 +207,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           screenRecording = event.screenRecording;
           card.send("point-card:access", { screenRecording, asked: true });
           // macOS asks only once: after a no, its pane in System Settings is the only way to grant it.
-          if (!screenRecording) openScreenRecording();
+          if (!screenRecording && !permissionPromptsDisabled()) openScreenRecording();
           // A running helper may not see a new grant: a fresh one does.
           if (screenRecording) helper.restart();
           break;
@@ -218,7 +223,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           numbers.delete(event.id);
           const bytes = event.file && pictures ? takePicture(event.file, pictures) : null;
           if (id === undefined) break;
-          route.picture(bytes ? { id, bytes, width: event.width, height: event.height } : { id, error: event.error ?? "failed", asked: askedScreen });
+          route.picture(bytes ? { id, bytes, width: event.width, height: event.height } : { id, error: event.error ?? "failed", asked: askedScreen || permissionPromptsDisabled() });
           break;
         }
         case "escape":
@@ -231,6 +236,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           recording.toggle();
           break;
         case "allow":
+          if (permissionPromptsDisabled()) break;
           openAccessibility();
           watchAccess();
           break;
