@@ -7,7 +7,7 @@ import { DATA_DIR } from "./config.ts";
 import { CaptureBuffer, captureItemLimit, capturePrompt, captureSize, heldBySkill, missedRules, newCandidates, parseCandidates, parseRuleSignals, statedInConversation, worthCapturing, type Candidate, type CaptureBatch, type CaptureTurn, type RuleSignal } from "./memory-capture.ts";
 import { DREAM_FIRST_LOOKBACK_MS, DREAM_MIN_CONVERSATIONS, dreamPrompt, parseDream, type DreamConversation } from "./memory-dream.ts";
 import { checkDreamFacts } from "./memory-fact-checks.ts";
-import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries } from "./memory-entries.ts";
+import { factIdentity, isExpired, lineFactIdentity, notebookIdentities, parseMemoryEntries, undatedLines } from "./memory-entries.ts";
 import { mergeTopicText } from "./memory-topics.ts";
 import { isForgotten } from "./profile-learned.ts";
 import { nextUsualAsks, parseUsualAsks, USUAL_ASKS_FILE } from "./usual-asks.ts";
@@ -16,7 +16,7 @@ import { recordMemoryChange } from "./memory-journal.ts";
 import { applyTidy, contradictionCandidates, contradictionPrompt, parseContradictions, planChanges, planTidy, type Contradiction } from "./memory-tidy.ts";
 import type { SideJobTextOptions } from "./side-jobs.ts";
 import { askModel, MODEL_TIMEOUT_MS } from "./memory-upkeep-model.ts";
-import { appendMemoryArchive, ARCHIVE_TOPIC, ensureWorkspace, listMemoryTopics, memoryDate, memoryEntry, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
+import { appendMemoryArchive, ARCHIVE_TOPIC, ensureWorkspace, formatMovedArchiveLines, listMemoryTopics, makeRoom, MEMORY_MAX_BYTES, MEMORY_MAX_LINES, memoryDate, memoryEntry, memoryOverBudget, memoryTopicIndex, readMemoryText, updateMemory, workspaceDir, writeMemoryFile, writeMemoryTopic } from "./workspace.ts";
 
 export { dreamConversations } from "./memory-dream.ts";
 
@@ -92,6 +92,8 @@ export interface TidyReport {
   superseded: number;
   deferred: number;
   organized?: number;
+  archived?: number;
+  overBudget?: boolean;
   contradictionsChecked: boolean;
   topicChecks?: number;
   topicsDeferred?: number;
@@ -633,9 +635,9 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     });
   }
 
-  function appendArchive(botId: string, archived: readonly string[]): void {
+  function appendArchive(botId: string, archived: readonly string[], options?: { skipRepeatedMove: boolean }): void {
     const archiveBefore = readRaw(botId, ARCHIVE_PATH);
-    appendMemoryArchive(botId, archived);
+    appendMemoryArchive(botId, archived, options);
     recordMemoryChange(botId, { path: ARCHIVE_PATH, actor: "upkeep", via: "tidy", before: archiveBefore, after: readRaw(botId, ARCHIVE_PATH) });
   }
 
@@ -673,14 +675,25 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       note = "The notes changed during the check; contradictions wait for the next tidy-up.";
     }
     const plan = planTidy(before, today, contradictions);
-    if (planChanges(plan)) {
-      const { text, archived } = applyTidy(before, plan, today);
+    const tidied = planChanges(plan) ? applyTidy(before, plan, today) : { text: before, archived: [] as string[] };
+    const room = makeRoom(tidied.text, today, undefined);
+    const budgetArchived = room.moved.length;
+    const allArchived = [...tidied.archived, ...formatMovedArchiveLines(room.moved, today)];
+    if (planChanges(plan) || budgetArchived) {
       // The archive is written first: a line is never out of MEMORY.md before it is in the archive.
       await writing(botId, () => {
-        if (archived.length) appendArchive(botId, archived);
-        writeMemoryFile(botId, text);
+        if (allArchived.length) appendArchive(botId, allArchived, budgetArchived ? { skipRepeatedMove: true } : undefined);
+        writeMemoryFile(botId, room.text);
       });
       recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: readRaw(botId, "MEMORY.md") });
+    }
+    const overBudget = memoryOverBudget(room.text);
+    if (overBudget) {
+      const undatedCount = undatedLines(room.text).length;
+      const budgetNote = undatedCount
+        ? `MEMORY.md is still over what loads (${MEMORY_MAX_LINES} lines / ${MEMORY_MAX_BYTES / 1000} KB) because ${undatedCount === 1 ? "1 undated line" : `${undatedCount} undated lines`} or health/safety notes never archive automatically. Trim or date them in Memory.`
+        : `MEMORY.md is still over what loads (${MEMORY_MAX_LINES} lines / ${MEMORY_MAX_BYTES / 1000} KB) because protected notes fill the budget. Trim them in Memory.`;
+      note = [note, budgetNote].filter(Boolean).join(" ");
     }
     let topicExpired = 0;
     let topicDuplicates = 0;
@@ -738,13 +751,16 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
       superseded: plan.superseded.length + topicSuperseded,
       deferred: plan.deferred + topicDeferred,
       ...(organized ? { organized } : {}),
+      ...(budgetArchived ? { archived: budgetArchived } : {}),
+      ...(overBudget ? { overBudget: true } : {}),
       contradictionsChecked,
       topicChecks,
       topicsDeferred,
       ...(note ? { note } : {}),
     };
     record(botId, { lastTidy: report, topicCursor });
-    if (report.expired || report.duplicates || report.superseded || organized) log(`memory upkeep: tidied ${bot?.name ?? botId} — ${report.expired} expired, ${report.duplicates} duplicate(s), ${report.superseded} contradicted`);
+    if (report.expired || report.duplicates || report.superseded || organized || budgetArchived) log(`memory upkeep: tidied ${bot?.name ?? botId} — ${report.expired} expired, ${report.duplicates} duplicate(s), ${report.superseded} contradicted${budgetArchived ? `, ${budgetArchived} archived for size` : ""}`);
+    if (overBudget) log(`memory upkeep: ${bot?.name ?? botId} MEMORY.md remains over the ${MEMORY_MAX_LINES}-line / ${MEMORY_MAX_BYTES}-byte load budget after tidy`);
     return report;
   }
 

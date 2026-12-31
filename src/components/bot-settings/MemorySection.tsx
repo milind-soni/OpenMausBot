@@ -87,13 +87,14 @@ function keepAppended(edited: string, { base, unanswered }: Pick<Editing, "base"
 
 function localizedTidySummary(report: Parameters<typeof tidySummary>[0]): string {
   const parts: string[] = [];
-  const add = (count: number | undefined, one: "memory.upkeep.summary.archived.one" | "memory.upkeep.summary.merged.one" | "memory.upkeep.summary.crossed.one" | "memory.upkeep.summary.filed.one", many: "memory.upkeep.summary.archived.many" | "memory.upkeep.summary.merged.many" | "memory.upkeep.summary.crossed.many" | "memory.upkeep.summary.filed.many") => {
+  const add = (count: number | undefined, one: "memory.upkeep.summary.archived.one" | "memory.upkeep.summary.merged.one" | "memory.upkeep.summary.crossed.one" | "memory.upkeep.summary.filed.one" | "memory.upkeep.summary.moved.one", many: "memory.upkeep.summary.archived.many" | "memory.upkeep.summary.merged.many" | "memory.upkeep.summary.crossed.many" | "memory.upkeep.summary.filed.many" | "memory.upkeep.summary.moved.many") => {
     if (count) parts.push(t(count === 1 ? one : many, { count }));
   };
   add(report.expired, "memory.upkeep.summary.archived.one", "memory.upkeep.summary.archived.many");
   add(report.duplicates, "memory.upkeep.summary.merged.one", "memory.upkeep.summary.merged.many");
   add(report.superseded, "memory.upkeep.summary.crossed.one", "memory.upkeep.summary.crossed.many");
   add(report.organized, "memory.upkeep.summary.filed.one", "memory.upkeep.summary.filed.many");
+  add(report.archived, "memory.upkeep.summary.moved.one", "memory.upkeep.summary.moved.many");
   const summary = parts.length ? parts.join(", ") : t("memory.upkeep.summary.none");
   return summary.charAt(0).toUpperCase() + summary.slice(1);
 }
@@ -627,6 +628,9 @@ export function MemoryUpkeepCard({
             {status?.lastCapture && noticedCount(status.lastCapture) ? ` ${t(noticedCount(status.lastCapture) === 1 ? "memory.upkeep.lastNoticed.one" : "memory.upkeep.lastNoticed.many", { count: noticedCount(status.lastCapture), time: localizedRelativeTime(status.lastCapture.at, activeLocale()) })}` : ""}
           </span>
         </div>
+      )}
+      {enabled && status?.lastTidy?.overBudget && (
+        <p role="status" className="mt-2 text-[13px] text-danger">{t("memory.upkeep.overBudget")}</p>
       )}
     </div>
   );

@@ -450,7 +450,7 @@ export function updateMemory(botId: string, update: MemoryUpdate, opts: MemoryUp
   const { next, entry } = edit;
   const room = makeRoom(next, today, entry);
   // Archive first, with no await before MEMORY.md: a line never leaves MEMORY.md before it is in the archive.
-  if (room.moved.length) appendMemoryArchive(botId, room.moved.map((moved) => moved.replace(/^.*/, `$&${SEP}moved ${today}`)), { skipRepeatedMove: true });
+  if (room.moved.length) appendMemoryArchive(botId, formatMovedArchiveLines(room.moved, today), { skipRepeatedMove: true });
   const revision = writeMemoryFile(botId, room.text);
   // Struck only once the new value is saved: a failed write leaves both values, never neither.
   const unstruck = archived && !strikeArchived(botId, archived, today) ? archived.entry.raw : undefined;
@@ -530,7 +530,12 @@ function strikeArchived(botId: string, archived: ArchivedEntry, today: string): 
   }
 }
 
-function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
+/** Marks each moved entry's opening line before any CRLF ending so Windows files stay clean. */
+export function formatMovedArchiveLines(moved: readonly string[], today: string): string[] {
+  return moved.map((line) => line.replace(/^[^\r\n]*/, `$&${SEP}moved ${today}`));
+}
+
+export function makeRoom(text: string, today: string, keep: string | undefined): { text: string; moved: string[] } {
   if (!memoryOverBudget(text)) return { text, moved: [] };
   const all = text.split("\n");
   const kept = keep?.split("\n")[0]?.replace(/\r$/, "");
