@@ -781,6 +781,7 @@ describe("connection recovery", () => {
 
 describe("an API key the provider refuses", () => {
   const RETYPE = "Paste the API key again, or press Enter to skip (hidden): ";
+  const MAYBE_RIGHT = "The key may still be right. Press Enter to move on, or paste the key again (hidden): ";
   const refusal = (status: number) => new Response(JSON.stringify({ error: "Incorrect API key provided: fixture-wrong-key" }), { status });
   /** The real checks against a provider that knows one key; `publicModels` lists its models to anyone, like OpenRouter. */
   function provider({ status = 401, publicModels = false } = {}) {
@@ -801,7 +802,11 @@ describe("an API key the provider refuses", () => {
     return cfg.instances![cfg.defaultModelSelection!.instanceId]!;
   };
 
-  it.each([401, 403, 400])("is asked for again in place after HTTP %i, and only the accepted key is saved", async (status) => {
+  it.each([
+    { status: 401, says: "The provider did not accept this API key (HTTP 401). Check the key and its access permissions.", asks: RETYPE },
+    { status: 403, says: "API returned HTTP 403. Check the API key and its access permissions.", asks: MAYBE_RIGHT },
+    { status: 400, says: "API returned HTTP 400. Check the API URL and provider settings, then try again.", asks: MAYBE_RIGHT },
+  ])("is asked for again in place after HTTP $status, and only the accepted key is saved", async ({ status, says, asks }) => {
     const { requests, deps } = provider({ status });
     const ui = prompts({
       choices: [6, 0, 0], confirms: [true, true],
@@ -811,8 +816,8 @@ describe("an API key the provider refuses", () => {
     expect(requests).toEqual([
       "/models fixture-wrong-key", "/models fixture-wrong-key", "/models fixture-right-key", "/chat/completions fixture-right-key",
     ]);
-    expect(ui.lines.filter((line) => line === RETYPE)).toHaveLength(3);
-    expect(ui.lines.join("\n")).toContain(`did not accept this API key (HTTP ${status})`);
+    expect(ui.lines.filter((line) => line === says)).toHaveLength(2);
+    expect(ui.lines.filter((line) => line === RETYPE || line === MAYBE_RIGHT)).toEqual([asks, RETYPE, asks]);
     expect(ui.lines.join("\n")).not.toMatch(/fixture-(?:wrong|right)-key/);
     expect(saved().config).toMatchObject({ key: "fixture-right-key", model: "fixture-chat" });
     expect(readFileSync(configPath, "utf8")).not.toContain("fixture-wrong-key");
@@ -829,10 +834,41 @@ describe("an API key the provider refuses", () => {
     ui.assertConsumed();
   });
 
+  it("is not called wrong when a good key has no access to the model, and Enter leads on", async () => {
+    const { deps } = provider();
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url) => String(url).endsWith("/models")
+      ? Response.json({ data: [{ id: "fixture-chat" }] })
+      : Response.json({ error: { message: "Project does not have access to model fixture-chat" } }, { status: 403 })));
+    const ui = prompts({ choices: [6, 0, 0, 2], secrets: ["fixture-right-key", "fixture-right-key", ""], confirms: [true, true] });
+    expect(await runSetup(options, ui.io, deps)).toBe(false);
+    expect(ui.lines.filter((line) => /HTTP 403/.test(line))).toEqual(Array(2).fill("API returned HTTP 403. Check the API key and its access permissions."));
+    expect(ui.lines.filter((line) => line === MAYBE_RIGHT)).toHaveLength(2);
+    expect(ui.lines).not.toContain(RETYPE);
+    expect(ui.lines).toContain("What next?");
+    ui.assertConsumed();
+  });
+
+  it.each([
+    ["a gateway's page", "<h1>Blocked by gateway</h1><p>Header x-api-key is not allowed through this proxy.</p>"],
+    ["a missing api-version", JSON.stringify({ error: "Missing query parameter api-version. Manage your API keys at https://example.test" })],
+  ])("is not called wrong when HTTP 400 is about %s, and Enter keeps it", async (_label, body) => {
+    const { deps } = provider();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => String(url).endsWith("/models") ? new Response(body, { status: 400 }) : answer(url, init)));
+    const ui = prompts({ choices: [6, 0, 0], secrets: ["fixture-right-key", ""], confirms: [true, true, true], answers: ["fixture-chat"] });
+    expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(ui.lines.filter((line) => /HTTP 400/.test(line))).toEqual(["API returned HTTP 400. Check the API URL and provider settings, then try again."]);
+    expect(ui.lines).toContain(MAYBE_RIGHT);
+    expect(ui.lines).not.toContain(RETYPE);
+    expect(saved().config).toMatchObject({ key: "fixture-right-key", model: "fixture-chat" });
+    ui.assertConsumed();
+  });
+
   it("can be skipped, back to the choice of AI, with nothing of it saved", async () => {
     const { deps } = provider();
     const ui = prompts({ choices: [6, 0, 1, 1, 0], secrets: ["fixture-wrong-key", ""], confirms: [false, true] });
     expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(ui.lines.filter((line) => /did not accept/.test(line))).toHaveLength(1);
     expect(loadConfig().defaultModelSelection?.instanceId).toBe("claude");
     expect(readFileSync(configPath, "utf8")).not.toContain("fixture-wrong-key");
     ui.assertConsumed();

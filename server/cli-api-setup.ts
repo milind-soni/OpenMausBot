@@ -23,14 +23,13 @@ export function normalizeApiUrl(value: string): string {
 }
 
 class SetupApiError extends Error {}
-export class ApiKeyRefused extends SetupApiError {}
-
-const keyRefused = (status: number) =>
-  new ApiKeyRefused(`The provider did not accept this API key (HTTP ${status}). Check the key and its access permissions.`);
+export class ApiKeyDoubted extends SetupApiError {}
+export class ApiKeyRefused extends ApiKeyDoubted {}
 
 function httpFailure(status: number, completion: boolean): SetupApiError {
   const prefix = `API returned HTTP ${status}.`;
-  if (status === 401 || status === 403) return keyRefused(status);
+  if (status === 401) return new ApiKeyRefused("The provider did not accept this API key (HTTP 401). Check the key and its access permissions.");
+  if (status === 403) return new ApiKeyDoubted(`${prefix} Check the API key and its access permissions.`);
   if (status === 402) return new SetupApiError(`${prefix} Check the provider's credits and billing settings.`);
   if (status === 429) return new SetupApiError(`${prefix} A rate or quota limit was reached. Check credits and limits, then try again later.`);
   if (status >= 300 && status < 400) return new SetupApiError(`${prefix} Redirects are not followed. Use the provider's direct API base URL.`);
@@ -64,7 +63,7 @@ async function setupJson(url: string, key: string, body?: Record<string, unknown
         });
         if (!response.ok) {
           // xAI and Gemini answer a wrong key with 400. An error body can repeat the key: match it, never show it.
-          if (!completion && response.status === 400 && /api[ _-]?key/iu.test(await response.text())) throw keyRefused(400);
+          if (!completion && response.status === 400 && /api[ _-]?key/iu.test(await response.text())) throw new ApiKeyDoubted(httpFailure(400, false).message);
           void response.body?.cancel().catch(() => {});
           throw httpFailure(response.status, completion);
         }
