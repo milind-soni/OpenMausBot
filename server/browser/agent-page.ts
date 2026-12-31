@@ -54,7 +54,7 @@ const dialogSelector = [
 ].join(",");
 
 const OPENING_CONTROLS = `(() => {
-  const dialog = 'dialog[open],[role="dialog" i],[role="alertdialog" i],[aria-modal="true" i]';
+  const dialog = 'dialog[open],:popover-open,[role~="dialog" i],[role~="alertdialog" i],[aria-modal="true" i]';
   const hidden = '[inert],[aria-hidden="true" i]';
   const roots = [];
   const visit = (root, inside) => {

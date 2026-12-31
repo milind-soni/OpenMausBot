@@ -58,6 +58,12 @@ only one snapshot. A native modal can hide an identically named background
 field from the accessibility tree. In that case allow one extra snapshot
 and check that the page was requested only once.
 
+Use an open popover and a dialog with multiple role tokens. Include a
+popover inside an open shadow root and one with the control in a nested
+component. Repeat with the panel closed, hidden, inert or already present.
+A late visible control should trigger a second snapshot before the tool
+returns. Check the actual recipient of the first press and the request count.
+
 Place the field inside a closed shadow root, then open a native modal around
 it. Repeat with the dialog itself inside a closed component. Give the host a
 tab index and leave a field with the same name on the page behind the modal.

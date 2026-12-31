@@ -181,19 +181,22 @@ describe("a browser script on agent-browser and its Chrome", () => {
     });
     try {
       await host.call("agent_browser_open", { url: host.fx.page("/ready", "<title>Ready</title>") });
-      for (const shadow of [false, true]) {
-        const root = shadow ? 'document.body.appendChild(document.createElement("div")).attachShadow({mode:"open"})' : "document.body";
+      for (const panel of ["dialog", "shadow", "popover", "roles"]) {
+        const role = panel === "roles" ? "alertdialog dialog" : "dialog";
+        const root = panel === "shadow" ? 'document.body.appendChild(document.createElement("div")).attachShadow({mode:"open"})' : "document.body";
         inject = `(() => {
           const box = document.createElement("section");
-          box.role = "dialog";
+          if (${panel === "popover"}) box.popover = "manual";
+          else box.role = ${JSON.stringify(role)};
           box.innerHTML = '<button onpointerdown="if(event.isTrusted)document.title=42">Close</button>';
           ${root}.appendChild(box);
+          if (box.popover) box.showPopover();
           const list = document.querySelectorAll.bind(document);
           document.querySelectorAll = selector => selector.includes("dialog") ? [] : list(selector);
           return true;
         })()`;
         snapshots = 0;
-        const path = "/duplicate-" + shadow;
+        const path = "/duplicate-" + panel;
         const url = host.fx.page(path, '<title>Ready</title><button onpointerdown="document.title=0">Close</button>');
         const tree = textOf(await host.call("agent_browser_open", { url }));
         const refs = Array.from(tree.matchAll(/button "Close".*?ref=(e\d+)/gu), m => m[1]);
