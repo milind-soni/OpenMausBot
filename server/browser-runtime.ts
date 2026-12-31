@@ -548,12 +548,16 @@ export class BrowserRuntime {
           canObserveEarly ? observePage() : null,
         ]);
         phases.stepsMs = performance.now() - stepsStarted;
-        const pointerIndex = () => {
+        const pointerIndex = (firstReply?: () => void) => {
           const relay = this.relayCommand;
           if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
           indexLifetime?.abort();
           indexLifetime = new AbortController();
-          const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())));
+          const command: AgentCommand = body => {
+            const reply = relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())));
+            if (firstReply) void reply.then(firstReply, firstReply);
+            return reply;
+          };
           return indexTargets(command, indexLifetime.signal).catch(() => undefined);
         };
         let anchors = toolName === "agent_browser_snapshot" && stepState?.aliveBefore ? pointerIndex() : undefined;
@@ -646,7 +650,17 @@ export class BrowserRuntime {
             if (followUpMs() <= 0) observation = { isError: true, content: [] };
             else if (page && pageRelay) {
               const snapshot = async () => {
-                const index = pointerIndex();
+                let index: ReturnType<typeof pointerIndex>;
+                // agent-browser 0.45 can queue small setup reads behind a snapshot on another relay socket.
+                await new Promise<void>(resolve => {
+                  const timer = setTimeout(resolve, 8);
+                  const ready = () => { clearTimeout(timer); resolve(); };
+                  index = pointerIndex(ready);
+                  if (!index) ready();
+                });
+                beforeDispatch?.();
+                if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+                if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
                 const view = await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
                 const targets = await capture(view, index);
                 return { view, targets };

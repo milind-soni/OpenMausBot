@@ -44,6 +44,13 @@ that file. A missing or incomplete file is a harness failure.
 
 ## Check page readiness and control identity
 
+On a connected local browser, time the two setup replies (`tab_list` and
+`cdp_url`) against the first snapshot. A large snapshot can delay one of
+the replies. Give either command a chance to answer first, with an 8 ms
+timer if both are blocked. Test each order, a blocked pair and a cancelled
+turn. Cancellation before the snapshot must prevent it from being sent.
+Measure from the start of the open so the setup wait counts in the result.
+
 The integration tests cover pages that finish loading while the first snapshot
 is in flight. They check the controls returned by the open call, the number of
 requests for the document and the first trusted press. A delayed page can

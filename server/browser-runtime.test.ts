@@ -1488,6 +1488,61 @@ describe("around each bot call (browser-steps.ts)", () => {
     expect(missingDialogControls(first, { url, controls: [{ name, role, count }] })).toBe(refresh);
   });
 
+  it.each(["tab_list", "cdp_url", "neither"])("takes one opening snapshot when the responding setup command is %s", async quick => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/";
+    let unblock!: () => void;
+    const held = new Promise<void>(resolve => { unblock = resolve; });
+    const events: unknown[] = [];
+    const value = runtime({
+      steps: { ...steps, refs: () => new RefIndex() },
+      relayCommand: async (_spec, _session, command) => {
+        events.push(command.action);
+        if (command.action === "navigate") return { success: true, data: { url } };
+        if (command.action === "snapshot") {
+          unblock();
+          return { success: true, data: { origin: url, snapshot: '- button "Ready" [ref=e1]' } };
+        }
+        if (command.action !== quick) await held;
+        else {
+          await Promise.resolve();
+          events.push("reply");
+        }
+        return { success: false, data: null };
+      },
+    });
+    try {
+      const result = await value.agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+      expect(result).toMatchObject({ content: [{ text: url }, { text: expect.stringContaining("refs are current") }, { text: expect.stringContaining("Ready") }] });
+      expect(events).toEqual(["navigate", "tab_list", "cdp_url", ...(quick === "neither" ? [] : ["reply"]), "snapshot"]);
+    } finally {
+      unblock();
+    }
+  });
+
+  it("stops before requesting an opening snapshot if the turn ends during setup", async () => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/";
+    let stopped = false;
+    const commands: unknown[] = [];
+    const value = runtime({
+      steps: { ...steps, refs: () => new RefIndex() },
+      relayCommand: async (_spec, _session, command) => {
+        commands.push(command.action);
+        if (command.action === "navigate") return { success: true, data: { url } };
+        if (command.action === "tab_list") {
+          await Promise.resolve();
+          stopped = true;
+        }
+        return { success: false, data: null };
+      },
+    });
+    await expect(value.agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } }, () => {
+      if (stopped) throw new Error("Turn ended");
+    })).rejects.toThrow("Turn ended");
+    expect(commands).toEqual(["navigate", "tab_list", "cdp_url"]);
+  });
+
   it("keeps a verified page when its optional dialog read is unavailable", async () => {
     const { steps, engine } = connectedPage();
     const url = "https://example.com/";
