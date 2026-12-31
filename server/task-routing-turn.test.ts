@@ -60,4 +60,33 @@ describe("resolveTaskRoutedTurn", () => {
     expect(result.selection?.model).toBe("claude-opus-5");
     expect(result.taskRoute?.reason).toBe("task-advanced");
   });
+
+  it("still skips a limited free tier when the classifier is unsure", async () => {
+    const config = { decider: { enabled: true, key: "tsk_test", jobs: { turnModel: true } } };
+    const decided = await resolveTaskRoutedTurn({
+      ...base, text: "thanks!", config, limited: (selection) => selection.model === "claude-haiku-4-5",
+      decider: { choose: vi.fn(async () => ({ ok: false })) } as unknown as Pick<Decider, "choose">,
+    });
+    expect(decided.taskRoute).toMatchObject({ tier: "daily", reason: "free-limit" });
+  });
+
+  it("still skips a free model that cannot see images when the classifier times out", async () => {
+    const blind = {
+      ...engine,
+      models: { ...catalog, options: catalog.options.map((option) => option.id === "claude-haiku-4-5" ? { ...option, imageInput: false as const } : option) },
+    } as unknown as ProviderInstance;
+    const config = { decider: { enabled: true, key: "tsk_test", jobs: { turnModel: true } } };
+    const decided = await resolveTaskRoutedTurn({
+      ...base, text: "what is in this picture?", images: 1, engines: () => blind, config,
+      decider: { choose: vi.fn(async () => { throw new Error("timeout"); }) } as unknown as Pick<Decider, "choose">,
+    });
+    expect(decided.selection?.model).not.toBe("claude-haiku-4-5");
+    expect(decided.taskRoute?.reason).toBe("capability");
+  });
+
+  it("does not offer an in-session escalate onto another instance's advanced model", async () => {
+    const other = { ...tiers, advanced: { instanceId: "anthropic", model: "claude-opus-5" } };
+    const result = await resolveTaskRoutedTurn({ ...base, tiers: other, text: "thanks!" });
+    expect(result.stepEscalate).toBeUndefined();
+  });
 });

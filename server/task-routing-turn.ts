@@ -63,17 +63,10 @@ export async function resolveTaskRoutedTurn(input: {
   let probability: number | undefined;
   if (turnModelReady(input.config)) {
     const decided = await decideTurnModel(input.decider, signals, input.signal);
-    if (!decided) {
-      const fallback = tiers.free ?? tiers.daily ?? tiers.advanced;
-      if (!fallback) return keep;
-      return {
-        route: { tier: null, model: fallback.selection.model, effort: fallback.selection.effort, variant: fallback.selection.variant },
-        selection: fallback.selection,
-        taskRoute: { model: fallback.facts.label, tier: fallback.name, reason: fallback.name === "free" ? "free" : "capability" },
-      };
+    if (decided) {
+      work = decided.tier;
+      probability = decided.probability;
     }
-    work = decided.tier;
-    probability = decided.probability;
   }
   const pick = chooseTaskTier({
     tiers, needsVision: input.images > 0, needsTools: work !== "light" || signals.priorTurnUsedTools,

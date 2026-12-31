@@ -1,11 +1,13 @@
 import { factsFor, TASK_TIER_ORDER, type ModelRouteFacts, type TaskRouteReason, type TaskTierName, type TaskWorkTier } from "../shared/model-routing.ts";
 import type { EffortLevel, ModelSelection } from "../shared/wire.ts";
-import type { ModelCatalog } from "./contracts.ts";
+import { TurnUsageLimitRefusedError, type ModelCatalog } from "./contracts.ts";
+import { USAGE_LIMIT } from "./drivers/retry.ts";
 import { classifyTurn, type TurnSignals } from "./turn-route.ts";
 
 export const TASK_ROUTE_MIN_PROBABILITY = 0.6;
 const LONG_SHARE = 0.6;
 const DEEP_ASK = /\b(debug|research|security|migrat|architect|prove|audit|root.?cause|refactor)\b/i;
+const LIMIT_TEXT = /(?:http\s*429|\b429\b\s*(?:too many requests|rate.?limit)|rate.?limit\s*(?:exceeded|reached)|quota\s*(?:exceeded|exhausted)|resource.?exhausted|too many requests)/i;
 
 export interface TierSlot {
   name: TaskTierName;
@@ -64,6 +66,26 @@ function firstOpen(input: ChooseTierInput, names: readonly TaskTierName[], allow
   return undefined;
 }
 
+function skipped(slot: TierSlot | undefined, input: ChooseTierInput): "missing" | "limited" | "capability" | "open" {
+  if (!slot) return "missing";
+  if (slot.limited) return "limited";
+  if (!capable(slot, input)) return "capability";
+  return "open";
+}
+
+function reasonForStart(start: TierSlot, input: ChooseTierInput): TaskRouteReason {
+  if (start.name === "free") return "free";
+  const free = skipped(input.tiers.free, input);
+  if (start.name === "daily") {
+    if (free === "capability") return "capability";
+    return "free-limit";
+  }
+  const daily = skipped(input.tiers.daily, input);
+  if (daily === "limited" && (free === "missing" || free === "limited" || free === "capability")) return "daily-limit";
+  if (free === "limited" && daily === "missing") return "free-limit";
+  return "capability";
+}
+
 /** Pure tier choice: pin wins, empty tiers are skipped, a limited free tier yields to daily, and a hard or failed
  * turn or a capability gap moves to the first later tier that can do the work. After a limit resets, free is open again. */
 export function chooseTaskTier(input: ChooseTierInput): ChooseTierResult | undefined {
@@ -76,18 +98,11 @@ export function chooseTaskTier(input: ChooseTierInput): ChooseTierResult | undef
     return { name: advanced.name, selection: advanced.selection, reason, facts: advanced.facts };
   }
   const start = firstOpen(input, TASK_TIER_ORDER, false);
-  if (start) {
-    const free = input.tiers.free;
-    const reason: TaskRouteReason = start.name === "free" ? "free"
-      : free?.limited ? "free-limit"
-      : free && !capable(free, input) ? "capability"
-      : start.name === "daily" ? "free-limit"
-      : "capability";
-    return { name: start.name, selection: start.selection, reason, facts: start.facts };
-  }
+  if (start) return { name: start.name, selection: start.selection, reason: reasonForStart(start, input), facts: start.facts };
   const held = firstOpen(input, TASK_TIER_ORDER, true);
   if (!held) return undefined;
-  return { name: held.name, selection: held.selection, reason: held.name === "daily" ? "free-limit" : "capability", facts: held.facts };
+  const reason: TaskRouteReason = held.name === "daily" ? "free-limit" : held.name === "advanced" ? "daily-limit" : "capability";
+  return { name: held.name, selection: held.selection, reason, facts: held.facts };
 }
 
 export function effortForWork(work: TaskWorkTier, levels: readonly EffortLevel[] | undefined, fixed?: EffortLevel): EffortLevel | undefined {
@@ -101,6 +116,10 @@ export function effortForWork(work: TaskWorkTier, levels: readonly EffortLevel[]
 }
 
 export function isLimitFailure(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? "");
-  return /\b429\b|rate.?limit|quota|usage limit|resource.?exhausted|too many requests/i.test(message);
+  if (error instanceof TurnUsageLimitRefusedError) return true;
+  if (!error || typeof error !== "object") return false;
+  const status = (error as { status?: unknown; statusCode?: unknown }).status ?? (error as { statusCode?: unknown }).statusCode;
+  if (status === 429) return true;
+  const message = error instanceof Error ? error.message : "";
+  return LIMIT_TEXT.test(message) || USAGE_LIMIT.test(message);
 }

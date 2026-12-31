@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+import type { TaskRouteReceipt } from "../../shared/model-routing";
 import { splitConversationalReplyParts, type ReplyPart } from "../../shared/reply-style";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, type BubbleJoin } from "./chat-bubble";
 import { streamedReply } from "@/state/live-reply";
@@ -68,7 +69,7 @@ const TASK_ROUTE_TIER: Record<string, LocaleKey> = {
   free: "botPanel.model.taskRouting.free", daily: "botPanel.model.taskRouting.daily", advanced: "botPanel.model.taskRouting.advanced", pin: "chat.taskRoute.pin",
 };
 
-export function QuickModelNote({ model, route }: { model?: string; route?: { model: string; tier?: string; effort?: string; reason: string; probability?: number } }) {
+export function QuickModelNote({ model, route }: { model?: string; route?: TaskRouteReceipt }) {
   if (route) {
     const reason = t(TASK_ROUTE_REASON[route.reason] ?? "chat.taskRoute.free");
     const tier = route.tier ? t(TASK_ROUTE_TIER[route.tier] ?? "botPanel.model.taskRouting.free") : "";
