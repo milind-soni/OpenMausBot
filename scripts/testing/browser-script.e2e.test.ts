@@ -133,29 +133,32 @@ describe("a browser script on agent-browser and its Chrome", () => {
 
   run("returns late dialog fields in the first view and leaves an identical background field alone", async () => {
     let snapshots = 0;
-    let insert = false;
+    let arrival = "present";
     const dialog = '<section role="dialog"><input aria-label="Find"></section>';
     const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
       const reply = await relayCommand(spec, session, command, ms);
-      if (command.action === "snapshot" && ++snapshots === 1 && insert) {
-        const script = `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(dialog)})`;
+      if (command.action === "snapshot" && ++snapshots === 1 && arrival !== "present") {
+        const script = arrival === "modal"
+          ? 'document.body.insertAdjacentHTML("beforeend", \'<dialog><input aria-label="Find"></dialog>\'); document.querySelector("dialog").showModal()'
+          : `document.body.insertAdjacentHTML("beforeend", ${JSON.stringify(dialog)})`;
         expect((await relayCommand(spec, session, { action: "evaluate", script }, ms)).success).toBe(true);
       }
       return reply;
     });
     try {
       await host.call("agent_browser_open", { url: host.fx.page("/warm-input", "<title>Ready</title>") });
-      for (const late of [true, false]) {
-        insert = late;
+      for (const mode of ["modal", "late", "present"]) {
+        arrival = mode;
+        const late = mode !== "present";
         snapshots = 0;
-        const path = late ? "/late-input" : "/existing-input";
+        const path = "/" + mode + "-input";
         const url = host.fx.page(path, '<title>Search</title><input aria-label="Find" value="Keep">' + (late ? "" : dialog));
         const tree = textOf(await host.call("agent_browser_open", { url }));
         const refs = Array.from(tree.matchAll(/textbox "Find".*?ref=(e\d+)/gu), m => m[1]);
-        expect(refs, tree).toHaveLength(2);
+        expect(refs, tree).toHaveLength(mode === "modal" ? 1 : 2);
         expect(snapshots).toBe(late ? 2 : 1);
         expect(host.fx.requests.filter(request => request.endsWith(path))).toHaveLength(1);
-        const fill = await host.call("agent_browser_fill", { selector: "@" + refs[1], text: "Invoices" });
+        const fill = await host.call("agent_browser_fill", { selector: "@" + refs.at(-1), text: "Invoices" });
         expect(fill.isError, textOf(fill)).not.toBe(true);
         const values = await host.call("agent_browser_eval", { script: 'Array.from(document.querySelectorAll("input"), field => field.value)' });
         expect(JSON.parse(textOf(values))).toEqual(["Keep", "Invoices"]);
@@ -743,6 +746,89 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(answer.isError, textOf(answer)).not.toBe(true);
     const read = await call("agent_browser_eval", { script: "[entry.value, location.hash]" });
     expect(JSON.parse(textOf(read))).toEqual(["Ames", "#details"]);
+  }, 30_000);
+
+  run("presses the rendered contents of a link in an open shadow root", async () => {
+    const url = fx.page("/contents-link", `<!doctype html><title>Ready</title><div id="host"></div>
+      <button onpointerdown="document.title='Wrong'">Details</button><script>
+        host.attachShadow({ mode: "open" }).innerHTML =
+          '<a id="more" style="display:contents" href="#details"><span style="display:flex">Details</span></a>';
+      </script>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /link "Details".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const reply = await call("agent_browser_click", { selector: "@" + ref });
+    expect(reply.isError, textOf(reply)).not.toBe(true);
+    const read = await call("agent_browser_eval", { script: "[document.title, location.hash]" });
+    expect(JSON.parse(textOf(read))).toEqual(["Ready", "#details"]);
+  }, 30_000);
+
+  run("keeps background controls and fields with button roles from hiding a closed input", async () => {
+    for (const [id, background, modal] of [
+      ["input", '<input role="button" aria-label="Other">', false],
+      ["editable", '<div role="button" contenteditable>Other</div>', false],
+      ["background", '<div role="textbox" aria-label="Name">Other</div>', true],
+      ["select", '<select><option>Other</option></select>', true],
+    ] as const) {
+      const url = fx.page("/focused-" + id, `<!doctype html><title>Ready</title>${background}
+        <dialog id="front"><button autofocus>Cancel</button><div id="host"></div></dialog>
+        <script>
+          const root = host.attachShadow({ mode: "closed" });
+          root.innerHTML = '<input aria-label="Name">';
+          root.addEventListener("input", () => document.title = root.querySelector("input").value);
+          front.${modal ? "showModal" : "show"}();
+        </script>`);
+      const tree = textOf(await call("agent_browser_open", { url }));
+      const ref = /textbox "Name".*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      const fill = await call("agent_browser_fill", { selector: "@" + ref, text: "Ames" });
+      expect(fill.isError, id + " " + textOf(fill)).not.toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ames"');
+    }
+  }, 30_000);
+
+  run("follows focus into a closed dialog without trusting a later change of record", async () => {
+    const url = fx.page("/focused-closed", `<!doctype html><title>Ready</title>
+      <input aria-label="Name" value="keep"><main tabindex="0"></main><script>
+        const root = document.querySelector("main").attachShadow({ mode: "closed" });
+        root.innerHTML = '<dialog><article><h2>First</h2><input aria-label="Name"></article></dialog>';
+        root.addEventListener("input", () => document.title = root.querySelector("input").value);
+        window.change = () => { root.querySelector("h2").textContent = "Second"; };
+        root.querySelector("dialog").showModal();
+      </script>`);
+    const refFrom = (tree: string) => {
+      const ref = /textbox "Name".*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      return "@" + ref;
+    };
+    const selector = refFrom(textOf(await call("agent_browser_open", { url })));
+    await call("agent_browser_eval", { script: "window.change()" });
+    expect((await call("agent_browser_fill", { selector, text: "Wrong" })).isError).toBe(true);
+    const fresh = refFrom(textOf(await call("agent_browser_snapshot", { compact: true })));
+    const result = await call("agent_browser_fill", { selector: fresh, text: "Ames" });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    const read = await call("agent_browser_eval", { script: '[document.title, document.querySelector("input").value]' });
+    expect(JSON.parse(textOf(read))).toEqual(["Ames", "keep"]);
+  }, 30_000);
+
+  run("counts visible custom textboxes without hiding a closed component's field", async () => {
+    const url = fx.page("/custom-fields", `<!doctype html><title>Ready</title>
+      <span role="textbox" aria-label="Code">Example</span>
+      <div role="textbox" aria-label="Name" style="display:none"></div>
+      <div inert><span role="textbox" aria-label="Name">Other</span></div>
+      <div aria-hidden="true"><span role="textbox" aria-label="Name">Other</span></div>
+      <span role="textbox" contenteditable aria-label="Description"></span>
+      <div id="target"></div><script>
+        const root = target.attachShadow({ mode: "closed" });
+        root.innerHTML = '<input aria-label="Name">';
+        root.addEventListener("input", () => document.title = root.querySelector("input").value);
+      </script>`);
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /textbox "Name".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const reply = await call("agent_browser_fill", { selector: "@" + ref, text: "Ames" });
+    expect(reply.isError, textOf(reply)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"Ames"');
   }, 30_000);
 
   run("keeps a closed component's field tied to the record in the snapshot", async () => {

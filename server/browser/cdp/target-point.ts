@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { actionCaption, ACTION_DETAILS, ACTION_SELECTOR, CONTROL_SELECTOR, type AXName } from "./controls.ts";
+import { actionCaption, ACTION_DETAILS, ACTION_SELECTOR, CONTENT_RECTS, CONTROL_SELECTOR, type AXName } from "./controls.ts";
 import { DriverError, isGone, messageOf } from "./errors.ts";
 import { callOnNode, valueInWorld } from "./evaluate.ts";
 import type { FrameTree } from "./frames.ts";
@@ -124,6 +124,7 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
   const labelable = this.matches("input[type=checkbox], input[type=radio]");
   const rects = () => {
     const boxes = Array.from(this.getClientRects());
+    if (!boxes.length && !labelable && this.matches(control)) return (${CONTENT_RECTS})(this);
     if (labelable) for (const label of this.labels || []) boxes.push(...label.getClientRects());
     return boxes.filter(r => r.width * r.height > .99);
   };
@@ -203,7 +204,7 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
     if (this.matches('[role="combobox"]') && child.matches('input,[role=textbox]')) return true;
     if (this.matches(control) && !(this.matches("a[href]") && child.matches("button"))) return false;
     const a = this.getBoundingClientRect(), b = child.getBoundingClientRect();
-    return b.left <= a.left + 1 && b.top <= a.top + 1 && b.right >= a.right - 1 && b.bottom >= a.bottom - 1;
+    return a.width > 0 && a.height > 0 && b.left <= a.left + 1 && b.top <= a.top + 1 && b.right >= a.right - 1 && b.bottom >= a.bottom - 1;
   };
   const receives = hit => {
     if (hit && !this.matches(control) && this.closest(control) === hit && getComputedStyle(this).pointerEvents === "none") return true;

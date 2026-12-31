@@ -2,7 +2,7 @@ import { TransportError } from "../browser-lost-call.ts";
 import { daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET } from "../browser-tool-shape.ts";
 import type { RelayCommand } from "../browser-runtime.ts";
 import type { CdpSession } from "./cdp/connection.ts";
-import { ACTION_LABEL, ACTION_ROLE, ACTION_SELECTOR, FIELD_LABEL, FIELD_ROLES } from "./cdp/controls.ts";
+import { ACTION_LABEL, ACTION_ROLE, ACTION_SELECTOR, FIELD_LABEL, FIELD_ROLES, VISIBLE_CONTROL } from "./cdp/controls.ts";
 
 type PageCommand = { action: "navigate"; url: string } | { action: "snapshot"; compact: boolean; interactive: true };
 
@@ -65,7 +65,7 @@ const OPENING_CONTROLS = `(() => {
   };
   visit(document, false);
   const actions = '${dialogSelector}';
-  const visible = node => node.checkVisibility({ visibilityProperty: true }) && !node.closest(hidden);
+  const visible = node => (${VISIBLE_CONTROL})(node) && !node.closest(hidden);
   const label = ${ACTION_LABEL};
   const fieldLabel = ${FIELD_LABEL};
   const fields = new Set(${JSON.stringify(dialogFields)});

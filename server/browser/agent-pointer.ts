@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { confirmToggle, needsToggle, untilDialog } from "./cdp/actions.ts";
 import { Dialogs } from "./cdp/dialogs.ts";
 import type { CdpSession } from "./cdp/connection.ts";
-import { ACTION_DETAILS, ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR, FIELD_BINDING, FIELD_ROLES, FIELD_SELECTOR, SNAPSHOT_INDEX as INDEX } from "./cdp/controls.ts";
+import { ACTION_DETAILS, ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR, FIELD_BINDING, FIELD_ROLES, FIELD_SELECTOR, SNAPSHOT_INDEX as INDEX, VISIBLE_CONTROL } from "./cdp/controls.ts";
 import { callInWorld, callOnNode, resolveInWorld, valueInWorld } from "./cdp/evaluate.ts";
 import { DriverError, isGone } from "./cdp/errors.ts";
 import { type agentBrowserText, selectorProbe, targetRefusal } from "./agent-selector.ts";
@@ -128,7 +128,7 @@ async function prepareEmbedded(frames: FrameTree) {
 
 const HIDDEN = '[inert],[aria-hidden="true" i]';
 const VISIBLE_ACTION = `element => {
-  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) return null;
+  if (!(${VISIBLE_CONTROL})(element) || element.closest('${HIDDEN}')) return null;
   return (${ACTION_DETAILS})(element);
 }`;
 const SAME_TARGET = `function (id, box, token) {
@@ -260,16 +260,23 @@ export async function shadowFieldRef(command: AgentCommand, url: string, selecto
   }
 }
 
-const SHADOW_HOSTS = `function (token, ...roots) {
+const CAN_HOST = `node => node.localName.includes("-") || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(node.localName)`;
+
+const SHADOW_HOSTS = `function (token, focusedOnly, ...roots) {
   const index = globalThis[${INDEX}];
   if (index?.token !== token) return;
+  if (focusedOnly) {
+    const host = index.focusHost?.deref();
+    return host?.isConnected ? [host] : [];
+  }
   const hosts = [];
+  const canHost = ${CAN_HOST};
   const visit = root => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!index.nodes.has(node)) continue;
       if (node.shadowRoot) visit(node.shadowRoot);
-      else if (node.localName.includes("-") || /^(article|aside|blockquote|body|div|footer|h[1-6]|header|main|nav|p|section|span)$/.test(node.localName)) hosts.push(node);
+      else if (canHost(node)) hosts.push(node);
     }
   };
   if (!roots.length) visit(document);
@@ -282,7 +289,7 @@ const SHADOW_HOSTS = `function (token, ...roots) {
 }`;
 
 // Chrome 151 exposes a host's shadow root ID in the shallow serialization, even for a closed root.
-async function indexClosedRoots(frames: FrameTree, frameId: string, token: string, signal: AbortSignal) {
+async function indexClosedRoots(frames: FrameTree, frameId: string, token: string, signal: AbortSignal, focusedOnly: boolean) {
   type Host = { value?: { shadowRoot?: { value?: { mode?: string; backendNodeId?: number } } } };
   const objectGroup = "omb-roots-" + token;
   await frames.inWorld(frameId, async (session, contextId) => {
@@ -295,7 +302,7 @@ async function indexClosedRoots(frames: FrameTree, frameId: string, token: strin
         if (ids.length && !roots.length) continue;
         const { result } = await session.send<{ result: { deepSerializedValue?: { value?: Host[] } } }>("Runtime.callFunctionOn", {
           executionContextId: contextId, objectGroup, functionDeclaration: SHADOW_HOSTS,
-          arguments: [{ value: token }, ...roots],
+          arguments: [{ value: token }, { value: focusedOnly && !ids.length }, ...roots],
           serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
         });
         for (const host of result.deepSerializedValue?.value ?? []) {
@@ -310,7 +317,7 @@ async function indexClosedRoots(frames: FrameTree, frameId: string, token: strin
 }
 
 function indexDocument(frames: FrameTree, frameId: string, token: string) {
-  return valueInWorld<{ loadingUrl: string | null; counts: Record<string, number> }>(frames, frameId, `(function capture(document, token) {
+  return valueInWorld<{ loadingUrl: string | null; counts: Record<string, number>; focusHost: boolean }>(frames, frameId, `(function capture(document, token) {
     const location = document.location;
     const nodes = new WeakSet();
     const records = new WeakMap();
@@ -319,18 +326,34 @@ function indexDocument(frames: FrameTree, frameId: string, token: string) {
     const identity = ${FIELD_BINDING};
     const describe = ${VISIBLE_ACTION};
     const owners = [];
+    let focus = document.activeElement;
+    let modal = focus?.closest("dialog:modal");
+    while (focus?.shadowRoot?.activeElement) {
+      focus = focus.shadowRoot.activeElement;
+      modal = focus.closest("dialog:modal") || modal;
+    }
+    if (!modal && (!focus || focus === document.body)) modal = document.querySelector("dialog:modal");
     const counts = Object.create(null);
+    const count = (element, role, amount = 1) => {
+      if (!modal || modal.contains(element)) counts[role] = (counts[role] || 0) + amount;
+    };
+    const fieldRoles = new Set(${JSON.stringify([...FIELD_ROLES])});
     const collect = root => {
-      for (const element of root.querySelectorAll("select,iframe,input,textarea,[contenteditable]")) {
+      for (const element of root.querySelectorAll("select,iframe,input,textarea,[contenteditable],:is(div,span)[role=textbox i]")) {
         if (element.localName === "select" || element.localName === "iframe") {
           if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) continue;
           if (element.localName === "iframe") owners.push(new WeakRef(element));
           else {
-            counts.option = (counts.option || 0) + element.options.length;
-            if (!element.multiple && element.size <= 1) counts.field = (counts.field || 0) + 1;
+            count(element, "option", element.options.length);
+            if (!element.multiple && element.size <= 1) count(element, "field");
           }
-        } else if (element.matches('${FIELD_SELECTOR}') && !element.closest('[hidden],${HIDDEN}')) {
-          if (element.checkVisibility({ visibilityProperty: true })) counts.field = (counts.field || 0) + 1;
+        } else if (!element.closest('[hidden],${HIDDEN}')) {
+          const editable = element.matches('${FIELD_SELECTOR}');
+          const role = element.getAttribute("role")?.trim().toLowerCase();
+          if ((role ? fieldRoles.has(role) : editable) && element.checkVisibility({ visibilityProperty: true })) {
+            count(element, "field");
+          }
+          if (!editable) continue;
           const key = identity(element);
           fields.set(element, key);
           replacements.set(key, replacements.has(key) ? null : new WeakRef(element));
@@ -345,13 +368,14 @@ function indexDocument(frames: FrameTree, frameId: string, token: string) {
         const details = describe(element);
         if (!details) continue;
         records.set(element, details.identity);
-        const role = details.role.toLowerCase();
-        counts[role] = (counts[role] || 0) + 1;
+        count(element, details.role.toLowerCase());
       }
     };
     collect(document);
-    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, owners, capture };
-    return { loadingUrl: document.readyState === "complete" ? null : location.href, counts };
+    const focusHost = focus && focus !== document.body && !focus.shadowRoot && !focus.isContentEditable &&
+      (${CAN_HOST})(focus) ? new WeakRef(focus) : undefined;
+    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, owners, capture, focusHost };
+    return { loadingUrl: document.readyState === "complete" ? null : location.href, counts, focusHost: !!focusHost };
   })(document, ${JSON.stringify(token)})`, { readOnly: false });
 }
 
@@ -381,7 +405,8 @@ const INDEX_FRAME_OWNERS = `function (token) {
     try {
       const child = frame.contentDocument;
       if (child && !frame.hasAttribute("sandbox") && location.origin !== "null" && child.location.origin === location.origin) {
-        counts = index.capture(child, token).counts;
+        const captured = index.capture(child, token);
+        if (!captured.focusHost) counts = captured.counts;
       }
     } catch {}
     owners.push([frame, JSON.stringify({ name, rect: [x, y, width, height], counts })]);
@@ -444,11 +469,12 @@ async function indexFrames(
     if (!target || signal.aborted) return;
     const { frameId, frameOwner } = target;
     const token = randomUUID();
-    const { counts } = await indexDocument(frames, frameId, token);
+    const { counts, focusHost } = await indexDocument(frames, frameId, token);
     const child = { ...anchor, token, frameOwner };
     for (const ref of refs) bindAnchor(ref, child);
-    if (!signal.aborted && refs.some(ref => !takeRole(counts, ref.role.toLowerCase()))) {
-      await indexClosedRoots(frames, frameId, token, signal);
+    const missing = refs.some(ref => !takeRole(counts, ref.role.toLowerCase()));
+    if (!signal.aborted && (missing || focusHost)) {
+      await indexClosedRoots(frames, frameId, token, signal, !missing);
     }
   }));
 }
@@ -466,7 +492,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal, c
   const frames = new FrameTree(session, tree.frame.id);
   frames.adopt(tree);
   const token = randomUUID();
-  const { loadingUrl, counts } = await indexDocument(frames, tree.frame.id, token);
+  const { loadingUrl, counts, focusHost } = await indexDocument(frames, tree.frame.id, token);
   const review = await check?.(session, await frames.world(tree.frame.id), loadingUrl).catch(() => undefined);
   const bind = async (refs: Iterable<[string, NativeRef]>) => {
     const anchor = { tab, loader, token };
@@ -488,7 +514,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal, c
     }
     if (signal.aborted) return;
     await Promise.all([
-      missing && indexClosedRoots(frames, tree.frame.id, token, signal).catch(() => {}),
+      (missing || focusHost) && indexClosedRoots(frames, tree.frame.id, token, signal, !missing).catch(() => {}),
       children.size && indexFrames(frames, command, children, names, anchor, signal).catch(() => {}),
     ]);
   };

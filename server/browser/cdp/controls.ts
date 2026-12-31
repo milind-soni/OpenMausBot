@@ -9,6 +9,18 @@ export const CONTROL_SELECTOR = [
   ...Array.from(INTERACTIVE, (role) => `[role~="${role}" i]`),
 ].join(",");
 
+export const CONTENT_RECTS = `element => {
+  if (!element.firstChild) return [];
+  const style = getComputedStyle(element);
+  if (style.display !== "contents" || style.visibility !== "visible") return [];
+  const range = element.ownerDocument.createRange();
+  range.selectNodeContents(element);
+  return Array.from(range.getClientRects()).filter(rect => rect.width * rect.height > .99);
+}`;
+
+export const VISIBLE_CONTROL = `element => element.checkVisibility({ visibilityProperty: true }) ||
+  (!element.closest("[hidden]") && (${CONTENT_RECTS})(element).length > 0)`;
+
 export const BUTTON_TEXT = `element => {
   if (!element.firstElementChild || !element.querySelector('[role="tooltip"], [aria-hidden="true" i]')) return element.innerText || element.textContent || "";
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);

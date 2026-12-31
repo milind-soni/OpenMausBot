@@ -391,6 +391,21 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("[document.title,location.hash]")).toEqual(["Log!", ""]);
   });
 
+  it("uses a rendered child when the link has display contents", async () => {
+    await page.navigate(fx.page("/link-contents", `<!doctype html><title>Ready</title>
+      <a id="link" href="#info" style="display:contents"><span>Details</span></a>
+      <button onclick="document.title='Wrong'">Details</button>`));
+    await page.click({ selector: "#link" }, { timeoutMs: 500 });
+    expect(await page.evaluate("[document.title, location.hash]")).toEqual(["Ready", "#info"]);
+  });
+
+  it("refuses an independent action nested inside a display contents target", async () => {
+    await page.navigate(fx.page("/link-nested", `<!doctype html><title>Ready</title>
+      <a id="link" href="#info" style="display:contents"><button onpointerdown="document.title='Wrong'">Remove</button></a>`));
+    await expect(page.click({ selector: "#link" }, { timeoutMs: 300 })).rejects.toThrow();
+    expect(await page.evaluate("[document.title, location.hash]")).toEqual(["Ready", ""]);
+  });
+
   it("allows a disclosure to expand and attach its panel on press", async () => {
     await page.navigate(fx.page("/expand", `<!doctype html><title>Ready</title>
       <button id="details" aria-expanded="false" onclick="if(event.isTrusted)document.title='Opened'">Details</button>

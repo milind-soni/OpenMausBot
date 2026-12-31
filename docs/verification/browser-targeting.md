@@ -53,7 +53,17 @@ startup actions twice.
 Also insert a dialog with a field after the first snapshot. Give it the same
 accessible name as a field in the background. Fill the dialog field by its
 new reference, then check both values. Repeat with the dialog already visible
-and with it hidden. Neither case should require another snapshot.
+and with it hidden. A nonmodal dialog that is already present should need
+only one snapshot. A native modal can hide an identically named background
+field from the accessibility tree. In that case allow one extra snapshot
+and check that the page was requested only once.
+
+Place the field inside a closed shadow root, then open a native modal around
+it. Repeat with the dialog itself inside a closed component. Give the host a
+tab index and leave a field with the same name on the page behind the modal.
+Include a custom textbox, a select menu and an editable button in the
+background. Verify the actual input event inside the component, reject a
+changed record and confirm that a fresh reference works.
 
 Test the deadline with a script that runs after parsing, a parser-blocking
 script, an image, and a navigation away. When a visible document has finished
@@ -102,6 +112,11 @@ panel as it expands should still get its click. Keep these cases separate from
 refusals before any input was sent. Hold the release for 400 ms and separately
 delay reading the result for 400 ms. Both should report the change. Also
 include slow handlers that leave the destination unchanged.
+
+A link with `display: contents` has no box of its own. Check the text, an
+icon and a wrapped caption as separate targets. Include a partial cover and
+an offscreen link in a scrollable panel. A nested button that fills the
+link should receive no input when the link is requested.
 
 For controls that move on pointer entry, record the control's bounds at
 pointer-down and click. Verify both the target and its final position.
