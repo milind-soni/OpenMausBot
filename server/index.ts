@@ -2434,7 +2434,7 @@ const selectionContext = {
   company: (instanceId: string) => managedDesktop.owns(instanceId) || cloudCredit?.owns(instanceId) === true,
   refusal: (instance: SelectableInstance) => policyModelRefusal(instance) ?? heldKeys?.refusal(instance.instanceId),
   answered: (instance: SelectableInstance) => testedAi.answered(instance), // what its test message showed (server/tested-ai.ts)
-  replacement: (model: string, instanceId: string) => openAIReplacement((providerConfigs()[instanceId]?.config as { url?: unknown } | undefined)?.url, model),
+  replacement: (model: string, instanceId: string) => openAIReplacement((providerConfigs()[instanceId]?.config as { url?: unknown } | undefined)?.url, model), standIn: (model: string, instanceId: string) => registry.get(instanceId)?.standInModel?.(model),
 };
 
 async function refreshUnsetModelSelections(instances?: readonly SelectableInstance[], read = testedAi.read()): Promise<void> {
