@@ -222,7 +222,7 @@ export class AgentHost {
       existing.mcpServers = mcpServers;
       return;
     }
-    // Neither option is kept on the agent (Cursor SDK 1.5.3), so a session that ran under another selection resumes as a new agent.
+    // Neither option is kept on the agent (Cursor SDK 1.7.0), so a session that ran under another selection resumes as a new agent.
     if (existing) this.discard(sessionId, existing);
     const model = this.options.defaultModel;
     let agent: SDKAgent;

@@ -1,4 +1,4 @@
-// Account reads for a Grok Build key, on the same HTTP routes `@cursor/sdk` 1.5.3 uses, so no engine has to start:
+// Account reads for a Grok Build key, on the same HTTP routes `@cursor/sdk` 1.7.0 uses, so no engine has to start:
 // the model list and identity (`Cursor.models.list()`, `Cursor.me()`). The key only ever rides in request headers,
 // and no redirect is followed with it. MausBot does not read the account's usage: Cursor's dashboard shows it.
 import type { ModelCatalog } from "../../contracts.ts";
@@ -10,7 +10,7 @@ export type AccountFetch = (url: string, init: { method?: "GET" | "POST"; header
 
 const TIMEOUT_MS = 10_000;
 
-/** The codes Grok Build's servers give an account whose plan cannot run apps like MausBot, as `@cursor/sdk` 1.5.3 names
+/** The codes Grok Build's servers give an account whose plan cannot run apps like MausBot, as `@cursor/sdk` 1.7.0 names
  * them: `plan_required` from api.cursor.com (403 "[plan_required] Cloud Agent is not available for free users. Please
  * upgrade to Pro."), and the run errors `PRO_USER_ONLY` and `FREE_TIER_UPGRADE_REQUIRED`. */
 const PLAN_REFUSALS: ReadonlySet<string> = new Set(["plan_required", "PRO_USER_ONLY", "FREE_TIER_UPGRADE_REQUIRED"]);
