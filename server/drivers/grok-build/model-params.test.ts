@@ -189,4 +189,22 @@ it("keeps both regular and Max variants that share identical parameters and pref
   expect(lowMax).toMatchObject({ variant: "context=1m,reasoning_effort=low,max", maxMode: true });
   expect(configureVariant(grid, lowRegular, "reasoning_effort", "high")).toMatchObject({ variant: "context=1m,reasoning_effort=high", maxMode: false });
   expect(configureVariant(grid, lowMax, "reasoning_effort", "high")).toMatchObject({ variant: "context=1m,reasoning_effort=high,max", maxMode: true });
+
+  const colliding = parseGrokBuildModelList([{
+    id: "collide",
+    displayName: "Collide",
+    variants: [
+      { displayName: "High Max Literal", params: params({ reasoning_effort: "high-max" }) },
+      { displayName: "High", params: params({ reasoning_effort: "high" }) },
+      { displayName: "High", params: params({ reasoning_effort: "high" }), isMaxMode: true },
+    ],
+  }]);
+  expect(colliding[0].variants?.map(({ id, isMaxMode }) => [id, isMaxMode === true])).toEqual([
+    ["high-max", false],
+    ["high", false],
+    ["high-max-2", true],
+  ]);
+  expect(matchGrokBuildSelection(colliding, { id: "collide", params: params({ reasoning_effort: "high-max" }) })).toMatchObject({ variant: "high-max", maxMode: false });
+  expect(matchGrokBuildSelection(colliding, { id: "collide", params: params({ reasoning_effort: "high" }) })).toMatchObject({ variant: "high", maxMode: false });
+  expect(matchGrokBuildSelection(colliding, { id: "collide", params: params({ reasoning_effort: "high" }), maxMode: true })).toMatchObject({ variant: "high-max-2", maxMode: true });
 });
