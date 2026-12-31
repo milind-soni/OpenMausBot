@@ -276,7 +276,10 @@ export type RuntimeEvent = RuntimeEventBase &
         /** the model never received this turn's prompt */
         unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
-        text?: ServerText }
+        text?: ServerText;
+        /** What notifications and a Cloud's rows say in place of `message`, when that is the vendor's own words: they
+         * can name the account. */
+        shared?: { message: string; text: ServerText } }
     /** Something the person should know that did not fail the turn — for
      * example, a saved model the engine no longer offers was replaced. */
     | { type: "runtime.notice"; message: string; text?: ServerText }

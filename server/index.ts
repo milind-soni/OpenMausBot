@@ -6426,7 +6426,7 @@ bus.subscribe((event: RuntimeEvent) => {
         break;
       }
       logFailedTurn(event); landParkedFiles(); // above the failure row, which stays the last, retryable line
-      pushMessage({ role: "bot", kind: "activity", tool: failedTurnTool(event.message, event) });
+      pushMessage({ role: "bot", kind: "activity", tool: failedTurnTool(...cloudSignIn.failureWords(event)) });
       if (event.setup && bot) setupRecovery.failed(bot.id, event.threadId);
       break;
     case "thread.token-usage.updated":

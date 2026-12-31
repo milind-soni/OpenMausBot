@@ -12092,7 +12092,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot belum dapat menggunakan komputer ini — pastikan OpenMausBot memiliki izin yang dimintanya, lalu mulai ulang",
   "serverError.computer.notReadyDetail": "OpenMausBot belum dapat menggunakan komputer ini — {reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot belum dapat menggunakan komputer ini — {reason}. Buka ulang OpenMausBot setelah memberikan izin macOS yang belum ada.",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot menolak permintaan ini untuk akun yang sedang masuk. Periksa paket Copilot dan kuota permintaan premiumnya, lalu coba lagi.",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot menolak permintaan ini untuk akun yang sedang masuk. Periksa paket Copilot, kuota permintaan premium, dan kebijakan organisasinya, lalu coba lagi.",
   "chat.notice.commandCodeAccountRefused": "Command Code menolak permintaan ini untuk akun yang sedang masuk. Periksa paket dan kreditnya di commandcode.ai, lalu coba lagi.",
   "chat.notice.kiroAccountRefused": "Kiro menolak permintaan ini untuk akun yang sedang masuk. Periksa paket Kiro dan kreditnya, lalu coba lagi.",
   "chat.notice.grokBuildPaidPlan": "Grok Build memerlukan paket berbayar. Tingkatkan akun ini atau masuk dengan akun lain.",

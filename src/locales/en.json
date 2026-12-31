@@ -12828,7 +12828,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot can't use this computer yet — make sure OpenMausBot has the permissions it asks for, then restart it",
   "serverError.computer.notReadyDetail": "OpenMausBot can't use this computer yet — {reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot can't use this computer yet — {reason}. Relaunch OpenMausBot after granting the missing macOS permission.",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot refused this request for the signed-in account. Check its Copilot plan and premium request allowance, then try again.",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot refused this request for the signed-in account. Check its Copilot plan, premium request allowance and organization policies, then try again.",
   "chat.notice.commandCodeAccountRefused": "Command Code refused this request for the signed-in account. Check its plan and credits on commandcode.ai, then try again.",
   "chat.notice.kiroAccountRefused": "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.",
   "chat.notice.grokBuildPaidPlan": "Grok Build needs a paid plan. Upgrade this account or sign in with a different one.",

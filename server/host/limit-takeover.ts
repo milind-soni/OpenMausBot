@@ -452,7 +452,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       }
       // ACP answers a stopped prompt as a completed turn, so only a turn that was not stopped says the model works.
       else if (event.type === "turn.completed" && event.ok && event.stopReason !== "cancelled") worked(botId, selection);
-      else if (event.type === "turn.completed" && signedOutStop(event.stopReason, said?.message)) noteSignedOut(selection.instanceId, said?.accountRefused ? said.message : undefined);
+      else if (event.type === "turn.completed" && signedOutStop(event.stopReason, said?.message)) noteSignedOut(selection.instanceId, said?.accountRefused ? (said.shared ?? said).message : undefined);
     },
     tell,
     moved,

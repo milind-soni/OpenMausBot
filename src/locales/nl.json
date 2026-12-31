@@ -11763,7 +11763,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot kan deze computer nog niet gebruiken — zorg dat OpenMausBot de gevraagde toestemmingen heeft en start het dan opnieuw",
   "serverError.computer.notReadyDetail": "OpenMausBot kan deze computer nog niet gebruiken — {reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot kan deze computer nog niet gebruiken — {reason}. Start OpenMausBot opnieuw nadat je de ontbrekende macOS-toestemming hebt gegeven.",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot heeft dit verzoek geweigerd voor het ingelogde account. Controleer het Copilot-abonnement en het tegoed voor premiumverzoeken en probeer het opnieuw.",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot heeft dit verzoek geweigerd voor het ingelogde account. Controleer het Copilot-abonnement, het tegoed voor premiumverzoeken en het beleid van de organisatie en probeer het opnieuw.",
   "chat.notice.commandCodeAccountRefused": "Command Code heeft dit verzoek geweigerd voor het ingelogde account. Controleer het abonnement en tegoed op commandcode.ai en probeer het opnieuw.",
   "chat.notice.kiroAccountRefused": "Kiro heeft dit verzoek geweigerd voor het ingelogde account. Controleer het Kiro-abonnement en tegoed en probeer het opnieuw.",
   "chat.notice.grokBuildPaidPlan": "Grok Build vereist een betaald abonnement. Upgrade dit account of log in met een ander account.",

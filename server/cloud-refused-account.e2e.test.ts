@@ -1,5 +1,5 @@
-// A real Cloud home (My Cloud) whose bots run on Devin, a stand-in CLI: an account Devin refuses keeps Devin's own reason,
-// with a backup AI and without one, and an account that is not signed in there is still called that.
+// A real Cloud home (My Cloud) whose bots run on Devin and GitHub Copilot, both stand-ins: a refused account is called
+// that, with a backup AI and without one, and an account that is not signed in there is still called that.
 import { randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -15,6 +15,7 @@ const SERVER_DIR = fileURLToPath(new URL("./", import.meta.url));
 const HOST = "omb-t-7a6b5c4d3e2f.fly.dev";
 const EDGE = { host: HOST, "x-forwarded-for": "203.0.113.9", "x-forwarded-proto": "https", origin: `https://${HOST}` };
 const REFUSED = "Devin refused this request for the signed-in account. Check its Devin plan and credits, then try again.";
+const SSO = "octocat must grant your token access to the acme-example organization.";
 const secret = randomBytes(32).toString("base64url");
 let home = "", base = "", log = "", token = "";
 let child: ChildProcess | undefined;
@@ -53,11 +54,17 @@ beforeAll(async () => {
   };
   const devin = (displayName: string, environment: Record<string, string>) => ({ driver: "devinAgent", displayName, config: { cli: join(SERVER_DIR, "testing", "fake-acp-cli.ts") },
     environment: { FAKE_ACP_MODELS: "auto", FAKE_ACP_MODES: "accept-edits,smart,ask,plan,bypass", ...environment } });
+  const copilotCli = join(home, "copilot.cjs");
+  writeFileSync(copilotCli, '#!/usr/bin/env node\nconsole.log("GitHub Copilot CLI 1.0.129.");\n', { mode: 0o755 });
+  const copilot = (fail: object) => ({ driver: "copilotAgent", displayName: "GitHub Copilot", config: { cli: copilotCli },
+    environment: { FAKE_COPILOT: JSON.stringify({ account: { login: "octocat" }, turns: { hello: [{ fail }] } }) } });
   writeFileSync(join(data, "config.json"), JSON.stringify({ automaticRecovery: { enabled: false }, instances: {
     refused: devin("Devin", { WINDSURF_API_KEY: "engine-fixture-key", ...failure("refused.json", { code: -32603, message: "Internal error",
       data: { details: "API error (status 402 Payment Required): Your plan has no credits left. Ask an admin to add more.", service: "session", errorName: "APIError" } }) }),
     out: devin("Devin", failure("out.json", { code: -32000, message: "Please log in to use Devin. Use `/login` to authenticate again." })),
     spare: devin("Spare", { WINDSURF_API_KEY: "engine-fixture-key" }),
+    copilotRefused: copilot({ errorType: "authorization", message: SSO, statusCode: 403 }),
+    copilotExpired: copilot({ errorType: "authentication", message: "Your token has expired.", remediation: "sign_in", statusCode: 401 }),
   } }));
   const port = await freePortBlock([0, 1]);
   base = `http://127.0.0.1:${port}`;
@@ -65,6 +72,7 @@ beforeAll(async () => {
   child = spawn(process.execPath, ["--import", offline, join(SERVER_DIR, "index.ts")], { cwd: join(SERVER_DIR, ".."), stdio: ["ignore", "pipe", "pipe"], env: {
     ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
     PATH: process.env.PATH, HOME: home, USERPROFILE: home, OMB_DATA_DIR: data, OMB_PORT: String(port), OMB_WEBHOOK_PORT: String(port + 1),
+    VITEST: "1", OMB_COPILOT_TEST_SDK: join(SERVER_DIR, "testing", "fake-copilot-sdk.ts"),
     OMB_CLOUD_ROLE: "home", OMB_CLOUD_MACHINE_ID: "7d6c5b4a-3f2e-4d1c-8b0a-9f8e7d6c5b4a", OMB_CLOUD_ADMIN_URL: "https://cloud.example.test",
     OMB_CLOUD_BOOTSTRAP_SECRET: secret, OMB_PUBLIC_URL: `https://${HOST}`,
   } });
@@ -101,4 +109,19 @@ it("still says an AI that is not signed in there is not", async () => {
   const rows = await rowsOf("out");
   expect(rows[0]).toMatchObject({ name: expect.stringMatching(/^error: Devin isn't signed in on My Cloud yet\./) });
   expect(rows[1]).toMatchObject({ name: expect.stringMatching(/^notice: Devin isn't signed in on My Cloud yet\. Sign in in Settings → AI to use it\./) });
+}, 60_000);
+
+it("names no account in GitHub's refusal, with a backup and without one", async () => {
+  expect(await rowsOf("copilotRefused")).toEqual([{ name: expect.stringMatching(/^error: GitHub Copilot refused this request for the signed-in account\. Check its Copilot plan/), code: "chat.notice.copilotAccountRefused" }]);
+  expect((await rowsOf("copilotRefused", "spare")).slice(0, 2)).toEqual([
+    { name: "recovery: GitHub Copilot refused the signed-in account, so Spare took over.", code: "chat.notice.backupAccountRefused" },
+    "hello from fake acp",
+  ]);
+}, 60_000);
+
+it("asks for a new sign-in when GitHub no longer takes the one there", async () => {
+  expect(await rowsOf("copilotExpired")).toMatchObject([
+    { name: "error: GitHub Copilot isn't signed in on My Cloud yet." },
+    { name: expect.stringMatching(/^notice: GitHub Copilot isn't signed in on My Cloud yet\. Sign in in Settings → AI to use it\./) },
+  ]);
 }, 60_000);

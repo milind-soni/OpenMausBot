@@ -11796,7 +11796,7 @@
   "serverError.computer.permissionsThenRestart": "O OpenMausBot ainda não consegue usar este computador. Confira se o OpenMausBot tem as permissões que pede e reinicie o app.",
   "serverError.computer.notReadyDetail": "O OpenMausBot ainda não consegue usar este computador. Motivo: {reason}",
   "serverError.computer.notReadyMacPermission": "O OpenMausBot ainda não consegue usar este computador. Motivo: {reason}. Abra o OpenMausBot novamente depois de conceder a permissão do macOS que falta.",
-  "chat.notice.copilotAccountRefused": "O GitHub Copilot recusou este pedido para a conta conectada. Confira o plano do Copilot e a franquia de pedidos premium e tente novamente.",
+  "chat.notice.copilotAccountRefused": "O GitHub Copilot recusou este pedido para a conta conectada. Confira o plano do Copilot, a franquia de pedidos premium e as políticas da organização e tente novamente.",
   "chat.notice.commandCodeAccountRefused": "O Command Code recusou este pedido para a conta conectada. Confira o plano e os créditos em commandcode.ai e tente novamente.",
   "chat.notice.kiroAccountRefused": "O Kiro recusou este pedido para a conta conectada. Confira o plano e os créditos do Kiro e tente novamente.",
   "chat.notice.grokBuildPaidPlan": "O Grok Build precisa de um plano pago. Faça o upgrade desta conta ou entre com outra.",

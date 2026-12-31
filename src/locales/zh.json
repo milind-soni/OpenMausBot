@@ -11071,7 +11071,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot 还无法使用这台电脑——请确认它已获得所请求的权限，然后重启它",
   "serverError.computer.notReadyDetail": "OpenMausBot 还无法使用这台电脑——{reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot 还无法使用这台电脑——{reason}。授予缺少的 macOS 权限后请重新启动 OpenMausBot。",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot 拒绝为这个已登录账号处理请求。请检查它的 Copilot 方案和高级请求额度，然后重试。",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot 拒绝为这个已登录账号处理请求。请检查它的 Copilot 方案、高级请求额度和组织策略，然后重试。",
   "chat.notice.commandCodeAccountRefused": "Command Code 拒绝了这个已登录账户的请求。请在 commandcode.ai 检查其方案和额度，然后重试。",
   "chat.notice.kiroAccountRefused": "Kiro 拒绝了这个已登录账户的请求。请检查它的 Kiro 方案和额度，然后重试。",
   "chat.notice.devinAccountRefused": "Devin 拒绝了已登录账号的这个请求。请检查它的 Devin 套餐和额度，然后再试一次。",

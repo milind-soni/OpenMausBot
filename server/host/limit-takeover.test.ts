@@ -829,6 +829,14 @@ describe("an AI that is signed out", () => {
       expect(takeover(chosen, dir).instance.carriedOn(KAI, "t3", CLAUDE_ON, on("codex", "gpt-6"), { scope: "signed-out" })).toEqual(TOOK_OVER);
     });
 
+    it("is told in the engine's own sentence, never the vendor's words, which can name the account", () => {
+      const { instance, told } = takeover();
+      instance.noteRuntimeEvent("kai", CLAUDE_ON, event("runtime.error", { message: "octocat must grant access to the acme-example organization.", setup: true, accountRefused: true, shared: { message: REFUSED, text: { key: "chat.notice.kiroAccountRefused" } } }));
+      instance.noteRuntimeEvent("kai", CLAUDE_ON, event("turn.completed", { ok: false, stopReason: "auth_required" }));
+      instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" });
+      expect(told.map((entry) => entry.text)).toEqual([REFUSED]);
+    });
+
     it("tells a sign-out that follows, in a sign-out's words", () => {
       const { instance } = takeover({ where: "on the Cloud", cloud: true });
       refuse(instance);

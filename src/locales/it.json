@@ -11082,7 +11082,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot non può ancora usare questo computer: assicurati che abbia i permessi richiesti, poi riavvialo",
   "serverError.computer.notReadyDetail": "OpenMausBot non può ancora usare questo computer: {reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot non può ancora usare questo computer: {reason}. Riavvia OpenMausBot dopo aver concesso il permesso mancante di macOS.",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot ha rifiutato questa richiesta per l'account connesso. Controlla il piano Copilot e la quota di richieste premium, poi riprova.",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot ha rifiutato questa richiesta per l'account connesso. Controlla il piano Copilot, la quota di richieste premium e i criteri dell'organizzazione, poi riprova.",
   "chat.notice.commandCodeAccountRefused": "Command Code ha rifiutato questa richiesta per l'account connesso. Controlla piano e crediti su commandcode.ai, poi riprova.",
   "chat.notice.kiroAccountRefused": "Kiro ha rifiutato questa richiesta per l'account connesso. Controlla il piano e i crediti Kiro, poi riprova.",
   "chat.notice.devinAccountRefused": "Devin ha rifiutato questa richiesta per l'account connesso. Controlla il piano e i crediti di Devin, poi riprova.",

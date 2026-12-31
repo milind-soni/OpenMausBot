@@ -68,7 +68,7 @@ import { recoveryPromptFor } from "../../resume-recovery.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose, type ColdStartCost } from "../session-idle.ts";
 import { startupFailureRecoverable } from "./startup-recovery.ts";
-import { engineFailure, engineFailureKind } from "../engine-errors.ts";
+import { engineFailure, engineFailureKind, httpStatusOf } from "../engine-errors.ts";
 import { acpLimitFacts, acpRuntimeFailure, acpStopFailure, acpUsageLimit } from "./failure-words.ts";
 import { toolCallLoopContinued, toolCallLoopFollowUp, toolCallLoopSteerFailure, toolCallLoopStopped } from "./tool-call-loop.ts";
 import { narrowsNativeTools, parseToolScope } from "../../../shared/tool-scope.ts"; import { assertToolScopeSupported, TOOL_SCOPE_SUPPORT } from "../../../shared/tool-scope-support.ts";
@@ -1369,7 +1369,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (!state.stopped) emit({
                 ...base(threadId, turnId), type: "runtime.error",
                 ...acpRuntimeFailure(e, support.displayName, accountError ? { message: support.describeAccountError?.(code, cliTurn.model), text: support.accountErrorText?.(code) } : undefined),
-                ...(needsAuth ? { setup: true } : {}), ...(code === "inactive_subscription" || code === "insufficient_funds" ? { accountRefused: true as const } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
+                ...(needsAuth ? { setup: true } : {}), ...((code === "inactive_subscription" || code === "insufficient_funds") && httpStatusOf(message) !== 401 ? { accountRefused: true as const } : {}), ...((e as any)?.acpPromptStall === true ? { stalled: true } : {}),
                 ...acpLimitFacts({ error: e, message, code, words: LIMIT_WORDS, scope: (resolve) => modelControls.usageLimit(resolve), limitFacts: support.limitFacts }), // waited out, or the engine gave up: another AI can carry on
                 ...(!state.promptSent ? { unsent: true as const } : {}),
               });

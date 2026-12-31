@@ -15655,7 +15655,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot이 아직 이 컴퓨터를 사용할 수 없어요 — OpenMausBot에 요청된 권한이 모두 있는지 확인한 뒤 다시 시작하세요",
   "serverError.computer.notReadyDetail": "OpenMausBot이 아직 이 컴퓨터를 사용할 수 없어요 — {reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot이 아직 이 컴퓨터를 사용할 수 없어요 — {reason}. 부족한 macOS 권한을 허용한 뒤 OpenMausBot을 다시 실행하세요.",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot이 로그인된 계정의 이 요청을 거부했어요. Copilot 요금제와 프리미엄 요청 허용량을 확인한 다음 다시 시도하세요.",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot이 로그인된 계정의 이 요청을 거부했어요. Copilot 요금제, 프리미엄 요청 허용량, 조직 정책을 확인한 다음 다시 시도하세요.",
   "chat.notice.commandCodeAccountRefused": "Command Code가 로그인된 계정의 이 요청을 거부했어요. commandcode.ai에서 요금제와 크레딧을 확인한 다음 다시 시도하세요.",
   "chat.notice.kiroAccountRefused": "Kiro가 로그인된 계정의 이 요청을 거부했어요. Kiro 요금제와 크레딧을 확인한 다음 다시 시도하세요.",
   "chat.notice.grokBuildPaidPlan": "Grok Build는 유료 요금제가 필요해요. 이 계정을 업그레이드하거나 다른 계정으로 로그인하세요.",

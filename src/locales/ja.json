@@ -11439,7 +11439,7 @@
   "serverError.computer.permissionsThenRestart": "OpenMausBot はまだこのコンピューターを使えません。OpenMausBot が求める権限を許可してから、再起動してください",
   "serverError.computer.notReadyDetail": "OpenMausBot はまだこのコンピューターを使えません：{reason}",
   "serverError.computer.notReadyMacPermission": "OpenMausBot はまだこのコンピューターを使えません：{reason}。不足している macOS の権限を許可してから、OpenMausBot を再起動してください。",
-  "chat.notice.copilotAccountRefused": "GitHub Copilot はサインイン中のアカウントでのこのリクエストを拒否しました。Copilot のプランとプレミアムリクエストの残量を確認してから、もう一度お試しください。",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot はサインイン中のアカウントでのこのリクエストを拒否しました。Copilot のプラン、プレミアムリクエストの残量、組織のポリシーを確認してから、もう一度お試しください。",
   "chat.notice.commandCodeAccountRefused": "Command Code はサインイン中のアカウントでのこのリクエストを拒否しました。commandcode.ai でプランとクレジットを確認してから、もう一度お試しください。",
   "chat.notice.kiroAccountRefused": "Kiro はサインイン中のアカウントでのこのリクエストを拒否しました。Kiro のプランとクレジットを確認してから、もう一度お試しください。",
   "chat.notice.devinAccountRefused": "Devin はサインイン中のアカウントでのこのリクエストを拒否しました。Devin のプランとクレジットを確認してから、もう一度お試しください。",
