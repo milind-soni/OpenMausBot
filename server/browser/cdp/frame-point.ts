@@ -35,7 +35,8 @@ function projection(content: Quad) {
   };
 }
 
-export interface FramePoint { point: Point; local: Point; roots?: Map<string, Point> }
+interface ProjectedPoint extends Point { moved?: Point }
+export interface FramePoint { point: ProjectedPoint; local: Point; roots?: Map<string, ProjectedPoint> }
 
 export async function parentPoint(frames: FrameTree, frameId: string, hit: FramePoint) {
   if (frameId === frames.mainFrameId) return hit.point;
@@ -52,7 +53,9 @@ export async function parentPoint(frames: FrameTree, frameId: string, hit: Frame
       .then(({ backendNodeId }) => session.send<{ model: { content: Quad } }>("DOM.getBoxModel", { backendNodeId })),
     valueInWorld<[number, number]>(frames, frameId, "[innerWidth, innerHeight]"),
   ]);
-  return projection(model.content).toChild(point, width, height);
+  const transform = projection(model.content);
+  const local = transform.toChild(point, width, height);
+  return point.moved ? { ...local, moved: transform.toChild(point.moved, width, height) } : local;
 }
 
 function renderer(frames: FrameTree, frameId: string) {
@@ -79,9 +82,14 @@ async function layerOf(frames: FrameTree, step: ReturnType<typeof renderer>) {
   return {
     width: outerWidth, height: outerHeight,
     map(inside: FramePoint, width: number, height: number, preferred?: Point): FramePoint[] {
-      let point = transform.toParent(inside.point.x / width, inside.point.y / height);
+      let point: ProjectedPoint = transform.toParent(inside.point.x / width, inside.point.y / height);
       if (preferred && root === frames.mainFrameId && Math.abs(point.x - preferred.x) < .5 && Math.abs(point.y - preferred.y) < .5) point = preferred;
       if (!(point.x >= 0 && point.y >= 0 && point.x < outerWidth && point.y < outerHeight)) return [];
+      // Chrome 151 and 159 can round frame origins differently during hit testing and input across renderers.
+      if (root !== frames.mainFrameId && inside.point.moved) {
+        const moved = inside.point.moved;
+        point = { ...point, moved: transform.toParent(moved.x / width, moved.y / height) };
+      }
       const roots = root === frames.mainFrameId ? inside.roots : new Map(inside.roots).set(root, point);
       return [{ point, local: inside.local, roots }];
     },

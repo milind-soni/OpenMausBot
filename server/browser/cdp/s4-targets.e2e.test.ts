@@ -376,22 +376,38 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("document.title", { frameId: child })).toBe("");
   });
 
-  it.each([false, true])("blocks a late cover through two rotated parents (remote button %s)", async cross => {
+  it.each([
+    { owners: "local", remote: false, inside: false },
+    { owners: "local", remote: true, inside: false },
+    { owners: "mixed", remote: true, inside: false },
+    { owners: "mixed", remote: false, inside: false },
+    { owners: "mixed", remote: false, inside: true },
+    { owners: "remote", remote: false, inside: false },
+    { owners: "mixed", remote: true, inside: true },
+  ])("blocks a late cover through two rotated parents ($owners, remote $remote, inside $inside)", async ({ owners, remote, inside }) => {
     const listen = `<script>for (const type of ["pointerdown", "click"]) {
       document.addEventListener(type, event => document.title += " " + event.type + " " + event.target.id, true);
     }</script>`;
-    const child = (path: string, body: string) => fx.page(path, '<!doctype html><style>body{margin:0}</style>' + body + listen);
-    const frame = (url: string, width: number, height: number, transform = "rotate(2deg) scale(.93)") =>
-      `<iframe width="${width}" height="${height}" src="${url}" style="border:4px solid #ddd;margin:14px;transform:${transform}"></iframe>`;
-    const leaf = child("/button", '<button id="goal" style="width:152px;height:42px;margin:22px">Open invoice</button>');
-    const owner = child("/orders", frame(cross ? fx.crossSiteUrl("/button") : leaf, 320, 185));
-    const outer = child("/accounts", frame(owner, 420, 270, "rotate(-1deg) scale(.91)"));
+    const child = (path: string, body: string, cross = false) => {
+      const url = fx.page(path, '<!doctype html><style>body{margin:0}</style>' + body + listen);
+      return cross ? fx.crossSiteUrl(path) : url;
+    };
+    const small = owners !== "local";
+    const size = small ? "width:139.5px;height:38.75px;margin:30.25px 41.6px" : "width:152px;height:42px;margin:22px";
+    const margin = small ? "11.5px 13.3px" : "14px";
+    const transform = small ? "rotate(7deg) scale(.67)" : "rotate(2deg) scale(.93)";
+    const middle = small ? "rotate(-5deg) scale(.73)" : "rotate(-1deg) scale(.91)";
+    const frame = (url: string, width: number, height: number, rotation = transform) =>
+      `<iframe width="${width}" height="${height}" src="${url}" style="border:4px solid #ddd;margin:${margin};transform:${rotation}"></iframe>`;
+    const leaf = child("/button", `<button id="goal" style="${size}">Open invoice</button>`, remote);
+    const owner = child("/orders", frame(leaf, 320, 185), small);
+    const outer = child("/accounts", frame(owner, 420, 270, middle), owners === "remote");
     await page.navigate(fx.page("/rotated", "<!doctype html>" + frame(outer, 520, 355)));
     const { tree } = await page.snapshot();
     const ref = /"Open invoice".*ref=(e\d+)/u.exec(tree)?.[1];
     expect(ref, tree).toBeTruthy();
-    const frameId = page.frames.all().find(frame => frame.url === owner)!.id;
-    const target = page.frames.all().find(frame => frame.parentId === frameId)!.id;
+    const target = page.frames.all().find(frame => frame.url === leaf)!.id;
+    const frameId = inside ? target : page.frames.all().find(frame => frame.url === owner)!.id;
     const click = page.mouse.clickHere.bind(page.mouse);
     const inject = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
       await page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<button id="other" style="position:fixed;inset:0">Other</button>');
@@ -410,6 +426,33 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     await page.evaluate("document.querySelector('#other').remove()", { frameId });
     await page.click({ ref: ref! }, { timeoutMs: 1_500 });
     expect(await page.evaluate("document.title", { frameId: target })).toBe("pointerdown goal click goal");
+  });
+
+  it.each([false, true])("waits for an earlier frame timer after pointer entry (changed %s)", async changed => {
+    fx.page("/queued-button", '<button id="open" style="margin:24px" onpointerdown="document.title=this.dataset.state">Open invoice</button>');
+    const leaf = fx.crossSiteUrl("/queued-button");
+    fx.page("/queued-section", `<iframe src="${leaf}" width="240" height="120"></iframe>`);
+    await page.mouse.move(800, 560);
+    await page.navigate(fx.page("/queued-timing", `<iframe width="400" height="260" src="${fx.crossSiteUrl("/queued-section")}"></iframe>`));
+    const { tree } = await page.snapshot();
+    const ref = /"Open invoice".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const frameId = page.frames.all().find(frame => frame.url === leaf)!.id;
+    await page.evaluate(`(() => {
+      const timer = globalThis.setTimeout.bind(globalThis);
+      globalThis.setTimeout = (callback, ms, ...args) => timer(callback, Math.max(350, ms), ...args);
+      const button = document.querySelector("button");
+      button.dataset.state = "early";
+      button.addEventListener("pointerover", () => setTimeout(() => {
+        button.dataset.state = "ready";
+        if (${changed}) button.textContent = "Delete invoice";
+      }, 3), { once: true });
+    })()`, { frameId });
+    const click = page.click({ ref: ref! }, { timeoutMs: 2_000 });
+    if (changed) await expect(click).rejects.toThrow(/changed/);
+    else await click;
+    expect(await page.evaluate("document.title", { frameId })).toBe(changed ? "" : "ready");
+    expect(await page.evaluate("document.querySelector('button').dataset.state", { frameId })).toBe("ready");
   });
 
   it("finds a clear edge under covers at two different frame levels", async () => {

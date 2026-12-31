@@ -11,7 +11,7 @@ type Probe =
   | { problem: "gone" | "hidden" | "disabled" }
   | { problem: "moving"; remainingMs?: number }
   | { problem: "covered"; covering: string }
-  | { points: Point[]; width: number; height: number; frameTime?: number; armed?: boolean; linkedButton?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
+  | { points: Point[]; moved?: Point; width: number; height: number; frameTime?: number; armed?: boolean; linkedButton?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
 
 export interface PointerGuard {
   retryMove?: boolean;
@@ -21,6 +21,7 @@ export interface PointerGuard {
   intercept?: boolean;
   childFrames?: string[];
   local?: Point;
+  moveToken?: string;
   scanFrame?: boolean;
 }
 
@@ -41,12 +42,22 @@ const WATCH_PRESS = `(token, point, permitted) => {
   };
   let timer = setTimeout(finish, 250);
   globalThis[slot] = { token, finish };
+  const atPoint = event => {
+    const x = event.clientX - point.x, y = event.clientY - point.y;
+    if (Math.max(Math.abs(x), Math.abs(y)) <= 1) return true;
+    if (!point.moved) return false;
+    const dx = point.moved.x - point.x, dy = point.moved.y - point.y;
+    const lengthSquared = dx * dx + dy * dy;
+    if (!lengthSquared) return false;
+    const t = Math.min(1, Math.max(0, (x * dx + y * dy) / lengthSquared));
+    return Math.max(Math.abs(x - t * dx), Math.abs(y - t * dy)) <= 1;
+  };
   const intercept = event => {
     if (!event.isTrusted) return;
     if (pointerId !== undefined && event.type === "pointerdown") return listeners.abort();
     if (event.button !== 0) return;
     if (event.type === "pointerdown") {
-      if (Math.abs(event.clientX - point.x) > 1 || Math.abs(event.clientY - point.y) > 1) return;
+      if (!atPoint(event)) return;
       if (event.pointerType !== "mouse") {
         listeners.abort();
         return;
@@ -103,6 +114,7 @@ const WATCH_HOVER = `(token, receives) => {
   const observe = event => {
     if (!event.isTrusted || event.pointerType !== "mouse" || !receives(event)) return;
     seen = true;
+    globalThis[slot].point = { x: event.clientX, y: event.clientY };
     listeners.abort();
   };
   for (const type of ["pointerover", "pointermove"]) {
@@ -120,7 +132,7 @@ export async function hoverDelivered(frames: FrameTree, handle: NodeHandle, guar
   })()`, { readOnly: false });
 }
 
-const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, preferred, token, frameTime, identity, scanFrame) {
+const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, preferred, token, frameTime, identity, scanFrame, moveToken) {
   if (!this.isConnected) return { problem: "gone" };
   const control = '${CONTROL_SELECTOR}';
   const labelable = this.matches("input[type=checkbox], input[type=radio]");
@@ -251,6 +263,12 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
   if (inFrame && preferred && wantEnabled) {
     const path = root.querySelectorAll(":is(*):hover");
     result.hovered = !missedFrame && !!path.length && receives(path[path.length - 1]);
+    const hover = globalThis[${HOVER}];
+    if (result.hovered && moveToken && hover?.token === moveToken && hover.point) {
+      const { x, y } = hover.point;
+      if (Math.abs(x - preferred.x) <= 8 && Math.abs(y - preferred.y) <= 8) result.moved = hover.point;
+      hover.finish();
+    }
   }
   const add = (x, y) => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
@@ -264,7 +282,7 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
       if (hit && hit === lastMiss) return false;
       if (!receives(hit)) { lastMiss = hit; covering ||= hit; return false; }
     }
-    if (token && !result.armed) {
+    if ((token || (moveToken && !preferred)) && !result.armed) {
       const received = event => {
         const hit = event.composedPath()[0];
         if (receives(hit)) return true;
@@ -276,10 +294,13 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
       if (!wantEnabled) {
         result.armed = true;
         (${WATCH_HOVER})(token, received);
+      } else if (!preferred && moveToken) {
+        result.armed = true;
+        (${WATCH_HOVER})(moveToken, received);
       } else if (preferred && x === preferred.x && y === preferred.y && result.hovered !== false && (result.identity ?? null) === identity) {
         result.armed = true;
         const button = linkedButton;
-        (${WATCH_PRESS})(token, preferred, (event, initial) => {
+        (${WATCH_PRESS})(token, { ...preferred, moved: result.moved }, (event, initial) => {
           if (!this.isConnected || !received(event) || linkedButton !== button) return false;
           const current = actionDetails(initial ? undefined : result);
           if (initial) return !disabled() && current.identity === result.identity;
@@ -363,7 +384,9 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
   const watchPress = wantEnabled && local && guard?.intercept !== false;
   const watchHover = !wantEnabled && inFrame;
   const token = guard && hitTest && (watchPress || watchHover) ? randomUUID() : null;
-  const probe = await callOnNode<Probe>(frames, handle, PROBE, [wantEnabled && hitTest, hitTest, inFrame, waitForStable, local ?? null, token, guard?.frameTime ?? null, guard?.identity ?? null, guard?.scanFrame === true], { readOnly: !token, awaitPromise: true });
+  const moveToken = inFrame && guard && hitTest && wantEnabled && guard.intercept !== false
+    ? guard.moveToken ??= randomUUID() : null;
+  const probe = await callOnNode<Probe>(frames, handle, PROBE, [wantEnabled && hitTest, hitTest, inFrame, waitForStable, local ?? null, token, guard?.frameTime ?? null, guard?.identity ?? null, guard?.scanFrame === true, moveToken], { readOnly: !token && !moveToken, awaitPromise: true });
   if ("problem" in probe) {
     switch (probe.problem) {
       case "gone": throw new DriverError("not-found", "The element is gone.");
@@ -403,7 +426,10 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
     guard.retryMove = probe.hovered === false || (!!token && !probe.armed);
   }
   if (!inFrame) return probe.points[0]!;
-  const candidates = probe.points.map(point => ({ point, local: point }));
+  const candidates = probe.points.map(point => ({
+    point: probe.moved && point.x === local?.x && point.y === local.y ? { ...point, moved: probe.moved } : point,
+    local: point,
+  }));
   const hit = await throughFrame(frames, handle.frameId, candidates, probe.width, probe.height, hitTest, probe.hovered ? preferred : undefined).catch((error: unknown) => {
     if (guard && error instanceof DriverError && error.code === "covered") guard.scanFrame = true;
     throw error;
