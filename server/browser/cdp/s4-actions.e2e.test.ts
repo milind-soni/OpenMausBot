@@ -4,7 +4,7 @@
 // License (third_party/t3-code/LICENSE), rewritten for this driver.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loginPlace } from "../../../shared/logins.ts";
 import { fillLogin } from "../../login-fill.ts";
@@ -358,6 +358,33 @@ suite("S4 snapshot, refs and actions on real Chrome", () => {
     await expect(page.fill({ selector: "#entry" }, "wrong")).rejects.toMatchObject({ code: "not-editable" });
     expect(await read('[document.querySelector("input").value, document.querySelector("iframe").contentDocument.querySelector("input").value]'))
       .toEqual(["old", "keep"]);
+  });
+
+  it("discards a background frame selection before a redirected edit", async () => {
+    fx.page("/unfocused", '<textarea oninput="document.title=event.data">keep</textarea>');
+    const child = fx.crossSiteUrl("/unfocused");
+    await open(`<input value="saved"><iframe src="${child}"></iframe>`);
+    const frameId = page.frames.all().find(frame => frame.url === child)!.id;
+    const insert = page.keyboard.insertText.bind(page.keyboard);
+    let retained: unknown;
+    const transfer = vi.spyOn(page.keyboard, "insertText").mockImplementationOnce(async text => {
+      retained = await page.evaluate(`new Promise(resolve => {
+        const field = document.querySelector("textarea");
+        field.addEventListener("selectionchange", () => resolve(getSelection().rangeCount), { once: true });
+        field.focus();
+        field.select();
+        field.blur();
+      })`, { frameId });
+      await insert(text);
+    });
+    try {
+      await expect(page.fill({ selector: "input" }, "wrong")).rejects.toMatchObject({ code: "not-editable" });
+    } finally {
+      transfer.mockRestore();
+    }
+    expect(await page.evaluate('[document.querySelector("textarea").value, document.title]', { frameId })).toEqual(["keep", ""]);
+    expect(await read('document.querySelector("input").value')).toBe("saved");
+    expect(retained).toBe(0);
   });
 
   it("refuses a field ref reassigned to another record or form", async () => {

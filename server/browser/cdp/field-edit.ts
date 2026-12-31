@@ -44,6 +44,19 @@ const GUARD_EDIT = `(field, active) => {
       document.getSelection()?.removeAllRanges();
     }
   }, options);
+  // Chrome 151 and 159 can redirect input to a frame while it handles a focus message.
+  // A selection in that window can receive input before selectionchange, without focusout or beforeinput.
+  if (!field) {
+    const discardSelection = event => {
+      if (!event.isTrusted || document.activeElement !== document.body) return;
+      const selection = document.getSelection();
+      const control = selection?.anchorNode?.childNodes[selection.anchorOffset];
+      const editor = node => node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement;
+      if (editor(event.target) || editor(control)) selection?.removeAllRanges();
+    };
+    window.addEventListener("selectionchange", discardSelection, options);
+    window.addEventListener("message", discardSelection, { signal: controller.signal });
+  }
   window.addEventListener("beforeinput", event => {
     if (!event.isTrusted) return;
     pending = event;
