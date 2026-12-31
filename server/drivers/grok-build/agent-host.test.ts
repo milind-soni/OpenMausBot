@@ -394,6 +394,81 @@ describe("Grok Build session configuration", () => {
     await agents.prompt(resumeId, []);
     expect(fake.sent.at(-1)?.model).toEqual(saved);
   });
+
+  it("preserves an explicitly selected empty-parameter variant across reload and catalog refresh while keeping unselected variants unset", async () => {
+    const stdMax = (standardParams: Array<{ id: string; value: string }> = []): ModelListItem[] => [
+      {
+        id: "m_std",
+        displayName: "Standard or Max",
+        variants: [
+          { displayName: "Standard", params: standardParams },
+          { displayName: "Max", params: [context("1m")], isMaxMode: true },
+        ],
+      },
+      { id: "m_other", displayName: "Other" },
+    ];
+    let items = stdMax();
+    let seq = 0;
+    const fake = fakeSdk(async () => items);
+    fake.sdk.Agent.create = async (options) => ({ ...fake.agent, agentId: `agent-std-${++seq}`, model: options.model });
+    fake.sdk.Agent.resume = async (agentId) => ({ ...fake.agent, agentId, model: { id: "m_std" } });
+    const agents = host(fake.sdk, "m_std");
+    const unselected = await agents.newSession(scratch, []);
+    expect(acpVariantOption(agents.state(unselected))?.currentValue).toBeUndefined();
+    await agents.loadSession(unselected, scratch, [], { tools: ["read"] });
+    expect(acpVariantOption(agents.state(unselected))?.currentValue).toBeUndefined();
+
+    const id = await agents.newSession(scratch, []);
+    await agents.setConfigOption(id, "thought_level", "standard");
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("standard");
+    await agents.loadSession(id, scratch, [], { tools: ["read"] });
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("standard");
+
+    const helper = await agents.newSession(scratch, []);
+    items = [...stdMax(), { id: "m_new", displayName: "New" }];
+    await agents.setModel(helper, "m_new");
+    await agents.setMode(id, "plan");
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("standard");
+
+    items = [...stdMax([context("256k")]), { id: "m_newer", displayName: "Newer" }];
+    await agents.setModel(helper, "m_newer");
+    await agents.setMode(id, "agent");
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBeUndefined();
+  });
+
+  it("refreshes the cached model catalog once before rejecting an unknown model and retains existing options if refresh fails", async () => {
+    let calls = 0;
+    let seq = 0;
+    let items: ModelListItem[] = [{ id: "m_old", displayName: "Old" }];
+    let fail = false;
+    const fake = fakeSdk(async () => {
+      calls += 1;
+      if (fail) throw new Error("catalog offline");
+      return items;
+    });
+    fake.sdk.Agent.create = async (options) => ({ ...fake.agent, agentId: `agent-refresh-${++seq}`, model: options.model });
+    const agents = host(fake.sdk, "m_old");
+    const id = await agents.newSession(scratch, []);
+    expect(calls).toBe(1);
+
+    items = [{ id: "m_old", displayName: "Old" }, { id: "m_new", displayName: "New" }];
+    const switched = await agents.setModel(id, "m_new");
+    expect(calls).toBe(2);
+    expect(switched.configOptions[0].currentValue).toBe("m_new");
+    expect(switched.configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    const second = await agents.newSession(scratch, []);
+    expect(agents.state(second).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    expect(calls).toBe(2);
+
+    fail = true;
+    await expect(agents.setModel(id, "m_missing")).rejects.toMatchObject({ code: -32602 });
+    expect(calls).toBe(3);
+    expect(agents.state(id).configOptions[0].currentValue).toBe("m_new");
+    expect(agents.state(id).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    const third = await agents.newSession(scratch, []);
+    expect(agents.state(third).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    expect(calls).toBe(3);
+  });
 });
 
 describe("Grok Build configuration races", () => {

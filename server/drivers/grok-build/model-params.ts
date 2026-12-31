@@ -288,6 +288,23 @@ export function matchGrokBuildSelection(catalog: Catalog, selection: GrokBuildMo
   return selection.maxMode && (variant || exactDefault) ? { ...config, maxMode: true } : config;
 }
 
+function sameParams(left: Readonly<Record<string, string>>, right: Readonly<Record<string, string>>): boolean {
+  const entries = Object.entries(left);
+  return entries.length === Object.keys(right).length && entries.every(([id, value]) => right[id] === value);
+}
+
+export function preserveGrokBuildVariant(
+  catalog: Catalog,
+  next: SessionModelConfig,
+  previous?: SessionModelConfig,
+): SessionModelConfig {
+  if (!previous?.variant || next.variant !== undefined || next.model !== previous.model || next.maxMode !== previous.maxMode) return next;
+  if (!sameParams(next.params, previous.params)) return next;
+  const variant = catalog.find((entry) => entry.id === next.model)?.variants?.find((entry) => entry.id === previous.variant);
+  if (!variant || (variant.isMaxMode === true) !== next.maxMode || !sameParams(paramsRecord(variant.params), next.params)) return next;
+  return { ...next, variant: variant.id };
+}
+
 export function configureVariant(model: ParsedGrokBuildModel, current: SessionModelConfig, configId: string, value: string): SessionModelConfig | undefined {
   if (configId === model.variantConfigId && model.variants) {
     const choice = model.variants.find((variant) => variant.id === value);

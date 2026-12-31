@@ -2,8 +2,8 @@
 // session id, so a later process resumes it by that id.
 import type { AgentOptions, McpServerConfig, ModelListItem, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
 import {
-  configureVariant, defaultConfig, matchGrokBuildSelection, parseGrokBuildModelList, resolveGrokBuildSelection, storedModel,
-  type GrokBuildModelSelection, type ParsedGrokBuildModel, type SessionModelConfig,
+  configureVariant, defaultConfig, matchGrokBuildSelection, parseGrokBuildModelList, preserveGrokBuildVariant,
+  resolveGrokBuildSelection, storedModel, type GrokBuildModelSelection, type ParsedGrokBuildModel, type SessionModelConfig,
 } from "./model-params.ts";
 import { interactionUpdates, promptUsage, streamMessageUpdates, type AcpUpdate } from "./acp-updates.ts";
 import { createIsolatedAgentStore, isCorruptCheckpointError, prepareResumeStore, type GrokBuildStore } from "./agent-store.ts";
@@ -191,6 +191,7 @@ export interface AgentHostOptions {
 export class AgentHost {
   private apiKey: string | null = null;
   private selections: { apiKey: string; read: Promise<Catalog | null> } | null = null;
+  private refreshing: { apiKey: string; read: Promise<Catalog | null> } | null = null;
   private readonly loading = new Map<string, symbol>();
   private readonly sessions = new Map<string, Session>();
   private readonly options: AgentHostOptions;
@@ -212,6 +213,19 @@ export class AgentHost {
     const entry = this.selections;
     const catalog = await entry.read;
     if (!catalog && this.selections === entry) this.selections = null;
+    return catalog;
+  }
+
+  private async refreshModelCatalog(): Promise<Catalog | null> {
+    const apiKey = this.apiKey;
+    const models = this.options.sdk.Cursor?.models;
+    if (!apiKey || typeof models?.list !== "function") return null;
+    const entry = this.refreshing?.apiKey === apiKey
+      ? this.refreshing
+      : (this.refreshing = { apiKey, read: readModelCatalog(models.list({ apiKey })) });
+    const catalog = await entry.read;
+    if (this.refreshing === entry) this.refreshing = null;
+    if (catalog && this.apiKey === apiKey) this.selections = entry;
     return catalog;
   }
 
@@ -273,18 +287,21 @@ export class AgentHost {
       check();
       const catalog = await this.modelCatalog() ?? existing?.catalog ?? EMPTY_CATALOG;
       check();
-      const seed = saved ? matchGrokBuildSelection(catalog, saved) : defaultConfig(catalog, this.options.defaultModel);
+      const seed = saved
+        ? preserveGrokBuildVariant(catalog, matchGrokBuildSelection(catalog, saved), existing?.config)
+        : defaultConfig(catalog, this.options.defaultModel);
       const model = resolveGrokBuildSelection(catalog, seed);
       agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model, store, selection));
       check();
       const resumed = storedModel(agent.model);
-      const config = resumed
+      const matched = resumed
         ? matchGrokBuildSelection(catalog, resumed.id === model.id ? {
             ...resumed,
             ...(!resumed.params && model.params ? { params: model.params } : {}),
             ...(resumed.maxMode === undefined && model.maxMode ? { maxMode: true } : {}),
           } : resumed)
         : seed;
+      const config = preserveGrokBuildVariant(catalog, matched, seed);
       this.sessions.set(sessionId, {
         agent, cwd, mcpServers, selection, catalog, config, mode: existing?.mode ?? "agent",
         active: null, starting: null, line: Promise.resolve(), configLine: Promise.resolve(),
@@ -308,13 +325,13 @@ export class AgentHost {
     if (typeof sessionId !== "string" || this.sessions.get(sessionId) !== session) throw unknownSession();
   }
 
-  private withConfig<T>(sessionId: unknown, session: Session, apply: (catalog: Catalog, config: SessionModelConfig) => T): Promise<T> {
+  private withConfig<T>(sessionId: unknown, session: Session, apply: (catalog: Catalog, config: SessionModelConfig) => T | Promise<T>): Promise<T> {
     const next = session.configLine.then(async () => {
       this.checkSession(sessionId, session);
       const catalog = await this.modelCatalog() ?? session.catalog;
       this.checkSession(sessionId, session);
       const config = catalog === session.catalog ? session.config
-        : matchGrokBuildSelection(catalog, resolveGrokBuildSelection(session.catalog, session.config));
+        : preserveGrokBuildVariant(catalog, matchGrokBuildSelection(catalog, resolveGrokBuildSelection(session.catalog, session.config)), session.config);
       return apply(catalog, config);
     });
     session.configLine = next.catch(() => {});
@@ -326,14 +343,19 @@ export class AgentHost {
     if (typeof configId !== "string" || !configId.trim() || typeof value !== "string" || !value.trim()) {
       throw new BridgeError(-32602, "Expected a configId and a value");
     }
-    return this.withConfig(sessionId, session, (catalog, config) => {
+    return this.withConfig(sessionId, session, async (catalog, config) => {
       let mode = session.mode;
       if (configId === "mode") {
         if (value !== "agent" && value !== "plan") throw new BridgeError(-32602, "Unknown mode");
         mode = value;
       } else if (configId === "model") {
         if (config.model !== value) {
-          if (catalog.length && !catalog.some((model) => model.id === value)) throw new BridgeError(-32602, "Unknown model");
+          if (catalog.length && !catalog.some((model) => model.id === value)) {
+            const fresh = await this.refreshModelCatalog();
+            this.checkSession(sessionId, session);
+            if (fresh) catalog = fresh;
+            if (catalog.length && !catalog.some((model) => model.id === value)) throw new BridgeError(-32602, "Unknown model");
+          }
           config = defaultConfig(catalog, value);
         }
       } else {
