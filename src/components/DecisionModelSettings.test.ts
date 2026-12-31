@@ -350,11 +350,11 @@ describe("DecisionModelSettings", () => {
       expect(view.master.props.disabled).toBe(true);
     });
 
-    it("offers the effort beside a chat model, and none beside a decisions model or from a server that does not say", () => {
+    it("offers the effort on OpenRouter, where extraction always reads a chat model, and not from a server that does not say", () => {
       fixture.config = openrouter({ api: "chat", reasoning: "default" });
       expect(render().reasoning!.props.value).toBe("default");
       fixture.config = openrouter({ api: "decisions", reasoning: "off" });
-      expect(render().reasoning).toBeUndefined();
+      expect(render().reasoning!.props.value).toBe("off");
       fixture.config = openrouter({ api: "chat" });
       expect(render().reasoning, "a server that does not say the effort").toBeUndefined();
     });

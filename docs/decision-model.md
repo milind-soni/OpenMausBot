@@ -373,6 +373,8 @@ simple, so `off` or `low` often makes them faster and cheaper. On OpenRouter it
 goes as `reasoning.effort` (`"none"` for off); to a custom endpoint's
 `chat/completions` it goes flat as `reasoning_effort`, the way OpenAI takes it.
 A decisions model, and Jev's and Workers AI's protocols, take no such setting.
+Settings shows the Effort row on OpenRouter, where extraction always reads a
+chat model, and for a custom gateway only with `customApi: "chat"`.
 If an endpoint refuses the field, set it back to `"default"`.
 
 `customBaseUrl` follows the same https-or-loopback rule, and a custom key is
