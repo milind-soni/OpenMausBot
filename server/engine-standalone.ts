@@ -391,6 +391,10 @@ function httpRefusal(name: string, status: number): StandaloneInstallError {
   return Object.assign(new StandaloneInstallError(`${name} couldn't be downloaded. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadFailed", { name: name })));
 }
 
+function safetyCheckFailed(name: string): StandaloneInstallError {
+  return Object.assign(new StandaloneInstallError(`The ${name} download failed its safety check, so nothing was installed. Try again later.`), userErrorFields(userError("serverError.install.safetyCheck", { name: name })));
+}
+
 /** Streams the asset to `destination` while hashing it; every hop must be HTTPS to a release host. With `resumed` it
  * continues the bytes already there, and answers false when they cannot become the pinned file. */
 async function download(release: StandaloneRelease, asset: StandaloneAsset, destination: string, options: StandaloneInstallOptions, progress: (bytes: number, total: number) => void, resumed?: PartialDownload): Promise<boolean> {
@@ -473,7 +477,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
     }
     if (hash.digest("hex") !== asset.sha256) {
       if (resumed) return false;
-      throw Object.assign(new StandaloneInstallError(`The ${name} download failed its safety check, so nothing was installed. Try again later.`), userErrorFields(userError("serverError.install.safetyCheck", { name: name })));
+      throw safetyCheckFailed(name);
     }
     return true;
   } catch (error) {
@@ -868,6 +872,8 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
       await fetchArchive();
     }
     await mkdir(staging, { mode: 0o700 });
+    // The download hashed the bytes as they arrived. The file could have been replaced on disk since.
+    if ((await hashFile(archivePath)) !== asset.sha256) throw safetyCheckFailed(release.name);
     await unpack(release, archivePath, staging, asset);
     const stagedProgram = executableIn(staging, asset.executable);
     if (!(await lstat(stagedProgram).catch(() => null))?.isFile()) {
@@ -876,7 +882,7 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
     if (process.platform !== "win32") await chmod(stagedProgram, 0o755);
     const programSha256 = await hashFile(stagedProgram);
     if (programSha256 !== asset.executableSha256) {
-      throw Object.assign(new StandaloneInstallError(`The ${release.name} download failed its safety check, so nothing was installed. Try again later.`), userErrorFields(userError("serverError.install.safetyCheck", { name: release.name })));
+      throw safetyCheckFailed(release.name);
     }
     if (signedHere(key, release) && !(await macSignerOk(stagedProgram, release, codesign))) {
       throw Object.assign(new StandaloneInstallError(`The downloaded ${release.name} is not signed by its maker, so nothing was installed.`), userErrorFields(userError("serverError.install.notSigned", { name: release.name })));

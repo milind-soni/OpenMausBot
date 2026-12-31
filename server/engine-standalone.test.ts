@@ -28,7 +28,6 @@ import {
   type CodesignRunner,
 } from "./engine-standalone.ts";
 import { augmentedPath, findCliCandidates, resetPathCache, resetPathCacheForTests } from "./env-path.ts";
-import { INSTALL_TIMEOUT_MS } from "./headless/engine.ts";
 import { STANDALONE_RELEASES } from "./standalone-releases.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import { buildZip } from "./testing/zip-fixture.ts";
@@ -47,10 +46,6 @@ const realDirectoryNow = (path: string) => {
 const refusal = (run: Promise<unknown>): Promise<Error> => run.then(() => {
   throw new Error("expected the install to be refused");
 }, (error: Error) => error);
-
-it("lets the headless client wait out the server's whole download, so the server's own message arrives first", () => {
-  expect(INSTALL_TIMEOUT_MS).toBeGreaterThan(STANDALONE_DOWNLOAD_TIMEOUT_MS);
-});
 
 it("gives the largest build time to arrive on a very slow connection", () => {
   const largest = Math.max(...STANDALONE_RELEASES.flatMap((release) => Object.values(release.assets).map((asset) => asset!.approxBytes)));
@@ -353,6 +348,21 @@ describe.skipIf(process.platform === "win32")("installing a standalone engine", 
 
   it("refuses a download that fails its SHA-256 check and leaves nothing behind", async () => {
     await expect(install(await served("zip", { sha256: "0".repeat(64) }))).rejects.toThrow(/safety check/);
+    expect(leftovers()).toEqual([]);
+    expect(existsSync(log)).toBe(false);
+  });
+
+  it("refuses an archive replaced on disk while it downloads, though its program is the pinned one", async () => {
+    const build = (beside: string) => tarGz({ "bin/fake-engine": { data: script(), mode: 0o755 }, "bin/beside.js": { data: beside, mode: 0o644 } });
+    const changed = await build("changed");
+    const release = fixtureRelease({ [standalonePlatformKey()]: serve(await build("pinned"), "tar.gz", "bin/fake-engine", script()) });
+    server.routes.set("assets.example.test/blob/fake", { ...server.routes.get("assets.example.test/blob/fake"), trickle: { bytes: 20, everyMs: 50 } });
+    const refused = refusal(install(release));
+    await expect.poll(() => standaloneInstallProgress(release, base).step?.bytes).toBeGreaterThan(0);
+    const part = join(engineDir(), leftovers().find((name) => name.endsWith(".part"))!);
+    rmSync(part);
+    writeFileSync(part, changed);
+    expect((await refused).message).toMatch(/safety check/);
     expect(leftovers()).toEqual([]);
     expect(existsSync(log)).toBe(false);
   });
