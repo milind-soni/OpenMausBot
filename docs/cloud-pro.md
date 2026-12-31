@@ -1727,7 +1727,8 @@ credit, the Admin also sets:
   person reads the relay's own sentence, its renewal date included. The same
   token pays again next period, so the first two are never kept: the engine
   stops offering itself for one minute, then the next turn tries the credit
-  again, so a routine runs at its first slot after the credit returns, whether
+  again, so a routine runs at its first slot after the credit returns (the
+  second, when the first falls within that minute), whether
   it runs one bot, posts in a room or starts a goal. Known limit: a run where
   another of the room's bots failed for a reason of its own, or whose goal had
   already had a turn answered, counts as an ordinary failure. After the
