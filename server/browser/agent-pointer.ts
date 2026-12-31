@@ -18,7 +18,7 @@ import { checkPress, hoverDelivered, targetPoint, type PointerGuard } from "./cd
 import type { OpeningCheck } from "./agent-page.ts";
 import { activeTab, attach, connect, type AgentCommand } from "./agent-tab.ts";
 
-type SnapshotAnchor = { tab: string; loader: string; token: string; frameOwner?: number };
+type SnapshotAnchor = { tab: string; loader: string; token: string; path?: number[] };
 
 export interface NativeRef {
   role: string;
@@ -62,32 +62,38 @@ const SAME_RECT = `function (box) {
 }`;
 
 const FRAME_LIMIT = 12;
+const OWNER_LIMIT = 48;
 
-async function frameOwners(frames: FrameTree) {
-  const { mainSession, mainFrameId } = frames;
-  const owners = (await axNodes(mainSession, mainFrameId)).flatMap(node =>
+async function frameOwners(frames: FrameTree, frameId = frames.mainFrameId) {
+  const parent = frames.get(frameId);
+  if (!parent) return [];
+  const owners = (await axNodes(parent.session, frameId)).flatMap(node =>
     !node.ignored && node.role?.value === "Iframe" && node.backendDOMNodeId ? [node.backendDOMNodeId] : []);
   return owners.length > FRAME_LIMIT ? [] : owners;
 }
 
-async function frameTargets(frames: FrameTree, owners: number[], ownerBox?: Record<string, unknown>) {
-  const { mainSession, mainFrameId } = frames;
+async function frameTargets(frames: FrameTree, owners: number[], ownerBox?: Record<string, unknown>, parentId = frames.mainFrameId) {
+  const parent = frames.get(parentId);
+  if (!parent) return [];
+  const { session } = parent;
   const rect = ownerBox && { x: ownerBox.x, y: ownerBox.y, width: ownerBox.width, height: ownerBox.height };
   const match = rect ? await Promise.all(owners.map(backendNodeId =>
-    callOnNode<boolean>(frames, { session: mainSession, frameId: mainFrameId, backendNodeId }, SAME_RECT, [rect], { readOnly: true }))) : null;
+    callOnNode<boolean>(frames, { session, frameId: parentId, backendNodeId }, SAME_RECT, [rect], { readOnly: true }))) : null;
   const selected = match ? owners.filter((_, i) => match[i]) : owners;
   if (ownerBox && selected.length !== 1) return [];
   return Promise.all(selected.map(async (backendNodeId) => {
-    const { node } = await mainSession.send<{ node: { frameId: string } }>("DOM.describeNode", { backendNodeId });
+    const { node } = await session.send<{ node: { frameId: string } }>("DOM.describeNode", { backendNodeId });
     const frameId = node.frameId;
     if (!frameId) throw new Error("The frame closed.");
     if (!frames.get(frameId)) {
-      const child = await attach(mainSession.connection, frameId);
-      if (child.tree.frame.id !== frameId || child.tree.frame.parentId !== mainFrameId) throw new Error("The frame changed.");
+      const child = await attach(session.connection, frameId);
+      if (child.tree.frame.id !== frameId || child.tree.frame.parentId !== parentId) throw new Error("The frame changed.");
       frames.watch(child.session, frameId);
       frames.adopt(child.tree, child.session);
     }
-    return { frameId, session: frames.get(frameId)!.session, frameOwner: backendNodeId };
+    const target = frames.get(frameId);
+    if (!target || target.parentId !== parentId) throw new Error("The frame changed.");
+    return { frameId, session: target.session, frameOwner: backendNodeId };
   }));
 }
 
@@ -161,9 +167,15 @@ async function fieldByBox(frames: FrameTree, frameId: string, id: unknown, box: 
 
 async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>, ownerBox?: Record<string, unknown>, fill = false): Promise<NodeHandle | null> {
   const anchor = fill ? ref.fieldAnchor ?? ref.anchor : ref.anchor;
-  const owner = anchor?.frameOwner;
-  if (ref.inFrame && anchor && !owner) return null;
-  const targets = ref.inFrame ? await frameTargets(frames, owner ? [owner] : await frameOwners(frames), ownerBox) :
+  const path = anchor?.path;
+  if (ref.inFrame && anchor && !path?.length) return null;
+  let parentId = frames.mainFrameId;
+  for (const owner of path?.slice(0, -1) ?? []) {
+    const [parent] = await frameTargets(frames, [owner], undefined, parentId);
+    if (!parent) return null;
+    parentId = parent.frameId;
+  }
+  const targets = ref.inFrame ? await frameTargets(frames, path ? path.slice(-1) : await frameOwners(frames), ownerBox, parentId) :
     [{ session: frames.mainSession, frameId: frames.mainFrameId }];
   if (fill && !ref.anchor && targets.length === 1 && FIELD_ROLES.has(ref.role)) {
     const field = await fieldByBox(frames, targets[0]!.frameId, id, box, ref);
@@ -433,32 +445,43 @@ const INDEX_FRAME_OWNERS = `function (token, includePage, firstToken) {
     }
   };
   visit(document);
-  if (queue.length > ${FRAME_LIMIT}) return [];
+  if (queue.length > ${OWNER_LIMIT}) return [];
   const capture = ${CAPTURE_DOCUMENT};
   if (includePage || document.readyState !== "complete") capture(document, token);
   const owners = [];
   for (const frame of queue) {
     const { x, y, width, height } = frame.getBoundingClientRect();
     const name = frame.hasAttribute("aria-labelledby") ? "" : (frame.getAttribute("aria-label") || frame.title).trim().replace(/\\s+/g, " ");
-    let counts, actions;
+    let counts, actions, frames;
     const hosts = [];
     try {
       const child = frame.contentDocument;
       if (child && !frame.hasAttribute("sandbox") && location.origin !== "null" &&
           (child.location.origin === location.origin || (child.location.protocol === "about:" && child.defaultView?.origin === location.origin))) {
         const captured = capture(child, token, hosts, firstToken);
-        if (!captured.focusHost) ({ counts, actions } = captured);
+        if (!captured.focusHost) ({ counts, actions, frames } = captured);
       }
     } catch {}
-    owners.push([frame, JSON.stringify({ name, rect: [x, y, width, height], counts, actions }), ...hosts]);
+    owners.push([frame, JSON.stringify({ name, rect: [x, y, width, height], counts, actions, frames }), ...hosts]);
   }
   return owners;
 }`;
 
-async function indexFrameOwners(frames: FrameTree, token: string, includePage: boolean, firstToken?: string) {
+interface FrameBox {
+  owner: number;
+  name: string;
+  rect: number[];
+  counts?: Record<string, number>;
+  actions?: string[] | null;
+  frames?: number;
+  roots: number[];
+  children?: FrameBox[];
+}
+
+async function indexFrameOwners(frames: FrameTree, parentId: string, token: string, includePage: boolean, firstToken?: string): Promise<FrameBox[]> {
   type Row = { value?: [{ value?: { backendNodeId?: number } }, { value?: string }, ...Host[]] };
-  type Description = { name: string; rect: number[]; counts?: Record<string, number>; actions?: string[] | null };
-  return frames.inWorld(frames.mainFrameId, async (session, executionContextId) => {
+  type Description = Pick<FrameBox, "name" | "rect" | "counts" | "actions" | "frames">;
+  return frames.inWorld(parentId, async (session, executionContextId) => {
     const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: Row[] } } }>("Runtime.callFunctionOn", {
       executionContextId, functionDeclaration: INDEX_FRAME_OWNERS, arguments: [{ value: token }, { value: includePage }, { value: firstToken }],
       serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
@@ -538,12 +561,14 @@ async function inspectFrame(frames: FrameTree, frameId: string, token: string) {
   });
 }
 
-async function prepareFrames(frames: FrameTree, token: string, signal: AbortSignal) {
-  const boxes = await indexFrameOwners(frames, token, true).catch(() => []);
-  const targets = boxes.filter(box => !box.counts || box.roots.length);
-  if (targets.length <= 2 && !signal.aborted) {
-    await Promise.allSettled(targets.map(async box => {
-      const [target] = await frameTargets(frames, [box.owner]);
+async function prepareFrames(frames: FrameTree, token: string, signal: AbortSignal, parentId = frames.mainFrameId, budget = { left: FRAME_LIMIT }): Promise<FrameBox[]> {
+  const boxes = await indexFrameOwners(frames, parentId, token, true).catch(() => []);
+  const targets = boxes.filter(box => !box.counts || box.roots.length || box.frames);
+  for (let start = 0; start < targets.length && budget.left && !signal.aborted; start += 2) {
+    const batch = targets.slice(start, start + Math.min(2, budget.left));
+    budget.left -= batch.length;
+    await Promise.allSettled(batch.map(async box => {
+      const [target] = await frameTargets(frames, [box.owner], undefined, parentId);
       if (!target || signal.aborted) return;
       const { frameId } = target;
       const preview = box.counts ? undefined : await inspectFrame(frames, frameId, token);
@@ -556,6 +581,10 @@ async function prepareFrames(frames: FrameTree, token: string, signal: AbortSign
       if (page && !page.focusHost) {
         box.counts = page.counts;
         box.actions = page.actions;
+        box.frames = page.frames;
+      }
+      if (box.frames && budget.left && !signal.aborted) {
+        box.children = await prepareFrames(frames, token, signal, frameId, budget);
       }
     }));
   }
@@ -568,14 +597,27 @@ function controlName(ref: NativeRef) {
   return ACTION_ROLES.has(role) ? key(role, ref.name) : undefined;
 }
 
-function frameObservation(boxes: Awaited<ReturnType<typeof prepareFrames>>, groups: Map<string, NativeRef[]>, names: Map<string, string>) {
+function atPosition(rect: number[], box: Record<string, unknown>) {
+  const actual = [box.x, box.y, box.width, box.height];
+  return rect.every((val, i) => typeof val === "number" && typeof actual[i] === "number" && Math.abs(val - actual[i]) < .5);
+}
+
+async function frameObservation(
+  boxes: FrameBox[], groups: Map<string, NativeRef[]>, names: Map<string, string>,
+  position: (ref: string) => Promise<Record<string, unknown> | null>,
+) {
   const observed = new Map<NativeRef, number[]>();
   let complete = boxes.length >= groups.size;
-  const sources = boxes.map(box => ({ owner: box.owner, name: box.name, controls: new Set(box.actions) }));
-  for (const [frame, refs] of groups) {
+  const sources = boxes.map(box => ({ owner: box.owner, name: box.name, rect: box.rect, controls: new Set(box.actions) }));
+  await Promise.all([...groups].map(async ([frame, refs]) => {
+    if (!refs.length) return;
     const name = names.get(frame);
     const named = name ? sources.filter(box => box.name === name) : [];
-    const frames = named.length === 1 ? named : sources;
+    let frames = named.length === 1 ? named : sources;
+    if (frames.length > 1) {
+      const rect = await position(frame);
+      if (rect) frames = frames.filter(box => atPosition(box.rect, rect));
+    }
     for (const ref of refs) {
       const label = controlName(ref);
       if (!label) continue;
@@ -583,17 +625,38 @@ function frameObservation(boxes: Awaited<ReturnType<typeof prepareFrames>>, grou
       if (owners.length) observed.set(ref, owners);
       else complete = false;
     }
-  }
+  }));
   return { observed, complete };
 }
 
+interface FrameGroup {
+  name: string;
+  refs: NativeRef[];
+  children: Map<string, FrameGroup>;
+}
+
 async function indexFrames(
-  frames: FrameTree, command: AgentCommand, groups: Map<string, NativeRef[]>, names: Map<string, string>,
-  anchor: SnapshotAnchor, signal: AbortSignal, includePage: boolean, pending?: ReturnType<typeof prepareFrames>,
+  frames: FrameTree, command: AgentCommand, children: Map<string, FrameGroup>,
+  anchor: SnapshotAnchor, signal: AbortSignal, includePage: boolean, prepared?: FrameBox[], parentId = frames.mainFrameId,
 ) {
-  if (groups.size > FRAME_LIMIT) return;
-  let boxes = await pending;
-  const initial = boxes && frameObservation(boxes, groups, names);
+  const groups = new Map<string, NativeRef[]>();
+  const names = new Map<string, string>();
+  for (const [id, entry] of children) {
+    names.set(id, entry.name);
+    if (entry.refs.length || entry.children.size) groups.set(id, entry.refs);
+  }
+  if (!groups.size || groups.size > FRAME_LIMIT || (anchor.path?.length ?? 0) >= FRAME_LIMIT) return;
+  let boxes = prepared;
+  const original = anchor;
+  const positions = new Map<string, Promise<Record<string, unknown> | null>>();
+  function position(ref: string) {
+    const previous = positions.get(ref);
+    if (previous) return previous;
+    const read = command({ action: "boundingbox", selector: "@" + ref }).then(reply => reply.success ? reply.data : null).catch(() => null);
+    positions.set(ref, read);
+    return read;
+  }
+  const initial = boxes && await frameObservation(boxes, groups, names, position);
   const firstToken = initial && !initial.complete ? anchor.token : undefined;
   if (firstToken) {
     anchor = { ...anchor, token: randomUUID() };
@@ -602,7 +665,7 @@ async function indexFrames(
   }
   // A new label can require another read. It must not authorize a replacement for an already observed control.
   function bind(refs: NativeRef[], frameOwner: number, token: string, actions?: string[] | null) {
-    const child = { ...anchor, token, frameOwner };
+    const child = { ...anchor, token, path: [...anchor.path ?? [], frameOwner] };
     const latest = firstToken ? new Set(actions) : null;
     for (const ref of refs) {
       const owners = initial?.observed.get(ref);
@@ -612,9 +675,9 @@ async function indexFrames(
       bindAnchor(ref, firstToken && (owners || !confirmed) ? { ...child, token: firstToken } : child);
     }
   }
-  boxes ??= await indexFrameOwners(frames, anchor.token, includePage, firstToken).catch(() => []);
+  boxes ??= await indexFrameOwners(frames, parentId, anchor.token, includePage, firstToken).catch(() => []);
   const known = boxes.length >= groups.size;
-  const owners = known ? boxes.map(b => b.owner) : await frameOwners(frames);
+  const owners = known ? boxes.map(b => b.owner) : await frameOwners(frames, parentId);
   if (!owners.length || signal.aborted) return;
   const byName = new Map(boxes.map(box => [box.name, box.owner]));
   const named = known && byName.size === boxes.length && byName.size === names.size && !byName.has("") &&
@@ -623,25 +686,32 @@ async function indexFrames(
     const owner = named && byName.get(names.get(frameRef) ?? "");
     let box: Record<string, unknown> | undefined;
     if (!owner && (owners.length !== 1 || groups.size !== 1)) {
-      const answer = await command({ action: "boundingbox", selector: "@" + frameRef });
-      if (!answer.success || !answer.data) return;
-      box = answer.data;
+      box = await position(frameRef) ?? undefined;
+      if (!box) return;
     }
     let selected = owner ? [owner] : owners;
     if (known && box) {
-      const actual = [box.x, box.y, box.width, box.height];
-      selected = boxes.flatMap(({ owner, rect }) =>
-        rect.every((val, i) => typeof val === "number" && typeof actual[i] === "number" && Math.abs(val - actual[i]) < .5) ? [owner] : []);
+      const bounds = box;
+      selected = boxes.flatMap(({ owner, rect }) => atPosition(rect, bounds) ? [owner] : []);
       if (selected.length !== 1) return;
     }
     const captured = known ? boxes.find(entry => entry.owner === selected[0]) : undefined;
+    const descendants = children.get(frameRef)!.children;
+    const open = () => frameTargets(frames, selected, known ? undefined : box, parentId);
+    const targetFrame = descendants.size ? (await open())[0] : undefined;
+    if (targetFrame && !signal.aborted) {
+      const path = [...original.path ?? [], targetFrame.frameOwner];
+      const earlier = prepared?.find(entry => entry.owner === targetFrame.frameOwner)?.children;
+      await indexFrames(frames, command, descendants, { ...original, path }, signal, false, earlier, targetFrame.frameId);
+    }
+    if (!refs.length || signal.aborted) return;
     const roles = captured?.counts;
     const missingRole = roles && refs.some(ref => !takeRole(roles, ref.role.toLowerCase()));
     if (captured && roles && !missingRole) {
       bind(refs, captured.owner, anchor.token, captured.actions);
       return;
     }
-    const [target] = await frameTargets(frames, selected, known ? undefined : box);
+    const target = targetFrame ?? (await open())[0];
     if (!target || signal.aborted) return;
     const { frameId, frameOwner } = target;
     const token = roles ? anchor.token : randomUUID();
@@ -675,7 +745,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
   const pageIndex = frames.world(main).then(async () => {
     if (withFrames !== undefined) return withFrames ? null : indexDocument(frames, main, token);
     const { page, roots } = await inspectFrame(frames, main, token);
-    if (withFrames === undefined && !signal.aborted && !page.loadingUrl && page.frames > 0 && page.frames <= FRAME_LIMIT) {
+    if (withFrames === undefined && !signal.aborted && !page.loadingUrl && page.frames > 0 && page.frames <= OWNER_LIMIT) {
       pending = prepareFrames(frames, token, signal);
     }
     if (!roots.length || signal.aborted) return page;
@@ -686,25 +756,29 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
   const review = async (check: OpeningCheck) => check(session, await frames.world(tree.frame.id), loadingUrl);
   const bind = async (refs: Iterable<[string, NativeRef]>) => {
     const anchor = { tab, loader, token };
-    const children = new Map<string, NativeRef[]>();
-    const names = new Map<string, string>();
+    const children = new Map<string, FrameGroup>();
+    const entries = new Map<string, FrameGroup>();
     const local: NativeRef[] = [];
     for (const [id, ref] of refs) {
       const role = ref.role.toLowerCase();
-      if (role === "iframe" && !ref.inFrame) names.set(id, ref.name);
+      const parent = ref.frameRef ? entries.get(ref.frameRef) : undefined;
+      if (role === "iframe") {
+        const group: FrameGroup = { name: ref.name, refs: [], children: new Map() };
+        entries.set(id, group);
+        if (!ref.inFrame) children.set(id, group);
+        else parent?.children.set(id, group);
+      }
       if (!ACTION_ROLES.has(role) && !FIELD_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
       bindAnchor(ref, anchor);
       if (!ref.inFrame) {
         local.push(ref);
-      } else if (ref.frameRef) {
-        const group = children.get(ref.frameRef) ?? [];
-        group.push(ref);
-        children.set(ref.frameRef, group);
+      } else {
+        parent?.refs.push(ref);
       }
     }
     if (signal.aborted) return;
-    withFrames = children.size > 0;
-    if (withFrames) await indexFrames(frames, command, children, names, anchor, signal, local.length > 0, pending).catch(() => {});
+    withFrames = [...entries.values()].some(frame => frame.refs.length);
+    if (withFrames) await indexFrames(frames, command, children, anchor, signal, local.length > 0, await pending).catch(() => {});
     if (signal.aborted) return;
     let page = await pageIndex ?? await indexDocument(frames, main, token);
     loadingUrl = page.loadingUrl;

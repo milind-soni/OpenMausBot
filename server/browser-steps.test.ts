@@ -143,6 +143,15 @@ describe("the refs a bot holds", () => {
     expect(refs.get("@e2")?.inFrame).toBe(false);
     expect(refs.get("#css")).toBeUndefined();
   });
+  it("associates a nested control with its immediate frame and keeps its ancestors", () => {
+    const refs = new RefIndex();
+    refs.replace(['- Iframe "Parent" [ref=e1]\n  - Iframe "Child" [ref=e2]\n    - button "Save" [ref=e3]\n  - textbox "Memo" [ref=e4]']);
+    expect(refs.get("e3")?.frameRef).toBe("e2");
+    expect(refs.get("e2")?.frameRef).toBe("e1");
+    expect(refs.get("e4")?.frameRef).toBe("e1");
+    refs.replace(['- Iframe [ref=e5]\n  - Iframe\n    - button "Inside" [ref=e6]']);
+    expect(refs.get("e6")).toEqual({ role: "button", name: "Inside", inFrame: true });
+  });
   it("reads states before a ref without taking a ref from quoted page text", () => {
     const refs = new RefIndex();
     refs.replace(['- button "Save [ref=e9]" [disabled, ref=e5]\n- checkbox "Terms" [checked, ref=e6]']);

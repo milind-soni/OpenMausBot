@@ -270,7 +270,7 @@ export class RefIndex {
         const ref = /^\s+\[(?:[^\]\n]*, )?ref=(e\d+)\]/u.exec(line.slice(item[0].length))?.[1];
         let name = item[3] ?? "";
         try { name = JSON.parse(`"${name}"`) as string; } catch {}
-        const frameRef = frames.length === 1 ? frames[0]!.ref : undefined;
+        const frameRef = frames.at(-1)?.ref;
         if (ref) this.refs.set(ref, { role: item[2]!, name, inFrame: frames.length > 0, ...(frameRef && { frameRef }) });
         if (item[2]!.toLowerCase() === "iframe") frames.push({ indent, ref });
       }

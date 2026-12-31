@@ -1491,7 +1491,7 @@ describe("a browser script on agent-browser and its Chrome", () => {
   run.each([
     "document indexing", "the snapshot reply", "snapshot preparation", "a frame reload",
     "a field rename", "a large snapshot reply", "a nearby rename", "a menu update", "an icon update",
-    "a long list update", "a third frame update",
+    "a long list update", "a third frame update", "a cross-site frame update", "a matching frame rename",
   ])("checks a closed frame action that changes during %s", async phase => {
     const snapshot = Promise.withResolvers<void>();
     const indexed = Promise.withResolvers<void>();
@@ -1499,7 +1499,8 @@ describe("a browser script on agent-browser and its Chrome", () => {
     const rename = phase === "a field rename";
     const neighbor = phase === "a nearby rename";
     const menu = phase === "a menu update";
-    const prior = rename || reload || phase === "snapshot preparation";
+    const matching = phase === "a matching frame rename";
+    const prior = rename || reload || matching || phase === "snapshot preparation";
     const duringIndex = phase === "document indexing";
     let armed = false;
     let observed = false;
@@ -1574,8 +1575,11 @@ describe("a browser script on agent-browser and its Chrome", () => {
         });
       </script>`);
       host.fx.page("/replacement", `<button onclick="parent.postMessage('/two', '*')">Open report</button>`);
-      const siblings = phase === "a third frame update" ?
-        '<iframe title="Note" srcdoc="Note"></iframe><iframe title="Tip" srcdoc="Tip"></iframe>' : "";
+      host.fx.page("/note", "<p>Note</p>");
+      const sibling = phase === "a cross-site frame update" ?
+        `src="${host.fx.crossSiteUrl("/note")}"` : phase === "a third frame update" ? 'srcdoc="Note"' : "";
+      const siblings = matching ? `<iframe title="Reports" src="${host.fx.crossSiteUrl("/replacement")}"></iframe>` :
+        sibling ? `<iframe title="Note" ${sibling}></iframe><iframe title="Tip" ${sibling}></iframe>` : "";
       const url = host.fx.page("/reports", `<title>Ready</title><button>Account</button>${siblings}
         <iframe id="reports" title="Reports" src="${host.fx.crossSiteUrl("/report")}"></iframe>
         <script>
@@ -1593,7 +1597,7 @@ describe("a browser script on agent-browser and its Chrome", () => {
           });
         </script>`);
       const report = (view: string) => {
-        const ref = /button "Open report".*?ref=(e\d+)/u.exec(view)?.[1];
+        const ref = [...view.matchAll(/button "Open report".*?ref=(e\d+)/gu)].at(-1)?.[1];
         expect(ref, view).toBeTruthy();
         return { selector: "@" + ref };
       };
@@ -1625,6 +1629,66 @@ describe("a browser script on agent-browser and its Chrome", () => {
       snapshot.resolve();
       indexed.resolve();
       intercept.mockRestore();
+      await host.close();
+    }
+  }, 60_000);
+
+  run.each(["local", "cross-site", "alternating", "many siblings"])("follows the referenced frame with the %s layout", async layout => {
+    const host = await startAgentBrowserFixture();
+    try {
+      const content = host.fx.page("/billing", `<form action="/submit">
+        <input aria-label="Invoice"><button>Save invoice</button></form>
+        <script>
+          const form = document.querySelector("form");
+          form.addEventListener("submit", event => event.preventDefault());
+          for (const type of ["pointerdown", "click", "input"]) {
+            form.addEventListener(type, event => top.postMessage([type, event.isTrusted, event.target.value], "*"));
+          }
+          addEventListener("message", event => {
+            if (event.source !== parent || event.data !== "update") return;
+            form.action = "/delete";
+            top.postMessage("updated", "*");
+          });
+        </script>`);
+      const outer = (path: string, url: string) => host.fx.page(path, `<style>body{margin:0}</style>
+        <iframe title="Billing" width="320" height="100" src="${url}"></iframe>
+        <script>onmessage = event => { if (event.source === parent) frames[0].postMessage(event.data, "*"); };</script>`);
+      let target = layout === "local" ? content : host.fx.crossSiteUrl("/billing");
+      if (layout !== "many siblings") target = outer("/account", target);
+      if (layout === "alternating") {
+        outer("/portal", target);
+        target = host.fx.crossSiteUrl("/portal");
+      }
+      const siblings = layout === "many siblings" ? '<iframe srcdoc="Note" width="24" height="12"></iframe>'.repeat(12) : "";
+      const url = host.fx.page("/book", `<title>Account</title>${siblings}
+        <iframe title="Invoices" id="invoices" width="400" height="180" src="${target}"></iframe>
+        <script>
+          window.actions = [];
+          onmessage = event => {
+            if (event.data === "updated") window.updated = true;
+            else if (Array.isArray(event.data)) actions.push(event.data);
+          };
+        </script>`);
+      const opened = await host.call("agent_browser_open", { url });
+      const input = /textbox "Invoice".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+      const save = /button "Save invoice".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+      expect(input && save, textOf(opened)).toBeTruthy();
+      const evaluate = async (script: string) => textOf(await host.call("agent_browser_eval", { script }));
+      const result = await host.call("agent_browser_fill", { selector: "@" + input, text: "B42" });
+      expect(result.isError, textOf(result)).not.toBe(true);
+      const first = await host.call("agent_browser_click", { selector: "@" + save });
+      expect(first.isError, textOf(first)).not.toBe(true);
+      const expected = [["input", true, "B42"], ["pointerdown", true, ""], ["click", true, ""]];
+      const actions = async () => JSON.parse(await evaluate("actions"));
+      await expect.poll(actions).toEqual(expected);
+      await evaluate("invoices.contentWindow.postMessage('update', '*')");
+      await expect.poll(() => evaluate("window.updated === true")).toBe("true");
+      const stale = await host.call("agent_browser_click", { selector: "@" + save });
+      expect(stale.isError, textOf(stale)).toBe(true);
+      const edit = await host.call("agent_browser_fill", { selector: "@" + input, text: "Other" });
+      expect(edit.isError, textOf(edit)).toBe(true);
+      expect(await actions()).toEqual(expected);
+    } finally {
       await host.close();
     }
   }, 60_000);
