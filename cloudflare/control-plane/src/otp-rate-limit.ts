@@ -1,8 +1,12 @@
 import { z } from "zod";
 
-import { json } from "./http";
+import { errorResponse } from "./http";
 
-const OTP_SEND_PATH = "/api/auth/email-otp/send-verification-otp";
+const OTP_SEND_PATHS = new Set([
+  "/api/auth/email-otp/send-verification-otp",
+  "/api/auth/email-otp/request-password-reset",
+  "/api/auth/forget-password/email-otp",
+]);
 const RECIPIENT_WINDOW_MS = 15 * 60 * 1_000;
 const RECIPIENT_MAX_ATTEMPTS = 3;
 const RETENTION_MS = 24 * 60 * 60 * 1_000;
@@ -48,12 +52,15 @@ async function normalizedRecipient(request: Request): Promise<string | null> {
 }
 
 /**
- * Returns Better Auth's generic success response only when the recipient limit
- * is exhausted. Invalid requests keep flowing to Better Auth for validation.
+ * Refuses with `429 rate_limited` and the seconds left (`Retry-After`) when the
+ * recipient limit is exhausted. Invalid requests keep flowing to Better Auth
+ * for validation. Security: the count is per requested address and is taken
+ * before any account lookup, so the refusal never depends on whether the
+ * address has an account.
  */
 export async function limitedOTPResponse(request: Request, env: Env, url?: URL): Promise<Response | null> {
   const pathname = (url ?? new URL(request.url)).pathname;
-  if (request.method !== "POST" || pathname !== OTP_SEND_PATH) return null;
+  if (request.method !== "POST" || !OTP_SEND_PATHS.has(pathname)) return null;
 
   const email = await normalizedRecipient(request);
   if (!email) return null;
@@ -63,7 +70,7 @@ export async function limitedOTPResponse(request: Request, env: Env, url?: URL):
   const key = await recipientKey(email, env.BETTER_AUTH_SECRET);
   // The limit and its retention sweep share one D1 batch: one round trip and
   // one transaction. The sweep never removes a row this request just wrote.
-  const [result] = await env.DB.batch([
+  const [result, , limit] = await env.DB.batch<{ window_started_at: number }>([
     env.DB.prepare(
       `INSERT INTO otp_recipient_rate_limits
         (recipient_key, window_started_at, attempts, updated_at)
@@ -83,7 +90,14 @@ export async function limitedOTPResponse(request: Request, env: Env, url?: URL):
     env.DB.prepare(
       "DELETE FROM otp_recipient_rate_limits WHERE updated_at < ?",
     ).bind(now - RETENTION_MS),
+    env.DB.prepare(
+      "SELECT window_started_at FROM otp_recipient_rate_limits WHERE recipient_key = ?",
+    ).bind(key),
   ]);
+  if (result.meta.changes !== 0) return null;
 
-  return result.meta.changes === 0 ? json({ success: true }) : null;
+  const response = errorResponse(429, "rate_limited");
+  const windowEndsAt = limit.results[0].window_started_at + RECIPIENT_WINDOW_MS;
+  response.headers.set("retry-after", String(Math.ceil((windowEndsAt - now) / 1_000)));
+  return response;
 }

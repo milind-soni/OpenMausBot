@@ -154,6 +154,18 @@ function editItems(params, paste, t) {
   ];
 }
 
+function originalPictureUrl(src, page) {
+  const url = new URL(src);
+  if (!["http:", "https:"].includes(url.protocol) || !URL.canParse(page) || url.origin !== new URL(page).origin) return src;
+  const attachment = /^\/api\/attachments\/[^/]+\.(?:png|jpe?g)$/i.test(url.pathname);
+  const message = /^\/api\/threads\/[^/]+\/messages\/[^/]+\/(image|file)$/.exec(url.pathname);
+  const preview = message?.[1] === "file" && url.searchParams.get("preview") === "1";
+  if (!attachment && message?.[1] !== "image" && !preview) return src;
+  if (!["288", "768"].includes(url.searchParams.get("side"))) return src;
+  url.searchParams.delete("side");
+  return url.href;
+}
+
 function mediaItems(params, { webContents, downloads, t }) {
   const kind = Object.hasOwn(MEDIA_SAVE_LABEL, params.mediaType) ? params.mediaType : null;
   if (!kind) return [];
@@ -161,9 +173,10 @@ function mediaItems(params, { webContents, downloads, t }) {
     ? [{ label: t("native.context.copyImage"), click: () => webContents.copyImageAt(params.x, params.y) }]
     : [];
   if (downloadableUrl(params.srcURL)) {
+    const src = kind === "image" ? originalPictureUrl(params.srcURL, params.pageURL) : params.srcURL;
     items.push(
-      { label: t(MEDIA_SAVE_LABEL[kind]), click: () => downloads.start(webContents, params.srcURL, "save") },
-      { label: t("native.context.openInDefaultApp"), click: () => downloads.start(webContents, params.srcURL, "open") },
+      { label: t(MEDIA_SAVE_LABEL[kind]), click: () => downloads.start(webContents, src, "save") },
+      { label: t("native.context.openInDefaultApp"), click: () => downloads.start(webContents, src, "open") },
     );
   }
   return items;

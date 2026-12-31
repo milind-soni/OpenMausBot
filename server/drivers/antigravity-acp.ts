@@ -819,6 +819,12 @@ function antigravityCliVersionAtLeast(initialized: unknown, floor: readonly [num
   return versionAtLeast([Number(match[1]), Number(match[2]), Number(match[3])], [...floor]);
 }
 
+/** Which of a session's MCP servers the native CLI lazy-loads: from 1.5.26, all but the `agents` one that
+ * `antigravitySessionSetup` marks eager. Undefined when it loads every server's tools up front. */
+export function antigravityLazyMcpServers(initialized: unknown): ((server: string) => boolean) | undefined {
+  return antigravityCliVersionAtLeast(initialized, ANTIGRAVITY_EAGER_MCP_RELEASE) ? (server) => server !== "agents" : undefined;
+}
+
 /** agy_acp_server 1.4.2 to 1.4.5 create or overwrite skills/system/run-workflow/SKILL.md in the session's folder unless
  * the session turns its `run_workflow` tool off. Native CLI 1.5.26+ lazy-loads client MCP servers unless named eager;
  * only `"agents"` is marked eager when mounted so other MCP tools do not consume the shared prompt budget.

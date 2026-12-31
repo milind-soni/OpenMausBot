@@ -30,15 +30,20 @@ export type TeamPeopleChange = "joined" | "role" | "left";
 export function createTeamPeople(dataDir: string, now: () => number = Date.now) {
   const file = join(dataDir, TEAM_PEOPLE_FILE);
   let people: TeamPerson[] = [];
+  let unreadable = false;
   const pendingErasure = new Set<string>();
   try {
     const parsed = fileSchema.safeParse(JSON.parse(readFileSync(file, "utf8")));
     if (parsed.success) {
       people = parsed.data.people;
       for (const email of parsed.data.pendingErasure ?? []) pendingErasure.add(email);
-    } else console.warn(`team people: ${file} is not a people file; starting fresh`);
+    } else {
+      unreadable = true;
+      console.warn(`team people: ${file} is not a people file; starting fresh`);
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`team people: ${file} is unreadable; starting fresh`);
+    unreadable = (error as NodeJS.ErrnoException).code !== "ENOENT";
+    if (unreadable) console.warn(`team people: ${file} is unreadable; starting fresh`);
   }
   const cleanup = new Set<(email: string) => void>();
   const listeners = new Set<(email: string, change: TeamPeopleChange) => void>();
@@ -61,6 +66,7 @@ export function createTeamPeople(dataDir: string, now: () => number = Date.now) 
     people = next;
   };
   return {
+    unreadable,
     /** The Admin vouched for this member just now. */
     seen(email: string, role: TeamRole): void {
       const address = ownerEmail(email);

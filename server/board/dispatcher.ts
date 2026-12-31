@@ -26,6 +26,7 @@ export interface BoardDispatchDeps {
   board: Pick<Board, "list" | "get" | "move" | "onChange">;
   /** A Team Cloud. */
   on(): boolean;
+  reviewReminders?(now:number, send:boolean):number|null;
   now?: () => number;
   /** The room's member bots, in the room's order; null for no such room. */
   roomBots(groupId: string): readonly string[] | null;
@@ -168,6 +169,7 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     try {
       const t = now();
       if (t < quietUntil) return;
+      deps.reviewReminders?.(t,true);
       reconcile(t);
       if (!wake(t)) return;
       dispatch(t);
@@ -181,10 +183,11 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
     if (!deps.on()) return null;
     const t = now();
     const open = deps.board.list().filter((item) => (item.state === "ready" && !item.forPerson) || item.state === "working");
-    if (!open.length) return null;
+    const review=deps.reviewReminders?.(t,false);
+    if (!open.length && review==null) return null;
     if (t < quietUntil) return quietUntil;
     if (cappedUntil > t && !deps.capped(cappedBot)) cappedUntil = 0;
-    let soonest = Infinity;
+    let soonest = review ?? Infinity;
     for (const item of open) {
       const at = item.state === "ready" ? Math.max(cappedUntil, holdItem.get(item.threadId) ?? 0)
         : item.later ? Math.max(item.later.at, cappedUntil) : (item.holder?.since ?? t) + leaseMs;
@@ -214,6 +217,8 @@ export function createBoardDispatcher(deps: BoardDispatchDeps) {
       const items = deps.board.list();
       const due = items.flatMap((item) => item.state === "working" && item.later ? [Math.max(item.later.at, cappedUntil)]
         : item.state === "ready" && cappedUntil > now() ? [cappedUntil] : []);
+      const review=deps.reviewReminders?.(now(),false);
+      if (review!=null) due.push(review);
       return due.length ? Math.min(...due) : null;
     },
     /** A person wrote in the item's thread, and that line goes to its bot: the item is worked on again. */

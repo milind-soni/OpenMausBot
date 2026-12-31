@@ -11,7 +11,7 @@ export const BOT_PARTS = Object.freeze({
   model: ["modelSelection"],
   access: ["approvalMode", "alwaysAllow"],
   voice: ["speakReplies", "replyStyle", "voice", "voiceNotes"],
-  tools: ["browser", "composio", "connectorTools", "connectorScopes", "outbound", "xResearch", "mcpServers", "toolScope"],
+  tools: ["browser", "composio", "connectorTools", "connectorScopes", "outbound", "xResearch", "mcpServers", "mcpOptIns", "toolScope"],
   memory: ["memoryEnabled", "memoryUpkeep", "memoryLearnAboutMe"],
   team: ["section"],
   habits: ["notifications", "parkDirectMessages", "helperModel", "cacheKeepWarm", "recordBrowserSteps"],
@@ -32,7 +32,7 @@ export const MOVE_BOT_PARTS = Object.freeze({
 export const PICTURE_PART = "picture";
 export const SETTINGS = Object.freeze(["profile", "language"]);
 /** What only a move carries, each by its own id: automations go last, after the chats, and arrive switched off. */
-export const AUTOMATION_KINDS = Object.freeze(["routine", "call", "webhook", "app-event"]);
+export const AUTOMATION_KINDS = Object.freeze(["routine", "call", "webhook", "app-event", "app-watch"]);
 export const MOVE_KINDS = Object.freeze([...AUTOMATION_KINDS, "imported-skill", "library-skill"]);
 export const KINDS = Object.freeze(["bot", "skill", "login", "1password", "secret", "setting", ...MOVE_KINDS]);
 /** A part a server has no value for. */
@@ -55,12 +55,12 @@ export const itemKey = Object.freeze({
   /** A saved Vault secret, by its id here: it keeps that id on My Cloud, so an MCP server's `vault:<id>` moves with it. */
   secret: (id) => `secret:${id}`,
   setting: (name) => `setting:${name}`,
-  /** A move's kinds: `routine`, `call`, `webhook`, `app-event` by id, `imported-skill` and `library-skill` by name. */
+  /** A move's kinds: `routine`, `call`, `webhook`, `app-event` by id, `app-watch` by its bot's, `imported-skill` and `library-skill` by name. */
   moved: (kind, id) => `${kind}:${id}`,
 });
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,1024}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
+const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,1024}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event|app-watch):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
 const PART = /^[a-z]{1,20}$/u;
 const HASH = /^[\w:.-]{1,80}$/u;
 
@@ -71,15 +71,16 @@ const SUMMARY_ITEMS = 200_000;
  * dropped is never taken for "My Cloud has none": the kinds of the items that could not be read are kept (`unread`), and
  * an item read without some of its parts is marked (`garbled`), so a copy holds back what it cannot rule out
  * (`holdUnsaid`). An item of a kind this computer does not know stands for none of its own. `made`: what My Cloud made a
- * bot with, when a send asked for that bot by its id (server/cloud-copy-made.ts). */
+ * bot with, when a send asked for that bot by its id (server/cloud-copy-made.ts). `watches`: what each bot watches and
+ * follows, apart from the items, as no plan compares it: it goes as it is at the switch, or not at all (`appWatch`). */
 export function parseSendSummary(value) {
   if (!record(value) || value.v !== 1 || !Array.isArray(value.items)) return null;
-  const items = [], unread = new Set(value.items.length > SUMMARY_ITEMS ? KINDS : []);
+  const items = [], watches = [], unread = new Set(value.items.length > SUMMARY_ITEMS ? KINDS : []);
   for (const item of value.items.slice(0, SUMMARY_ITEMS)) {
     if (!record(item) || !KINDS.includes(item.kind)) continue;
     if (typeof item.key !== "string" || !KEY.test(item.key) || !record(item.parts)) { unread.add(item.kind); continue; }
     const parts = Object.fromEntries(Object.entries(item.parts).filter(([part, hash]) => PART.test(part) && typeof hash === "string" && HASH.test(hash)));
-    items.push({
+    (item.kind === "app-watch" ? watches : items).push({
       key: item.key, kind: item.kind, label: typeof item.label === "string" ? item.label.slice(0, 200) : "",
       ...(typeof item.detail === "string" && item.detail ? { detail: item.detail.slice(0, 200) } : {}),
       ...(typeof item.id === "string" && item.id.length <= 300 ? { id: item.id } : {}),
@@ -90,7 +91,7 @@ export function parseSendSummary(value) {
       ...(record(item.made) ? { made: Object.fromEntries(Object.entries(item.made).filter(([part, hash]) => PART.test(part) && typeof hash === "string" && HASH.test(hash))) } : {}),
     });
   }
-  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}),
+  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(watches.length ? { watches } : {}), ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}), ...(value.appWatch === 1 ? { appWatch: true } : {}), ...(value.mcpAccess === 1 ? { mcpAccess: true } : {}),
     ...(unread.size ? { unread: [...unread] } : {}) };
 }
 
@@ -121,14 +122,15 @@ export function holdUnsaid(planned, theirs) {
  * `theirs[key]`: the parts a copy left as My Cloud's own (settleDiffering); each stays My Cloud's, whatever changes here
  * after, until both sides hold the same or the person chooses this computer's. `made`: the bots a send made on My Cloud
  * whose fields are not all recorded yet; the ones not recorded go whatever My Cloud's defaults are. `held`: the ids of
- * bots My Cloud holds though its summary leaves them out (cloud-send.mjs `unlisted`).
+ * bots My Cloud holds though its summary leaves them out (cloud-send.mjs `unlisted`). `repair`: a bot coming back to My
+ * Cloud keeps what changed there since it last went, as any other thing does, and gets the rest.
  *
  * @returns {{ rows: Array<{ key: string, kind: string, label: string, detail?: string, id?: string, bot?: string,
  *   state: "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off" | "unsaid", parts?: string[], differs?: string[] }>,
  *   cloudOnly: Array<{ key: string, kind: string, label: string, detail?: string, bot?: string }>,
  *   baseline: Record<string, Record<string, [string, string]>>, removed: string[] }}
  */
-export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs: left = {}, made = [], held = [] }) {
+export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs: left = {}, made = [], held = [], repair = false }) {
   const forced = new Set(force), fresh = new Set(made), unlisted = new Set(held), unread = new Set(cloud?.unread ?? []);
   const there = new Map((cloud?.items ?? []).map((item) => [item.key, item]));
   const here = new Set();
@@ -160,18 +162,21 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs
     }
     const parts = [], differs = [];
     // What the other side kept of a bot coming back to it (server/cloud-send.ts `returning`) is older than this side's.
-    const returning = theirs.returning === true;
+    // In a repair the bot was already moved and only never arrived, so what changed there since that move is the newer.
+    const back = theirs.returning === true, returning = back && !repair;
     const own = new Set(Array.isArray(left[item.key]) ? left[item.key] : []);
     for (const [part, mine] of Object.entries(item.parts)) {
       const cloudHash = theirs.parts[part] ?? EMPTY;
       const pair = Array.isArray(last?.[part]) ? last[part] : null;
-      if (mine === cloudHash || (!returning && !pair && !CONTENT_COMPARED.has(item.kind) && cloudHash !== EMPTY)) {
+      if (back && repair && mine !== cloudHash) (unchangedThere(pair, cloudHash) ? parts : differs).push(part);
+      else if (mine === cloudHash || (!returning && !pair && !CONTENT_COMPARED.has(item.kind) && cloudHash !== EMPTY)) {
         if (!pair || pair[0] !== mine || pair[1] !== cloudHash) (baseline[item.key] ??= {})[part] = [mine, cloudHash];
       } else if (!returning && own.has(part) && !forced.has(item.key)) differs.push(part);
       else if (!returning && pair && mine === pair[0]) continue;
       else if (returning || (pair && cloudHash === pair[1]) || (cloudHash === EMPTY && mine !== EMPTY) || forced.has(item.key) || (fresh.has(item.key) && !pair)) parts.push(part);
       else differs.push(part);
     }
+    if (back && repair && differs.length && writtenWhole(item.kind)) differs.push(...parts.splice(0));
     settled({ ...base, state: parts.length ? "to-update" : differs.length ? "differs" : "on-both",
       ...(parts.length ? { parts } : {}), ...(differs.length ? { differs } : {}) });
   }
@@ -179,6 +184,9 @@ export function planSend({ local, cloud, sent = {}, off = {}, force = [], theirs
     .map((item) => ({ key: item.key, kind: item.kind, label: item.label, ...(item.detail ? { detail: item.detail } : {}), ...(item.bot ? { bot: item.bot } : {}) }));
   return { rows, cloudOnly, baseline, removed };
 }
+
+/** Nobody changed this part on My Cloud since it last went, or was last compared (`pair`, cloud-send.mjs `sent`). */
+export const unchangedThere = (pair, cloudHash) => (Array.isArray(pair) ? pair[1] === cloudHash : cloudHash === EMPTY);
 
 /** A plan that carries everything has nobody to ask, so a part both sides hold otherwise is My Cloud's (§2.2).
  *
@@ -313,7 +321,7 @@ export function prove(kept, row, mine, theirs, recorded) {
   }
 }
 
-export function settleDiffering(planned, kept, mine, theirs, copy) {
+export function settleDiffering(planned, kept, mine, theirs, copy, repair = false) {
   const here = new Map((mine?.items ?? []).map((item) => [item.key, item])), there = new Map((theirs?.items ?? []).map((item) => [item.key, item]));
   const own = {};
   let changed = false;
@@ -334,7 +342,8 @@ export function settleDiffering(planned, kept, mine, theirs, copy) {
       delete row.parts;
       row.state = "differs";
     }
-    for (const part of copy ? [] : row.differs ?? []) {
+    // Settled, a part My Cloud changed since would read as unchanged there to the next try of a repair, and go over it.
+    for (const part of copy || (repair && there.get(row.key)?.returning) ? [] : row.differs ?? []) {
       kept.sent[row.key] = { ...kept.sent[row.key], [part]: [here.get(row.key).parts[part], there.get(row.key)?.parts[part] ?? EMPTY] };
       changed = true;
     }

@@ -24,7 +24,7 @@ afterEach(async () => {
 
 const CODE = "await tools.app('github', 'GITHUB_X', {}); return { state: args };";
 
-async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
+async function serve(visible = new VisibleSet([], [], { kind: "all" }), limitResetWarning?: (engine: string) => string | undefined) {
   const folder = mkdtempSync(join(tmpdir(), "omb-routine-routes-"));
   folders.push(folder);
   let open: (() => void) | undefined;
@@ -48,9 +48,10 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
   const started: string[] = [];
   const manager = new RoutineManager({
     file: join(folder, "routines.json"), botState: () => "ready", createTask: () => ({ threadId: "thread-1" }),
-    startTurn: async () => {}, checks,
+    startTurn: async () => {}, checks, limitResetWarning,
   });
   const routes = [createRoutineRoutes({
+    weeklyChange: (_auth,id,_revision,enabled)=>manager.update(id,{enabled}) ?? 404,
     routines: () => manager, visibleFor: () => visible, hiddenRoutineTarget: () => null,
     teamRoutines: { bodyRefusal: () => null, justMe: (_auth, body) => body },
     standIns: () => new Map(), ownHomeOwner: () => true, routineLending: () => false,
@@ -72,8 +73,8 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
   servers.push(server);
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const call = async (path: string, body?: unknown) => {
-    const response = await fetch(base + path, { method: "POST", ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }) });
+  const call = async (path: string, body?: unknown, method="POST") => {
+    const response = await fetch(base + path, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }) });
     return { status: response.status, body: await response.json() as { run?: Record<string, unknown>; error?: string } };
   };
   const turns = async () => { for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -97,6 +98,15 @@ async function serve(visible = new VisibleSet([], [], { kind: "all" })) {
     release: () => { open?.(); },
   };
 }
+
+it("returns a useful 400 for an unsupported reset without saving an automation", async () => {
+  const { call, manager } = await serve(undefined, engine => engine === "personal" ? "Choose a time" : undefined);
+  const response = await call("/api/routines", {
+    name: "Finish", prompt: "Finish the report.", botId: "bot", schedule: { type: "limit_reset", engine: "personal" },
+  });
+  expect(response).toEqual({ status: 400, body: { error: "Choose a time" } });
+  expect(manager.listRoutines()).toEqual([]);
+});
 
 describe("whose work a team's routine is once someone else saves it", () => {
   const patched = async (previous: string | undefined, barred: boolean, body: Record<string, unknown>, member = false) => {
@@ -203,4 +213,16 @@ describe("POST /api/routines/:id/run", () => {
     await h.settle();
     expect(h.state(routine.id)).toEqual({ env: "again" });
   });
+});
+
+it("checks the revision before toggling a weekly routine and leaves legacy PATCH intact",async()=>{
+  const {manager,call,create}=await serve();
+  const routine=create({script:undefined});
+  const path="/api/routines/"+routine.id;
+  const toggle=(enabled:boolean,expectedRevision:unknown)=>call(path,{enabled,expectedRevision},"PATCH");
+  expect((await toggle(false,"1")).status).toBe(422);
+  expect((await toggle(false,routine.updatedAt)).status).toBe(200);
+  expect((await toggle(true,routine.updatedAt)).status).toBe(409);
+  expect(manager.routineById(routine.id)?.enabled).toBe(false);
+  expect((await call(path,{enabled:true},"PATCH")).status).toBe(200);
 });

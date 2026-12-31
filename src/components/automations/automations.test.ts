@@ -62,7 +62,7 @@ beforeEach(() => {
   fixture.api.mockResolvedValue({});
   fixture.state = { hydrated: true, bots: [botA, botB], selectedId: "", routines: [], webhooks: [webhook], routineRuns: [], webhookAttempts: [], routinesLoadState: "ready", webhookIngress: { available: true, baseUrl: "http://127.0.0.1:8800" } };
 });
-afterEach(() => { root?.unmount(); root = null; document.body.innerHTML = ""; });
+afterEach(() => { vi.useRealTimers(); root?.unmount(); root = null; document.body.innerHTML = ""; });
 
 describe("+ New", () => {
   it("talks to the bot open now, else the one most recently talked to", () => {
@@ -152,7 +152,9 @@ describe("the automation panel", () => {
   });
 
   it("shows the sentence, the status, an address to paste with Copy address, the recent runs and the four actions, in plain words", () => {
-    fixture.state.routineRuns = [{ id: "run-1", routineId: "hook-1", botId: "bot-a", status: "completed", scheduledFor: now - 60_000, startedAt: now - 60_000, createdAt: now - 60_000, output: "Drafted a follow-up for Ada.", threadId: "exec-1" }];
+    const noon = new Date(2026, 9, 14, 12, 0).getTime();
+    vi.useFakeTimers({ toFake: ["Date"], now: noon });
+    fixture.state.routineRuns = [{ id: "run-1", routineId: "hook-1", botId: "bot-a", status: "completed", scheduledFor: noon - 60_000, startedAt: noon - 60_000, createdAt: noon - 60_000, output: "Drafted a follow-up for Ada.", threadId: "exec-1" }];
     const [automation] = automationsFrom({ routines: [], webhooks: [webhook] as never, runs: fixture.state.routineRuns as never });
     const container = mount(createElement(AutomationPanel, { automation: automation!, sentence: "When your sales form sends something, Scout drafts a follow-up for the lead", onClose: vi.fn(), onEdit: vi.fn(), onDeleted: vi.fn() }));
     const text = container.textContent ?? "";

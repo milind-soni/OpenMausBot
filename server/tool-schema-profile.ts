@@ -403,7 +403,7 @@ export function fitToolSchema(schema: Json, profile: ToolSchemaProfile, options:
  * applied to every tool's schema until the list fits: fewer words deep in, then fewer words, then deep fields collapsed
  * into typed placeholders, then only the top-level fields. Every tool keeps its name and its `required` fields, and its
  * own description unless the list is still over with every schema at its smallest: then a tool that declares a short
- * form (SHORT_DESCRIPTIONS, only the app's own media tools) uses it, one at a time, until the list fits; still over,
+ * form (SHORT_DESCRIPTIONS, only a few of the app's own tools) uses it, one at a time, until the list fits; still over,
  * the top-level `additionalProperties: true` each minimal schema spells out is left out, one tool at a time. The server
  * still validates every call against the tool's own full schema. */
 export function fitToolListForBudget<Tool extends { name: string; inputSchema?: unknown }>(
@@ -447,9 +447,9 @@ export function fitToolListForBudget<Tool extends { name: string; inputSchema?: 
     }
   }
   for (const tool of total > budget ? list : []) {
-    const short = SHORT_DESCRIPTIONS.get(tool.name);
-    if (!short || (tool as { description?: unknown }).description !== short.full) continue;
-    words.set(tool, short.short);
+    const short = SHORT_DESCRIPTIONS.get(String((tool as { description?: unknown }).description));
+    if (short === undefined) continue;
+    words.set(tool, short);
     const bytes = bytesOf(tool);
     total += bytes - sizes.get(tool)!;
     sizes.set(tool, bytes);

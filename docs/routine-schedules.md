@@ -320,10 +320,12 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
     out" in self-hosting.md), and the owner hears once that the bot is using it.
   - Signed out, out of credit, payment required, a usage limit nothing can carry
     on from, or an engine that needs setting up: no retry. The owner gets one
-    notification per bot and cause saying what to do, and no more until one of
-    that bot's runs completes. A usage limit that says when it resets (Claude
-    Code does) puts the run back for just after the reset, if that is within
-    12 hours.
+    notification per bot and cause saying what to do. While that bot's runs keep
+    failing on it, one more comes about once a day, with how many have failed
+    since; a run that gets through ends it. The bot's Chief hears only of the
+    first. A usage limit that says when it
+    resets (Claude Code does) puts the run back for just after the reset, if
+    that is within 12 hours.
   - The log says what happened ("Retried after the engine stalled ·
     Completed"), and each routine shows "N of M runs OK this week".
 - Existing one-time, daily/weekday and interval schedules are not migrated or

@@ -3,7 +3,7 @@ import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { AppConfig } from "../config.ts";
 import { redactSecretsInText } from "../redact.ts";
 import * as tts from "../tts/index.ts";
-import type { WebhookManagerOptions } from "../webhooks.ts";
+import { WEBHOOK_PAUSED, type WebhookManagerOptions } from "../webhooks.ts";
 import type { RoomTalksVerdict } from "./room-access.ts";
 import { postWebhookToRoom } from "./webhook-room-post.ts";
 
@@ -12,6 +12,8 @@ export interface WebhookRoomDeps {
   cfg: AppConfig;
   /** The same membership verdict a bot's own post_to_room call gets. */
   roomTalks(bot: BotRecord, group: GroupRecord): RoomTalksVerdict;
+  /** On a team: whether the webhook takes no calls any more, asked again once its message is made. */
+  off?(webhookId: string): boolean;
 }
 
 function fail(status: number, message: string): never {
@@ -65,7 +67,8 @@ export function createWebhookRoomPost(deps: WebhookRoomDeps): Pick<WebhookManage
       saveAudio,
       saveImage,
       removeStaged: deleteAttachment,
-      appendRoomPost: (_trigger, botId, room, content) => {
+      appendRoomPost: (trigger, botId, room, content) => {
+        if (deps.off?.(trigger.id)) fail(409, WEBHOOK_PAUSED);
         const bot = botRoom(botId);
         const group = store.group(room.id);
         if (!bot) fail(404, "The assigned MAUS no longer exists");

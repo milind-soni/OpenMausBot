@@ -65,6 +65,7 @@ export function createBoard(deps: BoardDeps) {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? ((text: string) => console.error(text));
   let board: BoardFile | null = null;
+  const deliveryChecks = new Set<(item:BoardItem)=>boolean>();
   const listeners = new Set<(change: BoardChange) => void>();
 
   const loaded = (): BoardFile => (board ??= readBoardFile(file));
@@ -100,6 +101,10 @@ export function createBoard(deps: BoardDeps) {
     return loaded().items.filter((item) => !gone.has(item.threadId));
   }
 
+  function full(groupId: string, items: readonly BoardItem[]): boolean {
+    return items.filter(item => item.groupId === groupId && isOpen(item.state)).length >= BOARD_LIMITS.openPerRoom;
+  }
+
   function found(threadId: string): BoardItem {
     const item = live().find((candidate) => candidate.threadId === threadId);
     if (!item) throw new BoardError(404, "board_not_found", "No board item on that thread.");
@@ -117,6 +122,7 @@ export function createBoard(deps: BoardDeps) {
   function patch(threadId: string, change: BoardPatch, actor: BoardActor): BoardItem {
     const items = live();
     let item = found(threadId);
+    const original = item;
     const at = Math.max(now(), item.updatedAt + 1);
     if (item.decision) throw new BoardError(409, "board_bad_move", "A decision is already recorded.");
     if (change.work) {
@@ -126,6 +132,12 @@ export function createBoard(deps: BoardDeps) {
       const botId = item.holder?.botId;
       item = applyMove(item, change.move, actor, items, at);
       if (item.handoff && item.state === "done") item = submitDelivery(item, botId ?? "", at);
+    }
+    if (original.handoff?.target.kind==="bot" && (change.work?.action==="approve" ||
+        item.handoff?.deliveries.length!==original.handoff.deliveries.length)) {
+      for (const check of deliveryChecks) {
+        if (!check(original)) throw new BoardError(409,"board_bad_move","Check the source before delivering this work.");
+      }
     }
     if (change.title !== undefined) item = { ...item, title: boardTitle(change.title) };
     if (change.labels !== undefined) item = { ...item, labels: boardLabels(change.labels) };
@@ -151,6 +163,8 @@ export function createBoard(deps: BoardDeps) {
   }
 
   return {
+    full: (groupId: string) => full(groupId, live()),
+
     /** Items oldest first. */
     list(filter: BoardFilter = {}): BoardItem[] {
       return live().filter((item) => (!filter.groupId || item.groupId === filter.groupId) && (!filter.state || item.state === filter.state))
@@ -168,7 +182,7 @@ export function createBoard(deps: BoardDeps) {
       if (!deps.roomBots(input.groupId)) throw new BoardError(404, "board_not_found", "No such room.");
       if (input.threadId && !deps.alive(input.groupId, input.threadId)) throw new BoardError(404, "board_not_found", "No such thread in that room.");
       if (input.threadId && items.some((item) => item.threadId === input.threadId)) throw new BoardError(409, "board_exists", "That thread is already a board item.");
-      if (items.filter((item) => item.groupId === input.groupId && isOpen(item.state)).length >= BOARD_LIMITS.openPerRoom) {
+      if (full(input.groupId, items)) {
         throw new BoardError(409, "board_full", `This room already has ${BOARD_LIMITS.openPerRoom} open items, the most it may. Finish or cancel some first.`);
       }
       const title = boardTitle(input.title);
@@ -201,6 +215,11 @@ export function createBoard(deps: BoardDeps) {
       if (!item) return null;
       commit((current) => withoutItems(current, new Set([threadId]), now()));
       return copy(item);
+    },
+
+    beforeDelivery(check:(item:BoardItem)=>boolean) {
+      deliveryChecks.add(check);
+      return ()=>deliveryChecks.delete(check);
     },
 
     /** Every saved change, one item at a time; `item: null` when it was removed. Returns the unsubscribe. */

@@ -375,6 +375,24 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     expect(threads()).toEqual([undefined, "t-1", "t-1", undefined]);
   });
 
+  it("goes on with a hand-off in a thread of its own in that one's conversation, never in another's", async () => {
+    const send = vi.fn(async (_teammate: RemoteTeammate, sent: { thread?: string }) => reply("Done.", sent.thread ?? `t-${send.mock.calls.length}`));
+    const s = setup({ send });
+    const sentAs = (message: string) => s.coordinator.children("gen-1").find((node) => node.text === message)!;
+    const hand = async (message: string, more: Partial<CoordinateBotsCall>) => {
+      await s.remote.coordinate(call([REMOTE], { message, ...more }), s.context, local);
+      await run(s, sentAs(message));
+      return sentAs(message);
+    };
+    const shop = await hand("Check the shop", { thread: "new" });
+    const blog = await hand("Check the blog", { thread: "new" });
+    expect(shop.threadId).not.toBe(blog.threadId);
+    const followUp = await hand("Now its archive", { thread: blog.threadId, rework: true, continues: blog.id });
+    expect(followUp.threadId).toBe(blog.threadId);
+    expect(send.mock.calls.map(([, sent]) => (sent as { thread?: string }).thread)).toEqual([undefined, undefined, "t-2"]);
+    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).conversations[blog.threadId]).toMatchObject({ teammate: ADA.id, thread: "t-2" });
+  });
+
   it("starts a new conversation there when the other server no longer has the standing one", async () => {
     const send = vi.fn(async (_teammate: RemoteTeammate, sent: { thread?: string }): Promise<RemoteResult> =>
       (sent.thread === "t-1" && send.mock.calls.length > 1 ? { ok: false, problem: "no_thread", status: 404 } : reply("Done.", sent.thread ?? `t-${send.mock.calls.length}`)));

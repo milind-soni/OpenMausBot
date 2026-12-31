@@ -61,6 +61,16 @@ const save = async (service: ReturnType<typeof postiz>, patch: { key?: string; u
 };
 
 describe("the API key", () => {
+  it.each([false, true])("preserves bot selections when re-saving a key (pending=%s)", async (pending) => {
+    const service = postiz();
+    expect(await save(service, { url: fake.url, key: FAKE_POSTIZ_KEY })).toBeNull();
+    cfg.mcpServers!.postiz = {
+      ...(cfg.mcpServers!.postiz as object), enabled: false, optIn: true, ...(pending ? { accessPending: true } : {}),
+    };
+    expect(await save(service, { key: FAKE_POSTIZ_KEY })).toBeNull();
+    expect(cfg.mcpServers!.postiz).toMatchObject({ enabled: !pending, optIn: true, ...(pending ? { accessPending: true } : {}) });
+  });
+
   it("is checked with initialize and tools/list, nothing saved and no tool run", async () => {
     const service = postiz();
     expect(await service.checkKey(fake.url, FAKE_POSTIZ_KEY)).toEqual({ ok: true, tools: 4 });

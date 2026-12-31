@@ -240,6 +240,16 @@ its npx cache. The service log never shows a code. Get one with:
 npx openmausbot pair
 ```
 
+On Linux, newly generated units set `OOMPolicy=continue` (systemd 243 or
+later). If Linux kills a child process to free memory, systemd leaves the
+rest of the service running. This does not limit memory use or prevent a
+host restart. If the server itself dies, its restart policy still applies.
+
+For an existing service, compare the generated unit with your installed
+unit before replacing it. Keep your original serve options and any local
+changes. After installing the unit and reloading systemd, check the policy
+with `systemctl show openmausbot.service -p OOMPolicy`.
+
 ### Podman (rootless, as a service)
 
 > **Warning: this install isolates less than the Docker install.** The
@@ -400,7 +410,7 @@ image and opening a desktop through it have not been run there yet.
 | `Reach    … https://… doesn't answer yet` (`--domain`) | DNS isn't pointing here yet, or ports 80 and 443 are closed. | Fix the A record and open the ports; the certificate follows. |
 | `--lan: this machine has no private network address…` | A VPS with only a public address. | Use `--public-url`, `--domain` or `--tailscale`. |
 | `tailscale: HTTPS certificates are off for this tailnet, so this server listens on http://…` | Tailscale can't serve HTTPS yet, so the server listens on its own tailnet address. It works, and only your tailnet reaches it. | For an `https://` address, turn on HTTPS certificates at https://login.tailscale.com/admin/dns, then run `serve --tailscale` again. |
-| `No MausBot server is running here. Start it: … serve` | `pair` found no server on this port. | Start it, or pass the server's `--port` and `--data-dir`. |
+| `No MausBot server answers on port … or from the data folder …` | `pair` found no server on this port or in this folder. | Add the server's `--port` or `--data-dir`, or start it. |
 | `Get a pairing code: openmausbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
 | "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), give the command an admin's token (`openmausbot pair --token-file FILE`), or pair from a signed-in admin's Settings. |
 
@@ -996,7 +1006,7 @@ rely on routines running unattended.
 
 ## Installing the engines without a terminal
 
-Engines whose installer is an npm package (Claude Code, Codex, OpenCode,
+Engines published as an npm package (Claude Code, Codex, OpenCode,
 MiniMax, pi) can be installed and updated from **Settings → AI → Providers** when
 npm is on the server's PATH. OMB runs `npm install -g` as its own user into
 `<data dir>/tools/npm`, so nothing needs sudo and nothing touches a global
@@ -1103,6 +1113,13 @@ On a hosted server, the engine CLIs sign in from Settings → AI → Providers:
   configuration directory, confirmed with `claude auth status`, so a different
   person can sign in with their own subscription. Stop running Claude tasks
   before switching accounts: signing out does not cancel them.
+- **Devin**: on Linux, "Sign in to Devin" opens Devin's own sign-in page in
+  your browser. Paste the code it shows back into Settings. The server hands
+  it to the `devin` CLI once and never stores it; the CLI keeps the login for
+  the account that runs your bots. The sign-in needs util-linux's `script`
+  on the server, which Debian and Ubuntu always have. On a Mac or Windows
+  server, run `devin auth login` there. `WINDSURF_API_KEY` on the server
+  works instead of a sign-in.
 - **Mistral Vibe**: the built-in provider opens the browser on the computer
   running OpenMausBot, not on a paired phone or remote computer. If the
   server has no browser, ask the workspace owner about configuring a

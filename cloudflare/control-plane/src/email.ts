@@ -34,17 +34,20 @@ export function buildOTPEmail(from: string, input: OTPEmailInput) {
   };
 }
 
+/** Whether the email provider accepted the message. */
 export async function sendOTPEmail(
   sender: TransactionalEmailSender,
   from: string,
   input: OTPEmailInput,
   requestId: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     await sender.send(buildOTPEmail(from, input));
+    return true;
   } catch {
-    // Authentication responses stay enumeration-safe. Do not log the address,
-    // code, provider error, message object, or any other credential material.
+    // Do not log the address, code, provider error, message object, or any
+    // other credential material.
     console.error(JSON.stringify({ message: "transactional email send failed", requestId }));
+    return false;
   }
 }

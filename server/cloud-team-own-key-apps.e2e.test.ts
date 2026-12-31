@@ -12,6 +12,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
 import { memberComposioUser } from "./team-connections.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { startFakeComposioProject, type FakeComposioProject } from "./testing/fake-composio-project.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
@@ -78,6 +79,7 @@ async function turn(token: string, threadId: string, text: string, calls: unknow
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => await idle(token) && ((await messages(token, threadId)).body.messages as unknown[]).length >= before + 2 && existsSync(join(team.home, "dump.json")),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns(((await messages(token, threadId)).body.messages as object[]).slice(before))).toEqual([]);
   const seen = JSON.parse(readFileSync(join(team.home, "dump.json"), "utf8")) as { mcpConfig: { mcpServers: Record<string, unknown> } };
   return { servers: Object.keys(seen.mcpConfig?.mcpServers ?? {}), thread: JSON.stringify((await messages(token, threadId)).body) };
 }

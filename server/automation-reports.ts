@@ -114,6 +114,7 @@ type Waiting =
   | { kind: "card"; run: RoutineRun; threadId: string; messageId: string };
 
 export interface AutomationReportDeps {
+  allowReport?(run: RoutineRun): boolean;
   store: Pick<Store, "activePath" | "appendMessage" | "bot" | "botByThread" | "message" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
   routines(): Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> | null;
   /** A turn runs or settles in this conversation. */
@@ -202,6 +203,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     const shown = sentWith(run, message).length > 0 || widgetsOf(run).length > 0;
     const reply = readRunReply(message?.text ?? "", shown);
     return !reply.quiet && reply.question === undefined && !shown && marks.get(run.id) === "posted" ? { quiet: true } : reply;
+  };
+
+  const noteQuiet = (run: RoutineRun): void => {
+    deps.routines()?.noteReport(run.id, { state: "quiet", ...(marks.get(run.id) === "posted" ? { postedElsewhere: true } : {}) });
   };
 
   /** The automation's line before this run's in the chat, written or still waiting ahead of it, says a run failed. */
@@ -359,6 +364,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return true;
     }
     if (deps.busy(target.bot.id, target.threadId)) return false;
+    if (line.kind==="reply" && deps.allowReport?.(run)===false) {
+      deps.routines()?.noteReport(run.id,{state:"quiet"});
+      return true;
+    }
     if (line.kind === "card") {
       writeCopy(line, target);
       return true;
@@ -376,7 +385,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       : withNote({ quiet: false, text: line.detail ? serverLine(language, run.partial ? "server.runs.partlyDoneWhy" : "server.runs.didNotFinishWhy", { detail: line.detail }) : serverLine(language, "server.runs.didNotFinish") }, deps.notes?.take(run.id, language) ?? null);
     const recovered = said.quiet && lastSaidFailed(run, target.threadId);
     if (said.quiet && !recovered) {
-      deps.routines()?.noteReport(run.id, { state: "quiet" });
+      noteQuiet(run);
       settleAsks(run, target.threadId);
       return true;
     }
@@ -526,6 +535,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     runSettled(run: RoutineRun, turnId?: string): void {
       if (run.status !== "completed" && run.status !== "running" && run.status !== "waiting") marks.delete(run.id);
       if (run.target !== "bot" || run.status !== "completed" || !run.threadId) return;
+      if (deps.allowReport?.(run)===false) {
+        marks.delete(run.id);
+        deps.routines()?.noteReport(run.id,{state:"quiet"});
+        return;
+      }
       if (run.deliver === "brief") {
         marks.delete(run.id);
         return deps.brief?.(run, turnId);
@@ -540,7 +554,7 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       else {
         const noted = withNote(reply, deps.notes?.take(run.id, deps.threadLanguage?.(run.threadId)) ?? null);
         if (noted.quiet) {
-          deps.routines()?.noteReport(run.id, { state: "quiet" });
+          noteQuiet(run);
           if (target) settleAsks(run, target.threadId);
         }
         else if (bot) deps.notify("done", bot, run.threadId, noted.text, noted.question === undefined ? run : { ...run, pushLine: undefined });

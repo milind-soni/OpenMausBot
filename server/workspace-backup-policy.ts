@@ -36,6 +36,8 @@ export function restoredWorkspaceConfig(portable: unknown, destination: unknown)
     delete features[key];
     if (own[key] !== undefined) features[key] = own[key];
   }
+  // What the person chose here stands, as after a move home; a computer where they never chose takes the backup's.
+  if (own.appWatch !== undefined) features.appWatch = own.appWatch;
   if (Object.keys(features).length) restored.features = features;
   else delete restored.features;
   return restored;

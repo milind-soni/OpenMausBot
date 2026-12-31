@@ -1,3 +1,4 @@
+import { ExampleRun } from "@/components/workflows/ExampleRun";
 // A shareable template of a bot or a department: its card (in the chat, in a department's Share and after a bot's Publish),
 // what it brings (the Details sheet, also Import's preview), and the card's actions.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -281,6 +282,7 @@ export function TemplateChatCard({ message, botId, threadId }: { message: Messag
             renderTrigger={() => <span className={cn(ASK_CHIP, ASK_CHIP_IDLE, "px-2")}><MoreHorizontal size={14} aria-hidden="true" /></span>} />
         </>} />
       <TemplateNotes actions={actions} />
+      {card.id==="lead-shortlist" && <ExampleRun team/>}
       {details && <TemplateDetailsSheet id={card.id} name={card.name} onClose={() => setDetails(false)} />}
       {repo && <TemplateRepoPublishDialog card={card} onClose={() => setRepo(false)} />}
     </div>

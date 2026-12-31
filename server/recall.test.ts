@@ -60,6 +60,9 @@ describe("recall terms and query", () => {
     const long = "which dentist did we choose for the quarterly office health appointment";
     expect(enoughMatches(long, "the [dentist] is on Monday")).toBe(false);
     expect(enoughMatches(long, "the [dentist] [appointment] is on Monday")).toBe(true);
+    const signs = "compare v2.1 and west-1 with c++ on the staging server";
+    expect(enoughMatches(signs, "the [staging] notes"), "a version, a name with a number and c++ are content words").toBe(false);
+    expect(enoughMatches(signs, "the [staging] [server] notes")).toBe(true);
   });
 });
 
@@ -135,6 +138,39 @@ describe("recall from memory files", () => {
     expect(recallMatchTerm("tea")).toBe('"tea"');
     writeMemoryTopic(BOT, "dining.md", "---\naliases: [food, restaurants]\n---\n- Loves pasta\n");
     expect(memoryPassages(BOT, "suggest a restaurant for tonight").map((p) => p.label)).toEqual(["memory/dining.md"]);
+  });
+
+  it("matches words written with vowel signs or combining accents", () => {
+    writeMemoryTopic(BOT, "travel.md", "मेरी दिल्ली यात्रा सोमवार को है\n");
+    writeMemoryTopic(BOT, "weather.md", "कल बारिश होगी\n");
+    writeMemoryTopic(BOT, "health.md", "นัดหมอฟัน วันจันทร์ ที่โรงพยาบาล\n");
+    writeMemoryTopic(BOT, "friends.md", `Meet Ana at the ${"café".normalize("NFD")}\n`);
+    const labels = (query: string) => memoryPassages(BOT, query).map((p) => p.label);
+    // "है" ("is") is one letter and its sign: on its own it would match that letter in any note.
+    expect(labels("दिल्ली यात्रा कब है")).toEqual(["memory/travel.md"]);
+    expect(labels("ขอดู วันจันทร์ หน่อย")).toEqual(["memory/health.md"]);
+    expect(labels(`which ${"café".normalize("NFD")} was it`)).toEqual(["memory/friends.md"]);
+    expect(recallMatchTerm("है")).toBeNull();
+    // The small words of a question are not searched, so they do not raise how many matches it needs.
+    expect(labels("दिल्ली में कहाँ पर है")).toEqual(["memory/travel.md"]);
+    expect(recallMatchTerm("cafés".normalize("NFD"))).toBe(`"${"café".normalize("NFD")}"*`);
+    expect(recallMatchTerm("à".normalize("NFD"))).toBeNull();
+    writeMemoryTopic(BOT, "city.md", `${"서울".normalize("NFD")}\n`);
+    expect(labels(`where is ${"서울".normalize("NFD")}`)).toEqual(["memory/city.md"]);
+  });
+
+  it("does not take the letters of a word, spread over other words, for the word", () => {
+    writeMemoryTopic(BOT, "lunch.md", "आज दाल ली\n");
+    writeMemoryTopic(BOT, "dinner.md", "आज दाल-ली\n");
+    writeMemoryTopic(BOT, "budget.md", "खर्च कम है\n");
+    expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
+    // "काम" is not in the note, but "कम", with the same letters, is asked for too.
+    expect(memoryPassages(BOT, "काम कम है").map((p) => p.label)).toEqual(["memory/budget.md"]);
+    // "दिल्ली" ends a longer word here, which the index does not match; only "दाल ली" is.
+    writeMemoryTopic(BOT, "joined.md", "नईदिल्ली और दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब")).toEqual([]);
+    writeMemoryTopic(BOT, "both.md", "दिल्ली में दाल ली\n");
+    expect(memoryPassages(BOT, "दिल्ली कब").map((p) => p.label)).toEqual(["memory/both.md"]);
   });
 
   it("recalls a topic by its name, title or alias even when its text never says the word", () => {

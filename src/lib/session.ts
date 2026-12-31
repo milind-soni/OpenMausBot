@@ -1,4 +1,5 @@
 import { productName } from "./brand";
+import type { ServerInstall } from "../../packages/phone-protocol/src/environment";
 import { randomUuid } from "./random-uuid";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
@@ -11,15 +12,15 @@ export interface EnvironmentDescriptor {
   /** Left out for a visitor not signed in, as is an unnamed server's label (""). */
   platform?: string;
   version: string;
-  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
+  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; install?: ServerInstall; terminalStart?: true; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
 }
 
 /** A Team Cloud's session: the team and this person's role in it (owner, admin or member). */
 export interface TeamSession { id: string; name: string; role: string }
 
 export type SessionState =
-  | { kind: "loopback"; trust?: "service"; speaker?: string }
-  | { kind: "session"; id: string; label: string; email?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
+  | { kind: "loopback"; trust?: "service"; speaker?: string; environmentId?: string }
+  | { kind: "session"; id: string; label: string; person?: string; email?: string; owner?: string; environmentId?: string; scopes: string[]; expiresAt: number; cloudGuest?: true; openedThreads?: string[]; reactor?: string; speaker?: string; team?: TeamSession; teamSignIn?: string }
   | { kind: "unauthenticated"; error: string; errorKey?: string }
   | { kind: "unreachable"; error: string };
 
@@ -61,12 +62,16 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
     return { kind: "unauthenticated", error: serverErrorText(body, fallback), ...(errorKey ? { errorKey } : {}) };
   }
   if (!res.ok) return { kind: "unreachable", error: `${res.status} ${res.statusText}` };
+  const server = typeof record.environmentId === "string" ? { environmentId: record.environmentId } : {};
   if (record.kind === "session" && typeof record.id === "string") {
     return {
       kind: "session",
       id: record.id,
       label: typeof record.label === "string" ? record.label : "",
+      ...server,
+      ...(typeof record.person === "string" ? { person: record.person } : {}),
       ...(typeof record.email === "string" ? { email: record.email } : {}),
+      ...(typeof record.owner === "string" ? { owner: record.owner } : {}),
       scopes: Array.isArray(record.scopes) ? record.scopes.filter((s): s is string => typeof s === "string") : [],
       expiresAt: typeof record.expiresAt === "number" ? record.expiresAt : 0,
       ...(typeof record.reactor === "string" ? { reactor: record.reactor } : {}),
@@ -79,7 +84,7 @@ export async function readSessionState(fetchImpl: typeof serverFetch = serverFet
       } : {}),
     };
   }
-  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback", ...(typeof record.speaker === "string" ? { speaker: record.speaker } : {}) };
+  return record.trust === "service" ? { kind: "loopback", trust: "service" } : { kind: "loopback", ...server, ...(typeof record.speaker === "string" ? { speaker: record.speaker } : {}) };
 }
 
 function teamSessionOf(value: unknown): TeamSession | null {
@@ -215,7 +220,10 @@ export function cloudOwnerOf(session: unknown): string | null {
   return record.cloudHome === true && typeof record.owner === "string" && record.owner ? record.owner : null;
 }
 
-async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
+/** `limited`: the server asked to wait (429). A code emailed earlier may still work. */
+type EmailSignInResult = { ok: true } | { ok: false; error: string; limited?: true };
+
+async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof serverFetch): Promise<EmailSignInResult> {
   let res: Response;
   try {
     res = await fetchImpl(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -226,14 +234,14 @@ async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: 
   }
   const parsed: unknown = await res.json().catch(() => ({}));
   if (res.ok) return { ok: true };
-  return { ok: false, error: refusalText(parsed, res) };
+  return { ok: false, error: refusalText(parsed, res), ...(res.status === 429 ? { limited: true as const } : {}) };
 }
 
-export function startEmailSignIn(email: string, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function startEmailSignIn(email: string, fetchImpl: typeof serverFetch = serverFetch): Promise<EmailSignInResult> {
   return postAuth("/api/auth/email/start", { email }, fetchImpl);
 }
 
-export function verifyEmailSignIn(input: { email: string; code: string; label: string }, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function verifyEmailSignIn(input: { email: string; code: string; label: string }, fetchImpl: typeof serverFetch = serverFetch): Promise<EmailSignInResult> {
   return postAuth("/api/auth/email/verify", { email: input.email, code: input.code, label: input.label }, fetchImpl);
 }
 
@@ -241,6 +249,7 @@ const QUIET_PAIR_AUTH_ERRORS = new Set([
   "serverError.auth.proxyPair",
   "serverError.auth.loopbackPair",
   "serverError.auth.crossOrigin",
+  "serverError.auth.browserNotSignedIn",
 ]);
 
 export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {

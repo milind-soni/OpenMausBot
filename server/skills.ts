@@ -766,13 +766,9 @@ export function readSkillReferences(botId: string, name: string): Array<{ path: 
   }
 }
 
-function installedLearnedSkillMatches(
-  botId: string,
-  name: string,
-  entry: SkillManifestEntry,
-): boolean {
+function installedLearnedSkillMatches(botId: string, name: string, entry: SkillManifestEntry): boolean {
   const directory = skillDirectory(botId, name, entry);
-  return directory ? learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256) : false;
+  return !!directory && learnedSkillDirectoryMatches(directory, entry.sha256, entry.referencesSha256);
 }
 
 function commitNewSkillFiles(
@@ -1107,6 +1103,13 @@ export function rejectStagedSkillWrite(
   return alreadyApplied ? { applied: true } : { rejected: true };
 }
 
+export function verifiedSkillRevision(botId: string, name: string, revision: string, sha256: string, referencesSha256?: string): SkillListing | null {
+  const entry = readManifest(botId)[name];
+  if (!entry || entry.appliedStageId !== revision || entry.sha256 !== sha256 ||
+      entry.referencesSha256 !== referencesSha256 || !installedLearnedSkillMatches(botId, name, entry)) return null;
+  return skillListing(botId, name, entry);
+}
+
 /** `onApplied` settles the card before the stage is deleted; a restart between them replays via appliedStageId. */
 export function applyStagedSkillWrite(
   botId: string,
@@ -1126,14 +1129,9 @@ export function applyStagedSkillWrite(
     const applied = Object.entries(readManifest(botId)).find(([, entry]) => entry.appliedStageId === id);
     if (!applied) return { error: "no such staged skill" };
     const [name, entry] = applied;
-    if (
-      (options.expectedSha256 && entry.sha256 !== options.expectedSha256) ||
-      !referencesExpected(entry.referencesSha256) ||
-      !installedLearnedSkillMatches(botId, name, entry)
-    ) {
-      return { error: "the installed learned skill no longer matches the reviewed content" };
-    }
-    const listing = skillListing(botId, name, entry);
+    const listing = referencesExpected(entry.referencesSha256) &&
+      verifiedSkillRevision(botId, name, id, options.expectedSha256 || entry.sha256, entry.referencesSha256);
+    if (!listing) return { error: "the installed learned skill no longer matches the reviewed content" };
     options.onApplied?.(listing);
     syncSkillLinks(botId);
     return listing;
@@ -1161,10 +1159,12 @@ export function applyStagedSkillWrite(
         baseAppliedStageId: staged.baseAppliedStageId!,
       });
   if ("error" in installed) return installed;
-  options.onApplied?.(installed);
+  const verified = verifiedSkillRevision(botId, staged.name, id, sha256, referencesSha256);
+  if (!verified) return { error: "Cannot confirm the installed skill revision. Check the current skill before retrying." };
+  options.onApplied?.(verified);
   delete store.writes[id];
   writeStaged(botId, store);
-  return installed;
+  return verified;
 }
 
 export function applySkillWriteWithReceipt(
@@ -1278,8 +1278,8 @@ export interface MigratableSkillCopy {
   intact: boolean;
 }
 
-export function listMigratableSkills(botId: string): MigratableSkillCopy[] {
-  return Object.entries(readManifest(botId))
+export function listMigratableSkills(botId: string, options?: { excludeAllBots?: boolean }): MigratableSkillCopy[] {
+  return Object.entries(readManifest(botId)).filter(([, entry]) => !options?.excludeAllBots || !entry.allBots)
     .map(([name, entry]) => ({
       name,
       directory: skillDirectory(botId, name, entry),

@@ -11,7 +11,7 @@ export function promptTokenUsage(result: any): PromptTokenUsage | null {
   // opencode 1.18.25 keeps only the uncached share in inputTokens and reports cache reads beside it (omitted when 0); other agents count them inside. Absent is not zero.
   const input = usage.inputTokens ?? 0;
   const output = usage.outputTokens ?? 0;
-  const cachedRead = typeof usage.cachedReadTokens === "number" && usage.cachedReadTokens > 0 ? usage.cachedReadTokens : null;
+  const cachedRead = typeof usage.cachedReadTokens === "number" && usage.cachedReadTokens >= 0 ? usage.cachedReadTokens : null;
   const exclusive = cachedRead !== null && (typeof usage.totalTokens !== "number" || usage.totalTokens >= input + output + cachedRead);
   return {
     input: cachedRead !== null && exclusive ? input + cachedRead : input,

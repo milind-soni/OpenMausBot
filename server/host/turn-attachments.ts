@@ -12,7 +12,9 @@ export function settleParkedFiles(
   parked: readonly ParkedTurnAttachment[],
   redact: (text: string) => string,
   coordinator = false,
+  authorized = true,
 ): { land: ParkedTurnAttachment[]; discard: ParkedTurnAttachment[] } {
+  if (!authorized) return { land: [], discard: [...parked] };
   const land: ParkedTurnAttachment[] = [];
   const discard: ParkedTurnAttachment[] = [];
   for (const file of parked) {
@@ -77,4 +79,13 @@ export function landTurnFiles(
   }
   if (ending === undefined) append(line);
   else store.insertMessageAfter(threadId, path[ending - 1]?.id, line);
+}
+
+/** Retire only parked files matching the ended thread or generation. */
+export function discardParkedFiles(parked: Map<string, ParkedTurnAttachment[]>, matches: (key: string) => boolean, discard: (path: string) => void): void {
+  for (const [key, attachments] of parked) {
+    if (!matches(key)) continue;
+    parked.delete(key);
+    for (const attachment of attachments) discard(attachment.path);
+  }
 }

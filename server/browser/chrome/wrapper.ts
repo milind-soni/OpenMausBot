@@ -38,10 +38,11 @@ export interface LauncherBox {
 /** agent-browser hands Chrome only stdio (it speaks to it over a port), so 9 is free for the filter. */
 export const LAUNCHER_SECCOMP_FD = 9;
 
-/** Headless Chrome 152–156 still keeps a renderer for its WebUI omnibox popups and reload button, which it never shows.
+/** Headless Chrome 152–156 still keeps a renderer for its WebUI omnibox popups and reload button, which it never shows,
+ * and Chrome for Testing 157 and later adds a search icon to the macOS menu bar (OmniboxEverywhere).
  * agent-browser 0.37 passes --disable-features=Translate and Chrome keeps only the last value of a switch, so Translate
  * stays in the list; agent-browser splits AGENT_BROWSER_ARGS at commas, so only the launcher can pass a list. */
-export const HEADLESS_DISABLED_FEATURES = "--disable-features=Translate,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton";
+export const HEADLESS_DISABLED_FEATURES = "--disable-features=Translate,WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton,OmniboxEverywhere";
 
 /** Last on the command line, so they win over any switch of the same name: Chrome keeps the last value of a switch. A bot's
  * Chrome never touches the person's keychain or keyring (agent-browser 0.37 passes these too). */

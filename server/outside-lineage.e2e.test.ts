@@ -487,20 +487,23 @@ describe("a Team Cloud", () => {
     await finish(scout.id);
   }, hostTimeout(120_000));
 
-  it("keeps the frame on a page outside work shows, where a person's own conversation may drop it", async () => {
+  it("keeps the frame on a page outside work shows, where in a person's own conversation the page sits in the reply", async () => {
     const scout = await newBot("Page bot");
     const page = { tool: "show_html", html: "<p>A page</p>", title: "A page", frameless: true };
     const { thread } = await webhookTurn(scout.id, "Page hook", "marker-page");
     const shown = await internal(scout.id, thread, "/api/internal/options-card", page);
     expect(shown.status).toBe(201);
-    expect((await linesOf(thread)).find((line) => line.id === shown.body.messageId).app.border).toBe(true);
+    const outside = (await linesOf(thread)).find((line) => line.id === shown.body.messageId).app;
+    expect(outside).toMatchObject({ border: true });
+    expect(outside).not.toHaveProperty("fit");
+    expect((await internal(scout.id, thread, "/api/internal/options-card", { ...page, check: true })).body).toMatchObject({ error: expect.stringContaining("in a card of its own") });
     await finish(scout.id);
     const person = (await team.as(ada, "POST", `/api/bots/${scout.id}/tasks`, { title: "Mine" })).body.task.threadId as string;
     expect((await team.as(ada, "POST", `/api/bots/${scout.id}/messages`, { text: "person-page", threadId: person })).status).toBe(202);
     await turnWith("person-page");
     const own = await internal(scout.id, person, "/api/internal/options-card", page);
     expect(own.status).toBe(201);
-    expect((await linesOf(person)).find((line) => line.id === own.body.messageId).app.border).toBe(false);
+    expect((await linesOf(person)).find((line) => line.id === own.body.messageId).app).toMatchObject({ border: false, fit: true });
     await finish(scout.id);
   }, hostTimeout(120_000));
 
@@ -682,8 +685,8 @@ describe("a personal Cloud someone else has used", () => {
     // A page shown without its frame before outside work reached this conversation.
     const page = await call(await capabilityFor(chief.id, theirs), theirs, "/api/internal/options-card", { tool: "show_html", html: "<p>Before</p>", title: "Before", frameless: true });
     expect(page.status).toBe(201);
-    const borderOf = async () => ((await cloud("GET", `/api/threads/${theirs}/messages?limit=200`)).body.messages as any[]).find((line) => line.id === page.body.messageId).app.border;
-    expect(await borderOf()).toBe(false);
+    const pageNow = async () => ((await cloud("GET", `/api/threads/${theirs}/messages?limit=200`)).body.messages as any[]).find((line) => line.id === page.body.messageId).app;
+    expect(await pageNow()).toMatchObject({ border: false, fit: true });
     // A turn of the owner's ends the work that page came from, so nothing of it runs again after the restart.
     expect((await cloud("POST", `/api/bots/${chief.id}/messages`, { text: "before-mark", threadId: theirs })).status).toBe(202);
     await turnWith("before-mark");
@@ -694,7 +697,8 @@ describe("a personal Cloud someone else has used", () => {
     expect(confined(await turnWith("their-line"))).toBe(true);
     const capability = await capabilityFor(chief.id, theirs);
     expect((await call(capability, theirs, "/api/internal/options-card", { tool: "update_html", app_id: page.body.messageId, html: "<p>After</p>" })).status).toBeLessThan(300);
-    expect(await borderOf()).toBe(true);
+    expect(await pageNow()).toMatchObject({ border: true });
+    expect(await pageNow()).not.toHaveProperty("fit");
 
     expect(await call(capability, theirs, "/api/internal/retry-thread", { toBotId: mate.id, toThreadId: mate.threadId, note: "note-for-owner" })).toMatchObject({ status: 403, body: { error: OUTSIDE_STAYS_HERE } });
 

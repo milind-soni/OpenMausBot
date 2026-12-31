@@ -55,6 +55,17 @@ describe(`POST ${COMPUTER_JOURNAL_PATH}`, () => {
     expect(recorded).toEqual([{ scope: { botId: "b1", threadId: "t1", generation: "g1" }, entry: ENTRY }]);
   });
 
+  it("drops an entry whose call was sent in an earlier turn", async () => {
+    const { recorded, send, desk } = await fixture({ ...HOST, turnStartedAt: 100 }, true, true);
+    expect(await send(ENTRY, "POST", `${COMPUTER_JOURNAL_PATH}?arrived=99`)).toEqual({ status: 200, body: { ok: true, recorded: false } });
+    expect(recorded).toEqual([]);
+    expect(await send(ENTRY, "POST", `${COMPUTER_JOURNAL_PATH}?arrived=101`)).toEqual({ status: 200, body: { ok: true } });
+    expect(await send(ENTRY)).toEqual({ status: 200, body: { ok: true } });
+    expect(recorded).toHaveLength(2);
+    desk.settled("t1", "ask", new Set(["g1"]));
+    expect(desk.snapshot("t1")?.calls).toHaveLength(2);
+  });
+
   it("drops entries while saved steps are off", async () => {
     const { recorded, send } = await fixture(HOST, false);
     expect(await send(ENTRY)).toEqual({ status: 200, body: { ok: true, recorded: false } });

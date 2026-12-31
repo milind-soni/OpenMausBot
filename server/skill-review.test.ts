@@ -118,6 +118,7 @@ describe("the review prompt", () => {
     expect(prompt).toContain("## When to Use");
     expect(prompt).not.toContain("Be ACTIVE");
     expect(prompt).not.toContain("missed lesson");
+    expect(prompt).toContain("Never learn preferences from chat feedback, corrections or example outputs alone");
     expect(prompt).toContain("Changing nothing is a good answer when the conversation taught nothing new, or when its lessons are already in a skill.");
     expect(prompt).toContain("Never delete or rename a skill");
   });

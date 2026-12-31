@@ -3,7 +3,7 @@
 // does not expose the routes. The result is an ordinary local session.
 import { resolveCompanionControlPlaneURL } from "../electron/companion-account-service.mjs";
 import { ControlPlaneError, createControlPlaneClient, normalizeAccountEmail, type ControlPlaneClient } from "../electron/control-plane-client.mjs";
-import type { Scope } from "./sessions.ts";
+import { utcClock, type Scope } from "./sessions.ts";
 import { createSignInMail, SignInMailError, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
@@ -77,6 +77,8 @@ export function createEmailSignIn(options: {
       try {
         await controlPlane().requestOTP(email);
       } catch (error) {
+        if (error instanceof ControlPlaneError && error.status === 429) return sendLimited(error.retryAfterMs);
+        if (error instanceof ControlPlaneError && error.code === "email_not_sent") return { ok: false, status: 502, ...userError("serverError.email.notSent") };
         return unavailable(error);
       }
       return { ok: true };
@@ -137,6 +139,12 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
       return scopes ? { ok: true, email, userId: `email:${email}`, scopes } : NOT_WELCOME;
     },
   };
+}
+
+function sendLimited(retryAfterMs: number): SignInFailure {
+  if (!retryAfterMs) return { ok: false, status: 429, ...userError("serverError.email.tooMany") };
+  const until = Date.now() + retryAfterMs;
+  return { ok: false, status: 429, ...userError("serverError.email.sendLimited", { until, time: utcClock(until) }) };
 }
 
 function unavailable(error: unknown): SignInFailure {

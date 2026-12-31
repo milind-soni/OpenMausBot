@@ -116,15 +116,16 @@ function Layout({ node, where }: { node: WidgetNode; where: WidgetWhere }) {
   const gap = stacked ? 6 : widgetNumber(node, "gap") ?? (axis === "row" ? 8 : node.type === "Form" ? 12 : 0);
   const isForm = node.type === "Form";
   const shown = stacked ? kids(node).filter((child) => child.type !== "Spacer") : kids(node);
+  const wraps = axis === "row" && (node.wrap === true || flows(shown));
   const className = cn(
     "flex min-w-0",
     axis === "row" ? "flex-row" : "flex-col",
     stacked ? ALIGN.stretch : ALIGN[widgetString(node, "align") ?? (axis === "row" ? "center" : "stretch")],
     JUSTIFY[widgetString(node, "justify") ?? ""],
-    axis === "row" && (node.wrap === true || flows(shown)) && "flex-wrap",
+    wraps && "flex-wrap",
     BACKGROUND[widgetString(node, "background") ?? ""],
     widgetNumber(node, "border") ? "border-solid border-ink/[0.12]" : null,
-    where.card && node.type === "Row" && (stacked ? "py-2.5" : "min-h-[44px]"),
+    where.card && node.type === "Row" && (stacked ? "py-2.5" : wraps ? "min-h-[44px] py-1" : "min-h-[44px]"),
   );
   const style: CSSProperties = { gap, ...boxStyle(node) };
   const children = <WidgetChildren nodes={shown} where={{ axis, gap, item: where.item, form: where.form || isForm, room: gap > 0 ? [0, 0] : [8, 8] }} />;

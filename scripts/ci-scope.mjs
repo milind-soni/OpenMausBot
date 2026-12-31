@@ -3,6 +3,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CODE, importGraph } from "./ci-import-graph.mjs";
+import { versionOnlyPackageJson } from "./ci-version-bump.mjs";
 
 // The ci.yml jobs a pull request runs only when its change can affect them;
 // `static` and the `CI` gate always run. Besides these job ids a scope's checks
@@ -68,6 +69,9 @@ export const RENDERER_TESTS_ELSEWHERE = [
   "server/model-providers-docs.test.ts",
   "server/task-timeline.test.ts",
   "server/thread-page-frames.e2e.test.ts", "server/automation-runs-off-list.e2e.test.ts", "server/thread-pages-team.e2e.test.ts",
+  "server/bot-visibility.e2e.test.ts", "server/cloud-team-changed-rows.e2e.test.ts",
+  "shared/app-frame/theme-variables.test.ts",
+  "shared/mcp-bot-access.test.ts",
 ];
 
 /** The vitest files a pull request runs on Linux when it runs no full Linux
@@ -106,6 +110,7 @@ export const VITEST_SUBSETS = {
       "scripts/testing/team-reach-ui.e2e.test.ts",
       "scripts/testing/team-side-switch-ui.e2e.test.ts",
       "scripts/testing/work-status-ui.e2e.test.ts",
+      "server/app-watch/card.test.ts", "server/app-watch/moving.e2e.test.ts", "server/app-watch/moving.test.ts",
       "server/body-thread-guards.e2e.test.ts",
       "server/bot-link-mesh.e2e.test.ts",
       "server/bot-link-servers.e2e.test.ts",
@@ -113,6 +118,7 @@ export const VITEST_SUBSETS = {
       "server/check-work-team.e2e.test.ts",
       "server/client-notifications.e2e.test.ts",
       "server/cloud-connections.e2e.test.ts",
+      "server/cloud-credit-queue.e2e.test.ts",
       "server/cloud-lending-browser.e2e.test.ts",
       "server/cloud-lending-chrome.e2e.test.ts",
       "server/cloud-lending-memory.e2e.test.ts",
@@ -140,7 +146,9 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-browser.e2e.test.ts",
       "server/cloud-team-check-backs.e2e.test.ts",
       "server/cloud-team-connections.e2e.test.ts",
+      "server/cloud-team-conversation-owners.e2e.test.ts",
       "server/cloud-team-conversation-share.e2e.test.ts",
+      "server/cloud-team-department-move.e2e.test.ts",
       "server/cloud-team-engine-homes.e2e.test.ts",
       "server/cloud-team-files.e2e.test.ts",
       "server/cloud-team-folder-removal.e2e.test.ts",
@@ -156,6 +164,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-open-reach.e2e.test.ts",
       "server/cloud-team-own-key-apps.e2e.test.ts",
       "server/cloud-team-owners.e2e.test.ts",
+      "server/cloud-team-owners-healthy.e2e.test.ts",
       "server/cloud-team-people.e2e.test.ts",
       "server/cloud-team-per-person.e2e.test.ts",
       "server/cloud-team-phone-push.e2e.test.ts",
@@ -175,6 +184,7 @@ export const VITEST_SUBSETS = {
       "server/cloud-team-skills-all-bots.e2e.test.ts",
       "server/cloud-team-templates.e2e.test.ts",
       "server/cloud-team-tiers.e2e.test.ts",
+      "server/cloud-team-webhook-makers.e2e.test.ts",
       "server/cloud-team.e2e.test.ts",
       "server/engine-images-board.e2e.test.ts",
       "server/host/brief-words.test.ts",
@@ -182,8 +192,15 @@ export const VITEST_SUBSETS = {
       "server/lent-folders.e2e.test.ts",
       "server/move-back.e2e.test.ts",
       "server/move-chosen-bots.e2e.test.ts",
+      "server/move-code-cloud.e2e.test.ts",
+      "server/move-one-at-a-time.e2e.test.ts",
+      "server/move-twice.e2e.test.ts",
+      "server/routes/bot-move-code.test.ts",
+      "server/one-home-came-back.e2e.test.ts",
       "server/one-home-keep.e2e.test.ts",
       "server/one-home-outdated.e2e.test.ts",
+      "server/one-home-repair.e2e.test.ts",
+      "server/move-files-there-and-back.e2e.test.ts",
       "server/one-home-retry.e2e.test.ts",
       "server/one-home-session.e2e.test.ts",
       "server/one-home-trial-key.e2e.test.ts",
@@ -196,6 +213,7 @@ export const VITEST_SUBSETS = {
       "server/question-cards.e2e.test.ts",
       "server/recall-memory-layers.e2e.test.ts",
       "server/self-hosted-member-profile.e2e.test.ts",
+      "server/session-person.e2e.test.ts",
       "server/shared-computers.e2e.test.ts",
       "server/shared-computers.gate.test.ts",
       "server/team-archive-read.e2e.test.ts",
@@ -236,9 +254,13 @@ export const VITEST_SUBSETS = {
       "server/delegated-question-fallback.e2e.test.ts",
       "server/outside-work-threads.e2e.test.ts",
       "server/own-home.e2e.test.ts",
+      "server/ask-to-move.e2e.test.ts", "server/cloud-offer-default-bot.e2e.test.ts",
+      "server/cloud-team-ask-to-move.e2e.test.ts",
       "server/place-move.e2e.test.ts",
       "server/place-move-back.e2e.test.ts",
-      "server/place-move-relay.e2e.test.ts",
+      "server/place-move-code.e2e.test.ts",
+      "server/ask-to-move-code.e2e.test.ts", "server/ask-to-move-two-computers.e2e.test.ts", "server/home-computer-leaving.e2e.test.ts", "server/place-move-home-computer.e2e.test.ts",
+      "server/place-move-relay.e2e.test.ts", "server/move-unwritten-bot.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
       "server/team-protocol.e2e.test.ts",
@@ -248,6 +270,7 @@ export const VITEST_SUBSETS = {
       "server/team-phone-data.e2e.test.ts",
       "server/team-refused-handoff.e2e.test.ts",
       "server/thread-pages-team.e2e.test.ts",
+      "server/cloud-team-changed-rows.e2e.test.ts",
       "server/two-places.e2e.test.ts",
       "scripts/ci-workflow.test.ts",
       "scripts/pre-push-check.test.ts",
@@ -267,6 +290,7 @@ export const VITEST_SUBSETS = {
       "server/same-name-mentions.e2e.test.ts",
       "server/skill-switch.test.ts",
       "server/wait-follow-up-lineage.e2e.test.ts",
+      "server/host/handoff-sent.test.ts",
     ],
     shards: 2,
     nodeTests: true,
@@ -289,7 +313,7 @@ export const VITEST_SUBSETS = {
   },
   "docs-tests": {
     part: "docs tests",
-    files: ["scripts/testing/analytics-docs.test.ts", "scripts/testing/rollback-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
+    files: ["scripts/testing/analytics-docs.test.ts", "scripts/testing/rollback-docs.test.ts", "scripts/testing/your-data-docs.test.ts", "server/model-providers-docs.test.ts", "src/locales/vocabulary.test.ts"],
     shards: 1,
     nodeTests: false,
   },
@@ -308,6 +332,7 @@ export const SRC_OUTSIDE_RENDERER = [
   "src/lib/random-uuid.ts",
   "src/lib/receipts.ts",
   "src/lib/relay-server.ts",
+  "src/lib/upload-deadline.ts",
 ];
 
 /** Renderer files every test loads through vite.config.ts's setupFiles (src/testing/all-locales.ts), with English, which
@@ -322,7 +347,7 @@ const AREAS = [
   [DOCS, "docs"], [/^(?:apps\/)?docs\//, "docs"],
   [/^scripts\/.+\.test\.[cm]?[jt]sx?$/, "script-tests"],
   [/^scripts\/(?:perf-gate\/|bench-desktop\.ts$|testing\/bench-)/, "perf-gate"],
-  [/^scripts\/ci-(?:scope|import-graph|linux-lanes)\.mjs$/, "ci-selection"],
+  [/^scripts\/ci-(?:scope|import-graph|linux-lanes|version-bump)\.mjs$/, "ci-selection"],
   [/^\.github\/(?:workflows\/(?!ci\.yml$)[^/]+\.ya?ml|ISSUE_TEMPLATE\/[^/]+|CODEOWNERS|pull_request_template\.md|release\.yml)$/, "github"],
   [/^src\/locales\/(?:(?!en\.json$)[^/]+\.json|[^/]+\.test\.ts)$/, "locales"],
   [/^(?:src|public)\/|^[^/]+-preview\.html$/, "web"],
@@ -375,6 +400,18 @@ export function deployReach(root, trackedFiles) {
 /** Main's checks for a push whose own commits change nothing the control-plane checks or the broker deploy read: the
  * nightly run checks and deploys the broker whatever changed. */
 export const MAIN_SCOPE_NO_DEPLOY = { areas: ["main"], checks: MAIN_SCOPE.checks.filter((check) => check !== "control-plane") };
+
+/** The areas whose change no Windows job, eval, package or server smoke can see: a push to main that changes only these runs
+ * the checks a pull request runs for them. The nightly run tests every commit's result on every platform. */
+export const NARROW_ON_MAIN = ["docs", "locales", "web", "web-shared", "announcements", "relay", "github"];
+
+/** The checks for a push to main that changes only NARROW_ON_MAIN's areas, or null when it runs main's. The performance
+ * counters compare a change with main, so on main they would compare it with itself. */
+export function narrowMainScope(files) {
+  if (files.length === 0 || !files.every((file) => NARROW_ON_MAIN.includes(areaOf(file)))) return null;
+  const { areas, checks } = selectCiScope(files);
+  return { areas, checks: checks.filter((check) => check !== "perf-counters") };
+}
 
 /** The test files each of these jobs runs, as its vitest filters in ci.yml (ci-scope.test.ts holds them equal). A change
  * to one of them selects its job whatever its area. */
@@ -521,25 +558,6 @@ export function windowsReason({ files, labels = [], hostE2e = [], lines = () => 
     return WINDOWS_TEXT.test(code) || (inFile === SELECTION_LOGIC && code.trim() !== "" && !LIST_ENTRY.test(code));
   });
   return line ? `the changed line ${JSON.stringify(line.slice(0, 80))}` : null;
-}
-
-/** True when two package.json texts differ only in the top-level "version"
- * (the release bump, prepare-release.yml). Anything else that changed, a
- * reordered key included, or text that is not a JSON object, is false. */
-export function versionOnlyPackageJson(before, after) {
-  let a, b;
-  try {
-    a = JSON.parse(before);
-    b = JSON.parse(after);
-  } catch {
-    return false;
-  }
-  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-  if (!isObject(a) || !isObject(b)) return false;
-  if (typeof a.version !== "string" || typeof b.version !== "string" || a.version === b.version) return false;
-  const { version: _before, ...restBefore } = a;
-  const { version: _after, ...restAfter } = b;
-  return JSON.stringify(restBefore) === JSON.stringify(restAfter);
 }
 
 /** A push's own diff (before..after) needs no runtime jobs when it is docs
@@ -834,13 +852,12 @@ async function pullRequestState(pr) {
 
 const trackedFiles = () => git(["ls-files", "-z"]).split("\0").filter(Boolean);
 
-/** Did the commit before this push get a green CI run of its own? Main keeps
- * one run going and one waiting, and a push replaces the waiting run: if the
- * previous commit's run was replaced, its changes were never tested, so this
- * push must run main's checks even when its own diff is docs or a version. */
-async function previousCommitGreen(sha) {
+/** Does the commit before this push have a CI run of its own, waiting, running or finished? ci.yml gives every push to
+ * main one, so that run answers for its changes, red or green. Without one, or with only a cancelled one, nothing
+ * tested them, and this push must run main's checks whatever its own diff. */
+async function previousCommitHasRun(sha) {
   return (await ciRuns(sha)).some((run) => ["push", "merge_group", ...FULL_LANE_EVENTS].includes(run.event)
-    && run.status === "completed" && run.conclusion === "success");
+    && run.conclusion !== "cancelled");
 }
 
 /** Did this exact commit pass the CI gate in the merge queue? The queue lands a merge group's own commit, so its run
@@ -932,21 +949,26 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       const revs = { before, after };
       const files = changedFiles(`${before}..${after}`);
       const selected = selectPushScope(files, (rev, path) => git(["show", `${revs[rev]}:${path}`]));
+      const narrow = selected.runtime ? narrowMainScope(files) : { areas: ["docs or version only"], checks: ["build"] };
       if (await passedMergeQueue(after)) {
         scope = QUEUED_SCOPE;
-      } else if (!selected.runtime && !(await previousCommitGreen(before))) {
-        console.warn(`CI scope: using main's checks because ${before} has no green CI run of its own`);
-      } else if (!selected.runtime) {
-        scope = { areas: ["docs or version only"], checks: ["build"] };
+      } else if (narrow && !(await previousCommitHasRun(before))) {
+        console.warn(`CI scope: using main's checks because ${before} has no CI run of its own`);
+      } else if (narrow) {
+        scope = narrow;
       }
-      if (scope === MAIN_SCOPE) {
+      if (scope === MAIN_SCOPE || (scope === narrow && selected.runtime)) {
+        const withDeploy = { ...scope, checks: [...new Set([...scope.checks, "control-plane"])].sort() };
         try {
           const reach = deployReach(process.cwd(), trackedFiles());
-          if (!files.some(reach)) {
-            scope = MAIN_SCOPE_NO_DEPLOY;
+          if (files.some(reach)) {
+            scope = withDeploy;
+          } else {
+            if (scope === MAIN_SCOPE) scope = MAIN_SCOPE_NO_DEPLOY;
             console.log("CI scope: nothing here changes the control plane or the broker, so their checks and the broker deploy wait for the nightly run");
           }
         } catch (error) {
+          scope = withDeploy;
           console.warn(`CI scope: running the control-plane checks and the broker deploy, because the import graph is unavailable: ${error.message}`);
         }
       }

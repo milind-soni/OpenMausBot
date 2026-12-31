@@ -68,7 +68,7 @@ async function withChatVoice(test: (f: {
       res.end(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Voice notes" } }] }));
       return;
     }
-    requests.push(request);
+    if (request.tools?.length) requests.push(request);
     // A side job (the conversation summary) offers no tools.
     const answer = request.tools?.length ? script(request, lastUser(request)) : say("Earlier the person asked for voice notes.");
     if (answer?.startsWith("HTTP ")) {

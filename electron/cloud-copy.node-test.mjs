@@ -409,7 +409,7 @@ test("the count leaves out what a copy leaves: a bot switched off under \"Also o
 
 test("in the app: the copy is there with moves off, only on this computer's page, and never for a computer with a move's journal in any phase", async () => {
   const handlers = new Map();
-  let state = null, kept = null, asleep = false;
+  let state = null, kept = null, asleep = false, carried = [];
   const described = [];
   const account = { id: "acct-1", email: "person@example.test" };
   const machine = { status: "ready", origin: CLOUD, moves: false };
@@ -422,7 +422,7 @@ test("in the app: the copy is there with moves off, only on this computer's page
       described.push({ credentials: init?.credentials, background: init?.headers?.["x-omb-background"] });
       return json({ capabilities: { cloudHome: true, move: 1, copyChief: 1 } });
     },
-    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "maus", threadId: "t-maus", name: "MausBot", defaultBot: {}, messages: 3 }] }) : route === "/api/cloud-send?move=1" ? json({ items: carried }) : json({ frozen: false })),
     account: () => (state ? { state: () => state } : null),
     journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => kept, write: (value) => { kept = value; } },
     keep: { read: () => null, write: () => {} },
@@ -454,7 +454,14 @@ test("in the app: the copy is there with moves off, only on this computer's page
     assert.deepEqual(described, [], "and not asked");
     asleep = false;
     await main.copy.look();
-    assert.deepEqual(main.copy.view(), { phase: "offer" });
+    assert.equal(main.copy.view(), null, "nothing a copy would carry: a MausBot nobody used stays out of it");
+    assert.deepEqual(described, []);
+    carried = [{ kind: "bot", key: "bot:maus", id: "maus", unspoken: true }];
+    await main.copy.look();
+    assert.equal(main.copy.view(), null, "nor for a MausBot the person was only introduced to");
+    carried = [{ kind: "bot", key: "bot:maus", id: "maus" }, { kind: "skill", key: "skill:maus:notes", bot: "maus" }];
+    await main.copy.look();
+    assert.deepEqual(main.copy.view(), { phase: "offer" }, "MausBot alone, once it was used, is worth a copy");
     assert.deepEqual(described, [{ credentials: "omit", background: "1" }], "My Cloud's description was read once, as background work, signed out");
     await main.copy.look();
     await main.copy.look();
@@ -498,7 +505,7 @@ test("in the app: My Cloud is asked at most once an hour until it says it knows 
       if (answer === "asleep") return new Response("", { status: 503, headers: { "x-omb-cloud-power": "asleep" } });
       return json({ capabilities: { cloudHome: true, move: 1, ...(answer === "yes" ? { copyChief: 1 } : {}) } });
     },
-    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : route === "/api/cloud-send?move=1" ? json({ items: [{ kind: "bot", key: "bot:ember", id: "ember" }] }) : json({ frozen: false })),
     account: () => ({ state: () => state }),
     journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => null, write: () => {} },
     keep: { read: () => null, write: () => {} },
@@ -540,7 +547,7 @@ test("in the app: a paused move that sent anything holds this computer; one paus
       ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => home,
       cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => file, window: () => null,
       localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
-      localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+      localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : route === "/api/cloud-send?move=1" ? json({ items: [{ kind: "bot", key: "bot:ember", id: "ember" }] }) : json({ frozen: false })),
       account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine: { status: "ready", origin: CLOUD, moves: false } }) }),
       journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => journal, write: () => {} }, keep: { read: () => null, write: () => {} },
     });
@@ -579,7 +586,7 @@ test("with one bot and moves on the old move starts by itself, and the offer nev
     cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => "/nonexistent/cloud-send.json",
     window: () => ({ isDestroyed: () => false, webContents: { on: () => {}, send: (channel, value) => { if (channel === "cloud-send:notice-changed") said.push(value?.copy?.phase ?? null); }, get mainFrame() { return { url: "http://127.0.0.1:4100/" }; } } }),
     localOrigin: () => "http://127.0.0.1:4100", fetch: async () => json({}, 404),
-    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : json({ frozen: false })),
+    localRequest: async (route) => (route === "/api/bots?messages=0" ? json({ bots: [{ id: "ember", threadId: "t-ember", name: "Ember", messages: 3 }] }) : route === "/api/cloud-send?move=1" ? json({ items: [{ kind: "bot", key: "bot:ember", id: "ember" }] }) : json({ frozen: false })),
     account: () => ({ state: () => state }),
     journalFile: () => "/nonexistent/one-home.json", tempRoot: () => "/nonexistent", journal: { read: () => kept, write: (value) => { kept = value; } },
     keep: { read: () => null, write: () => {} }, chooses: true,

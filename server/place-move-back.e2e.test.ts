@@ -10,6 +10,7 @@ import { installationOf } from "../electron/one-home-main.mjs";
 import { createOwnPlaces, ownPlaceKey } from "../electron/own-places.mjs";
 import { installPlaceMove } from "../electron/place-move-main.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 type Side = OwnHomeFixture["local"];
@@ -35,6 +36,7 @@ async function turn(side: Side, bot: Bot, text: string) {
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routinesOf = async (side: Side, botId: string) => ((await side("GET", "/api/routines")).body.routines as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
 const hooksOf = async (side: Side, botId: string) => ((await side("GET", "/api/webhooks")).body.webhooks as Array<{ id: string; botId: string; enabled: boolean }>).filter((entry) => entry.botId === botId);
@@ -165,7 +167,7 @@ it("there and back: a bot on the server moves to this computer with what it did 
   expect((await garage.as("POST", "/api/vault/secrets", { name: "Garage token", value: "sk-garage-not-moved", bots: [rover.id] })).status).toBeLessThan(300);
 
   const state = await main.page("place-move:state");
-  expect(state.sources).toContainEqual({ key: garageKey, name: "Garage server", state: "ready" });
+  expect(state.sources).toContainEqual({ key: garageKey, kind: "own-server", name: "Garage server", state: "ready" });
   expect(await main.page("place-move:facts", rover.id, "computer")).toMatchObject({ bot: { id: rover.id, name: "Rover" }, to: { key: "computer" }, from: { key: garageKey, name: "Garage server" }, webhooks: 1 });
   sent.length = 0;
   const { seen } = await watching(rover.id, async () => {
@@ -321,7 +323,7 @@ it("once someone else can sign in on the server, no bot comes back from it: refu
   main.close();
   main = wire();
   await placesKnown();
-  expect((await main.page("place-move:state")).sources).toContainEqual({ key: garageKey, name: "Garage server", state: "shared" });
+  expect((await main.page("place-move:state")).sources).toContainEqual({ key: garageKey, kind: "own-server", name: "Garage server", state: "shared" });
   sent.length = 0;
   await expect(main.page("place-move:start", bot.id, "computer")).rejects.toThrow("Garage server has other people on it, so its bots don't move.");
   await main.moves.start({ bot: { id: bot.id, name: bot.name }, key: "computer", from: garageKey });
