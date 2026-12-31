@@ -30,16 +30,19 @@ type Pair = { before: Sample; after: Sample };
 
 function validate(report: Report) {
   const { samples, rounds } = report;
+  const agent = samples[0]?.openMs !== undefined;
+  const validTime = (value?: number) => value !== undefined && Number.isFinite(value) && value >= 0;
   const trials = new Set<string>();
   const names = new Set<string>();
   const shape = samples.map(s => {
     const id = JSON.stringify([s.round, s.name]);
     if (!s.name || !s.expected || trials.has(id) || !Number.isInteger(s.round) || s.round < 0 || s.round >= rounds ||
         typeof s.passed !== "boolean" || typeof s.wrong !== "boolean" || (s.wrong && s.passed) ||
-        !Number.isFinite(s.actionMs) || !Number.isFinite(s.openMs ?? s.snapshotMs)) throw new Error("Invalid trial " + id);
+        !validTime(s.actionMs) || !validTime(agent ? s.openMs : s.snapshotMs) ||
+        (agent ? s.snapshotMs : s.openMs) !== undefined) throw new Error("Invalid trial " + id);
     trials.add(id);
     names.add(s.name);
-    return [s.round, s.name, s.expected, s.openMs === undefined ? "driver" : "agent"];
+    return [s.round, s.name, s.expected, agent ? "agent" : "driver"];
   });
   if (!samples.length || !Number.isInteger(rounds) || names.size * rounds !== samples.length || samples.length !== report.total ||
       samples.filter(s => s.passed).length !== report.passed || samples.filter(s => s.wrong).length !== report.wrong) {
@@ -53,13 +56,19 @@ function timing(pairs: Pair[], measure: (s: Sample) => number) {
   const ordered = (side: keyof Pair) => pairs.map(pair => measure(pair[side])).sort((x, y) => x - y);
   const a = ordered("before"), b = ordered("after");
   const round = (value: number) => Number(value.toFixed(3));
+  const median = (v: number[]) => (v[Math.floor((v.length - 1) / 2)]! + v[Math.floor(v.length / 2)]!) / 2;
+  const changes = pairs.map(({ before, after }) => measure(after) - measure(before)).sort((x, y) => x - y);
   const compare = (stat: (values: number[]) => number) => {
     const before = stat(a), after = stat(b), delta = after - before;
     return { before: round(before), after: round(after), delta: round(delta), percent: before ? round(100 * delta / before) : null };
   };
   return {
     pairs: pairs.length,
-    p50: compare(v => (v[Math.floor((v.length - 1) / 2)]! + v[Math.floor(v.length / 2)]!) / 2),
+    paired: {
+      faster: changes.filter(ms => ms < 0).length, slower: changes.filter(ms => ms > 0).length,
+      tied: changes.filter(ms => ms === 0).length, medianDelta: round(median(changes)),
+    },
+    p50: compare(median),
     p95: compare(v => v[Math.ceil(v.length * .95) - 1]!),
     max: compare(v => v[v.length - 1]!),
   };

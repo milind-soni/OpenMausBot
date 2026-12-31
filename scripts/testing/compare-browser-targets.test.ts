@@ -33,6 +33,29 @@ describe("matched browser trials", () => {
     expect(result.actionMs).toMatchObject({ pairs: 2, p50: { before: 4, after: 3, percent: -25 }, p95: { after: 4 } });
   });
 
+  it("separates paired changes from the change in pooled medians", () => {
+    const a = report(sample("one", true, 1), sample("two", true, 50), sample("three", true, 100));
+    const b = report(sample("one", true, 51), sample("two", true, 49), sample("three", true, 99));
+    const result = compareTargets([a, b]);
+    expect(result.actionMs).toMatchObject({
+      p50: { before: 50, after: 51, delta: 1 },
+      paired: { faster: 2, slower: 1, tied: 0, medianDelta: -1 },
+    });
+    expect(result.observationMs?.paired).toEqual({ faster: 0, slower: 0, tied: 3, medianDelta: 0 });
+    expect(result.totalMs?.paired).toEqual(result.actionMs?.paired);
+  });
+
+  it("rejects negative durations and mixed observation clocks", () => {
+    for (const bad of [{ actionMs: -1 }, { openMs: -1 }, { snapshotMs: 5 }, { actionMs: NaN }]) {
+      const input = report({ ...sample("invalid", true), ...bad });
+      expect(() => compareTargets([input, input])).toThrow(/Invalid trial/u);
+    }
+    const input = report(sample("one", true), sample("two", true));
+    const { openMs, ...other } = input.samples[1]!;
+    const mixed = { ...input, samples: [input.samples[0]!, { ...other, snapshotMs: openMs }] };
+    expect(() => compareTargets([mixed, mixed])).toThrow(/Invalid trial/u);
+  });
+
   it("reports no timing when there were no matched successes", () => {
     const result = compareTargets([report(sample("a", false)), report(sample("a", true))]);
     expect(result.actionMs).toBeNull();
