@@ -96,7 +96,7 @@ import {
   composerCanSteerQueuedMessages,
   composerSteerSupport,
   doubleEnterSteerWindowExpiresAt,
-  doubleEnterSteersQueue, queuedImageNeedsStop, steerableQueued, STOP_AFTER_STEER_MS,
+  doubleEnterSteersQueue, queuedImageNeedsStop, steerableQueued,
   roomSteersQueued,
 } from "./ComposerQueuedMessages";
 import { skillReviewEnabled } from "@/lib/feature-flags";
@@ -431,13 +431,9 @@ export function Composer({
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
-  const sendStops = !group && (steerSupport === "no" || (canSteer && queuedNeedStop)), offered = canSteerQueued ? (sendStops ? "stop" : canSteer ? "steer" : null) : null;
-  // Steer turns into "Stop and send" under the pointer once the messages it took are gone: the second click of a double click stops nothing.
-  const offer = useRef({ kind: offered, stopSince: 0 });
-  useEffect(() => { offer.current = { kind: offered, stopSince: offered === "stop" && offer.current.kind === "steer" ? Date.now() : 0 }; }, [offered]);
   const queueHeadId = (steerable[0] ?? queuedMessages[0])?.queueId;
   const steerQueued = () => {
-    if (!queueHeadId || (sendStops && Date.now() - offer.current.stopSince < STOP_AFTER_STEER_MS)) return;
+    if (!queueHeadId) return;
     setSteering(true);
     const settle = () => setSteering(false);
     if (group) {
@@ -446,8 +442,7 @@ export function Composer({
       else settle();
     } else if (bot && canSteer && !queuedNeedStop) {
       dispatch({ type: "steerQueued", botId: bot.id, threadId, queueId: queueHeadId, onError: settle, onSettled: settle });
-    } else if (bot && sendStops) dispatch({ type: "interrupt", botId: bot.id, threadId, sendQueued: true, onError: settle });
-    else settle();
+    } else settle();
   };
   useEffect(() => setSteering(false), [threadId, queueHeadId]);
   // Only a confirmed removal hands the words back, so a message that already drained into a turn is never resent.
@@ -534,7 +529,7 @@ export function Composer({
   const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && (group ? roomSteers : Boolean(bot)), alternate, preferred: followUpDefault, canSteer }) ?? undefined;
   const steersNow = followUpFor(false) === "steer";
   const sendNames = fork.command || side.command ? { label: t(fork.command ? "composer.command.forkDesc" : "composer.command.btwSend"), title: t(fork.command ? "composer.command.forkDesc" : "composer.command.btwSend") }
-    : sendLabels({ simple: !advanced, busy, canSteer: steersNow, name: busyName, sendLabel });
+    : sendLabels({ simple: !advanced, busy, canSteer: steersNow, landsMidTurn: canSteer, name: busyName, sendLabel });
   const retryFailedSend = (failed: FailedComposerSend) => {
     const failedMode = failed.channelMode ?? "chat";
     if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText, failedMode)) {
@@ -769,8 +764,8 @@ export function Composer({
           items={queuedMessages} steerable={steerable}
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
-          onSteer={canSteerQueued && (group ? roomSteers : canSteer || sendStops) ? steerQueued : undefined}
-          steerInterrupts={sendStops}
+          onSteer={canSteerQueued && (group ? roomSteers : canSteer && !queuedNeedStop) ? steerQueued : undefined}
+          steerInterrupts={false}
           held={Boolean(group) && busy && !roomSteers}
           steerMode={group ? "next" : "all"}
           steering={steering}
@@ -922,7 +917,7 @@ export function Composer({
           aria-busy={bot?.awaitingThreadSnapshot || undefined} aria-describedby={suggestion.text ? SUGGESTION_HINT_ID : undefined}
           placeholder={suggestion.text ?? composerPlaceholder({
             simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
-            replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
+            replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, landsMidTurn: canSteer, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
             setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup) && !shell, welcome, short: shell,
           })}
@@ -977,9 +972,9 @@ export function Composer({
         {callShown && bot && !group && !placed && <CallButton bot={bot} placement="composer" fill={advanced || singleRow ? undefined : slot.fill} ink={slot.ink} inverse={singleRow} modeMenu={!stacked} />}
         {callShown && group && !advanced && <GroupCallButton group={group} members={members ?? []} placement="composer" fill={slot.fill} ink={slot.ink} />}
         {sendable && !locked && (
-          <ComposerSendButton compact={simpleDock} waits={!fork.command && !side.command && busy && !steersNow} label={sendNames.label} title={sendNames.title} look={slot.button}
+          <ComposerSendButton compact={simpleDock} waits={!fork.command && !side.command && busy && !(canSteer && steersNow)} label={sendNames.label} title={sendNames.title} look={slot.button}
             disabled={attachmentPending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
-            menu={!shell && !fork.command && !side.command && !group && followUpFor(false) ? { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey) } : undefined} />
+            menu={!shell && !fork.command && !side.command && !group && followUpFor(false) ? { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey), landsMidTurn: canSteer } : undefined} />
           )}
           </div>
         </div>

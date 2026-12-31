@@ -69,10 +69,10 @@ it("steers the message beside a queued command", () => {
   expect(actions()).toEqual([{ type: "steerQueued", queueId: ordinary.queueId }]);
 });
 
-it("offers to stop the turn when only a command waits", () => {
+it("leaves a waiting command queued instead of stopping the turn", () => {
   render(command);
-  press("Stop and send");
-  expect(actions()).toEqual([{ type: "interrupt", sendQueued: true }]);
+  expect([...container.querySelectorAll("button")].some((button) => button.textContent === "Stop and send")).toBe(false);
+  expect(actions()).toEqual([]);
 });
 
 it("only stops with the plain Stop button while messages wait, and asks for nothing to be sent", () => {
@@ -83,23 +83,14 @@ it("only stops with the plain Stop button while messages wait, and asks for noth
   expect(actions()).toEqual([{ type: "interrupt" }]);
 });
 
-it("ignores the second click of a double click on Steer, which would stop the turn", () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  try {
-    render(command, ordinary);
-    press("Steer");
-    const [steer] = fixture.dispatch.mock.calls.map(([action]) => action as { type: string; onSettled?: () => void }).filter((action) => action.type === "steerQueued");
-    vi.setSystemTime(Date.now() + 3_000);
-    render(command);
-    flushSync(() => steer!.onSettled!());
-    press("Stop and send");
-    expect(actions()).toEqual([{ type: "steerQueued", queueId: ordinary.queueId }]);
-    vi.setSystemTime(Date.now() + 1_500);
-    press("Stop and send");
-    expect(actions().at(-1)).toEqual({ type: "interrupt", sendQueued: true });
-  } finally {
-    vi.useRealTimers();
-  }
+it("does not turn a finished Steer into Stop and send when only a command is left", () => {
+  render(command, ordinary);
+  press("Steer");
+  const [steer] = fixture.dispatch.mock.calls.map(([action]) => action as { type: string; onSettled?: () => void }).filter((action) => action.type === "steerQueued");
+  render(command);
+  flushSync(() => steer!.onSettled!());
+  expect([...container.querySelectorAll("button")].some((button) => button.textContent === "Stop and send")).toBe(false);
+  expect(actions()).toEqual([{ type: "steerQueued", queueId: ordinary.queueId }]);
 });
 
 it.each([["a command", [command]], ["a command and a picture the engine cannot take", [command, picture]]] as const)("does not stop the turn for %s when Enter is pressed again", (_what, queued) => {
