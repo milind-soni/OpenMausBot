@@ -78,7 +78,7 @@ it("sets up an app-event automation from chat, runs on a Composio event, and sho
   expect(toolText(created, "create_trigger")).toContain("applied at once");
   const card = (await messages()).findLast((message) => message.card?.appTriggerRequest)!.card;
   expect(card).toMatchObject({ autoApplied: true, answered: "allow", tool: "create_trigger" });
-  expect(card.subtitle).toContain("When an email arrives in Gmail (sales) from acme.com (it checks every 15 minutes), Scout follows");
+  expect(card.subtitle).toContain("When an email arrives in Gmail (sales) from acme.com (it can take up to 15 minutes), Scout follows");
   expect((await messages()).filter((message) => message.card && !message.card.answered && !message.card.dismissed)).toEqual([]);
   const id = card.appTriggerRequest.resultId as string;
   const made = await trigger(id);

@@ -76,7 +76,7 @@ export function showNotification(
   visibleThreadId?: string | null,
 ) {
   if (typeof Notification === "undefined") return;
-  const finished = frame.kind === "done" || (frame.kind === "suggestion" && !frame.urgent);
+  const finished = frame.kind === "done" || ((frame.kind === "suggestion" || frame.kind === "watch") && !frame.urgent);
   if (finished && !(frame.routine ? reportNotificationsEnabled() : finishedNotificationsEnabled())) return;
   const spend = frame.kind === "spend";
   if (!spend && document.hasFocus() && visibleThreadId === frame.threadId) return;
@@ -89,9 +89,9 @@ export function showNotification(
     body,
     ...buildNotificationOptions({ id: frame.botId, avatarUrl }),
     // The next banner of the same bot must not replace an urgent one, nor one urgent chat another.
-    ...(frame.urgent ? { tag: `openmausbot:${frame.botId}:urgent:${frame.threadId}` } : {}),
+    ...(frame.urgent ? { tag: `openmausbot:${frame.botId}:urgent-${frame.kind}:${frame.threadId}` } : {}),
     ...(spend ? { tag: "openmausbot:spend", icon: undefined } : {}),
-    ...quietly(),
+    ...(frame.kind === "watch" && !frame.urgent ? { silent: true } : quietly()),
   };
   const target = { botId: frame.botId, threadId: frame.threadId };
   const denial = frame.kind === "approval" && frame.denial?.threadId === frame.threadId && window.ogb?.desktopNotifications?.onDeny ? { ...frame.denial, label: t("approval.action.deny") } : undefined;

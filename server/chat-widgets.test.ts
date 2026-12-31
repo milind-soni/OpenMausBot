@@ -270,6 +270,18 @@ describe("update_widget", () => {
     expect(fake.rows(THREAD).at(-1)).toMatchObject({ serverCard: true, botSuggestion: true, widget: { rev: 1 } });
   });
 
+  it("marks a card about a watched app only when the server built it, and keeps the mark through an edit", () => {
+    const fake = fakeStore();
+    const input = { tool: "show_widget", watchCard: "d1", widget: { type: "Card", watchCard: "d1", children: [{ type: "Text", value: "Mine" }] } };
+    createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input });
+    createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input, watchCard: "d1" });
+    for (const row of fake.rows(THREAD)) expect(JSON.stringify(row)).not.toContain("watchCard");
+    const built = createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input, serverCard: true, watchCard: "d1" });
+    if (!built.ok) throw new Error(built.error);
+    createAgentCard({ store: fake.store, bot: SCOUT, threadId: THREAD, input: { ...input, tool: "update_widget", widget_id: built.messageId }, serverCard: true });
+    expect(fake.rows(THREAD).at(-1)).toMatchObject({ serverCard: true, watchCard: "d1", widget: { rev: 1 } });
+  });
+
   it("replaces a live widget's tree and text in place", () => {
     const fake = fakeStore();
     const row = shown(fake, "buildStatus");
