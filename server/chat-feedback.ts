@@ -3,7 +3,7 @@ import { worthCapturing } from "./memory-capture.ts";
 import type { Message } from "./store.ts";
 import type { SideJobText } from "./side-jobs.ts";
 
-type Line = Pick<Message, "id" | "sendId" | "origin" | "via" | "relayed" | "aside" | "setupOffer" | "role" | "kind" | "text" | "replyToId" | "peerAsk" | "automated" | "fromApp" | "sender" | "from" | "channelMode" | "relay">;
+type Line = Pick<Message, "id" | "sendId" | "steered" | "origin" | "via" | "relayed" | "aside" | "setupOffer" | "role" | "kind" | "text" | "replyToId" | "peerAsk" | "automated" | "fromApp" | "sender" | "from" | "channelMode" | "relay">;
 type Exchange = { role: "user" | "bot"; text: string };
 const schema = z.object({
   kind: z.enum(["feedback", "temporary", "ordinary", "save", "uncertain"]),
@@ -126,7 +126,7 @@ export function createFeedbackChecks(writer: (botId: string, threadId: string) =
         for (const [id, item] of recent) if (item.until <= now) recent.delete(id);
         const found = recent.get(key);
         if (found) return pinned = found.result;
-        if (learningReply !== undefined && !worthCapturing([{ person: context.latest, bot: learningReply }])) return Promise.resolve(uncertain);
+        if (learningReply !== undefined && (line.steered || !worthCapturing([{ person: context.latest, bot: learningReply }]))) return Promise.resolve(uncertain);
         if (recent.size >= 256) recent.delete(recent.keys().next().value!);
         pinned = classify(botId, threadId, feedbackPrompt(context));
         const entry = { until: now + 120_000, result: pinned };

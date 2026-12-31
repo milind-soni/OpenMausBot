@@ -238,7 +238,9 @@ posixOnly("usage attribution e2e", () => {
     } finally {
       writeFileSync(finishGate, "finish");
     }
-    await waitFor(() => ledger(bot.id).length === 1, "the steered turn to be booked");
+    await waitFor(() => ledger(bot.id).length >= 1, "the steered turn to be booked");
+    await waitFor(async () => (await getBot(bot.id)).busy === false, "the steered turn to settle");
+    expect(ledger(bot.id)).toHaveLength(1);
     expect(ledger(bot.id)[0]).toMatchObject({ trigger: owner, costUsd: 0.01, costSource: "reported" });
   }, 40_000);
 
