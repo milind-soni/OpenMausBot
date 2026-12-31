@@ -1,7 +1,8 @@
 // Account reads for a Grok Build key, on the same HTTP routes `@cursor/sdk` 1.5.3 uses, so no engine has to start:
 // the model list and identity (`Cursor.models.list()`, `Cursor.me()`). The key only ever rides in request headers,
 // and no redirect is followed with it. MausBot does not read the account's usage: Cursor's dashboard shows it.
-import type { ModelCatalog } from "../../contracts.ts";
+import type { ModelCatalog, ModelVariantOption } from "../../contracts.ts";
+import { parseGrokBuildModelList } from "./model-params.ts";
 
 export const GROK_BUILD_API_URL = "https://api.cursor.com";
 
@@ -97,54 +98,19 @@ function record(value: unknown): Record<string, unknown> | null {
 export interface GrokBuildModel {
   id: string;
   label: string;
-}
-
-export interface ModelParam {
-  id: string;
-  value: string;
-}
-
-function modelParams(variant: unknown): ModelParam[] | null {
-  const list = record(variant)?.params;
-  if (!Array.isArray(list)) return null;
-  const params: ModelParam[] = [];
-  for (const item of list) {
-    const param = record(item);
-    if (typeof param?.id !== "string" || typeof param.value !== "string") return null;
-    params.push({ id: param.id, value: param.value });
-  }
-  return params;
-}
-
-/** A model the account offers both at standard speed and Fast (Composer 2.5): the settings of each. Cursor runs the
- * model id alone at its default speed, so each speed is listed as its own model, the Fast one under `<id>-fast`. */
-export function speedVariants(variants: unknown): { standard: ModelParam[]; fast: ModelParam[] } | null {
-  if (!Array.isArray(variants)) return null;
-  let standard: ModelParam[] | undefined;
-  let fast: ModelParam[] | undefined;
-  for (const variant of variants) {
-    const params = modelParams(variant);
-    const speed = params?.find((param) => param.id === "fast")?.value;
-    if (speed === "false") standard ??= params!;
-    if (speed === "true") fast ??= params!;
-  }
-  return standard && fast ? { standard, fast } : null;
+  variants?: ModelVariantOption[];
+  contextWindow?: number;
 }
 
 /** The account's models, in the order the account lists them. */
 export async function readGrokBuildModels(apiKey: string, fetchImpl: AccountFetch = defaultFetch): Promise<GrokBuildModel[]> {
   const body = record(await json(fetchImpl, `${GROK_BUILD_API_URL}/v1/models`, { headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }));
   const items = Array.isArray(body?.items) ? body.items : [];
-  const models: GrokBuildModel[] = [];
-  for (const item of items) {
-    const entry = record(item);
-    const id = typeof entry?.id === "string" ? entry.id.trim() : "";
-    if (!id || id.length > 160 || !/^[a-z0-9][a-z0-9._:+-]*$/i.test(id) || models.some((model) => model.id === id)) continue;
-    const label = typeof entry?.displayName === "string" && entry.displayName.trim() ? entry.displayName.trim().slice(0, 120) : id;
-    models.push({ id, label });
-    if (speedVariants(entry?.variants) && !items.some((other) => record(other)?.id === `${id}-fast`)) models.push({ id: `${id}-fast`, label: `${label} Fast` });
-  }
-  return models;
+  return parseGrokBuildModelList(items).map(({ id, label, variants, contextWindow }) => ({
+    id, label,
+    ...(variants ? { variants: variants.map(({ id, label }) => ({ id, label })) } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+  }));
 }
 
 /** The account's list as the engine's catalog; its default is the bundled default when the account offers it. */
@@ -153,7 +119,7 @@ export function catalogFromModels(models: readonly GrokBuildModel[], fallback: M
   const known = new Map(fallback.options.map((option) => [option.id, option]));
   return {
     default: models.some((model) => model.id === fallback.default) ? fallback.default : models[0]!.id,
-    options: models.map((model) => ({ ...known.get(model.id), id: model.id, label: model.label })),
+    options: models.map((model) => ({ ...known.get(model.id), ...model })),
   };
 }
 

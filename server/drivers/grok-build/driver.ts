@@ -11,7 +11,7 @@ import { resolveProxy } from "../../proxy-paths.ts";
 import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { DeviceAuthController, type DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "../acp/core.ts";
-import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
+import { acpVariantOption } from "../acp/config-options.ts";
 import { AcpReportedFailure } from "../acp/failure-words.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { isCorruptCheckpointError } from "./agent-store.ts";
@@ -174,8 +174,23 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   },
   resolveCommand: async (env) => ({ command: process.execPath, args: [BRIDGE, ...sdkArgs()], env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }),
   spawnArgs: (config, turn) => grokBuildSpawnArgs(config, turn, GROK_BUILD_SUPPORT.models),
-  // The model changes inside a live session (session/set_model), so it does not start another process.
-  spawnContractArgs: (config, turn) => grokBuildSpawnArgs(config, { ...turn, model: undefined }, GROK_BUILD_SUPPORT.models),
+  spawnContractArgs: (config, turn) => grokBuildSpawnArgs(config, { ...turn, model: undefined, variant: undefined }, GROK_BUILD_SUPPORT.models),
+  modelVariants: true,
+  selectModel: { configId: "model", allowLegacy: true },
+  restoreModelCatalog: (saved) => {
+    const manifest = currentEngineCatalog("grokBuild");
+    const options = saved.options.map((option) => {
+      const contextWindow = manifest.options.find((model) => model.id === option.id)?.contextWindow;
+      return contextWindow && !option.contextWindow ? { ...option, contextWindow } : option;
+    });
+    return { ...saved, options };
+  },
+  normalizeSessionSelection: (turn, offered, catalog) => {
+    if (turn.variant !== undefined || !turn.effort || !turn.model || !offered.includes(turn.model)) return turn;
+    const model = catalog.options.find((entry) => entry.id === turn.model);
+    return !model?.variantsUnconfirmed && model?.variants?.some((variant) => variant.id === turn.effort)
+      ? { ...turn, variant: turn.effort } : turn;
+  },
   transformEnv: (env) => {
     for (const name of ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]) delete env[name];
   },
@@ -243,13 +258,15 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
     }
     return { state: "available", version, billing: "subscription", authenticated: verdict !== "rejected", account };
   },
-  async configureSession({ request, sessionId, turn, currentModelId }) {
-    if (!turn.model || turn.model === currentModelId) return;
-    try {
-      await request("session/set_model", { sessionId, modelId: turn.model });
-    } catch (error) {
-      throw new LiveSwitchRefused(`Grok Build did not switch to ${turn.model}: ${(error as Error).message}`);
-    }
+  async configureSession({ request, sessionId, turn, configOptions, applied }) {
+    if (turn.variant !== undefined || !applied) return;
+    const value = turn.effort;
+    if (!value) return;
+    const option = acpVariantOption({ configOptions });
+    if (!option?.options.some(({ id }) => id === value) || applied.holds(option.configId, value, option.currentValue)) return;
+    const reply = await request("session/set_config_option", { sessionId, configId: option.configId, value });
+    if (acpVariantOption(reply)?.currentValue !== value) throw new Error("Grok Build did not apply the requested variant");
+    applied.accepted(option.configId, value);
   },
   toolScopeSessionParams: (turn, _init, hasMcp) => {
     const options = grokBuildToolOptions(turn.toolScope, hasMcp);

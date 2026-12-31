@@ -1,4 +1,6 @@
 // Grok Build through OpenMausBot's ACP runtime: the real engine process (bridge.ts) on a fake `@cursor/sdk`.
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -9,8 +11,10 @@ import { DATA_DIR, ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
+import { acpModelOption, acpVariantOption } from "../acp/config-options.ts";
+import { AcpHost } from "../acp/host.ts";
 import { credentialPath, grokBuildDirectory, pendingCredentialPath } from "./credentials.ts";
-import { GrokBuildDriver, grokBuildPolicy, grokBuildSettings } from "./driver.ts";
+import { GROK_BUILD_SUPPORT, GrokBuildDriver, grokBuildPolicy, grokBuildSettings } from "./driver.ts";
 
 const FAKE_SDK = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-cursor-sdk.ts");
 
@@ -379,5 +383,136 @@ describe("Grok Build on an account without a paid plan", () => {
     const { turnId, done } = await turn("Try.");
     expect(done).toMatchObject({ ok: false, stopReason: "auth_required" });
     expect(recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error")).toMatchObject({ text: { key: "chat.notice.grokBuildPaidPlan" } });
+  });
+});
+
+describe("Grok Build ACP model controls", () => {
+  const models = [
+    { id: "effort", displayName: "Effort", parameters: [{ id: "reasoning_effort", values: [{ value: "low" }, { value: "high" }] }] },
+    { id: "auto-smart", displayName: "Router", parameters: [
+      { id: "optimize_for", values: [{ value: "cost" }, { value: "balanced" }, { value: "intelligence" }] },
+    ] },
+    { id: "plus", displayName: "Plus", variants: [{ params: [{ id: "context", value: "256k" }] }] },
+    { id: "multi", displayName: "Multi", variants: [
+      { params: [{ id: "context", value: "256k" }, { id: "reasoning_effort", value: "low" }], isDefault: true },
+      { params: [{ id: "context", value: "1m" }, { id: "reasoning_effort", value: "high" }], isMaxMode: true },
+    ] },
+  ];
+  const environment = { CURSOR_API_KEY: "key_test_only_ab12", FAKE_GROK_BUILD_MODELS: JSON.stringify(models) };
+  const choices = [{ id: "low", label: "Low" }, { id: "high", label: "High" }];
+
+  it("returns the complete live config on new, load, and both setters", async () => {
+    const child = spawn(process.execPath, [
+      "--experimental-strip-types", join(import.meta.dirname, "bridge.ts"), "--sdk-module", FAKE_SDK, "--model", "effort",
+    ], { env: { PATH: process.env.PATH, HOME: scratch, USERPROFILE: scratch, FAKE_GROK_BUILD_MODELS: environment.FAKE_GROK_BUILD_MODELS } });
+    const closed = once(child, "close");
+    const host = new AcpHost(child, null, { source: "grokBuild.acp", logMessage: () => null, unrouted() {} });
+    const request = (method: string, params: object) => host.request(null, method, params, 5_000);
+    const check = (reply: unknown, model: string, mode: string, variant?: string, hasChoices = variant !== undefined) => {
+      expect(acpModelOption(reply)).toEqual({
+        configId: "model", currentValue: model, options: models.map(({ id, displayName }) => ({ id, label: displayName })),
+      });
+      expect(reply).toMatchObject({ configOptions: [
+        { id: "model", category: "model", type: "select" },
+        { id: "mode", category: "mode", type: "select", currentValue: mode, options: [
+          { value: "agent", name: "Agent" }, { value: "plan", name: "Plan" },
+        ] },
+        ...(hasChoices ? [{ id: "reasoning_effort", category: "thought_level", type: "select" }] : []),
+      ] });
+      expect(acpVariantOption(reply)).toEqual(hasChoices
+        ? { configId: "reasoning_effort", options: choices, ...(variant ? { currentValue: variant } : {}) }
+        : undefined);
+    };
+    try {
+      expect(await request("initialize", {})).toMatchObject({
+        protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { close: {} } },
+      });
+      await request("authenticate", { _meta: { apiKey: environment.CURSOR_API_KEY } });
+      const created = await request("session/new", { cwd: scratch, mcpServers: [] });
+      const { sessionId } = created;
+      check(created, "effort", "agent", undefined, true);
+      const set = (configId: string, value: string) => request("session/set_config_option", { sessionId, configId, value });
+      check(await set("reasoning_effort", "high"), "effort", "agent", "high");
+      check(await set("mode", "plan"), "effort", "plan", "high");
+      await expect(set("context", "1m")).rejects.toMatchObject({ code: -32602 });
+      check(await request("session/load", { sessionId, cwd: scratch, mcpServers: [] }), "effort", "plan", "high");
+      check(await request("session/set_model", { sessionId, modelId: "plus" }), "plus", "plan");
+      check(await set("model", "effort"), "effort", "plan", undefined, true);
+      check(await set("model", "plus"), "plus", "plan");
+    } finally {
+      child.stdin.end();
+      expect(await closed).toEqual([0, null]);
+    }
+  });
+
+  it("switches models and variants in process and forwards explicit Router preferences and Max mode", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ items: models }));
+    const engine = await start(environment);
+    await engine.refreshModels?.();
+    expect(engine.adapter.capabilities.modelVariants).toBe(true);
+    expect(engine.models.options.find((model) => model.id === "effort")?.variants).toEqual(choices);
+    for (const selection of [
+      { model: "auto-smart" },
+      { model: "auto-smart", variant: "cost" },
+      { model: "auto-smart", variant: "intelligence" },
+      { model: "effort", effort: "high" },
+      { model: "effort", effort: "high", variant: "low" },
+      { model: "multi", variant: "context=1m,reasoning_effort=high" },
+      { model: "plus" },
+    ]) {
+      const { done } = await turn("Go.", selection);
+      expect(done).toMatchObject({ ok: true });
+    }
+    expect(log().filter((entry) => entry.call === "create" || entry.call === "resume")).toHaveLength(1);
+    expect(log().find((entry) => entry.call === "create")?.params).toEqual([{ id: "optimize_for", value: "balanced" }]);
+    const sends = log().filter((entry) => entry.call === "send");
+    expect(new Set(sends.map((entry) => entry.agentId)).size).toBe(1);
+    expect(sends.map(({ model, params, maxMode }) => [model, params, maxMode])).toEqual([
+      ["auto-smart", [{ id: "optimize_for", value: "balanced" }], undefined],
+      ["auto-smart", [{ id: "optimize_for", value: "cost" }], undefined],
+      ["auto-smart", [{ id: "optimize_for", value: "intelligence" }], undefined],
+      ["effort", [{ id: "reasoning_effort", value: "high" }], undefined],
+      ["effort", [{ id: "reasoning_effort", value: "low" }], undefined],
+      ["multi", [{ id: "context", value: "1m" }, { id: "reasoning_effort", value: "high" }], true],
+      ["plus", [{ id: "context", value: "256k" }], undefined],
+    ]);
+    expect(recorder!.events).toContainEqual(expect.objectContaining({
+      type: "session.model-variants", model: "effort", variants: { options: choices, currentValue: "high" },
+    }));
+  });
+
+  it("maps legacy effort only to a choice advertised by the live session when discovery missed the model", async () => {
+    await start(environment);
+    expect((await turn("Go.", { model: "effort", effort: "low" })).done).toMatchObject({ ok: true });
+    expect((await turn("Go.", { model: "effort", effort: "high" })).done).toMatchObject({ ok: true });
+    expect((await turn("Go.", { model: "plus", effort: "high" })).done).toMatchObject({ ok: true });
+    expect(log().filter((entry) => entry.call === "send").map((entry) => entry.params)).toEqual([
+      [{ id: "reasoning_effort", value: "low" }], [{ id: "reasoning_effort", value: "high" }], [{ id: "context", value: "256k" }],
+    ]);
+  });
+
+  it("applies Router preferences and switched background models cleanly without stale config options", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ items: models }));
+    const engine = await start(environment);
+    await engine.refreshModels?.();
+    await expect(engine.generateMemoryText!("Summarize.", { model: "auto-smart", variant: "intelligence", requireModel: true }))
+      .resolves.toBe("Hello from Grok Build");
+    await expect(engine.generateMemoryText!("Summarize.", { model: "effort", variant: "low", requireModel: true }))
+      .resolves.toBe("Hello from Grok Build");
+    await expect(engine.generateMemoryText!("Summarize.", { model: "plus", effort: "high" }))
+      .resolves.toBe("Hello from Grok Build");
+    expect(log().filter((entry) => entry.call === "send").map(({ model, params }) => [model, params])).toEqual([
+      ["auto-smart", [{ id: "optimize_for", value: "intelligence" }]],
+      ["effort", [{ id: "reasoning_effort", value: "low" }]],
+      ["plus", [{ id: "context", value: "256k" }]],
+    ]);
+  });
+
+  it("restores saved variants and fills only missing manifest context windows", () => {
+    const saved = { default: "grok-4.7", options: [{ id: "grok-4.7", label: "Grok", variants: choices }] };
+    const restore = GROK_BUILD_SUPPORT.restoreModelCatalog!;
+    expect(restore(saved).options[0]).toEqual({ ...saved.options[0], contextWindow: 500_000 });
+    const live = { ...saved, options: [{ ...saved.options[0], contextWindow: 256_000 }] };
+    expect(restore(live)).toEqual(live);
   });
 });
