@@ -1,3 +1,6 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
+import { ExampleRun } from "@/components/workflows/ExampleRun";
 import { useCallback, useEffect, useState } from "react";
 import { CircleStop, Copy, Pause, Play, Plus, Trash2, Zap } from "lucide-react";
 
@@ -76,6 +79,9 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
     <ListPage data-automations-page={waiting ? "loading" : String(rows)} title={t("automations.title")}
       end={empty || waiting ? undefined : <button type="button" data-automations-new="" onClick={() => setMaking(true)} className={HEADER_BUTTON}><Plus size={16} aria-hidden="true" />{t("automations.new")}</button>}>
       <div ref={focused.list} className="flex flex-1 flex-col">
+        {!waiting && !unreadable && <ExampleRun team/>}
+        {!waiting && !unreadable && <WorkflowCopy/>}
+        {rows>0 && !waiting && !unreadable && <WeeklyResults/>}
         <FailedLine failure={unreadable} className="pb-4" />
         {actions.error && !list.some((one) => actions.errorFor?.endsWith(`:${one.id}`)) && <FailedLine failure={{ text: actions.error }} className="pb-4" />}
         {waiting && <LoadingRows label={t("routines.loading")} />}

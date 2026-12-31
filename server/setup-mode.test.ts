@@ -154,6 +154,7 @@ describe("connectedAppsForSetup", () => {
         .toEqual({ state: "not-configured", host });
     }
     expect(connectedAppsForSetup({ ...facts, mounted: false, host: "desktop" })).toEqual({ state: "not-configured", host: "desktop" });
+    expect(connectedAppsForSetup({ ...facts, mounted: false, configured: false, host: "desktop", retrying: true })).toEqual({ state: "not-configured", host: "desktop", retrying: true });
   });
 
   it("is unsupported when the bot's model cannot mount connected apps at all", () => {
@@ -188,6 +189,9 @@ describe("setupSystemPrompt connected apps", () => {
     expect(prompt({ state: "not-configured", host: "desktop" })).toContain(
       "restarting OpenMausBot usually brings them back, or they can add their own Composio project key in Settings → AI → Other services, under Self-host connected apps.",
     );
+    const retrying = prompt({ state: "not-configured", host: "desktop", retrying: true });
+    expect(retrying).toContain("OpenMausBot keeps trying by itself, so they can check the internet connection and ask again in a minute");
+    expect(retrying).not.toContain("restarting");
     const cloud = prompt({ state: "not-configured", host: "cloud" });
     expect(cloud).toContain("Connected apps come with their MausBot Cloud plan but are not answering right now");
     expect(cloud).not.toContain("Composio");

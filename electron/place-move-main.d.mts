@@ -6,8 +6,9 @@ export interface PlaceMoveTargets {
   on: boolean;
   places: Array<{ key: string; name: string; state: "ready" | "update" | "shared" | "offline" }>;
   moves: PlaceMoveEngineView[];
-  /** The places a bot can come back to this computer from: the servers, and My Cloud when the person has one. */
-  sources?: Array<{ key: string; name: string; state: "ready" | "update" | "shared" | "offline" }>;
+  /** The places a bot can come back to this computer from: the servers, and My Cloud when the person has one
+   * (`onward` false: no move there begins now). */
+  sources?: Array<{ key: string; name: string; state: "ready" | "update" | "shared" | "offline"; onward?: false }>;
   here?: { name: string };
   more?: PlaceMoveMore;
 }
@@ -38,8 +39,9 @@ export function installPlaceMove(deps: {
   fetch: typeof fetch;
   ownPlaces(): { places(): any[] | null; place(key: string): any | null; knows(key: string): boolean; look?(): void } | null;
   cloud?(): { origin: string; open(): Promise<any>; done?(): void } | null;
+  cloudTakes?(): boolean;
   arrived?(botId: string, fromKey: string): void;
-  toCloud?: { has(botId: string): boolean; leave(botId: string): void; settle?(): Promise<void> };
+  toCloud?: { has(botId: string): boolean; leave(botId: string): void; settle?(botId: string): Promise<"silent" | "refused" | null> };
   installation(): Promise<string | null>;
   journal: Store;
   sendState(file: string): Store;
@@ -55,6 +57,7 @@ export function installPlaceMove(deps: {
 }): {
   kick(): Promise<void>;
   sweep(): boolean;
+  shut(key: string): string | null;
   moving(): string[];
   going(botId: string): string | null;
   views(): PlaceMoveEngineView[];

@@ -1,3 +1,9 @@
+import {CampaignReview} from "@/components/workflows/CampaignReview";
+import {BatchProgress} from "@/components/workflows/BatchProgress";
+import {FindingPreview} from "@/components/workflows/FindingPreview";
+import { RepeatSummary } from "@/components/workflows/RepeatSummary";
+import { TeachResult } from "@/components/workflows/TeachResult";
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 
@@ -104,6 +110,12 @@ export function WorkItem({ item, words, limit, onOpen, onReassign, onTalk }: { i
     <div ref={whole} tabIndex={-1} data-work-item={item.threadId} className="flex flex-col gap-6 pt-2 outline-none">
       <div className="px-[9px]">
         <h3 dir="auto" className={cn("text-[17px] font-medium leading-6 text-ink [overflow-wrap:anywhere]", PAGE_SIDE)}>{item.title}</h3>
+            {item.state==="done" && flow?.phase==="approved" && group && <CampaignReview key={item.updatedAt} members={group.memberIds} target={{groupId:item.groupId,threadId:item.threadId}}/>}
+            {reviewing && <BatchProgress key={item.updatedAt} origin={{kind:"work",groupId:item.groupId,threadId:item.threadId}}/>}
+            {item.handoff?.deliveries.length ? <OutcomeRow origin={{ kind: "work", groupId: item.groupId, threadId: item.threadId }} updatedAt={item.updatedAt} /> : null}
+            {last && <FindingPreview origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}}/>}
+            {last && item.state==="done" && <RepeatSummary origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}}/>}
+            {last && item.handoff?.deliveries.some(d=>d.feedback) && <TeachResult key={item.threadId+item.updatedAt} origin={{kind:"work",threadId:item.threadId,groupId:item.groupId,deliveryAt:last.at}} feedback={changes ? last.feedback : undefined} />}
         <p className="mt-0.5 text-[14px] leading-5 text-ink-tertiary [overflow-wrap:anywhere]"><WorkFacts item={item} words={words} /></p>
         {item.details && <div className="mt-4"><WorkText text={item.details} /></div>}
       </div>

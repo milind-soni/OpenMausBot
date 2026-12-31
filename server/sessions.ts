@@ -204,7 +204,7 @@ export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "tea
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 /** The English fallback's clock; a client words `until` in its own time zone. */
-const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
+export const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 
 function deviceLabel(value: string | undefined): string {
   return (value ?? "").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();

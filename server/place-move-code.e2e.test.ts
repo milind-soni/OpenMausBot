@@ -173,7 +173,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   const was = status(src), before = digest(src);
   let moved: Awaited<ReturnType<typeof moveTo>>;
   expect(twice(await watching(bot.id, async () => { moved = await moveTo(bot, garageKey); }))).toEqual([]);
-  expect(moved!.code).toEqual({ goes: true, lines: [GOES(named(src))] });
+  expect(moved!.code).toMatchObject({ goes: true, lines: [GOES(named(src))] });
   expect(digest(src), "the folder here is as it was, to the byte").toBe(before);
   const there = join(projectsOn(garage.dataDir, bot), "rover");
   expect((await botOn(garage.as, bot.id))?.cwd).toBe(there);
@@ -190,7 +190,7 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   put(there, "a.txt", "edited in the garage\n");
   const garageWas = status(there), left = digest(there);
   const onward = await moveTo(bot, studioKey);
-  expect(onward.code).toEqual({ goes: true, lines: [GOES("rover")] });
+  expect(onward.code).toMatchObject({ goes: true, lines: [GOES("rover")] });
   const next = join(projectsOn(studio.dataDir, bot), "rover");
   expect(status(next)).toEqual(garageWas);
   expect(digest(there), "what it leaves stays as it was").toBe(left);
@@ -209,6 +209,24 @@ it("out to a server, on to another and back: the bot works in a checkout of its 
   await tidy(bot);
   await turn(fx.local, bot, "Home again.");
 }, hostTimeout(400_000));
+
+it("another folder of the same name, which the bot works in since the step, goes nowhere before the person saw the step again", async () => {
+  const { bot } = await working("Twin");
+  await moveTo(bot, garageKey);
+  await tidy(bot);
+  const other = repository(join(garage.dataDir, "second", "twin"));
+  expect((await main.page("place-move:facts", bot.id, studioKey)).code).toMatchObject({ goes: true, lines: [GOES("twin")] });
+  expect((await garage.as("PATCH", `/api/bots/${bot.id}`, { cwd: other })).status).toBe(200);
+  await main.page("place-move:start", bot.id, studioKey);
+  await settled(bot.id, ["done", "failed", "refused"]);
+  expect(view(bot.id)).toMatchObject({ state: "refused", error: `Twin didn't move, because what would go along has changed. ${GOES("twin")} To move Twin with it, start the move again.` });
+  expect([await where(bot.id), await botOn(studio.as, bot.id)]).toEqual(["garage", undefined]);
+  await main.page("place-move:cancel", bot.id);
+  await expect.poll(() => view(bot.id), { timeout: 30_000, interval: 25 }).toBeNull();
+  expect((await moveTo(bot, studioKey)).code?.goes).toBe(true);
+  expect(state(join(projectsOn(studio.dataDir, bot), "twin")).head).toBe(state(other).head);
+  await tidy(bot);
+}, hostTimeout(300_000));
 
 it("back to a clean folder: the commits and edits made away are in it, and the bot works in it again", async () => {
   const { bot, src } = await working("Juno");
@@ -405,8 +423,11 @@ it("a server from before code went along: the step says so, and the bot moves as
 }, hostTimeout(180_000));
 
 it("code that can't go any more after the yes stops the move with nothing changed, and the bot can still go without it", async () => {
-  const { bot, src } = await working("Merger");
+  const { bot } = await working("Merger");
   expect((await main.page("place-move:facts", bot.id, garageKey)).code.goes).toBe(true);
+  // It works in another folder by then, which is the one that is spoken of.
+  const src = repository(join(fx.root, "projects", "merger-second"));
+  expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { cwd: src })).status).toBe(200);
   writeFileSync(join(src, ".git", "MERGE_HEAD"), `${run(src, "rev-parse", "HEAD").trim()}\n`);
   const before = digest(src);
   await main.page("place-move:start", bot.id, garageKey);
@@ -476,7 +497,7 @@ it("code that fails each time it is carried stops the move, which then says the 
 it("a file of settings in older commits goes with them, and the step says so", async () => {
   const { bot, src } = await working("Archive");
   put(src, "config/prod.env.bak", "KEY=1"); run(src, "add", "config"); run(src, "commit", "-qm", "by mistake"); run(src, "rm", "-q", "config/prod.env.bak"); run(src, "commit", "-qm", "taken out");
-  expect((await main.page("place-move:facts", bot.id, garageKey)).code).toEqual({ goes: true, lines: [GOES(named(src)), `Older commits in ${named(src)} contain config/prod.env.bak, and those go along.`] });
+  expect((await main.page("place-move:facts", bot.id, garageKey)).code).toMatchObject({ goes: true, lines: [GOES(named(src)), `Older commits in ${named(src)} contain config/prod.env.bak, and those go along.`] });
 }, hostTimeout(60_000));
 
 it("a step that could not be read says nothing of the code, and takes back what an earlier one said", async () => {

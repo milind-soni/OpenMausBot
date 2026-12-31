@@ -23,6 +23,15 @@ export type WelcomeAiNow = NonNullable<ReturnType<typeof welcomeAi<InstanceInfo>
   retry(): void;
 };
 
+/** `instance` as its test message showed it. Claude Code and other CLIs report an expired or revoked login as signed in
+ * until a request is refused, so an AI whose test was refused as signed out reads signed out here and gets its sign-in. */
+export function asTested(instance: InstanceInfo, tested: WelcomeAiNow | null): InstanceInfo {
+  const { state, reason } = tested?.instance.instanceId === instance.instanceId ? tested
+    : { state: instance.aiTest, reason: instance.aiTestReason };
+  return state === "failed" && reason === "signed_out"
+    ? { ...instance, snapshot: { ...instance.snapshot, authenticated: false } } : instance;
+}
+
 /** The AI the welcome stands on (welcomeAi), after one tiny test message through the server's check when this sign-in
  * hasn't had one: the server shares a test already under way, and its result also settles the new-bot default. A check
  * that can't be made trusts the AI as before. `enabled` is false for a viewer who can't run checks; `chosen` is the AI the

@@ -170,17 +170,19 @@ export function createServerStatus({ entries: saved, check, appVersion, onChange
 /**
  * Settings → Servers' channels (`guard`: this computer's own page only), and the moments worth an immediate retry: the
  * app coming to the front, the computer waking, and the network coming back (`online()`, looked at every 10 s).
- * Checks start the first time the page asks, so a person who never opens Servers sends nothing.
+ * Checks start the first time the page asks, so a person who never opens Servers sends nothing. `alsoRetry`: anything
+ * else that waits for the network, told at the same moments.
  */
-export function installServerStatus({ ipcMain, guard, status, app, powerMonitor, online = () => true, setInterval: every = setInterval }) {
+export function installServerStatus({ ipcMain, guard, status, app, powerMonitor, online = () => true, alsoRetry = () => {}, setInterval: every = setInterval }) {
+  const retry = () => { status.retry(); alsoRetry(); };
   ipcMain.handle("environments:status", guard("environments:status", () => { status.sync(); return status.list(); }));
   ipcMain.handle("environments:retry", guard("environments:retry", (_event, id) => { status.sync(); status.retry(typeof id === "string" ? id : undefined); }));
-  app.on("browser-window-focus", () => status.retry());
-  powerMonitor.on("resume", () => status.retry());
+  app.on("browser-window-focus", retry);
+  powerMonitor.on("resume", retry);
   let wasOnline = online();
   every(() => {
     const now = online();
-    if (now && !wasOnline) status.retry();
+    if (now && !wasOnline) retry();
     wasOnline = now;
   }, 10_000).unref?.();
 }

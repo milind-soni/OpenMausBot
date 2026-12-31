@@ -14,19 +14,21 @@ function setup(overrides: Partial<ConnectorListingDeps["composio"]> = {}) {
     sharedConnectedInventory: vi.fn(async () => ({ complete: true, services: { gmail: { connected: true, pending: false, status: "ACTIVE", accounts: [] } } })),
     ...overrides,
   };
-  const route = createConnectorListingRoutes({ cfg: () => ({}), composio, managedHost: true });
+  const wanted = vi.fn();
+  const route = createConnectorListingRoutes({ cfg: () => ({}), composio, wanted, managedHost: true });
   const call = async (method: string, path: string, headers: Record<string, string> = {}) => {
     const json = vi.fn();
     const out = await route({ req: { headers } as IncomingMessage, res: {} as ServerResponse, path, method, json } as unknown as RouteContext);
     return { out, answer: json.mock.calls[0] as [unknown, number, Record<string, unknown>] | undefined };
   };
-  return { composio, call };
+  return { composio, wanted, call };
 }
 
 describe("the Apps page's listing routes", () => {
   it("answers the catalog with how connected apps are set up here", async () => {
-    const { composio, call } = setup();
+    const { composio, wanted, call } = setup();
     const { answer } = await call("GET", "/api/connectors/catalog");
+    expect(wanted, "opening the page is asking for connected apps").toHaveBeenCalledOnce();
     expect(answer![1]).toBe(200);
     expect(answer![2]).toEqual({
       configured: true, mode: "managed", setup: "ready", source: "api",

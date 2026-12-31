@@ -138,6 +138,73 @@ describe("phone push switch", () => {
     expect(() => readFileSync(join(dataDir, PHONE_PUSH_FILE))).toThrow();
   });
 
+  it("explains a missing relay account once until push recovers, without logging phone or chat data", async () => {
+    let access: typeof ACCESS | null = null;
+    const lines: string[] = [];
+    const { push, setEnabled, liveKeys } = harness({ access: () => access, log: (line) => lines.push(line) });
+    const offer = () => push.offer({ notification: notification(), seq: 1 }, everyone);
+    offer();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    setEnabled(false);
+    offer();
+    expect(lines).toEqual([]);
+
+    setEnabled(true);
+    liveKeys.add(PHONE);
+    offer();
+    liveKeys.delete(PHONE);
+    push.offer({ notification: notification(), seq: 1 }, () => false);
+    expect(lines).toEqual([]);
+    offer();
+    offer();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("serve --relay, run openmausbot account login --relay");
+    expect(lines[0]).toContain("For other serve modes, run openmausbot account login.");
+    expect(lines[0]).not.toContain(APNS);
+    expect(lines[0]).not.toContain(PHONE);
+    expect(lines[0]).not.toContain(notification().body);
+    expect(lines[0]).not.toContain(notification().botName);
+    expect(lines[0]).not.toContain(notification().threadId);
+
+    access = ACCESS;
+    offer();
+    await push.flush();
+    access = null;
+    offer();
+    expect(lines).toHaveLength(1);
+    clock += PUSH_COALESCE_MS;
+    offer();
+    expect(lines).toEqual([lines[0], lines[0]]);
+
+    access = ACCESS;
+    expect(await push.register(PHONE, { platform: "apns", token: APNS })).toMatchObject({ push: "on", relay: "registered" });
+    access = null;
+    offer();
+    offer();
+    expect(lines).toHaveLength(3);
+  });
+
+  it.each([["done", PUSH_DEVICE_LOW_MAX], ["approval", PUSH_DEVICE_WINDOW_MAX]] as const)(
+    "waits for room under the hourly %s limit before warning about a missing account", async (kind, limit) => {
+      let access: typeof ACCESS | null = ACCESS;
+      const lines: string[] = [];
+      const { push, relay } = harness({ access: () => access, log: (line) => lines.push(line) });
+      await push.register(PHONE, { platform: "apns", token: APNS });
+      for (let seq = 0; seq < limit; seq++) {
+        push.offer({ notification: notification({ kind, threadId: `th_sent_${seq}` }), seq }, everyone);
+      }
+      await push.flush();
+      expect(relay.sends()).toHaveLength(limit);
+      access = null;
+      push.offer({ notification: notification({ kind }), seq: limit }, everyone);
+      expect(lines).toEqual([]);
+      clock += PUSH_DEVICE_WINDOW_MS;
+      push.offer({ notification: notification({ kind }), seq: limit + 1 }, everyone);
+      expect(lines).toHaveLength(1);
+      expect(push.pending()).toBe(0);
+    },
+  );
+
   it("with no account to push as, keeps a phone's registration and queues nothing, then pushes once there is one", async () => {
     let access: typeof ACCESS | null = null;
     const { push, relay } = harness({ access: () => access });
@@ -192,7 +259,7 @@ describe("registering a phone", () => {
   it("keeps the token on this computer only (0600), registers it at the relay and never echoes it", async () => {
     const { push, relay } = harness();
     const answer = await push.register(PHONE, { platform: "apns", token: APNS, environment: "sandbox", pairing: "pair-tag-0001" });
-    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, reportsWithoutChat: false, ring: false, updatedAt: clock } });
+    expect(answer).toEqual({ push: "on", relay: "registered", device: { platform: "apns", environment: "sandbox", pairing: "pair-tag-0001", kinds: [...PUSH_KINDS], mutedBots: [], routineReports: true, suggestions: true, reportsWithoutChat: false, ring: false, updatedAt: clock } });
     expect(JSON.stringify(answer)).not.toContain(APNS);
     expect(relay.calls).toEqual([{ path: "/v1/installations/self/push/register", body: { v: 1, platform: "apns", token: APNS, environment: "sandbox" }, authorization: `Bearer ${CREDENTIAL}` }]);
     const file = join(dataDir, PHONE_PUSH_FILE);
@@ -339,6 +406,7 @@ describe("registering a phone", () => {
     for (const platform of ["apns", "fcm"] as const) {
       expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, mutedBots: ["bot_1"] }).data?.mutedBots).toEqual(["bot_1"]);
       expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, routineReports: false }).data?.routineReports).toBe(false);
+      for (const suggestions of [true, false]) expect(registrationSchema.safeParse({ platform, token: platform === "apns" ? APNS : FCM, suggestions }).data?.suggestions).toBe(suggestions);
     }
     for (const body of [
       { platform: "apns", token: FCM },
@@ -353,6 +421,7 @@ describe("registering a phone", () => {
       { platform: "apns", token: APNS, mutedBots: ["not a bot id"] },
       { platform: "fcm", token: FCM, mutedBots: Array.from({ length: 201 }, (_, index) => `bot_${index}`) },
       { platform: "apns", token: APNS, routineReports: "off" },
+      { platform: "apns", token: APNS, suggestions: "off" },
     ]) expect(registrationSchema.safeParse(body).success, JSON.stringify(body)).toBe(false);
   });
 });
@@ -684,6 +753,135 @@ describe("offering a notify frame", () => {
     push.offer({ notification: notification({ kind: "approval", threadId: "th_2" }), seq: 2 }, everyone);
     await push.flush();
     expect(relay.sends().map((call) => (call.body.notification as { kind: string }).kind)).toEqual(["approval"]);
+  });
+});
+
+describe("suggestions and briefs", () => {
+  const suggestion = (over: Record<string, unknown> = {}) => notification({ kind: "suggestion", ...over });
+  const titles = (relay: ReturnType<typeof fakeRelay>) => relay.sends().map((call) => (call.body.notification as { title: string }).title);
+  const tokens = (relay: ReturnType<typeof fakeRelay>) => relay.sends().map((call) => call.body.token);
+
+  it("reach the relay as a finished reply titled from names alone, with nothing else of the alert", async () => {
+    const lines: string[] = [];
+    const { push, relay } = harness({ log: (line) => lines.push(line) });
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push("unreachable");
+    push.offer({ notification: suggestion({ title: "PRIVATE title" }), seq: 1 }, everyone);
+    push.offer({ notification: notification({ kind: "brief", title: "PRIVATE title", pushLine: "PRIVATE line" }), seq: 2 }, everyone);
+    push.offer({ notification: suggestion({ urgent: "today" }), seq: 3 }, everyone);
+    await push.flush();
+    const sent = (title: string, seq: number) => ({ v: 1, token: APNS, collapseId: `openmaus.th_1.${seq}`, notification: { kind: "done", title, botId: "bot_1", botName: "Scout", threadId: "th_1" } });
+    expect(relay.sends().map((call) => call.body)).toEqual([sent("Scout has a suggestion", 1), sent("Scout has something for you", 2), sent("Scout: due today", 3)]);
+    expect(lines).toHaveLength(1);
+    for (const secret of ["PRIVATE", "payroll", "sk-live"]) expect(JSON.stringify([relay.calls, lines])).not.toContain(secret);
+  });
+
+  it("send a Cloud home's Admin the same body and no new field", async () => {
+    const { push, relay } = harness({ access: () => ({ admin: "https://admin.openmausbot.test", machineId: "machine-1", secret: "s".repeat(43) }) });
+    await push.register(PHONE, { platform: "apns", token: APNS, suggestions: true });
+    push.offer({ notification: suggestion({ urgent: "clash" }), seq: 1 }, everyone);
+    await push.flush();
+    expect(relay.calls.map((call) => call.body)).toEqual([
+      { v: 1, platform: "apns", token: APNS, environment: "production" },
+      { v: 1, token: APNS, collapseId: "openmaus.th_1.1", notification: { kind: "done", title: "Scout: two plans clash", botId: "bot_1", botName: "Scout", threadId: "th_1" } },
+    ]);
+  });
+
+  it("name what is urgent, and read any other word, or one on another kind, as ordinary", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    for (const [seq, frame] of [
+      suggestion({ urgent: "today" }), suggestion({ urgent: "tomorrow" }), suggestion({ urgent: "clash" }), suggestion({ urgent: "PRIVATE" }), suggestion({ urgent: true }), notification({ kind: "done", urgent: "today" }),
+    ].entries()) push.offer({ notification: { ...frame, threadId: `th_${seq}` }, seq }, everyone);
+    await push.flush();
+    expect(titles(relay)).toEqual(["Scout: due today", "Scout: due tomorrow", "Scout: two plans clash", "Scout has a suggestion", "Scout has a suggestion", "Scout finished"]);
+  });
+
+  it("push an urgent one beside a finished reply in the same chat, whichever came first, waiting or sent", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    const done = (threadId: string) => notification({ kind: "done", threadId });
+    push.offer({ notification: done("th_a"), seq: 1 }, everyone);
+    await push.flush();
+    push.offer({ notification: suggestion({ threadId: "th_a", urgent: "today" }), seq: 2 }, everyone);
+    await push.flush();
+    push.offer({ notification: suggestion({ threadId: "th_b", urgent: "today" }), seq: 3 }, everyone);
+    push.offer({ notification: done("th_b"), seq: 4 }, everyone);
+    await push.flush();
+    expect(titles(relay)).toEqual(["Scout finished", "Scout: due today", "Scout: due today", "Scout finished"]);
+    expect(push.pending()).toBe(0);
+  });
+
+  it("push an urgent one right after an ordinary one in the same chat", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    push.offer({ notification: suggestion(), seq: 1 }, everyone);
+    await push.flush();
+    push.offer({ notification: suggestion({ urgent: "tomorrow" }), seq: 2 }, everyone);
+    await push.flush();
+    expect(titles(relay)).toEqual(["Scout has a suggestion", "Scout: due tomorrow"]);
+  });
+
+  it("near the hour's cap, an ordinary one and a brief give way and an urgent one still goes out", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    for (let seq = 0; seq < PUSH_DEVICE_LOW_MAX; seq += 1) push.offer({ notification: notification({ kind: "done", threadId: `th_${seq}` }), seq }, everyone);
+    push.offer({ notification: suggestion({ threadId: "th_s" }), seq: 50 }, everyone);
+    push.offer({ notification: notification({ kind: "brief", threadId: "th_b" }), seq: 51 }, everyone);
+    push.offer({ notification: suggestion({ threadId: "th_u", urgent: "today" }), seq: 52 }, everyone);
+    await push.flush();
+    expect(titles(relay).slice(PUSH_DEVICE_LOW_MAX)).toEqual(["Scout: due today"]);
+    expect(push.pending()).toBe(0);
+  });
+
+  it("are the phone's own switch: suggestions off keeps finished replies and briefs", async () => {
+    const { push, relay } = harness();
+    expect((await push.register(PHONE, { platform: "apns", token: APNS, suggestions: false })).device?.suggestions).toBe(false);
+    push.offer({ notification: suggestion(), seq: 1 }, everyone);
+    push.offer({ notification: suggestion({ urgent: "today" }), seq: 2 }, everyone);
+    push.offer({ notification: notification({ kind: "done" }), seq: 3 }, everyone);
+    push.offer({ notification: notification({ kind: "brief" }), seq: 4 }, everyone);
+    await push.flush();
+    expect(titles(relay)).toEqual(["Scout finished", "Scout has something for you"]);
+  });
+
+  it("without finished replies, only an urgent one reaches a phone, and only one that sent suggestions: true itself", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, kinds: ["approval"] });
+    await push.register(OTHER, { platform: "fcm", token: FCM, kinds: ["approval"], suggestions: true });
+    await push.register("session:off", { platform: "apns", token: APNS_2, kinds: ["approval"], suggestions: false });
+    expect([PHONE, OTHER, "session:off"].map((key) => push.answer(key).device?.suggestions)).toEqual([true, true, false]);
+    // What each phone sent is kept across a restart: absent is not the same as true.
+    const restarted = harness();
+    for (const [seq, frame] of [suggestion(), notification({ kind: "brief" }), suggestion({ urgent: "today" })].entries()) restarted.push.offer({ notification: frame, seq }, everyone);
+    await restarted.push.flush();
+    expect(tokens(restarted.relay)).toEqual([FCM]);
+    expect(titles(restarted.relay)).toEqual(["Scout: due today"]);
+    expect(relay.sends()).toEqual([]);
+  });
+
+  it("never come from a bot muted on that phone, urgent or not", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS, mutedBots: ["bot_1"], suggestions: true });
+    push.offer({ notification: suggestion(), seq: 1 }, everyone);
+    push.offer({ notification: suggestion({ urgent: "today" }), seq: 2 }, everyone);
+    await push.flush();
+    expect(relay.sends()).toEqual([]);
+  });
+
+  it("waiting for a retry are dropped once the phone turns suggestions off, and the finished reply beside them is not", async () => {
+    const { push, relay } = harness();
+    await push.register(PHONE, { platform: "apns", token: APNS });
+    relay.answers.push("unreachable", "unreachable", "unreachable");
+    push.offer({ notification: notification({ kind: "done" }), seq: 1 }, everyone);
+    push.offer({ notification: suggestion(), seq: 2 }, everyone);
+    push.offer({ notification: suggestion({ urgent: "today" }), seq: 3 }, everyone);
+    await push.flush();
+    expect(push.pending()).toBe(3);
+    await push.register(PHONE, { platform: "apns", token: APNS, suggestions: false });
+    expect(push.pending()).toBe(1);
+    await advance(push, PUSH_RETRY_MS[0]);
+    expect(titles(relay).slice(3)).toEqual(["Scout finished"]);
   });
 });
 

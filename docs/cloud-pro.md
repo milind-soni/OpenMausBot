@@ -1403,6 +1403,7 @@ start.
 | `OMB_CLOUD_EDGE_ACME_EMAIL` | With `OMB_CLOUD_EDGE_TLS=1`: a fallback CA for when Let's Encrypt refuses a certificate (its rate limits, say). The address of the account ZeroSSL's ACME endpoint gets: Caddy creates that account by itself from the address, with no sign-up or key to set. Let's Encrypt stays first and keeps its own account, and whichever CA issued the certificate stays on the volume. Unset or empty: Let's Encrypt alone. Anything but one plain address stops the home with a message naming the variable. It has no default; the operator sets it. |
 | `OMB_CLOUD_TRUSTED_PROXIES` | Only when the owner's own proxy stands in front: its addresses or ranges (`10.0.0.5`, `10.0.0.0/24`, `private_ranges`), separated by spaces or commas, at most 32. Unset: none. A `/0` range, a host name or anything else stops the home with a message naming the variable. |
 | `OMB_CLOUD_CLIENT_IP_HEADER` | The header those proxies put the client's address in. Default `X-Forwarded-For`; it needs `OMB_CLOUD_TRUSTED_PROXIES`. |
+| `OMB_CLOUD_EDGE_HOST_REWRITTEN` | `1`: the hosting proxy in front replaces `Host` with the machine's private address, so the edge puts `OMB_PUBLIC_URL`'s name back. It needs `OMB_CLOUD_TRUSTED_PROXIES` and does not go with `OMB_CLOUD_EDGE_TLS` or `OMB_CLOUD_TUNNEL_TOKEN`. Unset or `0`: `Host` is taken as it comes. |
 | `OMB_CLOUD_TUNNEL_TOKEN` | For a server with no inbound port: the connector token of the home's own Cloudflare tunnel. `OMB_PUBLIC_URL` is then the tunnel's address. Not with `OMB_CLOUD_EDGE_TLS`. |
 
 **Its own domain (`OMB_CLOUD_EDGE_TLS=1`).** The agent publishes the
@@ -1436,6 +1437,23 @@ gateway lets anything that arrives from it name a client, so do it only when
 no port is published on `[::]` (Docker's proxy sends IPv6 clients from there
 too). Only the named peers are believed, and only the last address they add,
 so a client's own `X-Forwarded-For` or `Cf-Connecting-IP` changes nothing.
+
+**A hosting proxy that rewrites the `Host` header
+(`OMB_CLOUD_EDGE_HOST_REWRITTEN=1`).** The edge answers only for its public
+name, so behind such a proxy every page would be 403 while `/api/health`, which
+also answers by address, says all is well. With the setting, a request gets the
+public name before the edge's host rules when it comes from an address in
+`OMB_CLOUD_TRUSTED_PROXIES`, carries the client address header, and comes
+neither from loopback, nor from an address the machine had at start, nor in on
+loopback, nor from the very address it connected to. Such a local request keeps
+its own `Host` (403 for a wrong one) and is counted as itself whatever client it
+names. One local case is left: a process that connects from an address the
+machine got after its start to another of its own can name a client, which
+changes only whose lockout its failed codes count toward, never who is signed
+in. All this rests on the machine's port being reachable
+only through the proxy: name the proxy's own address if other machines share
+its private network. The proxy's original name is lost, so every name it
+forwards to the home is served as the public one.
 
 **No inbound port: a Cloudflare tunnel.** The same managed tunnel as
 `openmausbot serve --tunnel`, one per server: the control plane's
@@ -1721,6 +1739,20 @@ credit, the Admin also sets:
   still runs) are only failed turns. A background call (a title, a summary)
   the relay refuses for good ends the credit the same way. Chat words each
   refusal again in the reader's language (`shared/trial-credit.ts`).
+- **A plan's monthly credit.** It runs through the same relay and engine. `402`
+  `plan_credit_used_up` reads as used up, `402` `plan_credit_unavailable` as no
+  longer on this Cloud and `400` `plan_credit_too_low` as too little left. The
+  person reads the relay's own sentence, its renewal date included. The same
+  token pays again next period, so the first two are never kept: the engine
+  stops offering itself for one minute, then the next turn tries the credit
+  again, so a routine that runs one bot runs at its first slot after the
+  credit returns. Known limit: a routine that posts in a room or starts a room
+  goal does not. After its third failed run its scheduled runs are skipped for
+  an hour, then for four hours after each further failure.
+  Meanwhile My Cloud keeps its chats on screen instead of its
+  engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
+  key held while the credit lasts is released the first time it runs out and is
+  not held again when the credit comes back.
 
 ## Pairing: the Admin's signed request
 
@@ -2142,7 +2174,8 @@ judge a pending timer by a wall-clock time stored when it was set.
   now or running (one waiting on a person doesn't count: their answer wakes
   the home), no work one bot handed another still moving on by itself (an
   assignment queued, running or due to resume its requester, or a report to
-  send; one parked on a person's answer doesn't count), no Live call, no cloud
+  send; one parked on a person's answer doesn't count), no look or writing for
+  Suggestions from your bots under way, no Live call, no cloud
   computer on or starting (its idle timer
   lives in this process), no maintenance (backup or restore, Move to Cloud, an
   engine or browser install, a provider sign-in until it finishes, fails, is
@@ -2172,7 +2205,8 @@ its own nonces. `200`:
 the Admin ever asks.
 `nextDueAt` is the earliest enabled routine's next run or queued run's retry,
 or, while a bot waits for something (`wait_until`), 30 minutes on, so its
-checks go on that often: the Admin starts a sleeping home a minute before it
+checks go on that often, or, with Suggestions from your bots on, the next look or
+urgent alert, at most once a day: the Admin starts a sleeping home a minute before it
 (3 minutes for one stopped to sleep, which boots). `wokeAt` is the boot, or
 the last resume (noticed as a jump of the clock, by the tick or by a request).
 `wokeBy` (additive) is the first request after that, if one came within 30 s:
@@ -2926,6 +2960,50 @@ all arrived, and freezes this computer's copy so nothing runs in two places
 Import & export. [docs/verification/cloud-send.md](verification/cloud-send.md) has the
 tests.
 
+A bot that lived on My Cloud before and came back left its line there. The move
+holds that line as coming back, brings it up to date, and makes the bot live
+there again once this computer is frozen (`electron/one-home-lines.mjs`); a move
+that stops before that leaves the line as it was. It holds the line of a stopped
+move the same way. A line an older app's move left is made live at a newer app's
+first start: what changed on My Cloud since that move stays, the rest goes there
+from the frozen copy, and what doesn't arrive after three tries is named on the
+done line. A try whose sending or check breaks counts too; one in which My Cloud
+can't be reached doesn't, nor one a slow My Cloud cut short after it got further,
+up to ten of those. The wait after each that failed grows from an hour to
+twelve; a longer one (this computer's clock was set back) is over. Once this
+computer's bots are home again, such a bot is shown here, looked at once per app
+version. The bot's project code isn't carried by **Move everything**, so a bot
+that had a checkout of its own on My Cloud works in that one again, as it was
+left, and the done line names the project here. A setting My Cloud refused is
+named there too. **Copy my bots** lifts such a bot's line first
+(`electron/cloud-send-halfway.mjs`), so its copy shows on My Cloud.
+When all of this computer's bots come home, My Cloud's checkouts come with them.
+A checkout here with a commit (one that only a tag or a linked worktree names
+counts too), a stash or an edit My Cloud's never had is kept beside it under a
+free name (`server/move-code/home.ts`), and so is one that can't be read in full.
+The line that says the bots are home names both. Files Git ignores and `.env`
+files aren't compared: they stay in the restore's safety copy. A move never
+carries a `.env`, so each is also copied into My Cloud's checkout of the same
+project at the same path, if nothing is there and Git ignores it there
+(`server/move-code/env-back.ts`).
+The files of a bot that comes back, to this computer or to My Cloud, take the
+place of what it kept there only when that is known to be older: it is still the
+file a move put there, or the one the bot left with, by the hashes each server
+writes down (`move-files/<bot>.ndjson`, `server/move-files-came.ts`). What it
+left with is written down once the check has passed, and only for files that
+stand under their own name in the other place: one kept beside another there is
+not among them. No time or
+date is ever asked. The older one is set aside in `move-back-kept/`, one a second
+pass finds there under the next number. A file changed in the place the bot was
+away from, or one from before this was written down, keeps its name, and the one
+that arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
+takes "Notes.md" and "notes.md" for one name, or the two ways to write an
+accent, a file renamed in only that is the same file and keeps the name it has
+there. On a disk that tells the two apart, a bot coming back first gives its files
+there the new spelling, so a folder renamed on a Mac from "button" to "Button" is
+not split in two; that needs the record to know the file by its old name. The
+record goes when its bot is deleted.
+
 A bot lives in one place. Before a chosen bot moves, the confirm (and the
 chooser, for the bots ticked) says what changes for it, read from its own setup
 (`server/move-changes.ts`, `shared/move-changes.ts`): teammates it handed work to
@@ -2960,7 +3038,13 @@ fails twice to be carried stops the move, and the next confirm says it stays, so
 the bot can go without it. A copy the stopped move had already made on My Cloud
 becomes the line that says the bot lives on this computer
 (`electron/cloud-send-halfway.mjs`), as soon as My Cloud answers; a bot that was
-there before, or that the person copied there, stays as it is. The routes answer only the owner's session, and on a
+there before, or that the person copied there, stays as it is. No other move
+takes the bot to My Cloud before that copy is that line: without an answer the
+move says My Cloud can't be reached and tries again, and when My Cloud won't take
+it for that, the move ends and says there is a copy to remove. A yes on the card a
+bot puts up carries the lines the card showed of the project; when the project
+says something else as the move starts (another folder, a `.env` in older commits),
+nothing is sent and the card asks again with it. The routes answer only the owner's session, and on a
 computer only its own app: no paired phone can read a project there.
 **Move everything** leaves the code where it is.
 

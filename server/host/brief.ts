@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { isCountedSkip } from "../../shared/routines.ts";
+import type { DecisionRow } from "../../shared/workflows.ts";
 import type { NeedsYouItem } from "../../shared/today.ts";
 import type { WidgetText } from "../../shared/widget-text.ts";
 import type { WidgetAction, WidgetRoot } from "../../shared/widget.ts";
@@ -66,6 +67,8 @@ const stateSchema = z.object({
   important: z.array(z.object({ messageId: id, threadId: id, at, judgedAt: at, needsReply: z.boolean(), app: z.enum(["gmail", "outlook"]).optional(), account: z.string().max(320).optional() })).max(MAX_ROWS),
   dismissed: z.array(z.object({ messageId: id, from: z.string().max(320), at })).max(MAX_ROWS),
   preps: z.array(z.object({ key: id, at })).max(MAX_ROWS),
+  decisionWakeAt: at.optional(),
+  hasDecisions: z.boolean().optional(),
   notified: z.array(z.string().max(600)).max(200).optional(),
   /** The last day the morning brief went out, and that morning's first line. */
   morningOn: z.string().max(10).optional(),
@@ -87,6 +90,7 @@ export interface BriefDeps {
   notify(bot: BotRecord, threadId: string, detail: string): void;
   runs(): RoutineRun[];
   needsYou(): NeedsYouItem[];
+  decisions?(threadId:string,needs:NeedsYouItem[],now:number): { decisions:DecisionRow[]; weekly?:BriefFacts["weekly"]; linked:Set<string>; otherNeeds:NeedsYouItem[]; wakeAt?:number } | undefined;
   engineName(instanceId: string): string;
   /** The computer's own zone; undefined on a Cloud home, whose zone of record comes from the person's device. */
   hostTimeZone(): string | undefined;
@@ -103,8 +107,6 @@ export interface BriefDeps {
   /** The run's answer was read: its items are settled. */
   keep(key: string): void;
   items(key: string): { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> } | null;
-  /** What the bot's last nightly dream noticed across its chats, while fresh. AI text: shown as plain text only. */
-  ideas?(botId: string): { ideas: string[]; conversations: number };
   /** A meeting prep card was posted. */
   prepped?(): void;
   morning?: MorningDeps;
@@ -241,12 +243,12 @@ export function createBrief(deps: BriefDeps) {
     return deps.store.messagesFor(run.threadId).findLast((row) => row.publishedPage?.state === "live" && row.at >= from && row.at <= to)?.publishedPage?.url;
   }
 
-  function routineRows(since: number, w: BriefWords): { needs: NeedRow[]; done: BriefRow[] } {
+  function routineRows(since: number, w: BriefWords, linked?:Set<string>): { needs: NeedRow[]; done: BriefRow[] } {
     const needs: NeedRow[] = [], done: BriefRow[] = [];
     const latest = new Map<string, RoutineRun>();
     for (const run of deps.runs()) {
       const end = run.finishedAt ?? run.createdAt;
-      if (end < since || !["completed", "failed", "missed"].includes(run.status) || run.report?.state === "quiet" || isCountedSkip(run)) continue;
+      if (linked?.has(run.routineId) || end < since || !["completed", "failed", "missed"].includes(run.status) || run.report?.state === "quiet" || isCountedSkip(run)) continue;
       if (run.status === "completed" && run.deliver === "brief") continue;
       const seen = latest.get(run.routineId);
       if (!seen || (seen.finishedAt ?? seen.createdAt) <= end) latest.set(run.routineId, run);
@@ -264,8 +266,8 @@ export function createBrief(deps: BriefDeps) {
     return { needs, done };
   }
 
-  function needsYouRows(w: BriefWords): NeedRow[] {
-    return deps.needsYou().map((item): NeedRow => {
+  function needsYouRows(w: BriefWords, needs:NeedsYouItem[]): NeedRow[] {
+    return needs.map((item): NeedRow => {
       const open = item.threadId ? { botId: "botId" in item ? item.botId : item.botIds[0]!, threadId: item.threadId } : undefined;
       const row = (about: string, text: string, note: string, said: BriefRow["said"]): NeedRow =>
         ({ key: `${item.kind}:${about}`, text, note, said, ...(open && deps.store.taskByThread(open.botId, open.threadId) ? { open } : {}) });
@@ -281,9 +283,16 @@ export function createBrief(deps: BriefDeps) {
     });
   }
 
-  function facts(chiefBot: BotRecord): BriefFacts {
+  function facts(chiefBot: BotRecord, threadId:string): BriefFacts {
     const at = now(), zone = timeZone(), day = today(), language = state.language ?? deps.language(), w = briefWords(language);
-    const { needs: failed, done } = routineRows(dayStart(), w);
+    const needs = deps.needsYou();
+    const projection = deps.decisions?.(threadId,needs,at);
+    if (projection && state.decisionWakeAt!==projection.wakeAt) {
+      state.decisionWakeAt=projection.wakeAt;
+      save();
+    }
+    const other = projection?.otherNeeds ?? needs;
+    const { needs: failed, done } = routineRows(dayStart(), w, projection?.linked);
     const clashRows: NeedRow[] = (calendar?.clashes ?? []).map(([first, second]) => ({
       key: `clash:${oneLine(first.title, 52)}:${oneLine(second.title, 52)}`,
       text: w.overlap(oneLine(first.title, 52), oneLine(second.title, 52)),
@@ -310,18 +319,18 @@ export function createBrief(deps: BriefDeps) {
       return header ? [{ messageId: row.messageId, threadId: row.threadId, from: header.from, subject: header.subject, needsReply: row.needsReply, ...(header.why ? { why: header.why, ...(header.whyText ? { whyText: header.whyText } : {}) } : {}),
         ...(row.app === "outlook" ? { app: "outlook" as const, ...(header.link ? { link: header.link } : {}) } : row.account ? { account: row.account } : {}) }] : [];
     });
-    const dreamt = deps.ideas?.(chiefBot.id);
-    const ideas = (dreamt?.ideas ?? []).map((idea): BriefRow => ({ text: idea, note: w.noticedAcross(dreamt!.conversations), said: { note: words("brief.row.noticedAcross", { count: String(dreamt!.conversations) }) } }));
     return {
       now: at, ...(zone ? { timeZone: zone } : {}), ...(language ? { language } : {}), intro: state.introducedOn === undefined || state.introducedOn === day,
       ...(state.morningLine?.day === day ? { overnight: state.morningLine.text } : {}),
-      needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w), ...unfencedRows],
-      meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done, ...(ideas.length ? { ideas } : {}),
+      needs: [...troubleRows, ...failed, ...clashRows, ...needsYouRows(w,other), ...unfencedRows],
+      decisions: projection?.decisions.slice(0,3), weekly: projection?.weekly,
+      meetings, emails, ...(waiting !== undefined ? { waiting } : {}), routines: done,
     };
   }
 
   /** The rows a person would be told about: a new one among them is worth one notification. */
   const signature = (built: BriefFacts): string[] => [
+    ...(built.decisions ?? []).map(row=>`decision:${row.id}:${row.version}`),
     ...built.needs.map((row) => `need:${row.key}`),
     ...built.emails.map((email) => `email:${email.messageId}`),
   ];
@@ -357,11 +366,11 @@ export function createBrief(deps: BriefDeps) {
     try {
       await rereadHeaders();
       const existing = currentCard(bot);
-      const built = facts(bot);
       const threadId = existing?.card.threadId ?? home(bot);
       if (!threadId) return null;
-      const needsPerson = built.needs.length > 0 || built.emails.length > 0;
-      const worth = needsPerson || (built.meetings?.length ?? 0) > 0 || (built.ideas?.length ?? 0) > 0 || Boolean(built.overnight);
+      const built = facts(bot,threadId);
+      const needsPerson = !!built.decisions?.length || built.needs.length > 0 || built.emails.length > 0;
+      const worth = needsPerson || !!built.weekly?.length || (built.meetings?.length ?? 0) > 0 || Boolean(built.overnight);
       if (!existing && !(options.create ? worth : needsPerson)) return null;
       if (deps.threadBusy(bot.id, threadId)) {
         dirty = true;
@@ -379,6 +388,7 @@ export function createBrief(deps: BriefDeps) {
         state.card = { day: today(), botId: bot.id, threadId, messageId: shown, postedAt: now() };
         state.introducedOn ??= state.card.day;
       }
+      state.hasDecisions = !!built.decisions?.length;
       const seen = new Set(state.notified ?? []);
       const fresh = signature(built).filter((key) => !seen.has(key));
       if (options.morning && worth) deps.notify(bot, threadId, deps.morning?.push(card.summary) ?? card.summary);
@@ -565,14 +575,15 @@ export function createBrief(deps: BriefDeps) {
     save();
   }
 
-  /** When a sleeping Cloud must be up for the next morning brief, or null with no morning time. */
   function nextWakeAt(): number | null {
     const clock = deps.morning?.at(), zone = validZone(timeZone());
-    if (!clock || !zone || deps.hosted || !deps.watching()) return null;
+    if (deps.hosted || !deps.watching()) return null;
+    const wake=deps.decisions ? state.decisionWakeAt : undefined;
+    if (!clock || !zone) return wake ?? null;
     const due = clockMinutesOf(clock);
     const todayAt = atLocalMinutes(dayStart() + due * MINUTE, due, zone);
     const next = state.morningOn === today() || now() >= todayAt + MORNING_WAIT_MIN * MINUTE ? atLocalMinutes(todayAt + DAY, due, zone) : todayAt;
-    return next - MORNING_WAKE_EARLY_MS;
+    return Math.min(next - MORNING_WAKE_EARLY_MS,wake ?? Infinity);
   }
 
   const briefRow = (threadId: string, messageId: string): boolean =>
@@ -619,7 +630,9 @@ export function createBrief(deps: BriefDeps) {
     /** Each minute: the morning brief when it is due, else an edit a busy chat held back. */
     tick: (): void => {
       if (deps.morning?.at() && state.morningOn !== today()) void morning().catch((error: unknown) => console.warn("brief: the morning brief was not posted", error));
-      if (dirty) void render({ create: false, notify: false });
+      const review = deps.decisions && ((state.hasDecisions && state.card?.day===today()) ||
+        (state.decisionWakeAt!==undefined && now()>=state.decisionWakeAt));
+      if (dirty || (review && !rendering)) void render({ create: false, notify: false });
     },
     nextWakeAt,
     /** The language the person's app shows, else the one set in Settings. */

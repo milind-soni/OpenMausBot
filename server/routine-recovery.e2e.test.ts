@@ -80,7 +80,7 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   }, { timeout: hostTimeout(30_000) }).toBeGreaterThanOrEqual(turns);
   const prompts = async (threadId: string) => ((await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as any[])
     .filter((message) => message.role === "user").map((message) => String(message.text ?? ""));
-  return { url, dataDir, logPath, api, bot, engine, dump, engineHas, engineAnnounced, routine, runs, run, runNow, notified, prompts };
+  return { url, dataDir, logPath, api, starter, bot, engine, dump, engineHas, engineAnnounced, routine, runs, run, runNow, notified, prompts };
 }
 
 it("never starts a routine again that the turn watchdog stopped as stalled: it fails at once, and its owner hears once", async () => {
@@ -270,6 +270,37 @@ it("never retries a signed-out engine, and tells the owner exactly once what to 
   ]);
   expect((await s.prompts(first.threadId ?? (await s.run(first.id)).threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
 }, hostTimeout(90_000));
+
+it("reports a signed-out bot to its Chief once: a later reminder reaches only the owner", async () => {
+  const s = await server();
+  await s.api("PATCH", `/api/bots/${s.starter.id}`, { chiefOfStaff: true });
+  const chiefAsked = async () => {
+    const chief = (await s.api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === s.starter.id);
+    const problems = chief.tasks.find((task: any) => task.title === "Problems to look at");
+    return problems ? (await s.prompts(problems.threadId)).length : 0;
+  };
+  const told = () => s.notified().filter((notification) => notification.kind === "routine-failed").map((notification) => notification.body);
+  s.engine("not-logged-in");
+  const { id: routineId } = await s.routine();
+  await s.runNow(routineId);
+  await expect.poll(chiefAsked, { timeout: hostTimeout(30_000) }).toBe(1);
+  expect(told()).toEqual([`Inbox brief: ${SIGN_IN}`]);
+
+  await waitForExit(fixture!.child, { signal: "SIGTERM" });
+  const file = join(s.dataDir, "routines.json"), saved = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...saved, ownerNotices: saved.ownerNotices.map((notice: object) => ({ ...notice, remindAt: 0 })) }));
+  const log = openSync(s.logPath, "a", 0o600);
+  const env = verificationServerEnvironment(RETRY_CLOCK, s.dataDir, Number(new URL(s.url).port));
+  restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
+  closeSync(log);
+  await expect.poll(() => fetch(`${s.url}/api/health`).then((response) => response.ok, () => false), { timeout: hostTimeout(20_000) }).toBe(true);
+  events!.close();
+  events = await openSse(`${s.url}/api/events`, { origin: s.url });
+  await s.runNow(routineId);
+  await expect.poll(told, { timeout: hostTimeout(30_000) }).toEqual([expect.stringMatching(/^Inbox brief: This bot could not run 2 times since /)]);
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(await chiefAsked()).toBe(1);
+}, hostTimeout(120_000));
 
 it("waits for a usage limit that says when it resets, instead of failing", async () => {
   const s = await server();

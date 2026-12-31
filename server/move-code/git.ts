@@ -36,7 +36,11 @@ export interface GitCall {
   /** Told the process it runs as. */
   started?(pid: number): void;
 }
-export interface GitAnswer { exit: number; out: Buffer; size: number; sha256: string }
+/** `said`: what it said beside its answer, such as a folder it could not open and left out. */
+export interface GitAnswer { exit: number; out: Buffer; size: number; sha256: string; said: string }
+
+/** A stopped command that never says it ended, as when something it started still holds its output, is given up on then. */
+const GIVE_UP_MS = 5_000;
 
 const MAX_ANSWER = 256 * 1024 * 1024;
 
@@ -53,7 +57,12 @@ export function git(where: GitWhere, args: readonly string[], { input, allow = [
     if (child.pid) started?.(child.pid);
     const hash = createHash("sha256"), chunks: Buffer[] = [], file = into ? createWriteStream(into.file, { mode: 0o600 }) : null;
     let size = 0, said = "", failed: Error | null = null;
-    const fail = (error: Error) => { failed ??= error; stopGroup(child, 0); };
+    let given: ReturnType<typeof setTimeout> | undefined;
+    const fail = (error: Error) => {
+      failed ??= error;
+      stopGroup(child, 0);
+      given ??= setTimeout(() => { clearTimeout(timer); for (const end of [child.stdin, child.stdout, child.stderr, file]) end?.destroy(); child.unref(); reject(failed!); }, GIVE_UP_MS);
+    };
     const timer = setTimeout(() => fail(new GitFailed(`git ${args[0]} did not answer in time`)), left);
     file?.on("error", (error) => fail(error));
     child.stdout.on("data", (chunk: Buffer) => {
@@ -68,13 +77,14 @@ export function git(where: GitWhere, args: readonly string[], { input, allow = [
     child.stdin.on("error", () => {});
     if (input && typeof input === "object" && "file" in input) createReadStream(input.file).on("error", (error) => fail(error)).pipe(child.stdin);
     else child.stdin.end(input);
-    child.once("error", (error) => { clearTimeout(timer); file?.destroy(); reject(new GitFailed(`git could not run: ${error.message}`)); });
+    child.once("error", (error) => { clearTimeout(timer); clearTimeout(given); file?.destroy(); reject(new GitFailed(`git could not run: ${error.message}`)); });
     child.once("close", (exit) => {
       clearTimeout(timer);
+      clearTimeout(given);
       const end = () => {
         if (failed) return reject(failed);
         if (exit === null || (exit !== 0 && !allow.includes(exit))) return reject(new GitFailed(`git ${args[0]} failed: ${said.trim().split("\n").at(-1) || `exit ${exit}`}`, exit));
-        resolve({ exit, out: Buffer.concat(chunks), size, sha256: file ? hash.digest("hex") : "" });
+        resolve({ exit, out: Buffer.concat(chunks), size, sha256: file ? hash.digest("hex") : "", said });
       };
       if (file && !file.destroyed) file.end(end); else end();
     });

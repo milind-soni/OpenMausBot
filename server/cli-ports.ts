@@ -1,5 +1,6 @@
 import { createServer } from "node:net";
 
+import { commandFor, type ServerPlace } from "./cli-invocation.ts";
 import { api } from "./cli-local-server.ts";
 import { DISCOVERY_PORTS, readListenUrl } from "./listen-url.ts";
 
@@ -44,4 +45,11 @@ export async function atRunningServer<T extends PortOptions & { dataDir: string 
   const recorded = options.portChosen ? null : readListenUrl(options.dataDir);
   const port = recorded ? Number(recorded.slice(recorded.lastIndexOf(":") + 1)) : options.port;
   return port !== options.port && await answers(port) ? { ...options, port } : options;
+}
+
+/** For a named port where nothing answers: this folder's server on the port where it does answer, if any, and what to tell the person. */
+export async function runningElsewhere<T extends PortOptions & ServerPlace>(options: T, answers: (port: number) => Promise<boolean> = serverUp): Promise<{ running: T | null; text: string }> {
+  const running = await atRunningServer({ ...options, portChosen: false }, answers), nobody = `No MausBot server answers on port ${options.port}`;
+  if (running.port !== options.port) return { running, text: `${nobody}. The one in this data folder runs on port ${running.port}` };
+  return { running: null, text: `${nobody} or from the data folder ${options.dataDir}. If yours runs on another port or in another folder, add its --port or --data-dir. To start one: ${commandFor(options)("serve")}` };
 }

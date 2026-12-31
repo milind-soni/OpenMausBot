@@ -19,7 +19,7 @@ export interface MovePlace {
 
 /** "asking" until an answer; "waiting" once Move was pressed, while the bot finishes its reply; "moving" from when the
  * app starts the move; "moved" once the bot lives there. "overtaken": the person wrote before it started. "ended": the
- * conversation was stopped. */
+ * conversation was stopped, or its bot arrived by another move. */
 export type MoveAskState = "asking" | "waiting" | "moving" | "moved" | "declined" | "cancelled" | "overtaken" | "ended";
 
 export interface MoveAskCard {
@@ -30,13 +30,18 @@ export interface MoveAskCard {
   note: string;
   /** The place the card goes to: suggested to a phone, then the one the person confirmed. */
   place?: Pick<MovePlace, "key" | "kind" | "name">;
-  /** What the app on the computer read of the bot's project, for a phone: whether a yes there takes it along, the lines that
-   * say so, and the folder. Null, it works in no folder; missing, not read yet, and a phone can't confirm. */
+  /** What the app on the computer read of the bot's project, for a phone: whether a yes there takes it along, and the lines
+   * that say so; `folder`: which folder that is, for the app to compare, never shown. Null, it works in no folder; missing, not read yet, and a phone can't confirm. */
   code?: { goes: boolean; lines: string[]; folder?: string } | null;
   /** There was nowhere to go yet when it was asked: the card offers a My Cloud. */
   offer?: true;
+  /** The bot itself goes nowhere (every place has its own MausBot, and a Chief stays with its team): the card only offers
+   * a My Cloud, and never becomes a move. */
+  stays?: true;
   /** Why the last try didn't start, in the app's words. */
   error?: string;
+  /** The request ids it had before it asked again: a yes to one of those is a yes to what it said then. */
+  was?: string[];
   /** The computer whose app runs the move the person confirmed, by its server's id: a place's `key` is that computer's
    * own word for it, so `computer` is that one, and no other computer's app goes on with this card. */
   by?: string;
@@ -46,6 +51,8 @@ export interface MoveAskCard {
   declinedAt?: number;
   /** Once moved: whether the bot went on by itself. False when the person wrote first, or it couldn't. */
   wentOn?: boolean;
+  /** Ended because its bot arrived: word that it was this card's move after all still counts. */
+  landed?: true;
 }
 
 export interface MoveAskField {
@@ -104,6 +111,8 @@ export const MOVE_ASK_WORDS = {
   "moveAsk.where": "Where should {bot} move?",
   "moveAsk.onComputer": "To move {bot}, open this chat in the app on your computer.",
   "moveAsk.onPhone": "It starts once {bot} is done answering. Keep your computer awake until the move is done.",
+  "moveAsk.stays": "{bot} works only while your computer is on",
+  "moveAsk.staysOpen": "To answer, open this chat in the app on your computer.",
   "placeMove.row.waitingBot": "Moves to {place} once it's done answering",
   "placeMove.row.waitingBotHere": "Moves here once it's done answering",
   "placeMove.row.moving": "Moving to {place}…",

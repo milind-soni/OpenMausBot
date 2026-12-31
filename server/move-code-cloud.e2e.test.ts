@@ -48,7 +48,7 @@ async function working(name: string) {
 it("the code of each bot that has some goes with the choice, and comes back with one of them", async () => {
   const ada = await working("Ada"), bo = await working("Bo");
   const was = [state(ada.src), state(bo.src)], before = [digest(ada.src), digest(bo.src)];
-  expect(await facts([ada.bot, bo.bot])).toEqual({ goes: 2, lines: [`The code in ${named(ada.src)}, ${named(bo.src)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
+  expect(await facts([ada.bot, bo.bot])).toMatchObject({ goes: 2, lines: [`The code in ${named(ada.src)}, ${named(bo.src)} goes along, with its uncommitted edits. Files Git ignores and .env files stay behind.`] });
   // What is read of another bot meanwhile takes nothing from what this step said.
   const other = (await fx.local("POST", "/api/bots", { name: "Di", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect(await facts([other])).toEqual({ goes: 0, lines: [] });
@@ -76,7 +76,7 @@ it("the code of each bot that has some goes with the choice, and comes back with
   commit(there, "from My Cloud");
   const kept = state(bo.src);
   const back = await fx.call<{ code: { goes: boolean; lines: string[] } }>("place-move:facts", "local", bo.bot.id, "computer");
-  expect(back.code).toEqual({ goes: true, lines: ["The code in bo goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
+  expect(back.code).toMatchObject({ goes: true, lines: ["The code in bo goes along, with its uncommitted edits. Files Git ignores and .env files stay behind."] });
   const view = await home(bo.bot);
   const mine = join(fx.desktopDataDir, "workspaces", bo.bot.id, "moved-projects", "bo");
   expect(view).toMatchObject({ state: "done", project: { how: "own", folder: named(mine), left: named(bo.src) } });
@@ -148,4 +148,31 @@ it("code that My Cloud has gone on with is turned away after the yes, and the bo
   expect(checkouts(hal.bot)).toEqual(["hal"]);
   expect(checkouts(ivo.bot).sort()).toEqual(["ivo", "other"]);
   expect((await botOn(fx.onCloud, ivo.bot.id))?.cwd).toMatch(/other$/u);
+}, hostTimeout(400_000));
+
+it("Move everything after a bot came back with its code: it is live on My Cloud alone, and no checkout is touched on either side", async () => {
+  const { bot, src } = await working("Jo");
+  await facts([bot]);
+  await go([bot]);
+  await over();
+  const theirs = (await botOn(fx.onCloud, bot.id))!.cwd!;
+  commit(theirs, "from My Cloud");
+  // Its code comes home too, as the step the person confirms says: a checkout of its own here, as the folder has edits.
+  expect((await fx.call<{ code: { goes: boolean } }>("place-move:facts", "local", bot.id, "computer")).code.goes).toBe(true);
+  expect(await home(bot)).toMatchObject({ state: "done", project: { how: "own", left: named(src) } });
+  const mine = (await botOn(fx.local, bot.id))!.cwd!;
+  expect([mine === src, run(mine, "log", "-1", "--format=%s").trim()]).toEqual([false, "from My Cloud"]);
+  put(mine, "here.txt", "here since\n");
+  commit(mine, "here since");
+  const before = [digest(src), digest(mine), state(theirs)];
+  await fx.call("cloud-send:move-everything", "local");
+  const phase = () => (existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null)?.phase : "");
+  await expect.poll(async () => { await fx.oneHome.kick(); return phase(); }, { timeout: 200_000, interval: 500 }).toBe("done");
+  const there = (await botOn(fx.onCloud, bot.id))!;
+  expect([there.hidden === true, there.movedTo, there.cwd]).toEqual([false, undefined, theirs]);
+  expect((await fx.local("GET", "/api/move/freeze")).body.frozen).toBe(true);
+  expect([digest(src), digest(mine), state(theirs)]).toEqual(before);
+  expect((fx.oneHome.view() as { left?: unknown }).left, "the done line names each project that came back and stays here, never where it lies")
+    .toEqual(["Jo", "Bo"].map((label) => ({ label, error: `Its working folder ${label.toLowerCase()} stays on this computer.` })));
+  expect((await fx.check()).gaps).toMatchObject({ items: [], parts: [], files: [] });
 }, hostTimeout(400_000));

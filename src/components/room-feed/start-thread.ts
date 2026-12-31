@@ -20,7 +20,7 @@ export async function startFeedThread(send: SendGroup, dispatch: (action: Action
   let threadId = send.sendId ? started.get(send.sendId) : undefined;
   if (!threadId) {
     try {
-      const made = await request<Created>(`/api/groups/${send.groupId}/tasks`, { method: "POST", body: JSON.stringify({ activate: false }) });
+      const made = await request<Created>(`/api/groups/${send.groupId}/tasks`, { method: "POST", body: JSON.stringify({ activate: false, sendId: send.sendId }) });
       if (made.group) dispatch({ type: "groupPatched", group: made.group });
       threadId = made.task.threadId;
       if (send.sendId) started.set(send.sendId, threadId);

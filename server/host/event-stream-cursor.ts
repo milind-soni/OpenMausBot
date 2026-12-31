@@ -1,4 +1,5 @@
 // The live event stream's cursor and heartbeat, as server/index.ts reads them.
+import { randomInt } from "node:crypto";
 
 /** What a stream was sent: every frame up to `seq`, and of a merged replay that covers the frames after it up to
  * `run.end`, each text that began at or before `run.upTo`. */
@@ -7,13 +8,18 @@ export interface StreamCursor {
   run?: { end: number; upTo: number };
 }
 
+/** Where a run of the server starts numbering its frames. A phone names an alert by its conversation and frame number
+ * alone, and drops one it has seen: started again at 1 after a restart, a new alert could pass for an old one and never
+ * show. Below 2^30, so a 32-bit reader has room for every frame a run sends. */
+export const firstStreamSeq = (): number => randomInt(2 ** 30);
+
 /** `<stream id>:<seq>`, or `<stream id>:<seq>:<end>:<upTo>` inside a merged replay. */
 export function streamCursorText(streamId: string, { seq, run }: StreamCursor): string {
   return run ? `${streamId}:${seq}:${run.end}:${run.upTo}` : `${streamId}:${seq}`;
 }
 
 /** The cursor in Last-Event-ID or `since`; null when it is missing, malformed or from another run of the server, whose
- * numbers started again at 1. */
+ * numbers began elsewhere. */
 export function parseStreamCursor(streamId: string, raw: string | string[] | undefined): StreamCursor | null {
   const value = Array.isArray(raw) ? raw[0] : raw;
   if (!value) return null;
