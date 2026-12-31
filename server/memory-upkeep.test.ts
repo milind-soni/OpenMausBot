@@ -1033,6 +1033,7 @@ describe("the upkeep loop", () => {
     expect(report.archived).toBeUndefined();
     expect(report.overBudget).toBe(true);
     expect(report.note).toContain("notes changed while tidy-up waited to write");
+    expect(report.note).not.toContain("protected notes");
   });
 
   it("runs the nightly tidy once a day after the hour, never while the bot is busy", async () => {

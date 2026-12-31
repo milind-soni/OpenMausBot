@@ -679,19 +679,19 @@ export function createMemoryUpkeep(deps: UpkeepDeps): MemoryUpkeep {
     const room = makeRoom(tidied.text, today, undefined);
     const budgetArchived = room.moved.length;
     const allArchived = [...tidied.archived, ...formatMovedArchiveLines(room.moved, today)];
-    let wroteMain = false, mainChanged = false;
+    let mainChanged = false;
     if (planChanges(plan) || budgetArchived) {
       // The archive is written first: a line is never out of MEMORY.md before it is in the archive.
       await writing(botId, () => {
         if ((readRaw(botId, "MEMORY.md") ?? "") !== before) { mainChanged = true; return; }
         if (allArchived.length) appendArchive(botId, allArchived, budgetArchived ? { skipRepeatedMove: true } : undefined);
-        writeMemoryFile(botId, room.text); wroteMain = true;
+        writeMemoryFile(botId, room.text);
+        recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: readRaw(botId, "MEMORY.md") });
       });
-      if (wroteMain) recordMemoryChange(botId, { path: "MEMORY.md", actor: "upkeep", via: "tidy", before, after: readRaw(botId, "MEMORY.md") });
     }
     if (mainChanged) note = [note, "The notes changed while tidy-up waited to write; changes wait for the next tidy-up."].filter(Boolean).join(" ");
     const appliedArchived = mainChanged ? 0 : budgetArchived, currentMain = mainChanged ? (readRaw(botId, "MEMORY.md") ?? before) : room.text, overBudget = memoryOverBudget(currentMain);
-    if (overBudget) {
+    if (overBudget && !mainChanged) {
       const undatedCount = undatedLines(currentMain).length;
       const budgetNote = undatedCount
         ? `MEMORY.md is still over what loads (${MEMORY_MAX_LINES} lines / ${MEMORY_MAX_BYTES / 1000} KB) because ${undatedCount === 1 ? "1 undated line" : `${undatedCount} undated lines`} or health/safety notes never archive automatically. Trim or date them in Memory.`
