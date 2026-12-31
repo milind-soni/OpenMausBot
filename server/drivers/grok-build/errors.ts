@@ -21,7 +21,7 @@ const REGION = new Set(["UNSUPPORTED_REGION", "TENANT_RESTRICTION_VIOLATION"]);
 
 const MODEL_EXCLUDED = /\bnot included in (?:your )?(?:weekly |included )?(?:usage|plan)\b|\bmodel (?:is )?not (?:available|included|enabled) (?:on|in|for) (?:your )?(?:current )?(?:plan|subscription|tier|weekly usage)\b|\bdoes not include this model\b|\bcannot use this model:/i;
 const ADD_CREDITS = /\b(?:buy|add) (?:prepaid )?credits?\b/i;
-const PREPAID = /(?<!\b(?:if|when|once|unless|whether|in case)\s+(?:your\s+|the\s+|its\s+)?)\bprepaid (?:balance|credits?)\b.*\b(?:used up|exhausted|empty|insufficient|low|depleted)\b|\bspend(?:ing)? limit\b.*\b(?:reached|exceeded)\b/i;
+const PREPAID = /(?<!\b(?:if|when|once|unless|whether|in case)\s+(?:your\s+|the\s+|its\s+)?)\bprepaid (?:balance|credits?) (?:(?:is|are|has been|have been) )?(?:used up|exhausted|empty|insufficient|too low|low|depleted)\b|\bspend(?:ing)? limit (?:(?:is|was|has been) )?(?:reached|exceeded)\b/i;
 const WEEKLY_LIMIT = /\bweekly usage\b.*\b(?:limit|reached|exhausted|used up|exceeded)\b|\b(?:reached|exceeded|hit|used up) your (?:weekly |monthly |daily |included )?usage\b|\busage[_ ]limit[_ ]exceeded\b/i;
 const API_STATUS = /^(?:internal error:\s*)?API error \(status (\d{3})\b[^)]*\)/i;
 const MODEL_REQUIRES_CREDITS = "This model isn't included in your weekly subscription usage and requires prepaid credits.";

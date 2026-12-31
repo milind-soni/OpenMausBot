@@ -130,6 +130,7 @@ describe("Grok Build limit boundaries", () => {
     expect(transient.acpUsageLimit).toBe(false);
     expect(transient.grokBuildCode).toBeUndefined();
     expect(classifyGrokBuildFailure(run(code, "Too many requests. If your prepaid balance is exhausted, add credits.", "rate_limit"))?.kind).toBe("rate_limit");
+    expect(classifyGrokBuildFailure(run(code, "Too many requests. Your prepaid balance is not exhausted.", "rate_limit"))?.kind).toBe("rate_limit");
     const credits = grokBuildReportedFailure(run(code, "Your prepaid balance is exhausted.", "rate_limit"))!;
     expect(classifyGrokBuildFailure(run(code, "Your prepaid balance is exhausted.", "rate_limit"))?.kind).toBe("prepaid_credits_exhausted");
     expect(credits.acpUsageLimit).toBe(true);
