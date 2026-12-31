@@ -316,16 +316,16 @@ async function indexClosedRoots(frames: FrameTree, frameId: string, token: strin
   });
 }
 
-function indexDocument(frames: FrameTree, frameId: string, token: string) {
-  return valueInWorld<{ loadingUrl: string | null; counts: Record<string, number>; focusHost: boolean }>(frames, frameId, `(function capture(document, token) {
+const CAPTURE_DOCUMENT = `function capture(document, token) {
     const location = document.location;
+    const current = document.defaultView[${INDEX}];
+    if (current?.token === token) return current.status();
     const nodes = new WeakSet();
     const records = new WeakMap();
     const fields = new WeakMap();
     const replacements = new Map();
     const identity = ${FIELD_BINDING};
     const describe = ${VISIBLE_ACTION};
-    const owners = [];
     let focus = document.activeElement;
     let modal = focus?.closest("dialog:modal");
     while (focus?.shadowRoot?.activeElement) {
@@ -339,14 +339,11 @@ function indexDocument(frames: FrameTree, frameId: string, token: string) {
     };
     const fieldRoles = new Set(${JSON.stringify([...FIELD_ROLES])});
     const collect = root => {
-      for (const element of root.querySelectorAll("select,iframe,input,textarea,[contenteditable],:is(div,span)[role=textbox i]")) {
-        if (element.localName === "select" || element.localName === "iframe") {
+      for (const element of root.querySelectorAll("select,input,textarea,[contenteditable],:is(div,span)[role=textbox i]")) {
+        if (element.localName === "select") {
           if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) continue;
-          if (element.localName === "iframe") owners.push(new WeakRef(element));
-          else {
-            count(element, "option", element.options.length);
-            if (!element.multiple && element.size <= 1) count(element, "field");
-          }
+          count(element, "option", element.options.length);
+          if (!element.multiple && element.size <= 1) count(element, "field");
         } else if (!element.closest('[hidden],${HIDDEN}')) {
           const editable = element.matches('${FIELD_SELECTOR}');
           const role = element.getAttribute("role")?.trim().toLowerCase();
@@ -374,9 +371,13 @@ function indexDocument(frames: FrameTree, frameId: string, token: string) {
     collect(document);
     const focusHost = focus && focus !== document.body && !focus.shadowRoot && !focus.isContentEditable &&
       (${CAN_HOST})(focus) ? new WeakRef(focus) : undefined;
-    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, owners, capture, focusHost };
-    return { loadingUrl: document.readyState === "complete" ? null : location.href, counts, focusHost: !!focusHost };
-  })(document, ${JSON.stringify(token)})`, { readOnly: false });
+    const status = () => ({ loadingUrl: document.readyState === "complete" ? null : location.href, counts, focusHost: !!focusHost });
+    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, focusHost, status };
+    return status();
+  }`;
+
+function indexDocument(frames: FrameTree, frameId: string, token: string) {
+  return valueInWorld<{ loadingUrl: string | null; counts: Record<string, number>; focusHost: boolean }>(frames, frameId, `(${CAPTURE_DOCUMENT})(document, ${JSON.stringify(token)})`, { readOnly: false });
 }
 
 function bindAnchor(ref: NativeRef, anchor: SnapshotAnchor) {
@@ -392,20 +393,28 @@ function takeRole(counts: Record<string, number>, role: string) {
 }
 
 // Chrome 151 shares the named isolated world across same-origin frames in a renderer.
-const INDEX_FRAME_OWNERS = `function (token) {
-  const index = globalThis[${INDEX}];
-  if (index?.token !== token || index.owners.length > ${FRAME_LIMIT}) return [];
+const INDEX_FRAME_OWNERS = `function (token, includePage) {
+  const queue = [];
+  const visit = root => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.localName === "iframe" && node.checkVisibility({ visibilityProperty: true }) && !node.closest('${HIDDEN}')) queue.push(node);
+      if (node.shadowRoot && !node.closest('${HIDDEN}')) visit(node.shadowRoot);
+    }
+  };
+  visit(document);
+  if (queue.length > ${FRAME_LIMIT}) return [];
+  const capture = ${CAPTURE_DOCUMENT};
+  if (includePage) capture(document, token);
   const owners = [];
-  for (const entry of index.owners) {
-    const frame = entry.deref();
-    if (!frame?.isConnected) continue;
+  for (const frame of queue) {
     const { x, y, width, height } = frame.getBoundingClientRect();
     const name = frame.hasAttribute("aria-labelledby") ? "" : (frame.getAttribute("aria-label") || frame.title).trim().replace(/\\s+/g, " ");
     let counts;
     try {
       const child = frame.contentDocument;
       if (child && !frame.hasAttribute("sandbox") && location.origin !== "null" && child.location.origin === location.origin) {
-        const captured = index.capture(child, token);
+        const captured = capture(child, token);
         if (!captured.focusHost) counts = captured.counts;
       }
     } catch {}
@@ -414,12 +423,12 @@ const INDEX_FRAME_OWNERS = `function (token) {
   return owners;
 }`;
 
-async function indexFrameOwners(frames: FrameTree, token: string) {
+async function indexFrameOwners(frames: FrameTree, token: string, includePage: boolean) {
   type Row = { value?: [{ value?: { backendNodeId?: number } }, { value?: string }] };
   type Description = { name: string; rect: number[]; counts?: Record<string, number> };
   return frames.inWorld(frames.mainFrameId, async (session, executionContextId) => {
     const { result } = await session.send<{ result: { objectId?: string; deepSerializedValue?: { value?: Row[] } } }>("Runtime.callFunctionOn", {
-      executionContextId, functionDeclaration: INDEX_FRAME_OWNERS, arguments: [{ value: token }],
+      executionContextId, functionDeclaration: INDEX_FRAME_OWNERS, arguments: [{ value: token }, { value: includePage }],
       serializationOptions: { serialization: "deep", maxDepth: 3, additionalParameters: { maxNodeDepth: 0 } },
     });
     if (result.objectId) void session.send("Runtime.releaseObject", { objectId: result.objectId }).catch(() => {});
@@ -431,12 +440,50 @@ async function indexFrameOwners(frames: FrameTree, token: string) {
   });
 }
 
+const CAPTURE_FRAME = `function (token, ...nodes) {
+  const page = (${CAPTURE_DOCUMENT})(document, token);
+  const index = globalThis[${INDEX}];
+  const visited = new Set();
+  const include = root => {
+    if (!root.host || visited.has(root)) return;
+    visited.add(root);
+    include(root.host.getRootNode());
+    if (root.mode === "closed" && index.nodes.has(root.host)) index.collect(root);
+  };
+  for (const node of nodes) {
+    if (node.isConnected && node.ownerDocument === document) include(node.getRootNode());
+  }
+  return page;
+}`;
+
+async function indexIsolatedFrame(frames: FrameTree, session: CdpSession, frameId: string, token: string, refs: NativeRef[]) {
+  const wanted = new Set(refs.map(ref => key(ref.role, ref.name)));
+  const [contextId, nodes] = await Promise.all([frames.world(frameId), axNodes(session, frameId).catch(() => [])]);
+  const targets = nodes.flatMap(node =>
+    !node.ignored && node.backendDOMNodeId && wanted.has(key(node.role?.value ?? "", node.name?.value ?? ""))
+      ? [node.backendDOMNodeId] : []);
+  if (!targets.length || targets.length > 12) return indexDocument(frames, frameId, token);
+  const objectGroup = "omb-frame-" + token;
+  try {
+    const resolved = await Promise.all(targets.map(id => resolveInWorld(session, id, contextId, objectGroup).catch(() => null)));
+    const args = resolved.flatMap(objectId => objectId ? [{ objectId }] : []);
+    const { result } = await session.send<{ result: { value?: { counts: Record<string, number>; focusHost: boolean } } }>("Runtime.callFunctionOn", {
+      executionContextId: contextId, objectGroup, functionDeclaration: CAPTURE_FRAME,
+      arguments: [{ value: token }, ...args], returnByValue: true,
+    });
+    if (!result.value) throw new DriverError("execution", "The frame could not be indexed.");
+    return result.value;
+  } finally {
+    void session.send("Runtime.releaseObjectGroup", { objectGroup }).catch(() => {});
+  }
+}
+
 async function indexFrames(
   frames: FrameTree, command: AgentCommand, groups: Map<string, NativeRef[]>, names: Map<string, string>,
-  anchor: SnapshotAnchor, signal: AbortSignal,
+  anchor: SnapshotAnchor, signal: AbortSignal, includePage: boolean,
 ) {
   if (groups.size > FRAME_LIMIT) return;
-  const boxes = await indexFrameOwners(frames, anchor.token).catch(() => []);
+  const boxes = await indexFrameOwners(frames, anchor.token, includePage).catch(() => []);
   const known = boxes.length >= groups.size;
   const owners = known ? boxes.map(b => b.owner) : await frameOwners(frames);
   if (!owners.length || signal.aborted) return;
@@ -460,7 +507,8 @@ async function indexFrames(
     }
     const captured = known ? boxes.find(entry => entry.owner === selected[0]) : undefined;
     const roles = captured?.counts;
-    if (captured && roles && refs.every(ref => takeRole(roles, ref.role.toLowerCase()))) {
+    const missingRole = roles && refs.some(ref => !takeRole(roles, ref.role.toLowerCase()));
+    if (captured && roles && !missingRole) {
       const child = { ...anchor, frameOwner: captured.owner };
       for (const ref of refs) bindAnchor(ref, child);
       return;
@@ -468,8 +516,14 @@ async function indexFrames(
     const [target] = await frameTargets(frames, selected, known ? undefined : box);
     if (!target || signal.aborted) return;
     const { frameId, frameOwner } = target;
+    if (roles) {
+      const child = { ...anchor, frameOwner };
+      for (const ref of refs) bindAnchor(ref, child);
+      await indexClosedRoots(frames, frameId, anchor.token, signal, false);
+      return;
+    }
     const token = randomUUID();
-    const { counts, focusHost } = await indexDocument(frames, frameId, token);
+    const { counts, focusHost } = await indexIsolatedFrame(frames, target.session, frameId, token, refs);
     const child = { ...anchor, token, frameOwner };
     for (const ref of refs) bindAnchor(ref, child);
     const missing = refs.some(ref => !takeRole(counts, ref.role.toLowerCase()));
@@ -492,20 +546,22 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
   const frames = new FrameTree(session, tree.frame.id);
   frames.adopt(tree);
   const token = randomUUID();
-  const { loadingUrl, counts, focusHost } = await indexDocument(frames, tree.frame.id, token);
+  const main = tree.frame.id;
+  void frames.world(main).catch(() => {});
+  let loadingUrl: string | null = null;
   const review = async (check: OpeningCheck) => check(session, await frames.world(tree.frame.id), loadingUrl);
   const bind = async (refs: Iterable<[string, NativeRef]>) => {
     const anchor = { tab, loader, token };
     const children = new Map<string, NativeRef[]>();
     const names = new Map<string, string>();
-    let missing = false;
+    const roles: string[] = [];
     for (const [id, ref] of refs) {
       const role = ref.role.toLowerCase();
       if (role === "iframe" && !ref.inFrame) names.set(id, ref.name);
       if (!ACTION_ROLES.has(role) && !FIELD_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
       bindAnchor(ref, anchor);
       if (!ref.inFrame) {
-        if (!takeRole(counts, role)) missing = true;
+        roles.push(role);
       } else if (ref.frameRef) {
         const group = children.get(ref.frameRef) ?? [];
         group.push(ref);
@@ -513,10 +569,12 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
       }
     }
     if (signal.aborted) return;
-    await Promise.all([
-      (missing || focusHost) && indexClosedRoots(frames, tree.frame.id, token, signal, !missing).catch(() => {}),
-      children.size && indexFrames(frames, command, children, names, anchor, signal).catch(() => {}),
-    ]);
+    if (children.size) await indexFrames(frames, command, children, names, anchor, signal, roles.length > 0).catch(() => {});
+    if (signal.aborted) return;
+    const page = await indexDocument(frames, main, token);
+    loadingUrl = page.loadingUrl;
+    const missing = roles.some(role => !takeRole(page.counts, role));
+    if (missing || page.focusHost) await indexClosedRoots(frames, main, token, signal, !missing).catch(() => {});
   };
   return { bind, review };
 }
