@@ -77,9 +77,13 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     for (const host of hosts) if (host.key === hostKey && host.accepts(SHARED_SESSIONS_MAX, SHARED_SESSIONS_LIFETIME, threadId, cwd)) return host;
     return null;
   };
+  const drainHosts = (hostKey: string | null) => {
+    if (hostKey === null) return;
+    for (const host of hosts) if (host.key === hostKey) host.draining = true;
+  };
   const hostFor = (threadId: string, launch: { command: string; ro?: readonly string[]; rw?: readonly string[] }, argv: string[], env: Record<string, string | undefined>, cwd: string,
-    hostKey: string | null): AcpHost => {
-    const running = sharedHost(hostKey, threadId, cwd);
+    hostKey: string | null, freshHost = false): AcpHost => {
+    const running = freshHost ? null : sharedHost(hostKey, threadId, cwd);
     if (running) return running;
     const child = spawnCli(launch.command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: spawnAllowEnv(input.environment, env, support.credentialEnv), botThreads: hostKey !== null, ro: launch.ro, rw: launch.rw, engine: support.driverKind } }, "bot");
     const host = new AcpHost(child, hostKey, { source: support.nativeSource, logMessage: nativeLogMessage, unrouted: refuse, promptCompletion: support.promptCompletion });
@@ -97,9 +101,10 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     cwd: string,
     contractKey: string,
     hostKey: string | null,
+    freshHost = false,
   ): AcpSession => {
     const commandCwd = permissionLaunchCwd(cwd);
-    const host = hostFor(threadId, launch, argv, env, cwd, hostKey);
+    const host = hostFor(threadId, launch, argv, env, cwd, hostKey, freshHost);
     const acp = host.link(threadId, cwd); const toolCalls = new Map<string, Record<string, any>>();
     const send = (obj: unknown) => acp.send(obj); const nodeVersion = support.minNodeVersion ? readNodeVersion(env) : undefined;
 
@@ -387,5 +392,5 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     return session;
   };
 
-  return { openSession, sharedHost, signIn };
+  return { openSession, sharedHost, drainHosts, signIn };
 }

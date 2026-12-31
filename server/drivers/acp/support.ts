@@ -127,6 +127,10 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
   /** How long session/new and session/resume (or load) may go unanswered on a live process; initialize keeps its own limit. */
   sessionSetupTimeoutMs?: number;
   resumeMethod?: "load" | "resume";
+  /** Fall back to session/load if the agent omits the resume capability or rejects the method as unknown. */
+  resumeFallback?: "load";
+  /** Rethrow unrecognized session/load and session/resume failures instead of rebuilding history from recoveryText. */
+  strictResumeErrors?: boolean;
   /** Some agents acknowledge a live load without applying new MCP credentials. */
   restartOnMcpChange?: boolean; /** A resumed session keeps the app bearer it was opened with: one opened under an older bearer is rebuilt from history instead. */ freshSessionOnBearerChange?: boolean; /** The turn's MCP servers come from launcher-owned configuration, not ACP session parameters. */ mcpServersFromLaunch?: boolean;
   /** How the agent takes a person's message into its running turn; without it a message sent mid-turn waits for the next. */
@@ -204,7 +208,7 @@ export interface AcpSupport extends AcpDriverHooks, QuietHints {
      * their argv slugs (Cursor answers `default[]` for the CLI's `auto`). */
     sessionModels: Array<{ modelId?: string; name?: string }>;
     /** Last model acknowledged by session/new/load/set_model, preserved for pooled turns. */
-    currentModelId?: string; sessionModes?: AcpSessionModes; expectMode?: (modeId: string) => void;
+    currentModelId?: string; sessionModes?: AcpSessionModes; currentModeId?: string; expectMode?: (modeId: string) => void;
     /** The session's effort, and where a live change to it is recorded. */ currentEffort?: EffortLevel; effortApplied?(effort: EffortLevel | undefined): void;
     /** What this live session last confirmed per config option; absent for a one-shot session. */ applied?: AppliedConfig;
     /** session/new's or session/load's `configOptions`, verbatim. */
