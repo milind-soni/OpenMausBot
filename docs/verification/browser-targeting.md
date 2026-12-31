@@ -50,6 +50,14 @@ requests for the document and the first trusted press. A delayed page can
 need one more snapshot. A repeat navigation would risk running the page's
 startup actions twice.
 
+Add a page with a frame, a slow image and a button created on load. Hold
+the first frame lookup reply until the page finishes loading. The first
+snapshot should contain the frame's button. The returned view must also
+include the newly added button. Check a trusted click and one document
+request. Repeat with a page that has no buttons outside the frame in its
+first view. Use a page that has finished loading as the single-snapshot
+control.
+
 Also insert a dialog with a field after the first snapshot. Give it the same
 accessible name as a field in the background. Fill the dialog field by its
 new reference, then check both values. Repeat with the dialog already visible
@@ -176,6 +184,14 @@ the original reference, the absence of unintended input and a successful
 action with a new reference. Also change frame controls during the last
 dialog check and verify which document receives each press.
 
+Repeat with a closed component in a cross-site frame. Change the form
+destination while the first document index is returning. Keep the button,
+its name and its role unchanged. Check the submitted path in the frame.
+The old reference must stop, then a new one must submit exactly once.
+Include a stable page and a frame that also has matching controls outside
+the component. The browser can still change between the initial snapshot
+and indexing. Vary the timing and count missed changes separately.
+
 The network tests distinguish a connection that never answers from a long
 response on an established connection. The default ten-second deadline applies
 only while connecting. Tests with an explicit connection budget use that budget.
@@ -286,6 +302,14 @@ requests. Only after reading the console, errors and requests can the local
 browser start both clears together. Check that the next message appears
 exactly once. In the remote path verify that the console clear finishes
 before the request clear starts.
+
+For a successful unrecorded local open, hold the page details reply and
+check that the diagnostic reads have started. Release the reply with a new
+site and verify that first-party failures are attributed to that site.
+Use both a missing script and a missing image. The error summary should
+include the script and suppress the image. Check console errors and uncaught
+errors on the next open for omissions or repeated reports. Repeat with
+recording enabled and with the remote transport to check command ordering.
 
 To isolate snapshot speed, load the page once in a fresh signed-out profile.
 Alternate which implementation reads it first. Give each call its own
