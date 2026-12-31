@@ -124,11 +124,17 @@ describe("Grok Build limit boundaries", () => {
     expect("limitResetsAt" in reported.facts).toBe(false);
   });
 
-  it.each(["RESOURCE_EXHAUSTED", "resource_exhausted"])("keeps %s as a transient rate limit without usage evidence and holds only with usage evidence", (code) => {
+  it.each(["RESOURCE_EXHAUSTED", "resource_exhausted"])("keeps %s as a transient rate limit without quota or credit evidence and classifies explicit usage or credit evidence", (code) => {
     const transient = grokBuildReportedFailure(run(code, "Too many requests", "rate_limit"))!;
     expect(classifyGrokBuildFailure(run(code, "Too many requests", "rate_limit"))?.kind).toBe("rate_limit");
     expect(transient.acpUsageLimit).toBe(false);
     expect(transient.grokBuildCode).toBeUndefined();
+    expect(classifyGrokBuildFailure(run(code, "Too many requests. If your prepaid balance is exhausted, add credits.", "rate_limit"))?.kind).toBe("rate_limit");
+    const credits = grokBuildReportedFailure(run(code, "Your prepaid balance is exhausted.", "rate_limit"))!;
+    expect(classifyGrokBuildFailure(run(code, "Your prepaid balance is exhausted.", "rate_limit"))?.kind).toBe("prepaid_credits_exhausted");
+    expect(credits.acpUsageLimit).toBe(true);
+    expect(credits.grokBuildCode).toBe("insufficient_funds");
+    expect(grokBuildLimitFacts(credits.message)).toEqual({ limit: "credits" });
     const exhausted = grokBuildReportedFailure(run(code, "You've reached your weekly usage limit", "rate_limit"))!;
     expect(exhausted.acpUsageLimit).toBe(true);
     expect(exhausted.grokBuildCode).toBe("quota_or_region_restriction");

@@ -61,15 +61,16 @@ export function classifyGrokBuildFailure(error: unknown) {
     return failure("free_tier_plan_required", "inactive_subscription");
   }
 
-  const words = rawCode === undefined ? engineFailureKind(rawMessage, null) : null;
+  const words = rawCode === undefined || RESOURCE_EXHAUSTED.has(rawCode) ? engineFailureKind(rawMessage, null) : null;
   const prepaid = rawCode === undefined
     ? (planStatus || status === 429) && (words === "credits" || PREPAID.test(rawMessage))
-    : pricing || CREDITS.has(rawCode);
+    : pricing || CREDITS.has(rawCode)
+      || (RESOURCE_EXHAUSTED.has(rawCode) && (words === "credits" || PREPAID.test(rawMessage)));
   if (status === 402 || prepaid) {
     return failure("prepaid_credits_exhausted", "insufficient_funds");
   }
   if (sdkKind === "auth") return failure("invalid_credentials", "invalid_credentials");
-  const hasUsageWords = () => (words ?? engineFailureKind(rawMessage, null)) === "usage_limit" || WEEKLY_LIMIT.test(rawMessage);
+  const hasUsageWords = () => words === "usage_limit" || WEEKLY_LIMIT.test(rawMessage);
   if (rawCode === undefined ? hasUsageWords() : USAGE.has(rawCode) || (RESOURCE_EXHAUSTED.has(rawCode) && hasUsageWords())) {
     return failure("weekly_usage_exhausted", "quota_or_region_restriction");
   }
