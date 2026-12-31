@@ -101,4 +101,21 @@ describe("Chrome's command line", () => {
       expect(chromeArgs({ userDataDir: "/p", mode, host: "desktop", platform: "linux" })).not.toContain("--use-mock-keychain");
     }
   });
+
+  it("adds Linux GPU acceleration flags only when opted in on Linux", () => {
+    const defaultLinux = chromeArgs({ userDataDir: "/p", mode: "headless", host: "container", platform: "linux" });
+    expect(defaultLinux).not.toContain("--ignore-gpu-blocklist");
+    expect(defaultLinux.some((arg) => arg.startsWith("--use-gl=") || arg.startsWith("--use-angle="))).toBe(false);
+
+    const glLinux = chromeArgs({ userDataDir: "/p", mode: "headless", host: "container", platform: "linux", gpu: "gl" });
+    expect(glLinux).toEqual(expect.arrayContaining(["--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=gl"]));
+    expect(glLinux).not.toContain("--enable-features=Vulkan");
+
+    const vulkanLinux = chromeArgs({ userDataDir: "/p", mode: "headless", host: "container", platform: "linux", gpu: "vulkan" });
+    expect(vulkanLinux).toEqual(expect.arrayContaining(["--ignore-gpu-blocklist", "--use-gl=angle", "--use-angle=vulkan", "--enable-features=Vulkan"]));
+
+    const macGpu = chromeArgs({ userDataDir: "/p", mode: "headless", host: "desktop", platform: "darwin", gpu: "vulkan" });
+    expect(macGpu).not.toContain("--ignore-gpu-blocklist");
+    expect(macGpu).not.toContain("--use-gl=angle");
+  });
 });

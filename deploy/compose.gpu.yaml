@@ -1,0 +1,20 @@
+# Passes an Intel or AMD GPU (/dev/dri) into the OpenMausBot container so the new Chrome browser engine can use
+# hardware acceleration instead of software rendering.
+#
+# Use alongside compose.yaml (local) or deploy/docker-compose.yml (domain):
+#
+#   docker compose -f compose.yaml -f deploy/compose.gpu.yaml up -d
+#   docker compose -f deploy/docker-compose.yml -f deploy/compose.gpu.yaml up -d
+#
+# For Mesa DRI/Vulkan userspace drivers inside the container, build with BROWSER_GPU=1 in .env (or
+# --build-arg BROWSER_GPU=1). If your host's `video` or `render` group uses a different numeric GID than Debian's,
+# set OMB_GPU_VIDEO_GID and/or OMB_GPU_RENDER_GID (for example `stat -c '%g' /dev/dri/renderD128`) in .env.
+services:
+  omb:
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - ${OMB_GPU_VIDEO_GID:-video}
+      - ${OMB_GPU_RENDER_GID:-render}
+    environment:
+      OMB_BROWSER_GPU: ${OMB_BROWSER_GPU:-auto}

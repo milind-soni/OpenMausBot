@@ -682,6 +682,19 @@ across code changes. To pick up the current ones, rebuild with a new tag:
 docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) omb && docker compose up -d
 ```
 
+**Passing a GPU to the new browser engine (`browserEngine.engine: "chrome"`):**
+
+- **Intel / AMD (`/dev/dri`):** set `BROWSER_GPU=1` in `.env` (installs Mesa DRI/EGL/Vulkan userspace libraries in the image) and layer `deploy/compose.gpu.yaml`:
+  ```sh
+  docker compose -f docker-compose.yml -f compose.gpu.yaml up -d --build
+  ```
+  If the host's `video` or `render` group uses a different numeric GID than Debian's, set `OMB_GPU_VIDEO_GID` and/or `OMB_GPU_RENDER_GID` in `.env`.
+- **NVIDIA (NVIDIA Container Toolkit):** layer `deploy/compose.gpu-nvidia.yaml` (no custom image build required):
+  ```sh
+  docker compose -f docker-compose.yml -f compose.gpu-nvidia.yaml up -d
+  ```
+- Both overlays set `OMB_BROWSER_GPU=auto` (override with `gl` or `vulkan`, or configure `browserEngine.gpu` in `config.json`). If no accessible GPU device is mounted, the server logs a warning and falls back to default rendering.
+
 ## Running on a container platform (Railway, Render, Kubernetes, Cloud Run)
 
 These platforms run the image's own command, with no `--init`, and usually

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botBrowser, browserEngineConfigSchema, browserPaneWanted, cloudDisplayWanted } from "./config.ts";
+import { botBrowser, browserEngineConfigSchema, browserEnginePatchSchema, browserGpuMode, browserPaneWanted, cloudDisplayWanted } from "./config.ts";
 
 describe("browser engine proxy configuration", () => {
   it("accepts an unauthenticated SOCKS5 endpoint", () => {
@@ -58,5 +58,28 @@ describe("cloud display setting", () => {
 
   it("accepts only a boolean", () => {
     expect(browserEngineConfigSchema.safeParse({ cloudDisplay: "yes" }).success).toBe(false);
+  });
+});
+
+describe("browser GPU setting", () => {
+  it("defaults to off and resolves config over OMB_BROWSER_GPU", () => {
+    expect(browserGpuMode({}, {})).toBe("off");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "0" })).toBe("off");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "1" })).toBe("auto");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "auto" })).toBe("auto");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "vulkan" })).toBe("vulkan");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "gl" })).toBe("gl");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "vaapi" })).toBe("gl");
+    expect(browserGpuMode({}, { OMB_BROWSER_GPU: "invalid" })).toBe("off");
+    expect(browserGpuMode({ browserEngine: { gpu: "off" } }, { OMB_BROWSER_GPU: "vulkan" })).toBe("off");
+    expect(browserGpuMode({ browserEngine: { gpu: "vulkan" } }, { OMB_BROWSER_GPU: "0" })).toBe("vulkan");
+  });
+
+  it("validates gpu enum values and allows clearing with null in patches", () => {
+    for (const gpu of ["off", "auto", "vulkan", "gl"] as const) {
+      expect(browserEngineConfigSchema.parse({ gpu }).gpu).toBe(gpu);
+    }
+    expect(browserEngineConfigSchema.safeParse({ gpu: "metal" }).success).toBe(false);
+    expect(browserEnginePatchSchema.parse({ gpu: null }).gpu).toBeNull();
   });
 });
