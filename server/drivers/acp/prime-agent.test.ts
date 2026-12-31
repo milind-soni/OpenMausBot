@@ -22,14 +22,22 @@ import {
   resolvePrimeAgentModels,
 } from "./prime-agent.ts";
 
-const spawns = vi.hoisted(() => [] as Array<{ box?: { allowEnv?: readonly string[]; engine?: string } } | undefined>);
+const spawns = vi.hoisted(() => [] as Array<{
+  args: readonly string[];
+  env?: Record<string, string | undefined>;
+  box?: { allowEnv?: readonly string[]; engine?: string };
+}>);
 vi.mock("../../procs.ts", async (original) => {
   const procs = await original<typeof import("../../procs.ts")>();
   return {
     ...procs,
     spawnCli: (...args: Parameters<typeof procs.spawnCli>) => {
-      spawns.push(args[2] as { box?: { allowEnv?: readonly string[]; engine?: string } } | undefined);
+      spawns.push({ args: args[1], env: args[2]?.env, box: typeof args[2]?.box === "object" ? args[2].box : undefined });
       return procs.spawnCli(...args);
+    },
+    execCliBoxed: (...args: Parameters<typeof procs.execCliBoxed>) => {
+      spawns.push({ args: args[1], env: args[2].env, box: typeof args[2].box === "object" ? args[2].box : undefined });
+      return procs.execCliBoxed(...args);
     },
   };
 });
@@ -156,17 +164,65 @@ describe("Prime Agent over ACP", () => {
     expect(entries("launch")).toHaveLength(3);
   });
 
-  it("preserves instance-configured env vars in box allowEnv during discoverModelVariants", async () => {
+  it("preserves instance-configured env vars in box allowEnv during discovery and shutdown while keeping provider keys stripped on shutdown", async () => {
     const { instance } = await create({ MY_PROVIDER_TOKEN: "custom-secret" });
     await instance.refreshModels!();
     spawns.length = 0;
     expect(await instance.discoverModelVariants!(SECOND)).toBe(true);
-    const allowEnv = spawns.at(-1)?.box?.allowEnv ?? [];
-    expect(allowEnv).toEqual(expect.arrayContaining(["MY_PROVIDER_TOKEN", "FAKE_PRIME_LOG"]));
-    expect(boxEnvironment({ MY_PROVIDER_TOKEN: "custom-secret", FAKE_PRIME_LOG: log }, new Set(), new Set(allowEnv))).toEqual({
+    const discoverySpawn = spawns.find((call) => call.args.includes("--no-session"));
+    const shutdownSpawn = spawns.find((call) => call.args[0] === "shutdown");
+    const discoveryAllowEnv = discoverySpawn?.box?.allowEnv ?? [];
+    const shutdownAllowEnv = shutdownSpawn?.box?.allowEnv ?? [];
+    expect(discoveryAllowEnv).toEqual(expect.arrayContaining(["MY_PROVIDER_TOKEN", "FAKE_PRIME_LOG"]));
+    expect(shutdownSpawn?.box?.engine).toBe("primeAgent");
+    expect(shutdownAllowEnv).toEqual(expect.arrayContaining([
+      "MY_PROVIDER_TOKEN", "FAKE_PRIME_LOG", "PRIME_AGENT_DAEMON_SOCKET", "PRIME_AGENT_CODING_AGENT_DIR",
+    ]));
+    expect(boxEnvironment({ MY_PROVIDER_TOKEN: "custom-secret", FAKE_PRIME_LOG: log }, new Set(), new Set(discoveryAllowEnv))).toEqual({
       MY_PROVIDER_TOKEN: "custom-secret",
       FAKE_PRIME_LOG: log,
     });
+    const boxedShutdownEnv = boxEnvironment(shutdownSpawn?.env ?? {}, new Set(), new Set(shutdownAllowEnv));
+    expect(boxedShutdownEnv).toMatchObject({
+      MY_PROVIDER_TOKEN: "custom-secret",
+      FAKE_PRIME_LOG: log,
+      PRIME_AGENT_DAEMON_SOCKET: shutdownSpawn?.env?.PRIME_AGENT_DAEMON_SOCKET,
+      PRIME_AGENT_CODING_AGENT_DIR: shutdownSpawn?.env?.PRIME_AGENT_CODING_AGENT_DIR,
+    });
+    expect(boxedShutdownEnv.PRIME_API_KEY).toBeUndefined();
+    expect(boxedShutdownEnv.PRIME_TEAM_ID).toBeUndefined();
+    expect(boxedShutdownEnv.ANTHROPIC_API_KEY).toBeUndefined();
+  });
+
+  it("sanitizes OAuth refresh tokens and extends expiry in discovery auth.json without touching the source file", async () => {
+    const oauthAgentDir = join(scratch, "oauth-discovery-source");
+    mkdirSync(oauthAgentDir, { recursive: true });
+    const sourceAuthPath = join(oauthAgentDir, "auth.json");
+    const originalAuth = {
+      "openai-codex": { type: "oauth", access: "acc-old", refresh: "rt-rotating-secret", expires: 1, accountId: "acct-1" },
+      "prime-inference": { type: "api_key", key: "stored" },
+    };
+    const originalJson = JSON.stringify(originalAuth);
+    writeFileSync(sourceAuthPath, originalJson);
+
+    const before = Date.now();
+    await resolvePrimeAgentModels({ ...process.env, ...environment(), PRIME_AGENT_CODING_AGENT_DIR: oauthAgentDir }, { cli });
+    const launch = entries("launch").at(-1);
+    expect(launch?.seededAuth).toBe(true);
+    const discoveryAuth = JSON.parse(launch?.seededAuthContent);
+    expect(Object.prototype.hasOwnProperty.call(discoveryAuth["openai-codex"], "refresh")).toBe(false);
+    expect(discoveryAuth["openai-codex"]).toMatchObject({ type: "oauth", access: "acc-old", accountId: "acct-1" });
+    expect(Number.isSafeInteger(discoveryAuth["openai-codex"].expires)).toBe(true);
+    expect(discoveryAuth["openai-codex"].expires).toBeGreaterThanOrEqual(before + 86_400_000);
+    expect(discoveryAuth["prime-inference"]).toEqual({ type: "api_key", key: "stored" });
+    expect(JSON.parse(readFileSync(sourceAuthPath, "utf8"))).toEqual(originalAuth);
+
+    for (const invalid of ["{not-json", "[]"]) {
+      writeFileSync(sourceAuthPath, invalid);
+      await resolvePrimeAgentModels({ ...process.env, ...environment(), PRIME_AGENT_CODING_AGENT_DIR: oauthAgentDir }, { cli });
+      expect(entries("launch").at(-1)?.seededAuth).toBe(false);
+      expect(readFileSync(sourceAuthPath, "utf8")).toBe(invalid);
+    }
   });
 
   it("normalizes a relative PRIME_AGENT_CODING_AGENT_DIR identically for readiness, discovery, and turns", async () => {

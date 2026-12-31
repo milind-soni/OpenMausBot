@@ -123,7 +123,7 @@ const agentDir = resolveAgentDir();
 if (argv[0] === "shutdown") {
   const socket = env.PRIME_AGENT_DAEMON_SOCKET;
   if (argv.length !== 2 || argv[1] !== "--force" || !socket) process.exit(2);
-  if (env.PRIME_API_KEY || env.PRIME_TEAM_ID || env.AZURE_OPENAI_API_KEY || env.GEMINI_ACCESS_TOKEN
+  if (env.PRIME_API_KEY || env.PRIME_TEAM_ID || env.ANTHROPIC_API_KEY || env.AZURE_OPENAI_API_KEY || env.GEMINI_ACCESS_TOKEN
     || env.DEEPSEEK_API_KEY || env.CLOUDFLARE_API_KEY || env.ANTHROPIC_OAUTH_TOKEN) process.exit(2);
   const descriptor = descriptorPath(agentDir, socket);
   if (!existsSync(descriptor)) process.exit(2);
@@ -149,9 +149,12 @@ if (discovery) {
   mkdirSync(join(agentDir, "daemon-workers"), { recursive: true });
   writeFileSync(descriptor, JSON.stringify({ socket, pid: workerPid, port: worker.port }));
 } else if (!arg("--session-dir")) process.exit(2);
+const authPath = join(agentDir, "auth.json");
+const seededAuth = existsSync(authPath);
 record("launch", {
   argv, cwd, socket, envSocket: env.PRIME_AGENT_DAEMON_SOCKET, agentDir, workerPid, telemetry: env.PRIME_AGENT_TELEMETRY,
-  seededAuth: existsSync(join(agentDir, "auth.json")),
+  seededAuth,
+  seededAuthContent: seededAuth ? readFileSync(authPath, "utf8") : undefined,
   seededModels: existsSync(join(agentDir, "models.json")),
   seededSettings: existsSync(join(agentDir, "settings.json")),
   primeKey: env.PRIME_API_KEY === "fixture-key", team: env.PRIME_TEAM_ID === "fixture-team",

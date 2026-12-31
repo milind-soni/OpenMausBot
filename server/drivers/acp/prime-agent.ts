@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -313,8 +313,29 @@ export function classifyPrimeAgentError(error: unknown): ProviderErrorCode | und
 async function seedDiscoveryAgentDir(sourceDir: string, targetDir: string): Promise<void> {
   await mkdir(targetDir, { recursive: true, mode: 0o700 });
   for (const name of DISCOVERY_SEED_FILES) {
+    const sourcePath = join(sourceDir, name);
+    const targetPath = join(targetDir, name);
     try {
-      await copyFile(join(sourceDir, name), join(targetDir, name));
+      if (name !== "auth.json") {
+        await copyFile(sourcePath, targetPath);
+        continue;
+      }
+      // Prime Agent 0.10.10 refreshes expired OAuth credentials during `--mode acp --no-session` startup;
+      // omit refresh tokens and extend expiry on the disposable copy so discovery never burns rotating tokens.
+      const raw = await readFile(sourcePath, "utf8");
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      if (!isPlainObject(parsed)) continue;
+      const floor = Date.now() + 86_400_000;
+      const sanitized = Object.fromEntries(Object.entries(parsed).map(([provider, entry]) => {
+        if (!isPlainObject(entry) || entry.type !== "oauth") return [provider, entry];
+        const copy = { ...entry };
+        delete copy.refresh;
+        const expires = typeof copy.expires === "number" ? Math.trunc(copy.expires) : 0;
+        copy.expires = Math.max(Number.isSafeInteger(expires) ? expires : 0, floor);
+        return [provider, copy];
+      }));
+      await writeFile(targetPath, JSON.stringify(sanitized), { mode: 0o600 });
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
@@ -325,7 +346,9 @@ async function seedDiscoveryAgentDir(sourceDir: string, targetDir: string): Prom
 // Prime Agent 0.10.10 `shutdown --force` rejects `--daemon-socket` and scans every tracked worker
 // under `PRIME_AGENT_CODING_AGENT_DIR`, so discovery isolates both the agent dir and socket inside
 // its disposable temp dir and pins the same paths here under the same audience home.
-function stopDiscoveryDaemon(cli: string, env: Env, cwd: string, agentDir: string, socket: string): Promise<void> {
+function stopDiscoveryDaemon(
+  cli: string, env: Env, cwd: string, agentDir: string, socket: string, allowEnv: readonly string[],
+): Promise<void> {
   const shutdownEnv: Env = { ...env };
   stripProviderCredentialEnv(shutdownEnv);
   stripCredentialEnv(shutdownEnv, CREDENTIAL_ENV);
@@ -335,7 +358,7 @@ function stopDiscoveryDaemon(cli: string, env: Env, cwd: string, agentDir: strin
   return new Promise((resolve, reject) => {
     execCliBoxed(cli, ["shutdown", "--force"], {
       env: shutdownEnv, cwd, timeout: 10_000, engineHome: true,
-      box: { engine: "primeAgent", allowEnv: ["PRIME_AGENT_DAEMON_SOCKET", "PRIME_AGENT_CODING_AGENT_DIR"] },
+      box: { engine: "primeAgent", allowEnv },
     }, (error) => error ? reject(new Error("Could not stop the temporary Prime Agent daemon.")) : resolve());
   });
 }
@@ -380,7 +403,7 @@ export async function resolvePrimeAgentModels(
     thrown = error;
   } finally {
     try {
-      await stopDiscoveryDaemon(cli, env, cwd, agentDir, socket);
+      await stopDiscoveryDaemon(cli, env, cwd, agentDir, socket, discoveryAllowEnv);
     } catch (error) {
       stopError = error;
     } finally {
