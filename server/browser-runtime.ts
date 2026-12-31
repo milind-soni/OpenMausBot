@@ -2,7 +2,7 @@ import { killCliTree, spawnCli } from "./procs.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
 import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
-import { checkOpening, type OpeningCheck, pageCommand, runPageCommand } from "./browser/agent-page.ts";
+import { checkOpening, pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
 import { agentBrowserText } from "./browser/agent-selector.ts";
@@ -314,7 +314,7 @@ export class BrowserRuntime {
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
   private relayCommand?: RelayCommand; private remote?: RemoteOf;
-  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan" | "observePage" | "refs">>;
+  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan" | "observePage" | "refs" | "captureRefs">>;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
   readonly pageSizes = new PageSizes({
@@ -548,15 +548,18 @@ export class BrowserRuntime {
           canObserveEarly ? observePage() : null,
         ]);
         phases.stepsMs = performance.now() - stepsStarted;
-        const pointerIndex = (check?: OpeningCheck) => {
+        const pointerIndex = () => {
           const relay = this.relayCommand;
           if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
           indexLifetime?.abort();
           indexLifetime = new AbortController();
           const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())));
-          return indexTargets(command, indexLifetime.signal, check).catch(() => undefined);
+          return indexTargets(command, indexLifetime.signal).catch(() => undefined);
         };
         let anchors = toolName === "agent_browser_snapshot" && stepState?.aliveBefore ? pointerIndex() : undefined;
+        const capture = (view: unknown, index: ReturnType<typeof pointerIndex>) =>
+          call && index ? this.steps?.captureRefs?.(call, view, index) : undefined;
+        let captured: Awaited<ReturnType<typeof capture>>;
         let before: PageState | null = null;
         let prepared: unknown;
         let engineStarted = performance.now();
@@ -642,20 +645,27 @@ export class BrowserRuntime {
           try {
             if (followUpMs() <= 0) observation = { isError: true, content: [] };
             else if (page && pageRelay) {
-              const snapshot = () => runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
-              const first = Promise.resolve().then(snapshot);
+              const snapshot = async () => {
+                const index = pointerIndex();
+                const view = await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
+                const targets = await capture(view, index);
+                return { view, targets };
+              };
+              const first = await snapshot();
               const remaining = () => call?.alive() && !call.stopped() ? followUpMs() : 0;
-              anchors = pointerIndex(incompleteUrl ? undefined : checkOpening(first, remaining));
-              observation = await first;
-              const review = !incompleteUrl && (await anchors)?.review;
+              const review = !incompleteUrl && await first.targets?.review(checkOpening(first.view, remaining)).catch(() => undefined);
               if (review === "loading") {
                 observation = { isError: true, content: [{ type: "text", text: "The page is still loading. Wait for it to finish and take a new snapshot." }] };
               } else if (review === "refresh") {
                 beforeDispatch?.();
                 if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
                 if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
-                anchors = pointerIndex();
-                observation = await snapshot();
+                const updated = await snapshot();
+                observation = updated.view;
+                captured = updated.targets;
+              } else {
+                observation = first.view;
+                captured = first.targets;
               }
             } else {
               anchors = pointerIndex();
@@ -671,7 +681,8 @@ export class BrowserRuntime {
           result = navigationResult(args, result, observation, incompleteUrl);
         }
         const afterStarted = performance.now();
-        const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs, anchors) : null;
+        if (anchors) captured = await capture(result, anchors);
+        const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs, captured?.refs) : null;
         phases.stepsMs = (phases.stepsMs ?? 0) + performance.now() - afterStarted;
         beforeDispatch?.();
         const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[] };

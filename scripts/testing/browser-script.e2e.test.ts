@@ -2,11 +2,12 @@
 // through the router, against the same steps as single calls; the page view a script answers with; and a person
 // taking the browser mid-script. Runs when agent-browser resolves (tools directory, OMB_AGENT_BROWSER_PATH or PATH) or
 // OMB_UI_E2E=1 asks for the download; otherwise skipped.
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { relayCommand } from "../../server/browser-relay.ts";
 import { BROWSER_CONTROL_REFUSAL } from "../../server/browser-runtime.ts";
+import { BrowserSteps } from "../../server/browser-steps.ts";
 import { recoverDocument, type AgentCommand } from "../../server/browser/agent-tab.ts";
 import { SCRIPT_TOOL } from "../../server/browser/script-tool.ts";
 import { formScript, pagingScript, scriptFixtures, SINGLE_CALLS } from "../../server/browser/testing/script-pages.ts";
@@ -1271,6 +1272,74 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(clicked.isError, textOf(clicked)).not.toBe(true);
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"LogB"');
   }, 30_000);
+
+  run("keeps frame and closed shadow references tied to their controls during the final checks", async () => {
+    const after = BrowserSteps.prototype.after;
+    const frame = (cross: boolean) => {
+      const path = "/order-frame-" + cross;
+      const src = fx.page(path, `<button id="pick">Open invoice</button><script>
+        addEventListener("message", e => {
+          if (e.source !== parent || e.data !== "replace") return;
+          pick.replaceWith(pick.cloneNode(true));
+          parent.postMessage("changed", "*");
+        });
+        addEventListener("pointerdown", e => {
+          if (e.isTrusted) parent.postMessage("pressed", "*");
+        });
+      </script>`);
+      return fx.page("/order-page-" + cross, `<title>Ready</title>
+        <iframe id="orders" title="Orders" src="${cross ? fx.crossSiteUrl(path) : src}"></iframe>
+        <script>
+          addEventListener("message", e => {
+            if (e.source === orders.contentWindow && e.data === "pressed") document.title += " pressed";
+          });
+          window.changeOrder = () => new Promise(resolve => {
+            addEventListener("message", e => { if (e.source === orders.contentWindow && e.data === "changed") resolve(true); });
+            orders.contentWindow.postMessage("replace", "*");
+          });
+        </script>`);
+    };
+    const panel = fx.page("/order-panel", `<title>Ready</title><div id="orders"></div>
+      <script>
+        const root = orders.attachShadow({ mode: "closed" });
+        root.innerHTML = '<form action="/first"><button>Open invoice</button></form>';
+        root.addEventListener("submit", e => { e.preventDefault(); document.title = new URL(e.target.action).pathname; });
+        window.changeOrder = () => {
+          root.querySelector("form").setAttribute("action", "/second");
+          return true;
+        };
+      </script>`);
+    const title = async () => textOf(await call("agent_browser_eval", { script: "document.title" }));
+    const invoice = (tree: string) => {
+      const ref = /button "Open invoice".*?ref=(e\d+)/u.exec(tree)?.[1];
+      expect(ref, tree).toBeTruthy();
+      return { selector: "@" + ref };
+    };
+    for (const url of [panel, frame(false), frame(true)]) for (const open of [true, false]) {
+      if (!open) await call("agent_browser_open", { url });
+      let replaced = false;
+      const finishing = vi.spyOn(BrowserSteps.prototype, "after").mockImplementationOnce(async function (this: BrowserSteps, ...args) {
+        const reply = await relayCommand(fixture.spec, fixture.session, { action: "evaluate", script: "changeOrder()" }, 5_000);
+        replaced = reply.data?.result === true;
+        return after.apply(this, args);
+      });
+      let tree: string;
+      try {
+        tree = textOf(open ? await call("agent_browser_open", { url }) : await call("agent_browser_snapshot", {}));
+        expect(replaced).toBe(true);
+      } finally {
+        finishing.mockRestore();
+      }
+      const stale = await call("agent_browser_click", invoice(tree));
+      expect(stale.isError, textOf(stale)).toBe(true);
+      expect(textOf(stale)).toMatch(/fresh snapshot/iu);
+      expect(await title()).toBe('"Ready"');
+      const updated = textOf(await call("agent_browser_snapshot", {}));
+      const fresh = await call("agent_browser_click", invoice(updated));
+      expect(fresh.isError, textOf(fresh)).not.toBe(true);
+      await expect.poll(title).toBe(url === panel ? '"/second"' : '"Ready pressed"');
+    }
+  }, 60_000);
 
   run("ignores replacement buttons and actions renamed between observation and press", async () => {
     const button = '<button id="send" onpointerdown="document.title+=1">Send</button>';

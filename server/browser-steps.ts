@@ -421,6 +421,16 @@ export class BrowserSteps {
 
   refs(session: string): RefIndex { return this.session(session).refs; }
 
+  async captureRefs(call: StepCall, view: unknown, anchors: ReturnType<typeof indexTargets>) {
+    if (record(view)?.isError === true) return;
+    const refs = new RefIndex();
+    refs.replace(textsOf(view), engineData(view)?.refs);
+    const index = await anchors;
+    if (!index || !call.alive() || call.stopped()) return;
+    await index.bind(refs.entries()).catch(() => {});
+    return { refs, review: index.review };
+  }
+
   /** Sessions whose engine runs elsewhere (browser-remote.ts) read there; set once by the host. */
   useRemote(remote: RemoteOf): void { this.remote = remote; }
 
@@ -566,14 +576,13 @@ export class BrowserSteps {
   }
 
   /** Never throws; a person who takes the browser meanwhile ends it at the next check. */
-  async after(call: StepCall, result: unknown, state: StepState, engineMs = 0, anchors?: ReturnType<typeof indexTargets>): Promise<{ parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true }> {
+  async after(call: StepCall, result: unknown, state: StepState, engineMs = 0, captured?: RefIndex): Promise<{ parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true }> {
     const out: { parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true } = { parts: [], launched: false };
     const tape = this.tapes.get(call.session);
     if (tape) tape.phase = "after";
     const steps = this.session(call.session);
     const ok = record(result)?.isError !== true;
     const tool = call.tool;
-    let binding: Promise<void> | undefined;
     const halted = (facts: { settleMs?: number } = {}) => state.recorded
       ? this.write(call, state, { ok, imageSkipped: call.alive() ? "person-took-control" : "turn-ended", engineMs, ...facts }) : null;
     try {
@@ -597,8 +606,8 @@ export class BrowserSteps {
         await this.started(call, steps, state.wasRunning || startedElsewhere, out);
       }
       if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) {
-        steps.refs.replace(textsOf(result), engineData(result)?.refs);
-        binding = anchors?.then(index => call.stopped() ? undefined : index?.bind(steps.refs.entries())).catch(() => {});
+        if (captured) steps.refs = captured;
+        else steps.refs.replace(textsOf(result), engineData(result)?.refs);
       }
       if (aliveAfter !== null) steps.running = aliveAfter;
       if (!probe?.connected) {
@@ -656,9 +665,7 @@ export class BrowserSteps {
         const step = await this.write(call, state, { ok, engineMs, settleMs, geometry, failure, delta, pending, captureFrom: probe });
         if (step) out.parts.push({ type: "text", text: `Recorded as step ${step}.` });
       }
-    } catch {} finally {
-      if (binding) await binding;
-    }
+    } catch {}
     return out;
   }
 

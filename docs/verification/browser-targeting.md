@@ -167,6 +167,15 @@ pointer-down and click. Neither event should fire until a fresh reference is
 used. Also move two frames with identical titles and button labels. Only the
 frame identified in the snapshot should receive a press.
 
+Repeat the replacement while the tool is finishing a page open and while it
+is finishing an explicit snapshot. In the isolated fixture, intercept the
+start of `BrowserSteps.after`, make the page change the control and wait for
+the page to acknowledge the change. Include a closed shadow root where the
+form submits to a different path without changing the button label. Check
+the original reference, the absence of unintended input and a successful
+action with a new reference. Also change frame controls during the last
+dialog check and verify which document receives each press.
+
 The network tests distinguish a connection that never answers from a long
 response on an established connection. The default ten-second deadline applies
 only while connecting. Tests with an explicit connection budget use that budget.

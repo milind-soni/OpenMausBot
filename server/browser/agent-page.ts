@@ -151,9 +151,8 @@ const WAIT_FOR_LOAD = `new Promise(resolve => {
   loaded();
 })`;
 
-export function checkOpening(first: Promise<Snapshot>, remaining: () => number): OpeningCheck {
+export function checkOpening(snapshot: Snapshot, remaining: () => number): OpeningCheck {
   return async (session, contextId, loadingUrl) => {
-    const snapshot = await first;
     const data = snapshot.structuredContent.response.data;
     if (snapshot.isError || typeof data?.origin !== "string") return;
     if (loadingUrl === data.origin) {

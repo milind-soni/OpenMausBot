@@ -480,7 +480,7 @@ async function indexFrames(
 }
 
 // agent-browser 0.45 can recover a detached ref by role and name. A replacement must not inherit permission to click.
-export async function indexTargets(command: AgentCommand, signal: AbortSignal, check?: OpeningCheck) {
+export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
   const page = await connect(command);
   if (!page) return;
   const { connection, tab } = page;
@@ -493,7 +493,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal, c
   frames.adopt(tree);
   const token = randomUUID();
   const { loadingUrl, counts, focusHost } = await indexDocument(frames, tree.frame.id, token);
-  const review = await check?.(session, await frames.world(tree.frame.id), loadingUrl).catch(() => undefined);
+  const review = async (check: OpeningCheck) => check(session, await frames.world(tree.frame.id), loadingUrl);
   const bind = async (refs: Iterable<[string, NativeRef]>) => {
     const anchor = { tab, loader, token };
     const children = new Map<string, NativeRef[]>();
