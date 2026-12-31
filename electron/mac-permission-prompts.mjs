@@ -20,13 +20,9 @@ export function createMacPermissionPrompts({ file }) {
 
   function setDisabled(value) {
     const next = value === true;
-    try {
-      const target = resolveFile();
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, JSON.stringify({ disabled: next }));
-    } catch {
-      // If userData is unwritable, keep going without throwing during a UI toggle.
-    }
+    const target = resolveFile();
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, JSON.stringify({ disabled: next }));
     return next;
   }
 

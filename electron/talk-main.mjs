@@ -205,6 +205,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
     navigating: logged("navigation", () => { checkDestination(); point?.navigating(); }),
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
     homeChanged: logged("home change", () => { checkDestination(); shortcut?.refresh(); point?.refresh(); }),
+    syncPermissionPrompts: () => point?.syncPermissionPrompts?.(),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */
     skin(id) {
       if (!skins.isKnownSkin(id)) return;
