@@ -273,7 +273,16 @@ export function statedInConversation(candidate: Candidate, turns: readonly Captu
 }
 
 const STOP_WORDS = new Set(["from", "this", "that", "then", "than", "with", "what", "when", "will", "your", "they", "them", "have", "always", "every", "each", "should", "would", "please", "into", "about"]);
-const ruleWords = (text: string) => new Set((foldForMatch(text).match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((word) => !STOP_WORDS.has(word)));
+const RULE_WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
+const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+/** Words of four or more letters or digits, as before. Chinese, Japanese and Korean are written without spaces, so a
+ * whole clause would be one such word: those are split into words instead, which are often one or two characters. */
+const ruleWords = (text: string) => {
+  const folded = foldForMatch(text);
+  const words = new Set((folded.match(/[\p{L}\p{N}]{4,}/gu) ?? []).filter((word) => !STOP_WORDS.has(word) && !CJK.test(word)));
+  for (const part of RULE_WORDS.segment(folded)) if (part.isWordLike && CJK.test(part.segment)) words.add(part.segment);
+  return words;
+};
 
 /** Whether one of `skillTexts` already holds the rule a quote states: at least seven in ten of its words, and three or
  * more, are in one skill. A rule for one kind of task kept in its skill is not a memory too. */
