@@ -476,6 +476,7 @@ interface FrameBox {
   frames?: number;
   roots: number[];
   children?: FrameBox[];
+  target?: Awaited<ReturnType<typeof frameTargets>>[number];
 }
 
 async function indexFrameOwners(frames: FrameTree, parentId: string, token: string, includePage: boolean, firstToken?: string): Promise<FrameBox[]> {
@@ -570,6 +571,7 @@ async function prepareFrames(frames: FrameTree, token: string, signal: AbortSign
     await Promise.allSettled(batch.map(async box => {
       const [target] = await frameTargets(frames, [box.owner], undefined, parentId);
       if (!target || signal.aborted) return;
+      box.target = target;
       const { frameId } = target;
       const preview = box.counts ? undefined : await inspectFrame(frames, frameId, token);
       const roots = preview?.roots ?? box.roots;
@@ -697,8 +699,8 @@ async function indexFrames(
     }
     const captured = known ? boxes.find(entry => entry.owner === selected[0]) : undefined;
     const descendants = children.get(frameRef)!.children;
-    const open = () => frameTargets(frames, selected, known ? undefined : box, parentId);
-    const targetFrame = descendants.size ? (await open())[0] : undefined;
+    const open = async () => captured?.target ?? (await frameTargets(frames, selected, known ? undefined : box, parentId))[0];
+    const targetFrame = descendants.size ? await open() : undefined;
     if (targetFrame && !signal.aborted) {
       const path = [...original.path ?? [], targetFrame.frameOwner];
       const earlier = prepared?.find(entry => entry.owner === targetFrame.frameOwner)?.children;
@@ -711,7 +713,7 @@ async function indexFrames(
       bind(refs, captured.owner, anchor.token, captured.actions);
       return;
     }
-    const target = targetFrame ?? (await open())[0];
+    const target = targetFrame ?? await open();
     if (!target || signal.aborted) return;
     const { frameId, frameOwner } = target;
     const token = roles ? anchor.token : randomUUID();
@@ -837,10 +839,9 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
     ref && command({ action: "boundingbox", selector }),
     ref?.frameRef ? command({ action: "boundingbox", selector: "@" + ref.frameRef }) : null,
   ] as const);
-  const [page, identity] = await Promise.all([
-    connect(command, url),
-    typeof action === "object" && ref ? inspect().catch((error: unknown) => ({ error })) : null,
-  ]);
+  const connecting = connect(command, url);
+  const identity = ref && (ref.anchor || typeof action === "object") ? inspect().catch((error: unknown) => ({ error })) : null;
+  const page = await connecting;
   const anchor = typeof action === "object" ? ref?.fieldAnchor ?? ref?.anchor : ref?.anchor;
   const unverified = () => {
     if (anchor || ref?.frameRef) throw new DriverError("stale-ref", "The target changed. Take a fresh snapshot before acting.");
@@ -860,12 +861,13 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
     const navigations = new Navigations(session, frames, lifecycle);
     const dialogs = new Dialogs();
     dialogs.watch(session);
-    if (identity && "error" in identity) throw identity.error;
-    const [[id, box, owner]] = await Promise.all([
+    const [control] = await Promise.all([
       identity ?? inspect(),
       session.send("Page.enable"),
       click && session.send("Page.setLifecycleEventsEnabled", { enabled: true }),
     ]);
+    if ("error" in control) throw control.error;
+    const [id, box, owner] = control;
     const embedded = typeof action === "object" && !ref?.inFrame ? prepareEmbedded(frames).catch((error: unknown) => ({ error })) : null;
     const deadline = Date.now() + 300;
     let handle: NodeHandle;
