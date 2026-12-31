@@ -4,8 +4,9 @@
 import { useSyncExternalStore } from "react";
 import { t } from "./i18n";
 
-/** `update`: on a release from before a server took one bot. `shared`: someone else can sign in there. */
-export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline"; kind?: "my-cloud" | "own-server" | "home-computer" }
+/** `update`: on a release from before a server took one bot. `shared`: someone else can sign in there. `onward` false: a bot can
+ * come back from there, but none begins to move there now. */
+export interface PlaceMoveTarget { key: string; name: string; state: "ready" | "update" | "shared" | "offline"; onward?: false; kind?: "my-cloud" | "own-server" | "home-computer" }
 
 export interface PlaceMoveView {
   bot: { id: string; name: string };

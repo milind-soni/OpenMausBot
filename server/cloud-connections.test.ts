@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { addressHere, answerConnection, heldKeys, KEY_PROVIDERS, launcherOf, listConnections, releaseConnection, runsHere, signInDigest } from "./cloud-connections.ts";
+import { launcherOf } from "../shared/package-runner.ts";
+import { addressHere, answerConnection, heldKeys, KEY_PROVIDERS, listConnections, releaseConnection, runsHere, signInDigest } from "./cloud-connections.ts";
 import type { AppConfig } from "./config.ts";
 import type { McpOAuthRecord } from "./mcp-oauth-store.ts";
 import type { StoredMcpServer } from "./mcp-registry.ts";

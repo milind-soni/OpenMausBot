@@ -30,7 +30,7 @@ function fixture(over: { team?: null; reachable?: () => boolean; dataDir?: strin
   return { notice: make(), make, lines, world, dataDir };
 }
 
-describe("a Send with no AI on a team", () => {
+describe("a Send with no AI", () => {
   it("stays out of the way for a bot on an engine this server no longer has: that isn't a missing AI", () => {
     const { notice, lines } = fixture();
     expect(notice.refusal("t1", said(DANA), "claude")).toBeNull();
@@ -104,9 +104,12 @@ describe("a Send with no AI on a team", () => {
     expect(lines).toEqual([]);
   });
 
-  it("is nothing off a team", () => {
+  it("off a team asks the person to connect one, whoever sends, and tells nobody; a bot whose own AI is gone is still not a missing AI", () => {
     const { notice, lines } = fixture({ team: null });
-    expect(notice.refusal("t1", said(DANA))).toBeNull();
+    for (const sender of [undefined, said(DANA)]) {
+      expect(notice.refusal("t1", sender)).toMatchObject({ status: 409, code: "no_ai", message: "Connect an AI first, so bots can answer." });
+    }
+    expect(notice.refusal("t1", undefined, "claude")).toBeNull();
     notice.flush();
     expect(lines).toEqual([]);
   });

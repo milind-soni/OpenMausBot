@@ -55,6 +55,10 @@ describe("subagent activity", () => {
     expect([...records].map((record) => record.dataset.status)).toEqual(["done", "failed", "running"]);
 
     const done = records[0]!;
+    expect(done.querySelector("[data-testid=subagent-entries]")).toBeNull();
+    expect(records[1]!.textContent).not.toContain("Plan failed");
+    expect(records[2]!.textContent).not.toContain("No activity recorded yet.");
+
     act(() => done.querySelector("summary")!.click());
     expect(done.querySelector("summary")!.getAttribute("aria-label")).toContain("Inspect the code · Done");
     expect(done.textContent).toContain("Inspect safely");
@@ -64,8 +68,45 @@ describe("subagent activity", () => {
     expect(done.textContent).toContain("120 input · 30 output tokens");
     expect(done.textContent).toContain("Inspection report");
     expect(done.textContent).toContain("4s");
+
+    act(() => records[1]!.querySelector("summary")!.click());
     expect(records[1]!.textContent).toContain("Plan failed");
+    act(() => records[2]!.querySelector("summary")!.click());
     expect(records[2]!.textContent).toContain("No activity recorded yet.");
+  });
+
+  it("defers mounting closed record details until expanded and unmounts them on collapse", () => {
+    const heavy: SubagentRecord = {
+      agentId: "task-heavy", parentItemId: "parent", description: "Audit full repository", subagentType: "Explore", model: "sonnet",
+      prompt: "Audit every module", status: "running", startedAt: 1_000,
+      entries: Array.from({ length: 500 }, (_, i) => i % 2 === 0
+        ? { kind: "text" as const, text: `Step ${i}` }
+        : { kind: "tool" as const, itemId: `tool-${i}`, name: "Read", input: `file-${i}.ts`, output: `contents-${i}`, ok: true }),
+      liveText: "Streaming live status",
+      output: "Final audit summary",
+    };
+    act(() => root.render(createElement(ToolActivity, { tool: { name: "Agent" }, live: true, subagents: [heavy] })));
+    const record = host.querySelector<HTMLElement>("[data-testid=subagent-record]")!;
+    expect(record.querySelector("summary")?.textContent).toContain("Audit full repository");
+    expect(record.querySelector("[data-testid=subagent-entries]")).toBeNull();
+    expect(record.querySelectorAll("[data-testid=subagent-tool]")).toHaveLength(0);
+    expect(record.querySelector("[data-testid=subagent-live-text]")).toBeNull();
+    expect(record.textContent).not.toContain("Audit every module");
+    expect(record.textContent).not.toContain("Final audit summary");
+
+    act(() => record.querySelector("summary")!.click());
+    expect(record.querySelector("[data-testid=subagent-entries]")).not.toBeNull();
+    expect(record.querySelectorAll("[data-testid=subagent-tool]")).toHaveLength(250);
+    expect(record.querySelector("[data-testid=subagent-live-text]")?.textContent).toBe("Streaming live status");
+    expect(record.textContent).toContain("Audit every module");
+    expect(record.textContent).toContain("Final audit summary");
+
+    act(() => record.querySelector("summary")!.click());
+    expect(record.querySelector("[data-testid=subagent-entries]")).toBeNull();
+    expect(record.querySelectorAll("[data-testid=subagent-tool]")).toHaveLength(0);
+    expect(record.querySelector("[data-testid=subagent-live-text]")).toBeNull();
+    expect(record.textContent).not.toContain("Audit every module");
+    expect(record.textContent).not.toContain("Final audit summary");
   });
 
   it("counts only the sidebar thread's current turn", () => {
@@ -82,10 +123,11 @@ describe("subagent activity", () => {
   it("keeps model and token usage in Advanced mode", () => {
     setAdvancedMode(false);
     act(() => root.render(createElement(ToolActivity, { tool: { name: "Agent" }, subagents: [agents[0]!] })));
+    const recordSummary = host.querySelector<HTMLElement>("[data-testid=subagent-record] summary")!;
+    act(() => recordSummary.click());
     expect(host.textContent).not.toContain("haiku");
     expect(host.textContent).not.toContain("120 input · 30 output tokens");
-    setAdvancedMode(true);
-    act(() => root.render(createElement(ToolActivity, { tool: { name: "Agent" }, subagents: [agents[0]!] })));
+    act(() => setAdvancedMode(true));
     expect(host.textContent).toContain("haiku");
     expect(host.textContent).toContain("120 input · 30 output tokens");
   });

@@ -227,12 +227,12 @@ describe("Computer panel tab", () => {
     expect(selected()).toBe("Screen");
   });
 
-  it("has no tab row in Simple mode, and links the Screen to Browser and Files", async () => {
+  it("has no tab row in Simple mode, and links the Screen to Browser, Data and Files", async () => {
     fixture.advanced = false;
     await open(makeBot());
     expect(tabs()).toEqual([]);
     expect([...document.querySelectorAll<HTMLElement>("[data-computer-panel-link]")].map((link) => link.dataset.computerPanelLink))
-      .toEqual(["browser", "files"]);
+      .toEqual(["browser", "data", "files"]);
   });
 
   it("points every selected trigger at its panel and the panel back", async () => {

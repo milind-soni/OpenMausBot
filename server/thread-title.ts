@@ -5,6 +5,21 @@ import { toolResultPrefix } from "./tool-results.ts";
 
 export const UNTITLED_TASK = "New task";
 
+export function titleFromLlm(raw: string): string | null {
+  const line = raw
+    .trim()
+    .split("\n")[0]!
+    .replace(/^[#*\-\u2022]+/, "")
+    .replace(/^["'\u201C\u201D\u2018\u2019\u0060]+/, "")
+    .replace(/["'\u201C\u201D\u2018\u2019\u0060]+$/, "")
+    .replace(/^[#*\-\u2022]+/, "")
+    .replace(/[#*]+$/, "")
+    .replace(/[.\u3002]+$/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return line.length >= 1 && line.length <= 48 ? line : null;
+}
+
 const PASTE_WRAPPER_LINE = /^\s*<\/?pasted-text(?:\s+index="\d+")?\s*>\s*$/i;
 /** OpenMausBot's own note that opens a delivered line ([From <who> · <what> · <authority>], provenance-label.ts). */
 const LEADING_FROM_NOTE = new RegExp(`^\\[From [^\\]\\n]* · [^\\]\\n]* · (?:${Object.values(AUTHORITY).join("|")})(?: — [^\\]\\n]*)?\\]`, "u");

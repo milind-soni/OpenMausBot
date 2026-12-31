@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { offeredEffortLevels } from "../../../shared/wire.ts";
 import { GrokAgentDriver, readGrokModelCatalog, STATIC_GROK_MODELS } from "./grok.ts";
 
 const scratchDirs: string[] = [];
@@ -44,9 +45,9 @@ name = "MiniMax M3 4bit (oMLX)"
     expect(readGrokModelCatalog({ HOME: home })).toEqual({
       default: "ollama-ornith-35b-bf16",
       options: [
-        { id: "grok-4.7", label: "Grok 4.7", contextWindow: 500_000 },
-        { id: "grok-4.6", label: "Grok 4.6", older: true },
-        { id: "grok-4.5", label: "Grok 4.5", older: true },
+        { id: "grok-4.7", label: "Grok 4.7", contextWindow: 500_000, effortLevels: ["low", "medium", "high", "xhigh"] },
+        { id: "grok-4.6", label: "Grok 4.6", older: true, contextWindow: 500_000, effortLevels: ["low", "medium", "high", "xhigh"] },
+        { id: "grok-4.5", label: "Grok 4.5", older: true, contextWindow: 500_000 },
         { id: "ollama-ornith-35b-bf16", label: "ornith:35b-bf16 (Ollama)", custom: true },
         { id: "omlx-minimax-m3", label: "MiniMax M3 4bit (oMLX)", custom: true },
       ],
@@ -105,6 +106,12 @@ describe("GrokAgentDriver catalog", () => {
     });
     try {
       expect(instance.models.options.some((o) => o.id === "local-glm" && o.label === "GLM local")).toBe(true);
+      for (const model of ["grok-4.6", "grok-4.7"]) {
+        expect(offeredEffortLevels(instance, model)).toEqual(["low", "medium", "high", "xhigh"]);
+      }
+      for (const model of ["grok-4.5", "local-glm", "grok-4.7-local"]) {
+        expect(offeredEffortLevels(instance, model)).toEqual(["low", "medium", "high"]);
+      }
       expect(instance.refreshModels).toEqual(expect.any(Function));
     } finally {
       await instance.dispose();

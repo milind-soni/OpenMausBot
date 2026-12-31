@@ -1,3 +1,4 @@
+import { JobMemory } from "@/components/workflows/JobMemory";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Brain, Check, Loader2, Pencil, Pin, Plus, Trash2, X } from "lucide-react";
@@ -339,6 +340,7 @@ export function TeamMemoryDialog({ section, label, onClose }: { section: string;
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5 sm:px-8">
+          <JobMemory section={section} reload={()=>void load()}/>
           {entries === null && !error && (
             <div className="flex min-h-[200px] items-center justify-center text-ink-secondary">
               <Loader2 size={20} className="animate-spin" aria-label={t("teamMemory.loading")} />

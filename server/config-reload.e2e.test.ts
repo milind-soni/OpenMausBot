@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -50,6 +50,15 @@ describe("Reload Settings in the desktop app's menu", () => {
     // The app's own page sends the owner capability too, but as a browser: a page may not reload.
     expect((await call("POST", "/api/config/reload", { origin: fixture.info.url, "sec-fetch-site": "same-origin" })).status).toBe(403);
     expect((await call("POST", "/api/config/reload", { "x-openmausbot-desktop-owner": "" })).status).toBe(403);
+  });
+
+  it("tells the suggestions engine of a level put in use this way", async () => {
+    const state = join(fixture.info.dataDir, "suggestions.json");
+    const restartedAt = () => (existsSync(state) ? JSON.parse(readFileSync(state, "utf8")).restartedAt as number | undefined : undefined);
+    expect(restartedAt()).toBeUndefined();
+    writeFileSync(file(), JSON.stringify({ ...saved(), features: { ...saved().features as object, suggestions: "fewer" } }, null, 2));
+    expect((await call("POST", "/api/config/reload")).status).toBe(200);
+    expect(restartedAt()).toBeGreaterThan(0);
   });
 
   it.skipIf(process.platform === "win32")("reloads safe config.json edits on SIGHUP without restarting the server process", async () => {

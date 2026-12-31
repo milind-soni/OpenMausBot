@@ -393,6 +393,12 @@ export function leadComposerDraft(id: string, text: string): void {
 
 /** The names of the files a draft holds now, an image still uploading included. */
 export const draftAttachmentNames = (id: string): ReadonlySet<string> => new Set(getDraftAttachments(getStore(), id).flatMap((attachment) => ("name" in attachment ? [attachment.name] : [])));
+/** A retried private follow-up can reopen an empty thread without replacing a local edit. */
+export function seedEmptyComposerDraft(id: string, text: string): void {
+  const store=getStore();
+  if (!getDraft(store,id) && !getDraftAttachments(store,id).length) startComposerDraft(id,text,[]);
+}
+
 /** Puts a starter in the draft: it replaces an empty draft or another starter left as it was, and leads words already typed. */
 export function startComposerDraft(id: string, text: string, starters: readonly string[]): void {
   const store = getStore(), current = getDraft(store, id);

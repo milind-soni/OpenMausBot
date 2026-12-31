@@ -45,7 +45,7 @@ export {
   companionTunnelRetired,
 } from "./companion-account-documents.mjs";
 import { MANAGED_ENDPOINT_PHONES_UNUSED } from "./companion-endpoint-need.mjs";
-import { FRIENDLY_MESSAGES, friendlyCompanionAccountError } from "./companion-account-messages.mjs";
+import { FRIENDLY_MESSAGES, capWait, friendlyCompanionAccountError, phaseAt, refusalWait } from "./companion-account-messages.mjs";
 export { friendlyCompanionAccountError };
 
 export { managedEndpointNeed, PHONE_UNUSED_RELEASE_MS } from "./companion-endpoint-need.mjs";
@@ -262,7 +262,8 @@ export function createCompanionAccountService({
     ) {
       phase = null;
     }
-    if (phase) return publicState({ available, ...phase, paused, tunnelRetired });
+    phase = capWait(phase, now());
+    if (phase) return publicState({ available, ...phaseAt(phase, now()), paused, tunnelRetired });
     if (!account) return publicState({ available, status: "signed-out" });
     const access = persistedAccess;
     if (!access) {
@@ -521,15 +522,17 @@ export function createCompanionAccountService({
         ? `companion account: setup failed code=${error.code} status=${error.status || "none"} ref=${error.requestId || "none"}`
         : "companion account: setup failed on this computer (not a control-plane answer)",
     );
+    const status =
+      signedOut ||
+      (expiredSessionIsSignedOut && error instanceof ControlPlaneError && error.status === 401)
+        ? "signed-out"
+        : "error";
     phase = {
-      status:
-        signedOut ||
-        (expiredSessionIsSignedOut && error instanceof ControlPlaneError && error.status === 401)
-          ? "signed-out"
-          : "error",
+      status,
       email,
       message,
       problem: accountProblem(error instanceof ControlPlaneError ? error.code : ""),
+      ...refusalWait(error, status, now()),
     };
     return message;
   };
@@ -543,7 +546,7 @@ export function createCompanionAccountService({
       requested = await client.requestOTP(email);
     } catch (error) {
       const message = failAction(error, { email, signedOut: true });
-      throw new Error(message);
+      throw new Error(message, { cause: error });
     }
     phase = {
       status: "signed-out",

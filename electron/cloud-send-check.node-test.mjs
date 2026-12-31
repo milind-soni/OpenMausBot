@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
-import { checkChats, checkPassed, checkSecrets, manifestGaps, missingAttachments, noGaps, roomsRemovedThere, roomsThatGo } from "./cloud-send-check.mjs";
+import { checkChats, checkPassed, checkSecrets, manifestGaps, missingAttachments, moveCheck, noGaps, roomsRemovedThere, roomsThatGo } from "./cloud-send-check.mjs";
 import { EMPTY, planSend, settleDiffering } from "./cloud-send-parts.mjs";
 
 const manifest = (extra = {}) => ({
@@ -238,4 +239,23 @@ test("in a repair a part goes only while My Cloud's is unchanged since it last w
   assert.deepEqual(goes(planSend({ local: here, cloud: there, sent: kept.sent, repair: true })), { "bot:b1": ["soul", "model"] });
   // Any other move takes what the bot has here.
   assert.deepEqual(goes(planSend({ local: here, cloud: there, sent })), { "bot:b1": ["soul", "title", "model", "picture"], "skill:b1:notes": ["text", "on"] });
+});
+
+test("a move's check that passes says which files stand there at their own path; one kept beside another is named, and nothing is said otherwise", async () => {
+  const sha = (text) => createHash("sha256").update(text).digest("hex"), at = (name) => `workspaces/b1/${name}.md`, file = (name, text) => ({ path: at(name), size: text.length, sha256: sha(text) });
+  const bot = { key: "bot:b1", kind: "bot", id: "b1", label: "Nova", parts: {} }, only = { items: [bot], memory: [], rooms: [], connections: [], conversations: [] };
+  const here = manifest({ ...only, files: [file("stands", "one"), file("beside", "mine")] });
+  const there = [file("stands", "one"), file("beside", "theirs"), file("beside (Mac)", "mine")];
+  const check = async ({ files = there, more = {}, breaks = false } = {}) => {
+    const said = [];
+    const session = { call: async (method, route) => ({ ok: true, status: 200, body: route.includes("/files") ? { files } : route.includes("/manifest") ? manifest({ ...only, files: undefined }) : { conversations: [], missing: [] } }) };
+    const localJson = (route) => { if (route.includes("/manifest")) return Promise.resolve(here); said.push(route); if (breaks) throw new Error("no answer"); return Promise.resolve({ v: 1, left: true }); };
+    const { ok } = await moveCheck({ session, kept: { off: {}, chats: {}, sent: {}, theirs: {} }, persist() {}, localJson, takesMove: async () => {}, ...more });
+    return { ok, said };
+  };
+  const word = `/api/cloud-send/files?left=${sha(here.files.map((held) => `${held.path}\0${held.sha256}\n`).join(""))}&but=${sha(at("beside")).slice(0, 16)}&bot=b1`;
+  assert.deepEqual(await check(), { ok: true, said: [word] });
+  assert.deepEqual(await check({ breaks: true }), { ok: true, said: [word] }, "a place that does not take it moves all the same");
+  assert.deepEqual(await check({ files: there.slice(0, 2) }), { ok: false, said: [] });
+  assert.deepEqual(await check({ more: { copy: true } }), { ok: true, said: [] }, "a copy's bot goes nowhere");
 });

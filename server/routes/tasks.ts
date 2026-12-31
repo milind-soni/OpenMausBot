@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { refusalFor } from "../host/bot-access-gate.ts";
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
-import type { TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
+import type { ResolvedSender, TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import type { ModelSelection, ProviderInstance } from "../contracts.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -58,6 +58,7 @@ export interface TaskRouteDeps {
   automaticTitles: Pick<ReturnType<typeof import("../host/thread-titles.ts").createAutomaticThreadTitles>, "generating" | "drop">;
   directTurnGenerationByThread: ReadonlyMap<string, string>;
   actorKey(auth: RequestAuth & { kind: "session" }): string;
+  messageSender(auth: RequestAuth): ResolvedSender | undefined;
   cloudOwnerSession(auth: RequestAuth): boolean;
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
   sharedWorkspaceFullAccessEnabled(): boolean;
@@ -205,7 +206,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (side) {
         // A side conversation becomes the fork's newest turns; a fork left half-written is removed, so a retry starts clean.
         try {
-          for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text });
+          const sender = deps.messageSender(auth);
+          for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text, ...(sender && turn.role === "user" ? { sender } : {}) });
         } catch (error) {
           store.deleteTasks(bot.id, [task.threadId]);
           throw error;

@@ -398,11 +398,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
   metadata: { displayName: "Claude", supportsMultipleInstances: true, signInAccount: "Claude" },
   install: {
     command: {
-      darwin: "npm install -g @anthropic-ai/claude-code",
-      linux: "npm install -g @anthropic-ai/claude-code",
-      win32: "npm install -g @anthropic-ai/claude-code",
+      darwin: "curl -fsSL https://claude.ai/install.sh | bash",
+      linux: "curl -fsSL https://claude.ai/install.sh | bash",
+      win32: "irm https://claude.ai/install.ps1 | iex",
     },
-    needsNode: true,
+    npmPackage: "@anthropic-ai/claude-code",
     docsUrl: "https://claude.com/claude-code",
     signInCommand: "claude auth login",
   },
@@ -1641,7 +1641,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       };
     };
 
-    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"]): Promise<string> => {
+    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"], requireModel?: boolean): Promise<string> => {
       const model = named ?? backgroundModel("claude-haiku-5-5");
       const { dispose, ...launch } = await backgroundLaunch(model, undefined, maxOutputTokens, effort);
       try {
@@ -1650,7 +1650,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           timedOut: "Claude review timed out", aborted: "Claude review aborted",
         });
         if (signal?.aborted) throw new Error("Claude review aborted");
-        return backgroundTextResult(ran, model, onUsage);
+        return backgroundTextResult(ran, model, onUsage, requireModel);
       } finally { dispose(); }
     };
     const openTextSession = (options: TextSessionOptions): TextSession => {
@@ -1735,7 +1735,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return () => listeners.delete(listener);
         },
       },
-      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort),
+      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort, options?.requireModel),
       openTextSession,
       reviewPermission: generateReview,
       dispose: async () => {

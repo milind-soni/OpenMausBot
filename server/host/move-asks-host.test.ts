@@ -495,6 +495,33 @@ describe("before it moves", () => {
     expect(g.ask().state).toBe("moving");
   });
 
+  it("waits on while the app can't say yet whether the move may begin, with Cancel and the person's word as before", async () => {
+    for (const [no, state] of [[(f: Awaited<ReturnType<typeof accepted>>) => void f.say("No, stay here after all."), "overtaken"], [(f: Awaited<ReturnType<typeof accepted>>) => void f.answer("deny"), "cancelled"]] as const) {
+      const f = await accepted();
+      expect((await f.act({ act: "go", wait: true })).body.ask.state).toBe("waiting");
+      no(f);
+      await settled();
+      expect((await f.act({ act: "go", wait: true })).body.ask.state).toBe(state);
+      expect((await f.act({ act: "go" })).body.ask.state).toBe(state);
+    }
+  });
+
+  it("asked again before the move begins, a message since or one that still waits ends it; once the bot is held it doesn't", async () => {
+    for (const queued of [false, true]) {
+      const f = await accepted();
+      await f.act({ act: "go" });
+      if (queued) f.world.queued = true; else f.say("No, stay here after all.");
+      await settled();
+      expect((await f.act({ act: "go" })).body.ask.state).toBe("overtaken");
+      expect(f.card()[0]!.card).toMatchObject({ dismissed: true, subtitle: "Not moved, because you wrote a new message." });
+    }
+    const held = await accepted();
+    await held.act({ act: "go" });
+    held.say("hello?");
+    held.store.patchBot(held.bot.id, { movedTo: { state: "moving", team: { id: "my-cloud", name: "My Cloud" } } } as never);
+    expect((await held.act({ act: "go" })).body.ask.state).toBe("moving");
+  });
+
   it("a refused start puts the card back with the app's sentence, to try again", async () => {
     const f = await accepted();
     await f.act({ act: "go" });

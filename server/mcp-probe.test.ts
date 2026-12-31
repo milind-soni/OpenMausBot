@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -165,6 +165,149 @@ describe("custom MCP probe", () => {
       tools: [{ name: "read_notes", description: "[redacted]" }],
     });
     expect(JSON.stringify(result)).not.toContain("very-secret-value");
+  });
+
+  // A shebang script named `npx` stands in for the package runner, which Windows can't start.
+  describe.skipIf(process.platform === "win32")("a server a package runner downloads first", () => {
+    async function withNpx(script: string, run: (command: string, dir: string) => Promise<void>) {
+      const dir = mkdtempSync(join(tmpdir(), "omb-probe-npx-"));
+      try {
+        writeFileSync(join(dir, "npx"), `#!${process.execPath}\nconst dir = ${JSON.stringify(dir)};\n${script}`, { mode: 0o755 });
+        await run(join(dir, "npx"), dir);
+      } finally {
+        vi.useRealTimers();
+        await removeTempDir(dir);
+      }
+    }
+
+    it("connects when the download takes longer than any other command gets", () => withNpx(`
+      const { existsSync } = require("node:fs");
+      const wait = setInterval(() => {
+        if (!existsSync(dir + "/downloaded")) return;
+        clearInterval(wait);
+        import(${JSON.stringify(fakeServer)});
+      }, 20);
+    `, async (command, dir) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const probe = watch(probeMcpServer({ command, args: ["-y", "notes-mcp"], env: {}, enabled: false }));
+      await vi.advanceTimersByTimeAsync(100_000);
+      expect(probe.done).toBe(false);
+      writeFileSync(join(dir, "downloaded"), "");
+      await untilReal(() => probe.done);
+      expect(probe.value).toMatchObject({ ok: true, tools: [{ name: "read_notes" }] });
+    }));
+
+    it("gives up after two minutes on one that never answers, and leaves nothing it started running", () => withNpx(`
+      const { spawn } = require("node:child_process");
+      const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" });
+      require("node:fs").writeFileSync(dir + "/pids", process.pid + " " + child.pid);
+      setInterval(() => {}, 1000);
+    `, async (command, dir) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const probe = watch(probeMcpServer({ command, args: ["-y", "notes-mcp"], env: {}, enabled: false }));
+      await untilReal(() => existsSync(join(dir, "pids")) && readFileSync(join(dir, "pids"), "utf8").includes(" "));
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(probe.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await untilReal(() => probe.done);
+      expect(probe.value).toEqual({ ok: false, error: "The server did not answer in time.", reason: "timeout" });
+      const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+      vi.useRealTimers();
+      const pids = readFileSync(join(dir, "pids"), "utf8").split(" ").map(Number);
+      await expect.poll(() => pids.filter(running), { timeout: 10_000 }).toEqual([]);
+    }));
+
+    it("fails at once, with the runner's own words, when the package does not exist", () => withNpx(`
+      console.error("npm error code E404\\nnpm error 404 Not Found - GET https://registry.npmjs.org/notes-mcpp - Not found");
+      console.error("npm notice New major version of npm available!");
+      process.exit(1);
+    `, async (command) => {
+      const started = Date.now();
+      const result = await probeMcpServer({ command, args: ["-y", "notes-mcpp"], env: {}, enabled: false });
+      expect(Date.now() - started).toBeLessThan(8_000);
+      expect(result).toEqual({
+        ok: false, error: "The server stopped before the MCP handshake finished.",
+        output: "npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/notes-mcpp - Not found",
+      });
+    }));
+  });
+
+  describe("what a failed command printed", () => {
+    async function printed(print: string, server: { env?: Record<string, string>; args?: string[] } = {}): Promise<string | undefined> {
+      const dir = mkdtempSync(join(tmpdir(), "omb-probe-print-"));
+      try {
+        const file = join(dir, "server.cjs");
+        writeFileSync(file, `const env = process.env, args = process.argv.slice(2);\n${print}`);
+        const result = await probeMcpServer({ command: process.execPath, args: [file, ...server.args ?? []], env: server.env ?? {}, enabled: false }, 10_000);
+        expect(result).toMatchObject({ ok: false, error: "The server stopped before the MCP handshake finished." });
+        return result.ok ? undefined : result.output;
+      } finally { await removeTempDir(dir); }
+    }
+
+    it("never holds a configured value, whole or in part, in any form a program may echo it", async () => {
+      const output = await printed(`
+        console.error("env", env.NOTES_KEY, encodeURIComponent(env.NOTES_KEY), "colour", env.NOTES_KEY.slice(0, 4) + "\\u001b[31m" + env.NOTES_KEY.slice(4));
+        console.error("db", env.DATABASE_URL, new URL(env.DATABASE_URL).password, "bearer", env.AUTH.split(" ")[1]);
+        console.error("args", args.join(" "), "value", args[0].split("=")[1], "header", args[2].split(":")[1]);
+        console.error("other", "ghp_" + "a1B2".repeat(9));
+      `, {
+        env: { NOTES_KEY: "k3y/with+odd=chars", DATABASE_URL: "postgres://ada:pa55word@db.example.test/notes", AUTH: "Bearer tok-1234" },
+        args: ["--api-key=cl1-secret", "plain-secret", "X-Key:hdr-secret"],
+      });
+      for (const secret of ["k3y/", "with+odd", "k3y%2F", "pa55word", "tok-1234", "cl1-secret", "plain-secret", "hdr-secret", "ghp_a1B2"]) expect(output).not.toContain(secret);
+      expect(output).toContain("--api-key=[redacted]");
+      expect(output!.split("\n").map((line) => line.split(" ")[0])).toEqual(["env", "db", "args", "other"]);
+    });
+
+    it("masks a key inside a JSON value or its quotes, as Notion's server takes its headers", async () => {
+      const output = await printed(`
+        const headers = JSON.parse(env.OPENAPI_MCP_HEADERS);
+        console.error("sent", headers.Authorization, "alone", headers.Authorization.split(" ")[1], "nested", JSON.parse(env.CONFIG).db.password);
+        console.error("quoted", env.NOTES_KEY.slice(1, -1), env.OTHER_KEY.slice(1, -1));
+      `, { env: {
+        OPENAPI_MCP_HEADERS: '{"Authorization": "Bearer nk-fake-4821", "Notion-Version": "2022-06-28"}', CONFIG: '{"db": {"password": "hunter"}}',
+        NOTES_KEY: '"q1-fake-77"', OTHER_KEY: "'q2-fake-78'",
+      } });
+      expect(output).toBe("sent [redacted] alone [redacted] nested [redacted]\nquoted [redacted] [redacted]");
+    });
+
+    it("masks short credentials and values following runner options", async () => {
+      expect(await printed(`console.error("credential xyz and option opaque-example");`, {
+        env: { PASSWORD: "xyz" }, args: ["--registry-token", "opaque-example", "notes-mcpp"],
+      })).toBe("credential [redacted] and option [redacted]");
+    });
+
+    it("leaves an ordinary word that is also a setting readable, and masks it when its name may stand for a secret", async () => {
+      expect(await printed(`console.error("npm error in production", "user postgres", "mode stdio");`, {
+        env: { LOG_LEVEL: "error", DB_PASS: "postgres" }, args: ["--mode", "stdio", "--stage=production"],
+      })).toBe("npm error in production user [redacted] mode stdio");
+      expect(await printed(`console.error("given hunter and letmein");`, { args: ["--password", "hunter", "letmein"] })).toBe("given [redacted] and [redacted]");
+    });
+
+    it.skipIf(process.platform === "win32").each([
+      ["pnpm", ["dlx", "notes-mcpp"]], ["uv", ["tool", "run", "notes-mcpp"]], ["uvx", ["--python", "3.12", "notes-mcpp"]], ["pipx", ["run", "notes-mcpp"]],
+    ])("keeps the package %s was told to run readable, and nothing after it", async (runner, args) => {
+      const dir = mkdtempSync(join(tmpdir(), "omb-probe-runner-"));
+      try {
+        writeFileSync(join(dir, runner), `#!${process.execPath}\nconsole.error(process.argv.at(-2) + " not found, given " + process.argv.at(-1));\nprocess.exit(1);`, { mode: 0o755 });
+        expect(await probeMcpServer({ command: join(dir, runner), args: [...args, "given-secret"], env: {}, enabled: false })).toMatchObject({ ok: false, output: "notes-mcpp not found, given [redacted]" });
+      } finally { await removeTempDir(dir); }
+    });
+
+    it("is plain text: no control codes, no stack frames, and only the last lines", async () => {
+      expect(await printed(`
+        process.stderr.write("\\u001b[1mError:\\u001b[0m Missing NOTES_KEY\\u0007\\r\\n    at main (server.js:1:1)\\n\\n\\u202eodd\\n");
+      `)).toBe("Error: Missing NOTES_KEY\nodd");
+      const long = await printed("for (let i = 0; i < 5000; i++) console.error(`line ${i} ${'x'.repeat(60)}`);");
+      expect(long!.split("\n").at(-1)).toMatch(/^line 4999 /);
+      expect(long!.split("\n").length).toBeLessThanOrEqual(10);
+      expect(long!.length).toBeLessThanOrEqual(800);
+      expect((await printed("console.error('y'.repeat(5000))"))!.length).toBe(800);
+    });
+
+    it("leaves out a first line cut in the middle, where half a secret could stand", async () => {
+      expect(await printed("console.error(env.NOTES_KEY + 'z'.repeat(16384 - 6) + '\\nlast')", { env: { NOTES_KEY: "half-a-secret" } })).toBe("last");
+    });
   });
 });
 

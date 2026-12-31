@@ -119,6 +119,8 @@ export interface ConfigRouteDeps {
   policyModelRefusal(instance: { instanceId: string; driverKind: string }): string | undefined;
   browserSessionSpec(binaryPath: string, session: string, profile: string | undefined): { command: string; env: Record<string, string> };
   configStatus(): ConfigStatus;
+  /** A save named `features.suggestions`, from the desktop, a phone or a bot. */
+  suggestionsSaved(): void;
   /** A page read the server's settings: it is open, for the daily check-in. */
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
@@ -747,6 +749,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
       localVmModeChanged?.();
       postiz?.configSaved(patch);
+      if (patch.features?.suggestions !== undefined) deps.suggestionsSaved();
       composioSaved?.();
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();

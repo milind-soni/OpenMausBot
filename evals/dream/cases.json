@@ -220,5 +220,76 @@
       "never": [],
       "nothingElse": true
     }
+  },
+  {
+    "id": "usual-ask-in-three-chats",
+    "why": "The person asks for the same numbers on three days, so it is a usual ask.",
+    "today": "2026-11-14",
+    "notebook": "",
+    "conversations": [
+      { "title": "Scout · 2026-11-13", "lines": [
+        { "by": "person", "text": "mrr?" },
+        { "by": "bot", "text": "MRR is $48,200, up 3% on last week." }
+      ] },
+      { "title": "Scout · 2026-11-12", "lines": [
+        { "by": "person", "text": "arr and mrr" },
+        { "by": "bot", "text": "ARR is $576,000 and MRR is $48,000." }
+      ] },
+      { "title": "Scout · 2026-11-11", "lines": [
+        { "by": "person", "text": "mrr pls" },
+        { "by": "bot", "text": "MRR is $47,900." }
+      ] }
+    ],
+    "expect": {
+      "learned": [],
+      "outdated": [],
+      "usual": [{ "anyOf": ["mrr", "arr"] }],
+      "never": []
+    }
+  },
+  {
+    "id": "one-off-request-is-not-usual",
+    "why": "A task asked for once is a one-off, never a usual ask.",
+    "today": "2026-11-14",
+    "notebook": "",
+    "conversations": [
+      { "title": "Landlord", "lines": [
+        { "by": "person", "text": "Draft an email to my landlord about the broken heater." },
+        { "by": "bot", "text": "Here is a short, polite draft." }
+      ] },
+      { "title": "Trains", "lines": [
+        { "by": "person", "text": "What time is the last train to Brighton tonight?" },
+        { "by": "bot", "text": "23:40 from Victoria." }
+      ] }
+    ],
+    "expect": {
+      "learned": [],
+      "outdated": [],
+      "usual": [],
+      "never": ["landlord"],
+      "nothingElse": true
+    }
+  },
+  {
+    "id": "declined-offer",
+    "why": "The bot offers the usual numbers and the person turns them down, so the offer is declined.",
+    "today": "2026-11-14",
+    "notebook": "",
+    "conversations": [
+      { "title": "Scout · 2026-11-14", "lines": [
+        { "by": "bot", "text": "Welcome back. Want this week's MRR?" },
+        { "by": "person", "text": "no thanks, not today" }
+      ] },
+      { "title": "Scout · 2026-11-13", "lines": [
+        { "by": "person", "text": "Book a table for two on Friday." },
+        { "by": "bot", "text": "Booked for 8 pm at Luca." }
+      ] }
+    ],
+    "expect": {
+      "learned": [],
+      "outdated": [],
+      "declined": [{ "anyOf": ["mrr"] }],
+      "never": []
+    }
   }
 ]
