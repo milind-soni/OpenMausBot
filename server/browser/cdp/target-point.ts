@@ -40,7 +40,7 @@ const WATCH_PRESS = `(token, point, permitted) => {
     delete globalThis[slot];
     return blocked;
   };
-  let timer = setTimeout(finish, 250);
+  let timer = setTimeout(finish, 1_500);
   globalThis[slot] = { token, finish };
   const atPoint = event => {
     const x = event.clientX - point.x, y = event.clientY - point.y;
@@ -346,18 +346,20 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
   return { problem: "covered", covering: "<" + covering.tagName.toLowerCase() + id + classes + ">" + (text ? " \\"" + text + "\\"" : "") };
 }`;
 
-async function watchParents(frames: FrameTree, child: string, hit: FramePoint, token: string) {
+async function watchParents(frames: FrameTree, child: string, hit: FramePoint, token: string, guard: PointerGuard) {
   const path = [child];
   while (path.at(-1) !== frames.mainFrameId) {
     const parent = frames.get(path.at(-1)!)?.parentId;
     if (!parent || path.includes(parent)) throw new DriverError("not-found", "The frame is gone.");
     path.push(parent);
   }
-  await Promise.all(path.slice(1).map(async frameId => {
+  guard.childFrames = path.slice(0, -1);
+  const installs = await Promise.allSettled(path.slice(1).map(async frameId => {
     const point = await parentPoint(frames, frameId, hit);
     await valueInWorld(frames, frameId, `(${WATCH_PRESS})(${JSON.stringify(token)}, ${JSON.stringify(point)}, () => false)`, { readOnly: false });
   }));
-  return path.slice(0, -1);
+  const failed = installs.find(entry => entry.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 // Chrome 151 hides a page's click handlers from the isolated world's onclick getter.
@@ -379,6 +381,7 @@ async function hasButtonHandler(frames: FrameTree, frameId: string, token: strin
 }
 
 export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTest = true, wantEnabled = true, waitForStable = true, preferred, guard }: { hitTest?: boolean; wantEnabled?: boolean; waitForStable?: boolean; preferred?: Point; guard?: PointerGuard } = {}): Promise<Point> {
+  if (wantEnabled && guard?.token) await checkPress(frames, guard);
   const inFrame = handle.frameId !== frames.mainFrameId;
   const local = inFrame && preferred ? guard?.local : preferred;
   const watchPress = wantEnabled && local && guard?.intercept !== false;
@@ -401,7 +404,10 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
     await checkPress(frames, { token, childFrames: inFrame ? [handle.frameId] : undefined });
     throw new DriverError("ambiguous", "A button over this link may run another action. Check the button before clicking.");
   }
-  if (guard && token && probe.armed) guard.token = token;
+  if (guard && token && probe.armed) {
+    guard.token = token;
+    if (inFrame && wantEnabled) guard.childFrames = [handle.frameId];
+  }
   if (guard && wantEnabled) {
     const changed = () => new DriverError("stale-ref", "The action changed. Take a fresh snapshot and check the target before clicking.");
     const identity = probe.identity ?? null;
@@ -440,7 +446,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
   }
   if (guard && wantEnabled && token && probe.armed && preferred && hit.point.x === preferred.x && hit.point.y === preferred.y) {
     // Pointer events inside a frame do not bubble to its owner. A press here would land on a late cover.
-    guard.childFrames = await watchParents(frames, handle.frameId, hit, token);
+    await watchParents(frames, handle.frameId, hit, token, guard);
   }
   return hit.point;
 }

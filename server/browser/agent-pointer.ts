@@ -3,7 +3,7 @@ import { attachEmbedded, type AxNode, axNodes, frameOwners, frameTargets, prepar
 import type { NativeRef } from "./agent-index.ts";
 import { type agentBrowserText, selectorProbe, targetRefusal } from "./agent-selector.ts";
 import { activeTab, attach, connect, type AgentCommand } from "./agent-tab.ts";
-import { confirmToggle, needsToggle, untilDialog } from "./cdp/actions.ts";
+import { confirmToggle, needsToggle, untilDialog, withPressGuard } from "./cdp/actions.ts";
 import type { CdpSession } from "./cdp/connection.ts";
 import {
   ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR, FIELD_ROLES, SNAPSHOT_FOR,
@@ -18,7 +18,7 @@ import { Keyboard } from "./cdp/keyboard.ts";
 import { Navigations } from "./cdp/navigations.ts";
 import type { NodeHandle } from "./cdp/refs.ts";
 import { resolveSelector } from "./cdp/selectors.ts";
-import { checkPress, hoverDelivered, targetPoint, type PointerGuard } from "./cdp/target-point.ts";
+import { checkPress, hoverDelivered, targetPoint } from "./cdp/target-point.ts";
 import { Lifecycle } from "./cdp/wait.ts";
 
 export { indexTargets, type NativeRef } from "./agent-index.ts";
@@ -268,52 +268,58 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
     beforeInput();
     await handle.session.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: handle.backendNodeId }).catch(() => {});
     const mouse = new Mouse(session, new Keyboard(session, { mac: process.platform === "darwin" }));
-    const guard: PointerGuard = {};
-    const locate = () => targetPoint(frames, handle, { wantEnabled: click, waitForStable: !click, guard });
-    const pending = (error: DriverError) => error.code === "covered" || error.code === "not-editable" || error.code === "not-visible";
-    let centered = false;
-    let point = await whenReady(() => locate().catch(async (error: unknown) => {
-      if (centered || !(error instanceof DriverError) || error.code !== "covered") throw error;
-      beforeInput();
-      centered = true;
-      await callOnNode(frames, handle, 'function () { this.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); }');
-      return locate();
-    }), deadline, pending, beforeInput);
-    for (let moves = 0; ; moves++) {
-      beforeInput();
-      if (await untilDialog({ dialogs }, mouse.move(point.x, point.y))) {
-        if (click) throw new DriverError("dialog-pending", "A dialog opened before the click. Answer it and take a fresh snapshot.");
-        return "dialog";
+    return await withPressGuard<"done" | "dialog">(frames, dialogs, click, async guard => {
+      const locate = () => targetPoint(frames, handle, { wantEnabled: click, waitForStable: !click, guard });
+      const pending = (error: DriverError) => error.code === "covered" || error.code === "not-editable" || error.code === "not-visible";
+      let centered = false;
+      let point = await whenReady(() => locate().catch(async (error: unknown) => {
+        if (centered || !(error instanceof DriverError) || error.code !== "covered") throw error;
+        beforeInput();
+        centered = true;
+        await callOnNode(frames, handle, 'function () { this.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); }');
+        return locate();
+      }), deadline, pending, beforeInput);
+      for (let moves = 0; ; moves++) {
+        beforeInput();
+        if (await untilDialog({ dialogs }, mouse.move(point.x, point.y))) {
+          if (click) throw new DriverError("dialog-pending", "A dialog opened before the click. Answer it and take a fresh snapshot.");
+          return "dialog";
+        }
+        if (!click && await hoverDelivered(frames, handle, guard)) return "done";
+        const hit = await whenReady(async () => {
+          const [current, confirmed] = await Promise.allSettled([
+            activeTab(command, url), targetPoint(frames, handle, { wantEnabled: click, preferred: point, guard }),
+          ]);
+          if (current.status === "rejected") throw current.reason;
+          if (current.value !== tab) throw new DriverError("stale-ref", "The active tab changed. Take a fresh snapshot.");
+          if (confirmed.status === "rejected") throw confirmed.reason;
+          return confirmed.value;
+        }, deadline, pending, beforeInput);
+        if (!ref && !selector.startsWith("role=") && (await selectorNode(frames, selector, label)).backendNodeId !== handle.backendNodeId) {
+          throw new DriverError("stale-ref", "The target changed. Take a fresh snapshot.");
+        }
+        if (click && !guard.retryMove && hit.x === point.x && hit.y === point.y) break;
+        if (!click && (moves === 2 || Date.now() >= deadline)) throw new DriverError("not-visible", "The frame did not receive the hover.");
+        if (moves === 2) throw new DriverError("not-visible", "The target is moving. Wait for it to settle.");
+        point = hit;
       }
-      if (!click && await hoverDelivered(frames, handle, guard)) return "done";
-      const [currentTab, hit] = await whenReady(() => Promise.all([
-        activeTab(command, url), targetPoint(frames, handle, { wantEnabled: click, preferred: point, guard }),
-      ]), deadline, pending, beforeInput);
-      if (currentTab !== tab) throw new DriverError("stale-ref", "The active tab changed. Take a fresh snapshot.");
-      if (!ref && !selector.startsWith("role=") && (await selectorNode(frames, selector, label)).backendNodeId !== handle.backendNodeId) {
-        throw new DriverError("stale-ref", "The target changed. Take a fresh snapshot.");
+      if (checked !== undefined && !await needsToggle(frames, handle, checked)) {
+        await checkPress(frames, guard);
+        return "done";
       }
-      if (click && !guard.retryMove && hit.x === point.x && hit.y === point.y) break;
-      if (!click && (moves === 2 || Date.now() >= deadline)) throw new DriverError("not-visible", "The frame did not receive the hover.");
-      if (moves === 2) throw new DriverError("not-visible", "The target is moving. Wait for it to settle.");
-      point = hit;
-    }
-    if (checked !== undefined && !await needsToggle(frames, handle, checked)) {
-      await checkPress(frames, guard);
+      beforeInput();
+      const mark = navigations.mark();
+      try {
+        if (await untilDialog({ dialogs }, mouse.clickHere("left", 1))) return "dialog";
+      } catch {
+        await mouse.releaseAll();
+        throw new UnconfirmedPointer("The browser did not confirm the pointer press.");
+      }
+      const confirmed = Promise.all([checkPress(frames, guard), navigations.follow(mark, 2_000)]).then(() => {});
+      if (await untilDialog({ dialogs }, confirmed)) return "dialog";
+      if (checked !== undefined) await confirmToggle(frames, handle, checked);
       return "done";
-    }
-    beforeInput();
-    const mark = navigations.mark();
-    try {
-      if (await untilDialog({ dialogs }, mouse.clickHere("left", 1))) return "dialog";
-    } catch {
-      await mouse.releaseAll();
-      throw new UnconfirmedPointer("The browser did not confirm the pointer press.");
-    }
-    const confirmed = Promise.all([checkPress(frames, guard), navigations.follow(mark, 2_000)]).then(() => {});
-    if (await untilDialog({ dialogs }, confirmed)) return "dialog";
-    if (checked !== undefined) await confirmToggle(frames, handle, checked);
-    return "done";
+    });
   } finally {
     connection.close();
   }

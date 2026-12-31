@@ -141,36 +141,48 @@ export async function click(context: ActionContext, target: Target, options: Cli
   return clickAt(context, async () => isPoint(target) ? target : resolveElement(context.frames, context.refs, target, { pointer: true }), options);
 }
 
+export async function withPressGuard<T>(
+  frames: FrameTree, dialogs: Dialogs, intercept: boolean, act: (guard: PointerGuard) => Promise<T>,
+): Promise<T> {
+  const guard: PointerGuard = { intercept };
+  try {
+    return await act(guard);
+  } finally {
+    if (intercept && guard.token && !dialogs.pending) await untilDialog({ dialogs }, checkPress(frames, guard)).catch(() => {});
+  }
+}
+
 export async function clickAt(context: PointerContext, target: () => Promise<Point | NodeHandle>, { button = "left", clickCount = 1, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: ClickOptions = {}, checked?: boolean): Promise<PointerResult> {
   await context.bringToFront();
   refuseErrorPage(context);
   const at = await target();
   const deadline = Date.now() + timeoutMs;
-  const guard: PointerGuard = { intercept: button === "left" };
-  let point = await pointAfterShowing(context, at, deadline, "click", pointer, { guard });
-  for (;;) {
-    if (await untilDialog(context, context.mouse.move(point.x, point.y))) return { ...point, dialog: true };
-    if ("x" in at) break;
-    const confirmed = await actionablePoint(context, at, deadline, { afterMove: point, guard });
-    if (!guard.retryMove && confirmed.x === point.x && confirmed.y === point.y) break;
-    if (Date.now() >= deadline) throw new DriverError("not-visible", "The element keeps moving under the pointer.");
-    point = confirmed;
-  }
-  if (checked !== undefined && !("x" in at) && !await needsToggle(context.frames, at, checked)) {
-    await checkPress(context.frames, guard);
-    return { ...point, dialog: false };
-  }
-  for (let count = 1; count <= clickCount; count++) {
-    if (count > 1 && !("x" in at)) {
-      const same = await targetPoint(context.frames, at, { waitForStable: false, preferred: point, guard }).catch(() => null);
-      if (!same || guard.retryMove || same.x !== point.x || same.y !== point.y) {
-        throw new DriverError("execution", `Sent ${count - 1} click${count === 2 ? "" : "s"}, then stopped because the target changed. Take a new snapshot.`);
-      }
+  return withPressGuard(context.frames, context.dialogs, button === "left", async guard => {
+    let point = await pointAfterShowing(context, at, deadline, "click", pointer, { guard });
+    for (;;) {
+      if (await untilDialog(context, context.mouse.move(point.x, point.y))) return { ...point, dialog: true };
+      if ("x" in at) break;
+      const confirmed = await actionablePoint(context, at, deadline, { afterMove: point, guard });
+      if (!guard.retryMove && confirmed.x === point.x && confirmed.y === point.y) break;
+      if (Date.now() >= deadline) throw new DriverError("not-visible", "The element keeps moving under the pointer.");
+      point = confirmed;
     }
-    if (await untilDialog(context, context.mouse.clickHere(button, count))) return { ...point, dialog: true };
-    if (await untilDialog(context, checkPress(context.frames, guard))) return { ...point, dialog: true };
-  }
-  return { ...point, dialog: false };
+    if (checked !== undefined && !("x" in at) && !await needsToggle(context.frames, at, checked)) {
+      await checkPress(context.frames, guard);
+      return { ...point, dialog: false };
+    }
+    for (let count = 1; count <= clickCount; count++) {
+      if (count > 1 && !("x" in at)) {
+        const same = await targetPoint(context.frames, at, { waitForStable: false, preferred: point, guard }).catch(() => null);
+        if (!same || guard.retryMove || same.x !== point.x || same.y !== point.y) {
+          throw new DriverError("execution", `Sent ${count - 1} click${count === 2 ? "" : "s"}, then stopped because the target changed. Take a new snapshot.`);
+        }
+      }
+      if (await untilDialog(context, context.mouse.clickHere(button, count))) return { ...point, dialog: true };
+      if (await untilDialog(context, checkPress(context.frames, guard))) return { ...point, dialog: true };
+    }
+    return { ...point, dialog: false };
+  });
 }
 
 export async function hover(context: ActionContext, target: Target, { timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: { timeoutMs?: number; pointer?: PointerReporter } = {}): Promise<Point> {

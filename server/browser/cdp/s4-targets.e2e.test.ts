@@ -499,6 +499,42 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("[document.title,location.hash]")).toEqual(["Log!", ""]);
   });
 
+  it.each([
+    { framed: false, phase: "covered" },
+    { framed: true, phase: "covered" },
+    { framed: false, phase: "cancelled" },
+    { framed: true, phase: "cancelled" },
+    { framed: true, phase: "unchanged" },
+  ])("checks the pending press until dispatch (framed $framed, $phase)", async ({ framed, phase }) => {
+    const action = '<button style="margin:32px" onpointerdown="document.title=this.textContent">Review</button>';
+    const direct = fx.page("/pending-action", action);
+    await page.navigate(framed ? fx.page("/pending-owner", `<iframe src="${fx.crossSiteUrl("/pending-action")}"></iframe>`) : direct);
+    const ref = /"Review".*ref=(e\d+)/u.exec((await page.snapshot()).tree)?.[1];
+    expect(ref).toBeTruthy();
+    const frameId = framed ? page.frames.all().find(frame => frame.parentId === page.frames.mainFrameId)!.id : page.frames.mainFrameId;
+    const click = page.mouse.clickHere.bind(page.mouse);
+    const cover = () => page.evaluate(`document.body.insertAdjacentHTML("beforeend",
+      '<button style="position:fixed;inset:0" onpointerdown="document.title=this.textContent">Delete</button>')`, { frameId });
+    const send = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
+      if (phase === "cancelled") throw new Error("dispatch cancelled");
+      await new Promise(resolve => setTimeout(resolve, 380));
+      if (phase === "covered") await cover();
+      await click(button, count);
+    });
+    try {
+      const result = page.click({ ref: ref! }, { timeoutMs: 2_000 });
+      if (phase === "unchanged") await result;
+      else await expect(result).rejects.toThrow(phase === "covered" ? /changed/ : /dispatch cancelled/);
+    } finally {
+      send.mockRestore();
+    }
+    if (phase === "cancelled") {
+      await cover();
+      await click("left", 1);
+    }
+    expect(await page.evaluate("document.title", { frameId })).toBe(phase === "covered" ? "" : phase === "unchanged" ? "Review" : "Delete");
+  });
+
   it.each(["before", "after"])("keeps the destination check through a delay %s mouse release", async (when) => {
     await page.navigate(fx.page("/held-link", `<!doctype html><title>Log</title>
       <a id="take" href="#view" onpointerdown="document.title+='!';this.href='#remove'" onclick="document.title+='Clicked'">Review</a>`));
