@@ -345,6 +345,52 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("document.title", { frameId })).toBe("");
   });
 
+  it.each(["local", "remote", "mixed", "scaled"])("blocks a late cover in a %s intermediate frame", async layout => {
+    const button = fx.page("/pay", '<button style="margin:30px" onpointerdown="document.title=42">Pay</button>');
+    const leaf = layout === "local" ? button : fx.crossSiteUrl("/pay");
+    const middle = fx.page("/billing", `<iframe src="${leaf}" style="margin:10px"></iframe>
+      <script>document.addEventListener("pointerdown", () => document.title = "Wrong", true)</script>`);
+    const outer = layout === "remote" ? fx.crossSiteUrl("/billing") : middle;
+    const transform = layout === "scaled" ? "scale(.85) rotate(2deg)" : "none";
+    await page.navigate(fx.page("/checkout", `<iframe width="450" height="240" src="${outer}"
+      style="margin:50px;border-width:4px;transform:${transform}"></iframe>`));
+    const { tree } = await page.snapshot();
+    const ref = /"Pay".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const owner = page.frames.all().find(frame => frame.parentId === page.frames.mainFrameId)!.id;
+    const child = page.frames.all().find(frame => frame.parentId === owner)!.id;
+    const click = page.mouse.clickHere.bind(page.mouse);
+    const inject = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
+      await page.evaluate(`document.body.insertAdjacentHTML("beforeend", '<button style="position:fixed;inset:0">Delete</button>');
+        new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))))`,
+        { frameId: owner });
+      await click(button, count);
+    });
+    try {
+      await expect(page.click({ ref: ref! }, { timeoutMs: 1_200 })).rejects.toThrow(/changed/);
+      expect(inject).toHaveBeenCalledTimes(1);
+    } finally {
+      inject.mockRestore();
+    }
+    expect(await page.evaluate("document.title", { frameId: owner })).toBe("");
+    expect(await page.evaluate("document.title", { frameId: child })).toBe("");
+  });
+
+  it("finds a clear edge under covers at two different frame levels", async () => {
+    const button = fx.page("/approve", `<style>body{margin:0}button{width:200px;height:65px}</style>
+      <button onpointerdown="document.title=42">Approve</button>`);
+    fx.page("/receipts", `<style>body{margin:0}iframe{border:none}</style><iframe src="${button}"></iframe>
+      <div style="position:fixed;inset:0 auto 0 0;width:80px"></div>`);
+    await page.navigate(fx.page("/expenses", `<style>body{margin:0}iframe{border:none}</style>
+      <iframe src="${fx.crossSiteUrl("/receipts")}"></iframe><div style="position:fixed;inset:0 auto 0 80px;width:65px"></div>`));
+    const { tree } = await page.snapshot();
+    const ref = /"Approve".*ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const child = page.frames.all().find(frame => frame.url === button)!.id;
+    await page.click({ ref: ref! }, { timeoutMs: 1_500 });
+    expect(await page.evaluate("document.title", { frameId: child })).toBe("42");
+  });
+
   it("allows subpixel frame drift while the pointer still hits the same button", async () => {
     const url = fx.page("/drifting", '<button onclick="document.title=42">Preview</button>');
     await page.navigate(fx.page("/frame-drift", `<iframe src="${url}"></iframe>`));

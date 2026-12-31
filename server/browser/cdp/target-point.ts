@@ -18,7 +18,7 @@ export interface PointerGuard {
   identity?: string | null;
   token?: string;
   intercept?: boolean;
-  childFrame?: string;
+  childFrames?: string[];
   local?: Point;
   scanFrame?: boolean;
 }
@@ -78,7 +78,7 @@ export async function checkPress(frames: FrameTree, guard: PointerGuard): Promis
     if (isGone(error) || (error instanceof DriverError && error.code === "not-found")) return false;
     throw error;
   });
-  const results = await Promise.all([finish(frames.mainFrameId), guard.childFrame && finish(guard.childFrame)]);
+  const results = await Promise.all([frames.mainFrameId, ...(guard.childFrames ?? [])].map(finish));
   if (results.includes("release")) throw new DriverError("stale-ref", "The target changed after pointerdown. The press may have taken effect. Check the page before retrying.");
   if (results.includes("press")) throw new DriverError("stale-ref", "The target changed at pointerdown. The click was blocked. Take a fresh snapshot.");
 }
@@ -329,53 +329,105 @@ function covered(covering: string): DriverError {
 
 type Quad = [number, number, number, number, number, number, number, number];
 
-function project(content: Quad, u: number, v: number): Point {
+function projection(content: Quad) {
   const [x, y, rx, ry, dx, dy, bx, by] = content;
   const det = (dx - rx) * (dy - by) - (dx - bx) * (dy - ry);
   if (Math.abs(det) < 1e-6) throw covered("a collapsed frame");
   const px = rx + bx - x - dx, py = ry + by - y - dy;
   const g = (px * (dy - by) - py * (dx - bx)) / det;
   const h = (py * (dx - rx) - px * (dy - ry)) / det;
-  const scale = 1 + g * u + h * v;
-  if (scale <= 0) throw covered("a folded frame");
+  const a = rx * (1 + g) - x, b = bx * (1 + h) - x;
+  const c = ry * (1 + g) - y, d = by * (1 + h) - y;
   return {
-    x: (x + (rx * (1 + g) - x) * u + (bx * (1 + h) - x) * v) / scale,
-    y: (y + (ry * (1 + g) - y) * u + (by * (1 + h) - y) * v) / scale,
+    toParent(u: number, v: number): Point {
+      const scale = 1 + g * u + h * v;
+      if (scale <= 0) throw covered("a folded frame");
+      return { x: (x + a * u + b * v) / scale, y: (y + c * u + d * v) / scale };
+    },
+    toChild(point: Point, width: number, height: number): Point {
+      const p = a - g * point.x, q = b - h * point.x;
+      const r = c - g * point.y, s = d - h * point.y;
+      const det = p * s - q * r;
+      if (Math.abs(det) < 1e-6) throw covered("a collapsed frame");
+      const dx = point.x - x, dy = point.y - y;
+      return { x: width * (dx * s - dy * q) / det, y: height * (dy * p - dx * r) / det };
+    },
   };
 }
 
-interface FramePoint { point: Point; local: Point }
+interface FramePoint { point: Point; local: Point; roots?: Map<string, Point> }
 
-async function throughFrame(frames: FrameTree, frameId: string, points: FramePoint[], width: number, height: number, hitTest: boolean, preferred?: Point): Promise<FramePoint> {
+async function parentPoint(frames: FrameTree, frameId: string, hit: FramePoint) {
+  if (frameId === frames.mainFrameId) return hit.point;
+  const frame = frames.get(frameId);
+  const root = frame && frames.rootOf(frame.session);
+  if (!frame || !root) throw new DriverError("not-found", "The frame is gone.");
+  const point = root === frames.mainFrameId ? hit.point : hit.roots?.get(root);
+  if (!point) throw covered("a changed frame");
+  if (frameId === root) return point;
+  // Chrome 151 and 159 return local frame quads relative to the renderer root. Mouse events are local to each document.
+  const { session } = frame;
+  const [{ model }, [width, height]] = await Promise.all([
+    session.send<{ backendNodeId: number }>("DOM.getFrameOwner", { frameId })
+      .then(({ backendNodeId }) => session.send<{ model: { content: Quad } }>("DOM.getBoxModel", { backendNodeId })),
+    valueInWorld<[number, number]>(frames, frameId, "[innerWidth, innerHeight]"),
+  ]);
+  return projection(model.content).toChild(point, width, height);
+}
+
+async function watchParents(frames: FrameTree, child: string, hit: FramePoint, token: string) {
+  const path = [child];
+  while (path.at(-1) !== frames.mainFrameId) {
+    const parent = frames.get(path.at(-1)!)?.parentId;
+    if (!parent || path.includes(parent)) throw new DriverError("not-found", "The frame is gone.");
+    path.push(parent);
+  }
+  await Promise.all(path.slice(1).map(async frameId => {
+    const point = await parentPoint(frames, frameId, hit);
+    await valueInWorld(frames, frameId, `(${WATCH_PRESS})(${JSON.stringify(token)}, ${JSON.stringify(point)}, () => false)`, { readOnly: false });
+  }));
+  return path.slice(0, -1);
+}
+
+function renderer(frames: FrameTree, frameId: string) {
   const frame = frames.get(frameId);
   const parent = frame?.parentId ? frames.get(frame.parentId) : null;
   if (!parent || !frame) throw new DriverError("not-found", "The frame is gone.");
   const { session } = parent;
   const root = frames.rootOf(session);
   if (!root) throw new DriverError("not-found", "The frame is gone.");
-  const { backendNodeId } = await session.send<{ backendNodeId: number }>("DOM.getFrameOwner", { frameId });
-  const [{ model }, [scrollX, scrollY, outerWidth, outerHeight]] = await Promise.all([
-    session.send<{ model: { content: Quad } }>("DOM.getBoxModel", { backendNodeId }),
+  return { session, root, frameId, frame, parent };
+}
+
+async function layerOf(frames: FrameTree, step: ReturnType<typeof renderer>) {
+  const { session, root, frameId, frame, parent } = step;
+  const [{ backendNodeId, model }, [scrollX, scrollY, outerWidth, outerHeight]] = await Promise.all([
+    session.send<{ backendNodeId: number }>("DOM.getFrameOwner", { frameId }).then(async ({ backendNodeId }) => {
+      const { model } = await session.send<{ model: { content: Quad } }>("DOM.getBoxModel", { backendNodeId });
+      return { backendNodeId, model };
+    }),
     valueInWorld<[number, number, number, number]>(frames, root, "[scrollX, scrollY, innerWidth, innerHeight]"),
   ]);
-  const projected: FramePoint[] = [];
-  for (const { point: inside, local } of points) {
-    let point = project(model.content, inside.x / width, inside.y / height);
-    if (preferred && root === frames.mainFrameId && Math.abs(point.x - preferred.x) < .5 && Math.abs(point.y - preferred.y) < .5) point = preferred;
-    if (point.x >= 0 && point.y >= 0 && point.x < outerWidth && point.y < outerHeight) projected.push({ point, local });
-  }
-  const visible: FramePoint[] = [];
-  let uncovered: boolean[] | undefined;
-  for (const [i, candidate] of projected.entries()) {
-    const { point } = candidate;
-    if (hitTest) {
-      if (i === 1 && parent.id === root && projected.length > 3) {
-        uncovered = await callOnNode<boolean[]>(frames, { session, frameId: root, backendNodeId }, `function (points) {
-          const root = this.getRootNode();
-          return points.map(({ x, y }) => root.elementFromPoint(x, y) === this);
-        }`, [projected.map(item => item.point)], { readOnly: true });
-      }
-      if (uncovered && !uncovered[i]) continue;
+  const transform = projection(model.content);
+  const location = (candidate: FramePoint) => root === frames.mainFrameId ? candidate.point : candidate.roots!.get(root)!;
+  return {
+    width: outerWidth, height: outerHeight,
+    map(inside: FramePoint, width: number, height: number, preferred?: Point): FramePoint[] {
+      let point = transform.toParent(inside.point.x / width, inside.point.y / height);
+      if (preferred && root === frames.mainFrameId && Math.abs(point.x - preferred.x) < .5 && Math.abs(point.y - preferred.y) < .5) point = preferred;
+      if (!(point.x >= 0 && point.y >= 0 && point.x < outerWidth && point.y < outerHeight)) return [];
+      const roots = root === frames.mainFrameId ? inside.roots : new Map(inside.roots).set(root, point);
+      return [{ point, local: inside.local, roots }];
+    },
+    filter(candidates: FramePoint[]) {
+      if (parent.id !== root) return;
+      return callOnNode<boolean[]>(frames, { session, frameId: root, backendNodeId }, `function (points) {
+        const root = this.getRootNode();
+        return points.map(({ x, y }) => root.elementFromPoint(x, y) === this);
+      }`, [candidates.map(location)], { readOnly: true });
+    },
+    async hit(candidate: FramePoint) {
+      const point = location(candidate);
       const hit = await session.send<{ frameId: string; backendNodeId: number }>("DOM.getNodeForLocation", {
         x: Math.round(point.x + scrollX), y: Math.round(point.y + scrollY), includeUserAgentShadowDOM: false, ignorePointerEventsNone: false,
       }).catch((error: unknown) => {
@@ -383,13 +435,33 @@ async function throughFrame(frames: FrameTree, frameId: string, points: FramePoi
         throw error;
       });
       // Chrome 151 and 159 report a local subframe's hit node, but the owner iframe for a remote renderer.
-      if (!hit || (session === frame.session ? hit.frameId !== frameId : hit.backendNodeId !== backendNodeId)) continue;
-    }
-    if (root === frames.mainFrameId) return candidate;
-    visible.push(candidate);
+      return hit && (session === frame.session ? hit.frameId === frameId : hit.backendNodeId === backendNodeId);
+    },
+  };
+}
+
+async function throughFrame(frames: FrameTree, frameId: string, points: FramePoint[], width: number, height: number, hitTest: boolean, preferred?: Point): Promise<FramePoint> {
+  const path: ReturnType<typeof renderer>[] = [];
+  for (let id = frameId; id !== frames.mainFrameId;) {
+    const step = renderer(frames, id);
+    if (path.some(item => item.frameId === id)) throw covered("a changed frame");
+    path.push(step);
+    id = step.root;
   }
-  if (!visible.length) throw covered("another element over the frame");
-  return throughFrame(frames, root, visible, outerWidth, outerHeight, hitTest, preferred);
+  const layers = await Promise.all(path.map(step => layerOf(frames, step)));
+  for (const layer of layers) {
+    points = points.flatMap(candidate => layer.map(candidate, width, height, preferred));
+    width = layer.width;
+    height = layer.height;
+  }
+  let filters: (boolean[] | undefined)[] = [];
+  for (const [i, candidate] of points.entries()) {
+    if (!hitTest) return candidate;
+    if (i === 1 && points.length > 3) filters = await Promise.all(layers.map(layer => layer.filter(points)));
+    if (filters.some(mask => mask && !mask[i])) continue;
+    if ((await Promise.all(layers.map(layer => layer.hit(candidate)))).every(Boolean)) return candidate;
+  }
+  throw covered("another element over the frame");
 }
 
 // Chrome 151 hides a page's click handlers from the isolated world's onclick getter.
@@ -428,7 +500,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
     }
   }
   if (token && probe.linkedButton && await hasButtonHandler(frames, handle.frameId, token).catch(() => true)) {
-    await checkPress(frames, { token, childFrame: inFrame ? handle.frameId : undefined });
+    await checkPress(frames, { token, childFrames: inFrame ? [handle.frameId] : undefined });
     throw new DriverError("ambiguous", "A button over this link may run another action. Check the button before clicking.");
   }
   if (guard && token && probe.armed) guard.token = token;
@@ -458,7 +530,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
   if (!inFrame) return probe.points[0]!;
   const candidates = probe.points.map(point => ({ point, local: point }));
   const hit = await throughFrame(frames, handle.frameId, candidates, probe.width, probe.height, hitTest, probe.hovered ? preferred : undefined).catch((error: unknown) => {
-    if (guard && frames.get(handle.frameId)?.parentId === frames.mainFrameId && error instanceof DriverError && error.code === "covered") guard.scanFrame = true;
+    if (guard && error instanceof DriverError && error.code === "covered") guard.scanFrame = true;
     throw error;
   });
   if (guard) {
@@ -467,8 +539,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
   }
   if (guard && wantEnabled && token && probe.armed && preferred && hit.point.x === preferred.x && hit.point.y === preferred.y) {
     // Pointer events inside a frame do not bubble to its owner. A press here would land on a late cover.
-    await valueInWorld(frames, frames.mainFrameId, `(${WATCH_PRESS})(${JSON.stringify(token)}, ${JSON.stringify(preferred)}, () => false)`, { readOnly: false });
-    guard.childFrame = handle.frameId;
+    guard.childFrames = await watchParents(frames, handle.frameId, hit, token);
   }
   return hit.point;
 }
