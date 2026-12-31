@@ -882,6 +882,20 @@ describe("paid Cloud", () => {
     h.env.CLOUD_GRANT_SECRET = undefined;
     expect((await h.call(owner, "/v1/installation/cloud", { method: "PUT", body: JSON.stringify({ grant: cloudGrant("omb-machine-1") }) })).status).toBe(503);
   });
+
+  it("counts a Cloud grant against the installation's request limit like every other session route", async () => {
+    const owner = await h.install();
+    const limit = h.env.SESSION_LIMITER.limit;
+    let calls = 0;
+    h.env.SESSION_LIMITER.limit = async (options: { key: string }) => { calls += 1; return { success: false, key: options.key }; };
+    try {
+      const refused = await h.call(owner, "/v1/installation/cloud", { method: "PUT", body: JSON.stringify({ grant: cloudGrant("omb-machine-1") }) });
+      expect(refused.status).toBe(429);
+      expect(calls).toBe(1);
+      expect(h.d1.rows("SELECT cloud_machine_id FROM installations")).toEqual([{ cloud_machine_id: null }]);
+    } finally { h.env.SESSION_LIMITER.limit = limit; }
+    await asCloud(owner, "omb-machine-1");
+  });
 });
 
 describe("waking a sleeping Cloud for its events", () => {

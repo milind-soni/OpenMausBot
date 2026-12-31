@@ -1038,7 +1038,10 @@ async function appEventRoute(request: Request, url: URL, installation: Installat
   if (!events) return json({ error: "unauthorized" }, 401);
   if (method === "GET" && path === "/v1/events") return pollEvents(request, url, events, env, ctx);
   if (method === "POST" && path === "/v1/events/test") return queueTestEvent(request, events, env);
-  if (method === "PUT" && path === "/v1/installation/cloud") return presentCloudGrant(request, events, env);
+  if (method === "PUT" && path === "/v1/installation/cloud") {
+    await limitSessionRequests(installation, env);
+    return presentCloudGrant(request, events, env);
+  }
   await limitSessionRequests(installation, env);
   if (method === "GET" && path === "/v1/trigger-types") return listTriggerTypes(url, events, env);
   if (method === "GET" && typeMatch) return getTriggerType(typeMatch[1], env);
