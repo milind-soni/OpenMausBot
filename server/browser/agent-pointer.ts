@@ -319,7 +319,7 @@ async function indexClosedRoots(frames: FrameTree, frameId: string, token: strin
 const CAPTURE_DOCUMENT = `function capture(document, token) {
     const location = document.location;
     const current = document.defaultView[${INDEX}];
-    if (current?.token === token) return current.status();
+    if (current?.token === token) return current.summary;
     const nodes = new WeakSet();
     const records = new WeakMap();
     const fields = new WeakMap();
@@ -371,9 +371,9 @@ const CAPTURE_DOCUMENT = `function capture(document, token) {
     collect(document);
     const focusHost = focus && focus !== document.body && !focus.shadowRoot && !focus.isContentEditable &&
       (${CAN_HOST})(focus) ? new WeakRef(focus) : undefined;
-    const status = () => ({ loadingUrl: document.readyState === "complete" ? null : location.href, counts, focusHost: !!focusHost });
-    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, focusHost, status };
-    return status();
+    const summary = { loadingUrl: document.readyState === "complete" ? null : location.href, counts, focusHost: !!focusHost };
+    document.defaultView[${INDEX}] = { token, nodes, records, fields, replacements, collect, focusHost, summary };
+    return summary;
   }`;
 
 function indexDocument(frames: FrameTree, frameId: string, token: string) {
@@ -405,7 +405,7 @@ const INDEX_FRAME_OWNERS = `function (token, includePage) {
   visit(document);
   if (queue.length > ${FRAME_LIMIT}) return [];
   const capture = ${CAPTURE_DOCUMENT};
-  if (includePage) capture(document, token);
+  if (includePage || document.readyState !== "complete") capture(document, token);
   const owners = [];
   for (const frame of queue) {
     const { x, y, width, height } = frame.getBoundingClientRect();
@@ -445,7 +445,7 @@ const CAPTURE_FRAME = `function (token, ...nodes) {
   const index = globalThis[${INDEX}];
   const visited = new Set();
   const include = root => {
-    if (!root.host || visited.has(root)) return;
+    if (!(root instanceof ShadowRoot) || visited.has(root)) return;
     visited.add(root);
     include(root.host.getRootNode());
     if (root.mode === "closed" && index.nodes.has(root.host)) index.collect(root);
@@ -547,7 +547,8 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
   frames.adopt(tree);
   const token = randomUUID();
   const main = tree.frame.id;
-  void frames.world(main).catch(() => {});
+  let withFrames = false;
+  const pageIndex = frames.world(main).then(() => withFrames ? null : indexDocument(frames, main, token)).catch(() => null);
   let loadingUrl: string | null = null;
   const review = async (check: OpeningCheck) => check(session, await frames.world(tree.frame.id), loadingUrl);
   const bind = async (refs: Iterable<[string, NativeRef]>) => {
@@ -569,9 +570,10 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
       }
     }
     if (signal.aborted) return;
-    if (children.size) await indexFrames(frames, command, children, names, anchor, signal, roles.length > 0).catch(() => {});
+    withFrames = children.size > 0;
+    if (withFrames) await indexFrames(frames, command, children, names, anchor, signal, roles.length > 0).catch(() => {});
     if (signal.aborted) return;
-    const page = await indexDocument(frames, main, token);
+    const page = await pageIndex ?? await indexDocument(frames, main, token);
     loadingUrl = page.loadingUrl;
     const missing = roles.some(role => !takeRole(page.counts, role));
     if (missing || page.focusHost) await indexClosedRoots(frames, main, token, signal, !missing).catch(() => {});

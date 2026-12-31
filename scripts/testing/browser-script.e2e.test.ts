@@ -1342,6 +1342,71 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
+  run("refreshes an early snapshot if the host page finishes loading during the frame check", async () => {
+    let armed = false;
+    let loaded = false;
+    let requests = 0;
+    let snapshots = 0;
+    const first = Promise.withResolvers<void>();
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      if (!armed) return relayCommand(spec, session, command, ms);
+      if (command.action === "navigate") {
+        requests++;
+        const result = await relayCommand(spec, session, { ...command, waitUntil: "none" }, ms);
+        await expect.poll(async () => {
+          const page = await relayCommand(spec, session, { action: "evaluate", script: "window.childReady && document.readyState" }, ms);
+          return page.data?.result;
+        }).toBe("interactive");
+        return result;
+      }
+      if (command.action === "tab_list" && !snapshots) {
+        await Promise.race([first.promise, new Promise(resolve => setTimeout(resolve, 1_500))]);
+      }
+      const result = await relayCommand(spec, session, command, ms);
+      if (command.action === "snapshot" && ++snapshots === 1) first.resolve();
+      return result;
+    });
+    const send = CdpSession.prototype.send;
+    const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, method, params, options) {
+      const answer = await send.call(this, method, params, options);
+      if (armed && snapshots === 1 && !loaded && method === "Runtime.callFunctionOn" && params?.serializationOptions) {
+        const result = await relayCommand(host.spec, host.session, { action: "waitforloadstate", state: "load", timeout: 5_000 }, 6_000);
+        loaded = result.success;
+      }
+      return answer;
+    });
+    try {
+      await host.call("agent_browser_open", { url: host.fx.page("/warm", "<title>Ready</title>") });
+      host.fx.page("/invoice", "<button>Other report</button>");
+      host.fx.route("/chart.svg", { type: "image/svg+xml", delayMs: 1200, body: '<svg xmlns="http://www.w3.org/2000/svg"/>' });
+      const url = host.fx.page("/summary", `<title>Summary</title>
+        <iframe src="/invoice" title="Reports" onload="window.childReady = true"></iframe><img src="/chart.svg">
+        <script>addEventListener("load", () => {
+          const button = document.createElement("button");
+          button.textContent = "Use report";
+          button.onclick = e => { if (e.isTrusted) document.title = "Selected"; };
+          document.body.append(button);
+        })</script>`);
+      armed = true;
+      const opened = await host.call("agent_browser_open", { url });
+      armed = false;
+      expect(loaded, textOf(opened)).toBe(true);
+      expect(requests).toBe(1);
+      expect(host.fx.requests.filter(r => r.endsWith("/summary"))).toHaveLength(1);
+      expect(snapshots).toBe(2);
+      const ref = /button "Use report".*?ref=(e\d+)/u.exec(textOf(opened))?.[1];
+      expect(ref, textOf(opened)).toBeTruthy();
+      const clicked = await host.call("agent_browser_click", { selector: "@" + ref });
+      expect(clicked.isError, textOf(clicked)).not.toBe(true);
+      expect(textOf(await host.call("agent_browser_eval", { script: "document.title" }))).toBe('"Selected"');
+    } finally {
+      armed = false;
+      first.resolve();
+      intercept.mockRestore();
+      await host.close();
+    }
+  }, 60_000);
+
   run("checks a closed frame action that changes during document indexing", async () => {
     const snapshot = Promise.withResolvers<void>();
     let armed = false;
