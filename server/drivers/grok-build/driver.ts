@@ -12,9 +12,8 @@ import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { DeviceAuthController, type DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "../acp/core.ts";
 import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
-import { AcpReportedFailure } from "../acp/failure-words.ts";
-import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
-import { isCorruptCheckpointError } from "./agent-store.ts";
+import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels } from "./account.ts";
+import { classifyGrokBuildFailure, grokBuildLimitFacts, GrokBuildReportedFailure, grokBuildReportedFailure } from "./errors.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
@@ -31,9 +30,7 @@ const plans = new PlanVerdicts();
 
 /** A turn or request the account's plan refused: what a `session/*` error from the engine process, or an account read, says. */
 export function planRefusal(error: unknown): boolean {
-  if (error instanceof GrokBuildAccountError) return error.planRequired;
-  const data = (error as { data?: { code?: unknown } } | null)?.data;
-  return refusesPlan(data?.code, error instanceof Error ? error.message : undefined);
+  return classifyGrokBuildFailure(error)?.kind === "free_tier_plan_required";
 }
 
 function credentials(instanceId: string): GrokBuildCredentials | undefined {
@@ -187,36 +184,25 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
       plans.note(instanceId, current.apiKey, "paid");
       return catalogFromModels(models, currentEngineCatalog("grokBuild"));
     } catch (error) {
-      if (error instanceof GrokBuildAccountError && (error.planRequired || error.signedOut)) plans.note(instanceId, current.apiKey, error.planRequired ? "required" : "rejected");
+      if (error instanceof GrokBuildAccountError) {
+        if (error.signedOut) plans.note(instanceId, current.apiKey, "rejected");
+        else if (planRefusal(error)) plans.note(instanceId, current.apiKey, "required");
+      }
       throw error;
     }
   },
   classifyError: (error) => {
-    if (planRefusal(error)) {
-      // The next status read asks the account again, so every view of this engine says so too.
-      plans.forget();
-      return "inactive_subscription";
-    }
-    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
-    if (kind === "auth" || (error instanceof GrokBuildAccountError && error.signedOut)) return "invalid_credentials";
-    if (kind === "rate_limit") return "quota_or_region_restriction";
-    if (kind === "network") return "upstream_outage";
-    return undefined;
+    if (error instanceof GrokBuildReportedFailure) return error.grokBuildCode;
+    const failure = classifyGrokBuildFailure(error);
+    if (failure?.kind === "free_tier_plan_required") plans.forget();
+    return failure?.providerCode;
   },
   describeAccountError: (code) => code === "invalid_credentials"
     ? "Grok Build refused this sign-in. Sign in to Grok Build again in engine setup."
     : code === "inactive_subscription" ? paidPlanMessage("login") : undefined,
   accountErrorText: (code) => code === "inactive_subscription" ? { key: "chat.notice.grokBuildPaidPlan" } : undefined,
-  reportedFailure: (error) => {
-    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
-    if (kind !== "corrupt_checkpoint" && !isCorruptCheckpointError(error)) return undefined;
-    return Object.assign(
-      new AcpReportedFailure({
-        message: "Grok Build's saved session checkpoint could not be read, so this conversation could not continue in that session. Send your message again to continue in a new session.",
-      }, false),
-      { acpSessionBroken: true, acpSessionFailure: true },
-    );
-  },
+  reportedFailure: grokBuildReportedFailure,
+  limitFacts: grokBuildLimitFacts,
   pickAuthMethod: (methods) => methods.some((method) => method.id === "openmausbot-key") ? "openmausbot-key" : null,
   authMeta: (_env, instanceId) => {
     const apiKey = instanceId ? credentials(instanceId)?.current()?.apiKey : undefined;

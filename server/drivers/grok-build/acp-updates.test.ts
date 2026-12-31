@@ -98,6 +98,61 @@ describe("Grok Build account", () => {
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });
   });
 
+  it.each([
+    [403, { error: { message: "[plan_required] Upgrade to Pro." } }, true],
+    [403, { message: "Cloud Agent is not available for free users." }, true],
+    [403, { code: "CUSTOM_MESSAGE", message: "Not available for free users" }, false],
+    [403, { code: "PRO_USER_ONLY", message: "This model is not included in your weekly usage" }, false],
+    [401, { error: { code: "plan_required", message: "[plan_required]" } }, false],
+    [402, { message: "Not available for free users" }, false],
+    [429, { message: "[plan_required]" }, false],
+    [503, { code: "plan_required" }, false],
+  ] as const)("reads the plan verdict from HTTP %i and %j", async (status, body, planRequired) => {
+    const fetch = async () => ({ ok: false, status, text: async () => JSON.stringify(body) });
+    await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ status, planRequired, signedOut: status === 401 });
+  });
+
+  it("keeps a bounded, single-line account reason without the key or other body fields", async () => {
+    const message = "  [plan_required]\n\tUpgrade.\u0000 key_test_echo " + "x".repeat(2_000);
+    const fetch = async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ error: { message }, extra: "private" }) });
+    const error: unknown = await readGrokBuildModels("key_test_echo", fetch).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GrokBuildAccountError);
+    const reason = (error as GrokBuildAccountError).message;
+    expect(reason).toMatch(/^\[plan_required\] Upgrade\./);
+    expect(reason).not.toMatch(/key_test_echo|private|\p{Cc}/u);
+    expect(reason.length).toBeLessThanOrEqual(512);
+    const secret = "crsr_secret_token_1234567890abcdef1234567890abcdef";
+    for (const echoed of [
+      " ".repeat(100) + "a".repeat(420) + " " + secret,
+      secret + " " + "b".repeat(480) + " " + secret,
+    ]) {
+      const shiftedFetch = async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ error: { code: " ", message: echoed } }) });
+      const shifted: unknown = await readGrokBuildModels(secret, shiftedFetch).catch((e: unknown) => e);
+      expect(shifted).toBeInstanceOf(GrokBuildAccountError);
+      expect((shifted as GrokBuildAccountError).code).toBeUndefined();
+      expect((shifted as GrokBuildAccountError).message).not.toContain("crsr_secret_token_");
+    }
+    const thirdParty = "a".repeat(500) + " ghp_1234567890abcdef1234567890abcdef1234";
+    const thirdPartyErr: unknown = await readGrokBuildModels(secret, async () => ({
+      ok: false, status: 403, text: async () => JSON.stringify({ error: { message: thirdParty } }),
+    })).catch((e: unknown) => e);
+    expect(thirdPartyErr).toBeInstanceOf(GrokBuildAccountError);
+    expect((thirdPartyErr as GrokBuildAccountError).message).not.toContain("ghp_");
+    expect((thirdPartyErr as GrokBuildAccountError).message.length).toBeLessThanOrEqual(512);
+    const pem = "Error: -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----";
+    const pemErr: unknown = await readGrokBuildModels(secret, async () => ({
+      ok: false, status: 403, text: async () => JSON.stringify({ error: { message: pem } }),
+    })).catch((e: unknown) => e);
+    expect(pemErr).toBeInstanceOf(GrokBuildAccountError);
+    expect((pemErr as GrokBuildAccountError).message).not.toMatch(/MIIEvQ|\p{Cc}/u);
+    expect((pemErr as GrokBuildAccountError).message.length).toBeLessThanOrEqual(512);
+  });
+
+  it("does not treat a non-JSON body as evidence about a plan", async () => {
+    const fetch = async () => ({ ok: false, status: 403, text: async () => "<html>[plan_required]</html>" });
+    await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ message: "Grok Build answered 403.", planRequired: false });
+  });
+
   it("stops reading an account answer past the byte limit instead of buffering it whole", async () => {
     let pulled = 0, cancelled = false;
     const chunk = new Uint8Array(1024 * 1024);
@@ -123,5 +178,7 @@ describe("Grok Build plan refusals", () => {
     expect(refusesPlan("FREE_TIER_UPGRADE_REQUIRED")).toBe(true);
     expect(refusesPlan(undefined, "Cloud Agent is not available for free users.")).toBe(true);
     expect(refusesPlan("rate_limited", "Too many requests")).toBe(false);
+    expect(refusesPlan("RATE_LIMITED", "[plan_required]")).toBe(false);
+    expect(refusesPlan("PRO_USER_ONLY", "This model is not included in your weekly usage")).toBe(false);
   });
 });
