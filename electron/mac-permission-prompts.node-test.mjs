@@ -61,6 +61,10 @@ test("Show and tell suppresses macOS Accessibility and Screen Recording prompts 
   let helperProc;
   let promptsDisabled = true;
   let trusted = false;
+  const flagRead = Promise.withResolvers();
+  const spawned = Promise.withResolvers();
+  const firstAccess = Promise.withResolvers();
+  const logProcessed = Promise.withResolvers();
   class FakeWin {
     static getAllWindows() { return []; }
     constructor() {
@@ -69,7 +73,10 @@ test("Show and tell suppresses macOS Accessibility and Screen Recording prompts 
       this.webContents = Object.assign(new EventEmitter(), {
         mainFrame,
         sent: [],
-        send: (...args) => this.webContents.sent.push(args),
+        send: (...args) => {
+          this.webContents.sent.push(args);
+          if (args[0] === "point-card:access") firstAccess.resolve(args);
+        },
         getURL: () => mainFrame.url,
         setWindowOpenHandler() {},
       });
@@ -97,12 +104,22 @@ test("Show and tell suppresses macOS Accessibility and Screen Recording prompts 
     const stdout = new PassThrough();
     const stdin = Object.assign(new EventEmitter(), { write: (line) => commands.push(JSON.parse(line.trim())), end() {} });
     helperProc = Object.assign(new EventEmitter(), { stdout, stderr: new PassThrough(), stdin, kill() {} });
+    spawned.resolve(helperProc);
     return helperProc;
   };
   const point = createPointAndAsk({
     BrowserWindow: TrackedWin,
     screen: { getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1440, height: 900 }, workArea: { x: 0, y: 0, width: 1440, height: 900 } }] },
-    request: async () => new Response(JSON.stringify({ features: { pointAndAsk: true } }), { status: 200 }),
+    request: async () => {
+      const response = new Response(JSON.stringify({ features: { pointAndAsk: true } }), { status: 200 });
+      const readJson = response.json.bind(response);
+      response.json = async () => {
+        const data = await readJson();
+        queueMicrotask(() => flagRead.resolve());
+        return data;
+      };
+      return response;
+    },
     origin: () => "http://127.0.0.1:8799",
     available: () => true,
     helperPath: () => "/app/pointer-helper",
@@ -110,6 +127,7 @@ test("Show and tell suppresses macOS Accessibility and Screen Recording prompts 
     openAccessibility: () => { openedAccessibility += 1; },
     openScreenRecording: () => { openedScreen += 1; },
     permissionPromptsDisabled: () => promptsDisabled,
+    log: (line) => { if (line.includes("prompts-checked")) logProcessed.resolve(); },
     spawn,
     tmpdir: dir,
     env: {},
@@ -118,25 +136,24 @@ test("Show and tell suppresses macOS Accessibility and Screen Recording prompts 
   try {
     // Without Accessibility and with prompts disabled, the helper does not start (no Accessibility Allow chip).
     point.start();
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await flagRead.promise;
+    assert.equal(point.state().enabled, true);
+    assert.equal(point.running(), false);
     assert.equal(spawns, 0);
 
     // When Accessibility is already granted, Show and tell runs while suppressing Screen Recording prompts.
     trusted = true;
     point.syncPermissionPrompts();
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await spawned.promise;
     assert.equal(spawns, 1);
 
     helperProc.stdout.write(JSON.stringify({ type: "ready", protocol: 3, accessibility: true, screenRecording: false }) + "\n");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.deepEqual(
-      card.webContents.sent.findLast(([channel]) => channel === "point-card:access"),
-      ["point-card:access", { screenRecording: false, asked: true }],
-    );
+    assert.deepEqual(await firstAccess.promise, ["point-card:access", { screenRecording: false, asked: true }]);
 
     helperProc.stdout.write(JSON.stringify({ type: "allow" }) + "\n");
+    helperProc.stdout.write(JSON.stringify({ type: "log", message: "prompts-checked" }) + "\n");
     card.webContents.emit("ipc-message", { senderFrame: card.webContents.mainFrame }, "point-card:allow-screen");
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await logProcessed.promise;
     assert.equal(openedAccessibility, 0);
     assert.equal(openedScreen, 0);
     assert.equal(commands.some((cmd) => cmd.type === "ask-screen-access"), false);
