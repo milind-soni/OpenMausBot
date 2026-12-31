@@ -38,13 +38,16 @@ export type SignInFailure = { ok: false; status: number } & UserError;
 
 export interface EmailSignIn {
   enabled(): boolean;
-  /** `target`: the host the code signs in to, for the email's subject. Status 429: a code emailed earlier may still work. */
+  /** `target`: the host the code signs in to, for the email's subject. Status 429: a code emailed earlier may still work; 409: none does. */
   start(email: string, target?: string | null): Promise<{ ok: true } | SignInFailure>;
   verify(email: string, code: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
 }
 
 /** The account service counts the codes asked for an address in windows of this length. */
 const SEND_WINDOW_MS = 15 * 60_000;
+/** Not a 502 or 504: Cloudflare replaces their body with its own. */
+const NO_CODE_WORKS = 409;
+const MAX_REFUSED = 100;
 
 const NOT_WELCOME: SignInFailure = { ok: false, status: 403, ...userError("serverError.email.notAllowed") };
 const NOT_SENT: SignInFailure = { ok: false, status: 502, ...userError("serverError.email.notSent") };
@@ -88,6 +91,7 @@ export function createEmailSignIn(options: {
         refusedAt.delete(email);
         if (error instanceof ControlPlaneError && error.code === "email_not_sent") {
           for (const address of refusedAt.keys()) if (!newestRefused(address)) refusedAt.delete(address);
+          if (refusedAt.size >= MAX_REFUSED) refusedAt.delete(refusedAt.keys().next().value!);
           refusedAt.set(email, Date.now());
           return NOT_SENT;
         }
@@ -155,9 +159,9 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
 }
 
 function sendLimited(retryAfterMs: number, newestRefused: boolean): SignInFailure {
-  if (!retryAfterMs) return newestRefused ? NOT_SENT : { ok: false, status: 429, ...userError("serverError.email.tooMany") };
+  if (!retryAfterMs) return newestRefused ? { ...NOT_SENT, status: NO_CODE_WORKS } : { ok: false, status: 429, ...userError("serverError.email.tooMany") };
   const until = Date.now() + retryAfterMs;
-  if (newestRefused) return { ok: false, status: 502, ...userError("serverError.email.notSentLimited", { until, time: utcClock(until) }) };
+  if (newestRefused) return { ok: false, status: NO_CODE_WORKS, ...userError("serverError.email.notSentLimited", { until, time: utcClock(until) }) };
   return { ok: false, status: 429, ...userError("serverError.email.sendLimited", { until, time: utcClock(until) }) };
 }
 

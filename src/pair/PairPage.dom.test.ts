@@ -145,16 +145,17 @@ it("offers a signed-in browser no code before the page knows where it is", async
 
 const LIMITED = { status: 429, body: { error: "no new code was sent because too many were asked for; try again at 14:05 UTC", errorKey: "serverError.email.sendLimited", errorParams: { time: "14:05" } } };
 const NOT_SENT = { status: 502, body: { error: "the sign-in email could not be sent; try again in a moment", errorKey: "serverError.email.notSent" } };
+const NO_CODE = { error: "no code was sent: the last email failed, and too many were asked for; try again at 14:05 UTC", errorKey: "serverError.email.notSentLimited", errorParams: { time: "14:05" } };
 const SENT = { status: 200, body: { ok: true } };
 
-async function emailPage(...sends: Array<{ status: number; body: object }>) {
+async function emailPage(...sends: Array<{ status: number; body: object | string }>) {
   const posts: Array<[string, Record<string, unknown>]> = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const step = /auth\/email\/(start|verify)$/.exec(url)?.[1];
     if (!step) return descriptor({ label: "studio-box" });
     posts.push([step, JSON.parse(String(init?.body))]);
     const answer = step === "start" ? sends.shift()! : SENT;
-    return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+    return { ok: answer.status === 200, status: answer.status, json: async () => typeof answer.body === "string" ? JSON.parse(answer.body) : answer.body };
   }));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null, initialEmail: "ada@example.com" })));
   const settled = () => new Promise((done) => setTimeout(done, 20));
@@ -221,4 +222,18 @@ it("shows no code box when the first email did not go out, nor for another addre
   expect(page.codeBox()).toBeNull();
   await page.press("Send code");
   expect(page.codeBox()).toBeNull();
+});
+
+it.each([
+  ["the server's sentence", NO_CODE, "no code was sent: the last email failed, and too many were asked for; try again at 14:05"],
+  ["a plain sentence when a proxy replaced the answer's body", "<html><h1>409 Conflict</h1></html>", "No code was sent. Try again in 15 minutes."],
+])("over the send limit with no code that works, offers no box and shows %s", async (_case, body, sentence) => {
+  const page = await emailPage(SENT, NOT_SENT, { status: 409, body });
+  await page.press("Send code");
+  await page.press("Send a new code");
+  await page.press("Send code");
+  await page.press("Send code");
+  expect(page.codeBox()).toBeNull();
+  expect(page.text()).toContain(sentence);
+  expect(page.text()).not.toMatch(/409|We emailed/);
 });

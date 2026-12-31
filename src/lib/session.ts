@@ -168,9 +168,9 @@ export function newAttemptId(): string {
   return randomUuid();
 }
 
-function refusalText(body: unknown, res: Response): string {
+function refusalText(body: unknown, res: Response, wordless = `${res.status} ${res.statusText}`): string {
   const error = Reflect.get(Object(body), "error");
-  return serverErrorText(body, typeof error === "string" ? error : `${res.status} ${res.statusText}`);
+  return serverErrorText(body, typeof error === "string" ? error : wordless);
 }
 
 export async function pairWithCode(
@@ -220,7 +220,7 @@ export function cloudOwnerOf(session: unknown): string | null {
   return record.cloudHome === true && typeof record.owner === "string" && record.owner ? record.owner : null;
 }
 
-/** `limited`: the server asked to wait (429). A code emailed earlier may still work. */
+/** `limited`: the server asked to wait (429). A code emailed earlier may still work; after a 409 none does. */
 type EmailSignInResult = { ok: true } | { ok: false; error: string; limited?: true };
 
 async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof serverFetch): Promise<EmailSignInResult> {
@@ -234,7 +234,9 @@ async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: 
   }
   const parsed: unknown = await res.json().catch(() => ({}));
   if (res.ok) return { ok: true };
-  return { ok: false, error: refusalText(parsed, res), ...(res.status === 429 ? { limited: true as const } : {}) };
+  // A proxy with its own error pages drops the server's sentence.
+  const wordless = res.status === 409 ? t("pair.noCodeSent") : undefined;
+  return { ok: false, error: refusalText(parsed, res, wordless), ...(res.status === 429 ? { limited: true as const } : {}) };
 }
 
 export function startEmailSignIn(email: string, fetchImpl: typeof serverFetch = serverFetch): Promise<EmailSignInResult> {

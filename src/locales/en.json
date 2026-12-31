@@ -11829,6 +11829,7 @@
   "approvalMode.settingsNotSaved": "The approval level, memory setting, or model could not be saved, so this work was not started",
   "task.threadGone": "That thread is no longer available",
   "pair.unreachable": "could not reach the server ({error})",
+  "pair.noCodeSent": "No code was sent. Try again in 15 minutes.",
   "pair.intro.emailSent": "We emailed an 8-digit code to {email}. It works once and expires in ten minutes.",
   "pair.intro.email": "Enter your email and we will send you a one-time code.",
   "pair.intro.cloud": "To open the Cloud, choose {open} in the {app} app on your computer (Settings → {section}), or Use in your browser on your Plan page. Have a pairing code? Enter it below.",

@@ -96,7 +96,7 @@ describe("the exchange with the control plane", () => {
   });
 
   const SENT = null, REFUSED = { status: 503, error: "email_not_sent" }, BROKEN = { status: 500, error: "internal_error" };
-  const NO_CODE = { status: 502, errorKey: "serverError.email.notSentLimited", errorParams: { until: expect.any(Number) } };
+  const NO_CODE = { status: 409, errorKey: "serverError.email.notSentLimited", errorParams: { until: expect.any(Number) } };
   const MAYBE_A_CODE = { status: 429, errorKey: "serverError.email.sendLimited" };
   it.each([
     ["no code works after refused emails", [REFUSED, REFUSED, REFUSED], NO_CODE],
@@ -128,7 +128,7 @@ describe("the exchange with the control plane", () => {
       const signIn = createEmailSignIn({ allow: { admins: ["her@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
       stub.codeRefusals.push(REFUSED, { status: 429, error: "rate_limited" });
       await signIn.start("her@example.test");
-      expect(await signIn.start("her@example.test")).toMatchObject({ status: 502, errorKey: "serverError.email.notSent" });
+      expect(await signIn.start("her@example.test")).toMatchObject({ status: 409, errorKey: "serverError.email.notSent" });
     } finally {
       await stub.close();
     }
@@ -146,6 +146,24 @@ describe("the exchange with the control plane", () => {
       expect(await signIn.start("her@example.test")).toMatchObject(MAYBE_A_CODE);
     } finally {
       clock.mockRestore();
+      await stub.close();
+    }
+  });
+
+  it("remembers the newest hundred refused addresses", async () => {
+    const stub = await startControlPlaneStub();
+    try {
+      const signIn = createEmailSignIn({ allow: { admins: ["@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
+      for (let i = 0; i <= 100; i++) {
+        stub.codeRefusals.push(REFUSED);
+        await signIn.start(`p${i}@example.test`);
+      }
+      const limit = { status: 429, error: "rate_limited", retryAfter: 600 };
+      stub.codeRefusals.push(limit, limit, limit);
+      expect(await signIn.start("p0@example.test")).toMatchObject(MAYBE_A_CODE);
+      expect(await signIn.start("p1@example.test")).toMatchObject(NO_CODE);
+      expect(await signIn.start("p100@example.test")).toMatchObject(NO_CODE);
+    } finally {
       await stub.close();
     }
   });
