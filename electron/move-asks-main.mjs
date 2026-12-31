@@ -41,12 +41,13 @@ export function parseMoveAsks(value) {
  *   open(key: string): Promise<{ name: string, environmentId: string, session: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> } } | null>,
  *   places(): Promise<any[]>,
  *   begin(botId: string, key: string, code: { folder: string, said: string[] } | null): Promise<unknown>,
- *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
+ *   code(botId: string, key: string, words?: (key: string, params?: Record<string, string | number>) => string, moving?: boolean): Promise<{ goes: boolean, lines: string[], said?: string[], folder?: string } | null | undefined>,
  *   sold?(): boolean,
  *   copies?(): boolean,
  *   moving(botId: string): { key: string, name: string, refused?: string } | null,
  *   letGo(botId: string): void,
  *   refuses?(from: string, key: string): string | null,
+ *   unknown?(from: string, key: string): boolean,
  *   changed?(): void,
  *   lookMs?: number,
  *   now?(): number,
@@ -56,12 +57,13 @@ export function parseMoveAsks(value) {
  * }} deps `livesOn`: the key of the place the bot lives on, null when nobody could say. `open`: a place with its owner's
  * session. `places`: this computer and every other place of the person's own, as the card lists them. `begin` starts the move and
  * throws the sentence that refuses it; `code`: the folder whose project goes along, and the lines agreed to. `code`: what would be said of the bot's
- * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say.
+ * project now, `said` in the words a yes keeps; null, it has none; nothing, nobody could say. Its `moving`: nobody waits at a step.
  * `moving`: the move the bot is on and where to; `refused`, it stopped for good.
  * `sold`: a My Cloud can't be offered any more, as this account has one or is a team's. `copies`: it has one that takes no move of these bots, and they can be copied there.
- * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `changed`: the page asks again.
+ * `letGo`: a refused move is closed. `refuses`: why no move from the one place to the other begins now. `unknown`: nobody can say
+ * yet, as while the app starts: the yes waits for it. `changed`: the page asks again.
  */
-export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, copies = () => false, moving, letGo, refuses = () => null, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
+export function createMoveAsks({ journal, livesOn, open, places, begin, code: codeOf = async () => null, sold = () => false, copies = () => false, moving, letGo, refuses = () => null, unknown = () => false, changed = () => {}, lookMs = LOOK_MS, now = Date.now,
   timers = { set: (work, ms) => { const timer = setTimeout(work, ms); timer.unref?.(); return timer; }, clear: (timer) => clearTimeout(timer) }, log = () => {}, t = nativeText.englishText.t }) {
   const waits = new Map(), running = new Map(), tries = new Map();
   let closed = false;
@@ -103,12 +105,24 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
    * never stays behind quietly, and what the card did not say, as another folder or a secret in older commits, is said
    * first. The card then asks again, with that. */
   async function promised({ botId, bot, to, code }) {
-    const now = await codeOf(botId, to.key).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
+    const now = await codeOf(botId, to.key, undefined, true).catch((error) => { log(`move asks: the project was not read (${error?.message ?? error})`); });
     if (now === undefined) throw new Error(t("native.placeMove.notAPlace"));
     if (!now?.goes) throw stays(bot, now);
     const fresh = codeFresh(now, list(code.said), LINE);
     if (fresh.length) throw new Error(fresh.join(" "));
-    return { folder: now.folder, said: now.said };
+    // The move holds what it finds against the card's own lines too, but for one that was cut.
+    return { folder: now.folder, said: [...new Set([...now.said, ...list(code.said).filter((line) => line.length < LINE)])] };
+  }
+
+  /** Nobody can say yet whether this move may begin, and it hasn't been a week. */
+  const tooEarly = (entry) => unknown(entry.at, entry.to.key) && now() - (entry.at0 ?? 0) <= GIVE_UP_MS;
+  /** What is left to do when the card's move, which has not begun, must not any more: the person wrote since, or cancelled.
+   * Null while the card still says that it moves. */
+  async function ended(entry) {
+    const answer = await say(entry.at, entry, { act: "go" });
+    if (!answer) return { done: () => again(entry) };
+    if (gone(answer)) return { done: () => tell(entry, { act: "cancel" }) };
+    return answer.ok && answer.body?.ask?.state === "moving" ? null : { done: () => drop(entry.id) };
   }
 
   /** Each returns how long to wait before it is looked at again, or nothing once it wrote the next step down. */
@@ -124,25 +138,41 @@ export function createMoveAsks({ journal, livesOn, open, places, begin, code: co
       if (!answer.ok) throw Object.assign(new Error(typeof answer.body?.error === "string" ? answer.body.error : t("native.placeMove.refused.gone")), { said: true });
       return undefined;
     },
-    /** Until the bot is done answering; a message the person wrote meanwhile, or Cancel, ends it here. */
+    /** Until the bot is done answering, and until it is known whether the move may begin; a message the person wrote
+     * meanwhile, or Cancel, ends it here. */
     async wait(entry) {
-      const answer = await say(entry.at, entry, { act: "go" });
+      const early = tooEarly(entry), answer = await say(entry.at, entry, { act: "go", ...(early ? { wait: true } : {}) });
       if (!answer) return again(entry);
       if (gone(answer)) return tell(entry, { act: "cancel" });
       const state = answer.ok ? answer.body?.ask?.state : null;
+      if (state === "waiting" && early) return again(entry);
       if (state === "waiting") { tries.delete(entry.id); return lookMs; }
-      return state === "moving" ? next(entry, "start") : drop(entry.id);
+      // The week a place may stay unknown is one, whichever step waits for it.
+      return state === "moving" ? (unknown(entry.at, entry.to.key) ? put({ ...entry, phase: "start" }) : next(entry, "start")) : drop(entry.id);
     },
+    /** The card says the bot moves, and nothing of it has begun. This app may have been closed since: the card is asked
+     * again before it does. */
     async start(entry) {
-      if (await livesOn(entry.botId) === entry.to.key) return next(entry, "arrive");
+      const lives = await livesOn(entry.botId);
+      if (lives === entry.to.key) return next(entry, "arrive");
       const going = moving(entry.botId);
       if (going && !going.refused) {
         return going.key === entry.to.key ? next(entry, "move") : tell(entry, { act: "refused", error: t("native.placeMove.refused.elsewhere", { bot: entry.bot, other: going.name }) });
       }
+      // Moved by hand meanwhile, to some other place: the yes was to a move from where it was.
+      if (lives !== null && lives !== entry.at) return tell(entry, { act: "cancel" });
+      const over = await ended(entry);
+      if (over) return over.done();
+      // A place that is still not known after a week is refused below, so the card asks again.
+      if (tooEarly(entry)) return again(entry);
       try {
         const no = refuses(entry.at, entry.to.key);
         if (no) throw new Error(no);
-        await begin(entry.botId, entry.to.key, entry.code ? await promised(entry) : null);
+        const code = entry.code ? await promised(entry) : null;
+        // Reading a project takes a while, in which the person may have said no.
+        const late = code && await ended(entry);
+        if (late) return late.done();
+        await begin(entry.botId, entry.to.key, code);
       } catch (error) { return tell(entry, { act: "refused", error: said(error).slice(0, 500) }); }
       return next(entry, "move");
     },

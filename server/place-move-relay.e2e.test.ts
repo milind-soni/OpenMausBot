@@ -62,6 +62,8 @@ let main: Main;
 let grants = 0;
 /** Whether the Admin lets this person's bots move to My Cloud. */
 let cloudTakes = true;
+/** Whether main knows the account, and with it My Cloud. */
+let cloudKnown = true;
 /** How far main's own clock runs ahead. */
 let skew = 0;
 
@@ -110,7 +112,7 @@ function wire(): Main {
   const moves = installPlaceMove({
     ipcMain: { handle: (channel: string, handler: (...args: any[]) => unknown) => { handlers.set(channel, handler); } }, cloudPage: () => "local",
     localRequest, fetch: windowFetch, ownPlaces: () => own, installation: async () => installationOf(laptopEnv),
-    cloud: () => ({ origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } }), cloudTakes: () => cloudTakes,
+    cloud: () => (cloudKnown ? { origin: fx.cloudBase, open: () => session.open(), done: () => { void session.end(); } } : null), cloudTakes: () => cloudTakes,
     journal: file("relay-moves.json"), sendState: (name: string) => file(name), log: (line: string) => { logs += `[main] ${line}\n`; }, lookMs: 50, now: () => Date.now() + skew,
     // A place out of reach is looked for again after a quarter of a second, not of a minute.
     timers: { set: (work: () => void, ms: number) => setTimeout(work, Math.min(ms, 250)), clear: clearTimeout },
@@ -176,7 +178,7 @@ beforeAll(async () => {
   await placesKnown();
 }, hostTimeout(240_000));
 afterAll(async () => { main?.close(); await fx?.close(); });
-afterEach((context) => { down.clear(); cloudTakes = true; if (context.task.result?.state === "fail") console.log(logs.slice(-4000), fx.logs().slice(-4000)); });
+afterEach((context) => { down.clear(); cloudTakes = true; cloudKnown = true; if (context.task.result?.state === "fail") console.log(logs.slice(-4000), fx.logs().slice(-4000)); });
 
 it("My Cloud, the servers and this computer each say they take part in a move of one bot, as nobody else can sign in to them", async () => {
   for (const base of [fx.cloudBase, garage.base, studio.base, fx.desktopBase]) expect((await described(base)).capabilities.botMove, base).toBe(base === fx.desktopBase ? 2 : 1);
@@ -290,6 +292,25 @@ it("a move to My Cloud begins only while the Admin lets this person's bots move 
   cloudTakes = false;
   await moveTo(bot, "computer");
   expect(await where(bot.id)).toBe("computer");
+}, hostTimeout(600_000));
+
+it("Try again starts a move to My Cloud that stopped only once the Admin's word is known, and that it may begin", async () => {
+  const { bot } = await onGarage("Tess");
+  main.beforeJournalWrite = (value) => { for (const move of value.moves) if (move.bot.id === bot.id && move.phase === "copy") move.stopped = true; };
+  await main.page("place-move:start", bot.id, "cloud");
+  await settled(bot.id, ["refused"]);
+  main.beforeJournalWrite = null;
+  for (const known of [false, true]) {
+    [cloudKnown, cloudTakes] = [known, false];
+    for (const only of [bot.id, undefined]) await main.page("place-move:retry", only);
+    await sleep(1_000);
+    expect([view(bot.id)?.state, await where(bot.id)], known ? "not allowed" : "not known").toEqual(["refused", "garage"]);
+  }
+  cloudTakes = true;
+  await main.page("place-move:retry", bot.id);
+  await settled(bot.id, ["done"]);
+  expect(await where(bot.id)).toBe("cloud");
+  await main.page("place-move:seen", bot.id);
 }, hostTimeout(600_000));
 
 it("this computer sleeps half-way: the server's hold lapses, the bot goes on working there and is never stranded; on waking the move carries what it did meanwhile", async () => {

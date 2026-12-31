@@ -607,6 +607,7 @@ describe("CI outputs", () => {
       "server/home-computer-leaving.e2e.test.ts",
       "server/place-move-home-computer.e2e.test.ts",
       "server/place-move-relay.e2e.test.ts",
+      "server/move-unwritten-bot.e2e.test.ts",
       "server/places-elsewhere.e2e.test.ts",
       "server/question-routing.e2e.test.ts",
       "server/team-protocol.e2e.test.ts",

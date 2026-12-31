@@ -98,6 +98,12 @@ describe("at the computer itself (Terminal)", () => {
     expect(container.querySelector("code")?.textContent).toBe("(export CLAUDE_CONFIG_DIR='/x/.claude-work'; 'claude' 'auth' 'login')");
   });
 
+  it("names PowerShell on Windows, the one shell the server's command there runs in", () => {
+    render(claude({}, { claudeAccount: { configDir: "", signInCommand: "& { & 'C:\\Users\\a b\\.local\\bin\\claude.exe' 'auth' 'login' }", signInShell: "powershell", isDefault: true } }));
+    expect(text()).toContain("Run this in PowerShell.");
+    expect(text()).not.toContain("any terminal");
+  });
+
   it("opens Terminal, waits for the account to show up, and reports the sign-in", async () => {
     const onDone = vi.fn();
     fixture.api.mockResolvedValueOnce({ ok: true });

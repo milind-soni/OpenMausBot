@@ -78,6 +78,25 @@ it("never opens a local terminal to install on a paired remote server", () => {
   expect(host.textContent).toContain("the machine it runs on, not this device");
 });
 
+it("says OpenCode is free, shows how much of its download has arrived, and offers to try again when it fails", async () => {
+  const opencode: InstanceInfo = {
+    ...engine, instanceId: "opencode", driverKind: "opencodeGo", displayName: "OpenCode",
+    install: { platform: "linux", server: { standalone: { version: "1.19.4", downloadBytes: 79_667_571 } } },
+  };
+  let answer!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn((_path: string, init?: RequestInit) => init?.method === "POST"
+    ? new Promise<Response>((resolve) => { answer = resolve; })
+    : Promise.resolve(new Response(JSON.stringify({ installing: true, step: { phase: "downloading", bytes: 30_000_000, total: 79_667_571 } })))));
+  mount(createElement(EngineSetup, { instance: opencode }));
+  expect(host.textContent).toContain("Free models, no account needed.");
+  await act(async () => button("Install OpenCode here").click());
+  await act(async () => {});
+  expect(host.textContent).toContain("Downloading… 30 of 80 MB");
+  await act(async () => answer(new Response(JSON.stringify({ error: "The OpenCode download stopped partway." }), { status: 500 })));
+  expect(host.textContent).toContain("The OpenCode download stopped partway.");
+  expect(button("Try again")).toBeDefined();
+});
+
 it("says plainly when the engine now runs the copy the app installed", async () => {
   const opencode: InstanceInfo = {
     ...engine, instanceId: "opencode", driverKind: "opencodeGo", displayName: "OpenCode",

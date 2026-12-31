@@ -454,6 +454,21 @@ describe("Codex generateMemoryText (fake CLI)", () => {
     expect(usage).toEqual([expect.objectContaining({ model: "gpt-fake-default" })]);
   });
 
+  it("shows a ChatGPT login OpenAI refused as signed out, so its sign-in runs again, and never an API key", async () => {
+    chatgptLogin();
+    const refused = await create({ FAKE_CODEX_TEXT_MODE: "signed-out" });
+    await expect(refused.snapshot()).resolves.toMatchObject({ authenticated: true });
+    await expect(refused.generateMemoryText!("hello")).rejects.toThrow(/sign in again/);
+    await expect(refused.snapshot()).resolves.toMatchObject({ authenticated: false });
+    signIn({ tokens: { refresh_token: "another-fixture" } });
+    await expect(refused.snapshot(), "a new login").resolves.toMatchObject({ authenticated: true });
+    await refused.dispose();
+    apiKeyLogin();
+    const keyed = await create({ FAKE_CODEX_TEXT_MODE: "signed-out" });
+    await expect(keyed.generateMemoryText!("hello")).rejects.toThrow(/sign in again/);
+    await expect(keyed.snapshot()).resolves.toMatchObject({ authenticated: true });
+  });
+
   it("runs only once when the bot's own model is refused, or the call failed for another reason", async () => {
     chatgptLogin();
     const refusing = await create({ FAKE_CODEX_LUNA: "1", FAKE_CODEX_TEXT_REFUSE: "gpt-fake-default" });

@@ -642,13 +642,17 @@ async function playOneShot(prompt: string): Promise<void> {
     }, code);
   };
   // The server's connection check (server/engine-check.ts) stays out of every turn and one-shot capture and knob
-  // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it.
+  // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it,
+  // and FAKE_CLAUDE_SIGNED_OUT_FILE refuses it as signed out while that file exists.
   if (prompt.startsWith("This is a connection check.")) {
     if (process.env.FAKE_CLAUDE_CHECK_LOG) appendFileSync(process.env.FAKE_CLAUDE_CHECK_LOG, `${JSON.stringify({ prompt })}\n`);
     if (process.env.FAKE_CLAUDE_CHECK === "hang") await new Promise(() => setInterval(() => {}, 1 << 30));
     if (process.env.FAKE_CLAUDE_CHECK === "fail") {
       process.stderr.write("fake connection check failed\n");
       await replyText("fake connection check failed", 1, null);
+    }
+    if (process.env.FAKE_CLAUDE_SIGNED_OUT_FILE && existsSync(process.env.FAKE_CLAUDE_SIGNED_OUT_FILE)) {
+      await replyText("Not logged in \u00b7 Please run /login", 1, null);
     }
     await replyText("OK", 0, null);
   }

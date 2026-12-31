@@ -10,9 +10,12 @@ import { json } from "../harness/http.ts";
 import type { ManagedDesktopPolicy } from "../managed-policy.ts";
 import { mcpOAuthRedirectUri, type McpOAuthManager } from "../mcp-oauth.ts";
 import type { LentMcp } from "../lent-mcp.ts";
+import { orPending } from "../mcp-long-test.ts";
 import { listMcpServers } from "../mcp-registry.ts";
+import { redactSecretsInText } from "../redact.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { applyMcpChange, otherBotsGiven, showMcpActivity, type InternalMcpDeps } from "../routes/internal-mcp.ts";
+import { serverLine } from "../server-lines.ts";
 import type { BotRecord, Store } from "../store.ts";
 import { workspaceDir } from "../workspace.ts";
 import type { McpConfig } from "./mcp-config.ts";
@@ -76,7 +79,14 @@ export function createMcpChat(deps: McpChatDeps) {
   });
 
   async function resolveAndSendMcp(res: ServerResponse, args: { botId: string; threadId: string; requestId: string; behavior: string }, ownerReview: boolean): Promise<boolean> {
-    const outcome = await mcpRequests.respond(args, ownerReview);
+    const work = mcpRequests.respond(args, ownerReview);
+    if (await orPending(work) === "pending") {
+      const name = store.messagesFor(args.threadId).find((message) => message.card?.requestId === args.requestId)?.card?.mcpRequest?.name ?? "";
+      json(res, 200, { ok: true, pending: true, notice: serverLine(threadLanguage(args.threadId), "server.mcp.card.testing", { name }) });
+      await work.catch((error: unknown) => console.warn(`mcp card: could not settle the answer: ${redactSecretsInText(String(error))}`));
+      return true;
+    }
+    const outcome = await work;
     if (!outcome) return false;
     json(res, outcome.status, outcome.body);
     return true;

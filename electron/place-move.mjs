@@ -43,7 +43,7 @@ import { homedir } from "node:os";
 import { createCloudSend } from "./cloud-send.mjs";
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import { folderName, shownFolder } from "./move-lending.mjs";
-import { createTeamMove, ownHold, parseTeamMoves } from "./team-move.mjs";
+import { createTeamMove, NOTHING_TO_MOVE, ownHold, parseTeamMoves } from "./team-move.mjs";
 import nativeText from "./native-text.cjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -436,6 +436,13 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       return bot;
     }
 
+    /** Refused before anything is held or copied: a bot the list of what goes along leaves out would never be made there. */
+    async function goesAlong() {
+      const listed = await source.read(`/api/cloud-send?move=1&scope=${await scope()}`).then(answer);
+      if (!listed.ok) throw noAnswer(fromKey, listed.status);
+      if (!list(listed.body?.items).some((item) => item?.kind === "bot" && item.id === botId)) throw coded("nothing", NOTHING_TO_MOVE, { final: true, refusal: { code: "nothing", params: {} } });
+    }
+
     /** Refused before anything is copied: a bot too big to carry, or one the destination has no room for. */
     async function fits() {
       const measured = await call(here, "GET", `${route}/size`);
@@ -692,6 +699,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       prepare: () => step(async () => {
         await movable();
         await bothMoveBots();
+        await goesAlong();
         const sized = moveOf(botId)?.sized ? {} : { sized: await fits() };
         await code?.prepare();
         return sized;
