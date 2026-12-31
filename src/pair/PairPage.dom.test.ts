@@ -52,6 +52,30 @@ it("tells a signed-out visitor of an unnamed server no host name, version or OS"
   expect(host.textContent).not.toMatch(/Version /);
 });
 
+const IN_TERMINAL = "Enter the code shown in the terminal where MausBot is running.", FROM_SERVER = "Enter the pairing code from the server.";
+it.each([
+  ["openmausbot, or serve with a way in, in a terminal", { selfUpdate: "operator", install: "npx", terminalStart: true }, "http://127.0.0.1:8799", IN_TERMINAL, "On the server, run npx openmausbot pair"],
+  ["the same on another port", { selfUpdate: "operator", install: "npx", terminalStart: true }, "http://127.0.0.1:9100", IN_TERMINAL, "run npx openmausbot pair --port 9100"],
+  ["the same, opened from another computer", { selfUpdate: "operator", install: "npx", terminalStart: true }, "http://192.168.1.20:9100", FROM_SERVER, "run npx openmausbot pair --port 9100"],
+  ["the same, through a proxy whose port is not the server's", { selfUpdate: "operator", install: "npx", terminalStart: true }, "https://maus.example.com:8443", FROM_SERVER, "On the server, run npx openmausbot pair"],
+  ["serve with no way in, serve --no-pair or a service", { selfUpdate: "operator", install: "npx" }, "http://127.0.0.1:9100", FROM_SERVER, "run npx openmausbot pair --port 9100"],
+  ["a checkout", { selfUpdate: "operator", install: "source" }, "http://127.0.0.1:8799", FROM_SERVER, "run pnpm omb pair"],
+  ["Docker Compose", { selfUpdate: "operator", install: "docker" }, "http://localhost:8080", FROM_SERVER, "run docker compose exec omb openmausbot pair"],
+  ["the Podman service", { selfUpdate: "operator", install: "podman-service" }, "http://127.0.0.1:9100", FROM_SERVER, "run podman exec -it openmausbot openmausbot pair"],
+  ["the desktop app", { selfUpdate: "desktop-managed" }, "http://127.0.0.1:8799", FROM_SERVER, "make one in Settings → Devices."],
+])("tells a new browser where its code is, and what makes one: %s", async (_case, capabilities, address, intro, noCode) => {
+  const { protocol, hostname, port, origin } = new URL(address);
+  vi.stubGlobal("location", { protocol, hostname, port, origin, search: "" });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "", capabilities })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null, reason: "unauthorized: this browser is not signed in", reasonKey: "serverError.auth.browserNotSignedIn" })));
+  const hint = () => [...host.querySelectorAll("form p")].at(-1)?.textContent;
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain(intro);
+    expect(hint()?.endsWith(noCode), hint()).toBe(true);
+  });
+  expect(host.textContent).not.toContain("unauthorized");
+});
+
 it("says the version and OS, as before, when the server sends them", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box", platform: "linux" })));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
@@ -117,4 +141,84 @@ it("offers a signed-in browser no code before the page knows where it is", async
   expect(host.querySelector("form")).toBeNull();
   answer(descriptor({ label: "studio-box" }));
   await vi.waitFor(() => expect(host.querySelector<HTMLInputElement>("#pair-code")?.value).toBe("ABCD-EFGH-JK23"));
+});
+
+const LIMITED = { status: 429, body: { error: "no new code was sent because too many were asked for; try again at 14:05 UTC", errorKey: "serverError.email.sendLimited", errorParams: { time: "14:05" } } };
+const NOT_SENT = { status: 502, body: { error: "the sign-in email could not be sent; try again in a moment", errorKey: "serverError.email.notSent" } };
+const SENT = { status: 200, body: { ok: true } };
+
+async function emailPage(...sends: Array<{ status: number; body: object }>) {
+  const posts: Array<[string, Record<string, unknown>]> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    const step = /auth\/email\/(start|verify)$/.exec(url)?.[1];
+    if (!step) return descriptor({ label: "studio-box" });
+    posts.push([step, JSON.parse(String(init?.body))]);
+    const answer = step === "start" ? sends.shift()! : SENT;
+    return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+  }));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null, initialEmail: "ada@example.com" })));
+  const settled = () => new Promise((done) => setTimeout(done, 20));
+  const press = async (label: string) => {
+    flushSync(() => [...host.querySelectorAll("button")].find((button) => button.textContent === label)!.click());
+    await settled();
+  };
+  const type = async (id: string, value: string) => {
+    const field = host.querySelector<HTMLInputElement>(id)!;
+    flushSync(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await settled();
+  };
+  await settled();
+  return { posts, press, type, codeBox: () => host.querySelector("#signin-code"), text: () => host.textContent ?? "" };
+}
+
+it("over the send limit, a person signs in with a code they already have, and nothing claims a new one was sent", async () => {
+  const replace = vi.spyOn(window.location, "replace").mockImplementation(() => {});
+  const page = await emailPage(LIMITED);
+  await page.press("Send code");
+  expect(page.text()).toContain("no new code was sent because too many were asked for; try again at 14:05");
+  expect(page.text()).not.toContain("We emailed");
+  await page.type("#signin-code", "12345678");
+  await page.press("Sign in");
+  expect(page.posts).toEqual([["start", { email: "ada@example.com" }], ["verify", expect.objectContaining({ email: "ada@example.com", code: "12345678" })]]);
+  expect(replace).toHaveBeenCalledOnce();
+  replace.mockRestore();
+});
+
+it("a new code refused by the send limit leaves the code box for the one sent before", async () => {
+  const page = await emailPage(SENT, LIMITED);
+  await page.press("Send code");
+  await page.press("Send a new code");
+  await page.press("Send code");
+  expect(page.codeBox()).not.toBeNull();
+  expect(page.text()).toContain("no new code was sent");
+  expect(page.text()).toContain("We emailed an 8-digit code to ada@example.com");
+});
+
+it("a new code refused by a mail failure offers no box for the cancelled one, nor says later that it was emailed", async () => {
+  const page = await emailPage(SENT, NOT_SENT, LIMITED);
+  await page.press("Send code");
+  await page.press("Send a new code");
+  await page.press("Send code");
+  expect(page.codeBox()).toBeNull();
+  expect(page.text()).toContain("the sign-in email could not be sent");
+  expect(page.text()).not.toContain("We emailed");
+  await page.press("Send code");
+  expect(page.codeBox()).not.toBeNull();
+  expect(page.text()).not.toContain("We emailed");
+});
+
+it("shows no code box when the first email did not go out, nor for another address", async () => {
+  const page = await emailPage(NOT_SENT, LIMITED, NOT_SENT);
+  await page.press("Send code");
+  expect(page.text()).toContain("the sign-in email could not be sent");
+  expect(page.codeBox()).toBeNull();
+  await page.press("Send code");
+  expect(page.codeBox()).not.toBeNull();
+  await page.type("#signin-email", "bob@example.com");
+  expect(page.codeBox()).toBeNull();
+  await page.press("Send code");
+  expect(page.codeBox()).toBeNull();
 });

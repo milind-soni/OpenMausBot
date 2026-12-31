@@ -83,6 +83,8 @@ export function recordsText(source: string, text: string, max = 48_000): string 
 }
 
 export const CARD_RECORDS_SOURCE = "a card shown to the person in this chat, built from their mail, calendar or other bots' work; not your own words";
+export const SUGGESTION_RECORDS_SOURCE =
+  "a suggestion you made to the person in this chat, from what was said here; when you made it, nothing in it had been done";
 /** The app's own tip: say so, so the bot neither disowns it as a stranger's message nor calls it suspicious when asked about it. */
 export const SETUP_RECORDS_SOURCE =
   "a tip MausBot (the app) itself showed to the person in this chat, labelled as such; genuine, not your own words and not from a stranger. Jev (typesafe.ai) and Cloudflare Workers AI are helper-model services whose key is added in Settings";

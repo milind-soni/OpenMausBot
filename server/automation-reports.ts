@@ -114,6 +114,7 @@ type Waiting =
   | { kind: "card"; run: RoutineRun; threadId: string; messageId: string };
 
 export interface AutomationReportDeps {
+  allowReport?(run: RoutineRun): boolean;
   store: Pick<Store, "activePath" | "appendMessage" | "bot" | "botByThread" | "message" | "messagesFor" | "onChange" | "patchMessage" | "patchTask" | "taskByThread">;
   routines(): Pick<RoutineManager, "listRuns" | "noteReport" | "runForThread"> | null;
   /** A turn runs or settles in this conversation. */
@@ -363,6 +364,10 @@ export function createAutomationReports(deps: AutomationReportDeps) {
       return true;
     }
     if (deps.busy(target.bot.id, target.threadId)) return false;
+    if (line.kind==="reply" && deps.allowReport?.(run)===false) {
+      deps.routines()?.noteReport(run.id,{state:"quiet"});
+      return true;
+    }
     if (line.kind === "card") {
       writeCopy(line, target);
       return true;
@@ -530,6 +535,11 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     runSettled(run: RoutineRun, turnId?: string): void {
       if (run.status !== "completed" && run.status !== "running" && run.status !== "waiting") marks.delete(run.id);
       if (run.target !== "bot" || run.status !== "completed" || !run.threadId) return;
+      if (deps.allowReport?.(run)===false) {
+        marks.delete(run.id);
+        deps.routines()?.noteReport(run.id,{state:"quiet"});
+        return;
+      }
       if (run.deliver === "brief") {
         marks.delete(run.id);
         return deps.brief?.(run, turnId);

@@ -23,6 +23,10 @@ export const WEB_PAGES_USE_BROWSER =
   "This app's window does not take a bot's background input on this desktop: Chromium, Chrome and Electron apps only listen to the person's own mouse and keyboard. For a website, use your own browser: if select_computer offers browser, select it and end your turn. For a native app, act on an element from get_window_state with its element_token. Do not switch to delivery_mode \"foreground\" just to get around this; that takes the person's mouse and keyboard. " +
   PLAIN_WORDS;
 
+export const NO_TYPING_WHILE_LOCKED =
+  "Nothing was typed: locked_input is not allowed here, because a bot never types on this computer while its screen is locked. " +
+  "Call again without locked_input. If the screen is locked, ask the person to unlock it.";
+
 const REFUSAL_CODE = "browser_consent_required";
 const NOT_BOUND = "client_not_bound";
 
@@ -71,10 +75,14 @@ export function localComputerCallQuery(frame: unknown): Record<string, string> {
   return { ...(app ? { app } : {}), ...(site ? { site } : {}) };
 }
 
-/** The calls this computer's driver gets in a form of its own. Only on Windows: there foreground text is typed one
- * character at a time, and a click whose after-check failed is answered as the sent click it was. */
+/** The calls this computer's driver does not get as they came. `locked_input` (cua-driver 0.71, macOS) types under the
+ * lock screen, so it is refused. On Windows foreground text is typed one character at a time, and a click whose
+ * after-check failed is answered as the sent click it was. */
 export function localComputerRelay(platform: string) {
   return (call: ToolCall, child: ChildCalls): Promise<unknown> | null => {
+    if (call.arguments.locked_input !== undefined && call.arguments.locked_input !== false) {
+      return Promise.resolve({ content: [{ type: "text", text: NO_TYPING_WHILE_LOCKED }], isError: true });
+    }
     if (platform !== "win32") return null;
     if (typesInOneBurst(platform, child.driverVersion, call.name, call.arguments)) {
       return typeOneCharacterAtATime(child.call, call.arguments as ToolCall["arguments"] & { text: string });

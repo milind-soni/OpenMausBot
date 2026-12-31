@@ -216,7 +216,10 @@ export function createCloudAccounts({ active, saved, client, makeClient, origin,
       const entry = startAdding();
       entry.browser = true;
       browserResult = null;
-      return entry.client.begin().then((state) => ({ outcome: state.status === "connecting" ? "browser" : "failed", ...(state.enrollment ? { code: state.enrollment.userCode } : {}) }));
+      return entry.client.begin().then((state) => {
+        if (state.status !== "connecting") return { outcome: ["unreachable", "rate-limited"].includes(state.failure) ? state.failure : "failed" };
+        return { outcome: "browser", ...(state.enrollment ? { code: state.enrollment.userCode } : {}) };
+      });
     },
     addReopen: () => adder?.client.reopen().then(() => {}) ?? Promise.resolve(),
     /** How the browser's way ended, once: that account is in use now, was kept while a move finishes, or was in use already, so

@@ -2,9 +2,9 @@
 // the two manifests (GET /api/cloud-send/manifest), each conversation's rows, its owner's lines and its visible path
 // (this computer's /api/cloud-send/chats/ids against My Cloud's /chats/verify), the attachments the rows name, and each
 // credential's fingerprint under a fresh nonce (this computer's private port against My Cloud's /verify-secrets).
-import { randomBytes } from "node:crypto";
-import { EMPTY, writtenWhole } from "./cloud-send-parts.mjs";
-import { fileArrived } from "./cloud-send-kinds.mjs";
+import { createHash, randomBytes } from "node:crypto";
+import { AUTOMATION_KINDS, EMPTY, unchangedThere, writtenWhole } from "./cloud-send-parts.mjs";
+import { fileArrived, foldFor, loose } from "./cloud-send-kinds.mjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const list = (value) => (Array.isArray(value) ? value : []);
@@ -142,10 +142,12 @@ export function roomsRemovedThere(here, there, chats) {
  * setting it sent once (`settled`) and My Cloud cleared since, nor a thing it left
  * whole because My Cloud holds its own under another key or leaves it out of its list (a login of the same account, an
  * automation My Cloud already holds).
+ * In a repair (cloud-send.mjs `send`), only what is the bots' own is checked, less their automations, and what My Cloud
+ * changed since the older move is not missing.
  * Left out: what was removed on My Cloud (`removed`, by key, `room:<id>` or conversation id), what this computer never
  * sends (`skip`), and a room no bot of which goes, with its conversations (roomsThatGo).
  */
-export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = false, removed = new Set(), skip = new Set(), settled = {} } = {}) {
+export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = false, repair = false, removed = new Set(), skip = new Set(), settled = {} } = {}) {
   const gaps = { items: [], parts: [], memory: [], rooms: [], connections: [], conversations: [], files: [], runs: [], journal: [], learned: [], teams: [], settings: [] };
   if (!record(here) || !record(there)) return null;
   const theirs = new Map(list(there.items).map((item) => [item.key, item]));
@@ -153,6 +155,8 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
   const carried = new Set();
   for (const item of list(here.items)) {
     if (removed.has(item.key) || skip.has(item.key) || (item.bot && (removed.has(`bot:${item.bot}`) || skip.has(`bot:${item.bot}`)))) continue;
+    // A repair is of some bots: what is the person's own, and the automations, go with the top-up after it.
+    if (repair && (AUTOMATION_KINDS.includes(item.kind) || (item.kind !== "bot" && !item.bot))) continue;
     // A Cloud too old to take saved secrets by id is sent none.
     if (item.kind === "secret" && there.vault !== 1) continue;
     carried.add(item.key);
@@ -161,6 +165,7 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
     if (!on) { if (!(copy && own[item.key]?.length)) gaps.items.push({ key: item.key, kind: item.kind, label: item.label }); continue; }
     // Logins and 1Password are compared by their secrets' fingerprints, never by when they changed.
     if (item.kind === "login" || item.kind === "1password" || item.kind === "secret") continue;
+    const theirsNow = (part) => (on.parts?.[part] ?? EMPTY) !== item.parts[part] && !unchangedThere(sent[item.key]?.[part], on.parts?.[part] ?? EMPTY);
     const differs = Object.entries(item.parts ?? {}).filter(([part, hash]) => {
       const cloud = on.parts?.[part] ?? EMPTY;
       const pair = sent[item.key]?.[part];
@@ -168,6 +173,7 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
       // A copy leaves a part as My Cloud's own (`theirs`, cloud-send-parts.mjs settleDiffering), and never carries the Chief.
       // A skill goes whole, so while one part is My Cloud's own the copy holds the rest back too.
       if (copy && (part === "chief" || own[item.key]?.includes(part) || (writtenWhole(item.kind) && own[item.key]?.length))) return false;
+      if (repair && (part === "chief" || theirsNow(part) || (writtenWhole(item.kind) && Object.keys(item.parts).some(theirsNow)))) return false;
       return hash !== cloud && !(Array.isArray(pair) && (pair[0] === hash || pair[1] !== cloud));
     }).map(([part]) => part);
     if (differs.length) gaps.parts.push({ key: item.key, label: item.label, parts: differs });
@@ -206,13 +212,14 @@ export function manifestGaps(here, there, { sent = {}, theirs: own = {}, copy = 
     // A copy sends a conversation's setting once: one cleared on My Cloud since is My Cloud's (`settled`).
     if (Object.keys(record(head.settings) ? head.settings : {}).some((key) => (!record(held.settings) || held.settings[key] === undefined) && !(copy && settled[head.threadId]?.includes(key)))) gaps.settings.push(head.threadId);
   }
-  const files = new Map(list(there.files).map((file) => [file.path, file]));
+  const files = new Map(list(there.files).map((file) => [file.path, file])), fold = loose(foldFor(here, there));
   for (const file of list(here.files)) {
     const bot = /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u.exec(file.path)?.[1];
-    if (bots.has(bot) && !fileArrived(file, files)) gaps.files.push(file.path);
+    if (bots.has(bot) && !fileArrived(file, files, fold)) gaps.files.push(file.path);
   }
   const runs = new Set(list(there.runs).map((run) => run.id));
   for (const run of list(here.runs)) if (carried.has(`routine:${run.routine}`) && !runs.has(run.id)) gaps.runs.push(run.id);
+  if (repair) Object.assign(gaps, { learned: [], teams: [], connections: [] });
   return gaps;
 }
 
@@ -387,7 +394,7 @@ const BOT_FILE = /^(?:workspaces|task-workspaces)\/([\w-]{1,128})\//u;
  * answering (createPatience). `onStep({ step, done, total, bots, until? })`: which step it is at, how far, and until when
  * it waits for My Cloud. `refuse(answer, message)`: the error a refusal of My Cloud's is.
  */
-export async function moveCheck({ session, copy = false, kept, persist, localJson, handoff, scoped = (route) => route, now = Date.now, sleep, patience: pace = {}, stopped, takesMove, refuse = null, onStep = () => {} }) {
+export async function moveCheck({ session, copy = false, repair = false, kept, persist, localJson, handoff, scoped = (route) => route, now = Date.now, sleep, patience: pace = {}, stopped, takesMove, refuse = null, onStep = () => {} }) {
   let bots = 0, at = null;
   const step = (name, done = 0, total = 0) => { at = { step: name, done, total, bots }; onStep(at); };
   const patience = createPatience({ now, ...(sleep ? { sleep } : {}), ...(pace.stallMs !== undefined ? { stallMs: pace.stallMs } : {}), ...(pace.waits ? { waits: pace.waits } : {}), ...(stopped ? { stopped } : {}), onWait: (until) => {
@@ -415,7 +422,7 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   const going = new Set(list(here.items).filter((item) => item.kind === "bot" && !removed.has(item.key) && !refused.has(item.key)).map((item) => item.id));
   bots = going.size;
   if (!Array.isArray(there.files)) there.files = await cloudFiles(list(here.files), going, ask, step, scoped);
-  const gaps = manifestGaps(here, there, { sent: kept.sent, theirs: kept.theirs, copy, removed, skip: refused, settled: kept.settings ?? {} });
+  const gaps = manifestGaps(here, there, { sent: kept.sent, theirs: kept.theirs, copy, repair, removed, skip: refused, settled: kept.settings ?? {} });
   const rooms = roomsThatGo(here, going);
   const threads = list(here.conversations).filter((head) => !removed.has(head.threadId)
     && (head.room ? rooms.has(head.room) && !removed.has(`room:${head.room}`) : going.has(head.bot))).map((head) => head.threadId);
@@ -448,6 +455,7 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   // (cloud-send-parts.mjs agree). A login, a secret or 1Password can only be compared so, by fingerprint.
   if (copy && agreeSecrets(kept, secrets.equal, there)) persist();
   const ok = checkPassed({ gaps, chats, attachments, secrets });
+  if (ok && !copy && !repair) await sayLeft(list(here.files), there.files, going, localJson);
   // What the person knows things by, for what stayed behind (move-gaps.mjs): bots and rooms by name, and the bot or room
   // each conversation the check found short belongs to.
   const short = new Set([...gaps.conversations, ...gaps.settings, ...chats.filter((entry) => entry.missing || entry.unstamped || entry.path === "broken").map((entry) => entry.threadId)]);
@@ -456,6 +464,24 @@ export async function moveCheck({ session, copy = false, kept, persist, localJso
   const owners = ok ? {} : Object.fromEntries(list(here.conversations).filter((head) => short.has(head.threadId)).map((head) => [head.threadId, head.bot ?? `room:${head.room}`]));
   const labels = Object.fromEntries(list(here.items).filter((item) => record(item) && [...secrets.theirs ?? [], ...secrets.missing].includes(item.key)).map((item) => [item.key, item.label]));
   return { ok, gaps, chats, attachments, secrets, names: named, owners, automations: automationsOf(here, there), labels };
+}
+
+/** The most files one request names, in a URL every server and proxy takes. */
+const MOST_NAMED = 200;
+
+/** Says to this computer's server, for each bot, which files stand there at their own path as they are here: what the bot
+ * leaves with (server/move-files-came.ts). One kept beside another there is not, and is named. Unsaid, or with too many to
+ * name, nobody can say later that a file here is older than what comes back, and both are kept. */
+async function sayLeft(here, there, going, localJson) {
+  const sha = (text) => createHash("sha256").update(text).digest("hex");
+  const stands = new Map(there.map((file) => [file.path, file.sha256]));
+  for (const [bot, files] of Map.groupBy(here, (file) => BOT_FILE.exec(file.path)?.[1])) {
+    if (!going.has(bot)) continue;
+    const but = files.filter((file) => stands.get(file.path) !== file.sha256).map((file) => sha(file.path).slice(0, 16));
+    if (but.length > MOST_NAMED) continue;
+    const left = sha(files.map((file) => `${file.path}\0${file.sha256}\n`).join(""));
+    try { await localJson(`/api/cloud-send/files?left=${left}${but.length ? `&but=${but.join(".")}` : ""}&bot=${bot}`, { timeoutMs: LOCAL_LISTING_MS }); } catch {}
+  }
 }
 
 /** Each automation of this computer's by key, with its name, whether it is on here, and whether it is on on My Cloud

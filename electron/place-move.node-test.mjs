@@ -12,10 +12,17 @@ const json = (status, body) => new Response(JSON.stringify(body), { status, head
 const parsed = async (response) => ({ ok: response.ok, status: response.status, body: await response.json().catch(() => null) });
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+/** The route without the hold a DELETE names, when `held` is that hold; a hold of another move is left alone, as a server does. */
+const naming = (method, route, held) => {
+  const [path, query] = route.split("?"), asked = new URLSearchParams(query);
+  if (method !== "DELETE" || !asked.has("state")) return route;
+  return !held || (held.team.id === asked.get("team") && (held.back === true) === (asked.get("state") === "returning")) ? path : `${path}#of-another`;
+};
+
 /** Two fake places and a fake send between them. Each place answers the routes a move asks, keeps its hold on the bot as
  * a server does, and writes every request down (`calls`); `hang` makes a route wait until its request is aborted. */
 function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversations: 1, rows: 4, cap: 200_000, overCap: false }, attachments = [], memory = { files: [], journal: [] }, free = 10 * 1024 ** 3,
-  hereMoves = 1, thereMoves = 1, shared = false, busy = 0, limits, checks = [] } = {}) {
+  hereMoves = 1, thereMoves = 1, shared = false, untouched = false, busy = 0, limits, checks = [] } = {}) {
   const flags = { shared };
   let journal = null, clock = 1_000_000;
   const timers = [];
@@ -29,6 +36,8 @@ function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversation
     timers,
   };
   const hold = (side, where) => async (method, route, body, signal) => {
+    route = naming(method, route, w[where].movedTo);
+    if (route.endsWith("#of-another")) return json(200, { v: 1, released: true });
     w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}`);
     if (signal) w.signals.push(signal);
     if (w.hang && w.hang.where === where && route.startsWith(w.hang.route)) {
@@ -40,6 +49,7 @@ function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversation
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: hereMoves ? { botMove: 1 } : {} });
     if (route === "/api/bots?messages=0") return json(200, { bots: bot ? [{ ...bot, ...(w.here.movedTo ? { movedTo: w.here.movedTo } : {}) }] : [] });
     if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === "/api/cloud-send?move=1&scope=scope-1") return json(200, { v: 1, items: untouched ? [] : [{ key: `bot:${ROVER.id}`, kind: "bot", id: ROVER.id, parts: {} }] });
     if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, ...size });
     if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments });
     if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, memory);
@@ -107,6 +117,7 @@ function world({ bot = { ...ROVER }, size = { bytes: 100, files: 3, conversation
     from: () => laptop,
     to: (key) => (key === KEY && w.known ? mini : null),
     forgotten: () => w.forgotten,
+    before: async (...asked) => w.before?.(...asked),
     journal: { read: () => structuredClone(journal), write: (value) => { w.beforeWrite?.(value); journal = structuredClone(value); } },
     sendState: (file) => { w.sendFile = file; return { read: () => null, write: () => {} }; },
     now: () => clock, lookMs: 5, ...(limits ? { limits } : {}),
@@ -247,6 +258,14 @@ test("a server that does not say it moves one bot: older, or with other people o
   assert.equal(mine.view().code, "sharedHere");
 });
 
+test("a bot nobody used yet has nothing to move: said before anything is held or copied, and not tried again", async () => {
+  const w = world({ untouched: true });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual([w.view().state, w.view().error], ["refused", "These bots have nothing to move yet."]);
+  for (let i = 0; i < 3; i++) await w.tick();
+  assert.deepEqual([w.view().state, w.sends, w.here.movedTo, w.there.bot], ["refused", [], null, null]);
+});
+
 test("a bot that is answering is waited for, and the move can be cancelled meanwhile", async () => {
   const w = world({ busy: 2 });
   await w.moves.start({ bot: ROVER, key: KEY });
@@ -283,6 +302,17 @@ test("cancel aborts the request under way, lets go of both holds and ends the mo
   assert.deepEqual(w.there.movedTo, { team: LAPTOP, state: "moved" }, "its copy there is let go of too: a hidden line, never live");
   assert.equal(w.there.arrived, null);
   assert.equal(w.timers.length, 0, "no retry is left behind");
+});
+
+test("a move that stopped lets go of nothing here once it is closed: another move may hold the bot by then", async () => {
+  const w = world({ free: 0 });
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual([w.view().state, w.moves.going(ROVER.id), w.moves.moving()], ["refused", null, [ROVER.id]]);
+  const theirs = { team: { id: "my-cloud", name: "My Cloud" }, state: "moving" };
+  w.here.movedTo = theirs;
+  assert.equal(w.moves.cancel(ROVER.id), true);
+  await w.moves.kick();
+  assert.deepEqual([w.view(), w.here.movedTo], [null, theirs]);
 });
 
 test("a cancel written to the journal by anything is read by the running try at its next request", async () => {
@@ -406,6 +436,22 @@ test("a bot live there with this id is the person's own and is never taken over"
   assert.equal(w.here.movedTo, null);
 });
 
+test("what a stopped move left there comes first: no answer is tried again and copies nothing, and one that isn't its to write over ends it with the way out", async () => {
+  const w = world(), asked = [];
+  w.before = async (key, botId) => { asked.push([key, botId]); throw Object.assign(new Error("Mac mini can't be reached."), { code: "unreachable", place: "Mac mini" }); };
+  await w.moves.start({ bot: ROVER, key: KEY });
+  assert.deepEqual(asked, [[KEY, ROVER.id]]);
+  assert.deepEqual([w.view().state, w.view().error], ["failed", "Mac mini can't be reached. The move goes on when it's back."]);
+  assert.deepEqual([w.writesThere(), w.sends, w.here.movedTo], [[], [], null]);
+  w.before = async () => "taken";
+  await w.moves.retry();
+  assert.deepEqual([w.view().state, w.view().error], ["refused", "Mac mini already has its own copy of Rover, so nothing was moved. Remove the copy on Mac mini, then try again."]);
+  assert.deepEqual([w.writesThere(), w.sends, w.here.movedTo], [[], [], null]);
+  w.before = null;
+  await w.moves.retry();
+  assert.equal(w.view().state, "done");
+});
+
 test("only the bot is written there: every other write is refused before it is sent", async () => {
   const id = ROVER.id;
   const ok = [["POST", "/api/bots", { id }], ["PATCH", `/api/bots/${id}`, { soul: "x" }], ["POST", `/api/bots/${id}/skill-template`, {}], ["DELETE", `/api/bots/${id}/skills/notes`, undefined],
@@ -495,11 +541,13 @@ function backWorld() {
   w.lapse = () => { w.far.held = null; };
   const log = (where, method, route, body) => w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}${body?.lapse ? " lapse" : ""}`);
   const far = (method, route, body) => {
+    route = naming(method, route, w.far.held);
     log("far", method, route, body);
     const bots = route === `/api/bot-moves/${ROVER.id}`;
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...w.far.bot, ...(w.far.held ? { movedTo: { team: w.far.held.team, state: w.far.held.state } } : {}) }] });
     if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === "/api/cloud-send?move=1&scope=scope-1") return json(200, { v: 1, items: [{ key: `bot:${ROVER.id}`, kind: "bot", id: ROVER.id, parts: {} }] });
     if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, bytes: 100, files: 3, cap: 200_000, overCap: false });
     if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments: [] });
     if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, { files: [], journal: [] });
@@ -516,6 +564,7 @@ function backWorld() {
     return json(404, { error: `no fake for ${method} ${route}` });
   };
   const here = (method, route, body) => {
+    route = naming(method, route, w.line);
     log("here", method, route, body);
     const bots = route === `/api/bot-moves/${ROVER.id}`;
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: { botMove: 1 } });
@@ -640,10 +689,12 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
   const log = (where, method, route, body) => w.calls.push(`${where} ${method} ${route}${body?.state ? ` ${body.state}` : ""}${body?.lapse ? " lapse" : ""}`);
   const bots = (route) => route === `/api/bot-moves/${ROVER.id}`;
   const far = (method, route, body) => {
+    route = naming(method, route, w.far.held);
     log("far", method, route, body);
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: MINI_ENV, capabilities: { botMove: 1 } });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...w.far.bot, ...(w.far.held ? { movedTo: { team: w.far.held.team, state: w.far.held.state } } : {}) }] });
     if (route === "/api/cloud-send/scope") return json(200, { v: 1, scope: "scope-1" });
+    if (route === "/api/cloud-send?move=1&scope=scope-1") return json(200, { v: 1, items: [{ key: `bot:${ROVER.id}`, kind: "bot", id: ROVER.id, parts: {} }] });
     if (route === `/api/bot-moves/${ROVER.id}/size`) return json(200, { v: 1, bytes: 100, files: 3, cap: 200_000, overCap: false });
     if (route.startsWith("/api/cloud-send/chats?attachments=1")) return json(200, { attachments: [] });
     if (route === `/api/cloud-send/memory?bot=${ROVER.id}`) return json(200, { files: [], journal: [] });
@@ -660,6 +711,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
     return json(404, { error: `no fake for ${method} ${route}` });
   };
   const dest = (method, route, body) => {
+    route = naming(method, route, w.dest.movedTo);
     log("dest", method, route, body);
     if (w.down.has("dest")) throw new TypeError("fetch failed");
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: to.env, capabilities: cloud ? { moveBack: 1, ...(cloudMoves ? { botMove: 1 } : {}) } : { botMove: 1 } });
@@ -693,6 +745,7 @@ function relayWorld({ cloud = false, cloudMoves = true, hereMoves = true, staleT
     return json(404, { error: `no fake for ${method} ${route}` });
   };
   const here = (method, route, body) => {
+    route = naming(method, route, w.line);
     log("here", method, route, body);
     if (route === "/.well-known/openmausbot/environment") return json(200, { environmentId: LAPTOP_ENV, capabilities: hereMoves ? { botMove: 1 } : {} });
     if (route === "/api/bots?messages=0") return json(200, { bots: [{ ...ROVER, ...(hereLive ? {} : { movedTo: w.line, hidden: true }) }] });

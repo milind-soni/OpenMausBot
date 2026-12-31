@@ -302,6 +302,31 @@ it("keeps an unreachable server for a bot whose AI connects by itself, and leave
   expect(told.map(({ about }) => about)).toEqual([PAUL.id]);
 });
 
+it("leaves an unreachable server out for an AI that connects by itself only while that AI says the app's try counts for it", async () => {
+  const url = "https://wiki.example.test/mcp", down = new Set([url]);
+  let counts = false;
+  const { cfg, host, told } = setup({ boxed: false, bots: [IRIS], down, connectsUrlMcp: () => counts });
+  cfg.mcpServers = { wiki: { type: "http", url, headers: {}, enabled: true } };
+  const nextTurn = async () => {
+    host.health.engineFailed(IRIS.id, ["wiki"]);
+    await host.health.settled();
+    await host.prepare(IRIS);
+    return Object.keys(host.mounted(IRIS));
+  };
+  expect(await nextTurn()).toEqual(["wiki"]);
+  counts = true;
+  expect(await nextTurn()).toEqual([]);
+  expect(host.off(IRIS)).toMatchObject([{ name: "wiki", unreachable: true }]);
+  counts = false;
+  expect(await nextTurn(), "offered to it again").toEqual(["wiki"]);
+  counts = true;
+  expect(await nextTurn()).toEqual([]);
+  expect(told, "one outage is told once").toHaveLength(1);
+  down.clear();
+  await host.prepare(IRIS);
+  expect(Object.keys(host.mounted(IRIS)), "back in the very next turn").toEqual(["wiki"]);
+});
+
 it("goes by the AI a turn runs on, not the one saved for the bot", async () => {
   const url = "https://wiki.example.test/mcp", onCodex = { ...PAUL, modelSelection: { instanceId: "codex" } };
   const { cfg, host, tried } = setup({ boxed: false, bots: [PAUL], down: new Set([url]), startsServers: (bot) => bot.modelSelection?.instanceId === "codex" });
@@ -335,10 +360,12 @@ it("where turns are boxed, checks a URL server through the credential broker as 
 });
 
 it("a package runner's first check waits for its download; any other program's keeps the short wait", () => {
-  for (const command of ["uvx", "npx", "/opt/homebrew/bin/uvx", "npx.cmd"]) expect(startCheckTimeout(command), command).toBe(120_000);
-  for (const command of ["node", "python3", "/usr/local/bin/my-server"]) expect(startCheckTimeout(command), command).toBeUndefined();
-  for (const command of ["node", "python3"]) expect(startCheckTimeout(command, true), `${command} after a timeout`).toBe(20_000);
-  expect(startCheckTimeout("npx", true)).toBe(120_000);
+  for (const command of ["uvx", "npx", "/opt/homebrew/bin/uvx", "npx.cmd"]) expect(startCheckTimeout({ command, args: [] }), command).toBe(120_000);
+  expect(startCheckTimeout({ command: "cmd", args: ["/c", "npx", "-y", "notes-mcp"] }), "npx as Windows setups write it").toBe(120_000);
+  expect(startCheckTimeout({ command: "cmd", args: ["/c", "node", "notes.js"] })).toBeUndefined();
+  for (const command of ["node", "python3", "/usr/local/bin/my-server"]) expect(startCheckTimeout({ command, args: ["npx"] }), command).toBeUndefined();
+  for (const command of ["node", "python3"]) expect(startCheckTimeout({ command, args: [] }, true), `${command} after a timeout`).toBe(20_000);
+  expect(startCheckTimeout({ command: "npx", args: [] }, true)).toBe(120_000);
 });
 
 it("starts a server with its key read from the Vault, tells a bot the item keeps out, and says when the key is gone", async () => {

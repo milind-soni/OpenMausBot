@@ -625,7 +625,10 @@ the server again.
 To give closed conversations back, put a `thread-starters.json` from an older copy of the disk beside the current one as
 `thread-starters.restore.json` and restart. It changes closed conversations only: an owner recorded since then stays, and
 one of someone who has left stays closed. A copy with `owners-complete` also gives the team back what was open to all when
-the copy was made; an older copy gives back only what it lists. A used file is renamed
+the copy was made: a conversation it doesn't list that is older than the newest one it lists (of those that still exist).
+A newer one it doesn't list stays closed, and so does, whatever its age, one restored from a backup or any of a bot that
+was moved in; those don't count as the newest one either. A copy without `owners-complete` gives back only what it
+lists. A used file is renamed
 (`thread-starters.restored-<time>.json`; `fileKept` in the activity says it could not be), and one that cannot be read
 changes nothing. A routine that was switched off has to be turned on again. When someone leaves, *Left the team*
 counts what is still closed (`closedConversations`), as some of it may be theirs.
@@ -1177,7 +1180,11 @@ the Automations page (the bot makes one for them in chat).
   edit the bot may take it over by saving its instructions. A follow-up waiting in that person's private chat goes too.
   A webhook follows the same rule for whoever made it (`maker` in `webhooks.json`, sent to nobody): its address answers
   as a paused one's, the runs it has end, and it stays off when the access returns. Whoever may edit it turns it on
-  again, nobody's from then on, or takes it over by writing its instructions. One nobody is recorded for keeps running.
+  again, nobody's from then on, or takes it over by writing its instructions. A save that moves it to a bot its maker
+  can't use and does one of the two counts the same, and one that was on stays on. Its address stays as it was: whoever
+  made it can still call it, which starts work confined as any outside event's and shows them nothing of the bot.
+  *Replace address*, under *Show secret / settings* of the automation, ends that. One nobody is recorded for keeps
+  running.
 - **The app.** In the team layout, *Share* beside the bot's name opens the Share sheet ([The team
   layout](#the-team-layout)), with *Can use* and *Can edit* for each person. The header and dialog described next, and
   Bot access below, are what Advanced mode and a team with the layout off show. The bot's Share button (the top right

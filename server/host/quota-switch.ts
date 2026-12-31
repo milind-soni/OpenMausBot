@@ -17,7 +17,7 @@ export interface QuotaSwitchHostDeps extends Pick<QuotaSwitchDeps, "store" | "co
   threadBusy(botId: string, threadId: string): boolean;
   directRequestOwners: { get(threadId: string): QuotaRequest | undefined };
   /** Other cards the harness raises and settles itself: true when it was one. */
-  ownCards?(requestId: string, behavior: "allow" | "deny" | "answer"): boolean;
+  ownCards?(requestId: string, behavior: "allow" | "deny" | "answer", threadId: string): boolean;
   directDelivery(line: DirectLine): Promise<{ queued?: true; threadId: string }>;
 }
 
@@ -28,6 +28,7 @@ export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"
     const receipt = await directDelivery({
       botId, threadId, text: message.text ?? "", replyTo, sender: message.sender,
       ...spoken, dataContext: message.dataContext, onDispatch,
+      ...(message.wordsFrom !== undefined ? { app: { wordsFrom: message.wordsFrom } } : {}),
     });
     if (receipt.queued) onDispatch(true);
     return { dispatched };
@@ -55,7 +56,7 @@ export function createQuotaSwitchHost(deps: QuotaSwitchHostDeps) {
   /** Settles a card the harness raised itself (a use-your-computer ask or a quota-switch offer); undefined for any other card. */
   async function harnessCardOutcome(threadId: string, requestId: string, behavior: "allow" | "deny" | "answer", message: unknown): Promise<string | undefined> {
     if (!store.messagesFor(threadId).some(candidate => candidate.card?.requestId === requestId)) return undefined;
-    if (resolveYourComputerAsk(requestId, behavior) || deps.ownCards?.(requestId, behavior)) return behavior === "allow" ? "allowed-once" : "rejected";
+    if (resolveYourComputerAsk(requestId, behavior) || deps.ownCards?.(requestId, behavior, threadId)) return behavior === "allow" ? "allowed-once" : "rejected";
     return await quotaSwitch.answer(threadId, requestId, behavior, message) ?? undefined;
   }
 

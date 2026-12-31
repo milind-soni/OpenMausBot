@@ -1,4 +1,5 @@
 // How a command reaches the MausBot server on this computer, and what it shows to be let in.
+import type { CommandWriter } from "./cli-invocation.ts";
 import { tokenInFile } from "./given-token.ts";
 import { savedSessionHeaders } from "./headless/saved-servers.ts";
 
@@ -35,7 +36,10 @@ export async function api(port: number, path: string, init: { method?: string; b
   return { status: res.status, body };
 }
 
-export const SERVICE_TRUST_HELP = "This server does not treat commands on this computer as its owner (OMB_LOOPBACK_TRUST=service, or a hosted workspace), so it will not pair devices or list sessions for them. Add an admin's token (--token-file FILE), sign in as an admin and use Settings → Devices, let people sign in with their email (openmausbot access add you@example.com), or restart the server with OMB_LOOPBACK_TRUST=owner.";
+export function serviceTrustHelp(command: CommandWriter): string {
+  const access = command("access add you@example.com");
+  return `This server does not treat commands on this computer as its owner (OMB_LOOPBACK_TRUST=service, or a hosted workspace), so it will not pair devices or list sessions for them. Add an admin's token (--token-file FILE), sign in as an admin and use Settings → Devices, let people sign in with their email (${access}${access.includes(" --data-dir ") ? "" : "; if the server has its own data folder, add its --data-dir"}), or restart the server with OMB_LOOPBACK_TRUST=owner.`;
+}
 
 export function refusedAsService(status: number, body: any): boolean {
   return status === 403 && typeof body?.error === "string" && /shared server|Sign in through the workspace portal/.test(body.error);

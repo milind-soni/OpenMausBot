@@ -125,9 +125,9 @@ describe("the list", () => {
     expect(row("mine").textContent).toContain("You can't run this now.");
     expect(row("other").textContent).not.toContain("You can't");
   });
-  it("is one line and one button when there is nothing", async () => {
+  it("offers a sample, team import and a single new automation action when empty", async () => {
     await draw([]);
-    expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["New automation"]);
+    expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Try Lead shortlist", "Import a team draft", "New automation"]);
     expect(host.querySelector("[data-list-empty] p")).not.toBeNull();
   });
   it("waits for the schedules before it shows anything, and says when they didn't load", async () => {
@@ -197,6 +197,11 @@ describe("one automation", () => {
     await press(button("Done", sheet()!));
     await open(auto("digest", { enabled: false }), { routines: [{ id: "digest", botId: "triage", enabled: false, heldFor: "no_engine" }] });
     expect(why()).toContain("none of your AI accounts is signed in");
+  });
+  it("shows all four recent cycles required for weekly review", async () => {
+    const runs = Array.from({ length: 5 }, (_, i) => run("completed", { id: "cycle-" + i }));
+    await open(auto("digest", { runs }));
+    expect(sheet()!.querySelectorAll("[data-automation-run]")).toHaveLength(4);
   });
   it("shows why a run failed, opens it, and counts it as seen", async () => {
     await open(auto("digest", { runs: [run("failed", { error: "The site is down.", threadId: "t1" })] }));

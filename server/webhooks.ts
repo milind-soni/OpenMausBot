@@ -476,8 +476,9 @@ export class WebhookManager {
     return publicTrigger(trigger);
   }
 
-  /** `maker`: whose it is from now on, null for nobody's; left out, it stays whose it was. */
-  update(id: string, value: JsonValue, maker?: string | null): WebhookTrigger | null {
+  /** `maker`: whose it is from now on, null for nobody's; undefined leaves it whose it was. A function is asked once the
+   * change is made, when `barred` answers for the bot it goes to now. */
+  update(id: string, value: JsonValue, maker?: string | null | (() => string | null | undefined)): WebhookTrigger | null {
     this.assertWritable();
     const trigger = this.webhooks.find((candidate) => candidate.id === id);
     if (!trigger) return null;
@@ -517,8 +518,9 @@ export class WebhookManager {
     if (!clean.groupId) delete trigger.groupId;
     if (clean.maxPendingRuns === undefined) delete trigger.maxPendingRuns;
     if (!clean.sameConversation) delete trigger.sameConversation;
-    if (maker) trigger.maker = maker;
-    else if (maker === null) delete trigger.maker;
+    const whose = typeof maker === "function" ? maker() : maker;
+    if (whose) trigger.maker = whose;
+    else if (whose === null) delete trigger.maker;
     if (patch.enabled === false) {
       this.options.cancelQueued?.(trigger.id, "The webhook was paused before this delivery started");
     }
@@ -658,7 +660,7 @@ export class WebhookManager {
   receive(endpointId: string, secret: string, event: WebhookEvent): WebhookReceiveResult | Promise<WebhookReceiveResult> {
     const trigger = this.webhooks.find((candidate) => candidate.endpointId === endpointId);
     if (!trigger || !secretMatches(secret, trigger.secretHash)) fail(401, "Invalid webhook URL or secret");
-    if (trigger.verificationPending && !trigger.enabled) return this.captureVerification(trigger, event);
+    if (trigger.verificationPending && !trigger.enabled && !this.barred(trigger.id)) return this.captureVerification(trigger, event);
     try {
       const delivery = this.deliver(trigger, event, false, secret);
       if (!(delivery instanceof Promise)) return delivery;

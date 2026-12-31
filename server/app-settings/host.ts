@@ -12,7 +12,7 @@ import type { BotRecord, GroupRecord, Store } from "../store.ts";
 import type { ThemeTool } from "../themes/tool.ts";
 import { cardElsewhere, cardNotInRoom, cardShownStatus, SETTINGS_CARDS } from "./cards.ts";
 import type { TakenPicture } from "./picture-file.ts";
-import { advancedOnlyPlace, findPlaces, namePlacesFor, placePath, placesList } from "./places.ts";
+import { advancedOnlyPlace, findPlaces, leaveOutPlaces, namePlacesFor, placePath, placesList } from "./places.ts";
 import { findSettings, personOnly, type SettingEntry, type WritableEntry } from "./registry.ts";
 
 export const TOOL = "app_settings";
@@ -96,6 +96,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
   const undoable = new Map<string, Undoable>();
   const writes = new Map<string, number>();
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  // A place whose setting this server does not offer is never named.
+  leaveOutPlaces(byId.has("bots.suggestions") ? [] : ["bot-suggestions"]);
 
   const reply = (status: number, body: Record<string, unknown>) => ({ status, body });
   const refuse = (status: number, error: string) => reply(status, { error });
@@ -198,6 +200,9 @@ export function createAppSettings(deps: AppSettingsDeps) {
     if (!parsed.success) return refuse(400, `${entry.label} takes ${entry.allowed}. ${parsed.error.issues.map((issue) => issue.message).join("; ")}`);
     if (entry.id === "bots.settings" && (parsed.data as { computer?: unknown }).computer === "local" && deps.automated?.(turn)) {
       return refuse(403, `A routine or automation can't keep a bot on this computer. Nothing changed: say in one line that the person can choose This computer under “Where ${bot.name} works” in Bot's screen, or ask you in their own chat.`);
+    }
+    if (entry.id === "bots.suggestions" && deps.automated?.(turn)) {
+      return refuse(403, `A routine or automation can't change suggestions from your bots. Nothing changed: say in one line that the person can choose it in ${placePath(entry.where)}, or ask you in their own chat.`);
     }
     const described = entry.describe?.(parsed.data);
     if (described && "refusal" in described) return refuse(409, described.refusal);

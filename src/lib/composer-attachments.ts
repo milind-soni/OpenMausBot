@@ -156,7 +156,7 @@ export type AttachProblem =
   | { kind: "too-large"; name: string; limitMb: number }
   | { kind: "unsupported"; names: string[] }
   | { kind: "image-limit"; names: string[] }
-  | { kind: "upload-failed"; name: string; reason: string; errorKey?: string; errorParams?: unknown };
+  | { kind: "upload-failed"; name: string; reason: string; tooBig?: true; errorKey?: string; errorParams?: unknown };
 
 type TooLarge = Extract<AttachProblem, { kind: "too-large" }>;
 
@@ -204,6 +204,8 @@ const AUDIO_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
   flac: "audio/flac",
   webm: "audio/webm",
 };
+const CAD_EXTENSIONS = new Set(["dwg", "skp", "dxf", "rvt", "3dm"]);
+
 /** Sent as plain files and never unpacked; typed by name alone, since browsers declare archives inconsistently. */
 const ARCHIVE_MIMES_BY_EXTENSION: Readonly<Record<string, string>> = {
   zip: "application/zip",
@@ -393,8 +395,9 @@ async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
         await response.body?.cancel().catch(() => undefined);
         continue;
       }
-      const detail = (await response.json().catch(() => ({ error: response.statusText }))) as { error?: string; errorKey?: unknown; errorParams?: unknown };
-      throw Object.assign(new Error(detail.error ?? "upload failed"), { status: response.status, errorKey: detail.errorKey, errorParams: detail.errorParams });
+      // An answer without the server's reason came from something in front of it, and over HTTP/2 it has no status text.
+      const detail = await response.json().catch(() => null) as { error?: string; errorKey?: unknown; errorParams?: unknown } | null;
+      throw Object.assign(new Error(detail?.error || response.statusText || "upload failed"), { status: response.status, tooBig: response.status === 413 && !detail?.error, errorKey: detail?.errorKey, errorParams: detail?.errorParams });
     }
     try {
       return await response.json() as T;
@@ -476,7 +479,8 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const video = ACCEPTED_VIDEO_MIMES.has(declared) ? declared : VIDEO_MIMES_BY_EXTENSION[extension];
-  const mime = documentMime(file) ??
+  const cad = file.name.includes(".") && CAD_EXTENSIONS.has(extension) ? `application/x-${extension}` : null;
+  const mime = cad ?? documentMime(file) ??
     (ACCEPTED_AUDIO_MIMES.has(declared) ? declared : AUDIO_MIMES_BY_EXTENSION[extension]) ??
     ARCHIVE_MIMES_BY_EXTENSION[extension] ??
     (file.size <= FILE_MAX_BYTES ? video : undefined) ??
@@ -899,7 +903,7 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
   });
   const failed = (file: T, err: unknown): { uploadError: AttachProblem; uploadErrorText: string } => ({
     uploadError: err instanceof AttachError ? err.problem
-      : { kind: "upload-failed", name: file.name, reason: err instanceof Error ? err.message : "upload failed", ...serverErrorFields(err) },
+      : { kind: "upload-failed", name: file.name, reason: err instanceof Error ? err.message : "upload failed", ...((err as { tooBig?: unknown } | null)?.tooBig === true ? { tooBig: true as const } : {}), ...serverErrorFields(err) },
     uploadErrorText: `${file.name}: ${err instanceof Error ? err.message : "upload failed"}`,
   });
   const results = await Promise.all(files.map(async (file): Promise<{

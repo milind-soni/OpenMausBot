@@ -66,7 +66,7 @@ export function outwardChoice(option: string): boolean {
 
 /** A NEEDS INPUT question split from the default its asker named after it (`Default: …`), when it named one. */
 export function withDefault(question: string): { question: string; default?: string } {
-  const named = /^([\s\S]*?)\s*\bDefault:\s*(\S[^\r\n]*)/i.exec(question);
+  const named = /^([\s\S]*?)\bDefault:\s*(\S[^\r\n]*)/i.exec(question);
   const asked = named?.[1]?.trim();
   return named && asked ? { question: asked, default: named[2]!.trim() } : { question };
 }

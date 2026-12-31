@@ -2,10 +2,11 @@
 // second start could only repeat or undo it (a stall the turn watchdog stopped, a stop someone pressed or typed, a
 // refusal, a spent cap, a fault of this server or its tool servers that a retry cannot fix); a busy target is waited
 // for, a usage limit with a known reset is waited out, and what only the owner can fix fails at once and is told to them
-// once per bot and cause, until one of that bot's runs completes.
+// once per bot and cause, then about once a day while runs keep failing on it, until one of that bot's runs gets through.
 // A teammate's failed thread takes the same verdict (host/chief-notices.ts).
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import type { ServerText } from "../shared/server-text.ts";
+import { trialCreditKind } from "../shared/trial-credit.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
 import { engineFailureKind } from "./drivers/engine-errors.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexSignInRefused } from "./drivers/codex-errors.ts";
@@ -58,10 +59,12 @@ export type RoutineFailureClass =
  * bot said; `lendingRefused` marks a run only the owner can fix (server/host/refused-lending.ts). */
 export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true }
 
-/** A failure notification's own words; null stays quiet because the owner was already told. */
-export interface RoutineAlert { detail: string }
+/** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
+ * told goes to the owner alone: telling the Chief would start a paid turn every day. */
+export interface RoutineAlert { detail: string; reminder?: true }
 
-export interface RoutineOwnerNotice { botId: string; cause: RoutineOwnerCause; at: number }
+/** `failures` counts the runs that failed on the cause since `at`; the first one from about `remindAt` on tells the owner again. */
+export interface RoutineOwnerNotice { botId: string; cause: RoutineOwnerCause; at: number; failures: number; remindAt: number }
 
 export type RoutineRecovery = { queued: true; alert?: RoutineAlert } | { queued: false; error: string; alert?: RoutineAlert | null };
 
@@ -73,6 +76,8 @@ export const ROUTINE_BUSY_WAIT_MS = 60 * 60_000;
 const LIMIT_WAIT_MS = 12 * 60 * 60_000;
 const AFTER_RESET_MS = 60_000;
 const DAY_MS = 24 * 60 * 60_000, WEEK_MS = 7 * DAY_MS;
+/** A daily run a little early (its start spread, a clock change) still brings that day's reminder. */
+const REMIND_EARLY_MS = 2 * 60 * 60_000;
 /** startTurn's codes for a bot or thread that is busy for now. */
 const BUSY_CODES = new Set(["thread_busy", "thread_limit", "workspace_busy", "settling"]);
 /** Stop reasons of a turn someone ended on purpose (Stop, a typed "stop", a settings change that cut it short), the AI
@@ -220,8 +225,19 @@ export function startPrompt(run: Pick<RoutineRun, "retried" | "attentionCode">, 
 
 function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: RoutineOwnerCause, at: number): boolean {
   if (notices.some((notice) => notice.botId === botId && notice.cause === cause)) return false;
-  notices.push({ botId, cause, at });
+  notices.push({ botId, cause, at, failures: 0, remindAt: at + DAY_MS });
   return true;
+}
+
+function ownerAlert(notices: RoutineOwnerNotice[], botId: string, cause: RoutineOwnerCause, action: string, now: number): RoutineAlert | null {
+  const first = firstNotice(notices, botId, cause, now);
+  const notice = notices.find((known) => known.botId === botId && known.cause === cause)!;
+  notice.failures += 1;
+  if (first) return { detail: action };
+  if (now < notice.remindAt - REMIND_EARLY_MS) return null;
+  notice.remindAt = Math.max(notice.remindAt, now) + DAY_MS;
+  const since = new Date(notice.at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return { detail: `This bot could not run ${notice.failures} ${notice.failures === 1 ? "time" : "times"} since ${since}. ${action}`, reminder: true };
 }
 
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
@@ -264,23 +280,24 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
     attend(run, codedLine("attention", "routines.server.backupSignedOut"));
     return { queued: true };
   }
-  const first = firstNotice(notices, run.botId, verdict.cause, now);
   const reset = verdict.resetsAt;
   // A recurring routine's next scheduled run, due within one interval after the reset, does the same work: no start at the reset.
   const nextCovers = reset !== undefined && facts.nextScheduled !== undefined && facts.nextScheduled.at <= reset + facts.nextScheduled.interval;
   if (reset && !nextCovers && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
-    return { queued: true, ...(first ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
+    return { queued: true, ...(firstNotice(notices, run.botId, verdict.cause, now) ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
   }
   run.ownerCause = verdict.cause;
-  const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? TRIAL_ACTION : OWNER_ACTION[verdict.cause];
+  // A plan's refusal says its own renewal date and way on.
+  const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? trialCreditKind(failure) ? TRIAL_ACTION : failure : OWNER_ACTION[verdict.cause];
   return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId),
-    first ? { detail: action } : null);
+    run.deliver === "brief" ? null : ownerAlert(notices, run.botId, verdict.cause, action, now));
 }
 
 export function loadOwnerNotices(value: unknown): RoutineOwnerNotice[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((notice) => typeof notice?.botId === "string" && OWNER_CAUSES.has(notice.cause) && Number.isFinite(notice.at)
-    ? [{ botId: notice.botId, cause: notice.cause as RoutineOwnerCause, at: notice.at as number }] : []).slice(-500);
+  return value.flatMap((notice) => typeof notice?.botId === "string" && OWNER_CAUSES.has(notice.cause)
+    && [notice.at, notice.failures, notice.remindAt].every(Number.isFinite)
+    ? [{ botId: notice.botId, cause: notice.cause as RoutineOwnerCause, at: notice.at as number, failures: notice.failures as number, remindAt: notice.remindAt as number }] : []).slice(-500);
 }
 
 export function weekRuns(runs: readonly RoutineRun[], routineId: string, now: number): { ok: number; total: number } | undefined {

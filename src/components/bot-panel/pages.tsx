@@ -1,3 +1,4 @@
+import { JobMemory } from "@/components/workflows/JobMemory";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { FolderOpen, Plus, Server, Users } from "lucide-react";
 
@@ -144,6 +145,7 @@ export function MemoryPage({ bot }: PageContext) {
   const topics = memory.mine ? memory.docs!.filter((doc) => doc.path !== MEMORY_INDEX) : [];
   return (
     <div key={`${bot.id}:${bot.threadId}`} data-panel-memory="" className="flex flex-col gap-4 px-1 pt-2">
+      <JobMemory botId={bot.id} reload={memory.reload}/>
       {!memory.mine && <MemoryReviewNotice bot={bot} />}
       {thread && (thread.scoped || thread.text.trim()) && (
         <MemoryText attr="thread" label={t("memoryPage.thisThread")} doc={thread} placeholder={t("memoryPage.empty")}

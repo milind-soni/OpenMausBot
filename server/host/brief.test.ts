@@ -9,7 +9,7 @@ import type { CalendarEvent, EmailHeader, ReadSession, ThreadMessage } from "../
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineRun } from "../routines.ts";
 import { Store, type Message } from "../store.ts";
-import { AWAY_MS, createBrief } from "./brief.ts";
+import { AWAY_MS, createBrief, type BriefDeps } from "./brief.ts";
 import { briefCard } from "./brief-cards.ts";
 import { ENGLISH_BRIEF } from "./brief-words.ts";
 
@@ -25,7 +25,7 @@ const standup: CalendarEvent = {
   attendees: [{ email: "me@x.test", self: true, organizer: true }, { email: "ada@x.test", name: "Ada", self: false, organizer: false }],
 };
 
-function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; ideas?: string[]; session?: ReadSession } = {}) {
+function setup(options: { decisions?: BriefDeps["decisions"]; hosted?: boolean; needsYou?: NeedsYouItem[]; language?: string; session?: ReadSession } = {}) {
   let watching = true;
   const dir = mkdtempSync(join(tmpdir(), "omb-brief-"));
   dirs.push(dir);
@@ -41,11 +41,10 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
   const addresses = new Map<string, string>();
   let busy = false;
   const make = () => createBrief({
-    store, dataDir: dir, now: () => now, hosted: options.hosted ?? false, watching: () => watching, mainThread: () => store.bot(chief.id)!.threadId, threadBusy: () => busy,
+    decisions: options.decisions, store, dataDir: dir, now: () => now, hosted: options.hosted ?? false, watching: () => watching, mainThread: () => store.bot(chief.id)!.threadId, threadBusy: () => busy,
     notify: (_bot, _thread, detail) => notified.push(detail), runs: () => runs, needsYou: () => options.needsYou ?? [], engineName: () => "Claude",
     hostTimeZone: () => "UTC", language: () => options.language, session: () => options.session ?? null, address: () => "me@x.test",
     addressOf: (key) => addresses.get(key), failRun: (id, why) => failed.push([id, why]), keep: (key) => kept.push(key), items: (key) => items.get(key) ?? null,
-    ideas: (botId) => (botId === chief.id && options.ideas ? { ideas: options.ideas, conversations: 3 } : { ideas: [], conversations: 0 }),
   });
   let brief = make();
   const thread = () => store.bot(chief.id)!.threadId;
@@ -66,6 +65,67 @@ function setup(options: { hosted?: boolean; needsYou?: NeedsYouItem[]; language?
 }
 
 describe("the brief", () => {
+  it("links last week's accepted results without sending a new alert or including the objective", async()=>{
+    const s:ReturnType<typeof setup>=setup({decisions:()=>({
+      decisions:[],otherNeeds:[],linked:new Set<string>(),
+      weekly:[{title:"Daily digest",accepted:4,minutes:7,review:false,botId:s.chief.id,threadId:s.thread()}],
+    })});
+    await s.brief.active("desktop","UTC");
+    expect(s.shown()).toContain("brief.card.weekly");
+    expect(s.shown()).toContain("4 accepted · 7 min checking");
+    expect(s.shown()).toContain("open_thread");
+    expect(s.notified).toEqual([]);
+  });
+
+  it("rechecks on the brief clock and clears snoozed or settled decisions without duplicate alerts", async () => {
+    let until=0, settled=false;
+    const s:ReturnType<typeof setup> = setup({decisions:(_threadId,_needs,at)=>({
+      decisions: settled || until>at ? [] : [{id:"one",version:"v1",kind:"question",title:"Choose one",
+        botId:s.chief.id,threadId:s.thread()}],
+      otherNeeds:[],linked:new Set<string>(),wakeAt:until>at ? until : undefined,
+    })});
+    await s.brief.active("desktop","UTC");
+    expect(s.shown()).toContain("Choose one");
+    until=s.now()+60000;
+    s.brief.tick();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    expect(s.shown()).not.toContain("Choose one");
+    s.restart();
+    expect(s.brief.nextWakeAt()).toBe(until);
+    settled=true;
+    s.advance(60001);
+    s.brief.tick();
+    await new Promise(resolve=>setTimeout(resolve,0));
+    expect(s.brief.nextWakeAt()).toBeNull();
+    expect(s.shown()).not.toContain("Choose one");
+    expect(s.notified).toHaveLength(1);
+  });
+
+  it("projects at most three decisions once, opens their chats and respects suppression and settlement", async () => {
+    const needsYou: NeedsYouItem[] = [];
+    const decisions = vi.fn<NonNullable<BriefDeps["decisions"]>>((_id,needs)=>({
+      decisions: needs.flatMap(item=>item.kind==="question" ? [{...item,title:item.text,version:"1"}] : []),
+      linked: new Set<string>(),otherNeeds:[],
+    }));
+    const s = setup({decisions,needsYou});
+    for (let i=1;i<=4;i++) needsYou.push({kind:"question",botId:s.chief.id,threadId:s.thread(),id:String(i),at:i,text:"Decision "+i});
+    s.watch(false);
+    await s.brief.refresh();
+    expect(decisions).not.toHaveBeenCalled();
+    expect(s.notified).toEqual([]);
+    s.watch(true);
+    await s.brief.active("desktop");
+    await s.brief.refresh();
+    expect(s.shown()).toContain("brief.card.decisions");
+    expect(s.shown()).not.toContain("Decision 4");
+    expect(s.shown().match(/open_thread/g)).toHaveLength(3);
+    expect(s.notified).toHaveLength(1);
+    expect(s.notified[0]).not.toContain("Decision 1");
+    needsYou.length=0;
+    await s.brief.refresh();
+    expect(s.shown()).not.toContain("brief.card.decisions");
+    expect(s.notified).toHaveLength(1);
+  });
   it.each(["completed", "failed"] as const)("includes a routine %s just after local midnight", async (status) => {
     const s = setup({ needsYou: [{ kind: "signed-out", id: "sign-in", at: 0, instanceId: "claude", botIds: [] }] });
     s.advance(21_643);
@@ -84,26 +144,6 @@ describe("the brief", () => {
     const shown = JSON.stringify(briefCard({ now: Date.parse("2026-10-22T08:00:00Z"), timeZone: "UTC", intro: false, needs: [], meetings: null, emails, waiting: 3, routines: [] }).card);
     expect(shown).toContain("and 2 more");
     expect(shown).toContain(ENGLISH_BRIEF.waitingCount(3));
-  });
-
-  it("offers the night's ideas as plain text on the first open of the day, without a notification", async () => {
-    const s = setup({ ideas: ["Make the Friday report a routine", "<b>Save</b> the draft checklist as a skill"] });
-    expect((await s.brief.active("desktop", "UTC")).open).toEqual({ botId: s.chief.id, threadId: s.thread() });
-    const root = s.card()!.widget!.root;
-    expect(s.shown()).toContain('"value":"Ideas"');
-    expect(s.shown()).toContain("Make the Friday report a routine");
-    expect(s.shown()).toContain("Noticed across 3 chats");
-    expect(JSON.stringify(root)).not.toMatch(/"type":"(?:Button|Link|Image|Html)"[^}]*Save/);
-    expect(s.notified).toEqual([]);
-  });
-
-  it("shows ideas after routines, counts them in the summary, and leaves the section out when there are none", () => {
-    const facts = { now: Date.parse("2026-10-22T08:00:00Z"), timeZone: "UTC", intro: false, needs: [], meetings: null, emails: [], routines: [] };
-    const none = briefCard(facts);
-    expect(JSON.stringify(none.card)).not.toContain(ENGLISH_BRIEF.ideas);
-    const many = briefCard({ ...facts, ideas: Array.from({ length: 7 }, (_, i) => ({ text: `Idea ${i}`, note: ENGLISH_BRIEF.noticedAcross(4) })) });
-    expect(JSON.stringify(many.card)).toContain("and 1 more");
-    expect(JSON.stringify(many.summary)).toContain("7 ideas");
   });
 
   it("is not there while it has nothing for the person, so an open never takes the screen for an empty card", async () => {

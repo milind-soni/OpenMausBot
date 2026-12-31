@@ -57,7 +57,7 @@ type Respond = { status: number; body: Record<string, unknown> };
 type Settled = McpChangeResult & { note?: string };
 
 export class McpRequestService {
-  private readonly resolving = new Set<string>();
+  private readonly resolving = new Map<string, { behavior: string; settled: Promise<Respond> }>();
   private readonly held = new Map<string, McpUpdateFields>();
   private readonly options: McpRequestOptions;
   constructor(options: McpRequestOptions) { this.options = options; }
@@ -96,24 +96,30 @@ export class McpRequestService {
       return { status: 403, body: { error: this.options.teamCloud ? "Ask a workspace admin to approve this."
         : "Approve MCP server changes from the desktop app or a paired Full-access device. In a local browser, wait until every bot is idle." } };
     }
-    const duplicate = Boolean(card.answered || card.dismissed || card.expired);
-    let settled = request;
-    if (!duplicate) {
-      if (this.resolving.has(request.requestId)) return { status: 409, body: { error: "This change is already being applied." } };
-      this.resolving.add(request.requestId);
-      let result: Settled | "busy";
-      try {
-        result = await this.resultOf(args.threadId, request, args.behavior);
-      } finally {
-        this.resolving.delete(request.requestId);
-      }
-      if (result === "busy") return { status: 409, body: { error: "MCP servers are already being updated. Try again in a moment." } };
-      settled = this.record(args.threadId, message.id, request, result, args.behavior);
-      this.options.decide({ threadId: args.threadId, requestId: request.requestId, botId: request.botId, summary: `${card.title}\n${card.subtitle}`,
-        decision: args.behavior === "allow" ? "user-approved" : "user-denied" });
+    if (card.answered || card.dismissed || card.expired) return this.answered(args.threadId, message.id, request, true);
+    const running = this.resolving.get(request.requestId);
+    if (running) return running.behavior === args.behavior ? running.settled : { status: 409, body: { error: "This change is already being applied." } };
+    const settled = this.settle(args.threadId, message.id, card, request, args.behavior);
+    this.resolving.set(request.requestId, { behavior: args.behavior, settled });
+    try {
+      return await settled;
+    } finally {
+      this.resolving.delete(request.requestId);
     }
-    if (settled.result && !settled.resumed) this.resume(args.threadId, message.id, (text) => this.options.answer(args.threadId, message.id, text));
-    return { status: 200, body: { ok: true, outcome: settled.result?.state === "applied" ? "allowed-once" : "rejected", result: settled.result, alreadySettled: duplicate } };
+  }
+
+  private async settle(threadId: string, messageId: string, card: OptionCardData, request: McpChangeRequest, behavior: "allow" | "deny"): Promise<Respond> {
+    const result = await this.resultOf(threadId, request, behavior);
+    if (result === "busy") return { status: 409, body: { error: "MCP servers are already being updated. Try again in a moment." } };
+    const settled = this.record(threadId, messageId, request, result, behavior);
+    this.options.decide({ threadId, requestId: request.requestId, botId: request.botId, summary: `${card.title}\n${card.subtitle}`,
+      decision: behavior === "allow" ? "user-approved" : "user-denied" });
+    return this.answered(threadId, messageId, settled, false);
+  }
+
+  private answered(threadId: string, messageId: string, request: McpChangeRequest, alreadySettled: boolean): Respond {
+    if (request.result && !request.resumed) this.resume(threadId, messageId, (text) => this.options.answer(threadId, messageId, text));
+    return { status: 200, body: { ok: true, outcome: request.result?.state === "applied" ? "allowed-once" : "rejected", result: request.result, alreadySettled } };
   }
 
   /** Whether the card has a decision for the turn parked on it. An open Change card whose fields a restart lost expires

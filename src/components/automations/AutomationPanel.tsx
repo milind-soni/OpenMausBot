@@ -1,3 +1,5 @@
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { useEffect, useState } from "react";
 import { Check, Copy, Laptop, Pause, Pencil, Play, RotateCw, Trash2, Workflow, X } from "lucide-react";
 
@@ -86,6 +88,7 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
       </div>
 
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+        {automation.kind==="schedule" && <WorkflowCopy routineId={automation.id}/> }
         <div className="flex flex-wrap items-center gap-2 text-[13px]" data-automation-status={status.state}>
           <StatusMark status={status} />
           <span className={cn("font-medium", status.state === "needs-you" ? "text-warning" : status.unfinished ? "text-danger" : "text-ink")}>{word}</span>
@@ -178,6 +181,7 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
                     <span className={cn("shrink-0 font-semibold", line.mark === "✓" ? "text-success" : line.mark === "✗" ? "text-danger" : "text-warning")}>{line.mark}</span>{run.useLentComputer && <span role="img" aria-label={t("routines.lentComputer.run")} title={t("routines.lentComputer.run")} className="flex shrink-0"><Laptop size={12} className="text-ink-secondary" aria-hidden="true" /></span>}
                     <span className="min-w-0 truncate text-ink">{line.text}</span>
                   </button>
+                  {run.status === "completed" && <OutcomeRow origin={{ kind: "routine", routineId: run.routineId }} runId={run.id} />}
                 </li>
               );
             })}</ul>}

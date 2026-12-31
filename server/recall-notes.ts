@@ -95,6 +95,10 @@ export function indexNotes(files: ReadonlyArray<{ name: string; text: string }>)
 
 const archiveIndexes = new Map<string, NoteIndex & { stamp: string }>();
 
+export function invalidateArchive(botId: string) {
+  archiveIndexes.delete(botId);
+}
+
 export function cachedArchiveBots(): string[] {
   return [...archiveIndexes.keys()];
 }

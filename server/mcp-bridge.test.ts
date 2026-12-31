@@ -449,6 +449,21 @@ describe("createMcpBridgeInterceptor", () => {
     expect(forwarded).toEqual([]);
   });
 
+  it("never hands an engine's cancel on as it came, and refuses one sent as a request", () => {
+    const forwarded: string[] = [];
+    const answered: string[] = [];
+    const intercept = createMcpBridgeInterceptor({
+      answer: (line) => answered.push(line),
+      forward: (line) => { forwarded.push(line); },
+    });
+    intercept(frame("tools/call", 1));
+    intercept(JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1, reason: "Cancelled" } }));
+    for (const id of [null, 9]) intercept(JSON.stringify({ jsonrpc: "2.0", id, method: "notifications/cancelled", params: { requestId: 1 } }));
+    intercept(frame("tools/call", 2));
+    expect(forwarded).toEqual([frame("tools/call", 1), frame("tools/call", 2)]);
+    expect(answered.map((line) => JSON.parse(line))).toEqual([{ jsonrpc: "2.0", id: 9, error: { code: -32601, message: "Method not found" } }]);
+  });
+
   it("forwards non-ping frames untouched", () => {
     const forwarded: string[] = [];
     const answered: string[] = [];

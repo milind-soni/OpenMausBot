@@ -43,6 +43,7 @@ export const CHECK_PASSES: number;
 export const RETRY_MS: number[];
 export const BUSY_POLL_MS: number;
 export function parseTeamMoves(value: unknown): { v: 1; moves: TeamMove[] };
+export function ownHold(team: string, state: "moving" | "returning"): string;
 export function routinesOn(held: unknown): string[];
 
 export interface TeamMoveIo {
@@ -65,7 +66,7 @@ export function createTeamMove(deps: {
   kick(): Promise<void>;
   view(): TeamMoveView | null;
   start(input: { bot: { id: string; name: string }; team: { id: string; name: string; origin?: string } }): Promise<void>;
-  retry(): Promise<void>;
+  retry(only?: string | null): Promise<void>;
   seen(): TeamMoveView | null;
   moving(botId: string): TeamMove | null;
   close(): void;

@@ -1,10 +1,11 @@
 // A real fake-engine server in a temporary home that can be stopped and started again on the same data and port, so a
 // test can prove what survives a restart. Same environment as control-omb's launch: no user data, no developer CLIs.
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { closeSync, mkdirSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { verificationServerArgs, verificationServerEnvironment } from "../../scripts/control-omb.ts";
 import { removeTempDir, waitForExit } from "./cleanup.ts";
@@ -12,6 +13,7 @@ import { hostTimeout } from "./host-timeout.ts";
 import { freePortBlock } from "./ports.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const CLOCK = ["--import", pathToFileURL(join(ROOT, "server", "testing", "movable-clock.mjs")).href];
 
 export interface RestartableServer {
   url: string;
@@ -24,12 +26,14 @@ export interface RestartableServer {
   hooksUrl: string;
   stop(): Promise<void>;
   start(): Promise<void>;
+  /** With `clock`: that long passes at once in the server, and every timer that falls due runs. */
+  pass(ms: number): Promise<void>;
   /** Stop and delete the temporary home. */
   close(): Promise<void>;
 }
 
-/** `enterprise`: a stand-in enterprise layer and the key it accepts, such as tenant-licence.ts makes. */
-export async function launchRestartableServer(options: { scripted?: boolean; dataDirRoot?: string; env?: NodeJS.ProcessEnv; configure?: (config: Record<string, any>) => void; enterprise?: { dir: string; licenseKey: string } } = {}): Promise<RestartableServer> {
+/** `cloud`: a Cloud home's own OMB_CLOUD_* settings. `enterprise`: a stand-in enterprise layer and the key it accepts, such as tenant-licence.ts makes. */
+export async function launchRestartableServer(options: { scripted?: boolean; clock?: boolean; cloud?: Record<string, string>; dataDirRoot?: string; env?: NodeJS.ProcessEnv; configure?: (config: Record<string, any>) => void; enterprise?: { dir: string; licenseKey: string } } = {}): Promise<RestartableServer> {
   const port = await freePortBlock([0, 1]);
   // Native browser daemons use UNIX sockets, and a macOS temp home can exceed their path limit.
   const dataDir = mkdtempSync(join(options.dataDirRoot ?? tmpdir(), "omb-restartable-"));
@@ -51,9 +55,10 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
 
   const start = async () => {
     const env = verificationServerEnvironment(options.env ?? process.env, dataDir, port);
+    Object.assign(env, options.cloud);
     if (options.enterprise) Object.assign(env, { OMB_ENTERPRISE_DIR: options.enterprise.dir, OMB_LICENSE_KEY: options.enterprise.licenseKey });
     const log = openSync(logPath, "a", 0o600);
-    child = spawn(process.execPath, verificationServerArgs(env), { cwd: ROOT, env, stdio: ["ignore", log, log] });
+    child = spawn(process.execPath, [...(options.clock ? CLOCK : []), ...verificationServerArgs(env)], { cwd: ROOT, env, stdio: ["ignore", log, log, ...(options.clock ? ["ipc" as const] : [])] });
     closeSync(log);
     const deadline = Date.now() + hostTimeout(30_000);
     for (;;) {
@@ -74,6 +79,11 @@ export async function launchRestartableServer(options: { scripted?: boolean; dat
   return {
     url, port, dataDir, logPath, planPath, hooksUrl: `http://127.0.0.1:${port + 1}`,
     start, stop,
+    pass: async (ms) => {
+      const passed = once(child!, "message");
+      child!.send(ms);
+      await passed;
+    },
     close: async () => { await stop(); await removeTempDir(dataDir); },
   };
 }

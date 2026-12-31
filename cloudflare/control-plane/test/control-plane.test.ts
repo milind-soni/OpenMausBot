@@ -489,8 +489,11 @@ describe("Better Auth email OTP and bearer boundary", () => {
       headers: { "cf-connecting-ip": "203.0.113.44" },
       body: { email, type: "sign-in" },
     });
-    expect(limited.status).toBe(200);
-    await expect(limited.json()).resolves.toEqual({ success: true });
+    expect(limited.status).toBe(429);
+    await expect(limited.json()).resolves.toEqual({ error: "rate_limited" });
+    const wait = Number(limited.headers.get("retry-after"));
+    expect(wait).toBeGreaterThan(14 * 60);
+    expect(wait).toBeLessThanOrEqual(15 * 60);
     const after = await env.DB.prepare(
       'SELECT value FROM "verification" WHERE identifier = ?',
     ).bind(`sign-in-otp-${email}`).first<{ value: string }>();
@@ -500,6 +503,49 @@ describe("Better Auth email OTP and bearer boundary", () => {
       "SELECT attempts FROM otp_recipient_rate_limits",
     ).first<{ attempts: number }>();
     expect(rateLimit?.attempts).toBe(3);
+  });
+
+  it("refuses a known and an unknown address over the limit alike", async () => {
+    await signIn("limited-known@example.com");
+    const refusal = async (email: string) => {
+      let response = await call("/healthz");
+      for (let index = 0; index < 4; index += 1) {
+        response = await call("/api/auth/email-otp/request-password-reset", {
+          method: "POST",
+          headers: { "cf-connecting-ip": `198.51.100.${index + 1}` },
+          body: { email },
+        });
+      }
+      return { status: response.status, body: await response.json(), waits: response.headers.has("retry-after") };
+    };
+    const known = await refusal("limited-known@example.com");
+    expect(known).toEqual({ status: 429, body: { error: "rate_limited" }, waits: true });
+    expect(await refusal("limited-unknown@example.com")).toEqual(known);
+  });
+
+  it("says a sign-in code was not sent, alike for a known and an unknown address", async () => {
+    await signIn("send-known@example.com");
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const send = async (path: string, body: unknown) => {
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(new Request(`${BASE_URL}${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }), { ...env, EMAIL: { send: async () => { throw new Error("provider down"); } } } as unknown as Env, ctx);
+      await waitOnExecutionContext(ctx);
+      return { status: response.status, body: await response.json() };
+    };
+    const refused = { status: 503, body: { error: "email_not_sent" } };
+    const otpPath = "/api/auth/email-otp/send-verification-otp";
+    expect(await send(otpPath, { email: "send-known@example.com", type: "sign-in" })).toEqual(refused);
+    expect(await send(otpPath, { email: "send-unknown@example.com", type: "sign-in" })).toEqual(refused);
+
+    // These skip unknown addresses, so a failure they reported would name an account.
+    const generic = { status: 200, body: { success: true } };
+    expect(await send(otpPath, { email: "send-known@example.com", type: "email-verification" })).toEqual(generic);
+    expect(await send("/api/auth/email-otp/request-password-reset", { email: "send-known@example.com" })).toEqual(generic);
+    error.mockRestore();
   });
 
   it("canonicalizes Better Auth's message-only rate limit response", async () => {
@@ -522,6 +568,7 @@ describe("Better Auth email OTP and bearer boundary", () => {
     const limited = responses[5];
     expect(limited.status).toBe(429);
     await expect(limited.json()).resolves.toEqual({ error: "rate_limited" });
+    expect(limited.headers.get("retry-after")).toMatch(/^[1-9]\d?$/);
     expect(limited.headers.get("x-request-id")).toMatch(/^[0-9a-f-]{36}$/i);
   });
 

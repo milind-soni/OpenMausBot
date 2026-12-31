@@ -9,8 +9,8 @@ import { EMPTY_ONBOARDING, MET_CHIEF_HINT, WELCOME_VERSION } from "@/lib/onboard
 import type { InstanceInfo } from "@/state/store";
 
 const f = vi.hoisted(() => ({ state: {} as Record<string, unknown>, dispatch: vi.fn(), api: vi.fn(), onDone: vi.fn(), track: vi.fn(),
-  checks: [] as string[], usageData: vi.fn() }));
-vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f.dispatch }), api: f.api }));
+  checks: [] as string[], check: (): Promise<object> => Promise.resolve({ ok: true }), usageData: vi.fn(), refreshInstances: vi.fn(async () => {}) }));
+vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f.dispatch, refreshInstances: f.refreshInstances, refreshModels: async () => {} }), api: f.api, ApiError: class extends Error {} }));
 vi.mock("@/state/api", () => ({ api: f.api }));
 vi.mock("@/lib/analytics", () => ({ track: f.track, setEmailGateDone: vi.fn(), emailGateDone: () => false, setAnalyticsEnabled: f.usageData }));
 vi.mock("@/components/Avatar", () => ({ BotAvatar: () => null, MausAvatar: () => null }));
@@ -62,8 +62,9 @@ beforeEach(() => {
   f.api.mockReset();
   f.usageData.mockReset();
   f.checks = [];
+  f.check = () => Promise.resolve({ ok: true });
   f.api.mockImplementation(async (path: string, init?: { body?: string }) => {
-    if (path.endsWith("/check")) { f.checks.push(path); return { ok: true }; }
+    if (path.endsWith("/check")) { f.checks.push(path); return f.check(); }
     return path === "/api/instances" ? { instances: f.state.instances } : JSON.parse(init?.body ?? "{}");
   });
   f.state = { instances: [claude(true, "passed")], config: { onboarding: EMPTY_ONBOARDING, profile: { name: "" } }, bots: [maus], groups: [], hydrated: true, cloudAdd: null };
@@ -353,6 +354,93 @@ describe("with no AI working yet", () => {
     expect(host.querySelector("[data-connect-ai] [data-ai-silent]")).not.toBeNull();
   });
 
+  describe("after a failed test message", () => {
+    const failed = (aiTestReason: InstanceInfo["aiTestReason"], aiTestError: string): InstanceInfo =>
+      ({ ...claude(true, "failed"), access: "subscription", authentication: { method: "paste-code" }, aiTestReason, aiTestError } as InstanceInfo);
+    const signedOut = "Claude isn't signed in on this computer anymore. Sign in again, then check again.";
+    const alert = () => host.querySelector("[role=alert]")?.textContent ?? "";
+
+    it.each([["usage_limit", "Your Claude usage limit has been reached."], ["timeout", "Claude didn't answer within 90 seconds."]] as const)(
+      "%s: Continue sends a new test message, shows that it waits, and says why again or goes on", async (reason, error) => {
+        f.state = { ...f.state, instances: [failed(reason, error)] };
+        await show();
+        expect(alert()).toContain(error);
+        expect(f.checks).toEqual([]);
+        let answer!: (value: object) => void;
+        f.check = () => new Promise((resolve) => { answer = resolve; });
+        await press("Continue with Claude");
+        expect(f.checks).toEqual(["/api/instances/claude/check"]);
+        expect(button("Waiting for Claude…")).toBeDefined();
+        expect(alert()).toBe("");
+        await act(async () => { answer({ ok: false, reason, error }); });
+        expect(alert()).toContain(error);
+        await press("Continue with Claude");
+        await act(async () => { answer({ ok: true }); });
+        expect(f.checks).toHaveLength(2);
+        expect(text()).toContain("What do you want to do first?");
+      });
+
+    it("Check again lands even when the AI list stops reading failed while the test runs", async () => {
+      f.state = { ...f.state, instances: [failed("timeout", "No answer.")] };
+      await show();
+      let answer!: (value: object) => void;
+      f.check = () => new Promise((resolve) => { answer = resolve; });
+      await press("Check again");
+      f.state = { ...f.state, instances: [claude(true, "testing")] };
+      await show();
+      expect(button("Waiting for Claude…")).toBeDefined();
+      await act(async () => { answer({ ok: true }); });
+      expect(text()).toContain("What do you want to do first?");
+    });
+
+    it("signed out: offers the sign-in in place, though the AI list still reads signed in, and tests again after it", async () => {
+      f.state = { ...f.state, instances: [failed("signed_out", signedOut)] };
+      const respond = f.api.getMockImplementation()!;
+      f.api.mockImplementation(async (path: string, init?: { body?: string }) =>
+        path.endsWith("/auth/start") ? { auth: { phase: "waiting", flowId: "one", authorizationUrl: null } } : path.endsWith("/auth/complete") ? { ok: true } : respond(path, init));
+      await show();
+      expect(alert()).toContain(signedOut);
+      expect(button("Continue with Claude")).toBeUndefined();
+      await press("Sign in with Claude");
+      expect(f.checks, "no test before the sign-in is done").toEqual([]);
+      const field = host.querySelector<HTMLInputElement>("[data-sign-in=paste] input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "the-code");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await act(async () => { field.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+      expect(f.api).toHaveBeenCalledWith("/api/instances/claude/auth/complete", { method: "POST", body: JSON.stringify({ flowId: "one", code: "the-code" }) });
+      expect(f.checks).toEqual(["/api/instances/claude/check"]);
+      expect(text()).toContain("What do you want to do first?");
+    });
+
+    it("signed out at the computer itself: opens Terminal, stays ready to open it again, and Check again goes on", async () => {
+      f.state = { ...f.state, claudeSignIn: "terminal", instances: [failed("signed_out", signedOut)] };
+      await show();
+      await press("Sign in with Claude");
+      expect(f.api).toHaveBeenCalledWith("/api/instances/claude/auth/terminal", { method: "POST", body: "{}" });
+      expect(f.checks).toEqual([]);
+      expect(button("Sign in with Claude")).toBeDefined();
+      await press("Check again");
+      expect(text()).toContain("What do you want to do first?");
+    });
+
+    it("signed out: Connect another AI lists its sign-in too", async () => {
+      f.state = { ...f.state, instances: [failed("signed_out", signedOut)] };
+      await show();
+      await press("Connect another AI");
+      expect(host.querySelector('[data-connect-ai] [data-engine-setup="claude"]')).not.toBeNull();
+    });
+
+    it("signed out, for an AI without a pill of its own: its button opens the dialog with its sign-in", async () => {
+      f.state = { ...f.state, instances: [{ ...failed("signed_out", "Grok Build isn't signed in."), instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build", authentication: { method: "device-code" } } as InstanceInfo] };
+      await show();
+      await press("Sign in with Grok Build");
+      expect(f.checks).toEqual([]);
+      expect(host.querySelector('[data-connect-ai] [data-engine-setup="grokBuild"]')).not.toBeNull();
+    });
+  });
+
   it("offers Claude, ChatGPT and OpenCode as equal pills, Claude first and the one Enter presses", async () => {
     const plan = { instanceId: "chatgpt", driverKind: "codex", displayName: "ChatGPT plan", install: { docsUrl: "https://example.test" },
       snapshot: { state: "available", authenticated: false }, authentication: { method: "browser-pkce" }, models: { default: "m", options: [] } } as InstanceInfo;
@@ -380,6 +468,26 @@ describe("with no AI working yet", () => {
     expect(text()).toContain("What do you want to do first?");
     await press("Start with a chat instead");
     expect(f.onDone).toHaveBeenCalledExactlyOnceWith("maus");
+  });
+
+  it("says OpenCode is free before it is picked, how much has downloaded after, and offers to try again when it fails", async () => {
+    let fail!: (cause: Error) => void;
+    f.api.mockImplementation((path: string, init?: { method?: string }) => {
+      if (!path.endsWith("/install")) return Promise.resolve({});
+      if (init?.method === "POST") return new Promise((_, reject) => { fail = reject; });
+      return Promise.resolve({ installing: true, step: { phase: "downloading", bytes: 41_200_000, total: 122_641_607 } });
+    });
+    f.state = { ...f.state, instances: [signIn(), notInstalledOpenCode] };
+    await show();
+    expect(host.querySelector("[data-first-ais]")!.textContent).toContain("Free models, no account needed.");
+    await press("Install OpenCode");
+    expect(button("Downloading… 41 of 123 MB")).toBeDefined();
+    await act(async () => fail(new Error("The OpenCode download stopped partway. Check the internet connection and try again.")));
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("The OpenCode download stopped partway.");
+    await press("Try again");
+    expect(f.api.mock.calls.filter(([path, init]) => path.endsWith("/install") && init?.method === "POST")).toHaveLength(2);
+    expect(button("Downloading… 41 of 123 MB")).toBeDefined();
+    expect(host.querySelector("[role=alert]")).toBeNull();
   });
 
   it("uses an OpenCode that already works only once its pill is pressed", async () => {
