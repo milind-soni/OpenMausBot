@@ -225,7 +225,8 @@ export class AgentHost {
       : (this.refreshing = { apiKey, read: readModelCatalog(models.list({ apiKey })) });
     const catalog = await entry.read;
     if (this.refreshing === entry) this.refreshing = null;
-    if (catalog && this.apiKey === apiKey) this.selections = entry;
+    if (!catalog?.length) return null;
+    if (this.apiKey === apiKey) this.selections = entry;
     return catalog;
   }
 

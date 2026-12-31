@@ -179,10 +179,16 @@ function parseSlice(wireId: string, name: string, definitions: Parameters, candi
   }
   const singleId = varying.size === 1 ? varying.values().next().value : undefined;
   const single = singleId && counts.get(singleId) === candidates.length ? singleId : undefined;
-  const variants = new Map<string, Variant>();
-  for (const candidate of candidates) {
+  const normalized = candidates.map((candidate) => {
     const params = candidate.params.filter((param) => param.id !== "fast").sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    const id = single ? valueOf(candidate, single) : params.length ? params.map((param) => param.id + "=" + param.value).join(",") : "standard";
+    const baseId = single ? valueOf(candidate, single) : params.length ? params.map((param) => param.id + "=" + param.value).join(",") : "standard";
+    return { candidate, params, baseId };
+  });
+  const regularIds = new Set(normalized.flatMap(({ candidate, baseId }) => (!candidate.isMaxMode && isModelVariant(baseId) ? [baseId] : [])));
+  const variants = new Map<string, Variant>();
+  for (const { candidate, params, baseId } of normalized) {
+    if (!isModelVariant(baseId)) continue;
+    const id = candidate.isMaxMode && regularIds.has(baseId) ? `${baseId}${baseId.includes("=") ? ",max" : "-max"}` : baseId;
     if (!isModelVariant(id) || (variants.has(id) && !candidate.isDefault)) continue;
     const shown = single ? params.filter((param) => param.id === single) : params;
     variants.set(id, { ...candidate, id, label: variantLabel(candidate, name, shown, definitions) });
@@ -257,15 +263,21 @@ export function storedModel(value: unknown): GrokBuildModelSelection | undefined
   return toSelection(model.id, { params: paramsOf(model.params) ?? [], isMaxMode: model.maxMode === true });
 }
 
-function exactVariant(model: ParsedGrokBuildModel, params: Readonly<Record<string, string>>): Variant | undefined {
+function exactVariant(model: ParsedGrokBuildModel, params: Readonly<Record<string, string>>, maxMode?: boolean): Variant | undefined {
   const requested = Object.entries(params);
-  return model.variants?.find((variant) => variant.params.length === requested.length
+  const matches = model.variants?.filter((variant) => variant.params.length === requested.length
     && requested.every(([id, value]) => valueOf(variant, id) === value));
+  if (!matches?.length) return;
+  return maxMode === undefined ? matches[0] : matches.find((variant) => (variant.isMaxMode === true) === maxMode) ?? matches[0];
 }
 
-function matchingVariant(model: ParsedGrokBuildModel, params: Readonly<Record<string, string>>): Variant | undefined {
+function matchingVariant(model: ParsedGrokBuildModel, params: Readonly<Record<string, string>>, maxMode?: boolean): Variant | undefined {
   const requested = Object.entries(params);
-  return exactVariant(model, params) ?? model.variants?.find((variant) => requested.every(([id, value]) => valueOf(variant, id) === value));
+  const exact = exactVariant(model, params, maxMode);
+  if (exact) return exact;
+  const matches = model.variants?.filter((variant) => requested.every(([id, value]) => valueOf(variant, id) === value));
+  if (!matches?.length) return;
+  return maxMode === undefined ? matches[0] : matches.find((variant) => (variant.isMaxMode === true) === maxMode) ?? matches[0];
 }
 
 export function matchGrokBuildSelection(catalog: Catalog, selection: GrokBuildModelSelection): SessionModelConfig {
@@ -278,12 +290,17 @@ export function matchGrokBuildSelection(catalog: Catalog, selection: GrokBuildMo
   if (!model || (!model.variants && !model.defaultSelection)) {
     return { ...fallback, params: { ...fallback.params, ...params }, maxMode: selection.maxMode === true };
   }
+  const maxMode = selection.maxMode === true;
   const requested = Object.entries(params);
   const fallbackEntries = Object.entries(fallback.params);
   const exactDefault = requested.length === 0
     || (requested.length === fallbackEntries.length && requested.every(([id, value]) => fallback.params[id] === value));
-  const exact = requested.length ? exactVariant(model, params) : undefined;
-  const variant = exact ?? (exactDefault ? undefined : matchingVariant(model, params));
+  const exact = requested.length
+    ? exactVariant(model, params, maxMode)
+    : maxMode
+      ? model.variants?.find((variant) => variant.params.length === 0 && variant.isMaxMode === true)
+      : undefined;
+  const variant = exact ?? (exactDefault ? undefined : matchingVariant(model, params, maxMode));
   const config = variant ? variantConfig(model.id, variant) : fallback;
   return selection.maxMode && (variant || exactDefault) ? { ...config, maxMode: true } : config;
 }
@@ -313,6 +330,6 @@ export function configureVariant(model: ParsedGrokBuildModel, current: SessionMo
   if (!model.variants || !PARAMETER_NAMES.has(configId) || (model.parameterOptions?.length && !current.variant)) return;
   if (new Set(model.variants.map((variant) => valueOf(variant, configId)).filter(Boolean)).size < 2) return;
   if (current.params[configId] === value) return current;
-  const choice = exactVariant(model, { ...current.params, [configId]: value });
+  const choice = exactVariant(model, { ...current.params, [configId]: value }, current.maxMode);
   return choice && variantConfig(model.id, choice);
 }

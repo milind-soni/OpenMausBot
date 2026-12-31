@@ -152,3 +152,41 @@ it("preserves explicit Max mode when resuming a compatible catalog without Max m
   ] }]);
   expect(configureVariant(noDefaultMulti, defaultConfig([noDefaultMulti], "pair"), "context", "1m")).toBeUndefined();
 });
+
+it("keeps both regular and Max variants that share identical parameters and prefers the current Max mode", () => {
+  const catalog = parseGrokBuildModelList([
+    {
+      id: "two",
+      displayName: "Two",
+      variants: [
+        { displayName: "High", params: params({ reasoning_effort: "high" }) },
+        { displayName: "High", params: params({ reasoning_effort: "high" }), isMaxMode: true },
+      ],
+    },
+    {
+      id: "grid",
+      displayName: "Grid",
+      variants: [
+        { displayName: "Low 256k", params: params({ context: "256k", reasoning_effort: "low" }) },
+        { displayName: "Low 1m", params: params({ context: "1m", reasoning_effort: "low" }) },
+        { displayName: "Low 1m", params: params({ context: "1m", reasoning_effort: "low" }), isMaxMode: true },
+        { displayName: "High 1m", params: params({ context: "1m", reasoning_effort: "high" }) },
+        { displayName: "High 1m", params: params({ context: "1m", reasoning_effort: "high" }), isMaxMode: true },
+      ],
+    },
+  ]);
+  const [two, grid] = catalog;
+  expect(two.variantConfigId).toBe("thought_level");
+  expect(two.variants?.map(({ id, label }) => [id, label])).toEqual([
+    ["reasoning_effort=high", "High"],
+    ["reasoning_effort=high,max", "High (Max)"],
+  ]);
+  expect(matchGrokBuildSelection(catalog, { id: "two", params: params({ reasoning_effort: "high" }) })).toMatchObject({ variant: "reasoning_effort=high", maxMode: false });
+  expect(matchGrokBuildSelection(catalog, { id: "two", params: params({ reasoning_effort: "high" }), maxMode: true })).toMatchObject({ variant: "reasoning_effort=high,max", maxMode: true });
+  const lowRegular = matchGrokBuildSelection(catalog, { id: "grid", params: params({ context: "1m", reasoning_effort: "low" }) });
+  const lowMax = matchGrokBuildSelection(catalog, { id: "grid", params: params({ context: "1m", reasoning_effort: "low" }), maxMode: true });
+  expect(lowRegular).toMatchObject({ variant: "context=1m,reasoning_effort=low", maxMode: false });
+  expect(lowMax).toMatchObject({ variant: "context=1m,reasoning_effort=low,max", maxMode: true });
+  expect(configureVariant(grid, lowRegular, "reasoning_effort", "high")).toMatchObject({ variant: "context=1m,reasoning_effort=high", maxMode: false });
+  expect(configureVariant(grid, lowMax, "reasoning_effort", "high")).toMatchObject({ variant: "context=1m,reasoning_effort=high,max", maxMode: true });
+});

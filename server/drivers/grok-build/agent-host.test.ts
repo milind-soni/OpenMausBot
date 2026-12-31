@@ -468,6 +468,51 @@ describe("Grok Build session configuration", () => {
     const third = await agents.newSession(scratch, []);
     expect(agents.state(third).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
     expect(calls).toBe(3);
+
+    fail = false;
+    items = [];
+    await expect(agents.setModel(id, "m_still_missing")).rejects.toMatchObject({ code: -32602 });
+    expect(calls).toBe(4);
+    expect(agents.state(id).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    const fourth = await agents.newSession(scratch, []);
+    expect(agents.state(fourth).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+  });
+
+  it("distinguishes regular and Max variants that share parameters across selection and reload", async () => {
+    const pairCatalog: ModelListItem[] = [
+      {
+        id: "m_pair",
+        displayName: "Pair",
+        variants: [
+          { displayName: "Low", params: [effort("low")], isDefault: true },
+          { displayName: "High", params: [effort("high")] },
+          { displayName: "High", params: [effort("high")], isMaxMode: true },
+        ],
+      },
+    ];
+    let seq = 0;
+    const fake = fakeSdk(async () => pairCatalog);
+    fake.sdk.Agent.create = async (options) => ({ ...fake.agent, agentId: `agent-pair-${++seq}`, model: options.model });
+    fake.sdk.Agent.resume = async (agentId, options) => ({ ...fake.agent, agentId, model: options?.model });
+    const agents = host(fake.sdk, "m_pair");
+    const id = await agents.newSession(scratch, []);
+    expect(acpVariantOption(agents.state(id))?.options).toEqual([
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+      { id: "high-max", label: "High (Max)" },
+    ]);
+
+    await agents.setConfigOption(id, "reasoning_effort", "high");
+    await agents.loadSession(id, scratch, [], { tools: ["read"] });
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("high");
+    await agents.prompt(id, []);
+    expect(fake.sent.at(-1)?.model).toEqual({ id: "m_pair", params: [effort("high")] });
+
+    await agents.setConfigOption(id, "reasoning_effort", "high-max");
+    await agents.loadSession(id, scratch, [], { tools: [] });
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("high-max");
+    await agents.prompt(id, []);
+    expect(fake.sent.at(-1)?.model).toEqual({ id: "m_pair", params: [effort("high")], maxMode: true });
   });
 });
 
