@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -112,6 +112,36 @@ describe("engine homes at run time", () => {
     expect(existsSync(join(outside, "credentials", "acct.json"))).toBe(false);
     expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe('{"keep":"auth"}');
     expect(readFileSync(teamAuth, "utf8")).toBe('{"team":"fx"}');
+  });
+
+  it("takes back a same-millisecond fx noBind refresh on afterExit without clobbering concurrent team updates", () => {
+    const teamAuth = join(home, ".fx", "auth.json");
+    mkdirSync(join(home, ".fx"), { recursive: true, mode: 0o700 });
+    writeFileSync(teamAuth, JSON.stringify({ token: "v1" }), { mode: 0o600 });
+    const tiedAt = new Date(Date.now() - 5_000);
+    utimesSync(teamAuth, tiedAt, tiedAt);
+
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const homed = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    const audienceAuth = join(homed.home, ".fx", "auth.json");
+    const tmpAuth = join(homed.home, ".fx", ".auth.json.tmp");
+    writeFileSync(tmpAuth, JSON.stringify({ token: "v2-refreshed" }), { mode: 0o600 });
+    renameSync(tmpAuth, audienceAuth);
+    utimesSync(audienceAuth, tiedAt, tiedAt);
+    expect(Math.floor(statSync(audienceAuth).mtimeMs)).toBe(Math.floor(statSync(teamAuth).mtimeMs));
+
+    homes.afterExit(homed);
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("v2-refreshed");
+    expect(JSON.parse(readFileSync(audienceAuth, "utf8")).token).toBe("v2-refreshed");
+
+    const homed2 = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    writeFileSync(teamAuth, JSON.stringify({ token: "v3-team" }), { mode: 0o600 });
+    utimesSync(teamAuth, tiedAt, tiedAt);
+    utimesSync(audienceAuth, tiedAt, tiedAt);
+    homes.afterExit(homed2);
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("v3-team");
+    expect(JSON.parse(readFileSync(audienceAuth, "utf8")).token).toBe("v3-team");
   });
 
   it("wrap every turn, keep-warm ping and warm summary in its conversation", async () => {

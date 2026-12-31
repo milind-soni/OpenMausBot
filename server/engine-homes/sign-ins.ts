@@ -4,7 +4,7 @@
 // takes the newest settled copy back into the team's file.
 // An engine that renames each refresh into a folder of its own (EngineFolder.folders) gets no copies: the audience's
 // folder is a link to the team's, which a box binds at its own path, so every audience reads and refreshes one sign-in.
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants, fstatSync, ftruncateSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, type Stats } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
@@ -107,6 +107,8 @@ function writeInPlace(source: string, bytes: Buffer, from: Stats, noFollow: bool
 
 export type SignInSync = "copied" | "taken back" | "removed" | "same";
 
+const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
+
 export interface SyncSignInOptions {
   /** Refuse symlinks and non-regular files at `file.source` (for directories bind-mounted read-write into a box). */
   noFollowSource?: boolean;
@@ -114,6 +116,27 @@ export interface SyncSignInOptions {
   settledMs?: number;
   /** Fixed audience home root: refuse any operation when an existing path component below it is not a real directory. */
   targetRoot?: string;
+  /** SHA-256 hex digest of the target at spawn time; allows taking back a changed target on a same-millisecond mtime
+   * tie only when the team file still matches that baseline. */
+  baselineSha256?: string;
+}
+
+export interface SyncSignInsOptions extends Omit<SyncSignInOptions, "baselineSha256"> {
+  /** Per-target SHA-256 baselines keyed by resolved target path (from `snapshotSignInHashes`). */
+  baselines?: ReadonlyMap<string, string>;
+}
+
+/** Snapshots SHA-256 digests of existing regular sign-in targets under `targetRoot` for same-millisecond take-back. */
+export function snapshotSignInHashes(files: readonly SharedFile[], targetRoot?: string): Map<string, string> {
+  const hashes = new Map<string, string>();
+  for (const file of files) {
+    const target = resolve(file.target);
+    if (!safeTargetParent(target, targetRoot)) continue;
+    let read: RegularFileRead;
+    try { read = readRegularFile(target, true); } catch { continue; }
+    if (read.kind === "ok") hashes.set(target, sha256(read.bytes));
+  }
+  return hashes;
 }
 
 export type LinkSignInFolderOptions = Pick<SyncSignInOptions, "targetRoot">;
@@ -183,11 +206,23 @@ function refused(bytes: Buffer): boolean {
 }
 
 /** A copy an engine wrote outside a box after the team's file changed, once it has settled and reads whole. */
-function newerCopy(path: string, team: Stats, now: number, settledMs: number): { bytes: Buffer; stats: Stats } | null {
+function newerCopy(
+  path: string,
+  team: Stats,
+  now: number,
+  settledMs: number,
+  allowSameMtimeWithBytes?: Buffer,
+): { bytes: Buffer; stats: Stats } | null {
   let read: RegularFileRead;
   try { read = readRegularFile(path, true); } catch { return null; }
   if (read.kind !== "ok") return null;
-  if (Math.floor(read.stats.mtimeMs) <= Math.floor(team.mtimeMs) || now - read.stats.mtimeMs < settledMs) return null;
+  if (settledMs > 0 && now - read.stats.mtimeMs < settledMs) return null;
+  const copyAt = Math.floor(read.stats.mtimeMs);
+  const teamAt = Math.floor(team.mtimeMs);
+  if (copyAt < teamAt) return null;
+  if (copyAt === teamAt) {
+    if (allowSameMtimeWithBytes === undefined || read.bytes.equals(allowSameMtimeWithBytes)) return null;
+  }
   return whole(path, read.bytes) && !refused(read.bytes) ? { bytes: read.bytes, stats: read.stats } : null;
 }
 
@@ -222,6 +257,9 @@ export function syncSignIn(
   let team = sourceRead.stats;
   let teamBytes = sourceRead.bytes;
   let taken: SignInSync = "same";
+  const sameMtimeTeamBytes = options.baselineSha256 !== undefined && sha256(teamBytes) === options.baselineSha256
+    ? teamBytes
+    : undefined;
   const peerSafe = (path: string): boolean => {
     const resolvedPeer = resolve(path);
     if (targetRoot === undefined) return safeTargetParent(resolvedPeer);
@@ -233,7 +271,10 @@ export function syncSignIn(
     }
     return safeTargetParent(resolvedPeer);
   };
-  const newest = [target, ...peers].filter(peerSafe).map((path) => newerCopy(path, team, now, settledMs)).filter((found) => found !== null)
+  const newest = [
+    ...(peerSafe(target) ? [newerCopy(target, team, now, settledMs, sameMtimeTeamBytes)] : []),
+    ...peers.filter(peerSafe).map((path) => newerCopy(path, team, now, settledMs)),
+  ].filter((found) => found !== null)
     .sort((a, b) => b.stats.mtimeMs - a.stats.mtimeMs)[0];
   if (newest) {
     const written = writeInPlace(file.source, newest.bytes, newest.stats, noFollowSource);
@@ -243,7 +284,7 @@ export function syncSignIn(
     taken = "taken back";
   }
   const at = (stats: Stats) => Math.floor(stats.mtimeMs);
-  if (copy && at(copy.stats) > at(team) && now - copy.stats.mtimeMs < settledMs) return taken;
+  if (copy && at(copy.stats) > at(team) && settledMs > 0 && now - copy.stats.mtimeMs < settledMs) return taken;
   if (copy && at(copy.stats) === at(team) && copy.stats.size === team.size && copy.bytes.equals(teamBytes)) return taken;
   if (!copyInto(target, teamBytes, team, targetRoot)) return "same";
   return taken === "same" ? "copied" : taken;
@@ -253,10 +294,12 @@ export function syncSignIns(
   files: readonly SharedFile[],
   peers: (target: string) => readonly string[] = () => [],
   now = Date.now(),
-  options?: SyncSignInOptions,
+  options?: SyncSignInsOptions,
 ): void {
+  const { baselines, ...perFile } = options ?? {};
   for (const file of files) {
-    try { syncSignIn(file, peers(file.target), now, options); } catch {}
+    const baselineSha256 = baselines?.get(resolve(file.target));
+    try { syncSignIn(file, peers(file.target), now, baselineSha256 === undefined ? perFile : { ...perFile, baselineSha256 }); } catch {}
   }
 }
 

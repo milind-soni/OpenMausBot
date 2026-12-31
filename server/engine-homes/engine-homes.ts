@@ -11,7 +11,7 @@ import type { ProviderInstance } from "../contracts.ts";
 import { audienceHome, audienceHomeKey, audienceHomes, homedSpawn, type HomedSpawn } from "./layout.ts";
 import { migrateEngineHomes, type MigrationResult, type MigrationThread } from "./migrate.ts";
 import { ownSignInIn, settleOwnSignIns } from "./own-sign-ins.ts";
-import { linkSignInFolder, syncSignIns } from "./sign-ins.ts";
+import { linkSignInFolder, snapshotSignInHashes, syncSignIns } from "./sign-ins.ts";
 
 export interface EngineHomesSetup {
   dataDir: string;
@@ -31,6 +31,7 @@ export class EngineHomes {
   #migration: MigrationResult | null = null;
   readonly #thread = new AsyncLocalStorage<string>();
   readonly #bot = new AsyncLocalStorage<string | undefined>();
+  readonly #unboundBaselines = new WeakMap<HomedSpawn, Map<string, string>>();
 
   start(setup: EngineHomesSetup): void {
     this.#setup = { ...setup, serverHome: setup.serverHome ?? homedir() };
@@ -111,15 +112,23 @@ export class EngineHomes {
     const shared = [...homed.shared, ...homed.signInFolders.filter((folder) => !linked.includes(folder)).flatMap((folder) => folder.files)];
     syncSignIns(shared, peersOf, Date.now(), { targetRoot: home });
     settleOwnSignIns(homed.personal, this.#own(setup, setup.audienceOf(threadId)));
-    return { ...homed, shared, signInFolders: linked };
+    const result: HomedSpawn = { ...homed, shared, signInFolders: linked };
+    const unbound = shared.filter((file) => file.noBind);
+    if (unbound.length) {
+      const baselines = snapshotSignInHashes(unbound, home);
+      if (baselines.size) this.#unboundBaselines.set(result, baselines);
+    }
+    return result;
   }
 
   /** Takes back sign-in copies left unbound for temp-file + rename engines once the child process has exited. */
   afterExit(homed: HomedSpawn): void {
+    const baselines = this.#unboundBaselines.get(homed);
+    this.#unboundBaselines.delete(homed);
     if (!this.#setup) return;
     const unbound = homed.shared.filter((file) => file.noBind);
     if (!unbound.length) return;
-    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0, targetRoot: homed.home });
+    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0, targetRoot: homed.home, baselines });
   }
 
   #own(setup: EngineHomesSetup, audience: Audience): boolean {

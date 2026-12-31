@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { linkSignInFolder, SETTLED_MS, syncSignIn } from "./sign-ins.ts";
+import { linkSignInFolder, SETTLED_MS, snapshotSignInHashes, syncSignIn } from "./sign-ins.ts";
 
 let root = "", team = "", bob = "", owner = "";
 const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token } });
@@ -220,6 +220,44 @@ describe("the team's sign-in folder in an audience's home", () => {
       expect(readFileSync(team, "utf8")).toBe(credentials("tok-fresh"));
       expect(lstatSync(bob).isFile()).toBe(true);
     }
+  });
+
+  it("takes back a same-millisecond refresh only when the team file still matches the spawn baseline", () => {
+    const tiedAt = new Date(Date.now() - 5_000);
+    write(team, credentials("tok-1"));
+    utimesSync(team, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob)).toBe("copied");
+    const baselineSha256 = snapshotSignInHashes([files().bob]).get(bob);
+    expect(baselineSha256).toBeDefined();
+
+    writeFileSync(bob, credentials("tok-refreshed"));
+    utimesSync(bob, tiedAt, tiedAt);
+    utimesSync(team, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob, [], tiedAt.getTime(), { settledMs: 0, baselineSha256 })).toBe("taken back");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-refreshed"));
+    expect(readFileSync(bob, "utf8")).toBe(credentials("tok-refreshed"));
+
+    const nextBaseline = snapshotSignInHashes([files().bob]).get(bob);
+    writeFileSync(team, credentials("tok-team-concurrent"));
+    utimesSync(team, tiedAt, tiedAt);
+    utimesSync(bob, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob, [], tiedAt.getTime(), { settledMs: 0, baselineSha256: nextBaseline })).toBe("copied");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-team-concurrent"));
+    expect(readFileSync(bob, "utf8")).toBe(credentials("tok-team-concurrent"));
+
+    const validBaseline = snapshotSignInHashes([files().bob]).get(bob);
+    for (const bad of ['{"claudeAiOauth":', JSON.stringify({ access_token: "", refresh_token: "" })]) {
+      writeFileSync(bob, bad);
+      utimesSync(bob, tiedAt, tiedAt);
+      expect(syncSignIn(files().bob, [], tiedAt.getTime(), { settledMs: 0, baselineSha256: validBaseline })).toBe("copied");
+      expect(readFileSync(team, "utf8")).toBe(credentials("tok-team-concurrent"));
+      expect(readFileSync(bob, "utf8")).toBe(credentials("tok-team-concurrent"));
+    }
+
+    write(owner, credentials("tok-peer-same-ms"));
+    utimesSync(owner, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob, [owner], tiedAt.getTime(), { settledMs: 0, baselineSha256: validBaseline })).toBe("same");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-team-concurrent"));
   });
 
   it("never writes through a planted predictable temp-file symlink when copying credentials", () => {

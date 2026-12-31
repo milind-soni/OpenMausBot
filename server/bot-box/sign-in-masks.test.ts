@@ -378,6 +378,19 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
     expect(visibleInBox(plan, signIns.grok)).toBe("none");
   });
 
+  it("still tmpfs-hides foreign credential and server-only folders when cwd is inside them", () => {
+    for (const engine of ["claudeAgent", "ompAgent", undefined] as const) {
+      const fxLoginsPlan = cloud.plan({ env: { HOME: home }, cwd: join(home, ".fx", "logins"), ...(engine ? { engine } : {}) });
+      expect(visibleInBox(fxLoginsPlan, signIns.fxLoginEntry), `${engine ?? "unnamed"} logins`).toBe("none");
+      const fxCredsPlan = cloud.plan({ env: { HOME: home }, cwd: join(home, ".fx", "credentials"), ...(engine ? { engine } : {}) });
+      expect(visibleInBox(fxCredsPlan, signIns.fxCredential), `${engine ?? "unnamed"} credentials`).toBe("none");
+      const edgePlan = cloud.plan({ env: { HOME: home }, cwd: join(home, ".omb-edge"), ...(engine ? { engine } : {}) });
+      expect(visibleInBox(edgePlan, cloud.edge), `${engine ?? "unnamed"} edge`).toBe("none");
+      const edgeNestedPlan = cloud.plan({ env: { HOME: home }, cwd: dirname(cloud.edge), ...(engine ? { engine } : {}) });
+      expect(visibleInBox(edgeNestedPlan, cloud.edge), `${engine ?? "unnamed"} edge nested`).toBe("none");
+    }
+  });
+
   it("keeps what bots made in HOME and their own folders where they were", () => {
     const plan = cloud.plan({ env: { HOME: home }, engine: "claudeAgent" });
     for (const file of cloud.botFiles) expect(visibleInBox(plan, file), file).toBe("rw");

@@ -405,7 +405,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     for (const file of signIns.own) if (inHome(file)) mounts.push({ kind: "bind", source: file, target: file, optional: true });
     for (const file of signIns.masked) if (inHome(file)) mounts.push({ kind: "mask", target: file });
     for (const folder of signIns.hidden) {
-      if (inHome(folder) && folder !== home && !under(dataDir, folder) && (!cwd || !under(cwd, folder)) && !owned.some((file) => under(file, folder))) {
+      if (inHome(folder) && folder !== home && !under(dataDir, folder) && !owned.some((file) => under(file, folder))) {
         mounts.push({ kind: "tmpfs", target: folder });
       }
     }

@@ -473,7 +473,7 @@ linuxBox("external FX_HOME mount scoping", () => {
     expect(visibleInBox(unnamedPlan, file)).toBe("none");
   });
 
-  it("skips file-level bind mounts for noBind shared files and never tmpfs-hides HOME, dataDir, cwd, or own auth", () => {
+  it("skips file-level bind mounts for noBind shared files and fails closed on hidden folders even when cwd is inside one", () => {
     const own = join(dataDir, "engine-homes", "member-aaaaaaaaaaaaaaaa");
     const teamPlan = planBox(setup(), {
       command: "fx", args: ["acp"], cwd, env: { HOME: own }, home: own,
@@ -485,19 +485,19 @@ linuxBox("external FX_HOME mount scoping", () => {
     expect(teamPlan.mounts.some((m) => m.kind === "bind" && m.target === `${own}/.fx/auth.json`)).toBe(false);
     expect(teamPlan.mounts).toContainEqual({ kind: "bind", source: "/data/.fx/logins.json", target: `${own}/.fx/logins.json`, optional: true });
 
-    const projectCwd = join(home, "project");
+    const fxLogins = join(home, ".fx", "logins");
     const maskedPlan = planBox(setup(), {
-      command: "claude", args: [], cwd: projectCwd, env: { HOME: home }, engine: "claudeAgent",
+      command: "claude", args: [], cwd: fxLogins, env: { HOME: home }, engine: "claudeAgent",
     }, {
       folders: [],
       own: [join(home, ".claude", ".credentials.json")],
       masked: [],
-      hidden: [home, projectCwd, join(home, ".claude"), join(home, ".fx", "logins")],
+      hidden: [home, join(home, ".claude"), fxLogins],
     });
     const tmpfsTargets = maskedPlan.mounts.filter((m) => m.kind === "tmpfs").map((m) => m.target);
     expect(tmpfsTargets).not.toContain(home);
-    expect(tmpfsTargets).not.toContain(projectCwd);
     expect(tmpfsTargets).not.toContain(join(home, ".claude"));
-    expect(tmpfsTargets).toContain(join(home, ".fx", "logins"));
+    expect(tmpfsTargets).toContain(fxLogins);
+    expect(visibleInBox(maskedPlan, join(fxLogins, "user-team.json"))).toBe("none");
   });
 });
