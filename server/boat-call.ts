@@ -69,6 +69,7 @@ export async function boatCall(account: ServiceCredential | null, path: string, 
   const send = (bearer: string | undefined) => fetch(url, {
     ...opts,
     headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", ...opts.headers },
+    redirect: "error",
   });
   if (account?.token !== BOAT_SIGN_IN_MARK) return send(account?.token);
 

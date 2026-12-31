@@ -843,6 +843,7 @@ export async function verifyToken(token: string): Promise<{ ok: true } | { ok: f
     const res = await fetch(`${boatProviderApi()}/sandboxes?limit=1`, {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(20_000),
+      redirect: "error",
     });
     if (res.ok) return { ok: true };
     if (res.status === 401 || res.status === 403) {
