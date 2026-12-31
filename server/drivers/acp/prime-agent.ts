@@ -8,7 +8,7 @@ import { spawnAllowEnv } from "../../bot-box/env.ts";
 import type { ModelCatalog, ProviderErrorCode, SendTurnInput } from "../../contracts.ts";
 import { stripCredentialEnv, stripProviderCredentialEnv } from "../../credential-env.ts";
 import { engineHomes } from "../../engine-homes/engine-homes.ts";
-import { expandEnvHomePath } from "../../engine-homes/layout.ts";
+import { PRIME_AGENT_FOLDER, resolveEngineFolderEnvPath } from "../../engine-homes/layout.ts";
 import { userHome } from "../../env-path.ts";
 import { execCliBoxed } from "../../procs.ts";
 import { keyedBy } from "./api-key-account.ts";
@@ -59,8 +59,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 function resolveAgentDir(env: Env): string {
   const home = env.HOME || userHome(env);
-  const dir = env.PRIME_AGENT_CODING_AGENT_DIR?.trim() || "~/.prime/agent";
-  return expandEnvHomePath(dir, home) ?? resolve(dir);
+  return resolveEngineFolderEnvPath(PRIME_AGENT_FOLDER, env, home) ?? resolve(join(home, PRIME_AGENT_FOLDER.home));
 }
 
 function stripJsonCommentsAndTrailingCommas(input: string): string {

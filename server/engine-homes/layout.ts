@@ -55,7 +55,17 @@ export interface EngineFolder {
    * Team Cloud each audience's is a link to the team's folder itself (sign-ins.ts), as a copy would keep a refresh token the
    * team's has since spent, and a box can rename into a bound folder but not over a bound file. */
   folders?: readonly string[];
+  /** Relative values of `env` resolve against cwd rather than being ignored (Prime Agent 0.10.10). */
+  allowRelative?: boolean;
 }
+
+export const PRIME_AGENT_FOLDER = {
+  env: "PRIME_AGENT_CODING_AGENT_DIR",
+  home: ".prime/agent",
+  shared: ["auth.json", "models.json"],
+  drivers: ["primeAgent"],
+  allowRelative: true,
+} as const satisfies EngineFolder;
 
 /** kimi-code 2.4.1 (resolveKimiCodeOAuthKey) names a kimi.ai sign-in after its region's OAuth host and API address. */
 const KIMI_AI_SIGN_IN = `credentials/kimi-code-env-${createHash("sha256")
@@ -77,7 +87,7 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
   { env: "XDG_DATA_HOME", home: ".local/share", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },
   { env: "XDG_CONFIG_HOME", home: ".config", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },
   { home: ".gemini", shared: ["oauth_creds.json", "google_accounts.json", "settings.json"], drivers: ["geminiAgent"] },
-  { env: "PRIME_AGENT_CODING_AGENT_DIR", home: ".prime/agent", shared: ["auth.json", "models.json"], drivers: ["primeAgent"] },
+  PRIME_AGENT_FOLDER,
   { env: "PI_CODING_AGENT_DIR", home: ".pi/agent", shared: ["auth.json"], drivers: ["piAgent"] },
   // Copilot CLI 1.0.129 keeps its logins, and on a server without a keychain their tokens, in this one file.
   { env: "COPILOT_HOME", home: ".copilot", shared: ["config.json"], drivers: ["copilotAgent"] },
@@ -112,13 +122,24 @@ export interface SignInFolder extends SharedFile {
 
 const short = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
-/** Resolves an absolute or leading-`~` engine folder env value against `baseHome`; relative paths return null. */
-export function expandEnvHomePath(value: string | undefined, baseHome: string): string | null {
+export function expandEnvHomePath(
+  value: string | undefined,
+  baseHome: string,
+  options?: { allowRelative?: boolean },
+): string | null {
   const trimmed = value?.trim();
   if (!trimmed) return null;
   if (trimmed === "~") return resolve(baseHome);
   if (/^~[/\\]/.test(trimmed)) return resolve(join(baseHome, trimmed.slice(2)));
-  return isAbsolute(trimmed) ? resolve(trimmed) : null;
+  return isAbsolute(trimmed) || options?.allowRelative ? resolve(trimmed) : null;
+}
+
+export function resolveEngineFolderEnvPath(
+  folder: Pick<EngineFolder, "env" | "allowRelative">,
+  env: Record<string, string | undefined>,
+  baseHome: string,
+): string | null {
+  return folder.env ? expandEnvHomePath(env[folder.env], baseHome, { allowRelative: folder.allowRelative }) : null;
 }
 
 /** The spawn's environment with HOME and every engine folder it names moved into `home`. A folder in the server's HOME
@@ -135,16 +156,17 @@ export function homedSpawn(env: Record<string, string | undefined>, input: { dat
     if (under(path, realHome) && !under(path, dataDir)) return join(home, relative(realHome, path));
     return join(home, MOVED_FOLDERS, `${variable}-${short(path)}`);
   };
+  const relativeVariables = new Set(ENGINE_FOLDERS.flatMap((folder) => (folder.env && folder.allowRelative ? [folder.env] : [])));
   const variables = [...new Set([...ENGINE_FOLDERS.flatMap((folder) => (folder.env ? [folder.env] : [])), ...OTHER_FOLDER_ENV])];
   for (const variable of variables) {
-    const expanded = expandEnvHomePath(env[variable], realHome);
+    const expanded = expandEnvHomePath(env[variable], realHome, { allowRelative: relativeVariables.has(variable) });
     if (!expanded) continue;
     out[variable] = moved(variable, expanded);
     folders.push(out[variable]!);
   }
   const shared: SharedFile[] = [], personal: SharedFile[] = [], signInFolders: SignInFolder[] = [];
   for (const folder of ENGINE_FOLDERS) {
-    const expanded = folder.env ? expandEnvHomePath(env[folder.env], realHome) : null;
+    const expanded = resolveEngineFolderEnvPath(folder, env, realHome);
     const source = expanded ?? join(realHome, folder.home);
     const target = expanded ? out[folder.env!]! : join(home, folder.home);
     if (under(source, engineHomesRoot(dataDir))) continue;

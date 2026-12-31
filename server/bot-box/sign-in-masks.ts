@@ -5,7 +5,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { ENGINE_FOLDERS, expandEnvHomePath } from "../engine-homes/layout.ts";
+import { ENGINE_FOLDERS, resolveEngineFolderEnvPath } from "../engine-homes/layout.ts";
 import { under, type SignInMasks } from "./plan.ts";
 
 /** Folders in the server's HOME only the server reads: the edge's TLS certificate and ACME account. */
@@ -40,7 +40,7 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   const candidates = new Set<string>(), otherTargets = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
     const ownEngine = Boolean(input.engine && folder.drivers.includes(input.engine));
-    const configured = folder.env ? expandEnvHomePath(input.env[folder.env], spawnHome) : null;
+    const configured = resolveEngineFolderEnvPath(folder, input.env, spawnHome);
     for (const name of folder.shared) {
       const defaultPath = join(home, folder.home, name);
       candidates.add(defaultPath);
@@ -63,7 +63,7 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   const ownFiles = new Set<string>(), aliases = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
     if (!input.engine || !folder.drivers.includes(input.engine)) continue;
-    const named = folder.env ? expandEnvHomePath(input.env[folder.env], spawnHome) : null;
+    const named = resolveEngineFolderEnvPath(folder, input.env, spawnHome);
     const base = named ?? join(spawnHome, folder.home);
     for (const name of folder.shared) {
       const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
