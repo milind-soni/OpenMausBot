@@ -351,3 +351,42 @@ test("direct speech explains missing reader names without hiding named readers",
   assert.match(prompts[1], /• Pat/);
   assert.doesNotMatch(prompts[1], /readersUnknown/);
 });
+
+test("single-owner servers show Only you and remember consent until readers change", async () => {
+  const { page, room } = fixture();
+  const origin = "https://self.example.invalid";
+  page.getURL = () => origin + "/";
+  let reply = { ...room, botId: "ada", people: [], onlyYou: true };
+  const signedIn = { page, origin, signal: new AbortController().signal, fetch: async () => Response.json(reply) };
+  const prompts = [];
+  const remembered = new Set();
+  const gate = createPointConsent({
+    signedIn, parent: {}, remember: remembered,
+    t: (key, args) => key + (args ? JSON.stringify(args) : ""),
+    dialog: { showMessageBox: async (_, options) => { prompts.push(options); return { response: prompts.length === 1 ? 2 : 1 }; } },
+  });
+  const first = await gate.begin(page, "ada", "active", "capture_123456789");
+  assert.ok(first);
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0].detail, /• native\.directSpeech\.onlyYou/);
+  assert.doesNotMatch(prompts[0].detail, /readersUnknown/);
+  assert.deepEqual(prompts[0].buttons, ["native.common.cancel", "native.pointConsent.allow", "native.pointConsent.allowServer"]);
+  first.stop();
+
+  const second = await gate.begin(page, "ada", "active", "capture_987654321");
+  assert.ok(second);
+  assert.equal(prompts.length, 1);
+  second.stop();
+
+  // Adding another reader or losing single-owner status prompts again.
+  reply = { ...room, botId: "ada", people: [{ name: "Pat", email: "pat@example.invalid" }] };
+  const third = await gate.begin(page, "ada", "active", "capture_555555555");
+  assert.ok(third);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1].detail, /• Pat \(pat@example\.invalid\)/);
+  third.stop();
+
+  // Reject malformed non-boolean onlyYou.
+  reply = { ...room, botId: "ada", people: [], onlyYou: "yes" };
+  assert.equal(await gate.begin(page, "ada", "active", "capture_666666666"), null);
+});

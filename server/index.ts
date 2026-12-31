@@ -11675,6 +11675,7 @@ ROUTES.push(createBotMessageRoutes({ admitSpeech: speechRegistration?.admitSpeec
     return visible.thread(threadId) && atLeast(visible.level(botId), "chat");
   },
   speechReaders: CLOUD_TEAM ? teamMessages.ownerChoices : undefined,
+  speechSingleOwner: () => !CLOUD_TEAM && !severalPeople() && !sessions.hasGuests(),
   store, registry, handoffs, liveTurn: (threadId) => liveTurns.running(threadId), phoneSecretSubmissions, directTurnDispatchClaims, groupSpeakers,
   routines: () => routines, reviewRefusal: (auth, bot) => (CLOUD_TEAM && levelOf(auth, bot.id) !== "edit" ? refusalFor(bot.name, "edit") : null), reviewSkillsNow: (botId, threadId, focus, later) => skillReviewEnabled(cfg) ? skillReview.reviewNow(botId, threadId, focus, later) : null, reviewSkillsLine: (botId, threadId, state) => { store.appendMessage(threadId, { role: "bot", kind: "text", text: serverLine(threadLanguage(threadId), state === "started" ? "server.skillReview.started" : state === "nothing" ? "server.skillReview.nothing" : state === "queued" ? "server.skillReview.queued" : "server.skillReview.failed"), from: { botId, name: store.bot(botId)?.name ?? "" } } as Parameters<typeof store.appendMessage>[1]); },
   fromPhone: phones.fromPhone, notePhoneSend: phones.noteSend, directSendPending: (botId, threadId, sendId) => sendSequencer.pending(directSendKey(botId, threadId, sendId)),
