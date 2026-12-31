@@ -435,6 +435,31 @@ describe("around every bot's browser call", () => {
     expect(planned.remoteCalls[0]).toBe("stream_status");
   });
 
+  it("starts diagnostics during the local open page read and attributes them to the new site", async () => {
+    const { daemon, steps, call } = await setup({});
+    const opened = call("open", { url: "https://app.example.com/signup" });
+    const before = await steps.before(opened);
+    steps.health.setPage(daemon.session, "https://unrelated.invalid/");
+    daemon.requests.push(failure);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const sampled = new Set<string>();
+    daemon.onCommand = async body => {
+      if (body.action === "evaluate") await waiting;
+      if (["console", "errors", "requests"].includes(String(body.action))) sampled.add(String(body.action));
+    };
+    const result = steps.after(opened, { content: [{ type: "text", text: "Ready" }] }, before);
+    try {
+      await vi.waitFor(() => expect(sampled).toEqual(new Set(["console", "errors", "requests"])), { timeout: 600 });
+      expect(steps.health.pageHost(daemon.session)).toBe("unrelated.invalid");
+    } finally {
+      release();
+      await result;
+    }
+    expect(steps.health.pageHost(daemon.session)).toBe("app.example.com");
+    expect((await result).parts.map(p => p.text).join(" ")).toContain('POST "/api/signup" → 500');
+  });
+
   it("observes only the page of an already connected local session", async () => {
     const { daemon, steps, call } = await setup({});
     const action = call("click", { selector: "@e1" });

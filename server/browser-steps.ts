@@ -6,7 +6,7 @@ import { redactSecretsInText, scrubHeldSecrets } from "../shared/redact.ts";
 import { BrowserEvidence, type StepRecord } from "./browser-evidence.ts";
 import { DATA_DIR } from "./config.ts";
 import {
-  PageHealthReader, healthLine, reduceRequest, sanitizePageText, unansweredWorthSaying,
+  PageHealthReader, healthLine, reduceRequest, sampleHealth, sanitizePageText, unansweredWorthSaying,
   type FailedRequest, type HealthDelta, type RelayRead,
 } from "./browser-page-health.ts";
 import { RelayPorts, RelayTimeout, relay, relayPorts, relayTarget, type RelayAnswer, type RelayTarget } from "./browser-relay.ts";
@@ -633,7 +633,9 @@ export class BrowserSteps {
         failure = answer?.error;
       }
       const typing = ok && (tool === "agent_browser_fill" || tool === "agent_browser_type") && typeof call.args.text === "string" && call.args.text !== "";
-      const raw = geometry ? null : (await read({ action: "evaluate", script: typing ? TYPED_PAGE_SCRIPT : PAGE_SCRIPT }))?.data?.result;
+      const pageRead = geometry ? null : read({ action: "evaluate", script: typing ? TYPED_PAGE_SCRIPT : PAGE_SCRIPT });
+      const sample = !probe.remote && !state.recorded && ok && tool === "agent_browser_open" ? sampleHealth(read, "local") : undefined;
+      const raw = pageRead ? (await pageRead)?.data?.result : null;
       const page = geometry ?? parseGeometry(raw);
       const selector = typeof call.args.selector === "string" ? call.args.selector : "";
       const stayed = state.typedOn !== null && page !== null && page.url === state.typedOn.url && page.loadedAt === state.typedOn.loadedAt;
@@ -648,7 +650,7 @@ export class BrowserSteps {
         this.inputLog.record({ who: "bot", reason: "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
       }
       this.health.setPage(call.session, page?.url ?? null, page?.loadedAt ?? null);
-      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId, probe.remote ? "remote" : "local");
+      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId, probe.remote ? "remote" : "local", sample);
       if (this.ports.takeStarted(call.session)) await this.started(call, steps, true, out);
       const pageHost = this.health.pageHost(call.session);
       const late = state.late ? this.health.visible(call.session, state.late) : null;
