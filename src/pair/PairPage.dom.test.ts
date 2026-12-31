@@ -42,7 +42,7 @@ const descriptor = (fields: object) => ({ ok: true, json: async () => ({ environ
 
 it("tells a signed-out visitor of an unnamed server no host name, version or OS", async () => {
   // What the server sends a visitor not signed in: an unnamed server's label is "", and no platform.
-  const fetch = vi.fn().mockResolvedValue(descriptor({ label: "" }));
+  const fetch = vi.fn().mockResolvedValue(descriptor({ label: "", capabilities: { remoteSessions: true, selfUpdate: "operator", emailSignIn: false } }));
   vi.stubGlobal("fetch", fetch);
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
   await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
@@ -53,10 +53,45 @@ it("tells a signed-out visitor of an unnamed server no host name, version or OS"
 });
 
 it("says the version and OS, as before, when the server sends them", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box", platform: "linux" })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box", platform: "linux", capabilities: { remoteSessions: true, selfUpdate: "operator", emailSignIn: false } })));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
   await vi.waitFor(() => expect(host.textContent).toContain("Version 0.1.200 on linux."));
   expect(host.querySelector("h1")?.textContent).toBe("Connect to studio-box");
+});
+
+it("a server that lets people in by email opens on that, with no code form beside it", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box" })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  expect(host.querySelector("form")?.parentElement?.className, "kept out of sight until the server says what it is").toContain("invisible");
+  await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("Sign in to studio-box"));
+  expect(host.querySelector("form")?.parentElement?.className).not.toContain("invisible");
+  expect(host.querySelector("#signin-email")).not.toBeNull();
+  expect(host.querySelector("#pair-code")).toBeNull();
+  expect(host.textContent).not.toContain("Have a pairing code instead?");
+  expect(host.textContent).not.toContain("No code?");
+  expect(host.textContent).not.toContain("npx openmausbot pair");
+});
+
+it("the app's own page keeps the code first, with the email beside it, and each reaches the other", async () => {
+  (window as { ogb?: unknown }).ogb = { app: { version: "1", ownPage: true } };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box" })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  await vi.waitFor(() => expect(host.querySelector("#pair-code")).not.toBeNull());
+  const link = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === text);
+  await vi.waitFor(() => expect(link("Sign in with email")).toBeDefined());
+  expect(host.textContent).toContain("No code?");
+  link("Sign in with email")!.click();
+  await vi.waitFor(() => expect(host.querySelector("#signin-email")).not.toBeNull());
+  link("Have a pairing code instead?")!.click();
+  await vi.waitFor(() => expect(host.querySelector("#pair-code")).not.toBeNull());
+});
+
+it("a server that cannot say what it is opens on the code", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  await vi.waitFor(() => expect(host.querySelector("#pair-code")).not.toBeNull());
+  expect(host.querySelector("h1")?.textContent).toBe("Connect to this MausBot");
+  expect(host.textContent).not.toContain("Sign in with email");
 });
 
 it("takes a link made on the person's own server in a browser that is already signed in", async () => {
