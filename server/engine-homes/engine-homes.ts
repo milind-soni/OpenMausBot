@@ -125,10 +125,13 @@ export class EngineHomes {
   afterExit(homed: HomedSpawn): void {
     const baselines = this.#unboundBaselines.get(homed);
     this.#unboundBaselines.delete(homed);
-    if (!this.#setup) return;
+    const setup = this.#setup;
+    if (!setup) return;
     const unbound = homed.shared.filter((file) => file.noBind);
     if (!unbound.length) return;
-    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0, targetRoot: homed.home, baselines });
+    const others = audienceHomes(setup.dataDir).filter((dir) => dir !== homed.home);
+    const peersOf = (target: string) => others.map((dir) => join(dir, relative(homed.home, target)));
+    syncSignIns(unbound, () => [], Date.now(), { settledMs: 0, targetRoot: homed.home, baselines, fanOut: peersOf });
   }
 
   #own(setup: EngineHomesSetup, audience: Audience): boolean {

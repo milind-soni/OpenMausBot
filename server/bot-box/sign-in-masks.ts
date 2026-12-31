@@ -68,19 +68,22 @@ export function signInMasks(input: {
     return out;
   };
   type Candidate = { folder: EngineFolder; base: string; name: string; path: string };
+  const hiddenFolderNames = (folder: EngineFolder): readonly string[] => [
+    ...(folder.renameReplaced?.length ? [""] : []),
+    ...(folder.folders ?? []),
+  ];
   const fileCandidates: Candidate[] = ENGINE_FOLDERS.flatMap((folder) =>
     bases(folder).flatMap((base) => folder.shared.map((name) => ({ folder, base, name, path: join(base, name) }))));
   const folderCandidates: Candidate[] = ENGINE_FOLDERS.flatMap((folder) =>
-    bases(folder).flatMap((base) => (folder.folders ?? []).map((name) => ({ folder, base, name, path: join(base, name) }))));
+    bases(folder).flatMap((base) => hiddenFolderNames(folder).map((name) => ({ folder, base, name, path: name ? join(base, name) : base }))));
   const hasForeignCandidate = (
     candidates: readonly Candidate[],
     currentFolder: EngineFolder,
-    currentBaseReal: string | null,
+    currentBaseLexical: string,
     currentName: string,
     targetReal: string,
   ): boolean => candidates.some((candidate) => {
-    if (candidate.folder === currentFolder && candidate.name === currentName
-      && currentBaseReal !== null && fs.realpath(candidate.base) === currentBaseReal) {
+    if (candidate.folder === currentFolder && candidate.name === currentName && candidate.base === currentBaseLexical) {
       return false;
     }
     return candidate.path === targetReal || fs.realpath(candidate.path) === targetReal;
@@ -90,14 +93,14 @@ export function signInMasks(input: {
     if (!input.engine || !folder.drivers.includes(input.engine)) continue;
     const named = folder.env ? expandEnvPath(input.env[folder.env], spawnHome) : null;
     const base = named ?? join(spawnHome, folder.home);
-    const baseReal = fs.realpath(base);
+    const currentBaseLexical = lexical(base);
     for (const name of folder.shared) {
       const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
       const isUnbound = folder.renameReplaced?.includes(name) === true;
       // Security: the folders are a bot's to write, so a link is followed only to this same file in HOME (MausBot's own
       // engine folder linking the person's login) or through a linked folder, never to another engine's sign-in.
       const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path))
-        && inHome(real) && !hasForeignCandidate(fileCandidates, folder, baseReal, name, real);
+        && inHome(real) && !hasForeignCandidate(fileCandidates, folder, currentBaseLexical, name, real);
       if (real && (real === lexical(path) || real === fallback || throughFolder)) {
         ownFiles.add(real);
         if (isUnbound) ownUnboundFiles.add(real);
@@ -109,24 +112,19 @@ export function signInMasks(input: {
         if (isUnbound) ownUnboundFiles.add(fallback);
       }
     }
-    for (const name of folder.folders ?? []) {
-      const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
+    for (const name of hiddenFolderNames(folder)) {
+      const path = name ? join(base, name) : base;
+      const real = fs.realpath(path);
+      const fallback = name ? join(home, folder.home, name) : join(home, folder.home);
       const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path))
-        && inHome(real) && !hasForeignCandidate(folderCandidates, folder, baseReal, name, real);
+        && inHome(real) && !hasForeignCandidate(folderCandidates, folder, currentBaseLexical, name, real);
       if (real && fs.isDirectory(real) && (real === lexical(path) || real === fallback || throughFolder)) { ownFolders.add(real); aliases.add(lexical(path)); }
     }
   }
   const allOwn = [...ownFiles].filter((path) => inHome(path) && fs.isFile(path));
   const own = allOwn.filter((path) => !ownUnboundFiles.has(path));
   const ownUnbound = allOwn.filter((path) => ownUnboundFiles.has(path));
-  const masked: string[] = [];
-  for (const { path: alias } of fileCandidates) {
-    const real = fs.realpath(alias);
-    if (!real || !inHome(real) || !fs.isFile(real)) continue;
-    aliases.add(alias);
-    if (!ownFiles.has(real) && !masked.includes(real)) masked.push(real);
-  }
-  const hidden = serverOnlyHomePaths(home, dataDir, fs);
+  const rawHidden = serverOnlyHomePaths(home, dataDir, fs);
   for (const { path: alias } of folderCandidates) {
     const real = fs.realpath(alias);
     if (!real || !inHome(real) || !fs.isDirectory(real)) continue;
@@ -136,7 +134,15 @@ export function signInMasks(input: {
       || allOwn.some((path) => under(path, real)) || [...ownFolders].some((path) => under(path, real));
     if (unsafeAncestor) continue;
     aliases.add(alias);
-    if (!ownFolders.has(real) && !hidden.includes(real)) hidden.push(real);
+    if (!ownFolders.has(real) && !rawHidden.includes(real)) rawHidden.push(real);
+  }
+  const hidden = rawHidden.filter((dir) => !rawHidden.some((other) => other !== dir && under(dir, other)));
+  const masked: string[] = [];
+  for (const { path: alias } of fileCandidates) {
+    const real = fs.realpath(alias);
+    if (!real || !inHome(real) || !fs.isFile(real)) continue;
+    aliases.add(alias);
+    if (!ownFiles.has(real) && !hidden.some((dir) => under(real, dir)) && !masked.includes(real)) masked.push(real);
   }
   // Security: every folder between HOME and a sign-in, and between HOME and each name it is reached by, is a mount point
   // too, so a bot cannot rename one away and leave the file at a path the next box does not mask.

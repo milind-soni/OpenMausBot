@@ -321,6 +321,57 @@ describe("the team's sign-in folder in an audience's home", () => {
     expect(syncSignIn({ source: teamOpencode, target: bobOpencode }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
     expect(readFileSync(join(nestedOutside, "share", "opencode", "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "nested" }));
   });
+
+  it("fans out a taken-back refresh atomically to existing stale peers without creating missing peers, following symlinks, or clobbering newer copies", () => {
+    const teamFx = join(root, "server", ".fx", "chatgpt-auth.json");
+    const bobHome = join(root, "bob-fan");
+    const staleHome = join(root, "stale-fan");
+    const missingHome = join(root, "missing-fan");
+    const newerHome = join(root, "newer-fan");
+    const symlinkHome = join(root, "symlink-fan");
+    const dirSymlinkHome = join(root, "dir-symlink-fan");
+    const bobFx = join(bobHome, ".fx", "chatgpt-auth.json");
+    const staleFx = join(staleHome, ".fx", "chatgpt-auth.json");
+    const missingFx = join(missingHome, ".fx", "chatgpt-auth.json");
+    const newerFx = join(newerHome, ".fx", "chatgpt-auth.json");
+    const symlinkFx = join(symlinkHome, ".fx", "chatgpt-auth.json");
+    const dirSymlinkFx = join(dirSymlinkHome, ".fx", "chatgpt-auth.json");
+    const victim = join(root, "fanout-victim.json");
+    const outsideDir = join(root, "fanout-outside-dir");
+
+    write(teamFx, JSON.stringify({ token: "token-1" }), 30_000);
+    write(staleFx, JSON.stringify({ token: "token-1" }), 30_000);
+    mkdirSync(missingHome, { recursive: true });
+    write(newerFx, JSON.stringify({ token: "token-3-newer" }), 1_000);
+    write(bobFx, JSON.stringify({ token: "token-2-refreshed" }), 10_000);
+    const fanOut = [bobFx, staleFx, missingFx, newerFx];
+    if (process.platform !== "win32") {
+      write(victim, JSON.stringify({ keep: "victim" }), 30_000);
+      mkdirSync(dirname(symlinkFx), { recursive: true });
+      symlinkSync(victim, symlinkFx);
+      write(join(outsideDir, "chatgpt-auth.json"), JSON.stringify({ keep: "outside-dir" }), 30_000);
+      mkdirSync(dirSymlinkHome, { recursive: true });
+      symlinkSync(outsideDir, join(dirSymlinkHome, ".fx"));
+      fanOut.push(symlinkFx, dirSymlinkFx);
+    }
+
+    expect(syncSignIn({ source: teamFx, target: bobFx }, [], Date.now(), {
+      settledMs: 0,
+      targetRoot: bobHome,
+      fanOut,
+    })).toBe("taken back");
+
+    expect(JSON.parse(readFileSync(teamFx, "utf8")).token).toBe("token-2-refreshed");
+    expect(JSON.parse(readFileSync(bobFx, "utf8")).token).toBe("token-2-refreshed");
+    expect(JSON.parse(readFileSync(staleFx, "utf8")).token).toBe("token-2-refreshed");
+    expect(existsSync(missingFx)).toBe(false);
+    expect(JSON.parse(readFileSync(newerFx, "utf8")).token).toBe("token-3-newer");
+    if (process.platform !== "win32") {
+      expect(lstatSync(symlinkFx).isSymbolicLink()).toBe(true);
+      expect(readFileSync(victim, "utf8")).toBe(JSON.stringify({ keep: "victim" }));
+      expect(readFileSync(join(outsideDir, "chatgpt-auth.json"), "utf8")).toBe(JSON.stringify({ keep: "outside-dir" }));
+    }
+  });
 });
 
 describe("a copy of the team's sign-in", () => {

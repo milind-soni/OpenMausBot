@@ -119,11 +119,15 @@ export interface SyncSignInOptions {
   /** SHA-256 hex digest of the target at spawn time; allows taking back a changed target on a same-millisecond mtime
    * tie only when the team file still matches that baseline. */
   baselineSha256?: string;
+  /** Existing peer audience copies to update atomically after taking back a refreshed copy. */
+  fanOut?: readonly string[];
 }
 
-export interface SyncSignInsOptions extends Omit<SyncSignInOptions, "baselineSha256"> {
+export interface SyncSignInsOptions extends Omit<SyncSignInOptions, "baselineSha256" | "fanOut"> {
   /** Per-target SHA-256 baselines keyed by resolved target path (from `snapshotSignInHashes`). */
   baselines?: ReadonlyMap<string, string>;
+  /** Peer audience copies for each target to update atomically after a take-back. */
+  fanOut?: (target: string) => readonly string[];
 }
 
 /** Snapshots SHA-256 digests of existing regular sign-in targets under `targetRoot` for same-millisecond take-back. */
@@ -226,6 +230,15 @@ function newerCopy(
   return whole(path, read.bytes) && !refused(read.bytes) ? { bytes: read.bytes, stats: read.stats } : null;
 }
 
+function peerRootOf(resolvedPeer: string, target: string, targetRoot?: string): string | undefined {
+  if (targetRoot === undefined) return undefined;
+  const rel = relative(resolve(targetRoot), target);
+  const suffix = `${sep}${rel}`;
+  if (!resolvedPeer.endsWith(suffix)) return undefined;
+  const peerRoot = resolvedPeer.slice(0, resolvedPeer.length - suffix.length);
+  return peerRoot || undefined;
+}
+
 /** `peers` are the same file in the other audiences' homes: the newest refresh any of them made becomes the team's. */
 export function syncSignIn(
   file: SharedFile,
@@ -262,14 +275,7 @@ export function syncSignIn(
     : undefined;
   const peerSafe = (path: string): boolean => {
     const resolvedPeer = resolve(path);
-    if (targetRoot === undefined) return safeTargetParent(resolvedPeer);
-    const rel = relative(resolve(targetRoot), target);
-    const suffix = `${sep}${rel}`;
-    if (resolvedPeer.endsWith(suffix)) {
-      const peerRoot = resolvedPeer.slice(0, resolvedPeer.length - suffix.length);
-      if (peerRoot) return safeTargetParent(resolvedPeer, peerRoot);
-    }
-    return safeTargetParent(resolvedPeer);
+    return safeTargetParent(resolvedPeer, peerRootOf(resolvedPeer, target, targetRoot));
   };
   const newest = [
     ...(peerSafe(target) ? [newerCopy(target, team, now, settledMs, sameMtimeTeamBytes)] : []),
@@ -284,6 +290,20 @@ export function syncSignIn(
     taken = "taken back";
   }
   const at = (stats: Stats) => Math.floor(stats.mtimeMs);
+  if (taken === "taken back" && options.fanOut?.length) {
+    for (const peer of options.fanOut) {
+      const resolvedPeer = resolve(peer);
+      if (resolvedPeer === target) continue;
+      const peerRoot = peerRootOf(resolvedPeer, target, targetRoot);
+      if (!safeTargetParent(resolvedPeer, peerRoot)) continue;
+      let peerRead: RegularFileRead;
+      try { peerRead = readRegularFile(resolvedPeer, true); } catch { continue; }
+      if (peerRead.kind !== "ok") continue;
+      if (at(peerRead.stats) > at(team)) continue;
+      if (at(peerRead.stats) === at(team) && peerRead.stats.size === team.size && peerRead.bytes.equals(teamBytes)) continue;
+      try { copyInto(resolvedPeer, teamBytes, team, peerRoot); } catch {}
+    }
+  }
   if (copy && at(copy.stats) > at(team) && settledMs > 0 && now - copy.stats.mtimeMs < settledMs) return taken;
   if (copy && at(copy.stats) === at(team) && copy.stats.size === team.size && copy.bytes.equals(teamBytes)) return taken;
   if (!copyInto(target, teamBytes, team, targetRoot)) return "same";
@@ -296,10 +316,17 @@ export function syncSignIns(
   now = Date.now(),
   options?: SyncSignInsOptions,
 ): void {
-  const { baselines, ...perFile } = options ?? {};
+  const { baselines, fanOut, ...perFile } = options ?? {};
   for (const file of files) {
     const baselineSha256 = baselines?.get(resolve(file.target));
-    try { syncSignIn(file, peers(file.target), now, baselineSha256 === undefined ? perFile : { ...perFile, baselineSha256 }); } catch {}
+    const peerCopies = fanOut?.(file.target);
+    try {
+      syncSignIn(file, peers(file.target), now, {
+        ...perFile,
+        ...(baselineSha256 === undefined ? {} : { baselineSha256 }),
+        ...(peerCopies === undefined ? {} : { fanOut: peerCopies }),
+      });
+    } catch {}
   }
 }
 

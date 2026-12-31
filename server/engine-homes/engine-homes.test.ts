@@ -144,6 +144,38 @@ describe("engine homes at run time", () => {
     expect(JSON.parse(readFileSync(audienceAuth, "utf8")).token).toBe("v3-team");
   });
 
+  it("fans out a taken-back fx noBind refresh on afterExit to existing peer audiences without creating missing copies", () => {
+    const teamChatgpt = join(home, ".fx", "chatgpt-auth.json");
+    mkdirSync(join(home, ".fx"), { recursive: true, mode: 0o700 });
+    writeFileSync(teamChatgpt, JSON.stringify({ token: "token-1" }), { mode: 0o600 });
+    const older = new Date(Date.now() - 10_000);
+    utimesSync(teamChatgpt, older, older);
+
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const homedA = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    const homedB = homes.within("t-owner", () => homes.forSpawn({ HOME: home }))!;
+    const audienceCHome = audienceHome(dataDir, "team");
+    mkdirSync(audienceCHome, { recursive: true, mode: 0o700 });
+
+    const authA = join(homedA.home, ".fx", "chatgpt-auth.json");
+    const authB = join(homedB.home, ".fx", "chatgpt-auth.json");
+    const authC = join(audienceCHome, ".fx", "chatgpt-auth.json");
+    expect(JSON.parse(readFileSync(authA, "utf8")).token).toBe("token-1");
+    expect(JSON.parse(readFileSync(authB, "utf8")).token).toBe("token-1");
+    expect(existsSync(authC)).toBe(false);
+
+    const tmpA = join(homedA.home, ".fx", ".chatgpt-auth.json.tmp");
+    writeFileSync(tmpA, JSON.stringify({ token: "token-2" }), { mode: 0o600 });
+    renameSync(tmpA, authA);
+
+    homes.afterExit(homedA);
+    expect(JSON.parse(readFileSync(teamChatgpt, "utf8")).token).toBe("token-2");
+    expect(JSON.parse(readFileSync(authA, "utf8")).token).toBe("token-2");
+    expect(JSON.parse(readFileSync(authB, "utf8")).token).toBe("token-2");
+    expect(existsSync(authC)).toBe(false);
+  });
+
   it("wrap every turn, keep-warm ping and warm summary in its conversation", async () => {
     const homes = new EngineHomes();
     homes.start(setup());
