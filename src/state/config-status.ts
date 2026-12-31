@@ -241,6 +241,8 @@ export interface ConfigStatus {
   cloudHome?: boolean;
   /** A shared hosted workspace. Absent on a single-owner install. */
   hostedWorkspace?: boolean;
+  /** Signed-in admin on a self-hosted server that exposes its own MausBot MCP link through the web UI. */
+  mcpLink?: boolean;
   /** A server of one person's own that can lend a routine their computer, when they tick it on the routine. Absent
    * everywhere else. */
   routineLending?: boolean;
