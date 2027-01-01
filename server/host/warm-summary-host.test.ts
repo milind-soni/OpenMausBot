@@ -504,11 +504,204 @@ describe("Compact now", () => {
     await expect(f.host.compactNow(target, new AbortController().signal, check())).resolves.toBe("skipped");
   });
 
-  it("leaves the idle plan of an engine that only compacts in place on OpenMausBot's own fold", async () => {
+  it("leaves the idle plan of an engine that only compacts in place on OpenMausBot's own fold when idle in-place compaction is not wired", async () => {
     const f = setup({}, { native: false, inPlace: async () => ok() });
     f.finishTurn();
     await f.advance(WARM_SUMMARY_IDLE_MS);
     expect(f.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
     expect(f.adapter.compactSession).not.toHaveBeenCalled();
+  });
+});
+
+describe("idle in-place compaction (Codex)", () => {
+  const target = { threadId: "t1", botId: "b1", instanceId: "claude" };
+  const ok = (usage: { input: number; output: number; cachedInput: number } | null = null): EngineCompactResult => ({ ok: true, usage, model: "gpt-5.4" });
+
+  function setupInPlace(
+    overrides: Partial<WarmSummaryHostDeps> = {},
+    options: {
+      tokens?: number;
+      window?: number;
+      reportedWindow?: number;
+      compactAtSet?: boolean;
+      selection?: { instanceId: string; model: string | null } | undefined;
+      resumes?: (session: string) => boolean;
+      room?: boolean;
+      inPlace?: (threadId: string, input: { botId?: string; session: string; model?: string | null; selectionNow?: () => { instanceId: string; model: string | null } | undefined; signal?: AbortSignal }) => Promise<EngineCompactResult>;
+    } = {},
+  ) {
+    let compactAtSet = options.compactAtSet ?? false;
+    let selection = "selection" in options ? options.selection : { instanceId: "claude", model: "gpt-5.4" };
+    const f = setup({
+      inPlaceIdle: {
+        compactAtSet: () => compactAtSet,
+        window: (_target, reported) => reported ?? options.window ?? 272_000,
+        selectionNow: () => selection,
+        resumes: (_target, session) => (options.resumes ? options.resumes(session) : true),
+      },
+      ...overrides,
+    }, {
+      native: false,
+      tokens: options.tokens ?? 120_000,
+      room: options.room,
+      inPlace: options.inPlace ?? (async () => ok({ input: 80, output: 12, cachedInput: 40 })),
+    });
+    const finishCodexTurn = (tokens = options.tokens ?? 120_000, contextWindow = options.reportedWindow) =>
+      f.host.turnCompleted(target, { ok: true, contextTokens: tokens, ...(contextWindow !== undefined ? { contextWindow } : {}) });
+    return {
+      ...f,
+      finishCodexTurn,
+      setCompactAtSet: (value: boolean) => { compactAtSet = value; },
+      setSelection: (next: { instanceId: string; model: string | null } | undefined) => { selection = next; },
+    };
+  }
+
+  it("compacts natively after 3 minutes idle at or above min(100k, half the compaction window), keeping the cursor and ledger", async () => {
+    const f = setupInPlace();
+    const ledger = f.task.handedMessages.claude;
+    f.finishCodexTurn(100_000);
+    await f.advance(WARM_SUMMARY_IDLE_MS - 1);
+    expect(f.adapter.compactSession).not.toHaveBeenCalled();
+    await f.advance(1);
+    expect(f.adapter.compactSession).toHaveBeenCalledWith("t1", {
+      botId: "b1", session: "live-session", model: "gpt-5.4", selectionNow: expect.any(Function), signal: expect.any(AbortSignal),
+    });
+    expect(f.task.resumeCursors.claude).toBe("live-session");
+    expect(f.task.handedMessages.claude).toBe(ledger);
+    expect(f.task.lastContextModel).toBeUndefined();
+    expect(f.task.usage).toEqual({ input: 10, output: 5, turns: 1, costUsd: null, context: undefined });
+    expect(f.appended).toEqual([{ role: "bot", kind: "compaction", engineCompaction: true }]);
+    expect(f.bookEngineCompact).toHaveBeenCalledWith(target, { ok: true, usage: { input: 80, output: 12, cachedInput: 40 }, model: "gpt-5.4" });
+    expect(f.fold).not.toHaveBeenCalled();
+    expect(f.host.state("t1")?.last?.outcome).toBe("summarized");
+  });
+
+  it("does nothing below min(100k, half the compaction window) and honours half-window for smaller models", async () => {
+    const belowDefault = setupInPlace({}, { window: 272_000 });
+    belowDefault.finishCodexTurn(99_999);
+    await belowDefault.advance(WARM_SUMMARY_IDLE_MS * 3);
+    expect(belowDefault.adapter.compactSession).not.toHaveBeenCalled();
+    expect(belowDefault.fold).not.toHaveBeenCalled();
+
+    const smallWindowBelow = setupInPlace({}, { window: 128_000 });
+    smallWindowBelow.finishCodexTurn(63_999);
+    await smallWindowBelow.advance(WARM_SUMMARY_IDLE_MS * 3);
+    expect(smallWindowBelow.adapter.compactSession).not.toHaveBeenCalled();
+
+    const smallWindowAt = setupInPlace({}, { window: 272_000 });
+    smallWindowAt.finishCodexTurn(64_000, 128_000);
+    await smallWindowAt.advance(WARM_SUMMARY_IDLE_MS);
+    expect(smallWindowAt.adapter.compactSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps OpenMausBot's own fold when context.compactAt is set, and skips if set while waiting", async () => {
+    const configured = setupInPlace({}, { compactAtSet: true });
+    configured.finishCodexTurn(120_000);
+    await configured.advance(WARM_SUMMARY_IDLE_MS);
+    expect(configured.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+    expect(configured.adapter.compactSession).not.toHaveBeenCalled();
+
+    const setLater = setupInPlace();
+    setLater.finishCodexTurn(120_000);
+    setLater.setCompactAtSet(true);
+    await setLater.advance(WARM_SUMMARY_IDLE_MS);
+    expect(setLater.adapter.compactSession).not.toHaveBeenCalled();
+    expect(setLater.host.state("t1")?.last?.outcome).toBe("skipped: context.compactAt is set, so the fold compacts");
+  });
+
+  it("never compacts rooms, disabled auto-compact, moved engines/models, or sessions the next turn would not resume", async () => {
+    const room = setupInPlace({}, { room: true });
+    room.finishCodexTurn(150_000);
+    await room.advance(WARM_SUMMARY_IDLE_MS * 3);
+    expect(room.adapter.compactSession).not.toHaveBeenCalled();
+
+    const off = setupInPlace({ enabled: () => false });
+    off.finishCodexTurn(150_000);
+    await off.advance(WARM_SUMMARY_IDLE_MS * 3);
+    expect(off.adapter.compactSession).not.toHaveBeenCalled();
+
+    const moved = setupInPlace();
+    moved.finishCodexTurn(150_000);
+    moved.setSelection({ instanceId: "other-engine", model: "gpt-5.4" });
+    await moved.advance(WARM_SUMMARY_IDLE_MS);
+    expect(moved.adapter.compactSession).not.toHaveBeenCalled();
+
+    const noResume = setupInPlace({}, { resumes: () => false });
+    noResume.finishCodexTurn(150_000);
+    await noResume.advance(WARM_SUMMARY_IDLE_MS);
+    expect(noResume.adapter.compactSession).not.toHaveBeenCalled();
+  });
+
+  it("discards results if the session, model, or busy state changes while compactSession is running", async () => {
+    let busy = false;
+    const turnedBusy = setupInPlace({ busy: () => busy }, {
+      inPlace: async () => { busy = true; return ok({ input: 10, output: 2, cachedInput: 0 }); },
+    });
+    turnedBusy.finishCodexTurn(150_000);
+    await turnedBusy.advance(WARM_SUMMARY_IDLE_MS);
+    expect(turnedBusy.bookEngineCompact).toHaveBeenCalledTimes(1);
+    expect(turnedBusy.appended).toEqual([]);
+    expect(turnedBusy.task.lastContextModel).toBe("claude:m");
+    expect(turnedBusy.task.usage.context).toEqual({ tokens: 270_000, window: 272_000 });
+
+    const modelChanged = setupInPlace({}, {
+      inPlace: async () => { modelChanged.setSelection({ instanceId: "claude", model: "gpt-5.4-mini" }); return ok(); },
+    });
+    modelChanged.finishCodexTurn(150_000);
+    await modelChanged.advance(WARM_SUMMARY_IDLE_MS);
+    expect(modelChanged.appended).toEqual([]);
+    expect(modelChanged.task.lastContextModel).toBe("claude:m");
+
+    const sessionMoved = setupInPlace({}, {
+      inPlace: async () => { sessionMoved.task.resumeCursors.claude = "newer-session"; return ok(); },
+    });
+    sessionMoved.finishCodexTurn(150_000);
+    await sessionMoved.advance(WARM_SUMMARY_IDLE_MS);
+    expect(sessionMoved.appended).toEqual([]);
+    expect(sessionMoved.task.resumeCursors.claude).toBe("newer-session");
+  });
+
+  it("waits for an aborted in-flight idle compaction to settle before beforeTurn returns abandoned", async () => {
+    let finish!: (result: EngineCompactResult) => void;
+    let sawSignal!: AbortSignal;
+    const f = setupInPlace({}, {
+      inPlace: async (_threadId, input) => {
+        sawSignal = input.signal!;
+        return new Promise<EngineCompactResult>((resolve) => { finish = resolve; });
+      },
+    });
+    f.finishCodexTurn(150_000);
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.adapter.compactSession).toHaveBeenCalledTimes(1);
+    let returned = false;
+    const pending = f.host.beforeTurn("t1").then((outcome) => { returned = true; return outcome; });
+    await f.advance(0);
+    expect(sawSignal.aborted).toBe(true);
+    expect(returned).toBe(false);
+    finish({ ok: false, reason: "stopped" });
+    expect(await pending).toBe("abandoned");
+    expect(f.appended).toEqual([]);
+    expect(f.task.lastContextModel).toBe("claude:m");
+  });
+
+  it("retries when the driver reports a turn is running, and stops cleanly when no kept process holds the session", async () => {
+    let tries = 0;
+    const retrying = setupInPlace({}, {
+      inPlace: async () => (++tries === 1 ? { ok: false, reason: "a turn is running on this thread" } : ok()),
+    });
+    retrying.finishCodexTurn(150_000);
+    await retrying.advance(WARM_SUMMARY_IDLE_MS);
+    expect(tries).toBe(1);
+    await retrying.advance(WARM_SUMMARY_RETRY_MS);
+    expect(tries).toBe(2);
+    expect(retrying.appended).toEqual([{ role: "bot", kind: "compaction", engineCompaction: true }]);
+
+    const gone = setupInPlace({}, {
+      inPlace: async () => ({ ok: false, reason: "no kept Codex process holds this session" }),
+    });
+    gone.finishCodexTurn(150_000);
+    await gone.advance(WARM_SUMMARY_IDLE_MS + WARM_SUMMARY_RETRY_MS * 2);
+    expect(gone.adapter.compactSession).toHaveBeenCalledTimes(1);
+    expect(gone.host.state("t1")?.last?.outcome).toBe("failed: no kept Codex process holds this session");
   });
 });

@@ -33,12 +33,14 @@ export interface WarmSummaryTarget {
   instanceId: string;
 }
 
-/** `native`: the engine's own compaction (Claude Code's /compact on a fork); `harness`: OpenMausBot's fold, for engines
- * whose context it rebuilds. `soon`: the next turn would summarize at its start anyway, so the summary starts at once and a
- * turn that begins meanwhile waits for it. `ahead`: an ordinary turn could reach that point, so the summary starts after
- * the pause of a quick reply, and a turn that begins meanwhile is not held up by it. */
+/** `native`: the engine's own compaction on a fork of its session (Claude Code's /compact); `in-place`: the engine's own
+ * compaction on the live kept session (Codex's `thread/compact/start`), which holds the thread until its abort settles;
+ * `harness`: OpenMausBot's fold, for engines whose context it rebuilds. `soon`: the next turn would summarize at its start
+ * anyway, so the summary starts at once and a turn that begins meanwhile waits for it. `ahead`: an ordinary turn could
+ * reach that point, so the summary starts after the pause of a quick reply, and a turn that begins meanwhile is not held up
+ * by it. */
 export interface WarmSummaryPlan {
-  way: "native" | "harness";
+  way: "native" | "in-place" | "harness";
   soon: boolean;
   ahead?: boolean;
 }
@@ -52,7 +54,7 @@ export interface WarmSummaryDeps {
   timeScale?: number;
   after(ms: number, fn: () => void): { cancel(): void };
   /** Whether and how this conversation gets a warm summary after a turn; null: not this one. */
-  plan(target: WarmSummaryTarget, contextTokens: number | undefined): WarmSummaryPlan | null;
+  plan(target: WarmSummaryTarget, contextTokens: number | undefined, contextWindow?: number): WarmSummaryPlan | null;
   /** Why not now. `retry`: it may pass in minutes (a busy bot, a routine due); otherwise the next turn here arms it again. */
   hold(target: WarmSummaryTarget): { reason: string; retry: boolean } | null;
   /** Writes and applies the summary. `awaited()`: a turn is waiting for it, so the turn's own setup is no reason to drop it.
@@ -159,13 +161,13 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
 
   return {
     /** A turn ended: arm a summary for its conversation when it qualifies, replacing any earlier one. */
-    turnCompleted(target: WarmSummaryTarget, turn: { ok: boolean; contextTokens?: number }): void {
+    turnCompleted(target: WarmSummaryTarget, turn: { ok: boolean; contextTokens?: number; contextWindow?: number }): void {
       if (disposed) return;
       const existing = pending.get(target.threadId);
       if (existing?.run) return;
       if (existing) drop(existing);
       if (!turn.ok) return;
-      const plan = deps.plan(target, turn.contextTokens);
+      const plan = deps.plan(target, turn.contextTokens, turn.contextWindow);
       if (!plan?.ahead) overtaken.delete(target.threadId);
       if (!plan) return;
       const p: Pending = { target, plan, turnEndedAt: deps.now(), dueAt: null, timer: null, run: null };
@@ -199,6 +201,17 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
         deps.log?.(`warm summary ${threadId}: a turn that does not need it starts now`);
         overtake(p);
         run.controller.abort();
+        if (p.plan.way === "in-place") {
+          // An in-place compaction holds the thread in the driver until its interrupt and process discard settle.
+          const deadline = deps.now() + WARM_SUMMARY_TURN_WAIT_MS;
+          let settled = false;
+          void run.done.then(() => { settled = true; });
+          while (!settled && stillWanted() && deps.now() < deadline) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([run.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 250); timer.unref?.(); })]);
+            clearTimeout(timer);
+          }
+        }
         return "abandoned";
       }
       deps.log?.(`warm summary ${threadId}: a turn waits for it`);

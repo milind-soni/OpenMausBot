@@ -20,7 +20,7 @@ import { z } from "zod";
 import { DEFAULT_REBUILD_BYTES } from "./context-rebuild.ts";
 import { claudeCompactionDisabled, createConversationCompaction } from "./host/conversation-compaction.ts"; import { createResumeCheck, createSessionHandoffs, latestCompaction, codexSessionRoute } from "./host/resume-check.ts";
 import { createRefusedModelRetry } from "./host/refused-model-retry.ts";
-import { compactionReading, knownContextWindow } from "./context-budget.ts"; import { accountCompactWindow } from "./drivers/claude-account-window.ts";
+import { compactionReading, contextWindowFor, knownContextWindow } from "./context-budget.ts"; import { accountCompactWindow } from "./drivers/claude-account-window.ts";
 import { RoomContextTracker, roomCompactTokens, roomResetNote } from "./room-context.ts";
 import { createRoomTranscript, GROUP_CONTEXT_MESSAGES } from "./host/room-transcript.ts"; import { admitRoomThread, askedRoomThreadId, createRoomPostEligibility, roomPostThread, titlePostThread } from "./host/room-post-thread.ts"; import { createRoomPlanStore } from "./room-plan-store.ts"; import { createInternalRoomPlanRoutes } from "./routes/room-plan.ts";
 import { createRoomSessions } from "./host/room-sessions.ts"; import { canDispatchRoomSpeaker, createRoomSetupEngines, createRoomSpeakers, type RoomSpeaker } from "./host/room-speaker.ts"; import { createSubagentMessages } from "./host/subagent-messages.ts";
@@ -5016,7 +5016,7 @@ bus.subscribe((event: RuntimeEvent) => {
 // forked, tool-less cache read per idle stretch while its window is open,
 // instead of a full re-write on the next message.
 const keepWarmTargets = new Map<string, KeepWarmTarget>();
-const keepWarmContext = new Map<string, number>();
+const keepWarmContext = new Map<string, { tokens?: number; window?: number }>();
 function keepWarmBotFor(threadId: string): BotRecord | null {
   return store.botByThread(threadId) ?? (groupSpeakers.get(threadId) ? store.bot(groupSpeakers.get(threadId)!.botId) : null);
 }
@@ -5071,6 +5071,12 @@ cacheKeepWarmStatus = (threadId) => cacheKeepWarm.status(threadId);
 const warmSummaries = createWarmSummaryHost({ store, instance: (id) => registry.get(id), queued: hasQueuedSteeredMessages, coordinator, waits: () => botWaits, routines: () => routines,
   enabled: () => cfg.context?.autoCompact !== false && process.env.OMB_WARM_SUMMARY !== "0" && spendState(cfg, DATA_DIR)?.exceeded !== true, memoryShort: () => engineMemory.headroom() < 0.3,
   nativeCompactAt: ({ botId, threadId, instanceId }) => { const instance = registry.get(instanceId), measured = store.taskByThread(botId, threadId)?.lastContextModel, at = instance ? nativeCompactTokens(instance, measured?.startsWith(`${instanceId}:`) ? measured.slice(instanceId.length + 1) : botForThread(botId, threadId)?.modelSelection.model) : undefined; return at && Number.isFinite(at) ? at : undefined; },
+  inPlaceIdle: {
+    compactAtSet: () => typeof cfg.context?.compactAt === "number" && Number.isFinite(cfg.context.compactAt) && cfg.context.compactAt > 0,
+    window: ({ botId, threadId, instanceId }, reportedWindow) => { const instance = registry.get(instanceId), task = store.taskByThread(botId, threadId), measured = task?.lastContextModel, model = measured?.startsWith(`${instanceId}:`) ? measured.slice(instanceId.length + 1) : store.projectBotForTask(botId, threadId)?.modelSelection.model, reported = typeof reportedWindow === "number" && Number.isFinite(reportedWindow) && reportedWindow > 0 ? reportedWindow : task?.usage?.context?.window; return instance ? contextWindowFor(model, instance.models, reported) : undefined; },
+    selectionNow: (botId, threadId) => store.projectBotForTask(botId, threadId)?.modelSelection,
+    resumes: ({ botId, threadId, instanceId }, session) => { const bot = store.projectBotForTask(botId, threadId), instance = registry.get(instanceId); return Boolean(bot && instance && nextTurnResumes({ bot, threadId, generation: "", instance, model: bot.modelSelection.model, excludedIds: new Set(), manual: false }, session)); },
+  },
   busy: (botId, threadId) => threadBusy(botId, threadId) || botHasActiveTurn(botId), keepWarmUntil: (threadId) => cacheKeepWarm.status(threadId)?.until, book: bookForkUsage, bookEngineCompact: bookEngineCompactUsage, log: (line) => console.info(line), language: threadLanguage,
   fold: async ({ botId, threadId, instanceId }, idle) => { const bot = store.projectBotForTask(botId, threadId), model = store.taskByThread(botId, threadId)?.lastContextModel, instance = registry.get(instanceId), before = latestCompaction(store.activePath(threadId))?.id;
     if (bot && instance && model?.startsWith(`${instanceId}:`)) await compactConversation({ bot, threadId, generation: `idle:${randomUUID()}`, instance, model: model.slice(instanceId.length + 1), excludedIds: new Set(), manual: false, idle });
@@ -5083,7 +5089,10 @@ bus.subscribe((event: RuntimeEvent) => {
   if (shouldIgnoreProviderEvent(event)) return;
   try {
     if (event.type === "thread.token-usage.updated") {
-      if (event.contextTokens !== undefined) keepWarmContext.set(event.threadId, event.contextTokens);
+      if (event.contextTokens !== undefined || event.contextWindow !== undefined) {
+        const prev = keepWarmContext.get(event.threadId);
+        keepWarmContext.set(event.threadId, { tokens: event.contextTokens ?? prev?.tokens, window: event.contextWindow ?? prev?.window });
+      }
     } else if (event.type === "turn.started") {
       keepWarmContext.delete(event.threadId);
       const bot = keepWarmBotFor(event.threadId), kind = directRequestOwners.get(event.threadId)?.kind;
@@ -5091,11 +5100,11 @@ bus.subscribe((event: RuntimeEvent) => {
       cacheKeepWarm.noteTurnStarted(event.threadId); warmSummaries.turnStarted(event.threadId);
     } else if (event.type === "turn.completed") {
       const target = keepWarmTargets.get(event.threadId);
-      const contextTokens = keepWarmContext.get(event.threadId);
+      const context = keepWarmContext.get(event.threadId);
       keepWarmTargets.delete(event.threadId);
       keepWarmContext.delete(event.threadId);
       if (!target) return;
-      cacheKeepWarm.noteTurnCompleted(target, { ok: event.ok, stopReason: event.stopReason, contextTokens }); warmSummaries.turnCompleted(target, { ok: event.ok, contextTokens });
+      cacheKeepWarm.noteTurnCompleted(target, { ok: event.ok, stopReason: event.stopReason, contextTokens: context?.tokens }); warmSummaries.turnCompleted(target, { ok: event.ok, contextTokens: context?.tokens, contextWindow: context?.window });
     }
   } catch (error) {
     console.warn(`cache keep-warm: ${(error as Error).message}`);
