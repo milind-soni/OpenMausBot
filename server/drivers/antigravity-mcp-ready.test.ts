@@ -88,18 +88,29 @@ function tryFileSymlinkSync(target: string, linkPath: string): boolean {
   }
 }
 
+const realNow = Date.now.bind(Date);
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
 async function waitForScheduledTimeout(
   spy: { mock: { calls: ReadonlyArray<readonly unknown[]> } },
   expectedMs: number,
   fromIndex = 0,
+  timeoutMs = 5_000,
 ): Promise<number> {
-  for (let spins = 0; spins < 1_000; spins += 1) {
+  const deadline = realNow() + timeoutMs;
+  for (let spins = 0; ; spins += 1) {
     for (let index = fromIndex; index < spy.mock.calls.length; index += 1) {
       if (spy.mock.calls[index]?.[1] === expectedMs) return index + 1;
     }
-    await new Promise<void>((resolve) => setImmediate(resolve));
+    if (realNow() >= deadline) {
+      throw new Error(`Expected setTimeout(..., ${expectedMs}) to be scheduled`);
+    }
+    if (spins < 20) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } else {
+      await new Promise<void>((resolve) => realSetTimeout(resolve, 1));
+    }
   }
-  throw new Error(`Expected setTimeout(..., ${expectedMs}) to be scheduled`);
 }
 
 async function createConfinedLogPath(profile: string): Promise<string> {
