@@ -266,7 +266,7 @@ import {
   directSendKey, sendFingerprint,
   SendSequencer,
 } from "./send-idempotency.ts";
-import { EventBus } from "./harness/bus.ts"; import { nativeAssistantText, requestForPolicy, requestWithNativeCommand, safeGoalReply } from "./harness/event-redaction.ts"; import { formatCompletedReply, publicReplyEvent, wantsJsonOnly } from "./harness/public-reply.ts";
+import { EventBus } from "./harness/bus.ts"; import { nativeAssistantText, requestForPolicy, requestWithNativeCommand, safeGoalReply } from "./harness/event-redaction.ts"; import { formatCompletedReply, publicReplyEvent, wantsJsonOnly } from "./harness/public-reply.ts"; import { createQuestionAnswerMap } from "./harness/question-answer-map.ts";
 import { watchSelectedModelVariants } from "./model-variant-discovery.ts"; import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
 import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
@@ -4624,6 +4624,7 @@ const askMessageByRequest = new Map<string, string>();
 const unansweredApprovals = new UnansweredApprovals(); const approvalAsk = (botId: string | undefined, threadId: string, turnId: string | undefined): { approvalAsk?: string } => { const asked = botId ? unansweredApprovals.ask(threadId, turnId, store.bot(botId)?.name ?? "A teammate", threadLanguage(threadId)) : undefined; return asked ? { approvalAsk: asked } : {}; };
 // Only native, live permission metadata becomes a remembered grant, never an imported transcript or display summary.
 const pendingCommandRules = new Map<string, { botId: string; candidate: CommandAllowlistCandidate }>();
+const pendingQuestionAnswers = createQuestionAnswerMap();
 const turnAllows = new TurnAllowStore();
 
 const commandRememberRefusal = (auth: RequestAuth, threadId: string, requestId: string, behavior: string) => rememberCommandRefusal(canManageCommandAllowlist(auth), pendingCommandRules.has(`${threadId}:${requestId}`), behavior);
@@ -4647,9 +4648,12 @@ async function answerRequestNow(
   // The live turn owns this question, as it owns Stop and steer.
   const instance = runningTurnEngines.get(threadId) ?? registry.get(instanceId);
   let outcome: RequestOutcome = "unavailable";
-  if (instance) {
+  const translated = behavior === "answer" && message !== undefined ? pendingQuestionAnswers.translate(threadId, requestId, message) : message;
+  if (translated === null) {
+    outcome = "rejected";
+  } else if (instance) {
     // Only a card that offered "Allow for this session" can keep one: never a guest's turn, a sandbox widening or the person's own computer.
-    try { outcome = await instance.adapter.respondToRequest(threadId, requestId, { behavior, message, always: always && behavior === "allow" && card?.allowSession === true }); }
+    try { outcome = await instance.adapter.respondToRequest(threadId, requestId, { behavior, message: translated, always: always && behavior === "allow" && card?.allowSession === true }); }
     catch { outcome = "unavailable"; }
   }
   turnAllows.grantIfAllowed(pendingTurnAllow, allowTurn, outcome, behavior, card?.allowTurn);
@@ -4694,7 +4698,7 @@ async function answerRequestNow(
     }
     const asker = store.botByThread(threadId)?.id ?? groupSpeakers.get(threadId)?.botId;
     if (asker && !persistentQuestion) turnRequestSettled(store, asker, threadId, requestId); // no card is left to answer
-    if (messageId) askMessageByRequest.delete(`${threadId}:${requestId}`);
+    if (messageId) { askMessageByRequest.delete(`${threadId}:${requestId}`); pendingQuestionAnswers.delete(threadId, requestId); }
     if (!persistentQuestion && !existing?.card?.answered) store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
@@ -4757,7 +4761,7 @@ async function respondToCard(input: {
 }
 
 function closeOpenApprovals(threadId: string, keepSkillBatches = false): void {
-  for (const key of pendingCommandRules.keys()) if (key.startsWith(`${threadId}:`)) pendingCommandRules.delete(key);
+  for (const key of pendingCommandRules.keys()) if (key.startsWith(`${threadId}:`)) pendingCommandRules.delete(key); pendingQuestionAnswers.clearThread(threadId);
   cancelYourComputerAsks(threadId); computerAsks?.asks.cancel(threadId); moveAsks?.cancel(threadId);
   for (const message of store.messagesFor(threadId)) {
     const card = message.card;
@@ -6242,7 +6246,7 @@ bus.subscribe((event: RuntimeEvent) => {
       const effectiveApprovalMode = !asker || guestDriven ? "ask" : linkHeld ? linkHeld.level(ownApprovalMode(asker), policy.tool)
         : group && speaker?.botId === asker.id ? roomTurnLevels.forRequest(event.threadId, asker.id, () => ownApprovalMode(asker))
           : ownApprovalMode(asker);
-      const notAsked = !permission && asker && event.requestId ? questionRouting.notAsked({ botId: asker.id, threadId: event.threadId, level: effectiveApprovalMode, question: policy.summary, asks: policy.questions, choices: event.choices, tool: policy.tool, declinable: event.declinable, requiresExplicitApproval: event.requiresExplicitApproval }) : undefined;
+      const notAsked = !permission && asker && event.requestId ? questionRouting.notAsked({ botId: asker.id, threadId: event.threadId, level: effectiveApprovalMode, question: policy.summary, asks: policy.questions, choices: policy.choices, tool: policy.tool, declinable: event.declinable, requiresExplicitApproval: event.requiresExplicitApproval }) : undefined;
       if (notAsked !== undefined && asker && event.requestId) { void answerRequest(event.threadId, event.providerInstanceId ?? asker.modelSelection.instanceId, event.requestId, "answer", notAsked); const decider = effectiveApprovalMode === "full" ? undefined : questionRouting.decider(asker.id, event.threadId); if (effectiveApprovalMode === "full" || decider) pushMessage({ role: "bot", kind: "activity", tool: { name: decider ? serverLine(threadLanguage(event.threadId), "server.questions.toRequester", { name: decider, question: event.summary.slice(0, 160) }) : serverLine(threadLanguage(event.threadId), "server.questions.notAsked", { question: event.summary.slice(0, 160) }), ok: true } }); break; }
       // Shell descriptors are distinct from computer/MCP permissions: a local desktop must not disable an exact shell grant.
       const command = permission && asker && event.requestId && !event.requiresExplicitApproval && policy.command && !guestDriven && !linkHeld
@@ -6351,7 +6355,7 @@ bus.subscribe((event: RuntimeEvent) => {
           }),
         },
       });
-      if (event.requestId) { askMessageByRequest.set(`${event.threadId}:${event.requestId}`, message.id); if (!permission && asker) askCards.askedAgain(event.threadId, event.requestId, asker.id); }
+      if (event.requestId) { askMessageByRequest.set(`${event.threadId}:${event.requestId}`, message.id); if (!permission) { pendingQuestionAnswers.record(event.threadId, event.requestId, event, policy); if (asker) askCards.askedAgain(event.threadId, event.requestId, asker.id); } }
       if (command && asker && event.requestId) pendingCommandRules.set(`${event.threadId}:${event.requestId}`, { botId: asker.id, candidate: command });
       if (turnAllowKey && liveTurnId && event.requestId) turnAllows.stagePending(event.threadId, event.requestId, liveTurnId, turnAllowKey);
       appendDecision(DATA_DIR, {
@@ -6386,7 +6390,7 @@ bus.subscribe((event: RuntimeEvent) => {
       break;
     }
     case "request.resolved": {
-      if (event.requestId) pendingCommandRules.delete(`${event.threadId}:${event.requestId}`);
+      if (event.requestId) { pendingCommandRules.delete(`${event.threadId}:${event.requestId}`); pendingQuestionAnswers.delete(event.threadId, event.requestId); }
       if (event.requestId) askCards.settleWaitingOnPersonChips(event.threadId, event);
       const waiting = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
       if (waiting) turnRequestSettled(store, waiting.id, event.threadId, event.requestId ?? "");

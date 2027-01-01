@@ -223,6 +223,23 @@ describe("LiveSteps: a long call's sign of life", () => {
     expect(last().tail).toEqual(["recovered-ok"]);
   });
 
+  it("preserves PEM header detection when a header is split across chunks after a >16 KB newline-free prefix", () => {
+    const header = "-----BEGIN PRIVATE KEY-----";
+    const splitPoints = [8, 10, 11, 18, 22];
+    splitPoints.forEach((splitAt, idx) => {
+      const id = `c-pem-split-${idx}`;
+      steps.announce(steps.observe(bash("cat key", id), false));
+      const out = (text: string) =>
+        steps.output({ ...base("claudeAgent", { itemId: id }), type: "item.output", itemType: "tool", text } as Extract<RuntimeEvent, { type: "item.output" }>);
+      out(`${"!".repeat(17_000)}${header.slice(0, splitAt)}`);
+      clock += TAIL_FRAME_MS;
+      out(`${header.slice(splitAt)}\nMIIEfixturematerial${idx}\n-----END PRIVATE KEY-----\n`);
+      clock += TAIL_FRAME_MS;
+      vi.advanceTimersByTime(TAIL_FRAME_MS);
+      expect(JSON.stringify(last().tail ?? [])).not.toContain(`MIIEfixturematerial${idx}`);
+    });
+  });
+
   it("forgets a call when it ends, and everything when its turn ends", async () => {
     steps.announce(steps.observe(bash("python3 scrape.py", "a"), false));
     steps.announce(steps.observe(bash("python3 other.py", "b"), false));

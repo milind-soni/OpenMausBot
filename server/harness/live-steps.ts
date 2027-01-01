@@ -17,6 +17,7 @@ const TAIL_LINES = 2;
 const TAIL_LINE_MAX = 160;
 const OUTPUT_KEPT = 8 * 1024;
 const OUTPUT_MAX = OUTPUT_KEPT * 2;
+const PEM_CARRY_MAX = 64;
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/g;
 
@@ -65,8 +66,8 @@ function trackOpenEnv(current: string | null, dropped: string, midLine: boolean)
   return ENV_LINE.exec(afterCr.trimStart())?.[1] ?? null;
 }
 
-function trackOpenPem(current: string | null, dropped: string): string | null {
-  const clean = stripVTControlCharacters(dropped);
+function trackOpenPem(current: string | null, carry: string, dropped: string): { open: string | null; carry: string } {
+  const clean = carry + stripVTControlCharacters(dropped);
   let open = current;
   let pos = 0;
   while (pos < clean.length) {
@@ -84,7 +85,22 @@ function trackOpenPem(current: string | null, dropped: string): string | null {
       pos = PEM_END_RE.lastIndex;
     }
   }
-  return open;
+  const tail = clean.slice(pos);
+  return { open, carry: tail.length > PEM_CARRY_MAX ? tail.slice(-PEM_CARRY_MAX) : tail };
+}
+
+function bridgePemPrefix(openPemHeader: string | null, pemCarry: string, cleanOutput: string): string {
+  if (!pemCarry || !cleanOutput) return "";
+  const window = pemCarry + cleanOutput.slice(0, PEM_CARRY_MAX);
+  const re = openPemHeader === null ? PEM_BEGIN_RE : PEM_END_RE;
+  re.lastIndex = 0;
+  for (let match: RegExpExecArray | null; (match = re.exec(window)); ) {
+    if (match.index < pemCarry.length && match.index + match[0].length > pemCarry.length) {
+      return pemCarry.slice(match.index);
+    }
+    if (match.index >= pemCarry.length) break;
+  }
+  return "";
 }
 
 interface Call {
@@ -92,6 +108,7 @@ interface Call {
   startedAt: number;
   output: string;
   openPemHeader: string | null;
+  pemCarry: string;
   openEnvPrefix: string | null;
   discardMidToken: boolean;
   outputAt: number | null;
@@ -188,7 +205,7 @@ export class LiveSteps {
     } else {
       if (existing) this.drop(existing);
       calls.set(event.itemId, {
-        frame, startedAt: this.now(), output: "", openPemHeader: null, openEnvPrefix: null, discardMidToken: false, outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
+        frame, startedAt: this.now(), output: "", openPemHeader: null, pemCarry: "", openEnvPrefix: null, discardMidToken: false, outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
       });
       this.timer ??= setInterval(() => void this.tick(), this.opts.tickMs?.() ?? quietTickMs());
       this.timer.unref?.();
@@ -215,6 +232,7 @@ export class LiveSteps {
     if (!call || !event.text || call.frame.activity !== "command") return;
     if (event.whole) {
       call.openPemHeader = null;
+      call.pemCarry = "";
       call.openEnvPrefix = null;
       call.discardMidToken = false;
     }
@@ -222,7 +240,9 @@ export class LiveSteps {
     if (!event.whole && call.discardMidToken) {
       const ws = incoming.search(/\s/);
       if (ws < 0) {
-        call.openPemHeader = trackOpenPem(call.openPemHeader, incoming);
+        const pem = trackOpenPem(call.openPemHeader, call.pemCarry, incoming);
+        call.openPemHeader = pem.open;
+        call.pemCarry = pem.carry;
         call.outputAt = this.now();
         this.scheduleTail(call);
         return;
@@ -231,7 +251,9 @@ export class LiveSteps {
       if (incoming[ws] === "\r" && incoming[skip] === "\n") skip += 1;
       while (skip < incoming.length && (incoming[skip] === " " || incoming[skip] === "\t")) skip += 1;
       const skipped = incoming.slice(0, skip);
-      call.openPemHeader = trackOpenPem(call.openPemHeader, skipped);
+      const pem = trackOpenPem(call.openPemHeader, call.pemCarry, skipped);
+      call.openPemHeader = pem.open;
+      call.pemCarry = pem.carry;
       if (skipped.includes("\n") || skipped.includes("\r")) call.openEnvPrefix = null;
       call.discardMidToken = false;
       incoming = incoming.slice(skip);
@@ -247,7 +269,9 @@ export class LiveSteps {
         exhausted = adjusted.exhausted;
       }
       const dropped = output.slice(0, cut);
-      call.openPemHeader = trackOpenPem(call.openPemHeader, dropped);
+      const pem = trackOpenPem(call.openPemHeader, call.pemCarry, dropped);
+      call.openPemHeader = pem.open;
+      call.pemCarry = pem.carry;
       call.openEnvPrefix = trackOpenEnv(call.openEnvPrefix, dropped, trimmed.midLine);
       call.discardMidToken = trimmed.midLine && exhausted;
       call.output = output.slice(cut);
@@ -275,7 +299,13 @@ export class LiveSteps {
   private sendTail(call: Call): void {
     if (!this.tracked(call)) return;
     call.tailSentAt = this.now();
-    const base = call.openEnvPrefix && call.output ? `${call.openEnvPrefix}${call.output}` : call.output;
+    const cleanOutput = stripVTControlCharacters(call.output);
+    const bridged = bridgePemPrefix(call.openPemHeader, call.pemCarry, cleanOutput);
+    const base = bridged
+      ? `${bridged}${cleanOutput}`
+      : call.openEnvPrefix && call.output
+        ? `${call.openEnvPrefix}${call.output}`
+        : call.output;
     const raw = call.openPemHeader ? `${call.openPemHeader}\n${base}` : base;
     const tail = outputTail(raw, this.opts.botForThread?.(call.frame.threadId));
     const noticed = this.now() - call.startedAt >= (this.opts.noticeMs?.() ?? quietNoticeMs());

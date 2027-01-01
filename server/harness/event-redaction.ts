@@ -50,7 +50,7 @@ function scrub(value: unknown, botId?: string, name = ""): unknown {
 }
 
 type OpenRequest = Extract<RuntimeEvent, { type: "request.opened" }>;
-type NativeInput = Pick<OpenRequest, "tool" | "summary" | "command" | "commandLine" | "reads" | "questions">;
+type NativeInput = Pick<OpenRequest, "tool" | "summary" | "command" | "commandLine" | "reads" | "questions" | "choices">;
 type ToolItemEvent = Extract<RuntimeEvent, { type: "item.started" | "item.updated" }>;
 type NativeToolIdentity = Pick<ToolItemEvent, "title" | "input">;
 type AssistantTextEvent = Extract<RuntimeEvent, { type: "item.completed"; itemType: "assistant_text" }>;
@@ -107,9 +107,9 @@ export function safeGoalReply(nativeJoined: string, redactedJoined: string, botI
 export function redactRuntimeEvent(event: RedactableEvent, botId?: string): RuntimeEvent {
   const clean = scrub(event, botId ?? (event.type === "content.delta" ? event.botId : undefined)) as RedactableEvent;
   if (event.type === "request.opened" && clean.type === "request.opened") {
-    const { tool, command, commandLine, reads, questions } = event;
+    const { tool, command, commandLine, reads, questions, choices } = event;
     const summary = event[nativePermissionSummary] ?? event.summary;
-    nativeInputs.set(clean, { tool, summary, command, commandLine, reads, questions });
+    nativeInputs.set(clean, { tool, summary, command, commandLine, reads, questions, choices });
   } else if (
     (event.type === "item.started" || event.type === "item.updated")
     && event.itemType === "tool"
