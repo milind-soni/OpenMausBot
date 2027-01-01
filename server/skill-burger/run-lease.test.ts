@@ -572,10 +572,16 @@ describe("publishIfAbsent", () => {
     expect(existsSync(staleLease)).toBe(true);
     expect([...store.waiting()]).toEqual([]);
     expect(existsSync(staleLease)).toBe(true);
+    expect(() => store.has(id)).toThrow("EIO");
+    expect(existsSync(staleLease)).toBe(true);
+    expect(() => store.claim(id, "bot-1")).toThrow("EIO");
+    expect(existsSync(staleLease)).toBe(true);
 
     failSealProbe = false;
-    expect(store.recover()).toBe(1);
-    expect(store.take(id, "bot-1")).toEqual(saved);
+    const lease = store.claim(id, "bot-1");
+    expect(lease?.state).toEqual(saved);
+    lease?.commit();
+    expect(store.has(id)).toBe(false);
   });
 
   it("cleans dead-writer staging temps in both run stores while preserving live and unrelated files", () => {

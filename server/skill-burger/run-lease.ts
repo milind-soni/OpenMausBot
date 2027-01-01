@@ -560,7 +560,10 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
     const { groups, deadTemps } = scan(id);
     cleanDeadTemps(deadTemps);
     const files = groups.get(id);
-    if (files) recoverOne(id, files);
+    if (files) {
+      if (format.extension === "run") recoverSealKey(dir, self, storePublishOps);
+      recoverOne(id, files);
+    }
     return files;
   }
 
