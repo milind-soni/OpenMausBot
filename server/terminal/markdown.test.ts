@@ -148,4 +148,38 @@ describe("a reply in the terminal", () => {
   it("stacks a table that cannot fit as columns", () => {
     expect(drawn("| Plan | Price | Notes |\n|--|--|--|\n| Free | $0 | One bot |\n| Pro | $20 | More |", 14)).toBe("Plan: Free\nPrice: $0\nNotes: One bot\n\nPlan: Pro\nPrice: $20\nNotes: More");
   });
+
+  it("keeps every line of a cell when a table is stacked", () => {
+    expect(drawn("| Plan | Monthly<br>price | Notes |\n|--|--|--|\n| Pro | $20 | One bot<br>Three seats<br/>Mail |\n| Free | | None |", 20))
+      .toBe("Plan: Pro\nMonthly price: $20\nNotes: One bot\n  Three seats\n  Mail\n\nPlan: Free\nMonthly price: \nNotes: None");
+  });
+  it("wraps a stacked table label without clipping its value", () => {
+    const source = "| abcdefgh<br>abcdefghi | Price | Notes |\n|--|--|--|\n| x<br>more | $20 | One bot |";
+    const lines = markdown(source, 20, BASE_THEME);
+    expect(lines.every((line) => lineWidth(line) <= 20)).toBe(true);
+    expect(lines.map(lineText)).toEqual(["abcdefgh abcdefghi:", "  x", "  more", "Price: $20", "Notes: One bot"]);
+  });
+  it("keeps wide styled glyphs intact when a stacked label leaves one column", () => {
+    const source = "| abcdefgh<br>abcdefgh | Price | Notes |\n|--|--|--|\n| **界**<br>*👩‍💻* | $20 | One bot |";
+    const lines = markdown(source, 20, BASE_THEME);
+    expect(lines.every((line) => lineWidth(line) <= 20)).toBe(true);
+    expect(lines.map(lineText)).toEqual(["abcdefgh abcdefgh:", "  界", "  👩‍💻", "Price: $20", "Notes: One bot"]);
+    expect(spanWith(lines, "界")?.style?.bold).toBe(true);
+    expect(spanWith(lines, "👩‍💻")?.style?.italic).toBe(true);
+  });
+
+  it("does not add an empty value line beneath a stacked label", () => {
+    const source = "| abcdefgh<br>abcdefghi | Price | Notes |\n|--|--|--|\n| | $20 | One bot |";
+    expect(drawn(source, 20)).toBe("abcdefgh abcdefghi:\nPrice: $20\nNotes: One bot");
+  });
+
+  it.each([[1, "A\n:\nx\ny\nB\n:\nz"], [2, "A:\nx\ny\nB:\nz"]])(
+    "keeps stacked values visible at %i columns",
+    (columns, expected) => {
+      const source = "| A | B |\n|---|---|\n| x<br>y | z |";
+      const lines = markdown(source, columns, BASE_THEME);
+      expect(lines.every((line) => lineWidth(line) <= columns)).toBe(true);
+      expect(lines.map(lineText).join("\n")).toBe(expected);
+    },
+  );
 });

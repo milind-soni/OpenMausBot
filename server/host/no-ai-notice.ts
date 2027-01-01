@@ -1,7 +1,7 @@
-// A Team Cloud's bot has no AI to answer with. A User can't connect one, so they read who can, and the team's owner hears
-// about it in their inbox: at most once a day for each person. Someone who pressed Send before the owner ever opened the
-// team is kept in no-ai-notices.json and passed on when the owner first does. The person's words never travel: their
-// message stays in their own box.
+// A bot has no AI to answer with. Off a team the person reads that they can connect one. A Team Cloud's User can't, so
+// they read who can, and the team's owner hears about it in their inbox: at most once a day for each person. Someone who
+// pressed Send before the owner ever opened the team is kept in no-ai-notices.json and passed on when the owner first
+// does. The person's words never travel: their message stays in their own box.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -34,6 +34,9 @@ export interface NoAiNoticeDeps {
   language: LineLanguage;
   /** The language of a line in this conversation. */
   threadLanguage(threadId: string): string | undefined;
+  /** The AI saved for new bots, while it can't run, for the bot of this conversation: both names, and whether signing in
+   * to the AI is all it needs. */
+  waitingDefault?(threadId: string): { bot: string; name: string; signedOut: boolean } | null;
   now?: () => number;
 }
 
@@ -88,14 +91,22 @@ export function createNoAiNotice(deps: NoAiNoticeDeps) {
   }
 
   return {
-    /** The refusal for a turn that has no AI on a team, in the words of the conversation's language; null off a team. */
+    /** The refusal for a turn that has no AI, in the words of the conversation's language; null for a bot whose own AI
+     * this server no longer has. */
     refusal(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): NoAiRefusal | null {
-      if (!deps.team || instanceId) return null;
+      if (instanceId) return null;
       const language = deps.threadLanguage(threadId);
       const refused = (line: string) => Object.assign(new Error(line), { status: 409, code: "no_ai" as const });
+      const connect = () => {
+        const waiting = deps.waitingDefault?.(threadId);
+        if (!waiting) return refused(serverLine(language, "server.noAi.admin"));
+        const { signedOut, ...names } = waiting;
+        return refused(serverLine(language, signedOut ? "server.noAi.defaultSignedOut" : "server.noAi.defaultNotReady", names));
+      };
+      if (!deps.team) return connect();
       const asker = sender?.id ? deps.people().find((person) => keyOf(person.email) === sender.id) : undefined;
       if (!asker) return refused(serverLine(language, "server.noAi.nobodyHere"));
-      if (asker.role !== "member") return refused(serverLine(language, "server.noAi.admin"));
+      if (asker.role !== "member") return connect();
       const owner = teamAiOwner(deps.people(), deps.personName);
       const key = keyOf(asker.email), last = told[key], recently = last !== undefined && now() - last < DAY_MS;
       if (owner && (recently || tellOwner(asker.email))) {

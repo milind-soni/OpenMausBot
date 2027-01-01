@@ -3,6 +3,13 @@ import { z } from "zod";
 
 import { linkFailed, retryAfterSeconds } from "./retry-after.ts";
 
+/** Where a home stands at the service, as app-triggers.json keeps it: its own, never one from a backup (workspace-backup.ts). */
+export const servicePlace = {
+  pollerId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  cursor: z.number().int().nonnegative(),
+  watched: z.object({ triggers: z.record(z.string(), z.string()), lost: z.array(z.string()) }).optional().catch(undefined),
+};
+
 export interface BrokerAccess {
   url: string;
   token: string;
@@ -23,7 +30,7 @@ export class BrokerError extends Error {
 
   /** The service or the network failed; the same call can work later. */
   get transient(): boolean {
-    return this.status === 0 || this.status === 429 || this.status >= 500;
+    return this.status === 0 || this.status === 429 || (this.status >= 500 && this.status !== 501);
   }
 }
 
@@ -81,7 +88,9 @@ const pollSchema = z.object({ events: z.array(z.unknown()), cursor: z.number() }
 export interface AppTriggerBroker {
   triggerTypes(apps: string[]): Promise<Record<string, { types?: BrokerTriggerType[]; error?: string }>>;
   triggerType(slug: string): Promise<BrokerTriggerType | null>;
-  create(input: { slug: string; connectedAccountId: string; config: Record<string, unknown> }): Promise<{ triggerId: string }>;
+  create(input: { slug: string; connectedAccountId: string; config: Record<string, unknown>; conversations?: string[] }): Promise<{ triggerId: string; followOnly?: boolean }>;
+  /** Only these conversations' messages from now on; null takes everything. */
+  follow(triggerId: string, conversations: string[] | null): Promise<"done" | "unsupported">;
   setEnabled(triggerId: string, enabled: boolean): Promise<void>;
   remove(triggerId: string): Promise<void>;
   inventory(): Promise<BrokerInventory>;
@@ -139,8 +148,17 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
       }
     },
     async create(input) {
-      const body = z.object({ triggerId: z.string().min(1) }).parse(await json(await call("/v1/triggers", { method: "POST", body: JSON.stringify(input) })));
-      return { triggerId: body.triggerId };
+      return z.object({ triggerId: z.string().min(1), followOnly: z.boolean().optional() })
+        .parse(await json(await call("/v1/triggers", { method: "POST", body: JSON.stringify(input) })));
+    },
+    async follow(triggerId, conversations) {
+      try {
+        await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}/follow`, { method: "PUT", body: JSON.stringify({ conversations }) })).body?.cancel();
+        return "done";
+      } catch (error) {
+        if (error instanceof BrokerError && (error.status === 404 || error.status === 501)) return "unsupported";
+        throw error;
+      }
     },
     async setEnabled(triggerId, enabled) {
       await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}`, { method: "PATCH", body: JSON.stringify({ enabled }) })).body?.cancel();

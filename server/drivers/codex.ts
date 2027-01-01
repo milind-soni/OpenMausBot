@@ -43,7 +43,7 @@ import type {
 } from "../contracts.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, endpointCatalogRefresh, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
-import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
+import { codexTextGenerators, codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts"; import { movePrivateConfigs, sweepPrivateConfigs } from "../mcp-private-config.ts"; import { assertPipes, codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts"; import { redactSecretsInText } from "../redact.ts";
 import { appendNative } from "./native.ts";
@@ -185,11 +185,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
   metadata: { displayName: "Codex", supportsMultipleInstances: true, signInAccount: "ChatGPT" },
   install: {
     command: {
-      darwin: "npm install -g @openai/codex",
-      linux: "npm install -g @openai/codex",
-      win32: "npm install -g @openai/codex",
+      darwin: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+      linux: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+      win32: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"',
     },
-    needsNode: true,
+    npmPackage: "@openai/codex",
     docsUrl: "https://github.com/openai/codex",
     signInCommand: "codex login",
   },
@@ -846,15 +846,15 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const mark = loginMark();
         if (!mark || (!missing && mark[1] === launchedLogin)) return false;
         loginRaceRetried = true;
-        void relaunch("auth", raw, "auth_required").catch(() => {});
+        void relaunch("auth", raw, "auth_required").catch(launchFailed);
         return true;
       };
       const noteInvalidEncrypted = (session: string | null) => { state.invalidEncrypted = true; if (session) state.invalidatedSessionId = session; };
       const turnError = (error: { message?: unknown; codexErrorInfo?: unknown; additionalDetails?: unknown }) => {
         if (codexInvalidEncryptedContent(error)) noteInvalidEncrypted(resumedNativeThread ? codexThreadId : null);
         const raw = String(error.message);
-        if (config.endpoint && webSearchSent && codexWebSearchRefused(raw)) { endpointWebSearchOff = true; if (!state.streamed && !stopRequested) { void relaunch("web_search_unsupported", raw, "rpc_error").catch(() => {}); return; } }
-        if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(() => {}); return; }
+        if (config.endpoint && webSearchSent && codexWebSearchRefused(raw)) { endpointWebSearchOff = true; if (!state.streamed && !stopRequested) { void relaunch("web_search_unsupported", raw, "rpc_error").catch(launchFailed); return; } }
+        if (!droppedSession && resumedNativeThread && !state.streamed && !stopRequested && turn.recoveryText?.trim() && codexPlanUnsupportedInput(raw, route)) { droppedSession = "unsupported-input"; void relaunch("unsupported_input", raw, "rpc_error").catch(launchFailed); return; }
         const refused = chatgptTurn && loginMark() !== null && (codexSignInRefused(error) ||
           (state.authRecovery && !/\b403\b|forbidden/i.test(raw) && /\b401\b|unauthorized/i.test(raw)));
         if (retryLoginRace(raw, refused)) return;
@@ -1125,7 +1125,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }`;
         // Relaunch only when turn/start was never acknowledged: a replay could re-run tools the user saw.
         if (!stopRequested && codexTurnId === null && earlyNotifications.length === 0 && (reused || (verdict.transient && attempt < RETRY_MAX_ATTEMPTS - 1))) {
-          void relaunch(verdict.reason, exitMessage, "exit_before_result", Boolean(reused)).catch(() => {});
+          void relaunch(verdict.reason, exitMessage, "exit_before_result", Boolean(reused)).catch(launchFailed);
           return;
         }
         emit({ ...base(threadId, turnId), type: "runtime.error", message: exitMessage });
@@ -1410,7 +1410,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       }
       providerArgs = managedCodexArgs(config.managed);
     }
-    const route = options.model ? { model: options.model } : codexBackgroundRoute(models, smallModelsUsable(), options.fallback, openaiUnreachable);
+    const mark = loginMark(), route = options.model ? { model: options.model } : codexBackgroundRoute(models, smallModelsUsable(), options.fallback, openaiUnreachable);
     if (!route) { authBridge?.close(); throw new Error("Codex lists no model for background calls. Refresh models in Settings → AI → Providers, on Codex."); }
     try { return await runCodexBackgroundRoute(route, (id) => {
       const selection = planAuth || routed ? { model: id, modelProvider: null } : decodeCodexSelection(id);
@@ -1421,7 +1421,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         providerArgs: planAuth || routed ? providerArgs : codexBackgroundProviderArgs(env, id),
         describeError: (message) => {
           const route: CodexRoute = planAuth ? "plan" : selection.modelProvider === OFFICIAL_CODEX_PROVIDER ? "own" : "other";
-          hidePlanRefusedModel(selection.model ?? id, message, route);
+          hidePlanRefusedModel(selection.model ?? id, message, route); if (route === "own" && mark && codexSignInRefused({ message })) noteKeyRejected(...mark);
           return codexUserError(message, route);
         },
       });
@@ -1439,7 +1439,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     quickModelsUsable: smallModelsUsable,
     refreshModels,
     ...(startupModelRefresh ? { startupModelRefresh } : {}),
-    generateMemoryText,
+    ...codexTextGenerators(generateMemoryText),
     ...(plan ? { authenticationMethod: "browser-pkce" as const } : {}),
     ...(!config.endpoint ? {
       startAuthentication: async () => {

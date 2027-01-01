@@ -1,6 +1,6 @@
 // The relocation guard's scan is the only VPS call this route makes; the mocked scan stands in for SSH
 // and lets each test mutate the store mid-scan deterministically.
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { VPS_BOT_ALIAS_CHANGE_ERROR, VPS_BOT_ALIAS_LIFECYCLE_ERROR, VPS_BOT_ALIA
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ModelSelection, ProviderInstance } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { BOTS_FILE } from "../registry-store.ts";
 import { Store, type BotRecord } from "../store.ts";
 import * as vps from "../vps-computer.ts";
 import type { ManagedVpsInventory } from "../vps-computer.ts";
@@ -128,6 +129,37 @@ describe("PATCH /api/bots/:id memory model", () => {
     expect(new Store(() => sonnet).bot(bot.id)?.memoryModel).toEqual(memoryModel);
     expect((await patch(bot.id, { memoryModel: null })).status).toBe(200);
     expect(new Store(() => sonnet).bot(bot.id)?.memoryModel).toBeUndefined();
+  });
+});
+
+describe("PATCH /api/bots/:id starter cards", () => {
+  const cards = [{ title: " What's pending? ", hint: "  ", start: "What's pending?" }, { title: "Show the list", hint: "Open tasks", start: "Show the list " }];
+  const tidied = [{ title: "What's pending?", start: "What's pending?" }, { title: "Show the list", start: "Show the list", hint: "Open tasks" }];
+
+  it("saves a bot's own cards tidied, and they are still there after a restart; an empty list and null take them away", async () => {
+    const { bot, patch } = fixture();
+    expect(await patch(bot.id, { starters: cards })).toMatchObject({ status: 200, body: { bot: { starters: tidied } } });
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toEqual(tidied);
+    expect(readFileSync(BOTS_FILE, "utf8")).toContain('"starters"');
+
+    expect(await patch(bot.id, { starters: [] })).toMatchObject({ status: 200, body: { bot: {} } });
+    expect((await patch(bot.id, { starters: [] })).body.bot.starters).toBeUndefined();
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toBeUndefined();
+
+    expect((await patch(bot.id, { starters: cards })).status).toBe(200);
+    expect((await patch(bot.id, { starters: null })).body.bot.starters).toBeUndefined();
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toBeUndefined();
+    expect(readFileSync(BOTS_FILE, "utf8")).not.toContain("starters");
+  });
+
+  it("refuses what a card cannot hold, and the bot keeps the cards it had", async () => {
+    const { bot, patch } = fixture();
+    expect((await patch(bot.id, { starters: cards })).status).toBe(200);
+    const five = Array.from({ length: 5 }, (_, index) => ({ title: `Card ${index}`, start: "Go" }));
+    expect(await patch(bot.id, { starters: five })).toMatchObject({ status: 400, body: { error: "a bot brings at most 4 cards" } });
+    expect(await patch(bot.id, { starters: [{ title: "Two\nlines", start: "Go" }] })).toMatchObject({ status: 400, body: { error: "a starter's title must fit on one line" } });
+    expect(await patch(bot.id, { starters: [{ title: "One", start: "Go", text: "old key" }] })).toMatchObject({ status: 400, body: { error: 'Unrecognized key: "text"' } });
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toEqual(tidied);
   });
 });
 
@@ -927,6 +959,123 @@ describe("PATCH /api/bots/:id fallback", () => {
     const saved = await patch(bot.id, { fallback: [{ instanceId: "openai", model: "gpt-5" }, { instanceId: "claude", model: "claude-haiku-5" }] });
     expect(saved.status).toBe(200);
     expect(store.bot(bot.id)?.fallback).toEqual([{ instanceId: "openai", model: "gpt-5" }, { instanceId: "claude", model: "claude-haiku-5" }]);
+  });
+});
+
+describe("PATCH /api/bots/:id selected-only servers", () => {
+  const withServers = (extra: Partial<BotPatchRouteDeps> = {}) => {
+    const world = fixture({ cfg: { mcpServers: { notes: { command: "npx", enabled: true }, vinted: { command: "npx", enabled: true, optIn: true } } } as unknown as AppConfig, ...extra });
+    return world;
+  };
+
+  it("saves the grants of a bot on every server, and a null clears them", async () => {
+    const { store, bot, patch } = withServers();
+    expect((await patch(bot.id, { mcpOptIns: ["vinted"] })).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpOptIns).toEqual(["vinted"]);
+    expect(store.bot(bot.id)?.mcpServers).toBeUndefined();
+    expect((await patch(bot.id, { mcpOptIns: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpOptIns).toBeUndefined();
+  });
+
+  it("refuses what is not a list of server names", async () => {
+    const { bot, patch } = withServers();
+    expect((await patch(bot.id, { mcpOptIns: "vinted" })).status).toBe(400);
+    expect((await patch(bot.id, { mcpOptIns: ["Not A Name!"] })).status).toBe(400);
+    expect((await patch(bot.id, { mcpOptIns: Array.from({ length: 101 }, (_, index) => `s${index}`) })).status).toBe(400);
+  });
+
+  it("drops the grants when the bot gets a list of its own, and keeps them when it goes back to every server", async () => {
+    const { store, bot, patch } = withServers();
+    store.patchBot(bot.id, { mcpOptIns: ["vinted"] });
+    expect((await patch(bot.id, { mcpServers: ["notes"] })).status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpServers: ["notes"] });
+    expect(store.bot(bot.id)?.mcpOptIns).toBeUndefined();
+    expect((await patch(bot.id, { mcpServers: null, mcpOptIns: ["vinted"] })).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpOptIns).toEqual(["vinted"]);
+    expect((await patch(bot.id, { mcpServers: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.mcpOptIns).toEqual(["vinted"]);
+  });
+
+  it("treats a grant, or a list that names a selected-only server, as widening for a local script while a bot works", async () => {
+    const { store, bot, patch } = withServers();
+    store.patchBot(bot.id, { busy: true });
+    expect((await patch(bot.id, { mcpOptIns: ["vinted"] })).status).toBe(409);
+    expect((await patch(bot.id, { mcpServers: ["vinted"] })).status, "a list naming a selected-only server").toBe(409);
+    expect(store.bot(bot.id)?.mcpOptIns).toBeUndefined();
+    expect((await patch(bot.id, { mcpServers: ["notes"] })).status, "narrowing from every server").toBe(200);
+    store.patchBot(bot.id, { mcpServers: undefined, mcpOptIns: ["vinted"] });
+    expect((await patch(bot.id, { mcpOptIns: null })).status, "narrowing").toBe(200);
+    expect((await patch(bot.id, { mcpOptIns: ["vinted"] }, { headers: { origin: "http://localhost:5173" } })).status, "the owner's own page").toBe(200);
+  });
+
+  it("lets a Team Cloud editor change grants as they may change a list, and no one below that", async () => {
+    const member = { kind: "session", scopes: ["client"], session: { id: "s", email: "m@example.test" } } as unknown as RequestAuth;
+    const sessions = { isLive: () => true } as unknown as BotPatchRouteDeps["sessions"];
+    const editor = withServers({ levelOf: () => "edit", sessions });
+    expect((await editor.patch(editor.bot.id, { mcpOptIns: ["vinted"] }, { auth: member })).status).toBe(200);
+    const chatter = withServers({ levelOf: () => "chat", sessions });
+    expect((await chatter.patch(chatter.bot.id, { mcpOptIns: ["vinted"] }, { auth: member })).status).toBe(403);
+  });
+});
+
+describe("PATCH /api/bots/:id picker actions, worked out against what is saved now", () => {
+  const servers = () => ({ notes: { command: "npx", enabled: true }, docs: { command: "npx", enabled: true }, vinted: { command: "npx", enabled: true, optIn: true }, mail: { command: "npx", enabled: false, optIn: true } });
+  const world = (extra: Partial<BotPatchRouteDeps> = {}) => fixture({ cfg: { mcpServers: servers() } as unknown as AppConfig, ...extra });
+
+  it("ticks a selected-only server as a grant and leaves the bot on every server, whatever page the tick came from", async () => {
+    const { store, bot, patch } = world();
+    expect((await patch(bot.id, { mcpSwitch: { name: "vinted", on: true } })).status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpOptIns: ["vinted"] });
+    expect(store.bot(bot.id)!.mcpServers).toBeUndefined();
+    expect((await patch(bot.id, { mcpSwitch: { name: "vinted", on: true } })).status, "a retry or a stale page asking for the state it already has").toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpOptIns: ["vinted"] });
+  });
+
+  it("does not hand a server it was just made selected-only to a bot that a stale page converted to a list", async () => {
+    const { store, bot, patch } = world();
+    expect((await patch(bot.id, { mcpSwitch: { name: "docs", on: false } })).status).toBe(200);
+    expect(store.bot(bot.id)!.mcpServers).toEqual(["notes"]);
+    expect(store.bot(bot.id)!.mcpServers).not.toContain("vinted");
+    expect((await patch(bot.id, { mcpSwitch: { name: "mail", on: true } })).status).toBe(200);
+    expect(store.bot(bot.id)!.mcpServers).toEqual(["notes", "mail"]);
+  });
+
+  it("keeps the grant of a switched-off selected-only server when unticking another one turns the bot into a list", async () => {
+    const { store, bot, patch } = world();
+    store.patchBot(bot.id, { mcpOptIns: ["mail"] });
+    expect((await patch(bot.id, { mcpSwitch: { name: "notes", on: false } })).status).toBe(200);
+    expect(store.bot(bot.id)).toMatchObject({ mcpServers: ["docs", "mail"] });
+    expect(store.bot(bot.id)!.mcpOptIns).toBeUndefined();
+  });
+
+  it("goes back to every enabled server keeping its selected-only ones, and refuses a body that mixes the two ways", async () => {
+    const { store, bot, patch } = world();
+    store.patchBot(bot.id, { mcpServers: ["notes", "vinted"] });
+    expect((await patch(bot.id, { mcpSwitch: { all: true } })).status).toBe(200);
+    expect(store.bot(bot.id)!.mcpServers).toBeUndefined();
+    expect(store.bot(bot.id)!.mcpOptIns).toEqual(["vinted"]);
+    expect((await patch(bot.id, { mcpSwitch: { all: true }, mcpServers: [] })).status).toBe(400);
+    expect((await patch(bot.id, { mcpSwitch: { name: "x" } })).status).toBe(400);
+  });
+
+  it("refuses a phone's first list that an older read of the servers put a selected-only one on", async () => {
+    const { store, bot, patch } = world();
+    const phone = { headers: { "x-openmausbot-companion": "1" } };
+    expect(await patch(bot.id, { mcpServers: ["notes", "vinted"] }, phone), "docs switched off, vinted slipped in").toMatchObject({ status: 409, body: { error: expect.stringContaining("server choices changed") } });
+    expect(store.bot(bot.id)!.mcpServers).toBeUndefined();
+    expect((await patch(bot.id, { mcpServers: ["notes"] }, phone)).status, "docs switched off").toBe(200);
+    store.patchBot(bot.id, { mcpServers: undefined });
+    expect((await patch(bot.id, { mcpServers: ["notes", "docs", "vinted"] }, phone)).status, "vinted switched on").toBe(200);
+    expect((await patch(bot.id, { mcpServers: ["vinted", "mail"] }, phone)).status, "a bot with a list of its own").toBe(200);
+  });
+
+  it("is an editor's to send and not a chatter's", async () => {
+    const member = { kind: "session", scopes: ["client"], session: { id: "s", email: "m@example.test" } } as unknown as RequestAuth;
+    const sessions = { isLive: () => true } as unknown as BotPatchRouteDeps["sessions"];
+    const editor = world({ levelOf: () => "edit", sessions });
+    expect((await editor.patch(editor.bot.id, { mcpSwitch: { name: "vinted", on: true } }, { auth: member })).status).toBe(200);
+    const chatter = world({ levelOf: () => "chat", sessions });
+    expect((await chatter.patch(chatter.bot.id, { mcpSwitch: { name: "vinted", on: true } }, { auth: member })).status).toBe(403);
   });
 });
 

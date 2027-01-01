@@ -1,8 +1,8 @@
 // Recall rides in front of the turn's message, never the system prompt; fence markers are neutralised so a note cannot close the block.
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
-import { recallMatchTerm, recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
+import { lookupRecall, recallMatchTerm, recallMessages, recallTerms, type MemoryHit, type RecallHit } from "./message-db.ts";
 import { parseTopicHeader, readTopicHead, topicBody, topicWords } from "./memory-topics.ts";
-import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, workspaceDir } from "./workspace.ts";
+import { listMemoryTopics, memoryDate, readMemoryFile, readMemoryTopic, searchMemoryFiles, syncMemoryIndex, workspaceDir } from "./workspace.ts";
 import { withoutExpired, withoutSuperseded } from "./memory-entries.ts";
 import { archiveIndex, matchNotes, noteSnippet, noteTerms, recallSlice, replaces, sameWord } from "./recall-notes.ts";
 import { hasCjk } from "./cjk-search.ts";
@@ -48,6 +48,7 @@ export interface RecallPassage {
   label: string;
   at?: number;
   snippet: string;
+  literal?: boolean;
 }
 
 export interface RecallResult {
@@ -93,12 +94,14 @@ function day(at?: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-function clean(snippet: string): string {
-  return withoutCitationMarkers(snippet)
+function clean(snippet: string, literal = false): string {
+  const safe = withoutCitationMarkers(snippet)
     .split(RECALL_CLOSE).join("")
     .split("[end of recalled passages").join("")
     .split("Recalled for this message").join("Recalled")
-    .replace(/```/g, "'''")
+    .replace(/```/g, "'''");
+  if (literal) return safe;
+  return safe
     .replace(/\s*\n+\s*/g, " … ")
     .replace(/[ \t]+/g, " ")
     .trim();
@@ -111,7 +114,7 @@ export function renderRecall(passages: readonly RecallPassage[], maxChars = RECA
   let notes = 0;
   let conversations = 0;
   for (const passage of passages) {
-    const line = `[${notes + conversations + 1}] ${passage.label} (${day(passage.at)}): ${clean(passage.snippet)}`;
+    const line = `[${notes + conversations + 1}] ${passage.label} (${day(passage.at)}): ${clean(passage.snippet, passage.literal)}`;
     if (length + line.length + 1 > maxChars) continue;
     lines.push(line);
     length += line.length + 1;
@@ -183,6 +186,10 @@ export function memoryPassages(botId: string, query: string): RecallPassage[] {
   } catch {
     return [];
   }
+  return renderMemoryHits(botId, query, hits);
+}
+
+function renderMemoryHits(botId: string, query: string, hits: MemoryHit[]): RecallPassage[] {
   return hits
     .filter((hit) => recalled(hit.file) && enoughMatches(query, hit.snippet))
     .map((hit) => ({ source: "memory" as const, memoryId: botId, label: hit.file, at: hit.at, snippet: plain(hit.snippet) }));
@@ -196,6 +203,10 @@ export function conversationPassages(input: RecallInput, query: string): RecallP
   } catch {
     return [];
   }
+  return renderRecallHits(input, query, hits);
+}
+
+function renderRecallHits(input: RecallInput, query: string, hits: RecallHit[]): RecallPassage[] {
   return hits
     .filter((hit) => enoughMatches(query, hit.snippet))
     .slice(0, CONVERSATION_HITS)
@@ -225,4 +236,45 @@ export function selectMemoryPassages(matches: readonly RecallPassage[], topics: 
 
 export function withRecalled(recalled: string, text: string): string {
   return recalled ? `${recalled}\n\n${text}` : text;
+}
+
+export async function buildRecallAsync(input: RecallInput, stillAllowed: () => boolean): Promise<RecallResult | null> {
+  const query = recallQuery(input.message);
+  if (!query) return null;
+  const memoryIds = input.memoryIds?.length ? input.memoryIds : [input.botId];
+  const indexed = memoryIds.filter(id => {
+    try { syncMemoryIndex(id); return true; }
+    catch { return false; }
+  });
+  const hits = await lookupRecall(query, input.threadIds, indexed, CONVERSATION_HITS * 3, MEMORY_HITS * 3);
+  if (!stillAllowed()) return null;
+  const topics = memoryIds.flatMap(id => topicPassages(id, query));
+  const memory = indexed.flatMap((id, i) => renderMemoryHits(id, query, hits.memory[i] ?? []));
+  const notes = selectMemoryPassages([...memory, ...archivePassages(memoryIds, query)], topics);
+  return renderRecall([...notes, ...renderRecallHits(input, query, hits.messages)]);
+}
+
+export function scopedRecall<Room extends RecallRoom & { name: string }, Bot extends RecallOwner>(
+  message: string, scope: () => { bot: Bot; memoryIds: readonly string[]; rooms: Map<string, Room> } | null,
+  conversations: boolean, readable: (id: string) => boolean, label: RecallInput["label"], author: RecallInput["author"],
+) {
+  const initial = scope();
+  if (!initial) return null;
+  let rooms = initial.rooms;
+  const threadIds = conversations ? recallThreadIds(initial.bot, rooms).filter(readable) : [];
+  const memoryIds = [...initial.memoryIds];
+  return buildRecallAsync({
+    botId: initial.bot.id, memoryIds, message, threadIds, author,
+    label: id => {
+      const room = rooms.get(id);
+      return room ? "room " + JSON.stringify(room.name) : label(id);
+    },
+  }, () => {
+    const current = scope();
+    if (!current || current.bot.id !== initial.bot.id || current.memoryIds.length !== memoryIds.length ||
+        !memoryIds.every((id, i) => current.memoryIds[i] === id)) return false;
+    rooms = current.rooms;
+    const owned = new Set(recallThreadIds(current.bot, rooms));
+    return threadIds.every(id => owned.has(id) && readable(id));
+  });
 }

@@ -261,11 +261,13 @@ describe("a deleted bot", () => {
     const mine = [
       put(join(dataDir, "checkpoints", "scout", "0123456789abcdef", ".git", "HEAD")),
       put(join(dataDir, "box-uploads", "scout", "t1", upload(1))),
+      put(join(dataDir, "move-files", "scout.ndjson")),
       ...layers.flatMap((layer) => [put(join(dataDir, "workspaces", layer, "memory", "notes.md")), put(join(dataDir, "memory-journal", `${layer}.ndjson`))]),
     ];
     const others = [
       put(join(dataDir, "checkpoints", "scout-two", "0123456789abcdef", ".git", "HEAD")),
       put(join(dataDir, "task-workspaces", "scout", "t1", "report.md")),
+      put(join(dataDir, "move-files", "scout-two.ndjson")),
       put(join(dataDir, "workspaces", `scout-two--member-${MEMBER}`, "memory", "notes.md")),
       put(join(dataDir, "workspaces", "scout-two", "memory", "notes.md")),
       put(join(dataDir, "memory-journal", "scout-two.ndjson")),

@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -476,8 +477,27 @@ describe("limits", () => {
     await h.deliver(message(triggerId, owner.userId, { message_text: "y".repeat(100_000) }, "msg_big"));
     const [event] = (await pollBody(owner)).events;
     expect(event.event.data).toEqual({ omb_truncated: true, original_bytes: 100_019, preview: expect.any(String) });
-    expect(new TextEncoder().encode(event.event.data.preview).byteLength).toBe(64 * 1024);
+    expect(new TextEncoder().encode(JSON.stringify(event.event.data)).byteLength).toBeLessThanOrEqual(64 * 1024);
+    expect(event.event.data.preview.length).toBeGreaterThan(60_000);
     expect(event.event.data.preview.startsWith('{"message_text":"yyy')).toBe(true);
+  });
+
+  it("keeps the short top-level fields of an event it cuts, within 64 KB", async () => {
+    const { owner, triggerId } = await withTrigger();
+    const short = { message_id: "m1", thread_id: "t1", sender: "ana@x.com", subject: "s".repeat(1000), number: 7, unread: true };
+    await h.deliver(message(triggerId, owner.userId, { ...short, message_text: '"'.repeat(100_000), long: "y".repeat(1001), payload: { headers: [] }, none: null }, "msg_cut"));
+    const [{ event }] = (await pollBody(owner)).events;
+    expect(event.data).toEqual({ ...short, omb_truncated: true, original_bytes: expect.any(Number), preview: expect.any(String) });
+    expect(new TextEncoder().encode(JSON.stringify(event.data)).byteLength).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  it("keeps within 64 KB when there are very many short fields", async () => {
+    const { owner, triggerId } = await withTrigger();
+    const many = Object.fromEntries(Array.from({ length: 200 }, (_, index) => [`field_${index}`, "x".repeat(900)]));
+    await h.deliver(message(triggerId, owner.userId, many, "msg_many"));
+    const [{ event }] = (await pollBody(owner)).events;
+    expect(event.data.field_0).toBe(many.field_0);
+    expect(new TextEncoder().encode(JSON.stringify(event.data)).byteLength).toBeLessThanOrEqual(64 * 1024);
   });
 
   it("always queues status events, even when the queue is full", async () => {
@@ -642,7 +662,7 @@ describe("trigger bindings", () => {
     const accountId = h.account(owner);
     const { response, body } = await h.createTrigger(owner, accountId, { query: "subject:order" }, "gmail_new_gmail_message");
     expect(response.status).toBe(201);
-    expect(body).toEqual({ triggerId: "ti_1", slug: GMAIL_TYPE.slug, toolkit: "gmail", connectedAccountId: accountId, enabled: true });
+    expect(body).toEqual({ triggerId: "ti_1", slug: GMAIL_TYPE.slug, toolkit: "gmail", connectedAccountId: accountId, enabled: true, followOnly: false });
     const [upsert] = h.composio.callsTo("/trigger_instances/");
     expect(upsert.path).toBe(`/trigger_instances/${GMAIL_TYPE.slug}/upsert`);
     expect(upsert.body).toEqual({ connected_account_id: accountId, user_id: owner.userId, trigger_config: { query: "subject:order" }, toolkit_versions: "latest" });
@@ -734,7 +754,7 @@ describe("trigger bindings", () => {
   it("changes a shared instance at Composio only for the last binding", async () => {
     const { owner, triggerId } = await withTrigger();
     const other = await h.install();
-    h.d1.db.prepare("INSERT INTO trigger_bindings VALUES (?, ?, 'gmail', ?, 'ca_x', 1, NULL, NULL)").run(other.id, triggerId, GMAIL_TYPE.slug);
+    h.d1.db.prepare("INSERT INTO trigger_bindings VALUES (?, ?, 'gmail', ?, 'ca_x', 1, NULL, NULL, 0)").run(other.id, triggerId, GMAIL_TYPE.slug);
     await h.call(owner, `/v1/triggers/${triggerId}`, { method: "PATCH", body: JSON.stringify({ enabled: false }) });
     expect(h.composio.callsTo("/trigger_instances/manage/").map((call) => call.body?.status)).toEqual(["enable"]);
     expect(h.composio.instances.get(triggerId)?.disabled_at).toBeNull();
@@ -881,6 +901,20 @@ describe("paid Cloud", () => {
     const owner = await h.install();
     h.env.CLOUD_GRANT_SECRET = undefined;
     expect((await h.call(owner, "/v1/installation/cloud", { method: "PUT", body: JSON.stringify({ grant: cloudGrant("omb-machine-1") }) })).status).toBe(503);
+  });
+
+  it("counts a Cloud grant against the installation's request limit like every other session route", async () => {
+    const owner = await h.install();
+    const limit = h.env.SESSION_LIMITER.limit;
+    let calls = 0;
+    h.env.SESSION_LIMITER.limit = async (options: { key: string }) => { calls += 1; return { success: false, key: options.key }; };
+    try {
+      const refused = await h.call(owner, "/v1/installation/cloud", { method: "PUT", body: JSON.stringify({ grant: cloudGrant("omb-machine-1") }) });
+      expect(refused.status).toBe(429);
+      expect(calls).toBe(1);
+      expect(h.d1.rows("SELECT cloud_machine_id FROM installations")).toEqual([{ cloud_machine_id: null }]);
+    } finally { h.env.SESSION_LIMITER.limit = limit; }
+    await asCloud(owner, "omb-machine-1");
   });
 });
 
@@ -1037,8 +1071,12 @@ describe("fleet counter", () => {
 });
 
 describe("deploy order", () => {
+  /** Every binding write needs this column; CI refuses to deploy while a migration is pending. */
+  const addFollowOnly = () => h.d1.db.exec(readFileSync(new URL("../migrations/0008_follow_only.sql", import.meta.url), "utf8"));
+
   it("queues app events for a Cloud on a database without migration 0003, without asking the Admin", async () => {
     h = brokerHarness({ migrations: 2 });
+    addFollowOnly();
     h.env.CLOUD_ADMIN_URL = "https://cloud-admin.test";
     const admin: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -1056,6 +1094,7 @@ describe("deploy order", () => {
 
   it("still answers polls and expires events on a database without migration 0005", async () => {
     h = brokerHarness({ migrations: 4 });
+    addFollowOnly();
     vi.stubGlobal("fetch", h.composio.fetchImpl);
     const { owner, triggerId } = await withTrigger();
     await h.deliver(message(triggerId, owner.userId));

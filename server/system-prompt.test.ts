@@ -25,7 +25,9 @@ import {
   CREDENTIAL_PROMPT,
   LEARN_PROMPT,
   PROFILE_PROMPT,
+  THREADS_PROMPT,
   TRIGGER_PROMPT,
+  triggerPrompt,
   WIDGET_PROMPT,
   JUST_DO_IT_PROMPT,
   ROUTINE_EXECUTION_PROMPT,
@@ -351,7 +353,26 @@ describe("computerPrompt", () => {
   });
 });
 
+describe("triggerPrompt", () => {
+  it("says once that being told about new email is watch_app's work, and what is not, and only in the person's own turn with that tool", () => {
+    expect(triggerPrompt(false)).toBe(TRIGGER_PROMPT);
+    expect(triggerPrompt(true).startsWith(TRIGGER_PROMPT)).toBe(true);
+    const cue = triggerPrompt(true).slice(TRIGGER_PROMPT.length);
+    expect(cue).toMatch(/^ Exception: .*"track my email".*watch_app action=start\./);
+    // A watch leaves out every automated sender, so these stay an automation's.
+    expect(cue).toMatch(/use trigger .*every single email.*receipt.*approval/);
+    expect(cue.match(/\. /g) ?? []).toHaveLength(1);
+    expect(Buffer.byteLength(cue)).toBeLessThan(400);
+  });
+});
+
 describe("shared sentences", () => {
+  it("shows how to link another bot's chat and what to do without both IDs", () => {
+    expect(THREADS_PROMPT).toContain("[Bot name · Chat title](openmausbot://thread/THREAD_ID?bot=BOT_ID)");
+    expect(THREADS_PROMPT).toContain("If either ID is unknown, give the bot name and chat title in plain text");
+    expect(THREADS_PROMPT).toContain("#Title");
+  });
+
   it("each begins with one space so they concatenate onto the persona line", () => {
     for (const sentence of [COMPOSIO_PROMPT, CREDENTIAL_PROMPT, TRIGGER_PROMPT, ROUTINE_EXECUTION_PROMPT, AUTOMATION_REPLY_PROMPT, LEARN_PROMPT, WEBHOOK_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT]) {
       expect(sentence.startsWith(" ")).toBe(true);
@@ -658,7 +679,7 @@ describe("how every bot replies", () => {
       "Keep it short and easy to scan: most replies are a few lines, under about 120 words; no restating their question, no warm-up.",
       "When they list several steps or tests, do them all, in order, before you reply, and report each; the length guide above is for that one report, never a reason to stop and wait for \"next\".",
       "Only a step that cannot be undone, or that needs something only they have, waits for them.",
-      "bullets for several points or steps; a table only when comparing things; code always in a fenced block.",
+      "bullets for several points or steps; a table only when comparing things; fence code examples. For JSON only, return raw JSON.",
       "Go longer only when they ask for detail or the task needs it.",
       "Say in one line where and when looked-up facts came from",
       "say so if a promised look-up did not happen.",

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { freezeAnswer, installOneHome } from "./one-home-main.mjs";
+import { accountUnknown, freezeAnswer, installOneHome, noCloudYet } from "./one-home-main.mjs";
 import nativeText from "./native-text.cjs";
 
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
@@ -87,6 +87,29 @@ test("the switch that keeps this computer's bots here: only on this app's pages,
     state = { ...state, machine: { ...machine, moves: false } };
     assert.deepEqual(ask("one-home:keep", "local"), { shown: true, on: true, moved: false, coming: false }, "switched on, it stays shown, so it can be switched off");
   } finally { main.close(); }
+});
+
+test("a sign-in is not known yet while it is read, signs in or can't be checked, and is known once it is signed out or has to sign in again", () => {
+  const account = { id: "a1", email: "person@example.test" };
+  for (const state of [null, { status: "signed-out", message: "restoring" }, { status: "connecting" }, { status: "unavailable", account }]) assert.equal(accountUnknown(state), true, JSON.stringify(state));
+  for (const state of [{ status: "signed-out" }, { status: "reauth-required", account }, { status: "connected", account }]) assert.equal(accountUnknown(state), false, JSON.stringify(state));
+});
+
+test("My Cloud is offered to someone who can get one of their own, signed in or not, and to nobody else", () => {
+  const free = { status: "connected", account: { id: "a1", email: "person@example.test" }, entitlement: { plan: "free", status: "inactive" }, clouds: [] };
+  const pro = { ...free, entitlement: { plan: "pro", tier: "personal", status: "active" } };
+  const own = (status) => [{ id: "c1", teamId: null, managed: true, status }];
+  for (const [name, state] of Object.entries({
+    "signed out": { status: "signed-out" }, "signing in": { status: "connecting" }, "signed in with no plan": free,
+    "paying for one": { ...free, checkout: { plan: "pro" }, clouds: own("checkout") }, "just paid": { ...free, purchase: { state: "confirming" } },
+    "a plan, and no Cloud yet": pro, "being set up": { ...pro, machine: { status: "provisioning" }, clouds: own("setting_up") }, "one that ended": { ...free, clouds: own("ended") },
+  })) assert.equal(noCloudYet(state), true, name);
+  for (const [name, state] of Object.entries({
+    "nothing known": null, "the sign-in is being read": { status: "signed-out", message: "restoring" }, "no answer": { status: "unavailable", account: free.account },
+    "signed in again first": { status: "reauth-required", account: free.account }, "has one": { ...pro, machine: { status: "ready", origin: "https://omb-t-1.fly.dev" }, clouds: own("ready") },
+    "a plan that stopped": { ...free, entitlement: { plan: "pro", status: "inactive" }, clouds: own("payment_problem") }, "a Cloud that stopped": { ...free, clouds: own("stopped") },
+    "in a team": { ...pro, entitlement: { plan: "pro", tier: "team", status: "active" }, teams: [{ id: "t1", name: "Acme", role: "member" }] }, "a team's member": { ...free, teams: [{ id: "t1", name: "Acme", role: "member" }] },
+  })) assert.equal(noCloudYet(state), false, name);
 });
 
 test("the switch's refusal follows the app's language", () => {

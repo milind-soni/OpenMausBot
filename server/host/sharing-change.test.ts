@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { visibilityFromAccess, type BotAccess } from "../../shared/bot-access.ts";
 import { audienceMember, type Audience } from "../audience.ts";
 import { memberBot, routineForViewer, type Viewer, type StreamSeen, type VisibilityBot, type VisibilityGroup, type VisibleSet } from "../bot-visibility.ts";
-import { configureDepartmentAccess } from "../department-access.ts";
+import { configureDepartmentAccess, departmentLevel } from "../department-access.ts";
 import { personKey } from "../person-key.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
 import type { BotRecord, GroupRecord } from "../store.ts";
-import { createSharingChange, endMemberStreams, type MemberStream } from "./sharing-change.ts";
+import { createSharingChange, endMemberStreams, type MemberStream, type SharingSubject } from "./sharing-change.ts";
 import { createVisibilityHost } from "./visibility-host.ts";
 
 const mail = (name: string) => `${name}@acme.test`;
@@ -45,9 +45,10 @@ function team() {
   const audienceChanged = vi.fn<(keep?: ReadonlySet<MemberStream>) => void>();
   const visibleTo = vi.fn(host.visibleTo);
   const sharingChange = createSharingChange({ streams, store: () => store as never, visibleTo, forgetVisibility: host.forgetVisibility, audienceChanged });
-  /** Who stays connected through a write to Pay whose frames reached every window before its streams are settled. */
-  const kept = (write: () => void): MemberStream[] => {
-    const settle = sharingChange("pay");
+  /** Who stays connected through a write (to Pay, unless another is named) whose frames reached every window before its
+   * streams are settled. */
+  const kept = (write: () => void, changed: SharingSubject = "pay"): MemberStream[] => {
+    const settle = sharingChange(changed);
     write();
     host.forgetVisibility();
     for (const stream of streams) stream.seen = seenBy(host.visibleTo(stream.viewer), bots, groups);
@@ -215,6 +216,74 @@ describe("a write that throws before the streams are settled", () => {
   });
 });
 
+describe("which members' streams a department's people change ends", () => {
+  afterEach(() => { configureDepartmentAccess(null); });
+
+  function office() {
+    const t = team();
+    Object.assign(t.bots[1]!, { visibility: "admins", access: undefined });
+    t.bots.push({ id: "helper", threadId: "helper-main", section: "Support", visibility: "admins" } as unknown as VisibilityBot & BotRecord);
+    t.groups.push({ id: "ops-group", threadId: "ops-group-main", memberIds: [], peopleOnly: true, defaultKind: "department", section: "Ops", audienceFloor: "admins" });
+    const lists: { now: Record<string, Array<{ name: string; email: string; role?: string; lead?: boolean }>> } = { now: {} };
+    configureDepartmentAccess({ member: () => true, people: () => lists.now as never });
+    const list = (section: string, ...people: Array<[string, { role?: string; lead?: boolean }?]>) =>
+      () => { lists.now = { ...lists.now, [section]: people.map(([name, more]) => ({ name, email: mail(name), ...more })) }; };
+    return { t, list, kept: (write: () => void, section = "Ops") => t.kept(write, { department: section }) };
+  }
+
+  it("ends the streams of whoever comes on or off the list, and keeps everyone else's", () => {
+    const { t, list, kept } = office();
+    list("Ops", ["cara"], ["eve"])();
+    const [bob, cara, dan, eve] = ["bob", "cara", "dan", "eve"].map((name) => t.member(name));
+    expect(kept(list("Ops", ["eve"], ["dan"]))).toEqual([bob, eve]);
+    expect([cara, dan].every((stream) => t.streams.has(stream!))).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("ends the stream of someone made a Lead, and none when only a role changes", () => {
+    const { t, list, kept } = office();
+    list("Ops", ["cara"], ["eve"])();
+    const [cara, eve] = ["cara", "eve"].map((name) => t.member(name));
+    expect(kept(list("Ops", ["cara", { role: "Payroll" }], ["eve"]))).toEqual([cara, eve]);
+    expect(kept(list("Ops", ["cara", { lead: true }], ["eve"]))).toEqual([eve]);
+    expect(kept(list("Ops", ["cara", { lead: true }], ["eve"]))).toEqual([cara, eve]);
+  });
+
+  it("ends the streams of those whose copy of a bot now says that its department has people", () => {
+    const { t, list, kept } = office();
+    const [ada, bob, dan] = ["ada", "bob", "dan"].map((name) => t.member(name));
+    expect(kept(list("Ops", ["eve"]))).toEqual([dan]);
+    expect(kept(list("Ops", ["eve"], ["cara"]))).toEqual([ada, bob, dan]);
+  });
+
+  it("counts a department with no bot and no group too, and leaves the people of another one alone", () => {
+    const { t, list, kept } = office();
+    list("Support", ["dan"])();
+    t.member("cara");
+    const dan = t.member("dan");
+    expect(kept(list("Empty", ["cara"]), "Empty")).toEqual([dan]);
+    expect(kept(list("Ops", ["cara"]))).toEqual([dan]);
+  });
+
+  it("ends the streams a list that took effect reached although the request failed after it", async () => {
+    const { t, list } = office();
+    const cara = t.member("cara"), dan = t.member("dan");
+    expect(() => { t.sharingChange({ department: "Ops" }); list("Ops", ["cara"])(); throw new Error("disk full"); }).toThrow("disk full");
+    await Promise.resolve();
+    expect(t.audienceChanged.mock.calls.map(([keep]) => [...keep ?? []])).toEqual([[dan]]);
+    cara.seen.bots.add("pay").add("desk");
+    t.audienceChanged.mockClear();
+    t.sharingChange({ department: "Ops" });
+    list("Ops", ["cara", { lead: true }])();
+    await Promise.resolve();
+    expect(t.audienceChanged.mock.calls.map(([keep]) => [...keep ?? []]), "a Lead mark too").toEqual([[dan]]);
+    t.audienceChanged.mockClear();
+    t.sharingChange({ department: "Ops" });
+    await Promise.resolve();
+    expect(t.audienceChanged, "the list is as it was").not.toHaveBeenCalled();
+  });
+});
+
 it("ends every member's stream but the ones to keep, and no admin's", () => {
   const stream = (viewer: Viewer) => ({ viewer, close: vi.fn() });
   const ada = stream({ kind: "member", email: mail("ada") }), bob = stream({ kind: "member", email: mail("bob") }), ann = stream({ kind: "all", email: mail("ann") });
@@ -231,7 +300,7 @@ describe("what a kept stream rests on", () => {
   /** The same numbers in every run: a failure names its team and can be run again. */
   const random = (seed: number) => () => { seed = (seed * 48_271) % 2_147_483_647; return seed / 2_147_483_647; };
 
-  it("keeps exactly the people for whom nothing at all changed, on 400 made-up teams", () => {
+  it.each(["a bot's sharing changes", "a department's people change"])("keeps exactly the people for whom nothing at all changed when %s, on 400 made-up teams", (what) => {
     let kept = 0, ended = 0;
     for (let seed = 1; seed <= 400; seed += 1) {
       const next = random(seed * 7_919);
@@ -257,7 +326,8 @@ describe("what a kept stream rests on", () => {
       const readers = new Map(threadIds.filter((id) => id.startsWith("b") && next() < 0.2).map((id) => [id, some(names, 0.5).map(key)]));
       const routines = Array.from({ length: 5 }, (_, index) => ({ id: `t${index}`, name: "Job", ...(next() < 0.4 ? { groupId: pick(groups).id, botId: "" } : { botId: pick(botIds), botIds: some(botIds) }), sourceThreadId: pick(threadIds), resultsThreadId: pick(threadIds) })) as unknown as Routine[];
       const runs = routines.map((routine) => ({ ...routine, id: `run-${routine.id}`, routineId: routine.id, threadId: pick(threadIds) })) as unknown as RoutineRun[];
-      const departments = Object.fromEntries(sections.map((section) => [section, some(names, 0.3).map((name) => ({ name, email: mail(name), lead: next() < 0.3 }))]));
+      const listed = () => some(names, 0.3).map((name) => ({ name, email: mail(name), lead: next() < 0.3 }));
+      let departments = Object.fromEntries(sections.map((section) => [section, listed()]));
       configureDepartmentAccess({ member: () => true, people: () => departments as never });
       const store = {
         bots, groups, bot: (id: string) => bots.find((bot) => bot.id === id) ?? null, group: (id: string) => groups.find((group) => group.id === id) ?? null,
@@ -282,18 +352,20 @@ describe("what a kept stream rests on", () => {
           routines.map((routine) => host.subjectVisible({ kind: "routine", id: routine.id }, visible) && routineForViewer(routine, visible)),
           runs.map((run) => host.subjectVisible({ kind: "routine-run", id: run.id }, visible)),
           visible.sections(sections),
+          sections.map((section) => departmentLevel({ section }, viewer.email)),
         ]);
       };
       const streams = [...names.map((name): Viewer => ({ kind: "member", email: mail(name) })), { kind: "member" } as const].map((viewer): MemberStream => ({ viewer, seen: seenBy(host.visibleTo(viewer), bots, groups) }));
       let keep: ReadonlySet<MemberStream> | undefined;
       const sharingChange = createSharingChange({ streams, store: () => store as never, visibleTo: host.visibleTo, forgetVisibility: host.forgetVisibility, audienceChanged: (given) => { keep = given; } });
 
-      const changed = pick(bots);
+      const department = pick(sections), one = pick(bots), changed = what.startsWith("a bot") ? [one] : bots.filter((bot) => bot.section === department);
       const before = streams.map((stream) => everythingFor(stream.viewer));
-      const settle = sharingChange(changed.id);
-      Object.assign(changed, sharing());
+      const settle = sharingChange(what.startsWith("a bot") ? one.id : { department });
+      if (what.startsWith("a bot")) Object.assign(one, sharing());
+      else departments = { ...departments, [department]: listed() };
       host.forgetVisibility();
-      for (const group of groups) if (group.memberIds.includes(changed.id)) host.settleRoomFloor(group);
+      for (const group of groups) if (changed.some((bot) => group.memberIds.includes(bot.id))) host.settleRoomFloor(group);
       for (const stream of streams) stream.seen = seenBy(host.visibleTo(stream.viewer), bots, groups);
       settle();
       const same = streams.filter((stream, index) => everythingFor(stream.viewer) === before[index]);

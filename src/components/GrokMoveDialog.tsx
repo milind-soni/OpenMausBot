@@ -74,10 +74,12 @@ export function GrokMoveLines({ paused, history = null, files = null, apps, move
 const NO_CONNECTOR: Pick<GrokConnector, "available" | "connectorUrl" | "reach"> = { available: false };
 const POLL_MS = 3_000;
 
-/** The other way over: a link Grok Bot is given once, which the MausBot bot there sends every Bot through. */
+/** The other way over: a link Grok Bot is given once, which any Bot there uses to send every Bot through. */
 function ConnectGrokBot({ url, reach, names, error, busy, onConnect, onUse }: {
   url: string | undefined; reach: GrokConnector["reach"]; names: readonly string[]; error: boolean; busy: boolean; onConnect: () => void; onUse: () => void;
 }) {
+  const ask = t("grokMove.connect.askPrompt");
+  const { state: copied, copy } = useCopyFeedback(ask);
   const arrived = names.length > 0 && (
     <div data-grok-move-arrived role="status" className="mt-1 flex w-full items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/[0.06] px-3 py-2">
       <span className="min-w-0 break-words text-[13px] text-ink">{t("grokMove.connect.arrived", { names: names.join(", ") })}</span>
@@ -92,10 +94,18 @@ function ConnectGrokBot({ url, reach, names, error, busy, onConnect, onUse }: {
         <>
           <GrokLink url={url} />
           {reach !== "connected" && <p role="status" data-grok-move-reach={reach} className={LINE}>{t(grokReachLine(reach))}</p>}
-          <p className={LINE}>{t("grokMove.connect.privacy")}</p>
-          <button type="button" data-grok-move-template onClick={() => void openExternalLink(MAUSBOT_GROK_TEMPLATE_URL)} className={cn(SECONDARY, "mt-1 inline-flex items-center gap-2")}>
-            <ExternalLink size={15} />{t("grokMove.connect.addBot")}
+          <p className={LINE}>{t("grokMove.connect.ask")}</p>
+          <p data-grok-move-ask className={LINE}>{ask}</p>
+          <button type="button" data-grok-move-copy-ask onClick={copy} className={cn(SECONDARY, "mt-1 inline-flex items-center gap-2")}>
+            {copied === "copied" ? <Check size={15} /> : <Copy size={15} />}
+            {copied === "copied" ? t("grokMove.copied") : copied === "failed" ? t("grokMove.copyFailed") : t("grokMove.connect.copyAsk")}
           </button>
+          <p className={LINE}>{t("grokMove.connect.privacy")}</p>
+          {MAUSBOT_GROK_TEMPLATE_URL ? (
+            <button type="button" data-grok-move-template onClick={() => void openExternalLink(MAUSBOT_GROK_TEMPLATE_URL)} className={cn(SECONDARY, "mt-1 inline-flex items-center gap-2")}>
+              <ExternalLink size={15} />{t("grokMove.connect.addBot")}
+            </button>
+          ) : null}
           {arrived}
         </>
       ) : (

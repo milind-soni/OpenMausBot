@@ -131,7 +131,7 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
       console.warn(`room reads: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const key = (groupId: string, threadId?: string) => threadId ? `${groupId}/${threadId}` : groupId;
+  const key = (groupId: string, threadId?: string) => threadId ? roomReadKey(groupId, threadId) : groupId;
   const revisionKey = (groupId: string | undefined, threadId: string) => groupId === undefined
     ? threadRevisionKey(threadId) : key(groupId, threadRevisionKey(threadId));
   return {
@@ -208,6 +208,8 @@ export function createRoomReads(dataDir: string, alsoForget?: (person: string) =
 
 export type RoomReads = ReturnType<typeof createRoomReads>;
 
+/** The key in `room-reads.json` of one of a room's conversations: each is read on its own. */
+export const roomReadKey = (groupId: string, threadId: string) => `${groupId}/${threadId}`;
 /** A bot's shared conversation's key in `room-reads.json`, apart from every room's id. */
 export const threadReadKey = (threadId: string) => `thread:${threadId}`;
 /** A person's "marked unread with it open" on a shared conversation, scoped to the room for a room thread. */

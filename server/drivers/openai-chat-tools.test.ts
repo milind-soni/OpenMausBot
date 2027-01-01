@@ -21,6 +21,7 @@ import { catalogServer, CUA_DRIVER_WINDOWS_TOOLS, syntheticToolNames } from "../
 import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { whopLikeCatalog } from "../testing/whop-like-catalog.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
+import { BATCH_NOTE } from "../research-batches.ts";
 import { GrokDriver } from "./grok.ts";
 import { GreenferenceDriver } from "./greenference.ts";
 import { GroqDriver } from "./groq.ts";
@@ -247,6 +248,35 @@ describe("streamed reply messages from an OpenAI-compatible API", () => {
 });
 
 describe("bounded action announcement recovery", () => {
+  it.each(["Scanned six phrases. Next I’ll log the rest.", "Scanned 6 of 12 phrases. Zero matches."])("continues Grok progress without replaying the first batch: %s", async progress => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1 || round === 3) {
+        const name = round === 1 ? "first" : "second";
+        sse(response, [chunk({ tool_calls: [toolCall("audit_write", JSON.stringify({ name, value: "done" }), name)] }, "tool_calls")]);
+      } else answer(response, round === 2 ? progress : "Both batches verified.");
+    }, "grok");
+    await f.start({ text: "Keep scanning both batches without stopping.", recalled: BATCH_NOTE, approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(4);
+    expect(f.effects().map(row => row.name)).toEqual(["first", "second"]);
+    expect(JSON.stringify(f.requests[2])).toContain("Never repeat");
+  });
+
+  it("ends consecutive Grok promises with no intervening progress", async () => {
+    const f = await fixture((_body, response) => answer(response, "I'll check the next six phrases."), "grok");
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: false, stopReason: "incomplete_action" });
+    expect(f.requests).toHaveLength(2);
+    expect(f.effects()).toEqual([]);
+  });
+
+  it("leaves a Grok budget stop alone", async () => {
+    const f = await fixture((_body, response) => answer(response, "Budget floor reached. I'll wait for approval."), "grok");
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(1);
+  });
+
   const later = `${"The terminal output is absent; the launch receipt only confirms the process. ".repeat(7)}\n\nLet me execute the commands to create the file and read it back.`;
 
   it.each(["我会先运行命令，保存并核对回执。", "我會先執行命令，保存並核對回執。"])("continues a Chinese announcement into one real tool effect: %s", async (announcement) => {

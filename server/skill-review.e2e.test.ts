@@ -77,6 +77,7 @@ it("reviews a conversation in the background once its tool steps reach the thres
   const scratch = mkdtempSync(join(tmpdir(), "omb-skill-review-"));
   const routes = join(scratch, "routes.json");
   writeFileSync(routes, JSON.stringify({
+    "Classify the intent of the latest human turn in this conversation": JSON.stringify({ kind: "save", preference: "" }),
     [SKILL_REVIEW_MARKER]: JSON.stringify({ changes: [{ action: "create", skill_md: SKILL_MD, gist: "Five-bullet weekly report." }], note: "one lesson" }),
   }));
   const fixture = await launchVerificationServer({
@@ -106,13 +107,13 @@ it("reviews a conversation in the background once its tool steps reach the thres
     expect(counters).toEqual([expect.objectContaining({ botId: bot.id, threadId: bot.threadId, steps: 2 })]);
     expect((await messages(bot)).some((message) => message.card?.skillRequest)).toBe(false);
 
-    await turn(bot, "Shorter please, five bullets at most.");
+    await turn(bot, "Save this rule for future weekly reports: five bullets at most.");
     await expect.poll(async () => (await messages(bot)).find((message) => message.card?.skillRequest)?.card, { timeout: 20_000 })
       .toMatchObject({ answered: "allow", autoApplied: true, title: 'Skill "weekly-report" enabled' });
     expect((await api<{ text: string }>(`/api/bots/${bot.id}/skills/weekly-report`)).text).toContain("Keep it to five bullets.");
 
     const review = JSON.parse(readFileSync(join(scratch, "one-shot.json"), "utf8")) as { prompt: string };
-    expect(review.prompt).toContain("Shorter please, five bullets at most.");
+    expect(review.prompt).toContain("Save this rule for future weekly reports: five bullets at most.");
     expect(review.prompt).toContain("[tool] Read");
     const texts = (await messages(bot)).filter((message) => message.kind === "text").map((message) => message.text ?? "");
     expect(texts.some((text) => text.includes(SKILL_REVIEW_MARKER) || text.includes("one lesson"))).toBe(false);
@@ -129,6 +130,7 @@ it("reviews a Codex bot's conversation through Codex's own background call", asy
   const routes = join(scratch, "routes.json");
   const textLog = join(scratch, "codex-exec.jsonl");
   writeFileSync(routes, JSON.stringify({
+    "Classify the intent of the latest human turn in this conversation": JSON.stringify({ kind: "save", preference: "" }),
     [SKILL_REVIEW_MARKER]: JSON.stringify({ changes: [{ action: "create", skill_md: SKILL_MD, gist: "Five-bullet weekly report." }], note: "one lesson" }),
   }));
   const fixture = await launchVerificationServer({ ...process.env, FAKE_CODEX_TEXT_ROUTES: routes, FAKE_CODEX_TEXT_LOG: textLog },
@@ -149,14 +151,14 @@ it("reviews a Codex bot's conversation through Codex's own background call", asy
 
     // Each fake Codex turn runs a command and a web search: two tool steps.
     await turn(bot, "Write the weekly report from the notes.");
-    await turn(bot, "Shorter please, five bullets at most.");
+    await turn(bot, "Save this rule for future weekly reports: five bullets at most.");
     await expect.poll(async () => (await messages(bot)).find((message) => message.card?.skillRequest)?.card, { timeout: 20_000 })
       .toMatchObject({ answered: "allow", autoApplied: true, title: 'Skill "weekly-report" enabled' });
     expect((await api<{ text: string }>(`/api/bots/${bot.id}/skills/weekly-report`)).text).toContain("Keep it to five bullets.");
     // SAFETY: the fake CLI appends exactly this shape, one object per line
     const review = readFileSync(textLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { argv: string[]; prompt: string })
       .find((call) => call.prompt.includes(SKILL_REVIEW_MARKER));
-    expect(review?.prompt).toContain("Shorter please, five bullets at most.");
+    expect(review?.prompt).toContain("Save this rule for future weekly reports: five bullets at most.");
     expect(review?.argv).toEqual(expect.arrayContaining(["exec", "--ignore-user-config"]));
     await expect.poll(() => JSON.parse(readFileSync(join(fixture.info.dataDir, "skill-review.json"), "utf8")).counters[0]?.steps ?? 0).toBe(0);
   } finally {

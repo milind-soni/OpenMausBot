@@ -601,7 +601,9 @@ const upstream: GateUpstream = builtin
   })
   : await createChildUpstream(spec, childEnv, { name: NAME, onLine: fromUpstream, onExit })
     // node throws some refusals instead of reporting them on the child, such as an argument longer than the system allows.
-    .catch((error) => fail(`could not start ${spec.command}: ${String(error)}`));
+    // Its words for a value with a NUL byte quote that value.
+    .catch((error) => fail(error?.code === "ERR_INVALID_ARG_VALUE" ? "could not start the server: its command, arguments or variables have a value no program can be given, such as one with a NUL byte"
+      : `could not start ${spec.command}: ${String(error)}`));
 
 process.on("SIGTERM", () => leave(0));
 process.on("SIGINT", () => leave(0));

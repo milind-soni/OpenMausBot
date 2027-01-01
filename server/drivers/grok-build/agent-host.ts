@@ -1,7 +1,10 @@
 // The Grok Build sessions one bridge process hosts: each ACP session is one `@cursor/sdk` local agent, whose id is the
 // session id, so a later process resumes it by that id.
-import type { AgentOptions, McpServerConfig, ModelListItem, ModelSelection, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
-import { speedVariants } from "./account.ts";
+import type { AgentOptions, McpServerConfig, ModelListItem, Run, RunResult, SDKAgent, SDKImage, SettingSource } from "@cursor/sdk";
+import {
+  configureVariant, defaultConfig, matchGrokBuildSelection, parseGrokBuildModelList, preserveGrokBuildVariant,
+  resolveGrokBuildSelection, storedModel, type GrokBuildModelSelection, type ParsedGrokBuildModel, type SessionModelConfig,
+} from "./model-params.ts";
 import { interactionUpdates, promptUsage, streamMessageUpdates, type AcpUpdate } from "./acp-updates.ts";
 import { createIsolatedAgentStore, isCorruptCheckpointError, prepareResumeStore, type GrokBuildStore } from "./agent-store.ts";
 
@@ -32,6 +35,9 @@ export interface GrokBuildToolSelection {
   disallowedTools?: string[];
 }
 
+const inheritSubagentTools = (selection: GrokBuildToolSelection): boolean =>
+  selection.tools !== undefined || (selection.disallowedTools?.length ?? 0) > 0;
+
 const sameSelection = (left: GrokBuildToolSelection, right: GrokBuildToolSelection) =>
   JSON.stringify([left.tools ?? null, left.disallowedTools ?? null]) === JSON.stringify([right.tools ?? null, right.disallowedTools ?? null]);
 
@@ -60,11 +66,15 @@ export function sdkErrorKind(error: unknown): "auth" | "rate_limit" | "config" |
   }
 }
 
-function asBridgeError(error: unknown): BridgeError {
+function asBridgeError(error: unknown, runRequestId?: string): BridgeError {
   if (error instanceof BridgeError) return error;
   const message = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: unknown } | null)?.code;
-  return new BridgeError(-32000, message, { grokBuild: sdkErrorKind(error), ...(typeof code === "string" ? { code } : {}) });
+  const { code, requestId = runRequestId } = (error ?? {}) as { code?: unknown; requestId?: unknown };
+  return new BridgeError(-32000, message, {
+    grokBuild: sdkErrorKind(error),
+    ...(typeof code === "string" ? { code } : {}),
+    ...(typeof requestId === "string" ? { requestId } : {}),
+  });
 }
 
 interface ActiveRun {
@@ -77,7 +87,9 @@ interface Session {
   cwd: string;
   mcpServers: Record<string, McpServerConfig>;
   selection: GrokBuildToolSelection;
-  model: string;
+  catalog: Catalog;
+  config: SessionModelConfig;
+  configLine: Promise<unknown>;
   mode: "agent" | "plan";
   active: ActiveRun | null;
   starting: { cancelled: boolean } | null;
@@ -87,33 +99,71 @@ interface Session {
 
 export type Notify = (sessionId: string, update: AcpUpdate) => void;
 
-/** What to send for each model id the person can pick. A plan with fixed settings (Plus) allows some models in exactly
- * one variant and refuses the model id alone, so that variant goes with it. A model offered at standard speed and Fast
- * runs at standard under its own id and at Fast under `<id>-fast`, as the catalog lists them. Other models with a
- * choice are left to the server's own default. */
-export function modelSelections(models: readonly ModelListItem[]): Map<string, ModelSelection> {
-  const selections = new Map<string, ModelSelection>();
-  for (const model of models) {
-    const speeds = speedVariants(model.variants);
-    if (speeds) {
-      selections.set(model.id, { id: model.id, params: speeds.standard });
-      if (!models.some((other) => other.id === `${model.id}-fast`)) selections.set(`${model.id}-fast`, { id: model.id, params: speeds.fast });
-      continue;
+type Catalog = readonly ParsedGrokBuildModel[];
+const EMPTY_CATALOG: Catalog = [];
+
+function buildConfigOptions({ catalog, config, mode }: Session) {
+  const model = catalog.find((entry) => entry.id === config.model);
+  const models = catalog.map(({ id, label }) => ({ value: id, name: label }));
+  if (!model) models.push({ value: config.model, name: config.model });
+  const options = [
+    { id: "model", name: "Model", category: "model", type: "select", currentValue: config.model, options: models },
+    { id: "mode", name: "Mode", category: "mode", type: "select", currentValue: mode, options: [{ value: "agent", name: "Agent" }, { value: "plan", name: "Plan" }] },
+  ];
+  if (model?.variants && model.variantConfigId) {
+    const current = config.variant ? model.variants.find((variant) => variant.id === config.variant) : undefined;
+    options.push({
+      id: model.variantConfigId, name: model.variantConfigId === "optimize_for" ? "Router mode" : "Thinking",
+      category: "thought_level", type: "select", currentValue: current?.id ?? "",
+      options: model.variants.map(({ id, label }) => ({ value: id, name: label })),
+    });
+    for (const { id, name, options: values } of model.parameterOptions ?? []) {
+      const currentValue = current?.params.find((param) => param.id === id)?.value ?? config.params[id] ?? "";
+      options.push({ id, name, category: id, type: "select", currentValue, options: values });
     }
-    const params = model.variants?.length === 1 ? model.variants[0]!.params : undefined;
-    if (params?.length) selections.set(model.id, { id: model.id, params });
   }
-  return selections;
+  return options;
+}
+
+function sessionState(session: Session) {
+  const configOptions = buildConfigOptions(session);
+  const availableModels = configOptions[0].options.map(({ value, name }) => ({ modelId: value, name }));
+  return { models: { currentModelId: session.config.model, availableModels }, configOptions };
+}
+
+function unknownSession(): BridgeError {
+  return new BridgeError(-32602, "Unknown Grok Build session");
+}
+
+async function persistedModel(store: GrokBuildStore, agentId: string, check: () => void): Promise<GrokBuildModelSelection | undefined> {
+  const doc = await store.agents?.get({ agentId });
+  check();
+  if (!doc) return;
+  // Cursor SDK 1.5.3 persists the selection on LocalAgentRunDocument, keyed by turn number.
+  let latest: { turnNumber: number; model: GrokBuildModelSelection } | undefined;
+  if (store.runs?.list) {
+    let cursor: string | undefined;
+    do {
+      const page = await store.runs.list({ filter: { agentIds: [agentId], cursor } });
+      check();
+      for (const run of page.items) {
+        const model = storedModel(run.model);
+        if (model && (!latest || run.turnNumber > latest.turnNumber)) latest = { turnNumber: run.turnNumber, model };
+      }
+      cursor = page.nextCursor && page.nextCursor !== cursor ? page.nextCursor : undefined;
+    } while (cursor);
+  }
+  return latest?.model ?? storedModel("model" in doc ? doc.model : undefined);
 }
 
 /** As long as the SDK's own model-catalog check waits for an answer before going ahead with the model unchecked. */
 const MODEL_LIST_TIMEOUT_MS = 10_000;
 
 /** The model list read for this key, or null when it fails or doesn't answer in time. */
-function readModelSelections(list: Promise<ModelListItem[]>): Promise<Map<string, ModelSelection> | null> {
+function readModelCatalog(list: Promise<ModelListItem[]>): Promise<Catalog | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<null>((resolve) => { timer = setTimeout(resolve, MODEL_LIST_TIMEOUT_MS, null); });
-  return Promise.race([list.then(modelSelections, () => null), late]).finally(() => clearTimeout(timer));
+  return Promise.race([list.then(parseGrokBuildModelList, () => null), late]).finally(() => clearTimeout(timer));
 }
 
 const STEERED_REPLY = { stopReason: "end_turn", _meta: { grokBuild: { steered: true } } } as const;
@@ -147,7 +197,9 @@ export interface AgentHostOptions {
 
 export class AgentHost {
   private apiKey: string | null = null;
-  private selections: { apiKey: string; read: Promise<Map<string, ModelSelection> | null> } | null = null;
+  private selections: { apiKey: string; read: Promise<Catalog | null> } | null = null;
+  private refreshing: { apiKey: string; read: Promise<Catalog | null> } | null = null;
+  private readonly loading = new Map<string, symbol>();
   private readonly sessions = new Map<string, Session>();
   private readonly options: AgentHostOptions;
 
@@ -160,36 +212,40 @@ export class AgentHost {
     this.apiKey = apiKey.trim();
   }
 
-  /** The model as the SDK takes it; a model list that can't be read in time leaves the id alone for this call only. */
-  private async modelSelection(id: string): Promise<ModelSelection> {
+  private async modelCatalog(): Promise<Catalog | null> {
     const apiKey = this.apiKey;
     const models = this.options.sdk.Cursor?.models;
-    if (!apiKey || typeof models?.list !== "function") return { id };
-    if (this.selections?.apiKey !== apiKey) this.selections = { apiKey, read: readModelSelections(models.list({ apiKey })) };
+    if (!apiKey || typeof models?.list !== "function") return null;
+    if (this.selections?.apiKey !== apiKey) this.selections = { apiKey, read: readModelCatalog(models.list({ apiKey })) };
     const entry = this.selections;
-    const selections = await entry.read;
-    if (!selections && this.selections === entry) this.selections = null;
-    return selections?.get(id) ?? { id };
+    const catalog = await entry.read;
+    if (!catalog && this.selections === entry) this.selections = null;
+    return catalog;
   }
 
-  /** The id the person picks for a model as the SDK reports it: a Fast run of a model offered at both speeds is its
-   * `<id>-fast` entry. */
-  private async pickedModelId(model: ModelSelection): Promise<string> {
-    const fast = `${model.id}-fast`;
-    const selections = await this.selections?.read;
-    const isFast = model.params?.some((param) => param.id === "fast" && param.value === "true");
-    return isFast && selections?.get(fast)?.id === model.id ? fast : model.id;
+  private async refreshModelCatalog(): Promise<Catalog | null> {
+    const apiKey = this.apiKey;
+    const models = this.options.sdk.Cursor?.models;
+    if (!apiKey || typeof models?.list !== "function") return null;
+    const entry = this.refreshing?.apiKey === apiKey
+      ? this.refreshing
+      : (this.refreshing = { apiKey, read: readModelCatalog(models.list({ apiKey })) });
+    const catalog = await entry.read;
+    if (this.refreshing === entry) this.refreshing = null;
+    if (!catalog?.length) return null;
+    if (this.apiKey === apiKey) this.selections = entry;
+    return catalog;
   }
 
-  private async agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: string, store: GrokBuildStore, selection: GrokBuildToolSelection): Promise<AgentOptions> {
+  private agentOptions(cwd: string, mcpServers: Record<string, McpServerConfig>, model: GrokBuildModelSelection, store: GrokBuildStore, selection: GrokBuildToolSelection): AgentOptions {
     if (!this.apiKey) throw new BridgeError(-32000, "Grok Build is not signed in.", { grokBuild: "auth" });
     const { policy } = this.options;
     return {
       apiKey: this.apiKey,
-      model: await this.modelSelection(model),
+      model,
       name: "OpenMausBot",
       mcpServers,
-      ...(selection.tools ? { tools: selection.tools } : {}),
+      ...(selection.tools !== undefined ? { tools: selection.tools } : {}),
       ...(selection.disallowedTools ? { disallowedTools: selection.disallowedTools } : {}),
       local: {
         cwd,
@@ -198,62 +254,146 @@ export class AgentHost {
         sandboxOptions: { enabled: policy.sandbox },
         settingSources: policy.settingSources,
         enableAgentRetries: true,
+        ...(inheritSubagentTools(selection) ? { subagentInherit: {} } : {}),
       },
     };
   }
 
   async newSession(cwd: unknown, servers: unknown, selection: GrokBuildToolSelection = {}): Promise<string> {
-    if (typeof cwd !== "string" || !cwd) throw new BridgeError(-32602, "session/new needs an absolute cwd");
+    if (typeof cwd !== "string" || !cwd.trim()) throw new BridgeError(-32602, "session/new needs an absolute cwd");
     const mcpServers = sdkMcpServers(servers);
-    const model = this.options.defaultModel;
     const store = createIsolatedAgentStore(this.options.sdk, this.options.storeDir);
+    const catalog = await this.modelCatalog() ?? EMPTY_CATALOG;
+    const config = defaultConfig(catalog, this.options.defaultModel);
+    const model = resolveGrokBuildSelection(catalog, config);
     let agent: SDKAgent;
-    try { agent = await this.options.sdk.Agent.create(await this.agentOptions(cwd, mcpServers, model, store, selection)); } catch (error) { throw asBridgeError(error); }
-    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, selection, model, mode: "agent", active: null, starting: null, line: Promise.resolve() });
+    try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model, store, selection)); } catch (error) { throw asBridgeError(error); }
+    this.sessions.set(agent.agentId, { agent, cwd, mcpServers, selection, catalog, config, mode: "agent", active: null, starting: null, line: Promise.resolve(), configLine: Promise.resolve() });
     return agent.agentId;
   }
 
   async loadSession(sessionId: unknown, cwd: unknown, servers: unknown, selection: GrokBuildToolSelection = {}): Promise<void> {
-    if (typeof sessionId !== "string" || !sessionId) throw new BridgeError(-32602, "session/load needs a sessionId");
-    if (typeof cwd !== "string" || !cwd) throw new BridgeError(-32602, "session/load needs an absolute cwd");
+    if (typeof sessionId !== "string" || !sessionId.trim()) throw new BridgeError(-32602, "session/load needs a sessionId");
+    if (typeof cwd !== "string" || !cwd.trim()) throw new BridgeError(-32602, "session/load needs an absolute cwd");
     const existing = this.sessions.get(sessionId);
     const mcpServers = sdkMcpServers(servers);
     if (existing && sameSelection(existing.selection, selection)) {
       existing.mcpServers = mcpServers;
       return;
     }
-    // Neither option is kept on the agent (Cursor SDK 1.5.3), so a session that ran under another selection resumes as a new agent.
+    // Neither option is kept on the agent (Cursor SDK 1.7.0), so a session that ran under another selection resumes as a new agent.
     if (existing) this.discard(sessionId, existing);
-    const model = this.options.defaultModel;
-    let agent: SDKAgent;
+    const ticket = Symbol();
+    this.loading.set(sessionId, ticket);
+    const check = () => {
+      if (this.loading.get(sessionId) !== ticket || this.sessions.has(sessionId)) throw unknownSession();
+    };
+    let agent: SDKAgent | undefined;
     try {
       const store = await prepareResumeStore(this.options.sdk, this.options.storeDir, sessionId);
-      agent = await this.options.sdk.Agent.resume(sessionId, await this.agentOptions(cwd, mcpServers, model, store, selection));
+      check();
+      const saved = existing ? resolveGrokBuildSelection(existing.catalog, existing.config) : await persistedModel(store, sessionId, check);
+      check();
+      const catalog = await this.modelCatalog() ?? existing?.catalog ?? EMPTY_CATALOG;
+      check();
+      const seed = saved
+        ? preserveGrokBuildVariant(catalog, matchGrokBuildSelection(catalog, saved), existing?.config)
+        : defaultConfig(catalog, this.options.defaultModel);
+      const model = resolveGrokBuildSelection(catalog, seed);
+      agent = await this.options.sdk.Agent.resume(sessionId, this.agentOptions(cwd, mcpServers, model, store, selection));
+      check();
+      const resumed = storedModel(agent.model);
+      const matched = resumed
+        ? matchGrokBuildSelection(catalog, resumed.id === model.id ? {
+            ...resumed,
+            ...(!resumed.params && model.params ? { params: model.params } : {}),
+            ...(resumed.maxMode === undefined && model.maxMode ? { maxMode: true } : {}),
+          } : resumed)
+        : seed;
+      const config = preserveGrokBuildVariant(catalog, matched, seed);
+      this.sessions.set(sessionId, {
+        agent, cwd, mcpServers, selection, catalog, config, mode: existing?.mode ?? "agent",
+        active: null, starting: null, line: Promise.resolve(), configLine: Promise.resolve(),
+      });
     } catch (error) {
+      agent?.close();
+      check();
       throw asBridgeError(error);
+    } finally {
+      if (this.loading.get(sessionId) === ticket) this.loading.delete(sessionId);
     }
-    const resumedModel = agent.model ? await this.pickedModelId(agent.model) : model;
-    this.sessions.set(sessionId, { agent, cwd, mcpServers, selection, model: resumedModel, mode: "agent", active: null, starting: null, line: Promise.resolve() });
   }
 
   private session(sessionId: unknown): Session {
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : undefined;
-    if (!session) throw new BridgeError(-32602, "Unknown Grok Build session");
+    if (!session) throw unknownSession();
     return session;
   }
 
-  setModel(sessionId: unknown, modelId: unknown): void {
-    if (typeof modelId !== "string" || !modelId.trim()) throw new BridgeError(-32602, "session/set_model needs a modelId");
-    this.session(sessionId).model = modelId.trim();
+  private checkSession(sessionId: unknown, session: Session): void {
+    if (typeof sessionId !== "string" || this.sessions.get(sessionId) !== session) throw unknownSession();
   }
 
-  setMode(sessionId: unknown, modeId: unknown): void {
-    if (modeId !== "agent" && modeId !== "plan") throw new BridgeError(-32602, `Unknown mode ${String(modeId)}`);
-    this.session(sessionId).mode = modeId;
+  private withConfig<T>(sessionId: unknown, session: Session, apply: (catalog: Catalog, config: SessionModelConfig) => T | Promise<T>): Promise<T> {
+    const next = session.configLine.then(async () => {
+      this.checkSession(sessionId, session);
+      const catalog = await this.modelCatalog() ?? session.catalog;
+      this.checkSession(sessionId, session);
+      const config = catalog === session.catalog ? session.config
+        : preserveGrokBuildVariant(catalog, matchGrokBuildSelection(catalog, resolveGrokBuildSelection(session.catalog, session.config)), session.config);
+      return apply(catalog, config);
+    });
+    session.configLine = next.catch(() => {});
+    return next;
+  }
+
+  async setConfigOption(sessionId: unknown, configId: unknown, value: unknown) {
+    const session = this.session(sessionId);
+    if (typeof configId !== "string" || !configId.trim() || typeof value !== "string" || !value.trim()) {
+      throw new BridgeError(-32602, "Expected a configId and a value");
+    }
+    return this.withConfig(sessionId, session, async (catalog, config) => {
+      let mode = session.mode;
+      if (configId === "mode") {
+        if (value !== "agent" && value !== "plan") throw new BridgeError(-32602, "Unknown mode");
+        mode = value;
+      } else if (configId === "model") {
+        if (config.model !== value) {
+          if (catalog.length && !catalog.some((model) => model.id === value)) {
+            const fresh = await this.refreshModelCatalog();
+            this.checkSession(sessionId, session);
+            if (fresh) catalog = fresh;
+            if (catalog.length && !catalog.some((model) => model.id === value)) throw new BridgeError(-32602, "Unknown model");
+          }
+          config = defaultConfig(catalog, value);
+        }
+      } else {
+        const model = catalog.find((entry) => entry.id === config.model);
+        const variant = model && configureVariant(model, config, configId, value);
+        if (!variant) throw new BridgeError(-32602, "Unsupported model option or value");
+        config = variant;
+      }
+      session.catalog = catalog;
+      session.config = config;
+      session.mode = mode;
+      return sessionState(session);
+    });
+  }
+
+  setModel(sessionId: unknown, modelId: unknown) {
+    return this.setConfigOption(sessionId, "model", typeof modelId === "string" ? modelId.trim() : modelId);
+  }
+
+  setMode(sessionId: unknown, modeId: unknown) {
+    return this.setConfigOption(sessionId, "mode", modeId);
   }
 
   model(sessionId: unknown): string {
-    return this.session(sessionId).model;
+    return this.session(sessionId).config.model;
+  }
+
+  state(sessionId: unknown) {
+    return sessionState(this.session(sessionId));
   }
 
   async cancel(sessionId: unknown): Promise<void> {
@@ -269,7 +409,8 @@ export class AgentHost {
     const active = session.active;
     if (active && !message.images?.length && typeof active.run.steer === "function") {
       let outcome: Awaited<ReturnType<NonNullable<Run["steer"]>>>;
-      try { outcome = await active.run.steer(message.text); } catch (error) { throw asBridgeError(error); }
+      try { outcome = await active.run.steer(message.text); } catch (error) { throw asBridgeError(error, active.run.requestId); }
+      this.checkSession(sessionId, session);
       if (outcome === "complete_delivered") return STEERED_REPLY;
       if (outcome !== "revert_to_followup") {
         const queued = outcome.run;
@@ -287,34 +428,68 @@ export class AgentHost {
   }
 
   private async send(sessionId: string, session: Session, message: { text: string; images?: SDKImage[] }): Promise<Record<string, unknown>> {
+    this.checkSession(sessionId, session);
     const starting = { cancelled: false };
     session.starting = starting;
-    let model: ModelSelection;
-    try { model = await this.modelSelection(session.model); } finally { if (session.starting === starting) session.starting = null; }
-    if (this.sessions.get(sessionId) !== session) throw new BridgeError(-32602, "Unknown Grok Build session");
+    let snapshot: { model: GrokBuildModelSelection; mode: Session["mode"] };
+    try {
+      snapshot = await this.withConfig(sessionId, session, (catalog, config) => {
+        session.catalog = catalog;
+        session.config = config;
+        return { model: resolveGrokBuildSelection(catalog, config), mode: session.mode };
+      });
+    } finally {
+      if (session.starting === starting) session.starting = null;
+    }
+    this.checkSession(sessionId, session);
     if (starting.cancelled) return { stopReason: "cancelled" };
     let run: Run;
     try {
       run = await session.agent.send(message, {
-        model,
-        mode: session.mode,
+        ...snapshot,
         mcpServers: session.mcpServers,
-        onDelta: ({ update }) => { for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp); },
+        local: {
+          onConnectionStateChange: (state) => {
+            if (this.sessions.get(sessionId) === session && state.state === "reconnecting") this.options.notify(sessionId, {
+              sessionUpdate: "session_info_update", _meta: { grokBuild: { reconnecting: state.attempt } },
+            });
+          },
+        },
+        onDelta: ({ update }) => {
+          if (this.sessions.get(sessionId) === session) for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp);
+        },
       });
     } catch (error) {
       if (isCorruptCheckpointError(error)) this.discard(sessionId, session);
       throw asBridgeError(error);
+    }
+    if (this.sessions.get(sessionId) !== session) {
+      void run.cancel().catch(() => {});
+      throw unknownSession();
     }
     return this.finish(sessionId, session, run);
   }
 
   /** A run the SDK started from a queued message: only its stream reports it. */
   private async follow(sessionId: string, session: Session, run: Run): Promise<Record<string, unknown>> {
+    this.checkSession(sessionId, session);
+    const totals: Record<string, number> = {};
     const streamed = (async () => {
-      for await (const message of run.stream()) for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
-    })();
+      for await (const message of run.stream()) {
+        if (this.sessions.get(sessionId) !== session) break;
+        if (message.type === "usage") {
+          // SDKUsageMessage covers one turn; RunResult.usage covers the whole run.
+          for (const [key, count] of Object.entries(promptUsage(message.usage) ?? {})) totals[key] = (totals[key] ?? 0) + count;
+        } else {
+          for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
+        }
+      }
+    })().catch(() => {});
     const reply = await this.finish(sessionId, session, run);
-    await streamed.catch(() => {});
+    this.checkSession(sessionId, session);
+    await streamed;
+    this.checkSession(sessionId, session);
+    if (!reply.usage && Object.keys(totals).length) reply.usage = totals;
     return reply;
   }
 
@@ -326,20 +501,27 @@ export class AgentHost {
       result = await active.done;
     } catch (error) {
       if (isCorruptCheckpointError(error)) this.discard(sessionId, session);
-      throw asBridgeError(error);
+      throw asBridgeError(error, run.requestId);
     } finally {
       if (session.active === active) session.active = null;
     }
+    this.checkSession(sessionId, session);
     if (result.status === "error") {
       const corrupt = isCorruptCheckpointError(result.error?.message);
       if (corrupt) this.discard(sessionId, session);
-      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: corrupt ? "corrupt_checkpoint" : "run_error", ...(result.error?.code ? { code: result.error.code } : {}) });
+      const requestId = result.requestId ?? run.requestId;
+      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", {
+        grokBuild: corrupt ? "corrupt_checkpoint" : "run_error",
+        ...(result.error?.code ? { code: result.error.code } : {}),
+        ...(requestId ? { requestId } : {}),
+      });
     }
     const usage = promptUsage(result.usage);
     return { stopReason: result.status === "cancelled" ? "cancelled" : "end_turn", ...(usage ? { usage } : {}) };
   }
 
   close(sessionId: unknown): void {
+    if (typeof sessionId === "string") this.loading.delete(sessionId);
     const session = typeof sessionId === "string" ? this.sessions.get(sessionId) : undefined;
     if (!session) return;
     this.discard(sessionId as string, session);
@@ -353,6 +535,7 @@ export class AgentHost {
   }
 
   async closeAll(): Promise<void> {
+    this.loading.clear();
     for (const id of this.sessions.keys()) this.close(id);
   }
 }

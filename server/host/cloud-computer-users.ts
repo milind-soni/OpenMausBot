@@ -20,3 +20,7 @@ export function usedByAnotherBot(owner: string, boxId: string, deps: CloudComput
     return deps.botOfThread(holder.threadId) !== owner;
   });
 }
+
+/** Whether a turn other than `asking` runs in one of `threadIds`: the conversations where a bot works now. */
+export const otherTurnRunning = (threadIds: readonly string[], asking?: { threadId: string }): boolean =>
+  threadIds.some((threadId) => threadId !== asking?.threadId);

@@ -337,6 +337,7 @@ mentioned**.
   "customBaseUrl": "https://gateway.example.com/v1",
   "customModel": "<decision-model-id>",
   "customApi": "systemone",
+  "reasoning": "default",
   "jobs": { "roomRouting": true, "inboxTriage": true }
 }
 ```
@@ -358,11 +359,23 @@ OpenRouter-compatible server instead of OpenRouter, with the same
 https-or-loopback rule and no Settings UI; only `openrouterKey` is sent there,
 never the key from **Settings → API keys**. A chat model's requests go to
 `{openrouterBaseUrl}/chat/completions` with `temperature: 0`, a strict JSON
-schema, and `provider.require_parameters`; no `reasoning` option is sent. A
+schema, and `provider.require_parameters`. A
 decisions model's go to `/alpha/decisions` beside it (for the default base,
 `https://openrouter.ai/api/alpha/decisions`), with Jev's request body. That
 API is alpha at OpenRouter and may change. The model list comes from
 `GET /api/decider/models`, which needs no key and spends nothing.
+
+`reasoning` is how hard a chat model thinks before it answers, for decisions
+and for extraction on OpenRouter: `"off"`, `"low"`, `"medium"`, `"high"`, or
+`"default"` (the default), which sends nothing and leaves it to the gateway or
+the model. Many gateways think at their highest by default, and these jobs are
+simple, so `off` or `low` often makes them faster and cheaper. On OpenRouter it
+goes as `reasoning.effort` (`"none"` for off); to a custom endpoint's
+`chat/completions` it goes flat as `reasoning_effort`, the way OpenAI takes it.
+A decisions model, and Jev's and Workers AI's protocols, take no such setting.
+Settings shows the Effort row on OpenRouter, where extraction always reads a
+chat model, and for a custom gateway only with `customApi: "chat"`.
+If an endpoint refuses the field, set it back to `"default"`.
 
 `customBaseUrl` follows the same https-or-loopback rule, and a custom key is
 used only with one. `customApi` is `"systemone"` (the default),

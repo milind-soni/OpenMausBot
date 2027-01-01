@@ -169,6 +169,19 @@ describe("ACP session model controls", () => {
     expect(controls.modelOf(state())).toBeNull();
     expect(() => controls.variant("low")).toThrow("does not advertise variant");
   });
+
+  it("confirms legacy models.currentModelId only when allowLegacy is configure and no model config option exists", () => {
+    let state: any = { models: { currentModelId: "two" } };
+    const controls = new SessionModelControls({
+      selection: { configId: "model", allowLegacy: "configure" }, variants: true, displayName: "Droid",
+      model: () => "two", reportedModel: () => "two", state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    expect(controls.modelOf(state)).toBe("two");
+    expect(controls.confirms("two")).toBe(true);
+    state = { ...modern("one"), models: { currentModelId: "two" } };
+    expect(controls.modelOf(state)).toBe("one");
+    expect(controls.confirms("two")).toBe(false);
+  });
 });
 
 describe("picking the session model before the setter runs", () => {
@@ -202,8 +215,19 @@ describe("picking the session model before the setter runs", () => {
     const support = { displayName: "Agent", fallbackModel: () => "one" };
     const session = { sessionConfigResult: { configOptions: [{ id: "model", type: "select", currentValue: "one", options: [{ value: "one", name: "One" }] }] } };
     expect(pick(support, "two", session, false)).toMatchObject({ turn: { model: "two" }, staleProcess: true, notice: null });
+    expect(pick({ displayName: "Agent" }, "two", session, false)).toMatchObject({ turn: { model: "two" }, staleProcess: true, notice: null });
     expect(pick(support, "two", session)).toMatchObject({ turn: { model: "one" }, staleProcess: false, notice: expect.stringContaining("no longer offers two") });
     expect(pick(support, "retired", session, false)).toMatchObject({ turn: { model: "one" }, staleProcess: false });
+    expect(pickSessionModel(support, {
+      configId: "model",
+      session,
+      requested: { threadId: "t", text: "hi", model: "two" },
+      turn: { threadId: "t", text: "hi", model: "wire:two" },
+      variant: undefined,
+      reportedModel: "two",
+      catalog,
+      ownProcess: false,
+    })).toMatchObject({ turn: { model: "wire:two" }, staleProcess: true, notice: null });
   });
 
   it("refuses to substitute a different model for a catalog-listed variant pick", () => {

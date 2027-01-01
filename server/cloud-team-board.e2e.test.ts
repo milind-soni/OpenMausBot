@@ -127,6 +127,11 @@ it("someone who cannot see a room gets 404 and hears nothing of its items; a vie
   try {
     expect((await team.as(ben, "POST", "/api/board/items", { groupId: payDesk.id, title: "Peek" })).status).toBe(404);
     const hidden = await add(mira, { groupId: payDesk.id, title: "Run November payroll" });
+    const workflow = await team.as(ben, "POST", "/api/workflows", {
+      origin: { kind: "work", groupId: payDesk.id, threadId: hidden.threadId },
+    });
+    expect(workflow.status).toBe(404);
+    expect(JSON.stringify(workflow.body)).not.toContain(hidden.threadId);
     await until(() => miraStream.frames().some((frame) => frame.threadId === hidden.threadId));
     const control = await add(mira, { groupId: launch.id, title: "Book the venue" });
     await until(() => benStream.frames().some((frame) => frame.threadId === control.threadId));

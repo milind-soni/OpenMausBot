@@ -109,7 +109,7 @@ describe.skipIf(process.platform !== "darwin" || Number(os.release().split(".")[
     let ticks = 0;
     const timer = setInterval(() => ticks++, 10);
     try {
-      await expect(cua.startCua()).resolves.toMatchObject({ mode: "standalone", mcpArgs: ["mcp"] });
+      await expect(cua.startCua()).resolves.toMatchObject({ mode: "standalone", mcpArgs: ["mcp", "--socket", expect.stringMatching(/cua-driver\.sock$/)] });
       expect(ticks).toBeGreaterThan(2);
       expect(fixture.calls[0]).toMatchObject({ command: "/usr/bin/open", args: ["-a", "CuaDriver"], options: { timeout: 8_000, killSignal: "SIGKILL" } });
     } finally { clearInterval(timer); }
@@ -296,6 +296,40 @@ it("asks macOS for computer control's permissions only when the person retries, 
     cua.registerCuaIpc();
     await expect(fixture.handlers.get("cua:linux-retry")({ senderFrame: { url: "http://127.0.0.1:19777/" } })).resolves.toMatchObject({ status: "ready" });
     expect(fixture.permissionAsks).toBe(1);
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
+it("persists the macOS permission prompt opt-out and blocks retries until turned back on", async () => {
+  vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+  vi.spyOn(os, "release").mockReturnValue("24.6.0");
+  fixture.embeddedDelays = [1, 1];
+  const event = { senderFrame: { url: "http://127.0.0.1:19777/" } };
+  try {
+    cua.registerCuaIpc();
+    const getOptOut = fixture.handlers.get("cua:permission-prompts-get");
+    const setOptOut = fixture.handlers.get("cua:permission-prompts-set");
+    const retry = fixture.handlers.get("cua:linux-retry");
+
+    expect(getOptOut(event)).toEqual({ disabled: false });
+    await expect(setOptOut(event, true)).resolves.toEqual({ disabled: true });
+    expect(getOptOut(event)).toEqual({ disabled: true });
+    expect(JSON.parse(readFileSync(join(fixture.home, "cua-connection.json"), "utf8"))).toMatchObject({
+      mode: "unavailable",
+      reasonCode: "permission-prompts-disabled",
+    });
+
+    await expect(cua.startCua()).resolves.toMatchObject({ mode: "unavailable", reasonCode: "permission-prompts-disabled" });
+    await expect(cua.requestComputerUse()).resolves.toMatchObject({ enabled: false, status: "unavailable", reasonCode: "permission-prompts-disabled" });
+    await expect(retry(event)).resolves.toMatchObject({ enabled: false, status: "unavailable", reasonCode: "permission-prompts-disabled" });
+    expect(fixture.permissionAsks).toBe(0);
+    expect(fixture.hosts).toHaveLength(0);
+
+    await expect(setOptOut(event, false)).resolves.toEqual({ disabled: false });
+    expect(getOptOut(event)).toEqual({ disabled: false });
+    expect(fixture.hosts).toHaveLength(1);
+    expect(fixture.permissionAsks).toBe(0);
   } finally {
     vi.restoreAllMocks();
   }

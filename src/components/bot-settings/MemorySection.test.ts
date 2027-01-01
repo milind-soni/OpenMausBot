@@ -169,6 +169,18 @@ describe("MemoryUpkeepCard", () => {
     expect(noticed).toContain("Last noticed 3 facts");
   });
 
+  it("shows budget-archived count and an over-budget warning when tidy cannot trim protected lines", () => {
+    const markup = render(createElement(MemoryUpkeepCard, {
+      enabled: true,
+      status: { enabled: true, modelSteps: true, lastTidy: { at: Date.now() - 60_000, expired: 0, duplicates: 0, superseded: 0, deferred: 0, archived: 3, overBudget: true, contradictionsChecked: false } },
+      tidying: false,
+      onToggle: noop,
+      onTidy: noop,
+    }));
+    expect(markup).toContain("archived 3 older notes");
+    expect(markup).toContain("MEMORY.md is still over what loads each turn");
+  });
+
   it("shows Learn from group chats beside upkeep, only while upkeep is on", () => {
     const rooms = { enabled: false, saving: false, error: "", onToggle: noop };
     const on = render(createElement(MemoryUpkeepCard, { enabled: true, status: null, tidying: false, onToggle: noop, onTidy: noop, rooms }));

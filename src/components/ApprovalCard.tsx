@@ -20,6 +20,8 @@ import { useCloudGuest } from "@/lib/cloud-guest";
 import { yourComputerAsk } from "@/lib/your-computer";
 import { computerAskWords } from "@/lib/computer-ask";
 import { mcpRequestActionLabel } from "@/lib/mcp-request-label";
+import { moveAskTitle } from "@/lib/move-ask";
+import { MoveAskRow } from "./MoveAsk";
 import { TriggerCard } from "./TriggerCard";
 import { CardHint } from "./CardHint";
 
@@ -517,6 +519,8 @@ export function ApprovalCard({
         })
     : undefined;
 
+  if (card.moveAsk && card.moveAsk.state !== "asking") return <MoveAskRow message={message} name={bot?.name ?? t("approval.someone")} threadId={threadId} />;
+  if (card.moveAsk) return <CompactApprovalRow header={moveAskTitle(bot?.name ?? t("approval.someone"), card.moveAsk.place)} detail="" showDetailInline={false} allowed={false} byVoice={null} waiting answeredBelow />;
   const turnOn = computerAskWords(card, bot?.name ?? t("approval.someone"));
   if (turnOn) {
     const state = card.computerAsk?.state;

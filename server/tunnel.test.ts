@@ -201,6 +201,27 @@ describe("login and logout against the control plane", () => {
     expect(stub.calls).toContain("POST /api/auth/sign-out");
   });
 
+  it.each([["with", { retryAfter: 840 }, /Wait 14 minutes, then try again/], ["without", {}, /Wait a few minutes, then try again/]])("over the send limit %s a stated wait, a code already in hand still signs in", async (_wait, limit, wait) => {
+    stub.codeRefusals.push({ status: 429, error: "rate_limited", ...limit });
+    const person = fakeIo([stub.otp]);
+    const asked = vi.spyOn(person.io, "ask");
+    expect(await runLogin(options(dir, { email: "milind@example.test" }), person.io)).toBe(0);
+    expect(person.err.join("\n")).toMatch(/^could not send a sign-in code/);
+    expect(person.err.join("\n")).toMatch(wait);
+    expect(asked.mock.calls).toEqual([["If you already have an 8-digit code for milind@example.test, enter it: "]]);
+    expect(describeTunnelAccount(openTunnelCredentials(dir).read()).email).toBe("milind@example.test");
+    expect(stub.calls.filter((call) => call.endsWith("/send-verification-otp"))).toHaveLength(1);
+  });
+
+  it("asks for no code when the email could not be sent", async () => {
+    stub.codeRefusals.push({ status: 503, error: "email_not_sent" });
+    const person = fakeIo([stub.otp]);
+    const asked = vi.spyOn(person.io, "ask");
+    expect(await runLogin(options(dir, { email: "milind@example.test" }), person.io)).toBe(1);
+    expect(person.err.join("\n")).toContain("We could not send the code. Try again.");
+    expect(asked).not.toHaveBeenCalled();
+  });
+
   it("tells the control plane the release this server runs, and no version at all when it cannot read one", async () => {
     vi.stubEnv("OMB_APP_VERSION", "0.1.153");
     expect(await runLogin(options(dir, { email: "milind@example.test" }), fakeIo([stub.otp]).io)).toBe(0);

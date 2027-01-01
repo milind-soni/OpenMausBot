@@ -11,6 +11,8 @@ import { ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MIN_MINUTES } from "..
 import { parseSkillMd } from "../../shared/skill-md.ts";
 import { parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 import { EFFORT_LEVELS } from "../../shared/wire.ts";
+import type { BotStarter } from "../../packages/phone-protocol/src/bot-starter.ts";
+import { botStarterSchema } from "../bot-profile.ts";
 import { usageError } from "./args.ts";
 
 export const TEAM_BRIEF_MAX_BYTES = 24_000;
@@ -56,6 +58,7 @@ const botFields = {
   browser: z.union([z.boolean(), z.object({ enabled: z.boolean(), profile: z.string().trim().min(1).max(100).optional() }).strict()]).optional(),
   tools: z.object({ allow: z.array(z.string()).optional(), deny: z.array(z.string()).optional() }).strict().optional(),
   skills: z.array(z.object({ file: z.string().trim().min(1), enabled: z.boolean().optional() }).strict()).optional(),
+  starters: z.array(botStarterSchema).max(BOT_PROFILE_LIMITS.starters, `a bot brings at most ${BOT_PROFILE_LIMITS.starters} cards`).optional(),
 };
 
 const teamFileSchema = z.object({
@@ -124,6 +127,8 @@ export interface DesiredBot {
   /** null: no selection, so every tool (a file's `tools: {}` or `{ deny: [] }`). */
   tools?: ToolScope | null;
   skills: DesiredSkill[];
+  /** The cards of its new-chat screen, as its owner wrote them. An empty list takes away the ones it has. */
+  starters?: BotStarter[];
 }
 export interface DesiredRoom { name: string; team?: string; members: string[]; brief?: string; responder?: string }
 export interface DesiredRoutine {
@@ -266,6 +271,9 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
       return [{ name: parsed.name, description: parsed.description, text: body, enabled: skill.enabled !== false, file: skill.file }];
     });
     if (new Set(skills.map((skill) => skill.name)).size !== skills.length) throw usageError(`${where}: two skills share a name`);
+    // Written back, a card with its key taken out would replace the real one, so its cards are left as they are on the server.
+    const redactedCard = bot.starters?.some((card) => [card.title, card.hint, card.start].some((part) => part !== undefined && REDACTED.test(part)));
+    if (redactedCard) warnings.push(`${where}: a card has a secret taken out («redacted …»), so its cards are left as they are`);
     if (bot.computer === undefined) warnings.push(`${where} has no computer set: on auto it may ask which computer to use, and nobody answers a headless run`);
     const slash = bot.model?.indexOf("/") ?? -1;
     const browser = bot.browser === undefined ? undefined : typeof bot.browser === "boolean" ? { enabled: bot.browser } : bot.browser;
@@ -276,7 +284,7 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
       ...(bot.model ? { model: { instanceId: bot.model.slice(0, slash), model: bot.model.slice(slash + 1) } } : {}),
       ...(bot.effort ? { effort: bot.effort } : {}), ...(bot.approval ? { approval: bot.approval } : {}),
       ...(bot.computer ? { computer: bot.computer } : {}), ...(cwd ? { cwd } : {}), ...(browser ? { browser } : {}),
-      ...(tools !== undefined ? { tools } : {}), skills,
+      ...(tools !== undefined ? { tools } : {}), skills, ...(bot.starters !== undefined && !redactedCard ? { starters: bot.starters } : {}),
     };
   });
   const chiefs = new Map<string, string>();

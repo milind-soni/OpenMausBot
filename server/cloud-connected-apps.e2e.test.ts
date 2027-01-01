@@ -234,7 +234,7 @@ describe("connected apps on a Cloud home", { timeout: 90_000 }, () => {
     }
   });
 
-  it("while the service will not register it, still starts, and says the included service is unavailable instead of asking for a key", async () => {
+  it("while the service will not register it, still starts, and says it keeps trying the included service instead of asking for a key", async () => {
     await waitForExit(child!, { signal: "SIGTERM" });
     child = null;
     rmSync(join(dataDir, CLOUD_CONNECTED_APPS_FILE));
@@ -245,7 +245,7 @@ describe("connected apps on a Cloud home", { timeout: 90_000 }, () => {
     await expect.poll(() => log.includes("connected-apps registration failed: registration is temporarily closed"), { timeout: 15_000 }).toBe(true);
     const reply = await api("GET", "/api/connectors/catalog");
     expect(reply.status).toBe(200);
-    expect(reply.body).toMatchObject({ configured: false, mode: "unavailable", setup: "service-unavailable" });
+    expect(reply.body).toMatchObject({ configured: false, mode: "unavailable", setup: "service-retrying" });
   });
 
   async function bootOffTheService(env: Record<string, string>) {

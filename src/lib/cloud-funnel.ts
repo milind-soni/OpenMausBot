@@ -9,7 +9,7 @@ type Step = "compared" | "entered" | "screen" | "plan_selected" | "signin_reques
   | "retry" | "back" | "blocked" | "closed" | "activated" | "ready" | "open_requested" | "open_failed" | "opened" | "web_handoff";
 type Context = { placement?: NonNullable<CloudAddRequest["cue"]>["kind"]; source: CloudAddRequest["source"]; via: "desktop" | CloudWebHop["via"]; intent: "signin" | "buy"; plan?: string; trial?: boolean };
 const PLANS = ["starter", "personal", "pro", "max", "team"] as const;
-const REASONS = ["invalid-email", "rate-limited", "failed", "wrong-code", "expired", "signup-closed", "device-limit", "sso", "two-factor", "browser",
+const REASONS = ["invalid-email", "check-email", "mail-unavailable", "rate-limited", "failed", "wrong-code", "expired", "signup-closed", "device-limit", "sso", "two-factor", "browser",
   "saved", "saved-wait", "connecting", "busy", "signed-in", "code-expired", "signin-ended", "preparing", "terms", "unreachable", "conflict", "web_failed", "reopen_failed"] as const;
 type Details = { stage?: Stage; reason?: string; signed_in?: boolean; late?: boolean; slow?: boolean };
 

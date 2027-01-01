@@ -30,6 +30,7 @@ export class FakeRelay {
   boxes: Record<string, { x: number; y: number; width: number; height: number }> = {};
   /** Elements by selector, for the reads that check a bot's action landed: whether enabled, a field's value, the text. */
   elements: Record<string, { enabled?: boolean; value?: string; text?: string }> = {};
+  matches = 1;
   /** Bytes a screenshot writes; null fails the capture. */
   picture: Buffer | null = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
   typed: string[] = [];
@@ -87,8 +88,13 @@ export class FakeRelay {
           }) });
         }
         case "url": return reply({ url: this.geometry.url });
+        case "navigate":
+          this.geometry.url = String(command.url);
+          return reply({ url: this.geometry.url, title: this.geometry.title });
+        case "snapshot": return reply({ origin: this.geometry.url, snapshot: this.geometry.title, refs: {} });
         case "evaluate": {
           const script = String(command.script);
+          if (script.includes("const found = document.querySelectorAll(")) return reply({ result: this.matches });
           if (script.includes("requestAnimationFrame")) return reply({ result: 1 });
           return reply({ result: JSON.stringify(this.geometry) });
         }
@@ -96,6 +102,7 @@ export class FakeRelay {
           const box = this.boxes[String(command.selector)];
           return box ? reply({ ...box }) : reply(null, "Element not found");
         }
+        case "hover": return reply({ hovered: command.selector });
         case "isenabled":
         case "inputvalue":
         case "innertext": {

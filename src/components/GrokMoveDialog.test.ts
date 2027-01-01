@@ -7,7 +7,7 @@ const f = vi.hoisted(() => ({ state: {} as Record<string, unknown>, dispatch: vi
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: f.state, dispatch: f.dispatch }), api: f.api }));
 vi.mock("@/lib/analytics", () => ({ track: f.track }));
 
-import { setLocale } from "@/lib/i18n";
+import { setLocale, t } from "@/lib/i18n";
 import { GROK_EXPORT_ALL_PROMPT, GROK_EXPORT_FORMAT, GROK_EXPORT_MAX_CHARS, GROK_EXPORT_PROMPT } from "../../shared/grok-import";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { GROK_BOT_MARK_PATH } from "./GrokBotMark";
@@ -293,8 +293,11 @@ describe("Move from Grok Bot", () => {
     await tick();
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Link for Grok Bot"]')!.value).toBe(link);
     expect(shown()).toContain("open Connect apps, choose Add a custom connector at the bottom, name it MausBot, paste this as the Server URL, then choose Add plugin");
-    await act(async () => button("Add the MausBot bot in Grok Bot")!.click());
-    expect(openExternal).toHaveBeenCalledWith("https://x.ai/bot/3i4Tvjckmdk05UwntFeNo");
+    expect(shown()).toContain("Then send this to any of your Grok Bots:");
+    expect(shown()).toContain(t("grokMove.connect.askPrompt"));
+    expect(button("Add the MausBot bot in Grok Bot")).toBeUndefined();
+    expect(host.querySelector("[data-grok-move-template]")).toBeNull();
+    expect(openExternal).not.toHaveBeenCalled();
     expect(host.querySelector("[data-grok-move-arrived]")).toBeNull();
 
     sent = true;
@@ -359,7 +362,7 @@ describe("Move from Grok Bot", () => {
     await tick();
     expect(counts()).toMatchObject({ Pages: 2, Files: 1 });
     expect(host.querySelector("[data-grok-move-pages]")!.textContent).toBe("Pages: Applications, Offers");
-    expect(host.querySelector("[data-grok-move-no-setup]")!.textContent).toBe("Pages or files arrived for Scout, but not the setup. Ask the MausBot bot in Grok Bot to send the setup too, then they come over.");
+    expect(host.querySelector("[data-grok-move-no-setup]")!.textContent).toBe("Pages or files arrived for Scout, but not the setup. Ask a Grok Bot to send the setup through the MausBot connector, then they come over.");
     await importIt();
     expect(asked).toEqual([{ botId: "b1", grokName: "Job Search" }]);
     expect(counts()).toMatchObject({ Pages: 2, Files: 1 });
@@ -408,7 +411,7 @@ describe("Move from Grok Bot", () => {
     await paste(EXPORT);
     await importIt();
     expect(counts()).not.toHaveProperty("Pages");
-    expect(shown()).toContain("Pages and files come over through the link: ask the MausBot bot in Grok Bot to send them, then choose Import again.");
+    expect(shown()).toContain("Pages and files come over through the link: ask a Grok Bot to send them through the MausBot connector, then choose Import again.");
   });
 
   it("leaves the link up when the dialog closes", async () => {
@@ -530,6 +533,27 @@ describe("Move from Grok Bot", () => {
       await act(async () => button("Copy the message")!.click());
       await tick();
       expect(writeText).toHaveBeenLastCalledWith(GROK_EXPORT_PROMPT);
+    } finally {
+      if (before) Object.defineProperty(navigator, "clipboard", before);
+      else delete (navigator as { clipboard?: unknown }).clipboard;
+    }
+  });
+
+  it("copies the request a Grok Bot is sent after the connector is added", async () => {
+    vi.stubGlobal("ogb", { remoteClient: { active: false } });
+    f.api.mockImplementation(async (path: string) => (path.startsWith("/api/setup-import/grok/connector")
+      ? { available: true, link: { url: "https://broker.test/mcp/move/abc", reach: "connected" }, arrived: [] }
+      : path === "/api/mcp/servers" ? { servers: [] } : {}));
+    const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    try {
+      await open();
+      expect(shown()).toContain(t("grokMove.connect.askPrompt"));
+      await act(async () => button("Copy the request")!.click());
+      await tick();
+      expect(writeText).toHaveBeenLastCalledWith(t("grokMove.connect.askPrompt"));
+      expect(host.querySelector("[data-grok-move-copy-ask]")!.textContent).toBe("Copied");
     } finally {
       if (before) Object.defineProperty(navigator, "clipboard", before);
       else delete (navigator as { clipboard?: unknown }).clipboard;

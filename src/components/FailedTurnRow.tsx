@@ -126,11 +126,12 @@ function PlaceFailedRow({ place, botId, threadId, onRetry, quiet }: {
 }
 
 const TRIAL_CREDIT_LINE: Record<"paused" | "too_low", LocaleKey> = { paused: "engines.trialCreditPaused", too_low: "engines.trialCreditTooLow" };
-function TrialCreditFailedRow({ kind, onRetry }: { kind: TrialCreditRefusal; onRetry?: () => void }) {
+/** `words`: what a plan's refusal says itself, with its renewal date. */
+function TrialCreditFailedRow({ kind, words, onRetry }: { kind: TrialCreditRefusal; words?: string; onRetry?: () => void }) {
   const dispatch = useStoreDispatch();
-  if (kind === "used_up" || kind === "ended") return <TrialCreditNotice kind={kind} />;
+  if (kind === "used_up" || kind === "ended") return <TrialCreditNotice kind={kind} words={words} />;
   if (kind === "paused") return <ErrorRow message={t(TRIAL_CREDIT_LINE[kind])} onRetry={onRetry} />;
-  return <ErrorRow message={t(TRIAL_CREDIT_LINE[kind])} action={{ label: t("chat.error.connectOwnAi"), onClick: () => dispatch({ type: "toggleAppSettings", open: true, section: "engines" }) }} />;
+  return <ErrorRow message={words ?? t(TRIAL_CREDIT_LINE[kind])} action={{ label: t("chat.error.connectOwnAi"), onClick: () => dispatch({ type: "toggleAppSettings", open: true, section: "engines" }) }} />;
 }
 
 /** A Cloud's AI that wants a sign-in there: the sign-in itself when the AI's status says it is signed out, a way to it
@@ -173,8 +174,8 @@ export function FailedTurnRow({ tool, engine, onRetry, botId, threadId, messageA
   const past = usePastLimitNotice(tool, messageAt), forAdmin = useForAdmin(botId, engine);
   const needsAdmin = forAdmin && <ErrorRow message={forAdmin} action={null} quiet={quiet} calm />;
   if (tool.place && botId) return <PlaceFailedRow place={tool.place} botId={botId} threadId={threadId} onRetry={onRetry} quiet={quiet} />;
-  const credit = trialCreditKind(failedTurnCause(tool.name) ?? "");
-  if (credit) return ((credit === "used_up" || credit === "ended") && needsAdmin) || <TrialCreditFailedRow kind={credit} onRetry={onRetry} />;
+  const words = failedTurnCause(tool.name) ?? "", trial = trialCreditKind(words), credit = trial ?? tool.trialCredit;
+  if (credit) return ((credit === "used_up" || credit === "ended") && needsAdmin) || <TrialCreditFailedRow kind={credit} words={trial ? undefined : words} onRetry={onRetry} />;
   const { cause, notice } = failedTurnNotice(tool);
   if (tool.partial) return <PartlyDoneRow cause={notice ?? cause} onRetry={onRetry} />;
   if (past) return past;

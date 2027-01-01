@@ -114,6 +114,7 @@ import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { FilePreviewPanel } from "@/components/FilePreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
+import { followUnsentSender } from "@/lib/unsent-sender";
 import { replaceUrl } from "@/lib/replace-url";
 import { api } from "@/state/api";
 
@@ -690,6 +691,7 @@ function Application() {
   useEffect(() => {
     initAnalytics();
   }, []);
+  useEffect(followUnsentSender, []);
   const viewer = useWelcomeViewer();
   return (
     <DesktopCapabilitiesProvider>
