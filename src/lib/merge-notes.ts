@@ -51,11 +51,20 @@ export function mergeNotes(base: string, mine: string, theirs: string): MergedNo
   const merged: string[] = [];
   const mineAt: number[] = [];
   for (let line = 0; line <= baseLines.length; line += 1) {
-    const theirNew = added(theirSide, line).map(({ text }) => ({ text, at: merged.push(text) - 1 }));
-    for (const { text, from } of added(mineSide, line)) {
-      const same = theirNew.findIndex((one) => one.text === text);
-      mineAt[from] = same >= 0 ? theirNew.splice(same, 1)[0]!.at : merged.push(text) - 1;
-    }
+    const theirNew = added(theirSide, line);
+    const mineNew = added(mineSide, line);
+    const inMine = keptLines(theirNew.map(({ text }) => text), mineNew.map(({ text }) => text));
+    let written = 0;
+    const writeMine = (end: number) => {
+      for (const { text, from } of mineNew.slice(written, end)) mineAt[from] = merged.push(text) - 1;
+      written = end;
+    };
+    theirNew.forEach(({ text }, index) => {
+      const same = inMine[index]!;
+      if (same < 0) return void merged.push(text);
+      writeMine(same + 1);
+    });
+    writeMine(mineNew.length);
     const keptInMine = mineSide.kept[line] ?? -1;
     const keptInTheirs = theirSide.kept[line] ?? -1;
     if (keptInMine >= 0) {
