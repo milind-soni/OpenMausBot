@@ -26,9 +26,17 @@ describe("a mid-task modification", () => {
 
   it("includes each new attachment once without re-sending old attachments", () => {
     const images = Array.from({ length: 6 }, (_, i) => '<attached-image path="' + i + '.png" />');
-    const prompt = modificationContinuationPrompt('read this <attached-file path="old.pdf" />', images);
+    const prompt = modificationContinuationPrompt('read this\n\n<attached-file path="old.pdf" />', images);
     expect(prompt).not.toContain("old.pdf");
     expect(prompt.match(/<attached-image [^>]*>/g)).toEqual(images);
+  });
+
+  it("retains attachment examples in prose, inline code and fenced code", () => {
+    const tag = '<attached-file path="example.txt" />';
+    const request = ["Explain `" + tag + "`", "Literal " + tag, "```html", tag, "```"].join("\n");
+    const prompt = modificationContinuationPrompt(request + '\n\n<attached-image path="old.png" />', ["be brief"]);
+    expect(prompt).toContain(request);
+    expect(prompt).not.toContain("old.png");
   });
 
   it("reads the original request from the last user line that was not itself a modification", () => {

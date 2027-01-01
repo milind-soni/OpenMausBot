@@ -958,6 +958,24 @@ describe("steer-queue module", () => {
     expect(_queuedCount("thread-original-cancel")).toBe(0);
   });
 
+  it("preserves a person's chosen modification order across repeated restarts", () => {
+    const bot = fakeBot("bot-modification-order", "thread-modification-order", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    const change = { modification: true as const, originalRequestId: "request" };
+    store.messages.push({ id: "request", at: 1, role: "user", kind: "text", text: "draw a chart" });
+    const red = queueSteeredMessage(bot.id, bot.threadId, "red", { ...change, queuedAt: 10 });
+    const blue = queueSteeredMessage(bot.id, bot.threadId, "blue", { ...change, queuedAt: 20 });
+    expect(reorderSteeredMessages(bot.id, bot.threadId, [blue.id, red.id])).toBe(true);
+    restoreSteeredMessages();
+    queueSteeredMessage(bot.id, bot.threadId, "large", { ...change, queuedAt: 30 });
+    restoreSteeredMessages();
+    expect(queuedSteerSnapshot(() => true)[bot.threadId]?.map(row => row.text)).toEqual(["blue", "red", "large"]);
+    for (let i = 0; i < 3; i++) drainSteeredMessages(store, run);
+    expect(store.messages.slice(1).map(message => message.text)).toEqual(["blue", "red", "large"]);
+    expect(run.mock.calls.map(call => call[2]).join(" ")).toMatch(/blue[\s\S]*red[\s\S]*large/);
+  });
+
   it("reorders queued messages, notifies listeners, and drains in the new order", () => {
     const bot = fakeBot("bot-reorder", "thread-reorder", true);
     const store = fakeStore([bot]);
