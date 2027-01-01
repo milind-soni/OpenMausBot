@@ -20,15 +20,49 @@ const OUTPUT_MAX = OUTPUT_KEPT * 2;
 const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/g;
 
-function trimCut(output: string): number {
+function trimCut(output: string): { cut: number; midLine: boolean } {
   const target = output.length - OUTPUT_KEPT;
-  if (target <= 0) return 0;
+  if (target <= 0) return { cut: 0, midLine: false };
   const prevNl = output.lastIndexOf("\n", target);
-  if (prevNl >= 0 && output.length - (prevNl + 1) <= OUTPUT_MAX) return prevNl + 1;
-  if (prevNl < 0 && output.length <= OUTPUT_MAX) return 0;
+  if (prevNl >= 0 && output.length - (prevNl + 1) <= OUTPUT_MAX) return { cut: prevNl + 1, midLine: false };
+  if (prevNl < 0 && output.length <= OUTPUT_MAX) return { cut: 0, midLine: false };
   const nextNl = output.indexOf("\n", target);
-  if (nextNl >= 0 && nextNl - target <= OUTPUT_KEPT) return nextNl + 1;
-  return target;
+  if (nextNl >= 0) return { cut: nextNl + 1, midLine: false };
+  const prevCr = output.lastIndexOf("\r", target);
+  if (prevCr >= 0 && output.length - (prevCr + 1) <= OUTPUT_MAX) return { cut: prevCr + 1, midLine: false };
+  const nextCr = output.indexOf("\r", target);
+  if (nextCr >= 0) return { cut: nextCr + 1, midLine: false };
+  // Security: cutting mid-line must never leave a credential's trailing bytes without its prefix.
+  const ws = output.slice(target).search(/\s/);
+  if (ws < 0) return { cut: output.length, midLine: true };
+  let cut = target + ws + 1;
+  while (cut < output.length && (output[cut] === " " || output[cut] === "\t")) cut += 1;
+  return { cut, midLine: true };
+}
+
+function skipContextRedactedToken(output: string, cut: number, botId?: string): { cut: number; exhausted: boolean } {
+  if (cut >= output.length) return { cut: output.length, exhausted: true };
+  const nextWs = output.slice(cut).search(/\s/);
+  const tokenEnd = nextWs < 0 ? output.length : cut + nextWs;
+  const before = stripVTControlCharacters(output.slice(Math.max(0, cut - 128), cut));
+  const token = stripVTControlCharacters(output.slice(cut, tokenEnd));
+  if (!token || redactSecretsInPrefix(before + token, botId) === redactSecretsInPrefix(before, botId) + redactSecretsInPrefix(token, botId)) {
+    return { cut, exhausted: false };
+  }
+  if (nextWs < 0) return { cut: output.length, exhausted: true };
+  let next = tokenEnd + 1;
+  while (next < output.length && (output[next] === " " || output[next] === "\t")) next += 1;
+  return { cut: next, exhausted: false };
+}
+
+function trackOpenEnv(current: string | null, dropped: string, midLine: boolean): string | null {
+  const lastNl = dropped.lastIndexOf("\n");
+  const base = lastNl >= 0 ? null : current;
+  if (!midLine) return null;
+  if (base) return base;
+  const line = stripVTControlCharacters(lastNl >= 0 ? dropped.slice(lastNl + 1) : dropped);
+  const afterCr = line.includes("\r") ? line.slice(line.lastIndexOf("\r") + 1) : line;
+  return ENV_LINE.exec(afterCr.trimStart())?.[1] ?? null;
 }
 
 function trackOpenPem(current: string | null, dropped: string): string | null {
@@ -58,6 +92,8 @@ interface Call {
   startedAt: number;
   output: string;
   openPemHeader: string | null;
+  openEnvPrefix: string | null;
+  discardMidToken: boolean;
   outputAt: number | null;
   quiet?: StepQuiet;
   tail?: string[];
@@ -152,7 +188,7 @@ export class LiveSteps {
     } else {
       if (existing) this.drop(existing);
       calls.set(event.itemId, {
-        frame, startedAt: this.now(), output: "", openPemHeader: null, outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
+        frame, startedAt: this.now(), output: "", openPemHeader: null, openEnvPrefix: null, discardMidToken: false, outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
       });
       this.timer ??= setInterval(() => void this.tick(), this.opts.tickMs?.() ?? quietTickMs());
       this.timer.unref?.();
@@ -177,16 +213,52 @@ export class LiveSteps {
   output(event: OutputEvent): void {
     const call = event.itemId ? this.threads.get(event.threadId)?.get(event.itemId) : undefined;
     if (!call || !event.text || call.frame.activity !== "command") return;
-    if (event.whole) call.openPemHeader = null;
-    const output = event.whole ? event.text : call.output + event.text;
-    const cut = trimCut(output);
-    if (cut > 0) {
-      call.openPemHeader = trackOpenPem(call.openPemHeader, output.slice(0, cut));
+    if (event.whole) {
+      call.openPemHeader = null;
+      call.openEnvPrefix = null;
+      call.discardMidToken = false;
+    }
+    let incoming = event.text;
+    if (!event.whole && call.discardMidToken) {
+      const ws = incoming.search(/\s/);
+      if (ws < 0) {
+        call.openPemHeader = trackOpenPem(call.openPemHeader, incoming);
+        call.outputAt = this.now();
+        this.scheduleTail(call);
+        return;
+      }
+      let skip = ws + 1;
+      if (incoming[ws] === "\r" && incoming[skip] === "\n") skip += 1;
+      while (skip < incoming.length && (incoming[skip] === " " || incoming[skip] === "\t")) skip += 1;
+      const skipped = incoming.slice(0, skip);
+      call.openPemHeader = trackOpenPem(call.openPemHeader, skipped);
+      if (skipped.includes("\n") || skipped.includes("\r")) call.openEnvPrefix = null;
+      call.discardMidToken = false;
+      incoming = incoming.slice(skip);
+    }
+    const output = event.whole ? incoming : call.output + incoming;
+    const trimmed = trimCut(output);
+    if (trimmed.cut > 0) {
+      let cut = trimmed.cut;
+      let exhausted = cut >= output.length;
+      if (trimmed.midLine && !exhausted) {
+        const adjusted = skipContextRedactedToken(output, cut, this.opts.botForThread?.(call.frame.threadId));
+        cut = adjusted.cut;
+        exhausted = adjusted.exhausted;
+      }
+      const dropped = output.slice(0, cut);
+      call.openPemHeader = trackOpenPem(call.openPemHeader, dropped);
+      call.openEnvPrefix = trackOpenEnv(call.openEnvPrefix, dropped, trimmed.midLine);
+      call.discardMidToken = trimmed.midLine && exhausted;
       call.output = output.slice(cut);
     } else {
       call.output = output;
     }
     call.outputAt = this.now();
+    this.scheduleTail(call);
+  }
+
+  private scheduleTail(call: Call): void {
     if (call.tailTimer) return;
     const wait = call.tailSentAt + TAIL_FRAME_MS - this.now();
     if (wait <= 0) {
@@ -203,7 +275,8 @@ export class LiveSteps {
   private sendTail(call: Call): void {
     if (!this.tracked(call)) return;
     call.tailSentAt = this.now();
-    const raw = call.openPemHeader ? `${call.openPemHeader}\n${call.output}` : call.output;
+    const base = call.openEnvPrefix && call.output ? `${call.openEnvPrefix}${call.output}` : call.output;
+    const raw = call.openPemHeader ? `${call.openPemHeader}\n${base}` : base;
     const tail = outputTail(raw, this.opts.botForThread?.(call.frame.threadId));
     const noticed = this.now() - call.startedAt >= (this.opts.noticeMs?.() ?? quietNoticeMs());
     const quiet: StepQuiet | undefined = noticed && call.outputAt !== null ? { kind: "output", at: call.outputAt } : call.quiet;

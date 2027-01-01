@@ -10,6 +10,7 @@ import { partialProviderFailure, type PartialProviderFailure } from "../drivers/
 import { parseGroupGoalDecision } from "../group-goal-run.ts";
 import { providerRequestTool } from "../provider-tool-allow.ts";
 import { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK, mask } from "../redact.ts";
+import { outwardChoice } from "../runtime/questions.ts";
 import { runtimeRequestCardFields } from "../request-card.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
@@ -1117,5 +1118,56 @@ describe("EventBus status-line progress", () => {
     expect(parsed.decision?.detail).toContain("«redacted");
     expect(parsed.decision?.detail).not.toContain("secret-body");
     expect(parsed.visibleText).toBe(`All ${HELD_SECRET_MASK}.`);
+  });
+
+  it("redacts over-limit PEM blocks in goal detail and instruction before bounding lengths", () => {
+    onTestFinished(addHeldWordScrubber((text) => text.replaceAll("reviewer", HELD_SECRET_MASK)));
+    const detailPem = `-----BEGIN PRIVATE KEY-----\\n${"MIIEDetailSecretLine".repeat(35)}\\n-----END PRIVATE KEY-----`;
+    const detailNative = `Done.\n<openmaus-goal>{"status":"completed","detail":"Checked ${detailPem}"}</openmaus-goal>`;
+    const detailReply = safeGoalReply(detailNative, "Done.", "bot-1");
+    const parsedDetail = parseGroupGoalDecision(detailReply);
+    expect(parsedDetail.decision?.status).toBe("completed");
+    expect(parsedDetail.decision?.detail).toContain("«redacted");
+    expect(detailReply).not.toContain("MIIEDetailSecretLine");
+
+    const instrPem = `-----BEGIN PRIVATE KEY-----\\n${"MIIEInstrSecretLine".repeat(130)}\\n-----END PRIVATE KEY-----`;
+    const continueNative = `Handing off.\n<openmaus-goal>{"status":"continue","next":"reviewer","instruction":"Inspect ${instrPem}"}</openmaus-goal>`;
+    const continueReply = safeGoalReply(continueNative, "Handing off.", "bot-1");
+    const parsedContinue = parseGroupGoalDecision(continueReply);
+    expect(parsedContinue.decision).toMatchObject({ status: "continue", next: "reviewer" });
+    expect(parsedContinue.decision?.status === "continue" ? parsedContinue.decision.instruction : "").toContain("«redacted");
+    expect(continueReply).not.toContain("MIIEInstrSecretLine");
+  });
+
+  it("keeps native question options for policy routing while redacting delivered and logged questions", async () => {
+    onTestFinished(addHeldWordScrubber((text) => text.replaceAll("Publish", HELD_SECRET_MASK)));
+    const bus = new EventBus(undefined, undefined, undefined, () => "bot-1");
+    const seen: Array<Extract<RuntimeEvent, { type: "request.opened" }>> = [];
+    bus.subscribe((event) => {
+      if (event.type === "request.opened") seen.push(event);
+    });
+    bus.publish(testEvent({
+      threadId: "q-route",
+      type: "request.opened",
+      requestId: "req-q-1",
+      requestType: "question",
+      tool: "ask_user",
+      summary: "Ready to proceed?",
+      questions: [{
+        header: "Action",
+        question: "What next?",
+        options: [{ label: "Publish now", description: "Publish to production" }, { label: "Save draft" }],
+      }],
+    } as Partial<RuntimeEvent>));
+    await bus.flush();
+    expect(seen).toHaveLength(1);
+    const delivered = seen[0]!;
+    expect(delivered.questions?.[0]?.options[0]?.label).toBe(`${HELD_SECRET_MASK} now`);
+    expect(outwardChoice(delivered.questions?.[0]?.options[0]?.label ?? "")).toBe(false);
+    const policy = requestForPolicy(delivered);
+    expect(policy.questions?.[0]?.options[0]?.label).toBe("Publish now");
+    expect(outwardChoice(policy.questions?.[0]?.options[0]?.label ?? "")).toBe(true);
+    const disk = readFileSync(join(EVENTS_DIR, "q-route.ndjson"), "utf8");
+    expect(disk).not.toContain("Publish now");
   });
 });

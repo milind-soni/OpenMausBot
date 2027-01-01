@@ -192,6 +192,37 @@ describe("LiveSteps: a long call's sign of life", () => {
     expect(last().tail).toEqual(["-----END PRIVATE KEY-----", "all done"]);
   });
 
+  it("drops partial tokens and context-dependent secrets when a newline-free line exceeds 16 KB", () => {
+    steps.announce(steps.observe(bash("cat huge-line", "c-single"), false));
+    const out = (text: string, whole = false) =>
+      steps.output({ ...base("claudeAgent", { itemId: "c-single" }), type: "item.output", itemType: "tool", text, whole } as Extract<RuntimeEvent, { type: "item.output" }>);
+
+    const token = "sk-ant-secret0123456789TRAIL987654321";
+    const tailAfter = ` safe-status ${"y".repeat(8_170)}`;
+    const lineCrossingToken = `${"a".repeat(9_000)} ${token.slice(0, 12)}${token.slice(12)}${tailAfter}`;
+    out(lineCrossingToken, true);
+    expect(JSON.stringify(last().tail)).not.toContain("TRAIL987654321");
+    expect(last().tail?.[0]).toContain("safe-status");
+
+    clock += TAIL_FRAME_MS;
+    const bearerOpaque = "opaqueBearerSecret987654321";
+    const afterBearer = ` ${bearerOpaque} after-bearer ${"z".repeat(8_150)}`;
+    const lineAtBearerSpace = `${"b".repeat(9_000)} Authorization: Bearer${afterBearer}`;
+    out(lineAtBearerSpace, true);
+    expect(JSON.stringify(last().tail)).not.toContain(bearerOpaque);
+    expect(last().tail?.[0]).toContain("after-bearer");
+
+    clock += TAIL_FRAME_MS;
+    const noSpaceSecret = "sk-ant-nospace1234567890LEAKTAIL";
+    out(`${"x".repeat(9_000)}${noSpaceSecret}${"q".repeat(8_500)}`, true);
+    expect(JSON.stringify(last().tail ?? [])).not.toContain("LEAKTAIL");
+    out("MORELEAKTAIL recovered-ok\n");
+    clock += TAIL_FRAME_MS;
+    vi.advanceTimersByTime(TAIL_FRAME_MS);
+    expect(JSON.stringify(last().tail)).not.toContain("MORELEAKTAIL");
+    expect(last().tail).toEqual(["recovered-ok"]);
+  });
+
   it("forgets a call when it ends, and everything when its turn ends", async () => {
     steps.announce(steps.observe(bash("python3 scrape.py", "a"), false));
     steps.announce(steps.observe(bash("python3 other.py", "b"), false));

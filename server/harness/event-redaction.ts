@@ -7,7 +7,6 @@ import {
   GROUP_GOAL_CONTROL_OPEN,
   parseGroupGoalDecision,
   visibleCoordinatorText,
-  type GroupGoalDecision,
 } from "../group-goal-run.ts";
 import { isSecretName, mask, redactSecrets } from "../redact.ts";
 
@@ -51,7 +50,7 @@ function scrub(value: unknown, botId?: string, name = ""): unknown {
 }
 
 type OpenRequest = Extract<RuntimeEvent, { type: "request.opened" }>;
-type NativeInput = Pick<OpenRequest, "tool" | "summary" | "command" | "commandLine" | "reads">;
+type NativeInput = Pick<OpenRequest, "tool" | "summary" | "command" | "commandLine" | "reads" | "questions">;
 type ToolItemEvent = Extract<RuntimeEvent, { type: "item.started" | "item.updated" }>;
 type NativeToolIdentity = Pick<ToolItemEvent, "title" | "input">;
 type AssistantTextEvent = Extract<RuntimeEvent, { type: "item.completed"; itemType: "assistant_text" }>;
@@ -94,30 +93,23 @@ export function nativeAssistantText(event: AssistantTextEvent): string {
 }
 
 export function safeGoalReply(nativeJoined: string, redactedJoined: string, botId?: string): string {
-  const { decision } = parseGroupGoalDecision(nativeJoined);
+  // Security: scrub raw detail/instruction before the parser's character bounds cut away a PEM END line or token boundary.
+  const { decision } = parseGroupGoalDecision(nativeJoined, {
+    scrubNext: (value) => redactCredentialsInText(value, botId),
+    scrubText: (value) => redactSecretsInPrefix(value, botId),
+  });
   if (!decision) return redactedJoined;
-  const safeDecision: GroupGoalDecision = decision.status === "continue"
-    ? {
-        status: "continue",
-        next: redactCredentialsInText(decision.next, botId),
-        instruction: redactSecretsInText(decision.instruction, botId),
-        ...(decision.detail !== undefined ? { detail: redactSecretsInText(decision.detail, botId) } : {}),
-      }
-    : {
-        status: decision.status,
-        detail: redactSecretsInText(decision.detail, botId),
-      };
   const visible = visibleCoordinatorText(redactedJoined);
-  const envelope = `${GROUP_GOAL_CONTROL_OPEN}${JSON.stringify(safeDecision)}${GROUP_GOAL_CONTROL_CLOSE}`;
+  const envelope = `${GROUP_GOAL_CONTROL_OPEN}${JSON.stringify(decision)}${GROUP_GOAL_CONTROL_CLOSE}`;
   return visible ? `${visible}\n${envelope}` : envelope;
 }
 
 export function redactRuntimeEvent(event: RedactableEvent, botId?: string): RuntimeEvent {
   const clean = scrub(event, botId ?? (event.type === "content.delta" ? event.botId : undefined)) as RedactableEvent;
   if (event.type === "request.opened" && clean.type === "request.opened") {
-    const { tool, command, commandLine, reads } = event;
+    const { tool, command, commandLine, reads, questions } = event;
     const summary = event[nativePermissionSummary] ?? event.summary;
-    nativeInputs.set(clean, { tool, summary, command, commandLine, reads });
+    nativeInputs.set(clean, { tool, summary, command, commandLine, reads, questions });
   } else if (
     (event.type === "item.started" || event.type === "item.updated")
     && event.itemType === "tool"
