@@ -720,6 +720,11 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
   if (ref) return <ThreadLink target={ref} ambiguous={ref.ambiguous}>{children}</ThreadLink>;
   if (address || looksLikeThreadRefUrl(href)) return <span className="break-words">{children}</span>;
+  const chatId = /^\/chat\/([\w-]+)$/.exec(href)?.[1];
+  if (chatId) {
+    const matches = threads.filter((thread) => thread.threadId === chatId);
+    if (matches.length === 1) return <ThreadLink target={matches[0]} ambiguous={false}>{children}</ThreadLink>;
+  }
   const localPath = localFilePath(href);
   if (localPath) {
     const copy = delivered && Object.hasOwn(delivered, fileName(localPath)) ? delivered[fileName(localPath)] : undefined;
@@ -822,8 +827,7 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-// A thread link is "#" directly before a title, or an app link. A heading's "## " never reaches the plugin as text.
-const MAY_LINK_THREAD = /#[^\s#]|openmausbot/i;
+const MAY_LINK_THREAD = /#[^\s#]|openmausbot|\/chat\//i;
 const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
 
 // One plugin list for everything every message shares; a message adds mentions only when it has an "@" and thread
