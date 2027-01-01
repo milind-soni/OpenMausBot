@@ -1,6 +1,37 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { loadUntilReplayQuiet } from "./load-replay.ts";
+import { loadUntilReplayQuiet, restoreAcpSession } from "./load-replay.ts";
+
+describe("ACP resume negotiation", () => {
+  const compatible = { resumeMethod: "resume", resumeFallback: "load" } as const;
+  const advertised = (resume: unknown) => ({ agentCapabilities: { sessionCapabilities: { resume } } });
+
+  it.each([true, {}])("uses resume with the advertised capability %j", async (value) => {
+    const send = vi.fn().mockResolvedValue({});
+    await restoreAcpSession(compatible, advertised(value), send);
+    expect(send.mock.calls).toEqual([["session/resume"]]);
+  });
+
+  it.each([undefined, false, null, "true", []])("uses load without an advertised capability (%j)", async (value) => {
+    const send = vi.fn().mockResolvedValue({});
+    await restoreAcpSession(compatible, advertised(value), send);
+    expect(send.mock.calls).toEqual([["session/load"]]);
+  });
+
+  it("leaves drivers that require resume alone, even when the handshake omits it", async () => {
+    const error = { code: -32601 };
+    const send = vi.fn().mockRejectedValue(error);
+    await expect(restoreAcpSession({ resumeMethod: "resume" }, {}, send)).rejects.toBe(error);
+    expect(send.mock.calls).toEqual([["session/resume"]]);
+  });
+
+  it.each([-32602, -32603, -32000])("does not retry a refused session (%i) via load", async (code) => {
+    const error = { code };
+    const send = vi.fn().mockRejectedValue(error);
+    await expect(restoreAcpSession(compatible, advertised({}), send)).rejects.toBe(error);
+    expect(send.mock.calls).toEqual([["session/resume"]]);
+  });
+});
 
 const QUIET_MS = 2_000;
 

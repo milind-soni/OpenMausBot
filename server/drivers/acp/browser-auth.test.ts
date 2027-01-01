@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { droidFixture } from "../../testing/droid-fixture.ts";
 import { AcpBrowserAuth, type AcpBrowserSignInSpec } from "./browser-auth.ts";
 
 const fakeCli = join(import.meta.dirname, "../../testing/fake-vibe-acp-signin.mjs");
@@ -25,6 +26,117 @@ afterAll(() => {
 });
 
 const soon = { timeout: 10_000, interval: 100 };
+
+describe("Droid browser sign-in", () => {
+  it("pairs only on demand through exec -o acp and removes only the selected home's credentials", async () => {
+    const droid = await droidFixture({ profile: "pair", settings: { modelFavorites: ["second"] } });
+    const { instance, factory, home, calls } = droid;
+    try {
+      expect(instance.authenticationMethod).toBe("browser");
+      expect(calls("authenticate")).toEqual([]);
+      const started = await instance.startAuthentication!();
+      expect(started.phase).toBe("waiting");
+      await expect.poll(async () => (await instance.getAuthentication!(started.flowId!)).phase, soon).toBe("succeeded");
+      expect(calls("authenticate")).toMatchObject([{ argv: ["exec", "-o", "acp"], params: { methodId: "device-pairing" } }]);
+      await expect.poll(() => instance.models.options.map((model) => model.id), soon).toContain("second");
+      expect(existsSync(join(factory, "auth.v2.loginkeychain"))).toBe(true);
+      for (const name of ["auth.v2.file", "auth.v2.keyring"]) writeFileSync(join(factory, name), "fixture");
+      mkdirSync(join(home, ".factory"), { recursive: true });
+      const outside = join(home, ".factory", "auth.v2.file");
+      writeFileSync(outside, "separate");
+      await instance.signOut!();
+      for (const name of ["auth.v2.file", "auth.v2.loginkeychain", "auth.v2.keyring"]) expect(existsSync(join(factory, name))).toBe(false);
+      expect(readFileSync(outside, "utf8")).toBe("separate");
+      expect(JSON.parse(readFileSync(join(factory, "settings.json"), "utf8"))).toEqual({ modelFavorites: ["second"] });
+    } finally {
+      await droid.dispose();
+    }
+  });
+
+  it("refuses an API-key sign-out before removing any login", async () => {
+    const droid = await droidFixture({ apiKey: "fixture" });
+    try {
+      const file = join(droid.factory, "auth.v2.loginkeychain");
+      writeFileSync(file, "paired");
+      await expect(droid.instance.signOut!()).rejects.toThrow("signed in by an API key");
+      expect(readFileSync(file, "utf8")).toBe("paired");
+    } finally {
+      await droid.dispose();
+    }
+  });
+
+  it("does not try factory-api-key if the CLI lacks device pairing", async () => {
+    const droid = await droidFixture({ profile: "legacy" });
+    try {
+      const started = await droid.instance.startAuthentication!();
+      await expect.poll(async () => (await droid.instance.getAuthentication!(started.flowId!)).phase, soon).toBe("failed");
+      expect(droid.calls("authenticate")).toEqual([]);
+    } finally {
+      await droid.dispose();
+    }
+  });
+
+  it("does not short-circuit pairing when a pre-existing auth marker exists before start()", async () => {
+    const gateDir = tempHome();
+    homes.push(gateDir);
+    const gate = join(gateDir, "pair.gate");
+    const droid = await droidFixture({ profile: "pair-hold", pairGate: gate });
+    try {
+      writeFileSync(join(droid.factory, "auth.v2.loginkeychain"), "stale-marker");
+      const started = await droid.instance.startAuthentication!();
+      expect(started.phase).toBe("waiting");
+      expect((await droid.instance.getAuthentication!(started.flowId!)).phase).toBe("waiting");
+      await expect.poll(() => droid.calls("authenticate").length, soon).toBe(1);
+      expect((await droid.instance.getAuthentication!(started.flowId!)).phase).toBe("waiting");
+
+      writeFileSync(gate, "fail");
+      await expect.poll(async () => (await droid.instance.getAuthentication!(started.flowId!)).phase, soon).toBe("failed");
+
+      rmSync(gate, { force: true });
+      const second = await droid.instance.startAuthentication!();
+      await expect.poll(() => droid.calls("authenticate").length, soon).toBe(2);
+      expect((await droid.instance.getAuthentication!(second.flowId!)).phase).toBe("waiting");
+      writeFileSync(gate, "write");
+      await expect.poll(async () => (await droid.instance.getAuthentication!(second.flowId!)).phase, soon).toBe("succeeded");
+    } finally {
+      await droid.dispose();
+    }
+  });
+
+  it("does not succeed pairing when 1 of 2 old auth markers is deleted, and detects same-size rewrites with identical mtimeNs", async () => {
+    const gateDir = tempHome();
+    homes.push(gateDir);
+    const gate = join(gateDir, "pair.gate");
+    const droid = await droidFixture({ profile: "pair-hold", pairGate: gate });
+    try {
+      const oldFile = join(droid.factory, "auth.v2.file");
+      const keychain = join(droid.factory, "auth.v2.loginkeychain");
+      writeFileSync(oldFile, "old-file");
+      writeFileSync(keychain, "old-token");
+      const pinned = new Date(Math.floor(Date.now() / 1000) * 1000);
+      utimesSync(keychain, pinned, pinned);
+      const before = statSync(keychain, { bigint: true });
+
+      const started = await droid.instance.startAuthentication!();
+      await expect.poll(() => droid.calls("authenticate").length, soon).toBe(1);
+      expect((await droid.instance.getAuthentication!(started.flowId!)).phase).toBe("waiting");
+
+      // Deleting 1 of 2 pre-existing markers leaves the other untouched and must not succeed pairing.
+      rmSync(oldFile, { force: true });
+      expect((await droid.instance.getAuthentication!(started.flowId!)).phase).toBe("waiting");
+
+      // A same-size rewrite whose mtime is restored still advances ctimeNs and completes pairing.
+      writeFileSync(keychain, "new-token");
+      utimesSync(keychain, pinned, pinned);
+      const after = statSync(keychain, { bigint: true });
+      expect(after.size).toBe(before.size);
+      expect(after.mtimeNs).toBe(before.mtimeNs);
+      await expect.poll(async () => (await droid.instance.getAuthentication!(started.flowId!)).phase, soon).toBe("succeeded");
+    } finally {
+      await droid.dispose();
+    }
+  });
+});
 
 function makeAuth(home: string, ready: string, mode?: string): AcpBrowserAuth {
   return new AcpBrowserAuth(spec({ args: [fakeCli] }), {

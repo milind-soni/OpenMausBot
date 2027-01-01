@@ -10,8 +10,9 @@ export interface AcpModelSelection {
   configId: string;
   /** A saved passthrough id that leaves the native session's model unchanged. */
   agentDefault?: string;
-  /** Accept ACP's legacy models state and session/set_model when no model config option exists. */
-  allowLegacy?: boolean;
+  /** With no model option, true selects from the legacy models list. "configure" delegates to configureSession
+   * even when the CLI provides no model list. */
+  allowLegacy?: boolean | "configure";
   /** Ids a successful set confirms by leaving `currentValue` unset. Every other id still needs the string. */
   unsetIds?: readonly string[];
 }
@@ -54,11 +55,19 @@ export class SessionModelControls {
       && this.input.model() === this.input.selection.agentDefault;
   }
 
-  modelOf(result: any): string | null {
+  private modelOption(result: any) {
     const configId = this.input.selection?.configId ?? "model";
-    if (this.input.selection?.allowLegacy) return acpModelOption(result, configId)?.currentValue ?? null;
-    const option = (Array.isArray(result?.configOptions) ? result.configOptions : [])
+    return (Array.isArray(result?.configOptions) ? result.configOptions : [])
       .find((entry: any) => entry?.id === configId);
+  }
+
+  modelOf(result: any): string | null {
+    const selection = this.input.selection;
+    if (selection?.allowLegacy === true) return acpModelOption(result, selection.configId)?.currentValue ?? null;
+    const option = this.modelOption(result);
+    if (!option && selection?.allowLegacy === "configure") {
+      return typeof result?.models?.currentModelId === "string" ? result.models.currentModelId : null;
+    }
     return typeof option?.currentValue === "string" ? option.currentValue : null;
   }
 
@@ -121,11 +130,13 @@ export class SessionModelControls {
   }
 
   async select(request: Request, sessionId: string, timeoutMs: number): Promise<string | null> {
+    const selection = this.input.selection;
+    if (selection?.allowLegacy === "configure" && !this.modelOption(this.input.state())) return null;
     const wanted = this.input.model();
     let selected = this.modelOf(this.input.state());
     if (!wanted || this.usesAgentDefault() || wanted === selected) return selected;
-    const configId = this.input.selection?.configId ?? "model";
-    const option = this.input.selection?.allowLegacy ? acpModelOption(this.input.state(), configId) : undefined;
+    const configId = selection?.configId ?? "model";
+    const option = selection?.allowLegacy === true ? acpModelOption(this.input.state(), configId) : undefined;
     if (option && option.configId === undefined) {
       if (!option.options.some((entry) => entry.id === wanted)) {
         throw new Error(`${this.input.displayName} does not advertise model ${wanted}`);
@@ -194,7 +205,7 @@ export function pickSessionModel(
   const accountModels = support.sessionModelEnv && !session.launchModel && offered.length ? new Set(offered) : null;
   // A process missing a catalog model predates the catalog: ask it and respawn when it refuses, never run another (the catalog holds picker ids; `wanted` may be the resolved wire id, so check both).
   const catalogListsModel = catalog.options.some((option) => option.id === wanted || option.id === requested.model);
-  const staleProcess = Boolean(support.fallbackModel && wanted && !input.ownProcess && offered.length
+  const staleProcess = Boolean(wanted && !input.ownProcess && offered.length
     && !offered.includes(wanted) && catalogListsModel);
   let notice: string | null = null;
   let noticeText: ServerText | undefined;
