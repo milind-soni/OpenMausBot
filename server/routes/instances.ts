@@ -34,6 +34,7 @@ import { busyProviderSelections as busySelections } from "../busy-providers.ts";
 import { updateClaudeCli } from "../claude-update.ts";
 import { appUpdateLock } from "../cli-updates.ts";
 import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
+import { disabledEngineRefusal, isEngineDisabled } from "../disabled-engines.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
@@ -179,7 +180,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     const { req, res, url, path, method, auth, json, readBody } = ctx;
     const claudeSignIn = () => claudeSignInForRequest(req, auth, deps.env ?? process.env, (deps.teamHomes ?? (() => engineHomes.active()))());
     if (method === "GET" && path === "/api/instances/hidden") {
-      const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true);
+      const hidden = Object.entries(persistableInstanceConfigs(cfg)).filter(([, entry]) => entry.hidden === true && !isEngineDisabled(entry.driver, cfg));
       return json(res, 200, { instances: hidden.map(([instanceId, entry]) => ({ instanceId, driverKind: entry.driver, displayName: entry.displayName ?? BUILT_IN_DRIVERS.find((driver) => driver.driverKind === entry.driver)?.metadata.displayName ?? instanceId })) });
     }
     if (method === "GET" && path === "/api/instances") {
@@ -194,6 +195,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
     }
     if (method === "GET" && path === "/api/instances/ollama") {
       if (hostedModels || !ownerOrAdmin(auth)) return json(res, 403, { error: "Only the owner of this server can look for Ollama." });
+      const disabled = disabledEngineRefusal("openai-compat", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const asked = url.searchParams.get("url")?.trim();
       const address = asked ? endpointBaseUrl(asked) : null;
       if (asked && !address) return json(res, 400, { error: "Enter an http or https address, such as http://127.0.0.1:11434." });
@@ -230,6 +233,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
+        const currentEntry = persistableInstanceConfigs(cfg)[instanceIconPatch[1]];
+        const disabled = currentEntry ? disabledEngineRefusal(currentEntry.driver, cfg) : null;
+        if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
         const changed = withInstanceIcon(cfg, instanceIconPatch[1], parsed.data.icon);
         if (!changed.ok) return json(res, 404, { error: `unknown instance "${instanceIconPatch[1]}"` });
         saveConfig({ instances: changed.instances }, { replaceInstances: true });
@@ -241,6 +247,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
 
     if (method === "POST" && path === "/api/instances/chatgpt-accounts") {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+      const disabled = disabledEngineRefusal("codex", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = createClaudeAccountSchema.pick({ displayName: true }).safeParse(await readBody(req, 8192));
       if (!parsed.success) return json(res, 400, { error: "Enter an account name (up to 80 characters)." });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
@@ -260,6 +268,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
 
     if (method === "POST" && path === "/api/instances/openai-compat") {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+      const disabled = disabledEngineRefusal("openai-compat", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = addEndpointSchema.safeParse(await readBody(req, 8192));
       if (!parsed.success) return json(res, 400, { error: "Enter a display name (up to 80 characters), a base URL and an API key." });
       if (fromPairedDevice(req, auth)) {
@@ -291,6 +301,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const codex = path.endsWith("/codex-endpoint");
+      const disabled = disabledEngineRefusal(codex ? "codex" : "claudeAgent", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = (codex ? codexEndpointSchema : claudeEndpointSchema).safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { error: codex ? parsed.error.issues[0]?.message ?? "Check the endpoint settings." : "Enter a name, an http(s) base URL, an API key." });
       if (fromPairedDevice(req, auth) && !phoneMayName(parsed.data.baseUrl)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.address });
@@ -314,6 +326,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       }
       const instanceId = endpointPatch[1];
       const codex = endpointPatch[2] === "codex";
+      const disabled = disabledEngineRefusal(codex ? "codex" : "claudeAgent", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = (codex ? codexEndpointUpdateSchema : claudeEndpointUpdateSchema).safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { error: "Check the address and API key." });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
@@ -346,6 +360,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
+      const disabled = disabledEngineRefusal("claudeAgent", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = claudeBedrockSchema.safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { error: parsed.error.issues[0]?.message ?? "Enter a name, an AWS profile and a region." });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
@@ -366,6 +382,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         return json(res, 415, { error: "content-type must be application/json" });
       }
       const instanceId = bedrockPatch[1];
+      const disabled = disabledEngineRefusal("claudeAgent", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = claudeBedrockUpdateSchema.safeParse(await readBody(req, 16384));
       if (!parsed.success) return json(res, 400, { error: parsed.error.issues[0]?.message ?? "Check the AWS profile, region and models." });
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
@@ -391,6 +409,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) {
         return json(res, 415, { error: "content-type must be application/json" });
       }
+      const disabled = disabledEngineRefusal("claudeAgent", cfg);
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       const parsed = createClaudeAccountSchema.safeParse(await readBody(req, 8192));
       if (!parsed.success) return json(res, 400, { error: "Enter an account name (up to 80 characters) and an optional configuration directory." });
       if (parsed.data.configDir !== undefined && fromPairedDevice(req, auth)) return json(res, 403, { error: PAIRED_DEVICE_REFUSAL.configDir });
@@ -459,6 +479,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         }
         if (action === "refresh-models") {
           const endpoint = persistableInstanceConfigs(cfg)[instanceId];
+          const disabled = endpoint ? disabledEngineRefusal(endpoint.driver, cfg) : null;
+          if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
           if (endpoint && (isClaudeEndpoint(endpoint) || isCodexEndpoint(endpoint))
             && (!hasExplicitModel(endpoint) || (isClaudeEndpoint(endpoint) && isGatewayEndpoint(endpoint) && url.searchParams.get("discover") === "1"))) {
             if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
@@ -580,6 +602,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const cli = typeof body?.cli === "string" ? body.cli.trim() : "";
       if (!cli || /[\n\r]/.test(cli)) return json(res, 400, { error: "cli must be a non-empty path" });
       const driver = typeof body?.driver === "string" ? BUILT_IN_DRIVERS.find((d) => d.driverKind === body.driver) : undefined;
+      const disabled = driver ? disabledEngineRefusal(driver.driverKind, cfg) : null;
+      if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       // testCliBinary uses a credential-redacted environment, so wrapper arguments cannot read inherited secrets.
       const probe = await testCliBinary(cli, driver);
       return json(res, 200, probe);
@@ -654,6 +678,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
         const instances = persistableInstanceConfigs(result.config);
         if (!result.ok || !Object.hasOwn(instances, instanceId)) return json(res, 404, { error: `unknown instance "${instanceId}"` });
         const entry = instances[instanceId];
+        const disabled = disabledEngineRefusal(entry.driver, cfg);
+        if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
         if ((body.configDir !== undefined && entry.driver !== "claudeAgent") || (body.displayName !== undefined && !["claudeAgent", "codex", "antigravityAgent"].includes(entry.driver))) {
           return json(res, 400, { error: "Account settings are available for Claude, ChatGPT and Google Gemini (Antigravity) accounts only." });
         }
@@ -746,6 +772,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       try {
         const instances = persistableInstanceConfigs(cfg);
         if (!Object.hasOwn(instances, instanceId)) return json(res, 404, { error: "unknown instance" });
+        const disabled = disabledEngineRefusal(instances[instanceId].driver, cfg);
+        if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
         const addedChatgpt = instances[instanceId].driver === "codex" && instanceId.startsWith("chatgpt-");
         const addedAntigravity = instances[instanceId].driver === "antigravityAgent" && instanceId.startsWith("antigravity-");
         if (!addedChatgpt && !addedAntigravity && !isCodexEndpoint(instances[instanceId]) && !isAddedEndpoint(instanceId, instances[instanceId]) && (instances[instanceId].driver !== "claudeAgent" || instanceId === "claude")) {

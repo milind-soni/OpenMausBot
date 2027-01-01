@@ -122,6 +122,8 @@ export interface EngineUpdaterOptions {
   switchWait?: { forMs: number; everyMs: number };
   /** Where turns on an engine wait while its copy switches. */
   gate?: EngineGate;
+  /** Disabled driver kinds: never checked, installed, updated or listed. */
+  disabled?: () => ReadonlySet<string>;
 }
 
 interface EngineState {
@@ -202,6 +204,10 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   let running: Promise<void> | null = null;
   const lastOutcome = new Map<string, Outcome>();
   const knownLatest = new Map<string, string>();
+  const activePlans = () => {
+    const off = options.disabled?.();
+    return off?.size ? options.plans.filter((plan) => !off.has(plan.driverKind)) : options.plans;
+  };
 
   const save = () => {
     try {
@@ -396,7 +402,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     await steps.sweep(baseDir).catch(() => {});
     let waiting = false;
     let changed = false;
-    for (const plan of options.plans) {
+    for (const plan of activePlans()) {
       const engine = state.engines[plan.driverKind] ?? {};
       if (!force && engine.retryAt !== undefined && engine.retryAt > now()) continue;
       let outcome: Outcome;
@@ -432,10 +438,14 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   }
 
   const dueAt = (): number => {
-    if (!passed) return startedAt + (options.plans.some(unusable) ? 0 : ENGINE_UPDATE_START_DELAY_MS);
+    if (!passed) return startedAt + (activePlans().some(unusable) ? 0 : ENGINE_UPDATE_START_DELAY_MS);
     const times = [(state.checkedAt ?? startedAt) + ENGINE_UPDATE_EVERY_MS];
     if (busyRetryAt !== null) times.push(busyRetryAt);
-    for (const engine of Object.values(state.engines)) if (engine.failures && engine.retryAt !== undefined) times.push(engine.retryAt);
+    const off = options.disabled?.();
+    for (const [driverKind, engine] of Object.entries(state.engines)) {
+      if (off?.has(driverKind)) continue;
+      if (engine.failures && engine.retryAt !== undefined) times.push(engine.retryAt);
+    }
     return Math.min(...times);
   };
 
@@ -470,7 +480,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
 
   async function engines({ fresh = false } = {}): Promise<EngineUpdateRow[]> {
     const rows: EngineUpdateRow[] = [];
-    for (const plan of options.plans) {
+    for (const plan of activePlans()) {
       const copy = installedVersion(plan);
       const managed = !copy && plan.managed?.versions ? await plan.managed.versions().catch(() => null) : null;
       const current = copy ?? managed?.current;
@@ -494,6 +504,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     engines,
     dueAt,
     shown(driverKind, running) {
+      if (options.disabled?.().has(driverKind)) return {};
       const engine = state.engines[driverKind];
       if (!engine?.updatedTo || engine.updatedAt === undefined || now() - engine.updatedAt >= SHOW_UPDATED_MS) return {};
       const versions = engine.updatedVersions ?? [engine.updatedTo];

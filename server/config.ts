@@ -40,7 +40,7 @@ import { browserEngineConfigSchema, browserEnginePatchSchema, browserProfileSche
 export type { BrowserProfile } from "./browser/config.ts";
 import { roomContextSettings } from "./room-context-settings.ts"; import { customerCapsSchema, usageCapsSchema, type CustomerCapsConfig, type UsageCapsConfig } from "./usage-caps-config.ts";
 import { sellPricesSchema, storedSellPricesSchema, type SellPrices } from "./prices.ts";
-import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts"; import { postTurnHookSchema } from "./post-turn-hook.ts";
+import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts"; import { postTurnHookSchema } from "./post-turn-hook.ts"; import { isEngineDisabled, withoutDisabledEngines, withPreservedDisabledInstances } from "./disabled-engines.ts";
 export * from "./local-vm-settings.ts";
 export * from "./vps-config.ts";
 
@@ -377,7 +377,7 @@ const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers:
   .extend({ threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional(), decider: deciderPatchSchema.optional(), postTurnHook: postTurnHookSchema.nullable().optional(), ...configSwitchesPatchShape }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
-export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls" | "attachmentsMaxBytes"> {
+export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls" | "attachmentsMaxBytes" | "disabledEngines"> {
   customDomain?: string;
   signIn?: { admins?: string[]; members?: string[] };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
@@ -600,8 +600,8 @@ export function sharedComputersEnabled(cfg: AppConfig): boolean { return cfg.fea
 /** A self-hosted server's own admin pairings may lend their computer unless this is false (each desktop asks its person first). */
 export function ownerLendingEnabled(cfg: AppConfig): boolean { return cfg.features?.sharedComputers !== false; }
 
-export function claudeUserMcpEnabled(cfg: Pick<AppConfig, "features">): boolean {
-  return cfg.features?.claudeUserMcp === true;
+export function claudeUserMcpEnabled(cfg: Pick<AppConfig, "features" | "disabledEngines">): boolean {
+  return !isEngineDisabled("claudeAgent", cfg) && cfg.features?.claudeUserMcp === true;
 }
 
 export function engineLaunches(configs: InstanceConfigMap, env: Record<string, string | undefined> = process.env): Record<string, unknown> {
@@ -855,7 +855,7 @@ export function saveConfig(
   keepImageModels();
   if (checkedPatch.vps !== undefined) disk.vps = normalizeVpsConfig(checkedPatch.vps, disk.vps);
   // vpsServers is kept even when empty: the running config is updated by Object.assign, which cannot drop a key.
-  for (const key of ["language", "computerName", "everyBotRules", "vpsServers", "teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes"] as const) if (checkedPatch[key] === null) delete disk[key]; else if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key] as JsonValue;
+  for (const key of ["language", "computerName", "everyBotRules", "vpsServers", "teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "disabledEngines"] as const) if (checkedPatch[key] === null) delete disk[key]; else if (checkedPatch[key] !== undefined) disk[key] = checkedPatch[key] as JsonValue;
   if (checkedPatch.customDomain !== undefined) disk.customDomain = checkedPatch.customDomain;
   if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
   // Replace the section so clearing a backup cannot revive the old selection.
@@ -986,7 +986,7 @@ export function persistableInstanceConfigs(cfg: AppConfig): InstanceConfigMap {
     if (config !== undefined) entry.config = structuredClone(config);
     else delete entry.config;
   }
-  return map;
+  return withPreservedDisabledInstances(map, cfg);
 }
 
 interface InstanceCliUpdate {
@@ -1085,13 +1085,13 @@ function injectedEnvironment(cfg: AppConfig, instanceId: string, driver: string)
 
 export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
   const configured = cfg.instances && Object.keys(cfg.instances).length ? cfg.instances : null;
-  const map: InstanceConfigMap = withoutComputerEngine(configured ? { ...configured } : { ...DEFAULT_FLEET });
+  const map: InstanceConfigMap = withoutDisabledEngines(withoutComputerEngine(configured ? { ...configured } : { ...DEFAULT_FLEET }), cfg);
   if (
     configured &&
     (Object.hasOwn(configured, "claude") || Object.hasOwn(configured, "grok") || Object.hasOwn(configured, "grokBuild") || Object.hasOwn(configured, "codex"))
   ) {
     for (const [id, entry] of Object.entries(PRODUCT_FLEET_ADDITIONS)) {
-      if (!Object.hasOwn(map, id)) map[id] = { ...entry };
+      if (!Object.hasOwn(map, id) && !isEngineDisabled(entry.driver, cfg)) map[id] = { ...entry };
     }
   }
   // Re-applied on every load so the openai/openrouter instances never fall back to the shared key and URL.

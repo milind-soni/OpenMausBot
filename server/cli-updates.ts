@@ -12,6 +12,7 @@ import { basename, join } from "node:path";
 import type { CliUpdateRow } from "../shared/cli-update.ts";
 import { cliProbeEnvironment } from "./cli-probe.ts";
 import { DATA_DIR } from "./config.ts";
+import { currentDisabledEngines } from "./disabled-engines.ts";
 import { busyProviderSelections, type BusyProviderDeps } from "./busy-providers.ts";
 import type { AnyProviderDriver, ProviderInstance, ProviderSnapshot } from "./contracts.ts";
 import { engineGate, type EngineGate } from "./engine-gate.ts";
@@ -283,6 +284,7 @@ export interface CliUpdatesOptions {
   lock?: UpdateLock;
   sleep?(ms: number): Promise<void>;
   now?(): number;
+  disabled?(): ReadonlySet<string>;
 }
 
 export interface UpdateLock {
@@ -368,8 +370,10 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
   const installed = new Map<string, string>();
 
   const groups = (): Group[] => {
+    const off = options.disabled?.();
     const byKey = new Map<string, Group>();
     for (const instance of options.instances()) {
+      if (off?.has(instance.driverKind)) continue;
       const plan = plans.get(instance.driverKind);
       const current = cliVersionOf(instance.version);
       if (!plan || !instance.cli || !current) continue;
@@ -478,8 +482,12 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
       const found = groups();
       await Promise.all([...new Set(found.map((group) => group.feed))].map((pkg) => ask(pkg, fresh)));
       // An update's row stays while its AI's status is read again after it.
+      const off = options.disabled?.();
       const keys = new Set(found.map((group) => group.key));
-      const ended = [...jobs.keys()].filter((key) => !keys.has(key)).flatMap((key) => liveJob(key)?.group ?? []);
+      const ended = [...jobs.keys()].filter((key) => !keys.has(key)).flatMap((key) => {
+        const group = liveJob(key)?.group;
+        return group && !off?.has(group.plan.driverKind) ? [group] : [];
+      });
       return [...found, ...ended].flatMap((group) => rowOf(group) ?? []);
     },
     async start(key) {
@@ -562,6 +570,7 @@ export function cliUpdatesFor(deps: {
     get(instanceId: string): Pick<ProviderInstance, "adapter"> | null;
   };
   busy: BusyProviderDeps;
+  disabled?(): ReadonlySet<string>;
   updated(): void;
 }): CliUpdates {
   return createCliUpdates({
@@ -571,6 +580,7 @@ export function cliUpdatesFor(deps: {
       return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.version ?? null };
     }),
     ...(sealedFixture() ? { latest: async () => null } : {}),
+    disabled: deps.disabled ?? currentDisabledEngines,
     busy: (instanceIds) => busyProviderSelections(deps.busy).find(({ selection }) => instanceIds.includes(selection.instanceId))?.botName ?? null,
     stop: async (instanceIds) => { await Promise.allSettled(instanceIds.map((id) => deps.registry.get(id)?.adapter.stopAll())); },
     updated: deps.updated,
