@@ -1,10 +1,11 @@
 // Grok Build: the official `@cursor/sdk` agent, run in an engine process of its own (bridge.ts) that speaks ACP, so
 // OpenMausBot's ACP runtime drives it like its other engines. The sign-in is the SDK's own login, kept per instance.
-import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, ProviderSnapshot, SendTurnInput } from "../../contracts.ts";
 import { parseToolScope, type ToolScope } from "../../../shared/tool-scope.ts";
+import { renameWithRetry } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import { duckdbDirectory } from "../../data/engine.ts";
 import { resolveProxy } from "../../proxy-paths.ts";
@@ -15,6 +16,7 @@ import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
 import { AcpReportedFailure } from "../acp/failure-words.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { isCorruptCheckpointError } from "./agent-store.ts";
+import { rmSyncWithRetry } from "./fs-retry.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
@@ -98,7 +100,7 @@ export function grokBuildSpawnArgs(config: AcpConfig, turn: SendTurnInput, catal
 
 /** The SDK's own tool options for a selection. `disallowedTools` removes the built-in tools the selection names;
  * `tools` lists what stays once a selection narrows built-ins at all, with the `mcp` group for the servers this turn
- * mounts, which the harness gates itself. The SDK rejects a name it does not know (Cursor SDK 1.5.3), so a wrong name
+ * mounts, which the harness gates itself. The SDK rejects a name it does not know (Cursor SDK 1.7.0), so a wrong name
  * stops the turn instead of passing. */
 export function grokBuildToolOptions(scope: unknown, hasMcp: boolean): { tools?: string[]; disallowedTools?: string[] } {
   const parsed = parseToolScope(scope);
@@ -144,7 +146,7 @@ function deviceSignIn(): DeviceSignIn {
       const pending = pendingCredentialPath(directory);
       const read = readCredentialFile(pending);
       if (!read || read === "unknown") return false;
-      renameSync(pending, credentialPath(directory));
+      renameWithRetry(pending, credentialPath(directory));
       return true;
     },
     signInState: (env) => env.OMB_GROK_BUILD_DIR ? new GrokBuildCredentials(env.OMB_GROK_BUILD_DIR, () => ({})).signInState() : "unknown",
@@ -277,7 +279,7 @@ export const GrokBuildDriver: ProviderDriver<AcpConfig> = {
       },
       onAuthenticated: async () => { await base.refreshModels?.(); },
     });
-    const dropPending = () => rmSync(pendingCredentialPath(directory), { force: true });
+    const dropPending = () => rmSyncWithRetry(pendingCredentialPath(directory));
     return {
       ...base,
       get models() { return base.models; },

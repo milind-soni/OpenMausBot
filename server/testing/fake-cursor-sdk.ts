@@ -10,8 +10,9 @@
 //   FAKE_GROK_BUILD_STEER      "complete_delivered" | "revert_to_followup": what run.steer answers
 //   FAKE_GROK_BUILD_LOGIN_MS   how long the login waits before it mints its key (default 50)
 //   FAKE_GROK_BUILD_LOGIN_FAIL the login throws this message
-import { appendFileSync, existsSync } from "node:fs";
+import fs, { appendFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 
 type Delta = Record<string, unknown> & { type: string };
 
@@ -162,6 +163,24 @@ export const Agent = {
   },
 };
 
+function simulateWindowsLogin(busyRenames: number, busyRemoves: number): void {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const rename = fs.renameSync;
+  const rm = fs.rmSync;
+  fs.chmodSync = () => { throw new Error("Unexpected chmod on Windows"); };
+  fs.renameSync = (from, to) => {
+    log({ call: "rename" });
+    if (busyRenames-- > 0) throw Object.assign(new Error("pending file busy"), { code: "EBUSY" });
+    rename(from, to);
+  };
+  fs.rmSync = (target, options) => {
+    log({ call: "rm" });
+    if (busyRemoves-- > 0) throw Object.assign(new Error("staged file busy"), { code: "EPERM" });
+    rm(target, options);
+  };
+  syncBuiltinESMExports();
+}
+
 export const Cursor = {
   auth: {
     async login(options: { store?: { save(credentials: unknown): Promise<void> } | null; onLoginUrl?: (url: string) => void; openBrowser?: unknown; apiKeyName?: unknown }) {
@@ -170,6 +189,9 @@ export const Cursor = {
       await delay(Number(process.env.FAKE_GROK_BUILD_LOGIN_MS ?? 50));
       if (process.env.FAKE_GROK_BUILD_LOGIN_FAIL) throw new NamedError("CursorSdkError", process.env.FAKE_GROK_BUILD_LOGIN_FAIL);
       const credentials = { version: 1, backendUrl: "https://api2.cursor.sh", apiKey: "key_fake_minted_9z9z", email: "person@example.com", apiKeyExpiresAtMs: Date.now() + 86_400_000, createdAtMs: Date.now() };
+      const busy = process.env.FAKE_GROK_BUILD_LOGIN_WIN32_BUSY;
+      const busyRm = process.env.FAKE_GROK_BUILD_LOGIN_WIN32_RM_BUSY;
+      if (busy || busyRm) simulateWindowsLogin(Number(busy ?? 0), Number(busyRm ?? 0));
       await options.store?.save(credentials);
       return { apiKey: credentials.apiKey, email: credentials.email, apiKeyExpiresAtMs: credentials.apiKeyExpiresAtMs };
     },
