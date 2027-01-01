@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, MessageSquare, Plus, Search } from "lucide-react";
 
+import { OpenBesideButton } from "../OpenBesideButton";
 import { cn } from "@/lib/cn";
 import { activeLocale, t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
@@ -284,13 +285,14 @@ function ThreadRows({ label, children }: { label: string; children: ReactNode })
   return <div role="list" aria-label={label} className={cn("flex flex-col gap-px", PANEL_ROW_LOOK)}>{children}</div>;
 }
 
-function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartRename, onFinishRename }: {
+function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartRename, onFinishRename, onOpenBeside }: {
   task: PanelThread;
   current: boolean;
   now: number;
   renaming: boolean;
   rowProps: ThreadRenameRowProps;
   onSelect: (task: PanelThread, clicks: number) => void;
+  onOpenBeside?: () => void;
   onStartRename?: () => void;
   onFinishRename: (title: string | null, refocus?: boolean) => void;
 }) {
@@ -307,10 +309,10 @@ function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartR
     );
   }
   return (
-    <div role="listitem">
+    <div role="listitem" className="group/thread flex items-center">
     <button {...rowProps} type="button" data-conversation={task.threadId} aria-current={current || undefined}
       onClick={(event) => onSelect(task, "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch" ? 0 : event.detail)} onDoubleClick={onStartRename}
-      className={cn(rowCls, "min-h-0 w-full rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}>
+      className={cn(rowCls, "min-h-0 min-w-0 flex-1 rounded-lg px-2.5 py-2 text-start", current ? "bg-ink/[0.06]" : "hover:bg-ink/[0.03]")}>
       <RowIcon icon={MessageSquare} />
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <span className="truncate text-[14px] font-medium text-ink" title={title}>{title}</span>
@@ -319,13 +321,14 @@ function ThreadLine({ task, current, now, renaming, rowProps, onSelect, onStartR
         : isWorking(task) ? <span data-thread-status="" data-thread-working="" className="shrink-0 text-[12px] text-success">{t("chat.activity.working")}</span>
         : when && <time dateTime={new Date(at).toISOString()} className="shrink-0 text-[12px] tabular-nums text-ink-tertiary">{when}</time>}
     </button>
+    {onOpenBeside && <OpenBesideButton title={title} onOpen={onOpenBeside} />}
     </div>
   );
 }
 
 export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: SimplePageId) => void }) {
   const dispatch = useStoreDispatch();
-  const { conversations, ended, archived, phone, select } = useBotThreads(bot);
+  const { conversations, ended, archived, phone, select, drafting } = useBotThreads(bot);
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelSelection = useCallback(() => {
     clearTimeout(pending.current);
@@ -368,6 +371,7 @@ export function BotConversations({ bot, onOpen }: { bot: Bot; onOpen: (page: Sim
         <div role="list" aria-label={title} className="px-1">
           {shown.map((task) => (
             <ThreadLine key={task.threadId} task={task} current={task.threadId === bot.threadId} now={now}
+              onOpenBeside={!phone && (drafting || (task.threadId !== bot.threadId && task.threadId !== bot.switchingTo)) ? () => { cancelSelection(); threadRowActions(bot.id, dispatch).onOpenBeside(task); } : undefined}
               renaming={list.renamingKey === task.threadId} rowProps={list.rowProps(task)} onSelect={choose}
               onStartRename={canRenameBotThread(bot, task) ? () => { cancelSelection(); list.startRename(task); } : undefined}
               onFinishRename={(next, refocus) => list.finishRename(task, next, refocus, (value) => dispatch({ type: "renameTask", botId: bot.id, threadId: task.threadId, title: value }))} />

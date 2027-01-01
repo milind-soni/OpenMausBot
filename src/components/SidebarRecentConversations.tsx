@@ -1,3 +1,5 @@
+import { OpenBesideButton } from "./OpenBesideButton";
+import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { useMemo, useState } from "react";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { CheckCircle2, ChevronDown, Zap } from "lucide-react";
@@ -39,6 +41,8 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
   onOpen: (target: ThreadTarget) => void;
 }) {
   const dispatch = useStoreDispatch();
+  const wide = useMediaQuery(SIDEBAR_INLINE, true);
+  const drafting = useStoreSelector((state) => state.newChat?.botId);
   const openRoomThread = useStoreSelector((state) => state.forkPanel?.kind === "group" && state.forkPanel.ownerId === selectedId ? state.forkPanel.threadId : null);
   const queued = useStoreSelector((state) => state.pendingQueued);
   const [expanded, setExpanded] = useState(true);
@@ -114,11 +118,12 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
                   : { type: "renameTask", botId: owner.id, threadId: task.threadId, title }))} />
             </div>;
           }
-          return <button key={key} {...list.rowProps(entry)} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
+          return <div key={key} className="group/thread flex items-center">
+          <button {...list.rowProps(entry)} type="button" data-sidebar-recent-thread={task.threadId} data-sidebar-recent-status={status}
             aria-current={current ? "page" : undefined} title={`${title} · ${owner.name} · ${activity}${stamp ? " · " + stamp : ""}`}
             onClick={() => onOpen({ botId: owner.id, threadId: task.threadId })}
             {...readAheadIntent(owner.id, task.threadId)}
-            className={cn(ROW_CLASS, current && rowSelectedSurface)}>
+            className={cn(ROW_CLASS, "min-w-0 flex-1", current && rowSelectedSurface)}>
             <span className="grid w-8 shrink-0 place-items-center"><Icon size={14} aria-hidden="true" className={colorClass} /></span>
             <span className={cn("min-w-0 flex-1", active && !compact && "py-1")}>
               <span className="flex items-center gap-1.5">
@@ -130,7 +135,10 @@ export function SidebarRecentConversations({ bots, groups, routineRuns, viewerEm
                 {stamp && <time dateTime={new Date(at).toISOString()} title={stamp}>{threadUpdatedLabel(at, now)}</time>}
               </span> : <span className="sr-only">{label}</span>}
             </span>
-          </button>;
+          </button>
+          {wide && !("memberIds" in owner) && !(selectedId === owner.id && drafting !== owner.id && (task.threadId === owner.threadId || task.threadId === owner.switchingTo)) &&
+            <OpenBesideButton title={title} onOpen={() => dispatch({ type: "openForkPanel", kind: "bot", ownerId: owner.id, threadId: task.threadId, beside: true, focusComposer: true })} />}
+          </div>;
         })}
         {runs.map(({ owner, task }) => (
           <button key={task.threadId} type="button" data-sidebar-recent-run={task.threadId}

@@ -1,6 +1,7 @@
 import type { Action, Bot, Group, Message } from "@/state/store";
 
 export interface ComposerProps {
+  inPanel?: boolean;
   bot?: Bot;
   group?: Group;
   members?: Bot[];
