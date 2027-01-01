@@ -1,4 +1,4 @@
-75288 bodies; each one not listed: null
+76155 bodies; each one not listed: null
 {"name":"anthropicApiKey","value":"k","options":{"everyClaudeBot":false}}	{"anthropic":{"key":"k","everyClaudeBot":false}}
 {"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test/v1"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 {"name":"openaiCompatApiKey","value":"k","options":{"url":"https://llm.example.test"}}	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
@@ -98,6 +98,11 @@
 {"name":"cartesiaTtsKey","value":" "}	{"tts":{"cartesiaKey":" "}}
 {"name":"cartesiaTtsKey","value":"https://llm.example.test/v1"}	{"tts":{"cartesiaKey":"https://llm.example.test/v1"}}
 {"name":"cartesiaTtsKey","value":"http://192.168.1.5/v1"}	{"tts":{"cartesiaKey":"http://192.168.1.5/v1"}}
+{"name":"murfTtsKey","value":"k"}	{"tts":{"murfKey":"k"}}
+{"name":"murfTtsKey","value":""}	{"tts":{"murfKey":""}}
+{"name":"murfTtsKey","value":" "}	{"tts":{"murfKey":" "}}
+{"name":"murfTtsKey","value":"https://llm.example.test/v1"}	{"tts":{"murfKey":"https://llm.example.test/v1"}}
+{"name":"murfTtsKey","value":"http://192.168.1.5/v1"}	{"tts":{"murfKey":"http://192.168.1.5/v1"}}
 {"name":"jevApiKey","value":"k"}	{"decider":{"key":"k"}}
 {"name":"jevApiKey","value":""}	{"decider":{"key":""}}
 {"name":"jevApiKey","value":" "}	{"decider":{"key":" "}}

@@ -114,6 +114,7 @@ beforeAll(async () => {
       if (!req.headers.authorization?.startsWith("Bearer fx-cartesiaTts-") || !req.headers["cartesia-version"]) return reply(401, {});
       return reply(200, { data: [], has_more: false });
     }
+    if (url.startsWith("/murf/v1/speech/voices")) return String(req.headers["api-key"]).startsWith("fx-murfTts-") ? reply(200, []) : reply(403, {});
     if (url.startsWith("/eleven/voices")) return reply(200, { voices: [] });
     if (url.startsWith("/fish/model")) return reply(200, { items: [], total: 0 });
     return reply(404, { error: "not in the stand-in" });
@@ -133,14 +134,15 @@ beforeAll(async () => {
     OMB_ELEVENLABS_API: `${origin}/eleven`, OMB_FISH_AUDIO_API: `${origin}/fish`, OMB_POSTIZ_CLOUD_URL: `${origin}/postiz`,
   };
   const log = openSync(fixture.info.logPath, "a", 0o600);
-  const cartesiaStub = `data:text/javascript,${encodeURIComponent(`
+  const providerStub = `data:text/javascript,${encodeURIComponent(`
     const realFetch = globalThis.fetch;
     globalThis.fetch = (input, init) => {
       const url = new URL(String(input));
       if (url.origin === "https://api.cartesia.ai") return realFetch(${JSON.stringify(`${origin}/cartesia`)} + url.pathname + url.search, init);
+      if (url.origin === "https://api.murf.ai") return realFetch(${JSON.stringify(`${origin}/murf`)} + url.pathname + url.search, init);
       return realFetch(input, init);
     };`)}`;
-  server = spawn(process.execPath, ["--import", cartesiaStub, ...verificationServerArgs(env)], { cwd: fileURLToPath(ROOT), env, stdio: ["ignore", log, log] });
+  server = spawn(process.execPath, ["--import", providerStub, ...verificationServerArgs(env)], { cwd: fileURLToPath(ROOT), env, stdio: ["ignore", log, log] });
   closeSync(log);
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
@@ -162,7 +164,7 @@ it("saves every kind of credential, reads it back and shows it masked to its las
   setLocale("en");
   expect(saveds.map((entry) => entry.id)).toEqual([
     "openai", "anthropic", "xai", "openrouter", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "deepseek", "opencodeGo", "openaiCompat",
-    "liveKey", "elevenlabs", "geminiTts", "fishAudio", "cartesiaTts", "box", "composio", "treg", "postiz", "hindsight", "jev", "openrouterHelper", "workersAi", "imageOpenai", "imageCustom",
+    "liveKey", "elevenlabs", "geminiTts", "fishAudio", "cartesiaTts", "murfTts", "box", "composio", "treg", "postiz", "hindsight", "jev", "openrouterHelper", "workersAi", "imageOpenai", "imageCustom",
   ]);
   for (const storage of ["", "?secretStorage=external"]) {
     for (const entry of saveds) {
@@ -190,7 +192,7 @@ it("saves every kind of credential, reads it back and shows it masked to its las
     }
   }
   expect(stubCalls).toEqual(expect.arrayContaining([
-    "GET /v1/default/banks", "GET /sandboxes", "POST /composio/tool_router/session", "GET /eleven/voices", "GET /fish/model", "GET /cartesia/voices", "POST /jev/v1/systemone", "POST /alpha/decisions", "POST /postiz/mcp",
+    "GET /v1/default/banks", "GET /sandboxes", "POST /composio/tool_router/session", "GET /eleven/voices", "GET /fish/model", "GET /cartesia/voices", "GET /murf/v1/speech/voices", "POST /jev/v1/systemone", "POST /alpha/decisions", "POST /postiz/mcp",
   ]));
 }, hostTimeout(180_000));
 

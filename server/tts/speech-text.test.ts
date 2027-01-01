@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 
-import { narrateTool, speakable, toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "./speech-text.ts";
+import { narrateTool, speakable, splitForRequests, toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "./speech-text.ts";
+
+describe("splitForRequests", () => {
+  it("cuts at sentence ends, packs each request and loses nothing", () => {
+    expect(splitForRequests("Short. Text.", 20)).toEqual(["Short. Text."]);
+    expect(splitForRequests("One here. Two here. Three here.", 20)).toEqual(["One here. Two here.", "Three here."]);
+  });
+
+  it("keeps a sentence over the limit, spaced or not, within it", () => {
+    for (const text of ["word ".repeat(50).trim(), "\u6587".repeat(250), "a".repeat(250), "\u{1F469}\u200D\u{1F4BB}".repeat(50)]) {
+      const parts = splitForRequests(text, 40);
+      expect(parts.every((part) => part.length <= 40)).toBe(true);
+      expect(parts.join("").replaceAll(" ", "")).toBe(text.replaceAll(" ", ""));
+    }
+  });
+});
 
 describe("speakable", () => {
   it("names a code block instead of reading it", () => {

@@ -37,6 +37,7 @@ function ttsServiceName(provider: TtsProvider, windows: boolean): string {
     case "gemini": return "Gemini";
     case "deepseek": return "DeepSeek";
     case "cartesia": return "Cartesia";
+    case "murf": return "Murf";
   }
 }
 

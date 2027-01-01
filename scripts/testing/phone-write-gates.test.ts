@@ -24,7 +24,7 @@ const SECTIONS = [
   "toString", "constructor", "__proto__", "hasOwnProperty", "", "Profile", "profile ", "0",
 ];
 const FIELDS = [
-  "key", "apiKey", "token", "customKey", "customApiKey", "geminiKey", "fishKey", "cartesiaKey", "openrouterKey", "workersAiToken",
+  "key", "apiKey", "token", "customKey", "customApiKey", "geminiKey", "fishKey", "cartesiaKey", "murfKey", "openrouterKey", "workersAiToken",
   "url", "baseUrl", "customUrl", "model", "headers", "providerKeys", "everyClaudeBot", "enabled", "bank", "replaceMemory",
   "avatarUrl", "aboutMe", "name", "email",
   "offTheGrid", "usageData", "dailyCheckin", "offTheGridForcedBy",

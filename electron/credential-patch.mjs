@@ -29,6 +29,7 @@ export const CREDENTIAL_PATCH = {
   fishAudioKey: (value) => ({ tts: { fishKey: value } }),
   geminiTtsKey: (value) => ({ tts: { geminiKey: value } }),
   cartesiaTtsKey: (value) => ({ tts: { cartesiaKey: value } }),
+  murfTtsKey: (value) => ({ tts: { murfKey: value } }),
   jevApiKey: (value) => ({ decider: { key: value } }),
   openrouterDeciderKey: (value) => ({ decider: { openrouterKey: value } }),
   workersAiToken: (value) => ({ decider: { workersAiToken: value } }),

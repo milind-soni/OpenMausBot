@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { MPEG1_HEADER, mp3Bytes, mpegFrames, wavBytes } from "../testing/audio-fixtures.ts";
-import { AUDIO_FORMATS, audioSeconds, mp3Seconds } from "./audio-length.ts";
+import { AUDIO_FORMATS, audioSeconds, joinMp3, mp3Seconds } from "./audio-length.ts";
 
 const MP3 = AUDIO_FORMATS["audio/mpeg"]!;
 const WAV = AUDIO_FORMATS["audio/wav"]!;
@@ -31,6 +31,17 @@ describe("an MP3's length from its frames", () => {
     expect(mp3Seconds(Buffer.concat([mp3Bytes(10), mp3Bytes(1).subarray(0, 200)]))).toBeCloseTo((10 * 1152) / 44100, 6);
     expect(mp3Seconds(wavBytes(1))).toBeUndefined();
     expect(mp3Seconds(Buffer.alloc(0))).toBeUndefined();
+  });
+});
+
+describe("joining MP3 clips", () => {
+  it("leaves out each clip's own tag and Info frame, so the whole has the clips' total length", () => {
+    const tag = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 0]);
+    const info = mpegFrames(MPEG1_HEADER, 417, 1);
+    info.write("Info", 4 + 32, "latin1");
+    const clip = Buffer.concat([tag, info, mp3Bytes(10)]);
+    expect(Buffer.from(joinMp3([clip, clip]))).toEqual(mp3Bytes(20));
+    expect(joinMp3([clip])).toBe(clip);
   });
 });
 

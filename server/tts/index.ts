@@ -11,6 +11,7 @@ import * as deepseek from "./deepseek.ts";
 import * as systemVoices from "./system-voices.ts";
 
 import * as cartesia from "./cartesia.ts";
+import * as murf from "./murf.ts";
 import { voiceProviders, type VoiceProvider } from "./config.ts";
 export type { VoiceProvider } from "./config.ts";
 
@@ -54,6 +55,7 @@ export function providerConfigured(cfg: AppConfig): boolean {
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(geminiKey(cfg));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey);
+  if (provider === "murf") return Boolean(cfg.tts?.murfKey);
   if (provider === "openai") return Boolean(cfg.openai?.key);
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key);
   if (provider === "xai") return Boolean(cfg.xai?.key);
@@ -72,6 +74,7 @@ export function voiceConfigured(cfg: AppConfig): boolean {
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(geminiKey(cfg) && gemini.isSupportedVoice(cfg.tts?.voice));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey && cfg.tts?.voice);
+  if (provider === "murf") return Boolean(cfg.tts?.murfKey && cfg.tts?.voice);
   if (provider === "openai") return Boolean(cfg.openai?.key && cfg.tts?.voice);
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(cfg.tts?.voice));
   if (provider === "xai") return Boolean(cfg.xai?.key && cfg.tts?.voice);
@@ -93,6 +96,7 @@ export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
   const provider = voiceProvider(cfg);
   if (provider === "gemini") return Boolean(geminiKey(cfg) && gemini.isSupportedVoice(voiceId || cfg.tts?.voice));
   if (provider === "cartesia") return Boolean(cfg.tts?.cartesiaKey && (voiceId || cfg.tts?.voice));
+  if (provider === "murf") return Boolean(cfg.tts?.murfKey && (voiceId || cfg.tts?.voice));
   if (provider === "openai") return Boolean(cfg.openai?.key && (voiceId || cfg.tts?.voice));
   if (provider === "deepseek") return Boolean(cfg.deepseek?.key && deepseek.isDeepSeekVoice(deepseekVoice(cfg, voiceId)));
   if (provider === "xai") return Boolean(cfg.xai?.key && (voiceId || cfg.tts?.voice));
@@ -144,8 +148,9 @@ export function describeVoice(cfg: AppConfig) {
  * @param key The API key to test.
  * @returns Result indicating whether the key is valid.
  */
-export function verifyKey(provider: "elevenlabs" | "fish" | "gemini" | "cartesia", key: string) {
+export function verifyKey(provider: "elevenlabs" | "fish" | "gemini" | "cartesia" | "murf", key: string) {
   if (provider === "cartesia") return cartesia.verifyKey(key);
+  if (provider === "murf") return murf.verifyKey(key);
   if (provider === "fish") return fish.verifyKey(key);
   if (provider === "gemini") return gemini.verifyKey(key);
   return elevenlabs.verifyKey(key);
@@ -165,6 +170,7 @@ export async function listVoices(
 ): Promise<elevenlabs.Voice[]> {
   const provider = voiceProvider(cfg);
   if (provider === "cartesia") return cfg.tts?.cartesiaKey ? cartesia.listVoices(cfg.tts.cartesiaKey, search) : [];
+  if (provider === "murf") return cfg.tts?.murfKey ? murf.listVoices(cfg.tts.murfKey, search) : [];
   if (provider === "gemini") return geminiKey(cfg) ? gemini.listVoices() : [];
   if (provider === "openai") return cfg.openai?.key ? openai.listVoices() : [];
   if (provider === "deepseek") return cfg.deepseek?.key ? deepseek.listVoices() : [];
@@ -214,6 +220,13 @@ export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: syst
     const voice = voiceId || cfg.tts?.voice;
     if (!voice) throw new NoVoiceConfigured("voice");
     return cartesia.synthesize(text, voice, key, cfg.tts?.cartesiaModel, cfg.tts?.cartesiaLanguage, signal);
+  }
+  if (provider === "murf") {
+    const key = cfg.tts?.murfKey;
+    if (!key) throw new NoVoiceConfigured("key", "Add a Murf API key in Voice settings.");
+    const voice = voiceId || cfg.tts?.voice;
+    if (!voice) throw new NoVoiceConfigured("voice");
+    return murf.synthesize(text, voice, key, signal);
   }
   if (provider === "gemini") {
     const key = geminiKey(cfg);

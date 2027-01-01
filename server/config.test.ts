@@ -163,6 +163,12 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ tts: { ...tts, cartesiaKey: ` ${tts.cartesiaKey} ` } }).tts).toEqual(tts);
   });
 
+  it("keeps Murf speech settings and trims its own API key", () => {
+    const tts = { provider: "murf", murfKey: "fixture-murf-key", voice: "en-US-natalie" };
+    expect(parseStoredConfig({ tts }).tts).toEqual(tts);
+    expect(parseConfigPatch({ tts: { ...tts, murfKey: ` ${tts.murfKey} ` } }).tts).toEqual(tts);
+  });
+
   it("stores OpenAI readout without changing live-call settings or enabling readout", () => {
     const patch = { tts: { provider: "openai", voice: "marin" }, openai: { key: "fixture-key" } };
     expect(parseConfigPatch(patch)).toEqual(patch);

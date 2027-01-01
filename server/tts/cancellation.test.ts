@@ -37,7 +37,7 @@ beforeAll(async () => {
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", (input: string, init?: RequestInit) => {
     const url = new URL(input);
-    return realFetch(url.origin === "https://api.cartesia.ai" ? providerUrl + url.pathname : input, init);
+    return realFetch(["https://api.cartesia.ai", "https://global.api.murf.ai"].includes(url.origin) ? providerUrl + url.pathname : input, init);
   });
   const { createTtsRoutes } = await import("../routes/tts.ts");
   const route = createTtsRoutes({ config: () => config });
@@ -63,13 +63,13 @@ afterAll(async () => {
 });
 
 describe("stopping read aloud", () => {
-  it.each(["elevenlabs", "fish", "gemini", "xai", "chatterbox"] as const)(
+  it.each(["elevenlabs", "fish", "gemini", "xai", "chatterbox", "murf"] as const)(
     "closes the in-flight %s request when the reader disconnects", async (kind) => {
       config = {
         xai: { key: "local-fixture-only" },
         tts: {
           provider: kind, voice: kind === "gemini" ? "Kore" : "test-voice", baseUrl: providerUrl,
-          key: "local-fixture-only", fishKey: "local-fixture-only", geminiKey: "local-fixture-only",
+          key: "local-fixture-only", fishKey: "local-fixture-only", geminiKey: "local-fixture-only", murfKey: "local-fixture-only",
         },
       };
       const receiving = new Promise<ServerResponse>((resolve) => { entered = resolve; });

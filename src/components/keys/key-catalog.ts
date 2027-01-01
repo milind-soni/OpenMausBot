@@ -50,7 +50,7 @@ export interface KeyTarget {
 
 export type KeyId =
   | "openai" | "anthropic" | "xai" | "openrouter" | "mistral" | "minimax" | "cerebras" | "groq" | "greenference" | "modelgo" | "meta" | "deepseek" | "opencodeGo" | "opencodeProviders"
-  | "ollama" | "lmStudio" | "openaiCompat" | "liveCalls" | "liveKey" | "elevenlabs" | "fishAudio" | "geminiTts" | "cartesiaTts" | "chatterbox" | "box" | "vps" | "onePassword" | "composio" | "treg" | "postiz" | "hindsight"
+  | "ollama" | "lmStudio" | "openaiCompat" | "liveCalls" | "liveKey" | "elevenlabs" | "fishAudio" | "geminiTts" | "cartesiaTts" | "murfTts" | "chatterbox" | "box" | "vps" | "onePassword" | "composio" | "treg" | "postiz" | "hindsight"
   | "jev" | "openrouterHelper" | "workersAi" | "customDecider" | "imageOpenai" | "imageGemini" | "imageCustom";
 
 export type KeyMark = { driverKind: string; preset?: ProviderIconPreset } | { icon: LucideIcon | typeof BoatMark };
@@ -168,6 +168,11 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
     target: { patch: (value) => ({ tts: { cartesiaKey: value } }), slot: "cartesiaTtsKey", verifiedOnSave: true,
       saved: (config) => flag(config.savedKeys?.cartesiaTtsKey), placeholder: "…", placeholderKey: "voice.cartesia.keyPlaceholder",
       href: "https://play.cartesia.ai/keys", analytics: "cartesia_tts" } },
+  { id: "murfTts", section: "voice", labelKey: "keys.label.murfTts", purposeKey: "keys.purpose.murfTts", name: "Murf", env: ["OMB_MURF_API_KEY"],
+    words: ["murf", "falcon", "voice", "voices", "speech", "tts"], mark: { icon: AudioLines }, kind: "key",
+    target: { patch: (value) => ({ tts: { murfKey: value } }), slot: "murfTtsKey", verifiedOnSave: true,
+      saved: (config) => flag(config.savedKeys?.murfTtsKey), placeholder: "…", placeholderKey: "voice.murf.keyPlaceholder",
+      href: "https://murf.ai/api/dashboard", analytics: "murf_tts" } },
   { id: "chatterbox", section: "voice", labelKey: "voice.chatterboxServer", purposeKey: "voice.chatterboxHelp", name: "Chatterbox", env: [],
     words: ["chatterbox", "voice", "tts", "speech", "base url", "server", "address", "local"], mark: { icon: AudioLines }, kind: "panel",
     status: (config) => ({ configured: Boolean(config.tts?.baseUrl?.trim()) }) },

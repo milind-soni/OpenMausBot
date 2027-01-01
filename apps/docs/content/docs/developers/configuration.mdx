@@ -110,6 +110,7 @@ An Anthropic key runs every Claude bot and is billed per token. Set `anthropic.e
 | Fish Audio | `tts.fishKey` | `OMB_FISH_AUDIO_API_KEY` |
 | Gemini, for voices, calls, pictures and video | `tts.geminiKey` | `OMB_GEMINI_API_KEY` |
 | Cartesia | `tts.cartesiaKey` | `OMB_CARTESIA_API_KEY` |
+| Murf | `tts.murfKey` | `OMB_MURF_API_KEY` |
 | Live calls | `live.key` | `OMB_OPENAI_LIVE_KEY` |
 | Pictures from OpenAI | `imageGen.key` | `OMB_OPENAI_IMAGE_KEY` |
 | Pictures from Gemini | `imageGen.geminiKey` | `OMB_GEMINI_IMAGE_KEY` |
@@ -265,7 +266,7 @@ These go under `features`, as `true` or `false`.
 
 | Setting | What it does | Default |
 |---|---|---|
-| `tts.provider` | Who speaks: `elevenlabs`, `fish`, `system`, `chatterbox`, `xai`, `gemini`, `openai`, `deepseek` or `cartesia` | `elevenlabs` |
+| `tts.provider` | Who speaks: `elevenlabs`, `fish`, `system`, `chatterbox`, `xai`, `gemini`, `openai`, `deepseek`, `cartesia` or `murf` | `elevenlabs` |
 | `tts.voice`, `tts.model` | The voice and model to use there | the service’s own |
 | `tts.baseUrl` | The address of your Chatterbox server | none |
 | `tts.cartesiaModel`, `tts.cartesiaLanguage`, `tts.fishModel`, `tts.fishSynthesis` | Options for those two services | their own |

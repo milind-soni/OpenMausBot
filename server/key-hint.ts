@@ -20,6 +20,7 @@ export function nestedKeyStatus(cfg: AppConfig) {
     fishAudioKey: keyStatus(cfg.tts?.fishKey),
     geminiTtsKey: keyStatus(cfg.tts?.geminiKey),
     cartesiaTtsKey: keyStatus(cfg.tts?.cartesiaKey),
+    murfTtsKey: keyStatus(cfg.tts?.murfKey),
     jevApiKey: keyStatus(cfg.decider?.key),
     openrouterDeciderKey: keyStatus(cfg.decider?.openrouterKey),
     workersAiToken: keyStatus(cfg.decider?.workersAiToken),

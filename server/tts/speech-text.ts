@@ -243,6 +243,35 @@ const BOUNDARY = /(?<!\b(?:e\.g|i\.e|etc|vs|Dr|Mr|Mrs|Ms|No|approx))(?<![.\d])([
 const WORD_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "word" });
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+const sentences = (text: string): string[] => {
+  // A sentinel, not " ": the boundary match consumes the trailing space.
+  const MARK = "\u0000";
+  return text.replace(BOUNDARY, `$1$2${MARK}`).split(MARK).map((s) => s.trim()).filter(Boolean);
+};
+
+/** A run with no place to cut, such as one endless word, cut between characters. */
+function hardCut(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) return [text];
+  const out = [""];
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+    if (out.at(-1)!.length + segment.length > maxChars) out.push(segment);
+    else out[out.length - 1] += segment;
+  }
+  return out;
+}
+
+/** Text for a provider that takes at most `maxChars` in one request: as few pieces as fit, cut at sentence ends where there are any. */
+export function splitForRequests(text: string, maxChars: number): string[] {
+  if (text.length <= maxChars) return [text];
+  const out: string[] = [];
+  for (const piece of sentences(text).flatMap((sentence) => splitLong(sentence, maxChars)).flatMap((piece) => hardCut(piece, maxChars))) {
+    const prev = out.at(-1);
+    if (prev !== undefined && prev.length + piece.length + 1 <= maxChars) out[out.length - 1] = `${prev} ${piece}`;
+    else out.push(piece);
+  }
+  return out;
+}
+
 export function toUtterances(
   input: string,
   { minChars = 12, maxChars = 320, firstBlockMaxChars }: {
@@ -254,13 +283,7 @@ export function toUtterances(
   const text = speakable(input);
   if (!text) return [];
 
-  // A sentinel, not " ": the boundary match consumes the trailing space.
-  const MARK = "\u0000";
-  const rough = text
-    .replace(BOUNDARY, `$1$2${MARK}`)
-    .split(MARK)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const rough = sentences(text);
 
   const out: string[] = [];
   for (const piece of rough) {

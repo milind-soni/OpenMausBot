@@ -1,4 +1,4 @@
-75288 bodies; each one not listed: false
+76155 bodies; each one not listed: false
 true	{"anthropic":{"key":"k","everyClaudeBot":false}}
 true	{"openaiCompat":{"key":"k","url":"https://llm.example.test/v1"}}
 true	{"openaiCompat":{"key":"k","url":"https://llm.example.test"}}
@@ -209,6 +209,11 @@ true	{"tts":{"cartesiaKey":""}}
 true	{"tts":{"cartesiaKey":" "}}
 true	{"tts":{"cartesiaKey":"https://llm.example.test/v1"}}
 true	{"tts":{"cartesiaKey":"http://192.168.1.5/v1"}}
+true	{"tts":{"murfKey":"k"}}
+true	{"tts":{"murfKey":""}}
+true	{"tts":{"murfKey":" "}}
+true	{"tts":{"murfKey":"https://llm.example.test/v1"}}
+true	{"tts":{"murfKey":"http://192.168.1.5/v1"}}
 true	{"decider":{"key":"k"}}
 true	{"decider":{"key":""}}
 true	{"decider":{"key":" "}}
