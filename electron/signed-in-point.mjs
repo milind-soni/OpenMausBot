@@ -103,9 +103,22 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
           id: bot.id, name: bot.name,
           ...(bot.chiefOfStaff && { chiefOfStaff: true }),
           ...(bot.defaultBot && { defaultBot: {} }),
-          tasks: Array.isArray(bot.tasks) ? bot.tasks.filter(task => validId(task?.threadId)).map(({ threadId }) => ({ threadId })) : [],
+          ...(validId(bot.mainThreadId) && { mainThreadId: bot.mainThreadId }),
+          ...(validId(bot.threadId) && { threadId: bot.threadId }),
+          tasks: Array.isArray(bot.tasks) ? bot.tasks.filter(task => validId(task?.threadId)).map(task => ({
+            threadId: task.threadId,
+            ...(task.quiet === true && { quiet: true }),
+            ...(task.sharedChat === true && { sharedChat: true }),
+            ...(task.closedBy && { closed: true }),
+            ...(typeof task.archivedAt === "number" && { archived: true }),
+          })) : [],
         }));
-      for (const bot of choices) recipients.set(bot.id, new Set(bot.tasks.map(task => task.threadId)));
+      for (const bot of choices) {
+        const threads = new Set(bot.tasks.map(task => task.threadId));
+        if (bot.mainThreadId) threads.add(bot.mainThreadId);
+        if (bot.threadId) threads.add(bot.threadId);
+        recipients.set(bot.id, threads);
+      }
       return choices;
     },
     async create(botId, sendId, delivery) {
