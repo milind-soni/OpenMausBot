@@ -9,13 +9,16 @@ export const CHAT_WINDOW_MIN = { width: 360, height: 360 };
 /** What the page's address carries besides the chat link: the app without its sidebar (src/lib/chat-popout.ts). */
 export const POPOUT_FLAG = "popout=1";
 
-const popoutWindows = new WeakSet();
+const popoutWindows = new Set();
 const THREAD_LINK = /^openmausbot:\/\/thread\/([A-Za-z0-9._~%-]{1,256})(?:\?bot=([A-Za-z0-9._~%-]{1,256}))?$/i;
 
 /** True for a chat's own window: it is never the window a link, the Dock or a quit check means. */
 export function isChatPopoutWindow(win) {
   return Boolean(win) && popoutWindows.has(win);
 }
+
+/** The chat windows open now, for what the app tells every window it owns (capabilities, language). */
+export const chatPopoutWindows = () => [...popoutWindows];
 
 /** `openmausbot://thread/<threadId>?bot=<botId>` with each id as the page encodes it; null for anything else. */
 export function chatFromLink(link) {
@@ -50,13 +53,22 @@ function originOf(url) {
 /**
  * `guard(channel, handler)`: who may open one (this computer's page); `origin()`: this computer's server, or null before
  * it is up; `webPreferences()`: the main window's; `chrome()`: the window's title bar options, the main window's own, so the
- * page's frame and caption buttons land in the window they were drawn for; `openExternal(url)`: the person's browser;
- * `sizes` (createChatWindowSizes), `workAreas()`, `icon`, `background()`: as an app's window.
+ * page's frame and caption buttons land in the window they were drawn for; `openExternal(url)`: the person's browser, which
+ * decides what a link may be, and throws for one it refuses; `contextMenu(win, params)`: the page's right-click menu, the
+ * main window's; `sizes` (createChatWindowSizes), `workAreas()`, `icon`, `background()`: as an app's window.
  */
 export function installChatPopoutWindows({
-  ipcMain, guard, BrowserWindow, webPreferences, origin, openExternal, sizes, workAreas = () => [], icon, background = () => undefined, chrome = () => ({}), log = () => {},
+  ipcMain, guard, BrowserWindow, webPreferences, origin, openExternal, contextMenu, sizes, workAreas = () => [], icon, background = () => undefined, chrome = () => ({}), log = () => {},
 }) {
   const open = new Map();
+  // A refused link is not an error of this window: the main window's own handler lets it pass the same way.
+  const openOutside = (target) => {
+    try {
+      void Promise.resolve(openExternal(target)).catch(() => log("chat window: the link could not be opened"));
+    } catch (error) {
+      log(`chat window: the link was not opened: ${error?.message ?? error}`);
+    }
+  };
 
   function openWindow(link) {
     const url = chatWindowUrl(origin(), link);
@@ -87,18 +99,23 @@ export function installChatPopoutWindows({
     };
     win.on("resize", remember);
     win.on("close", remember);
-    win.once("closed", () => { if (open.get(url) === win) open.delete(url); });
+    win.once("closed", () => { popoutWindows.delete(win); if (open.get(url) === win) open.delete(url); });
     win.once("ready-to-show", () => { if (!win.isDestroyed()) { win.show(); win.focus(); } });
+    // The page's caption buttons read the state once, then wait for this (src/components/WindowCaptionButtons.tsx).
+    const pushMaximized = () => { if (!win.isDestroyed()) win.webContents.send("window:maximized-changed", win.isMaximized()); };
+    win.on("maximize", pushMaximized);
+    win.on("unmaximize", pushMaximized);
 
     win.webContents.setWindowOpenHandler(({ url: target }) => {
-      if (/^https?:\/\//i.test(target)) void Promise.resolve(openExternal(target)).catch(() => {});
+      openOutside(target);
       return { action: "deny" };
     });
+    if (contextMenu) win.webContents.on("context-menu", (_event, params) => contextMenu(win, params));
     // The window only ever shows its own chat's page: anything else is refused, and a web link goes to the browser.
     const guardNavigation = (event, target) => {
       if (target === url) return;
       event.preventDefault();
-      if (/^https?:\/\//i.test(target) && originOf(target) !== origin()) void Promise.resolve(openExternal(target)).catch(() => {});
+      if (/^https?:\/\//i.test(target) && originOf(target) !== origin()) openOutside(target);
       log(`chat window: blocked navigation to ${originOf(target) ?? "an invalid address"}`);
     };
     win.webContents.on("will-navigate", guardNavigation);

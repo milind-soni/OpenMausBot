@@ -3859,3 +3859,28 @@ describe("fleet order from the server", () => {
     expect(reducer(hydrated, { type: "botsOrdered", botIds: ["a", "b", "c", "d"] })).toBe(hydrated);
   });
 });
+
+describe("a chat's own window", () => {
+  const tasks = [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "side", title: "Side", createdAt: 2 }];
+  const onMain = { id: "scout", threadId: "main", name: "Scout", tasks, messages: [{ id: "m", role: "user", kind: "text", text: "On main", at: 1 }] } as never as Bot;
+  const onSide = { ...onMain, threadId: "side", messages: [{ id: "s", role: "user", kind: "text", text: "On side", at: 2 }] } as never as Bot;
+  const snapshotAgain = (state: AppState) => reducer(state, { type: "hydrate", bots: [onMain], groups: [], computerControl: {} });
+
+  it("a snapshot leaves the bot on the thread the window shows, where the main window takes the server's", async () => {
+    const shown = reducer(initialState, { type: "hydrate", bots: [onSide], groups: [], computerControl: {} });
+    expect(shown.bots[0]).toMatchObject({ threadId: "side" });
+    expect(snapshotAgain(shown).bots[0]).toMatchObject({ threadId: "main" });
+    window.history.replaceState(window.history.state, "", "/?thread=side&bot=scout&popout=1");
+    vi.resetModules();
+    try {
+      const fresh = await import("./store");
+      const again = fresh.reducer(fresh.reducer(fresh.initialState, { type: "hydrate", bots: [onSide], groups: [], computerControl: {} }),
+        { type: "hydrate", bots: [onMain], groups: [], computerControl: {} });
+      expect(again.bots[0]).toMatchObject({ threadId: "side" });
+      expect(again.bots[0]?.messages.map((message) => message.id)).toEqual(["s"]);
+    } finally {
+      window.history.replaceState(window.history.state, "", "/");
+      vi.resetModules();
+    }
+  });
+});

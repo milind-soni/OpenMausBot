@@ -116,7 +116,7 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
 import { followUnsentSender } from "@/lib/unsent-sender";
 import { replaceUrl } from "@/lib/replace-url";
-import { popoutAddress, popoutChat } from "@/lib/chat-popout";
+import { ownChatFailedToOpen, popoutAddress, popoutChat } from "@/lib/chat-popout";
 import { productName } from "@/lib/brand";
 import { api } from "@/state/api";
 
@@ -250,21 +250,24 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   // A chat's own window is named for the chat it was opened for, from its first moment.
   const ownChat = popout ? popoutChat() : null;
   const ownBot = ownChat ? bots.find((candidate) => candidate.id === ownChat.bot) : undefined;
-  useEffect(() => {
-    if (popout) document.title = [group?.name ?? ownBot?.name ?? bot?.name, productName()].filter(Boolean).join(" · ");
-  }, [popout, group?.name, ownBot?.name, bot?.name]);
   const chatBot = useMemo(() => bot && newChatBot(bot, newChat), [bot, newChat]);
   // A switch to a conversation still being read keeps the chat on screen until it lands (hooks/use-switch-hold).
   const drawnChat = usePrefetchedSwitch(chatBot);
   useReadAhead(store.state);
   const shownChat = useSwitchHold(activeView === "chat" ? drawnChat : undefined, (id) => bots.find((held) => held.id === id)) ?? drawnChat;
   // Until a chat's own window shows the chat it was opened for, it draws no other chat: not the one the page loaded on,
-  // nor the one a switch still being read keeps on screen. A chat that is gone has its bot say so, so a notice ends the
-  // wait too.
+  // nor the one a switch still being read keeps on screen. The chat ends the wait, and so does its bot saying it is gone,
+  // or the page's switch to it failing: the window then shows the chat its bot has, with what went wrong.
   const drawn = shownChat ?? bot;
   const reachedOwnChat = useRef(false);
-  const waitingForOwnChat = ownChat !== null && !reachedOwnChat.current && notice === null && !(drawn?.threadId === ownChat.thread && drawn.switchingTo === undefined);
+  const switching = (ownBot ?? bot)?.switchingTo;
+  const ownChatUnreachable = notice?.kind === "thread-gone" || notice?.kind === "bot-gone" || (ownChatFailedToOpen() && switching === undefined);
+  const waitingForOwnChat = ownChat !== null && !reachedOwnChat.current && !ownChatUnreachable && !(drawn?.threadId === ownChat.thread && drawn.switchingTo === undefined);
   useEffect(() => { if (!waitingForOwnChat) reachedOwnChat.current = true; }, [waitingForOwnChat]);
+  // A chat's own window is named for the chat it was opened for from its first moment, then for the chat it shows.
+  useEffect(() => {
+    if (popout) document.title = [waitingForOwnChat ? ownBot?.name : (group?.name ?? bot?.name), productName()].filter(Boolean).join(" · ");
+  }, [popout, waitingForOwnChat, group?.name, ownBot?.name, bot?.name]);
   const { open: drawerOpen, show: openDrawer, hide: hideDrawer, leave: leaveDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
     view: `${activeView} ${directPeer ?? ""}`, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
@@ -599,12 +602,12 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <CloudIntent />
       ) : firstRun === "sign-in" ? (
         <CloudEngineSignIn />
+      ) : waitingForOwnChat ? (
+        <main data-own-chat-waiting className="relative flex h-full min-w-0 flex-1 flex-col bg-app" />
       ) : group && roomFeed ? (
         feedThreadFull ? <ForkPanel full /> : <RoomFeedView key={group.id} group={group} />
       ) : group ? (
         <GroupView key={group.id} group={group} />
-      ) : waitingForOwnChat ? (
-        <main data-own-chat-waiting className="relative flex h-full min-w-0 flex-1 flex-col bg-app" />
       ) : bot ? (
         <HandoffExchangeHost bot={shownChat ?? bot}><ChatView bot={shownChat ?? bot} /></HandoffExchangeHost>
       ) : noEngines ? (

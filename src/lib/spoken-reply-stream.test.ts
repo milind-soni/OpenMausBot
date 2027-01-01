@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { redactSecretsInText } from "../../shared/redact";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 import type { LiveCallState, LiveCallStatus } from "../../shared/wire";
@@ -386,5 +386,44 @@ describe("SpokenReplyStream", () => {
       await settle();
       expect(handles[0]!.pushes).toEqual(["One.", "Two.", "Three."]);
     });
+  });
+});
+
+describe("one window of the app speaks replies", () => {
+  const state = { bots: [{ id: "bot", threadId: "t", speakReplies: true, voice: "vo" }], liveCall: null };
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+  /** A fresh page whose Web Locks API grants nothing until told. */
+  async function waitingPage() {
+    const asked: { name: string; hold: (lock: { name: string }) => Promise<void> }[] = [];
+    vi.stubGlobal("navigator", { locks: { request: (name: string, hold: (lock: { name: string }) => Promise<void>) => { asked.push({ name, hold }); return new Promise<never>(() => {}); } } });
+    vi.resetModules();
+    const { speechOwner } = await import("./spoken-reply-stream");
+    const { callVoice } = await import("./live-call-voice");
+    return { asked, speechOwner, callVoice };
+  }
+
+  it("a page waiting for the lock speaks nothing until the browser grants it", async () => {
+    const { asked, speechOwner } = await waitingPage();
+    expect(asked.map((ask) => ask.name)).toEqual(["openmausbot.reply-speech"]);
+    expect(speechOwner(state, "t")).toBeNull();
+    void asked[0]!.hold({ name: "openmausbot.reply-speech" });
+    expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo" });
+  });
+
+  it("a verbatim Live call this page holds still speaks, the lock or not", async () => {
+    const { asked, speechOwner, callVoice } = await waitingPage();
+    callVoice.start({ botId: "bot", threadId: "t" });
+    try {
+      expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo", call: true });
+    } finally { callVoice.stop(); }
+    expect(asked).toHaveLength(1);
+  });
+
+  it("a page with no Web Locks API speaks as before", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.resetModules();
+    const { speechOwner } = await import("./spoken-reply-stream");
+    expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo" });
   });
 });

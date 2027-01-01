@@ -128,6 +128,19 @@ export function navigatedSince(
     || (current[owner.threadId] ?? 0) !== (since?.[owner.threadId] ?? 0));
 }
 
+/** Whether a snapshot leaves the page on `previous`'s thread. A chat's own window always stays: its chat is the one it
+ * was opened for, or one switched to inside it, and not whichever thread the server names the bot on. Elsewhere only
+ * the person's own navigation while a snapshot that keeps navigation loaded keeps it. */
+export function staysOnThread(
+  previous: Pick<Bot, "threadId" | "switchingTo"> | undefined,
+  since: Readonly<Record<string, number>> | undefined,
+  current: Readonly<Record<string, number>>,
+  preserve: boolean,
+  ownWindow: boolean,
+): boolean {
+  return previous !== undefined && (ownWindow || (preserve && navigatedSince(previous, since, current)));
+}
+
 function keepNewTasks<T extends { threadId: string }>(previous: T[] | undefined, incoming: T[] | undefined, taskIdsAtStart: ReadonlySet<string> | undefined): T[] | undefined {
   if (!taskIdsAtStart) return incoming;
   const received = new Set(incoming?.map(task => task.threadId));

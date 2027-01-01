@@ -44,3 +44,20 @@ it("asks for a window only where the desktop can open one, with the chat's link"
   expect(() => ask!("t", "b")).not.toThrow();
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
+
+it("only the page's own switch to its chat, failing, is news of the chat", async () => {
+  const own = await page("?thread=t-1&bot=scout&popout=1");
+  expect(own.ownChatFailedToOpen()).toBe(false);
+  own.ownChatSwitchFailed({ botId: "scout", threadId: "t-2" });
+  own.ownChatSwitchFailed({ botId: "other", threadId: "t-1" });
+  expect(own.ownChatFailedToOpen()).toBe(false);
+  own.ownChatSwitchFailed({ botId: "scout", threadId: "t-1" });
+  expect(own.ownChatFailedToOpen()).toBe(true);
+  // An address naming only the chat: whichever bot's switch to it failed.
+  const unbound = await page("?thread=t-1&popout=1");
+  unbound.ownChatSwitchFailed({ botId: "other", threadId: "t-1" });
+  expect(unbound.ownChatFailedToOpen()).toBe(true);
+  const main = await page("?thread=t-1&bot=scout");
+  main.ownChatSwitchFailed({ botId: "scout", threadId: "t-1" });
+  expect(main.ownChatFailedToOpen()).toBe(false);
+});

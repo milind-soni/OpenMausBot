@@ -21,11 +21,13 @@ const scout = {
   modelSelection: { instanceId: "claude", model: "sonnet" },
 } as unknown as Bot;
 
-/** The app at `at`: a fresh module registry each time, as a window that opens on that address. */
-async function open(at: string, bots: Bot[] = [scout], extra: Partial<AppState> = {}) {
+/** The app at `at`: a fresh module registry each time, as a window that opens on that address; `prepare` runs in that
+ * registry before the page draws. */
+async function open(at: string, bots: Bot[] = [scout], extra: Partial<AppState> = {}, prepare?: (popout: typeof import("./lib/chat-popout")) => void) {
   window.history.replaceState(window.history.state, "", at);
   vi.resetModules();
   const { default: App } = await import("./App");
+  prepare?.(await import("./lib/chat-popout"));
   state = { ...initialState, connected: true, hydrated: true, bots, selectedId: "scout", config: {} as AppState["config"], ...extra,
     instances: [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] }, snapshot: { state: "available", authenticated: true } }] };
   await act(async () => { root.render(createElement(App)); for (let turn = 0; turn < 6; turn++) await new Promise((done) => setTimeout(done, 0)); });
@@ -85,4 +87,35 @@ it("a chat's own window shows the chat its bot has, with the notice, once the ch
   await open("/?thread=gone&bot=scout&popout=1", [sideScout], { notice: { kind: "thread-gone", botName: null } });
   expect(has("[data-own-chat-waiting]")).toBe(false);
   expect(has("[data-chathead-pill]")).toBe(true);
+});
+
+it("a notice about anything else does not end the wait", async () => {
+  await open("/?thread=side&bot=scout&popout=1", [sideScout], { notice: { kind: "note", botName: null, text: "Could not save" } });
+  expect(has("[data-own-chat-waiting]")).toBe(true);
+  expect(has("[data-chathead-pill]")).toBe(false);
+});
+
+it("a switch to the chat that fails ends the wait: the window shows the chat its bot has, with what went wrong", async () => {
+  const failed = (popout: typeof import("./lib/chat-popout")) => popout.ownChatSwitchFailed({ botId: "scout", threadId: "side" });
+  await open("/?thread=side&bot=scout&popout=1", [sideScout], { error: "The chat could not be opened" }, failed);
+  expect(has("[data-own-chat-waiting]")).toBe(false);
+  expect(has("[data-chathead-pill]")).toBe(true);
+  expect(host.ownerDocument.querySelector('[role="alert"]')?.textContent).toContain("The chat could not be opened");
+  // Another chat's failed switch is no news of this one, and a switch under way is still waited for.
+  await reopen();
+  await open("/?thread=side&bot=scout&popout=1", [sideScout], {}, (popout) => popout.ownChatSwitchFailed({ botId: "scout", threadId: "other" }));
+  expect(has("[data-own-chat-waiting]")).toBe(true);
+  await reopen();
+  await open("/?thread=side&bot=scout&popout=1", [{ ...sideScout, switchingTo: "side" } as unknown as Bot], {}, failed);
+  expect(has("[data-own-chat-waiting]")).toBe(true);
+  expect(has("[data-chathead-pill]")).toBe(false);
+});
+
+it("a room the selection restored is neither drawn nor named while the chat is waited for", async () => {
+  const room = { id: "launch", name: "Launch week", threadId: "launch-t", memberIds: [], createdAt: 1, messages: [], tasks: [], unread: false } as unknown as AppState["groups"][number];
+  await open("/?thread=side&bot=scout&popout=1", [sideScout], { groups: [room], selectedId: "launch" });
+  expect(has("[data-own-chat-waiting]")).toBe(true);
+  expect(host.textContent).not.toContain("Launch week");
+  expect(document.title).toContain("Scout");
+  expect(document.title).not.toContain("Launch week");
 });

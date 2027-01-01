@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Message } from "./store";
-import { keepBotNavigation } from "./snapshot-navigation";
+import { keepBotNavigation, staysOnThread } from "./snapshot-navigation";
 import { optimisticMessageId } from "./optimistic-send";
 
 const line = (id: string): Message => ({ id, at: 1, role: "user", kind: "text", text: id, parentId: null });
@@ -99,5 +99,21 @@ describe("a reconnect snapshot must not replace a hand-off the person is reading
     const kept = keepBotNavigation(previous, incoming, false);
     expect(kept.messages.map(message => message.id)).toEqual(["c", "d"]);
     expect(kept.hasMore).toBe(true);
+  });
+});
+
+describe("whether a snapshot leaves the page on the thread it shows", () => {
+  const bot = { threadId: "work" };
+  it("so in a chat's own window, whatever the server names and however the page got there", () => {
+    expect(staysOnThread(bot, {}, {}, false, true)).toBe(true);
+    expect(staysOnThread(bot, { work: 1 }, { work: 0 }, false, true)).toBe(true);
+    expect(staysOnThread({ threadId: "main", switchingTo: "work" }, {}, {}, false, true)).toBe(true);
+    expect(staysOnThread(undefined, {}, {}, true, true)).toBe(false);
+  });
+  it("elsewhere only when the person navigated while a snapshot that keeps navigation loaded", () => {
+    expect(staysOnThread(bot, { work: 0 }, { work: 0 }, true, false)).toBe(false);
+    expect(staysOnThread(bot, { work: 1 }, { work: 0 }, true, false)).toBe(true);
+    expect(staysOnThread({ threadId: "main", switchingTo: "work" }, {}, {}, true, false)).toBe(true);
+    expect(staysOnThread(bot, { work: 1 }, { work: 0 }, false, false)).toBe(false);
   });
 });

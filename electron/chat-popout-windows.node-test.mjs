@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { CHAT_WINDOW_MIN, CHAT_WINDOW_SIZE, chatFromLink, chatWindowUrl, chatWindowSize, createChatWindowSizes, installChatPopoutWindows, isChatPopoutWindow, validChatId } from "./chat-popout-windows.mjs";
+import { CHAT_WINDOW_MIN, CHAT_WINDOW_SIZE, chatFromLink, chatPopoutWindows, chatWindowUrl, chatWindowSize, createChatWindowSizes, installChatPopoutWindows, isChatPopoutWindow, validChatId } from "./chat-popout-windows.mjs";
 
 const THREAD = "0f1e2d3c-4b5a-4968-8777-66554433aabb";
 const LINK = `openmausbot://thread/${THREAD}?bot=morning`;
@@ -43,8 +43,9 @@ test("sizes are kept per chat, and only for a thread link's id", () => {
 });
 
 class FakeContents extends EventEmitter {
-  constructor() { super(); this.opener = null; }
+  constructor() { super(); this.opener = null; this.sent = []; }
   setWindowOpenHandler(handler) { this.opener = handler; }
+  send(channel, value) { this.sent.push([channel, value]); }
 }
 class FakeWindow extends EventEmitter {
   static made = [];
@@ -54,6 +55,7 @@ class FakeWindow extends EventEmitter {
     this.webContents = new FakeContents();
     this.destroyed = false;
     this.minimized = false;
+    this.maximized = false;
     this.loaded = null;
     this.focused = 0;
     this.bounds = { x: 0, y: 0, width: options.width, height: options.height };
@@ -62,7 +64,7 @@ class FakeWindow extends EventEmitter {
   loadURL(url) { this.loaded = url; return Promise.resolve(); }
   isDestroyed() { return this.destroyed; }
   isMinimized() { return this.minimized; }
-  isMaximized() { return false; }
+  isMaximized() { return this.maximized; }
   isFullScreen() { return false; }
   restore() { this.minimized = false; }
   show() {}
@@ -74,7 +76,7 @@ class FakeWindow extends EventEmitter {
 function install(overrides = {}) {
   FakeWindow.made = [];
   const handlers = new Map();
-  const saved = new Map(), external = [], refused = [];
+  const saved = new Map(), external = [], refused = [], logs = [];
   const ipcMain = { handle: (channel, handler) => handlers.set(channel, handler) };
   const result = installChatPopoutWindows({
     ipcMain,
@@ -85,15 +87,23 @@ function install(overrides = {}) {
     BrowserWindow: FakeWindow,
     webPreferences: () => ({ contextIsolation: true, preload: "/app/preload.cjs" }),
     origin: () => "http://127.0.0.1:8799",
-    openExternal: async (url) => { external.push(url); },
+    // As the app's opener decides it (electron/app-permissions.mjs): web, mail and note links, none carrying credentials,
+    // refused before any promise exists.
+    openExternal: (url) => {
+      if (!/^(https?:|mailto:|obsidian:)/i.test(url)) throw new Error("Only web links can be opened");
+      if (/^https?:\/\/[^/]*@/i.test(url)) throw new Error("Web links must not include user credentials");
+      external.push(url);
+      return Promise.resolve();
+    },
     sizes: { get: (id) => saved.get(id) ?? null, set: (id, size) => saved.set(id, size) },
     workAreas: () => [{ width: 1440, height: 900 }],
     icon: "/app/icon.ico",
     chrome: () => ({ titleBarStyle: "hidden" }),
+    log: (line) => logs.push(line),
     ...overrides,
   });
   const call = (channel, event, ...args) => handlers.get(channel)(event, ...args);
-  return { result, call, saved, external, refused };
+  return { result, call, saved, external, refused, logs };
 }
 
 const fromMain = { page: "local" };
@@ -166,4 +176,71 @@ test("its page can't navigate elsewhere or open windows; web links go to the bro
   frame({ isMainFrame: false, url: "https://example.com/", frame: { origin: "null" } });
   frame({ isMainFrame: false, url: "http://127.0.0.1:8799/local-app?id=la_0123456789abcdef", frame: { origin: "http://127.0.0.1:8799" } });
   assert.equal(frames, 1);
+});
+
+test("a mail or note link opens as in the main window, and one the opener refuses raises nothing", async () => {
+  const { call, external, logs } = install();
+  await call("chat-popout:open", fromMain, LINK);
+  const { webContents } = FakeWindow.made[0];
+  for (const url of ["mailto:ada@example.com", "obsidian://open?vault=Notes&file=Plan", "https://user:pw@example.com/", "file:///etc/passwd", "javascript:alert(1)"]) {
+    assert.deepEqual(webContents.opener({ url }), { action: "deny" }, url);
+  }
+  let prevented = 0;
+  webContents.emit("will-navigate", { preventDefault: () => { prevented += 1; } }, "https://user:pw@example.com/");
+  assert.equal(prevented, 1);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(external, ["mailto:ada@example.com", "obsidian://open?vault=Notes&file=Plan"]);
+  assert.deepEqual(logs, [
+    "chat window: the link was not opened: Web links must not include user credentials",
+    "chat window: the link was not opened: Only web links can be opened",
+    "chat window: the link was not opened: Only web links can be opened",
+    "chat window: the link was not opened: Web links must not include user credentials",
+    "chat window: blocked navigation to https://example.com",
+  ]);
+});
+
+test("a link the browser then cannot open is said in the log, and the page stays", async () => {
+  const { call, logs } = install({ openExternal: async () => { throw new Error("no mail app"); } });
+  await call("chat-popout:open", fromMain, LINK);
+  assert.deepEqual(FakeWindow.made[0].webContents.opener({ url: "mailto:ada@example.com" }), { action: "deny" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(logs, ["chat window: the link could not be opened"]);
+});
+
+test("the page has the app's right-click menu, and hears when its window is maximized", async () => {
+  const menus = [];
+  const { call } = install({ contextMenu: (...args) => menus.push(args) });
+  await call("chat-popout:open", fromMain, LINK);
+  const [win] = FakeWindow.made;
+  const params = { x: 12, y: 20, selectionText: "hello" };
+  win.webContents.emit("context-menu", { _urlChain: [] }, params);
+  assert.deepEqual(menus, [[win, params]]);
+  assert.deepEqual(win.webContents.sent, []);
+  win.maximized = true;
+  win.emit("maximize");
+  win.maximized = false;
+  win.emit("unmaximize");
+  assert.deepEqual(win.webContents.sent, [["window:maximized-changed", true], ["window:maximized-changed", false]]);
+});
+
+test("a window without the menu or a page that is gone raises nothing", async () => {
+  const { call } = install();
+  await call("chat-popout:open", fromMain, LINK);
+  const [win] = FakeWindow.made;
+  win.webContents.emit("context-menu", {}, {});
+  win.close();
+  win.emit("maximize");
+  assert.deepEqual(win.webContents.sent, []);
+});
+
+test("the app can tell its chat windows what it tells every window it owns, until one closes", async () => {
+  const { call } = install();
+  await call("chat-popout:open", fromMain, LINK);
+  await call("chat-popout:open", fromMain, OTHER);
+  const [first, second] = FakeWindow.made;
+  assert.ok(chatPopoutWindows().includes(first) && chatPopoutWindows().includes(second));
+  first.close();
+  assert.equal(chatPopoutWindows().includes(first), false);
+  assert.ok(chatPopoutWindows().includes(second));
+  assert.equal(isChatPopoutWindow(first), false);
 });

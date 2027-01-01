@@ -7,7 +7,7 @@ let chat: { thread: string; bot: string | null } | null | undefined;
 
 /** Whether this page is a chat's own window: `popout=1` on its address, read once a page load. */
 export function popoutAddress(): boolean {
-  if (popout === undefined) popout = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("popout") === "1";
+  if (popout === undefined) popout = typeof window !== "undefined" && new URLSearchParams(window.location?.search ?? "").get("popout") === "1";
   return popout;
 }
 
@@ -32,3 +32,16 @@ export function openChatWindow(capabilities: Pick<DesktopCapabilities, "chatWind
     ? (threadId, botId) => void bridge.open(`openmausbot://thread/${encodeURIComponent(threadId)}?bot=${encodeURIComponent(botId)}`).catch(() => undefined)
     : null;
 }
+
+let switchFailed = false;
+
+/** The page's switch to the chat its window was opened for failed, so nothing more is coming for it: the window shows
+ * the chat its bot has, with what went wrong, as the main window does after a failed switch. Another chat's switch
+ * changes nothing. */
+export function ownChatSwitchFailed(action: { botId: string; threadId: string }): void {
+  const own = popoutChat();
+  if (own !== null && action.threadId === own.thread && (own.bot === null || own.bot === action.botId)) switchFailed = true;
+}
+
+/** Whether the chat a chat's own window was opened for failed to open in it; false in any other page. */
+export const ownChatFailedToOpen = (): boolean => switchFailed;
