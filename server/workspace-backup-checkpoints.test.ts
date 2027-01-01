@@ -107,7 +107,7 @@ describe("turn rewind history (checkpoints/) in a workspace backup", () => {
     expect(readFileSync(join(target, "workspaces", "bot", "checkpoints", "notes.md"), "utf8")).toBe("user notes named checkpoints");
   });
 
-  it("accepts a restore journal written by an older release that moved checkpoints/", async () => {
+  it.each(["checkpoints", "Checkpoints"])("accepts a restore journal written by an older release that moved %s/", async (name) => {
     const exported = await createWorkspaceBackup(sourceWithCheckpoints(), { password: PASSWORD });
     const target = targetWithCheckpoints();
     expect(await restore(exported.path, target)).toMatchObject({ restored: true });
@@ -115,8 +115,8 @@ describe("turn rewind history (checkpoints/) in a workspace backup", () => {
     const kept = JSON.parse(readFileSync(journal, "utf8")) as { existing: string[]; incoming: string[] };
     writeFileSync(journal, JSON.stringify({
       ...kept,
-      existing: [...kept.existing, "checkpoints"].sort(),
-      incoming: [...kept.incoming, "checkpoints"].sort(),
+      existing: [...kept.existing, name].sort(),
+      incoming: [...kept.incoming, name].sort(),
     }));
     expect(applyPendingWorkspaceRestore(target)).toEqual({ restored: false });
   });

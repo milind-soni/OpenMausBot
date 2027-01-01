@@ -54,7 +54,7 @@ export const EXCLUSION_NOTES = [
   "Installed dependency folders (node_modules, .pnpm-store, Python virtual environments), Python bytecode caches, nested .cache folders, browser profile folders, symbolic links inside conversation work folders, and links in bot folders to nothing or to outside this backup; reinstall or recreate them in the project.",
   "External project folders, CLI login homes, browser session homes, OS keychains, companion devices and other servers.",
   "VM/container disk layers and remote cloud data; durable files inside this workspace are included.",
-  "Turn rewind history (checkpoints/): current workspace files are backed up, and rewind history starts fresh after restoring.",
+  "Turn rewind history (checkpoints/) stays on the source computer. Restoring keeps any existing history on the destination and starts fresh if there is none.",
   "Waits bots set up: they end within a week, so ask the bot again after restoring.",
 ];
 
