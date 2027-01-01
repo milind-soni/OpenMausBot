@@ -95,10 +95,10 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
     record(update) {
       const record = update && typeof update === "object" ? update as { threadId?: unknown; name?: unknown; status?: unknown } : null;
       if (typeof record?.name !== "string" || typeof record.status !== "string") return false;
-      // Codex 0.166.0 can report a null threadId. Only the acknowledged thread can supply readiness.
+      // Codex 0.117–0.13x omit threadId and 0.166.0 can report null; only the acknowledged thread can supply readiness.
       const threadId = owner?.();
       if (threadId === null && record.status === "ready") return false;
-      if (threadId !== undefined && record.threadId !== null && record.threadId !== threadId) return false;
+      if (threadId !== undefined && record.threadId != null && record.threadId !== threadId) return false;
       states.set(record.name, record.status);
       for (const wake of waiters) wake();
       return true;

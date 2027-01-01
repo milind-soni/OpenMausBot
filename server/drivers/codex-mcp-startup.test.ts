@@ -114,6 +114,17 @@ describe("mcpStartupTracker", () => {
     await expect(tracker.readiness(names, live())).resolves.toEqual({ status: "ready", names });
   });
 
+  it("accepts startup updates with no threadId field from older Codex releases once the thread is bound", async () => {
+    let active: string | null = null;
+    const tracker = mcpStartupTracker(new EventEmitter(), () => active);
+    expect(tracker.record({ name: "agents", status: "ready" })).toBe(false);
+    active = "current";
+    expect(tracker.record({ name: "agents", status: "ready" })).toBe(true);
+    expect(tracker.record({ name: "broken", status: "failed" })).toBe(true);
+    await expect(tracker.readiness(["agents"], live())).resolves.toEqual({ status: "ready", names: ["agents"] });
+    await expect(tracker.readiness(["broken"], live())).resolves.toEqual({ status: "failed", name: "broken" });
+  });
+
   it.each(["failed", "cancelled"] as const)("returns %s before another mount is ready while settled keeps waiting", async (status) => {
     const tracker = mcpStartupTracker(new EventEmitter());
     const names = ["waiting", "agents"];
