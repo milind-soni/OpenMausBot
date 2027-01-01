@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
@@ -147,11 +147,12 @@ describe("Droid ACP v1 parity", () => {
     expect(instance.adapter.steer).toBeTypeOf("function");
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-steer", text: "Build the report.", cwd: scratch });
     await recorder.until((event) => event.turnId === turnId && event.type === "content.delta" && event.delta.includes("working"));
+    const methods = () => readFileSync(join(scratch, "rpc.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).method);
     expect(await instance.adapter.steer!("t-steer", "Use pytest.")).toBe("steered");
+    await vi.waitFor(() => expect(methods()).toContain("session/prompt.steer"), { timeout: 10_000 });
     writeFileSync(gate, "finish");
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
-    const methods = readFileSync(join(scratch, "rpc.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).method);
-    expect(methods.filter((method) => method.startsWith("session/prompt"))).toEqual([
+    expect(methods().filter((method) => method.startsWith("session/prompt"))).toEqual([
       "session/prompt",
       "session/prompt",
       "session/prompt.steer",
