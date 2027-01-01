@@ -25,6 +25,7 @@ import { MainThreadMark, rowSelectedSurface } from "./SidebarRowMarkers";
 import { useHeldText } from "./SidebarWorkingStep";
 import { localizedTaskTitle } from "@/lib/task-title";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { sortSidebarThreads, type SidebarThreadSort } from "@/lib/sidebar-view";
 import { openBotSettings } from "./bot-panel/panel-link";
 import { ShareRowItems } from "./conversation-share/ShareRowItems";
 import { SubagentBadge } from "./SubagentBadge";
@@ -204,8 +205,8 @@ export function mainThreadFirst<T extends { threadId: string }>(tasks: T[], main
   return main ? [main, ...tasks.filter((task) => task !== main)] : tasks;
 }
 
-/** Default list shows each routine's newest run only; older runs stay under "Show all". */
-export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string, openLimit = 6): T[] {
+/** Default list shows each routine's newest run only; older runs stay under "Show all". The first rows it keeps are the newest by `sort`. */
+export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string, openLimit = 6, sort: SidebarThreadSort = "recent"): T[] {
   const needle = query.trim().toLowerCase();
   if (needle) {
     return tasks.filter((task) => task.title.toLowerCase().includes(needle) || folders.some((folder) => folder.id === task.projectId && folder.name.toLowerCase().includes(needle)));
@@ -222,7 +223,7 @@ export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activ
     const seen = newestRun.get(run.routineId);
     if (!seen || run.createdAt > seen.createdAt) newestRun.set(run.routineId, run);
   }
-  return orderedThreadList(tasks).filter((task) => {
+  return sortSidebarThreads(tasks, sort).filter((task) => {
     if (task.pinned === true || task.threadId === mainId) return true;
     if (task.openedBy?.burstId) return task.threadId === activeId || demandsAttention(task, activeId);
     if (isArchived(task)) return task.threadId === activeId || isWorking(task);

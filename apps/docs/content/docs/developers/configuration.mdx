@@ -484,6 +484,7 @@ Times are in milliseconds unless the name says otherwise.
 | `OMB_BROWSER_LANG`, `OMB_BROWSER_TIMEZONE`, `OMB_BROWSER_SCREEN` | What sites see: a language, a time zone, a size such as `1920x1080` | the server’s |
 | `OMB_BROWSER_HOLD_IDLE_MS` | How long a browser you took over stays yours without use, from 1 to 60 minutes | 5 minutes |
 | `OMB_BROWSER_SANDBOX` | `0` starts Chrome without its sandbox. Avoid it | on |
+| `OMB_BROWSER_GPU` | `auto`, `gl`, `vulkan`, or `off`: hardware GPU acceleration for the new Chrome engine on Linux (containers and servers). `browserEngine.gpu` in `config.json` takes precedence; remove it to use this variable | `off` |
 | `OMB_BROWSER_LEGACY_SHELL` | `1` uses the older headless browser | off |
 | `OMB_ADB_PATH` | Your own `adb`, for Android phones | bundled |
 | `OMB_LOCAL_VM_PATH_MAP` | `path here:path on the host`, when MausBot itself runs in a container | none |

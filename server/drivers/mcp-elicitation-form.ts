@@ -32,7 +32,7 @@ export interface ElicitationField {
   kind: "string" | "number" | "integer" | "boolean" | "array";
   /** The values a string or array field accepts, when it is a plain enum. */
   choices?: readonly string[];
-  /** Maps displayed option label to schema `const` value for titled `oneOf` / `anyOf` choices. */
+  /** Maps a displayed option label to its schema value. */
   choiceValues?: ReadonlyMap<string, string>;
   /** The JSON Schema bounds the answer must stay inside before it is sent as accepted. */
   limits?: ElicitationLimits;
@@ -737,8 +737,8 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
     const limits = fieldLimits(field);
     if (!limits) return null;
     const description = text(field.description);
-    const labelName = name.trim();
-    const header = text(field.title).slice(0, 120);
+    const header = text(field.title).slice(0, 120).trim();
+    const labelName = entries.length === 1 && header && Array.isArray(field.enum) ? header : name.trim();
     const isRequired = required.has(name);
     const base = {
       question: description ? `${labelName}: ${description}` : labelName,
@@ -768,7 +768,10 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
       if (hasEnum) {
         const choices = plainEnumChoices(field.enum);
         if (!choices) return null;
-        fields.push({ name, kind: "string", choices, ...limitsOf, ask: options(choices.map((choice) => choice.trim())) });
+        const names = plainEnumChoices(field.enumNames);
+        const labels = (names?.length === choices.length ? names : choices).map((label) => label.trim());
+        const choiceValues = new Map(labels.map((label, index) => [label, choices[index]!]));
+        fields.push({ name, kind: "string", choiceValues, ...limitsOf, ask: options(labels) });
       } else if (hasOneOf || hasAnyOf) {
         const titled = titledChoiceOptions(hasOneOf ? field.oneOf : field.anyOf);
         if (!titled) return null;

@@ -3264,6 +3264,8 @@
   "chat.liveness.outputHours": "ผลลัพธ์ล่าสุด {count} ชั่วโมงที่แล้ว",
   "chat.liveness.silentMinutes": "ไม่มีข้อมูลใหม่ {count} นาทีแล้ว",
   "chat.liveness.silentHours": "ไม่มีข้อมูลใหม่ {count} ชั่วโมงแล้ว",
+  "chat.liveness.runningMinutes": "ยังทำงานอยู่ {count} นาที",
+  "chat.liveness.runningHours": "ยังทำงานอยู่ {count} ชั่วโมง",
   "chat.liveness.network": "กำลังรอเครือข่าย",
   "chat.liveness.busy": "กำลังทำงาน แต่ยังไม่มีผลลัพธ์",
   "chat.liveness.idle": "ไม่ได้ทำงานและยังไม่มีผลลัพธ์",
