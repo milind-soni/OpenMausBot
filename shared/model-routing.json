@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-31",
+  "typicalTurn": { "inputTokens": 8000, "outputTokens": 1000 },
+  "patterns": {
+    "light": "(^|[-_/. ])(haiku|flash|mini|nano|lite|small|fast|instant|spark|turbo|air|luna)(?=$|[-_/. \\d])",
+    "deep": "(^|[-_/. ])(opus|fable|astra|ultra|reason|thinking|pro)(?=$|[-_/. \\d])"
+  },
+  "models": {
+    "claude-haiku-5-5": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "contextWindow": 1000000, "inputPerMillion": 0.1, "outputPerMillion": 0.5 },
+    "claude-haiku-4-5": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "contextWindow": 200000, "inputPerMillion": 1, "outputPerMillion": 5 },
+    "claude-sonnet-5": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "contextWindow": 200000, "inputPerMillion": 2, "outputPerMillion": 10 },
+    "claude-sonnet-5-5": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "contextWindow": 1000000, "inputPerMillion": 2, "outputPerMillion": 10 },
+    "claude-sonnet-5-6": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "contextWindow": 1000000, "inputPerMillion": 2, "outputPerMillion": 10 },
+    "claude-opus-5": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "contextWindow": 200000, "inputPerMillion": 5, "outputPerMillion": 25 },
+    "claude-opus-5-5": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "contextWindow": 1000000, "inputPerMillion": 5, "outputPerMillion": 25 },
+    "claude-opus-5-6": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "contextWindow": 1000000, "inputPerMillion": 4, "outputPerMillion": 20 },
+    "claude-fable-5": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "inputPerMillion": 10, "outputPerMillion": 50 },
+    "claude-fable-5-1": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "inputPerMillion": 10, "outputPerMillion": 50 },
+    "claude-fable-5-2": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "contextWindow": 1000000, "inputPerMillion": 8, "outputPerMillion": 40 },
+    "gpt-6-luna": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "inputPerMillion": 0.1, "outputPerMillion": 0.5 },
+    "gpt-5.6-luna": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "inputPerMillion": 0.2, "outputPerMillion": 1.2 },
+    "gpt-5.4-mini": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "inputPerMillion": 0.75, "outputPerMillion": 4.5 },
+    "gpt-6.1-terra": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 1, "outputPerMillion": 5 },
+    "gpt-6.2-sol": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2, "outputPerMillion": 10 },
+    "gpt-6.1-sol": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2, "outputPerMillion": 10 },
+    "gpt-6-sol": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2, "outputPerMillion": 10 },
+    "gpt-5.4": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2.5, "outputPerMillion": 15 },
+    "gpt-6.2-astra": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "inputPerMillion": 8, "outputPerMillion": 40 },
+    "gpt-6-astra": { "tier": "deep", "vision": true, "tools": true, "reasoning": 3, "coding": 3, "inputPerMillion": 10, "outputPerMillion": 50 },
+    "gemini-3.8-flash": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "inputPerMillion": 0.75, "outputPerMillion": 3.75 },
+    "gemini-2.5-flash": { "tier": "light", "vision": true, "tools": true, "reasoning": 1, "coding": 1, "inputPerMillion": 0.3, "outputPerMillion": 2.5 },
+    "gemini-4-hydrogen": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 1.5, "outputPerMillion": 7.5 },
+    "deepseek-flash": { "tier": "light", "vision": false, "tools": true, "reasoning": 1, "coding": 2, "inputPerMillion": 0.3, "outputPerMillion": 1.2 },
+    "deepseek-v4-flash": { "tier": "light", "vision": false, "tools": true, "reasoning": 1, "coding": 2, "inputPerMillion": 0.3, "outputPerMillion": 1.2 },
+    "deepseek-v4-pro": { "tier": "deep", "vision": false, "tools": true, "reasoning": 3, "coding": 3, "inputPerMillion": 1.32, "outputPerMillion": 3.96 },
+    "grok-4.7": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2, "outputPerMillion": 6 },
+    "grok-4.6": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2, "outputPerMillion": 6 }
+  },
+  "aliases": {
+    "deepseek-official/deepseek-flash": "deepseek-flash",
+    "deepseek-official/deepseek-v4-flash": "deepseek-v4-flash",
+    "deepseek-official/deepseek-v4-pro": "deepseek-v4-pro",
+    "claude-haiku-4-5-20251001": "claude-haiku-4-5",
+    "anthropic/claude-haiku-4.5": "claude-haiku-4-5",
+    "anthropic/claude-sonnet-5": "claude-sonnet-5",
+    "anthropic/claude-opus-5": "claude-opus-5"
+  }
+}

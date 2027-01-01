@@ -14,6 +14,28 @@ import { api } from "@/state/api";
 export const POINT_BOT_KEY = "openmausbot.pointBot.v1";
 /** Each bot's Show and tell conversation, by bot id. */
 export const POINT_THREADS_KEY = "openmausbot.pointThreads.v1";
+/** Where a new Show and tell exchange goes: the bot's main chat, one reused Show and tell conversation, or a new one. */
+export const POINT_DESTINATION_KEY = "openmausbot.pointDestination.v1";
+
+export type PointDestination = "main" | "reused" | "new";
+export const POINT_DESTINATIONS: readonly PointDestination[] = ["main", "reused", "new"];
+
+export function readPointDestination(key = POINT_DESTINATION_KEY): PointDestination {
+  try {
+    const saved = globalThis.localStorage?.getItem(key);
+    return saved === "main" || saved === "reused" || saved === "new" ? saved : "reused";
+  } catch {
+    return "reused";
+  }
+}
+
+export function rememberPointDestination(destination: PointDestination, key = POINT_DESTINATION_KEY): void {
+  try {
+    globalThis.localStorage?.setItem(key, destination);
+  } catch {
+    // A page without storage keeps the default destination next time.
+  }
+}
 
 export function pointBotKey(scope?: string): string {
   return scope ? `${POINT_BOT_KEY}.${scope}` : POINT_BOT_KEY;
@@ -27,7 +49,19 @@ export interface PointBot {
   chiefOfStaff?: boolean;
   defaultBot?: { person?: string } | null;
   avatarUrl?: string | null;
-  tasks?: Array<{ threadId: string; busy?: boolean; activity?: string }>;
+  mainThreadId?: string;
+  threadId?: string;
+  tasks?: Array<{
+    threadId: string;
+    busy?: boolean;
+    activity?: string;
+    quiet?: boolean;
+    sharedChat?: boolean;
+    closed?: boolean;
+    archived?: boolean;
+    closedBy?: unknown;
+    archivedAt?: number;
+  }>;
   [key: string]: unknown;
 }
 
@@ -109,19 +143,66 @@ function savedThreads(key: string): Record<string, string> {
   }
 }
 
-/** The bot's own Show and tell conversation, asked again each time: made quiet the first time (its turns end without
- * a "done" notice or an unread mark), and named for the feature, never for what was pointed at. */
-export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId: string, signal?: AbortSignal, key = POINT_THREADS_KEY,
-  paired?: import("../../shared/point-and-ask").PointCardBridge["paired"]): Promise<PointThread> {
+type PointTask = NonNullable<PointBot["tasks"]>[number];
+
+function isOpenTask(task: PointTask): boolean {
+  return !task.closed && !task.archived && !task.closedBy && task.archivedAt == null;
+}
+
+function reusableQuietThread(bot: Pick<PointBot, "tasks">): string | null {
+  const open = bot.tasks?.filter((task) => task.quiet === true && isOpenTask(task));
+  return open?.at(-1)?.threadId ?? null;
+}
+
+function mainThreadOf(bot: Pick<PointBot, "mainThreadId" | "threadId" | "tasks">): string | null {
+  if (typeof bot.mainThreadId === "string" && bot.mainThreadId) return bot.mainThreadId;
+  const shared = bot.tasks?.find((task) => task.sharedChat === true && isOpenTask(task))?.threadId;
+  if (shared) return shared;
+  if (typeof bot.threadId === "string" && bot.threadId) return bot.threadId;
+  return null;
+}
+
+/** The conversation a Show and tell exchange goes to: the bot's main chat, its reused quiet Show and tell conversation
+ * (default on both local and self-hosted servers), or a brand-new quiet conversation each time. */
+export async function pointThreadFor(
+  bot: Pick<PointBot, "id" | "mainThreadId" | "threadId" | "tasks">,
+  sendId: string,
+  signal?: AbortSignal,
+  key = POINT_THREADS_KEY,
+  paired?: import("../../shared/point-and-ask").PointCardBridge["paired"],
+  destination: PointDestination = "reused",
+): Promise<PointThread> {
   signal?.throwIfAborted();
-  if (paired?.list || paired?.create) {
-    const threadId = await paired.create?.(bot.id, sendId);
+  if (destination === "main") {
+    const main = mainThreadOf(bot);
+    if (main) return { botId: bot.id, threadId: main };
+  }
+  const usesPicker = Boolean(paired?.list || paired?.create);
+  if (usesPicker) {
+    if (destination !== "new") {
+      const quiet = reusableQuietThread(bot);
+      if (quiet) return { botId: bot.id, threadId: quiet };
+    }
+    const threadId = await paired?.create?.(bot.id, sendId);
     signal?.throwIfAborted();
     if (!threadId) throw new PointSendCancelled();
     return { botId: bot.id, threadId };
   }
-  const saved = savedThreads(key)[bot.id];
-  if (saved && bot.tasks?.some((task) => task.threadId === saved)) return { botId: bot.id, threadId: saved };
+  if (destination !== "new") {
+    const saved = savedThreads(key)[bot.id];
+    if (saved && bot.tasks?.some((task) => task.threadId === saved && isOpenTask(task))) {
+      return { botId: bot.id, threadId: saved };
+    }
+    const quiet = reusableQuietThread(bot);
+    if (quiet) {
+      try {
+        globalThis.localStorage?.setItem(key, JSON.stringify({ ...savedThreads(key), [bot.id]: quiet }));
+      } catch {
+        // Without storage the bot's open quiet thread is still found on the next ask.
+      }
+      return { botId: bot.id, threadId: quiet };
+    }
+  }
   const made = await api<{ task?: { threadId?: string } }>(`/api/bots/${encodeURIComponent(bot.id)}/tasks`, {
     method: "POST",
     body: JSON.stringify({ select: false, quiet: true, sendId, title: t("point.thread.title") }),
@@ -130,10 +211,12 @@ export async function pointThreadFor(bot: Pick<PointBot, "id" | "tasks">, sendId
   signal?.throwIfAborted();
   const threadId = made.task?.threadId;
   if (!threadId) throw new Error("no conversation");
-  try {
-    globalThis.localStorage?.setItem(key, JSON.stringify({ ...savedThreads(key), [bot.id]: threadId }));
-  } catch {
-    // Without storage the next ask makes another one.
+  if (destination !== "new") {
+    try {
+      globalThis.localStorage?.setItem(key, JSON.stringify({ ...savedThreads(key), [bot.id]: threadId }));
+    } catch {
+      // Without storage the next ask makes another one.
+    }
   }
   return { botId: bot.id, threadId };
 }

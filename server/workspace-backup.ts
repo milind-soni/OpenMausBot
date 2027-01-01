@@ -9,15 +9,18 @@ import { dirname, join, posix, resolve, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pipeline } from "node:stream/promises";
 import { Worker } from "node:worker_threads";
+import { z } from "zod";
+import { servicePlace } from "./app-trigger-broker.ts";
 import { readBackupBytes } from "./workspace-backup-io.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRequestFor, threadRowsFile, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedWalkPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRequestFor, threadRowsFile, linkStateFile, checkpointHistoryPath, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedWalkPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
+import { restoredWatches } from "./app-watch/moving.ts";
 import { DATA_TABLES, foldLegacySidecars, LEGACY_SIDECARS, SNAPSHOT_DATABASES, snapshotDatabases, tooLargeError } from "./workspace-backup-databases.ts";
 import {
   assertLocalAuthOutsideSnapshot, backupRoot, copyRegular, countRoster, databaseCounts, ensurePrivateDir, entryExists,
@@ -510,7 +513,7 @@ function readJournal(path: string): RestoreJournal {
   const raw = privateJson(path);
   if (!record(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || !["applying", "committed", "rolled-back"].includes(String(raw.phase))) throw new Error("Invalid restore recovery journal. Original data was preserved; recovery needs attention.");
   for (const key of ["existing", "incoming"] as const) {
-    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
+    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name) || checkpointHistoryPath(name.toLowerCase()))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
   }
   return raw as unknown as RestoreJournal;
 }
@@ -550,7 +553,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const kept = (entry: Entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !legacyVmAppProfilePath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path);
+  const kept = (entry: Entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !legacyVmAppProfilePath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path) && !checkpointHistoryPath(entry.path);
   const instructionFiles: Array<{ path: string; size: number; mode: number }> = [];
   const legacyMessageFiles: string[] = [];
   const preparedDirs = new Set<string>([prepared]);
@@ -642,6 +645,16 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   for (const name of ["app-triggers.json", "app-triggers-events.json"]) changeJson(name, (value) => {
     if (!record(value)) throw new Error("Invalid app automations in workspace backup.");
     if (Array.isArray(value.triggers)) for (const trigger of value.triggers) if (record(trigger)) trigger.enabled = false;
+    if (name !== "app-triggers.json") return;
+    // Each home has its own events at the connected-apps service: with another's place there, some would be dropped unread.
+    let own: unknown;
+    try { own = privateJson(join(dataDir, name)); } catch { /* None here, or unreadable: from the start. */ }
+    Object.assign(value, { watched: undefined }, z.object(servicePlace).safeParse(own).data ?? { pollerId: randomBytes(16).toString("base64url"), cursor: 0 });
+  });
+  changeJson("app-watch.json", (value) => {
+    if (!record(value)) throw new Error("Invalid app watches in workspace backup.");
+    Object.assign(value, restoredWatches(value, Date.now()));
+    delete value.sending;
   });
   if (existsSync(join(prepared, "delegations.json"))) writeJson(join(prepared, "delegations.json"), {});
   if (existsSync(join(prepared, "browser-cleanups.json"))) writeJson(join(prepared, "browser-cleanups.json"), []);

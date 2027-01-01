@@ -15,7 +15,7 @@ describe("coordinate input for an exact assignment amendment", () => {
   it.each([
     { thread: "new" }, { thread: "standing" }, { botIds: ["bot", "other"] },
     { consult: true }, { rework: true }, { reply: "none" }, { title: "rename" },
-    { done_when: "new criteria" }, { answers: "other-assignment" }, { inMyFolder: true },
+    { done_when: "new criteria" }, { answers: "other-assignment" }, { inMyFolder: true }, { modelSelection: { instanceId: "claude", model: "claude-opus-5" } },
   ])("rejects a combined action in an amendment: %j", change => {
     const parsed = parseCoordinateInput({ ...base, ...change });
     if (!parsed.success) throw new Error("input was not parsed");
@@ -27,5 +27,8 @@ describe("coordinate input for an exact assignment amendment", () => {
     expect(parsed.data.thread).toBe("standing");
     expect(invalidCoordinateAmendment(parsed.data, "chief", () => false)).toBe(false);
     expect(parseCoordinateInput({ botIds: ["bot", "bot"], message: "Build" }).success).toBe(false);
+    const picked = parseCoordinateInput({ botIds: ["bot"], message: "Build", thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } });
+    if (!picked.success) throw new Error("input was not parsed");
+    expect(picked.data.modelSelection).toEqual({ instanceId: "claude", model: "claude-opus-5" });
   });
 });

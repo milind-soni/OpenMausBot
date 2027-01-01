@@ -64,6 +64,26 @@ describe("the OpenRouter request on the wire", () => {
     });
   });
 
+  it("sends a chosen effort as reasoning.effort, nothing for the default, and nothing at all to a decisions model", async () => {
+    const chat = vi.fn<typeof fetch>().mockResolvedValue(completion(choiceAnswers("theo", { theo: 0.97, maya: 0.03 })));
+    const sent = async (settings: AppConfig["decider"]) => {
+      await decider({ decider: settings }, chat).choose("roomRouting", STATE, QUESTION);
+      return JSON.parse(String(chat.mock.calls.at(-1)![1]?.body));
+    };
+    for (const [reasoning, effort] of [["off", "none"], ["low", "low"], ["medium", "medium"], ["high", "high"]] as const) {
+      expect((await sent({ ...ON.decider, reasoning })).reasoning).toEqual({ effort });
+    }
+    expect(openrouterRequestBody(STATE, { answer: { type: "choice", ...QUESTION } }, "m/x", "high").max_tokens)
+      .toBeGreaterThan(openrouterRequestBody(STATE, { answer: { type: "choice", ...QUESTION } }, "m/x", "off").max_tokens);
+    for (const reasoning of ["default", undefined] as const) expect(await sent({ ...ON.decider, reasoning })).not.toHaveProperty("reasoning");
+    const decisions = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
+      answers: { answer: { type: "choice", choice: "theo", confidence: 0.9, probabilities: { maya: 0.16, theo: 0.84 } } },
+    }), { status: 200 }));
+    await decider({ decider: { ...ON.decider, openrouterApi: "decisions", reasoning: "off" } }, decisions).choose("roomRouting", STATE, QUESTION);
+    expect(String(decisions.mock.calls[0]![0])).toBe("https://openrouter.ai/api/alpha/decisions");
+    expect(JSON.parse(String(decisions.mock.calls[0]![1]?.body))).not.toHaveProperty("reasoning");
+  });
+
   it("sends a decisions model to the Decisions API in Jev's shape and reads Jev's answers", async () => {
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
       answers: { answer: { type: "choice", choice: "theo", confidence: 0.9, probabilities: { maya: 0.16, theo: 0.84 } } },

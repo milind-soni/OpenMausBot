@@ -4,7 +4,8 @@ import { z } from "zod";
 
 import type { AppTrigger, AppTriggerRequestCardData, AppTriggerRequestOperation } from "../shared/app-triggers.ts";
 import { appLabel } from "./app-event-catalog.ts";
-import { AppTriggerError, type AppTriggerManager } from "./app-triggers.ts";
+import { AppTriggerError } from "./app-trigger-error.ts";
+import type { AppTriggerManager } from "./app-triggers.ts";
 import { instructionsUpdateRefusal } from "./automation-instructions.ts";
 import { newId } from "./contracts.ts";
 import { UNDO_STALE } from "./direct-apply.ts";
@@ -50,7 +51,7 @@ const definitionSchema = z.object({
   runOn: z.enum(["maus", "cloud"]).optional(),
   sameConversation: z.boolean().optional(),
 }).strict();
-const changesSchema = definitionSchema.pick({ name: true, instructions: true, filter: true, config: true, runOn: true, sameConversation: true }).partial()
+const changesSchema = definitionSchema.pick({ name: true, instructions: true, account: true, filter: true, config: true, runOn: true, sameConversation: true }).partial()
   .extend({ instructions: definitionSchema.shape.instructions.removeDefault().optional() }).strict()
   .refine((changes) => Object.keys(changes).length > 0, "The update action needs at least one field in changes");
 const idSchema = z.string().trim().min(1).max(200);
@@ -72,7 +73,7 @@ const ACTION_TITLE: Record<AppTriggerRequestOperation["action"], string> = {
 
 type Described = Pick<AppTrigger, "app" | "event" | "eventName" | "accountLabel" | "filter" | "delivery">;
 
-/** When it fires, in English for the model: "When an email arrives in Gmail (sales) from acme.com (it checks every 15 minutes)". */
+/** When it fires, in English for the model: "When an email arrives in Gmail (sales) from acme.com (it can take up to 15 minutes)". */
 export function appWhenText(trigger: Described): string {
   const filter = trigger.filter ?? {};
   const details = [filter.from && `from ${filter.from}`, filter.subject && `about “${filter.subject}”`, filter.label && `labeled ${filter.label}`, filter.text && `mentioning “${filter.text}”`]
@@ -81,7 +82,7 @@ export function appWhenText(trigger: Described): string {
   const when = trigger.event === "GMAIL_NEW_GMAIL_MESSAGE"
     ? `When an email arrives in Gmail${account}`
     : `When “${trigger.eventName}” happens in ${appLabel(trigger.app)}${account}`;
-  return `${when}${details ? ` ${details}` : ""}${trigger.delivery === "poll" ? " (it checks every 15 minutes)" : ""}`;
+  return `${when}${details ? ` ${details}` : ""}${trigger.delivery === "poll" ? " (it can take up to 15 minutes)" : ""}`;
 }
 
 /** What the card and the tool result say it does; the app shows its own translated sentence. */
@@ -174,7 +175,9 @@ export class AppTriggerRequestService {
         ...(before && operation.action !== "run_now"
           ? { before: { name: enabledOnly ? redactSecretsInText(before.name) : before.name, prompt: enabledOnly ? redactSecretsInText(before.prompt) : before.prompt,
             runOn: before.runOn, enabled: before.enabled, config: enabledOnly ? {} : before.config, ...(!enabledOnly && before.filter ? { filter: before.filter } : {}),
-            ...(!enabledOnly && before.sameConversation ? { sameConversation: true } : {}) } }
+            ...(!enabledOnly && before.sameConversation ? { sameConversation: true } : {}),
+            ...(operation.action === "update" && operation.changes.account && after?.accountId !== before.accountId
+              ? { account: { id: before.accountId, ...(before.accountLabel ? { alias: before.accountLabel } : {}) } } : {}) } }
           : {}),
       },
     };
@@ -226,7 +229,7 @@ export class AppTriggerRequestService {
           if (!mine || mine.updatedAt !== payload.undo?.appliedUpdatedAt) return stale;
           const patch = operation.action === "update"
             ? before ? { name: before.name, prompt: before.prompt, runOn: before.runOn, enabled: before.enabled, filter: before.filter ?? null, restoreConfig: before.config,
-              sameConversation: before.sameConversation === true } : undefined
+              sameConversation: before.sameConversation === true, ...(before.account ? { restoreAccount: before.account } : {}) } : undefined
             : { enabled: before?.enabled ?? (operation.action === "pause") };
           if (!patch || !await triggers.update(triggerId, patch)) return stale;
           break;

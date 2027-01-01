@@ -44,3 +44,8 @@ export function serviceTrustHelp(command: CommandWriter): string {
 export function refusedAsService(status: number, body: any): boolean {
   return status === 403 && typeof body?.error === "string" && /shared server|Sign in through the workspace portal/.test(body.error);
 }
+
+/** The request went through a proxy, so the server took it for another machine's. */
+export function refusedAsRemote(status: number, body: any): boolean {
+  return status === 403 && typeof body?.error === "string" && body.error.includes("pair this device to use the server remotely");
+}

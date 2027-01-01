@@ -96,8 +96,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
   const undoable = new Map<string, Undoable>();
   const writes = new Map<string, number>();
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  // A place whose setting this server does not offer is never named.
-  leaveOutPlaces(byId.has("bots.suggestions") ? [] : ["bot-suggestions"]);
+  // A place whose setting this server does not offer is never named; bots watch apps where they suggest.
+  leaveOutPlaces(byId.has("bots.suggestions") ? [] : ["bot-suggestions", "app-watch"]);
 
   const reply = (status: number, body: Record<string, unknown>) => ({ status, body });
   const refuse = (status: number, error: string) => reply(status, { error });
@@ -126,8 +126,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
     else writes.set(turn.generation, spent - 1);
   };
 
-  const isBatchValue = (value: unknown): value is { botIds: unknown } =>
-    Boolean(value && typeof value === "object" && "botIds" in value && (value as { botIds?: unknown }).botIds !== undefined);
+  const isBatchValue = (value: unknown): boolean =>
+    Boolean(value && typeof value === "object" && (
+      ("botIds" in value && (value as { botIds?: unknown }).botIds !== undefined)
+      || ("assignments" in value && (value as { assignments?: unknown }).assignments !== undefined)
+    ));
 
   /** Applies the change, posts its applied card with Undo, and logs it in the decision log. */
   async function apply(turn: Turn, bot: BotRecord, entry: WritableEntry, value: unknown, change?: string) {

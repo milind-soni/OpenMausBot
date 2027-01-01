@@ -14,6 +14,7 @@ import { AppEventsSection } from "./AppEventsSection";
 import { type AutomationActions, useAllAutomationActions } from "./app-actions";
 import { panelRuns } from "./panel-runs";
 import { FixButton, StatusMark } from "./parts";
+import { useLocalWebhookReach, WebhookReachNote } from "./WebhookReachNote";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useMinuteTick } from "@/lib/minute-tick";
 
@@ -45,6 +46,7 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
   const status = automationStatus(automation);
   const webhook = automation.kind === "webhook" ? state.webhooks.find((candidate) => candidate.id === automation.id) : undefined;
   const receiving = state.webhookIngress?.available !== false;
+  const localReach = useLocalWebhookReach();
   const word = statusWord(status);
   const name = automation.name.trim();
   const botName = state.bots.find((bot) => bot.id === automation.botId)?.name ?? t("routines.unavailableBot");
@@ -99,7 +101,8 @@ export function AutomationPanel({ automation, sentence, pinnedRunId, onClose, on
 
         {webhook && (
           <section className="rounded-xl border border-hairline/45 bg-inset/50 p-3.5">
-            <h3 className="text-[13px] font-medium text-ink">{t("automations.address.title")}</h3>
+            <h3 className="text-[13px] font-medium text-ink">{t(localReach ? "automations.address.titleLocal" : "automations.address.title")}</h3>
+            <WebhookReachNote className="mt-1" />
             <button type="button" disabled={Boolean(actions.busy) || !receiving} title={!receiving ? t("automations.address.unavailable") : actions.busy ? t("common.busy") : undefined} onClick={() => { actions.copyAddress(webhook.id).then(() => setCredentialVersion((v) => v + 1)); }} className={cn(BUTTON, "mt-2.5 bg-accent text-accent-ink hover:brightness-110")}>
               {actions.copied === webhook.id ? <Check size={14} /> : <Copy size={14} />}
               {actions.copied === webhook.id ? t("automations.address.copied") : t("automations.address.copy")}

@@ -253,6 +253,108 @@ describe("Simple mode's working line", () => {
   });
 });
 
+describe.each([true, false])("a tool call that does not return (advanced: %s)", (advanced) => {
+  const at = started + 72_000;
+  const row = (itemId: string, name: string, tool: Partial<NonNullable<Message["tool"]>> = {}, begun = at): Message =>
+    ({ id: `row-${itemId}`, role: "bot", kind: "activity", at: begun, turnId: "t1", tool: { name, itemId, ...tool } });
+  const linear = row("linear", "mcp__linear__list_issues");
+  const named = advanced ? "List issues" : "Working in Linear";
+  const begin = (itemId: string) => engine({ type: "item.started", itemType: "tool", itemId, title: "tool" } as Partial<RuntimeEvent>);
+  const end = (itemId: string) => engine({ type: "item.completed", itemType: "tool", itemId, ok: true } as Partial<RuntimeEvent>);
+  /** Claude Code sends a heartbeat every 30 s while a tool runs. */
+  const beat = (seconds: number) => { for (let past = 0; past < seconds; past += 30) { act(() => void vi.advanceTimersByTime(30_000)); engine({ type: "item.updated", itemType: "tool" } as Partial<RuntimeEvent>); } };
+  const long = () => host.querySelector("[data-turn-silent]")?.textContent;
+  beforeEach(() => {
+    mode.advanced = advanced;
+    engine({ type: "turn.started" });
+  });
+
+  it("is named with its minutes from two minutes on, though its engine keeps sending heartbeats, and goes with its result", () => {
+    begin("linear");
+    render(busyBot([ask, linear]));
+    beat(90);
+    expect(long()).toBeUndefined();
+    beat(30);
+    expect(statusLine()).toContain(`${named} · still running, 2 min`);
+    beat(8 * 60);
+    expect(statusLine()).toContain(`${named} · still running, 10 min`);
+    beat(60 * 60);
+    expect(long()).toBe("still running, 1 h");
+
+    end("linear");
+    render(busyBot([ask, { ...linear, tool: { ...linear.tool!, ok: true } }]));
+    expect(long()).toBeUndefined();
+  });
+
+  it("says so in place of the silence of an engine that sends no heartbeat, and beside a command's own state", () => {
+    begin("linear");
+    render(busyBot([ask, linear]));
+    act(() => void vi.advanceTimersByTime(5 * 60_000));
+    expect(long()).toBe("still running, 5 min");
+
+    const step = { activity: "command" as const, target: "npm run build" };
+    engine({ type: "turn.progress", itemId: "build", ...step, quiet: { kind: "idle" } } as Partial<RuntimeEvent>);
+    begin("build");
+    render(busyBot([ask, { ...linear, tool: { ...linear.tool!, ok: true } }, row("build", "Bash", { step }, Date.now())]));
+    expect(statusLine()).toContain("Running npm run build · idle, no output yet");
+    expect(long()).toBeUndefined();
+    beat(3 * 60);
+    expect(statusLine()).toContain("Running npm run build · idle, no output yet · still running, 3 min");
+  });
+
+  it("is still named once a call made beside it has ended, but not once the turn went on to later steps", () => {
+    begin("linear");
+    begin("read");
+    end("read");
+    const read = row("read", "Read", { ok: true }, at + 1_000);
+    render(busyBot([ask, linear, read]));
+    beat(3 * 60);
+    expect(statusLine()).toContain(`${named} · still running, 3 min`);
+    begin("later");
+    end("later");
+    render(busyBot([ask, linear, read, row("later", "Read", { ok: true }, at + 3 * 60_000)]));
+    expect(long()).toBeUndefined();
+  });
+
+  it("counts from the person's answer, not from the question", () => {
+    begin("linear");
+    const card = { id: "card", role: "bot", kind: "options", at: at + 1_000, turnId: "t1", card: { title: "Allow?", options: [], requestId: "r1" } } as unknown as Message;
+    engine({ type: "request.opened", requestId: "r1", requestType: "permission", tool: "linear", summary: "" } as Partial<RuntimeEvent>);
+    act(() => void vi.advanceTimersByTime(20 * 60_000));
+    engine({ type: "request.resolved", requestId: "r1", behavior: "allow", source: "user" } as Partial<RuntimeEvent>);
+    render(busyBot([ask, linear, card]));
+    beat(90);
+    expect(long()).toBeUndefined();
+    beat(30);
+    expect(long()).toBe("still running, 2 min");
+  });
+
+  it("is known after the window reloads from when its row was made, unless it may have waited for the person", () => {
+    resetTurnLive();
+    act(() => void vi.advanceTimersByTime(12 * 60_000));
+    render(busyBot([ask, linear]));
+    expect(statusLine()).toContain(`${named} · still running, 12 min`);
+    const card = { id: "card", role: "bot", kind: "options", at: at + 1_000, turnId: "t1", card: { title: "Allow?", options: [], requestId: "r1" } } as unknown as Message;
+    render(busyBot([ask, linear, card]));
+    expect(long()).toBeUndefined();
+  });
+
+  it("is not said while the connection is down, nor just after missed frames, when it may have ended meanwhile", () => {
+    begin("linear");
+    render(busyBot([ask, linear]));
+    beat(5 * 60);
+    stream.connected = false;
+    render(busyBot([ask, linear]));
+    expect(long()).toBeUndefined();
+    act(() => publishMissedFrames());
+    stream.connected = true;
+    render(busyBot([ask, linear]));
+    expect(long()).toBeUndefined();
+    beat(30);
+    expect(long()).toBe("still running, 5 min");
+  });
+});
+
 describe.each([true, false])("a My Cloud bot's silence, on a stream of its own (advanced: %s)", (advanced) => {
   type Stream = ReturnType<NonNullable<Parameters<typeof keepLive>[2]>["createEventSource"]>;
   let streams: Stream[], shown: boolean, awake: boolean, page: EventTarget;
@@ -354,8 +456,7 @@ describe("the mascot and its status line through a long turn", () => {
       engine({ type: "item.updated", itemType: "tool" } as Partial<RuntimeEvent>);
     }
     expect(mascot()).not.toBeNull();
-    // The phrase may rest on its alternate by now; the call is still the one running.
-    expect(statusLine()).toMatch(/^Working · 11m 12s · 1 step · (Running a command|Checking the output)$/);
+    expect(statusLine()).toBe("Working · 11m 12s · 1 step · Running a command · still running, 10 min");
 
     engine({ type: "item.completed", itemType: "tool", itemId: "toolu_bash", ok: true } as Partial<RuntimeEvent>);
     render(busyBot([ask, intro, { ...bash, tool: { ...bash.tool!, ok: true } }]));

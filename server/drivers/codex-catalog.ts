@@ -288,6 +288,7 @@ interface CodexProvider {
   name?: string;
   baseUrl?: string;
   envKey?: string;
+  modelCatalogUrl?: string;
 }
 
 interface CodexToml {
@@ -342,6 +343,7 @@ function parseCodexToml(text: string): CodexToml {
     if (key === "name") section.name = value;
     if (key === "base_url") section.baseUrl = value;
     if (key === "env_key") section.envKey = value;
+    if (key === "model_catalog_url") section.modelCatalogUrl = value;
   }
   return result;
 }
@@ -540,10 +542,12 @@ export async function readCodexModelCatalog(
   return catalog;
 }
 
-/** codex-cli 0.171.0 lists the models of `model_catalog_json` in place of OpenAI's and sends them to the configured provider. */
-function catalogFileProvider(config: CodexToml): string | null {
+/** Codex lists a custom provider's `model_catalog_json` (0.171.0) or `model_catalog_url` (0.166.0) in place of OpenAI's. */
+function catalogListingProvider(config: CodexToml): string | null {
   const provider = config.modelProvider;
-  if (!config.modelCatalogJson || !provider || provider === OFFICIAL_CODEX_PROVIDER || !PROVIDER_ID.test(provider)) return null;
+  if (!provider || provider === OFFICIAL_CODEX_PROVIDER || !PROVIDER_ID.test(provider)) return null;
+  const catalogUrl = config.providers.find((entry) => entry.id === provider)?.modelCatalogUrl;
+  if (!config.modelCatalogJson && !catalogUrl) return null;
   return provider;
 }
 
@@ -560,11 +564,17 @@ async function catalogAround(
   if (!mainText) return mergeLocalInject(official, env, fetchImpl);
 
   const main = parseCodexToml(mainText);
-  const listingProvider = listedByCli ? catalogFileProvider(main) : null;
+  const listingProvider = listedByCli ? catalogListingProvider(main) : null;
   const listed = listingProvider ? official.options.filter((option) => codexTierOf(option.id) === null) : [];
   if (listingProvider) official = { default: encodeCodexSelection(listingProvider, official.default), options: [] };
   const known = new Map(main.providers.map((provider) => [provider.id, provider]));
   const named = collectCatalogNames(home);
+  if (listingProvider) {
+    for (const option of listed) {
+      const encoded = encodeCodexSelection(listingProvider, option.id);
+      if (option.label && !named.has(encoded)) named.set(encoded, option.label);
+    }
+  }
   const extras: Array<{ provider: string; model: string; effortLevels?: readonly EffortLevel[] }> = [];
 
   const remember = (provider: string | undefined, model: string | undefined, effortLevels?: readonly EffortLevel[]) => {

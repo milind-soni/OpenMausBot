@@ -106,6 +106,8 @@ export interface BriefDeps {
   failRun(runId: string, why: string): void;
   /** The run's answer was read: its items are settled. */
   keep(key: string): void;
+  /** The brief shows this email now, new or again. */
+  told?(email: EmailHeader): void;
   items(key: string): { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> } | null;
   /** A meeting prep card was posted. */
   prepped?(): void;
@@ -303,7 +305,7 @@ export function createBrief(deps: BriefDeps) {
       const app = one.app === "gmail" ? "Gmail" : one.app === "outlook" ? "Outlook" : "Google Calendar";
       // Several accounts connected: the newest was read and refused, so Connected apps is where to look, not a later try.
       const connectedApps = one.signedOut || one.severalAccounts === true;
-      return { key: `trouble:${one.app}`, text: w.couldNotRead(app), note: connectedApps ? w.reconnect(app) : w.tryAgainSoon,
+      return { key: `trouble:${one.app}`, ...(one.ended ? { told: true as const } : {}), text: w.couldNotRead(app), note: connectedApps ? w.reconnect(app) : w.tryAgainSoon,
         said: { text: words("brief.row.cantRead", { app }), note: connectedApps ? words("brief.row.reconnectIn", { app }) : words("brief.row.tryAgainSoon") } };
     });
     const unfencedRows: NeedRow[] = !unfenced ? []
@@ -331,7 +333,7 @@ export function createBrief(deps: BriefDeps) {
   /** The rows a person would be told about: a new one among them is worth one notification. */
   const signature = (built: BriefFacts): string[] => [
     ...(built.decisions ?? []).map(row=>`decision:${row.id}:${row.version}`),
-    ...built.needs.map((row) => `need:${row.key}`),
+    ...built.needs.filter((row) => !row.told).map((row) => `need:${row.key}`),
     ...built.emails.map((email) => `email:${email.messageId}`),
   ];
 
@@ -369,7 +371,7 @@ export function createBrief(deps: BriefDeps) {
       const threadId = existing?.card.threadId ?? home(bot);
       if (!threadId) return null;
       const built = facts(bot,threadId);
-      const needsPerson = !!built.decisions?.length || built.needs.length > 0 || built.emails.length > 0;
+      const needsPerson = !!built.decisions?.length || built.needs.some((row) => !row.told) || built.emails.length > 0;
       const worth = needsPerson || !!built.weekly?.length || (built.meetings?.length ?? 0) > 0 || Boolean(built.overnight);
       if (!existing && !(options.create ? worth : needsPerson)) return null;
       if (deps.threadBusy(bot.id, threadId)) {
@@ -432,15 +434,16 @@ export function createBrief(deps: BriefDeps) {
   }
 
   /** An email picked for the brief, by a watch run or by the helper models: its row, with the why kept for this process.
-   * Mail already read, or from a no-reply address, is not one to list. */
-  function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, account: string | undefined, whyText?: ServerText): void {
+   * Mail already read, or from a no-reply address, is not one to list: false. */
+  function keepImportant(email: EmailHeader, why: string, needsReply: boolean, at: number, account: string | undefined, whyText?: ServerText): boolean {
     const others = state.important.filter((row) => row.messageId !== email.id);
     if (email.unread === false || automatedSender(email.from)) {
       state.important = others;
-      return;
+      return false;
     }
     headers.set(email.id, { ...email, why, ...(whyText ? { whyText } : {}) });
     state.important = [...others, { messageId: email.id, threadId: email.threadId, at: email.at, judgedAt: at, needsReply, ...(email.app === "outlook" ? { app: "outlook" as const } : account ? { account } : {}) }].slice(-MAX_ROWS);
+    return true;
   }
 
   /** What the checks found that needs no AI: today's meetings, clashes, reminders, other routines, trouble, and the
@@ -454,7 +457,7 @@ export function createBrief(deps: BriefDeps) {
     helpersSort = found.helpersSort === true;
     for (const event of found.remind ?? []) postCard(reminderCard({ event, timeZone: timeZone(), now: now() }));
     const picked = found.picked ?? [];
-    for (const pick of picked) keepImportant(pick.email, pick.why, pick.needsReply, found.at, found.gmail?.address, pick.whyText);
+    for (const pick of picked) if (keepImportant(pick.email, pick.why, pick.needsReply, found.at, found.gmail?.address, pick.whyText)) deps.told?.(pick.email);
     if (picked.length) save();
     await followUp(found.session);
     if (picked.length) await render({ create: true, notify: true });
@@ -510,10 +513,13 @@ export function createBrief(deps: BriefDeps) {
       deps.failRun(run.id, WATCH_FAILURE[items ? "brief.row.watchUnreadable" : "brief.row.watchRestarted"]);
       return;
     }
-    const at = now();
+    const at = now(), told: EmailHeader[] = [];
     if (!result.quiet) {
       const account = deps.addressOf(key);
-      for (const pick of result.important) keepImportant(items.mail.find((one) => one.id === pick.id)!, pick.why, pick.needsReply, at, account);
+      for (const pick of result.important) {
+        const email = items.mail.find((one) => one.id === pick.id)!;
+        if (keepImportant(email, pick.why, pick.needsReply, at, account)) told.push(email);
+      }
       for (const prep of result.prep) {
         const meeting = items.prep.find((one) => one.key === prep.id)!;
         if (state.preps.some((one) => one.key === meeting.key && one.at > at - DAY)) continue;
@@ -524,6 +530,8 @@ export function createBrief(deps: BriefDeps) {
       }
     }
     deps.keep(key);
+    // Only now: what a bot has counts as its own, and is not kept.
+    for (const email of told) deps.told?.(email);
     save();
     if (result.quiet || !result.important.length) return;
     await render({ create: true, notify: true });

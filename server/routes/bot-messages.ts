@@ -9,7 +9,7 @@ import type { WidgetAction } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
 import { APP_MENTIONS_MAX, parseAppMentions } from "../../shared/app-mentions.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
-import { admit } from "../admission.ts";
+import { admit } from "../admission.ts"; import { modificationSteerPrompt } from "../task-modification.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
 import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
@@ -69,7 +69,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
   ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
-  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
+  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>; speechSingleOwner?(): boolean;
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
@@ -497,7 +497,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         restoreHeldSteeredQueue(held);
         return json(res, 200, { ok: true, queued: true, threadId: bot.threadId, blockedBy: steerAdmission.blockedBy });
       }
-      const prompt = (steerInput?.texts ?? held.items.map((item) => item.prompt)).join("\n\n");
+      const prompt = modificationSteerPrompt((steerInput?.texts ?? held.items.map((item) => item.prompt)).join("\n\n"));
       const images = steerInput?.images ?? [];
       const steerTarget = handoffs.current(bot.threadId);
       const turn = liveTurn(bot.threadId), waitOnTurn = deps.queuedSteers?.beforeSteer(bot.id, bot.threadId);

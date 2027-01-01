@@ -4,11 +4,11 @@ import { ChevronDown } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { WorkingTimer } from "@/components/WorkingIndicator";
 import { phraseAt, phraseHoldMs } from "@/lib/live-activity";
-import { quietText, silenceText } from "@/lib/now-steps";
+import { quietText, silenceText, stillRunningText, type RunningStep } from "@/lib/now-steps";
 import { placeStreamLive } from "@/lib/place-chat";
 import { useOnline } from "@/lib/use-online";
 import { useStoreSelector } from "@/state/store-select";
-import { useSilentSince } from "@/state/turn-status";
+import { runningSince, SILENCE_SHOWN_MS, useSilentSince } from "@/state/turn-status";
 import { t } from "@/lib/i18n";
 import { formatElapsed } from "@/lib/working-time";
 import type { StepQuiet } from "../../shared/turn-progress";
@@ -69,16 +69,17 @@ const Dot = () => <span aria-hidden="true" className="text-[12px] text-ink-terti
 /** "last output 2 min ago" counts on by itself; the other states change only with a new frame. */
 function QuietPart({ quiet }: { quiet: StepQuiet }) {
   const now = useSharedClock(15_000, quiet.kind === "output");
-  return <><Dot /><span data-turn-quiet="" className="text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
+  return <><Dot /><span data-turn-quiet="" className="min-w-0 truncate text-[12px] text-ink-tertiary">{quietText(quiet, now)}</span></>;
 }
 
-/** "nothing new for 5 min" when the whole turn has gone silent; until then, and while that cannot be known (no turn has
- * started, or the connection is down), `children`. */
-function SilencePart({ threadId, since, placed, children }: { threadId: string; since: number | null; placed: boolean; children?: ReactNode }) {
+/** "still running, 5 min" for a `longStep`, else "nothing new for 5 min" when the whole turn has gone silent; until then,
+ * and while that cannot be known (no turn has started, or the connection is down), `children`. */
+function SilencePart({ threadId, since, placed, longStep, children }: { threadId: string; since: number | null; placed: boolean; longStep?: number; children?: ReactNode }) {
   const now = useSharedClock(15_000);
   const connected = useStoreSelector((state) => state.connected), online = useOnline();
   const lastFrame = useSilentSince(threadId);
-  const text = since !== null && connected && online && (!placed || placeStreamLive(now)) ? silenceText(Math.max(lastFrame, since), now) : undefined;
+  const known = since !== null && connected && online && (!placed || placeStreamLive(now));
+  const text = !known ? undefined : longStep !== undefined ? stillRunningText(longStep, now) : silenceText(Math.max(lastFrame, since), now);
   return text ? <><Dot /><span data-turn-silent="" className="shrink-0 text-[12px] text-ink-tertiary">{text}</span></> : children;
 }
 
@@ -101,6 +102,7 @@ export function TurnPresence({
   detail,
   hover,
   quiet,
+  step,
   threadId,
   placed = false,
   stepCount,
@@ -127,6 +129,8 @@ export function TurnPresence({
   /** The whole command, query or address behind the phrase. */
   hover?: string;
   quiet?: StepQuiet;
+  /** The tool call the turn waits for, named on the line once it has run long. */
+  step?: RunningStep;
   /** The thread whose live frames tell whether the turn has gone silent. */
   threadId?: string;
   /** The bot lives in another place, so its frames come on that place's stream and not on this page's own. */
@@ -196,14 +200,17 @@ export function TurnPresence({
   const stepsLabel = !simple && stepCount !== undefined && stepCount > 0
     ? (stepCount === 1 ? t("chat.activity.stepsOne") : t("chat.activity.stepsMany", { count: stepCount }))
     : null;
-  const now = phrases && phrases.length > 0 ? phrases : null;
+  // A notice there already says what the turn waits for (memory, its place in the line).
+  const silentThread = phase?.startsWith("notice:") ? undefined : threadId;
+  const clock = useSharedClock(15_000, step !== undefined);
+  const began = step && silentThread && since !== null ? runningSince(silentThread, step, clock) : undefined;
+  const longStep = began !== undefined && clock - began >= SILENCE_SHOWN_MS ? began : undefined;
+  const now = longStep !== undefined ? [step!.label] : phrases && phrases.length > 0 ? phrases : null;
   // Shown in the commit that makes it visible, not a frame later: the rows above it take their places once.
   const shown = mounted || visible;
   const rowHeight = close ? "h-7" : PRESENCE_ROW_HEIGHT;
-  const { current, previous } = useRotatingPhrase(now ?? NOTHING, phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
+  const { current, previous } = useRotatingPhrase(now ?? NOTHING, longStep !== undefined ? `step:${step!.itemId}` : phase ?? now?.[0] ?? "", seed, shown && showWorking && now !== null);
   if (!shown) return reserve ? <div aria-hidden="true" data-turn-tail="" className={cn(rowHeight, className)} /> : null;
-  // A notice there already says what the turn waits for (memory, its place in the line).
-  const silentThread = phase?.startsWith("notice:") ? undefined : threadId;
   const stepsDone = milestones && <><Dot /><span data-turn-milestones="" className="max-w-[58%] shrink-0 truncate text-[12px] tabular-nums">{milestones}</span></>;
   const status = showWorking && simple ? (
     <span id={statusId} className="flex min-w-0 items-baseline gap-x-1.5 text-[14px] leading-[22px] text-ink-tertiary" data-turn-status>
@@ -214,7 +221,10 @@ export function TurnPresence({
           <span>{label ?? t("chat.typing")}</span>
         )}
       </span>
-      {quiet ? now && <QuietPart quiet={quiet} /> : silentThread ? <SilencePart threadId={silentThread} since={since} placed={placed}>{stepsDone}</SilencePart> : stepsDone}
+      {quiet && now && <QuietPart quiet={quiet} />}
+      {silentThread && (!quiet || longStep !== undefined)
+        ? <SilencePart threadId={silentThread} since={since} placed={placed} longStep={longStep}>{!quiet && stepsDone}</SilencePart>
+        : !quiet && stepsDone}
     </span>
   ) : showWorking ? (
     <span id={statusId} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1 leading-none" data-turn-status>
@@ -251,7 +261,7 @@ export function TurnPresence({
           {quiet && <QuietPart quiet={quiet} />}
         </>
       )}
-      {silentThread && !quiet && <SilencePart threadId={silentThread} since={since} placed={placed} />}
+      {silentThread && (!quiet || longStep !== undefined) && <SilencePart threadId={silentThread} since={since} placed={placed} longStep={longStep} />}
     </span>
   ) : null;
   return (

@@ -32,12 +32,14 @@ function modelRefusal(error: unknown, message: string, provider: string) {
   return refused[1] ? noticeFailure("chat.notice.modelNoRoute", { provider, model: refused[1] }) : noticeFailure("chat.notice.modelNoRouteUnnamed", { provider });
 }
 
+interface ReportedFacts { message: string; text?: ServerText; limitResetsAt?: number; shared?: { message: string; text: ServerText } }
+
 /** A failure the agent reported as an ordinary reply, already in the words the person reads. */
 export class AcpReportedFailure extends Error {
-  readonly facts: { message: string; text?: ServerText; limitResetsAt?: number };
+  readonly facts: ReportedFacts;
   readonly acpUsageLimit: boolean;
 
-  constructor(facts: { message: string; text?: ServerText; limitResetsAt?: number }, usageLimit: boolean) {
+  constructor(facts: ReportedFacts, usageLimit: boolean) {
     super(facts.message);
     this.facts = facts;
     this.acpUsageLimit = usageLimit;
@@ -51,6 +53,8 @@ export function acpUsageLimit(error: unknown, message: string, code?: string, wo
     || (code === "quota_or_region_restriction" && words?.test(message) === true);
 }
 
+export type AcpLimitFacts = { limit: "engine" | "model" | "credits"; limitModels?: string[] };
+
 /** The limit facts a failed turn carries: how far the refusal reaches (the driver says) and when it resets (its words
  * say). Null for any other failure, so nothing is held by it. */
 export function acpLimitFacts(input: {
@@ -59,10 +63,10 @@ export function acpLimitFacts(input: {
   code?: string;
   words?: RegExp;
   /** The driver's own reach for the model the turn runs on, as its session model controls resolve it. */
-  scope: (resolve: (model: string | undefined) => { limit: "engine" | "model"; limitModels?: string[] }) => { limit: "engine" | "model"; limitModels?: string[] };
-  limitFacts?: (text: string, model?: string) => { limit: "engine" | "model"; limitModels?: string[] } | null;
+  scope: (resolve: (model: string | undefined) => AcpLimitFacts) => AcpLimitFacts;
+  limitFacts?: (text: string, model?: string) => AcpLimitFacts | null;
   sessionModel?: string;
-}): { limit: "engine" | "model"; limitModels?: string[]; limitResetsAt?: number } | null {
+}): (AcpLimitFacts & { limitResetsAt?: number }) | null {
   if (!acpUsageLimit(input.error, input.message, input.code, input.words)) return null;
   const error = input.error as { acpUsageLimitModel?: string; facts?: { limitResetsAt?: number } } | null;
   const facts = input.scope((sessionModel) => input.limitFacts?.(input.message, error?.acpUsageLimitModel ?? sessionModel) ?? { limit: "engine" });
@@ -71,7 +75,7 @@ export function acpLimitFacts(input: {
 }
 
 export function acpRuntimeFailure(error: unknown, provider: string, account?: { message?: string; text?: ServerText }): {
-  message: string; text?: ServerText; limit?: "engine"; limitResetsAt?: number;
+  message: string; text?: ServerText; limit?: "engine"; limitResetsAt?: number; shared?: { message: string; text: ServerText };
 } {
   if (account?.message !== undefined) return { message: account.message, text: account.text };
   if (error instanceof AcpReportedFailure) return error.facts;

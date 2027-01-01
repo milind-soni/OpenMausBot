@@ -12,10 +12,28 @@ export interface PiTurnMessage {
   message: string;
   /** The receipt to record once pi accepts the prompt. */
   pending: { key: string; receipt: PromptSplitReceipt } | null;
+  /** The message is one of pi's own slash commands, sent as the person typed it: pi runs one only when the message
+   * starts with it. The notes wait for the next turn, so the process's roster stays as it was. */
+  slashCommand?: true;
 }
 
-/** `sessionFile`: the session the prompt lands in, when known; `roster`: the roster the process has now. */
-export function piTurnMessage(turn: SendTurnInput, sessionFile: string | null, roster: string): PiTurnMessage {
+/** The person's words: `userText` when the harness passed it separately from injected prefixes (recall, unread thread
+ * posts, turn clock), otherwise the turn's text without the recall block the harness put in front of it. */
+export function piUserWords(turn: Pick<SendTurnInput, "text" | "recalled" | "userText">): string {
+  if (turn.userText !== undefined) return turn.userText;
+  return turn.recalled && turn.text.startsWith(`${turn.recalled}\n\n`) ? turn.text.slice(turn.recalled.length + 2) : turn.text;
+}
+
+/** Whether a slash command can go to pi as typed: only when the standing prompt is in pi's own system prompt, which
+ * happens for a split prompt; an unsplit one travels in the message, so its turn keeps it. */
+export function piSendsCommandsAsTyped(turn: SendTurnInput): boolean {
+  return promptHalves(turn).stable !== null;
+}
+
+/** `sessionFile`: the session the prompt lands in, when known; `roster`: the roster the process has now; `command`:
+ * the pi slash command the person's words start with, if any. The recall block waits for the next turn as the notes do. */
+export function piTurnMessage(turn: SendTurnInput, sessionFile: string | null, roster: string, command: string | null = null): PiTurnMessage {
+  if (command && piSendsCommandsAsTyped(turn)) return { message: piUserWords(turn), pending: null, slashCommand: true };
   const halves = promptHalves(turn);
   if (halves.stable === null) return { message: turn.system ? `${turn.system}\n\n${turn.text}` : turn.text, pending: null };
   const key = sessionFile ? JSON.stringify([turn.threadId, sessionFile]) : null;

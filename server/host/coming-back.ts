@@ -11,9 +11,9 @@ export function previousPersonMessageAt(otherChatsAskedAt: readonly number[], th
   return all.length ? Math.max(...all) : undefined;
 }
 
-/** Only the person's own message in their own 1:1 chat, once: not a bot's ask, a continuation, an automation or a recovery resend of the same line. */
-export function comingBackApplies(turn: { conversations: boolean; personLine: boolean; recoveryRetry: boolean; memoryEnabled: boolean; owner: boolean }): boolean {
-  return turn.conversations && turn.personLine && !turn.recoveryRetry && turn.memoryEnabled && turn.owner;
+/** Only the person's own message in their own 1:1 chat, once: not a bot's ask, a continuation, an automation, a slash command or a recovery resend of the same line. */
+export function comingBackApplies(turn: { conversations: boolean; personLine: boolean; recoveryRetry: boolean; memoryEnabled: boolean; owner: boolean; slashCommand?: boolean }): boolean {
+  return turn.conversations && turn.personLine && !turn.recoveryRetry && turn.memoryEnabled && turn.owner && !turn.slashCommand;
 }
 
 export const COMING_BACK_OPEN = "[Note from OpenMausBot for this turn, not the person's words]";

@@ -142,7 +142,19 @@ export function fakeEdgeCache() {
   };
 }
 
-interface FakeAccount { id: string; user_id: string; toolkit: { slug: string }; status: string }
+export interface FakeAccount {
+  id: string;
+  user_id: string;
+  toolkit: { slug: string };
+  status: string;
+  alias?: string;
+  updated_at?: string;
+  is_disabled?: boolean;
+  auth_config?: { id: string; is_disabled?: boolean };
+  /** The account's credentials, with its name in the app among them. */
+  state?: { authScheme?: string; val: Record<string, unknown> };
+}
+export interface FakeAuthConfig { id: string; toolkit: { slug: string }; is_composio_managed?: boolean; last_updated_at?: string; status?: string }
 interface FakeInstance {
   id: string;
   trigger_name: string;
@@ -165,15 +177,17 @@ export const GMAIL_TYPE = {
 };
 
 /** `sandbox`: made with the code tools (Composio's default when a Session names no `workbench`). */
-export interface FakeSession { id: string; user_id: string; sandbox: boolean }
+export interface FakeSession { id: string; user_id: string; sandbox: boolean; auth_configs?: Record<string, string> }
 
 const FAKE_SANDBOX_TOOLS = ["COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_REMOTE_BASH_TOOL"];
 
 /** The slice of Composio's v3.1 API the broker calls, with the semantics the design relies on: an identical upsert
  *  returns (and re-enables) the existing instance, manage answers 409 for "already in that state", and a tool router
- *  Session reaches only its own user's connected accounts. */
+ *  Session reaches only its own user's connected accounts, and for an app it names an auth config for only those made
+ *  under it (https://docs.composio.dev/docs/authentication/session-cant-find-account). */
 export function fakeComposio() {
   const accounts: FakeAccount[] = [];
+  const authConfigs: FakeAuthConfig[] = [];
   const sessions = new Map<string, FakeSession>();
   const types: Array<Record<string, unknown>> = [
     GMAIL_TYPE,
@@ -184,11 +198,16 @@ export function fakeComposio() {
   ];
   const instances = new Map<string, FakeInstance>();
   const calls: FakeCall[] = [];
-  const failures: Array<{ match: (call: FakeCall) => boolean; status: number; message: string }> = [];
+  const failures: Array<{ match: (call: FakeCall) => boolean; status: number; message: string; headers?: Record<string, string> }> = [];
   let next = 1;
   /** Whether a Session's answer says if it has the sandbox. Off by default: the broker must not depend on it. */
   let echoSandbox = false;
-  const reply = (body: unknown, status = 200) => Response.json(body, { status });
+  const reply = (body: unknown, status = 200, headers?: Record<string, string>) => Response.json(body, { status, headers });
+  const reaches = (session: FakeSession, account: FakeAccount) => {
+    const named = session.auth_configs?.[account.toolkit.slug];
+    return account.user_id === session.user_id && /^active$/i.test(account.status) && !account.is_disabled
+      && (!named || account.auth_config?.id === named);
+  };
   async function fetchImpl(input: string | URL | Request, init?: RequestInit) {
     const url = new URL(String(input));
     if (url.hostname !== "backend.composio.dev") throw new Error(`unexpected fetch ${url}`);
@@ -202,8 +221,8 @@ export function fakeComposio() {
     calls.push(call);
     const failure = failures.findIndex((candidate) => candidate.match(call));
     if (failure >= 0) {
-      const [{ status, message }] = failures.splice(failure, 1);
-      return reply({ error: { message } }, status);
+      const [{ status, message, headers }] = failures.splice(failure, 1);
+      return reply({ error: { message } }, status, headers);
     }
     if (method === "GET" && path === "/connected_accounts") {
       const user = url.searchParams.get("user_ids");
@@ -217,14 +236,22 @@ export function fakeComposio() {
       accounts.splice(index, 1);
       return reply({ status: "success" });
     }
-    if (method === "GET" && path === "/auth_configs") return reply({ items: [], next_cursor: null });
+    if (method === "GET" && path === "/auth_configs") {
+      const managed = url.searchParams.get("is_composio_managed");
+      return reply({ items: authConfigs.filter((config) => managed === null || String(config.is_composio_managed === true) === managed), next_cursor: null });
+    }
     const sessionPayload = (session: FakeSession) => ({
       session_id: session.id,
       mcp: { type: "http", url: `https://backend.composio.dev/tool_router/${session.id}/mcp` },
-      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true }, ...(echoSandbox ? { workbench: { enable: session.sandbox } } : {}) },
+      config: { user_id: session.user_id, multi_account: { enable: true, max_accounts_per_toolkit: 10, require_explicit_selection: true }, auth_configs: session.auth_configs, ...(echoSandbox ? { workbench: { enable: session.sandbox } } : {}) },
     });
     if (method === "POST" && path === "/tool_router/session" && body) {
-      const session = { id: `trs_${next++}`, user_id: String(body.user_id), sandbox: (body.workbench as { enable?: unknown } | undefined)?.enable !== false };
+      const session = {
+        id: `trs_${next++}`,
+        user_id: String(body.user_id),
+        sandbox: (body.workbench as { enable?: unknown } | undefined)?.enable !== false,
+        auth_configs: body.auth_configs as Record<string, string> | undefined,
+      };
       sessions.set(session.id, session);
       return reply(sessionPayload(session), 201);
     }
@@ -234,8 +261,7 @@ export function fakeComposio() {
     if (session && method === "GET" && !sessionPath![2]) return reply(sessionPayload(session));
     if (session && method === "GET" && sessionPath![2] === "/toolkits") {
       const wanted = url.searchParams.get("toolkits")?.split(",").filter(Boolean);
-      const items = accounts.filter((account) => account.user_id === session.user_id && /^active$/i.test(account.status)
-        && (!wanted || wanted.includes(account.toolkit.slug)))
+      const items = accounts.filter((account) => reaches(session, account) && (!wanted || wanted.includes(account.toolkit.slug)))
         .map((account) => ({ slug: account.toolkit.slug, connected_account: { id: account.id, status: account.status } }));
       return reply({ items, next_cursor: null });
     }
@@ -247,7 +273,7 @@ export function fakeComposio() {
       if (rpc.method === "tools/call") {
         // Composio rejects a sandbox call on a Session made without the sandbox.
         if (!session.sandbox && FAKE_SANDBOX_TOOLS.includes(String(rpc.params?.name))) return reply({ error: { message: "Workbench is disabled for this session" } }, 400);
-        const mine = accounts.filter((account) => account.user_id === session.user_id && /^active$/i.test(account.status)).map((account) => account.id);
+        const mine = accounts.filter((account) => reaches(session, account)).map((account) => account.id);
         return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { content: [{ type: "text", text: JSON.stringify({ tool: rpc.params?.name, user: session.user_id, accounts: mine }) }] } });
       }
       if (rpc.method === "tools/list") return reply({ jsonrpc: "2.0", id: rpc.id ?? null, result: { tools: ["GMAIL_SEND_EMAIL", ...(session.sandbox ? FAKE_SANDBOX_TOOLS : [])].map((name) => ({ name, inputSchema: { type: "object" } })) } });
@@ -305,13 +331,14 @@ export function fakeComposio() {
   }
   return {
     accounts,
+    authConfigs,
     types,
     instances,
     sessions,
     calls,
     fetchImpl,
     echoSandbox: (on: boolean) => { echoSandbox = on; },
-    fail: (status: number, match: (call: FakeCall) => boolean, message = `injected ${status}`) => failures.push({ match, status, message }),
+    fail: (status: number, match: (call: FakeCall) => boolean, message = `injected ${status}`, headers?: Record<string, string>) => failures.push({ match, status, message, headers }),
     callsTo: (prefix: string) => calls.filter((call) => call.path.startsWith(prefix)),
   };
 }
@@ -354,7 +381,7 @@ export interface Installation { id: string; token: string; userId: string }
 export function brokerHarness(options: { migrations?: number } = {}) {
   const d1 = fakeD1(options.migrations);
   const composio = fakeComposio();
-  const limits = { events: true, registration: true, link: true };
+  const limits = { events: true, registration: true, link: true, session: true };
   const grokLinks = fakeGrokLinks();
   const env = {
     DB: d1.D1,
@@ -366,10 +393,11 @@ export function brokerHarness(options: { migrations?: number } = {}) {
     CLOUD_GRANT_SECRET: CLOUD_GRANT_SECRET as string | undefined,
     STATS_TOKEN: STATS_TOKEN as string | undefined,
     CLOUD_ADMIN_URL: undefined as string | undefined,
+    FOLLOW_HASH_KEY: "follow-hash-test-key" as string | undefined,
     REGISTRATION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.registration }) },
     LINK_LIMITER: { limit: async () => ({ success: limits.link }) },
     GROK_LINK: grokLinks.namespace,
-    SESSION_LIMITER: { limit: async () => ({ success: true }) },
+    SESSION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.session }) },
     EVENTS_LIMITER: { limit: async () => ({ success: limits.events }) },
   };
   const background: Promise<unknown>[] = [];
@@ -392,9 +420,9 @@ export function brokerHarness(options: { migrations?: number } = {}) {
       const body = await response.json() as { installationId: string; token: string };
       return { id: body.installationId, token: body.token, userId: `omb_${body.installationId.replaceAll("-", "")}` };
     },
-    account(owner: Installation, toolkit = "gmail", status = "ACTIVE") {
+    account(owner: Installation, toolkit = "gmail", status = "ACTIVE", more: Partial<FakeAccount> = {}) {
       const id = `ca_${toolkit}_${++accountCount}`;
-      composio.accounts.push({ id, user_id: owner.userId, toolkit: { slug: toolkit }, status });
+      composio.accounts.push({ id, user_id: owner.userId, toolkit: { slug: toolkit }, status, ...more });
       return id;
     },
     call(owner: Installation, path: string, init: RequestInit = {}) {

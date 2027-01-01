@@ -43,6 +43,8 @@ export interface OneHomeCounts { bots: number; skills: number; logins: number; o
 
 export interface OneHomeCloud {
   origin: string | null; account: string; machine: string | null; ready: boolean; moves: boolean; ended: boolean; paid: boolean;
+  /** Single bots may move to it (one-home-main.mjs `cloudTakesBots`); `moves` alone is the move of everything. */
+  botMoves?: true;
   /** A server of the person's own, by the name they know it by: the move's line and the frozen copy say it. */
   name?: string;
   /** The computer an ended Cloud's things come home to, by installation (one-home-main.mjs `installationOf`). */
@@ -83,10 +85,10 @@ export function missingOf(report: unknown): string;
 export function createOneHome(deps: {
   journal: { read(): unknown; write(value: unknown): void };
   cloud(): OneHomeCloud | null;
-  send: { move(options?: { final?: boolean; files?: boolean }): Promise<unknown>; check(options?: { stopped?(): boolean }): Promise<{ ok: boolean }>; switches(): Record<string, boolean>; snapshot(): any };
+  send: { move(options?: { final?: boolean; files?: boolean }): Promise<unknown>; check(options?: { stopped?(): boolean }): Promise<{ ok: boolean }>; switches(): Record<string, boolean>; bringsHome?(): Record<string, boolean>; snapshot(): any };
   local: {
     freeze(origin: string): Promise<{ frozen: true } | { busy: string; what?: string }>;
-    unfreeze(options?: { automations?: "off" }): Promise<void>;
+    unfreeze(options?: { automations?: "off"; watches?: "off" }): Promise<void>;
     frozen(): Promise<boolean>;
     json(route: string): Promise<any>;
     call(method: string, route: string, body?: unknown): Promise<Answer>;

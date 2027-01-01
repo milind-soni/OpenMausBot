@@ -143,9 +143,9 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
 
   scout.tasks = scout.tasks!.map((task) => ({ ...task, busy: false, activity: undefined }));
   await render([scout]);
-  expect(order()).toEqual(["done-6", "done-5", "done-4"]);
+  expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2"]);
   const more = host.querySelector<HTMLButtonElement>("[data-sidebar-recent] div button[aria-expanded]")!;
-  expect(more.textContent).toContain("Show 3 more");
+  expect(more.textContent).toContain("Show 1 more");
   await act(async () => more.click());
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
 });
@@ -225,7 +225,7 @@ it("keeps a run waiting for a computer visible until archived", async () => {
 
 it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
   const scout = bot("Scout", "Research", 1);
-  const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
+  const rest = [2, 3, 4, 5, 6].map((at) => bot(`Bot ${at}`, "Research", at));
   scout.tasks![0]!.title = "Main";
   await render([scout, ...rest], { groups: [] });
   expect(rows().at(-1)?.getAttribute("aria-current")).toBe("page");
@@ -233,4 +233,22 @@ it("keeps selected and waiting rows visible beyond the preview, and identifies a
   const waiting = { ...scout, tasks: [{ ...scout.tasks![0]!, activity: "waiting-on-you" as const }] };
   await render([waiting, ...rest], { groups: [], selectedId: "Bot 5" });
   expect(rows().at(-1)?.dataset.sidebarRecentStatus).toBe("waiting");
+});
+
+it("opens another bot's recent conversation beside the chat without switching the main chat", async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const match = matchMedia(query);
+    Object.defineProperty(match, "matches", { value: query.includes("min-width") });
+    return match;
+  });
+  await render([bot("Scout", "Research", 10), bot("Builder", "Engineering", 30)]);
+  const control = (id: string) => rows().find((row) => row.dataset.sidebarRecentThread === id)!.parentElement!.querySelector<HTMLButtonElement>("[data-thread-open-beside]");
+  expect(control("Scout-main")).toBeNull();
+  expect(control("launch-plan")).toBeNull();
+  dispatch.mockClear();
+  await act(async () => control("Builder-main")!.click());
+  expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "openForkPanel", kind: "bot", ownerId: "Builder", threadId: "Builder-main", beside: true, focusComposer: true }]);
+  await render([bot("Scout", "Research", 10)], { newChat: { botId: "Scout", session: 1, held: [] } });
+  expect(control("Scout-main")).not.toBeNull();
 });

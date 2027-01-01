@@ -32,7 +32,7 @@ export const MOVE_BOT_PARTS = Object.freeze({
 export const PICTURE_PART = "picture";
 export const SETTINGS = Object.freeze(["profile", "language"]);
 /** What only a move carries, each by its own id: automations go last, after the chats, and arrive switched off. */
-export const AUTOMATION_KINDS = Object.freeze(["routine", "call", "webhook", "app-event"]);
+export const AUTOMATION_KINDS = Object.freeze(["routine", "call", "webhook", "app-event", "app-watch"]);
 export const MOVE_KINDS = Object.freeze([...AUTOMATION_KINDS, "imported-skill", "library-skill"]);
 export const KINDS = Object.freeze(["bot", "skill", "login", "1password", "secret", "setting", ...MOVE_KINDS]);
 /** A part a server has no value for. */
@@ -55,12 +55,12 @@ export const itemKey = Object.freeze({
   /** A saved Vault secret, by its id here: it keeps that id on My Cloud, so an MCP server's `vault:<id>` moves with it. */
   secret: (id) => `secret:${id}`,
   setting: (name) => `setting:${name}`,
-  /** A move's kinds: `routine`, `call`, `webhook`, `app-event` by id, `imported-skill` and `library-skill` by name. */
+  /** A move's kinds: `routine`, `call`, `webhook`, `app-event` by id, `app-watch` by its bot's, `imported-skill` and `library-skill` by name. */
   moved: (kind, id) => `${kind}:${id}`,
 });
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
-const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,1024}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
+const KEY = /^(?:bot:[\w-]{1,128}|skill:[\w-]{1,128}:[a-z0-9-]{1,64}|login:[^|\s]{1,253}\|[^\n]{0,1024}|1password|secret:[\w-]{1,128}|setting:[a-z]{1,40}|(?:routine|call|webhook|app-event|app-watch):[\w-]{1,128}|(?:imported|library)-skill:[a-z0-9-]{1,64})$/u;
 const PART = /^[a-z]{1,20}$/u;
 const HASH = /^[\w:.-]{1,80}$/u;
 
@@ -71,15 +71,16 @@ const SUMMARY_ITEMS = 200_000;
  * dropped is never taken for "My Cloud has none": the kinds of the items that could not be read are kept (`unread`), and
  * an item read without some of its parts is marked (`garbled`), so a copy holds back what it cannot rule out
  * (`holdUnsaid`). An item of a kind this computer does not know stands for none of its own. `made`: what My Cloud made a
- * bot with, when a send asked for that bot by its id (server/cloud-copy-made.ts). */
+ * bot with, when a send asked for that bot by its id (server/cloud-copy-made.ts). `watches`: what each bot watches and
+ * follows, apart from the items, as no plan compares it: it goes as it is at the switch, or not at all (`appWatch`). */
 export function parseSendSummary(value) {
   if (!record(value) || value.v !== 1 || !Array.isArray(value.items)) return null;
-  const items = [], unread = new Set(value.items.length > SUMMARY_ITEMS ? KINDS : []);
+  const items = [], watches = [], unread = new Set(value.items.length > SUMMARY_ITEMS ? KINDS : []);
   for (const item of value.items.slice(0, SUMMARY_ITEMS)) {
     if (!record(item) || !KINDS.includes(item.kind)) continue;
     if (typeof item.key !== "string" || !KEY.test(item.key) || !record(item.parts)) { unread.add(item.kind); continue; }
     const parts = Object.fromEntries(Object.entries(item.parts).filter(([part, hash]) => PART.test(part) && typeof hash === "string" && HASH.test(hash)));
-    items.push({
+    (item.kind === "app-watch" ? watches : items).push({
       key: item.key, kind: item.kind, label: typeof item.label === "string" ? item.label.slice(0, 200) : "",
       ...(typeof item.detail === "string" && item.detail ? { detail: item.detail.slice(0, 200) } : {}),
       ...(typeof item.id === "string" && item.id.length <= 300 ? { id: item.id } : {}),
@@ -90,7 +91,7 @@ export function parseSendSummary(value) {
       ...(record(item.made) ? { made: Object.fromEntries(Object.entries(item.made).filter(([part, hash]) => PART.test(part) && typeof hash === "string" && HASH.test(hash))) } : {}),
     });
   }
-  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}), ...(value.mcpAccess === 1 ? { mcpAccess: true } : {}),
+  return { v: 1, appVersion: typeof value.appVersion === "string" ? value.appVersion.slice(0, 40) : null, items, ...(watches.length ? { watches } : {}), ...(value.chats === 1 ? { chats: true } : {}), ...(value.vault === 1 ? { vault: true } : {}), ...(value.appWatch === 1 ? { appWatch: true } : {}), ...(value.mcpAccess === 1 ? { mcpAccess: true } : {}),
     ...(unread.size ? { unread: [...unread] } : {}) };
 }
 

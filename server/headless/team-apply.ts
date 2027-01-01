@@ -51,6 +51,7 @@ export interface Tally {
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item) => b.includes(item));
 const canonicalScope = (scope: Rec | null | undefined) => everyTool(scope) ? "every tool"
   : JSON.stringify(Object.fromEntries(["allow", "deny"].filter((field) => Array.isArray(scope![field])).map((field) => [field, [...new Set(scope![field] as string[])].sort()])));
+const canonicalStarters = (cards: Rec[] | undefined | null) => JSON.stringify((cards ?? []).map((card) => [card.title, card.hint ?? "", card.start]));
 
 const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
 
@@ -69,6 +70,10 @@ export function botPatch(desired: DesiredBot, echo: Rec, team: string | undefine
   if (desired.soul !== undefined && (echo.soul ?? "").trimEnd() !== desired.soul.trimEnd()) {
     patch.soul = desired.soul.trimEnd();
     changes.push(echo.soul ? `soul ${lines(changedLines(echo.soul ?? "", desired.soul))} changed` : `soul set (${lines(desired.soul.trimEnd().split("\n").length)})`);
+  }
+  if (desired.starters !== undefined && canonicalStarters(echo.starters) !== canonicalStarters(desired.starters)) {
+    patch.starters = desired.starters;
+    changes.push(desired.starters.length ? `starters set (${desired.starters.length} card${desired.starters.length === 1 ? "" : "s"})` : "starters cleared");
   }
   if (desired.model || desired.effort) {
     const current: Rec = echo.modelSelection ?? {};
@@ -486,6 +491,13 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
       ...(bot.description ? { description: clean(bot.description, `bot "${bot.name}" description`) } : {}) };
     if (bot.chiefOfStaff) Object.assign(entry, { chief: true, ...(bot.managedSections?.length ? { manages: bot.managedSections } : {}) });
     if (bot.soul?.trim()) entry.soul = clean(bot.soul, `bot "${bot.name}" soul`);
+    if (Array.isArray(bot.starters) && bot.starters.length) {
+      entry.starters = bot.starters.map((card: Rec, index: number) => ({
+        title: clean(String(card.title), `bot "${bot.name}" card ${index + 1} title`),
+        ...(card.hint ? { hint: clean(String(card.hint), `bot "${bot.name}" card ${index + 1} hint`) } : {}),
+        start: clean(String(card.start), `bot "${bot.name}" card ${index + 1} start`),
+      }));
+    }
     if (bot.modelSelection?.instanceId) {
       entry.model = `${bot.modelSelection.instanceId}/${bot.modelSelection.model}`;
       if (bot.modelSelection.effort) entry.effort = bot.modelSelection.effort;

@@ -41,9 +41,9 @@ describe("an app-event automation in plain words", () => {
     expect(automationSentence(hook!, "Scout")).toBe("When your sales form sends something, Scout drafts a follow-up");
   });
 
-  it("says it checks every 15 minutes and waits for the first email, then shows the last run", () => {
-    expect(statusLine(automation(), NOW)).toBe("On · checks every 15 minutes · waiting for the first email");
-    expect(statusLine(automation({ lastEventAt: NOW - 60_000 }, [run("completed", NOW - 60_000)]), NOW)).toMatch(/^On · last ran today .+ · checks every 15 minutes$/);
+  it("says it can take up to 15 minutes and waits for the first email, then shows the last run", () => {
+    expect(statusLine(automation(), NOW)).toBe("On · can take up to 15 minutes · waiting for the first email");
+    expect(statusLine(automation({ lastEventAt: NOW - 60_000 }, [run("completed", NOW - 60_000)]), NOW)).toMatch(/^On · last ran today .+ · can take up to 15 minutes$/);
     expect(statusLine(automation({ delivery: "instant", event: "SLACK_X" }), NOW)).toBe("On · waiting for the first one");
   });
 
@@ -51,6 +51,11 @@ describe("an app-event automation in plain words", () => {
     expect(automationStatus(automation({ problem: { kind: "reconnect", at: NOW } }))).toEqual({ state: "needs-you", reason: "Gmail needs to be reconnected.", fix: "reconnect" });
     expect(automationStatus(automation({ problem: { kind: "reconnect", at: NOW }, enabled: false }))).toEqual({ state: "paused" });
     expect(automationStatus(automation({ problem: { kind: "error", text: "bad channel", at: NOW } }))).toMatchObject({ state: "needs-you", fix: "edit" });
+  });
+
+  it("asks for another account when the one it used is not connected any more, with its form as the fix", () => {
+    expect(automationStatus(automation({ problem: { kind: "reconnect", at: NOW, chooseAccount: true } })))
+      .toEqual({ state: "needs-you", reason: "The Gmail account it used isn't connected any more. Choose another one.", fix: "edit" });
   });
 
   it("shows what was skipped today and why", () => {

@@ -60,6 +60,23 @@ describe("app events in the trigger tools", () => {
   });
 });
 
+describe("an automation on new email that a watch does better", () => {
+  const CREATE = { action: "create", when: "app_event", name: "Track new email", instructions: "Tell me what came in.", app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE" };
+
+  it("passes the server's words on as they are, not as a failure", async () => {
+    const text = "Nothing was set up. To tell the person, use watch_app.";
+    const { context: ctx } = context({ response: { ok: true, status: 200, body: { state: "unchanged", text } } });
+    expect(await callTool("trigger", CREATE, ctx)).toEqual({ text });
+  });
+
+  it("sends watch_app_cannot on a create or a change only when it is said", async () => {
+    const body = async (args: Record<string, unknown>) => { const { calls, context: ctx } = context(); await callTool("trigger", args, ctx); return calls[0]!.body as Record<string, unknown>; };
+    expect(await body({ ...CREATE, watch_app_cannot: true })).toMatchObject({ kind: "app", watchAppCannot: true, trigger: expect.not.objectContaining({ watchAppCannot: true }) });
+    expect(await body({ action: "update", trigger_id: "t-1", instructions: "Label it.", watch_app_cannot: true })).toMatchObject({ watchAppCannot: true, changes: { instructions: "Label it." } });
+    for (const args of [CREATE, { ...CREATE, watch_app_cannot: false }]) expect(await body(args)).not.toHaveProperty("watchAppCannot");
+  });
+});
+
 describe("a schedule's confirmation, in the person's words", () => {
   // tomorrow at 9:00 in India, from today's date there
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(Date.now());
@@ -90,6 +107,8 @@ describe("the trigger tool's actions", () => {
     const { calls, context: ctx } = context();
     await callTool("trigger", { action: "update", trigger_id: "t-1", name: "Inbox", run_on: null, filter: { contains: "urgent" } }, ctx);
     expect(calls[0]!.body).toEqual({ fromBotId: "scout", fromThreadId: "thread-1", action: "update", triggerId: "t-1", changes: { name: "Inbox", filter: { text: "urgent" } } });
+    await callTool("trigger", { action: "update", trigger_id: "t-1", account: " support " }, ctx);
+    expect(calls[1]!.body).toMatchObject({ action: "update", triggerId: "t-1", changes: { account: "support" } });
     const refused = context();
     const text = async (args: Record<string, unknown>) => (await callTool("trigger", args, refused.context)).text;
     expect(await text({ action: "update", trigger_id: "t-1" })).toMatch(/^The update action needs at least one supported field to change\. trigger takes action, trigger_id, when, name, instructions, schedule, .*, for_bot_id\.$/);

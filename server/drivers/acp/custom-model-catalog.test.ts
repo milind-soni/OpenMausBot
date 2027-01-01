@@ -221,6 +221,37 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
       { id: "good-model", label: "Good Model", variants: [] },
     ]);
   });
+
+  it("reads inline per-model variants via optionVariants without switching models and sanitizes hostile values", async () => {
+    const fixture = await fake();
+    const catalog = await discoverAcpModels(fixture.env, fixture.config.cli, [], {
+      variants: false,
+      optionVariants: (option) => option.value === "flash"
+        ? [{ id: "low", label: "Low" }, { id: "xhigh", label: "Extra\u202ehigh" }, { id: "bad\u0000id", label: "Bad" }]
+        : option.value === "silent"
+          ? []
+          : undefined,
+    });
+    expect(catalog.options.find((option) => option.id === "flash")?.variants).toEqual([
+      { id: "low", label: "Low" },
+      { id: "xhigh", label: "xhigh" },
+    ]);
+    expect(catalog.options.find((option) => option.id === "silent")?.variants).toEqual([]);
+    const requests = await fixture.requests();
+    expect(requests.some((request) => request.method === "session/set_config_option")).toBe(false);
+  });
+
+  it("normalizes sanitized variants via normalizeVariants after stripping invalid ids", async () => {
+    const fixture = await fake();
+    const catalog = await discoverAcpModels(fixture.env, fixture.config.cli, [], {
+      variants: false,
+      optionVariants: (option) => option.value === "flash"
+        ? [{ id: "none", label: "None" }, { id: "bad\nvalue", label: "Bad" }]
+        : undefined,
+      normalizeVariants: (variants) => (variants.length === 1 && variants[0].id === "none" ? [] : variants),
+    });
+    expect(catalog.options.find((option) => option.id === "flash")?.variants).toEqual([]);
+  });
 });
 
 describe("a model list whose per-model effort reads are cut short (shared fake ACP CLI)", () => {

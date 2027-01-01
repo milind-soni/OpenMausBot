@@ -187,7 +187,7 @@ removed (the same redaction the transcript uses). Durations are written `90`,
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Failed, stopped or stalled, or you answered no |
+| 1 | Failed, stopped or stalled, no AI is connected, or you answered no |
 | 2 | The command line or a file is wrong, or a script left out `--yes` |
 | 3 | Someone must answer (a question or an approval card) |
 | 4 | Needs you signed in (`openmausbot login`); for `run` and `wait`, also timed out (the work keeps running) |
@@ -552,6 +552,8 @@ bots:                                       # at least one
     tools: { allow: [SELECTOR], deny: [SELECTOR] }   # docs/tool-selection.md; {} means every tool
     skills:
       - { file: skills/launch-report/SKILL.md, enabled: true }
+    starters:                              # up to 4 cards on the bot's new-chat screen; [] takes away the ones it has
+      - { title: "What's pending?", hint: The task list, start: "What's pending?" }
 rooms:
   - name: Rehearsal
     team: Launch Room
@@ -570,6 +572,7 @@ routines:
     enabled: false                          # defaults to false (paused) on create; left as it is on update when omitted
     overlap: skip | queue
     sameConversation: false
+    continuity: true                        # each run starts with the last run's report; on by default with sameConversation
     runOn: maus | cloud
     timeoutMinutes: 15
 ```
@@ -582,7 +585,9 @@ is refused too: it would not mean the same there), a missing file or
 environment variable, a key written into the file, and anything longer than
 the app takes (a name or title on more than one line or over 100 or 200
 characters, a soul or team brief over 24,000 bytes, a room brief over 12,000
-characters, a skill over 256 KiB). It warns about a bot with no `computer`: on
+characters, a skill over 256 KiB, a starter card's title or hint on more than
+one line or over 80 or 120 characters, a card's start over 400 characters, or
+more than four cards). It warns about a bot with no `computer`: on
 `auto` it may ask which computer to use, and nobody is there to answer a
 headless run. An engine's key, and a base URL kept as a secret, are read only
 when they have to be written: when the engine has no key yet, or with
@@ -603,8 +608,8 @@ tool: the bot's selection is cleared.
 `team export` writes the workspace in this format, skills as `SKILL.md` files
 beside it, bot cron routines under `routines:`, and engine keys as
 `{ env: SET_ME }` placeholders, so applying an export to the same workspace
-prints `No changes.`. A key written into a soul, a brief, a skill or a routine
-prompt is taken out (`«redacted N chars»`), as the app's own team export takes
+prints `No changes.`. A key written into a soul, a brief, a skill, a routine
+prompt or a starter card is taken out (`«redacted N chars»`), as the app's own team export takes
 it out, and the export says where; apply leaves a field with that
 mark as it is, so the secret stays only on the server. What an export has to
 leave out, such as a skill whose text the server can't read, is printed as

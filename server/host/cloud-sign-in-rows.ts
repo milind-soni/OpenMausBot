@@ -2,12 +2,13 @@ import { CLOUD_NOT_SIGNED_IN, TEAM_CLOUD_NOT_SIGNED_IN, cloudSignInRow } from ".
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { trialCreditKind } from "../../shared/trial-credit.ts";
 import { failedNoticeTool } from "../chat-notices.ts";
-import { TurnAuthenticationRefusedError } from "../contracts.ts";
+import { TurnAuthenticationRefusedError, type RuntimeEvent } from "../contracts.ts";
 import { startFailureText } from "../start-failure-text.ts";
 import type { Message, Store } from "../store.ts";
 import { signedOutStop } from "./limit-takeover.ts";
 
 type Tool = NonNullable<Message["tool"]>;
+type RuntimeError = Extract<RuntimeEvent, { type: "runtime.error" }>;
 type Wait = { botId: string; threadId: string; messageId: string };
 
 export interface CloudSignInRowsDeps {
@@ -61,6 +62,11 @@ export function createCloudSignInRows(deps: CloudSignInRowsDeps) {
     return turn.findLast(failedRow);
   };
   return {
+    /** What a failed turn's row is made of: on a Cloud never the vendor's own words, when the engine gives others. */
+    failureWords(event: RuntimeError): [string, RuntimeError] {
+      const said = deps.cloud ? { ...event, ...event.shared } : event;
+      return [said.message, said];
+    },
     /** The row of a turn refused before it started, as it is stored. */
     refusedAtStart(tool: Tool, error: unknown, instanceId: string): Tool {
       if (!deps.cloud || !(error instanceof TurnAuthenticationRefusedError) || NOT_SIGN_IN.has(startFailureText(error)?.key ?? "")) return tool;

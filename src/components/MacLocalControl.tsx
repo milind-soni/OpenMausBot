@@ -28,12 +28,29 @@ export async function openMacControlSettings(
 export function MacLocalControl() {
   const { capabilities } = useDesktopCapabilities();
   const hidden = useSyncExternalStore(subscribeHidden, readHidden, readHidden);
+  const promptsDisabled = capabilities.localComputer.reasonCode === "permission-prompts-disabled";
   const reason = capabilities.localComputer.available ? null : capabilities.localComputer.message;
   const permissionMessage = macCuaPermissionMessage(missingMacCuaPermissions(reason));
   const [pending, setPending] = useState(false);
   const [awaitingGrant, setAwaitingGrant] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const settings = useContext(SettingsLook);
+
+  const setPromptsDisabled = async (disabled: boolean) => {
+    if (!window.ogb?.localControl?.setPermissionPromptsDisabled) {
+      if (disabled) hideMacLocalControlUntilRelaunch();
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      await window.ogb.localControl.setPermissionPromptsDisabled(disabled);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setPending(false);
+    }
+  };
 
   const retry = async () => {
     setPending(true);
@@ -77,7 +94,28 @@ export function MacLocalControl() {
   }, [awaitingGrant, hidden]);
 
   if (capabilities.host.platform !== "darwin" || capabilities.localComputer.reasonCode === "remote-server") return null;
-  if (capabilities.localComputer.available || hidden || capabilities.localComputer.reasonCode === "macos-version-unsupported") return null;
+  if (capabilities.localComputer.available || capabilities.localComputer.reasonCode === "macos-version-unsupported") return null;
+
+  if (promptsDisabled) {
+    if (!settings) return null;
+    return (
+      <section data-mac-control-disabled="" className="flex items-start gap-3">
+        <Shield size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-ink-secondary" />
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="text-[14px] leading-5 text-ink">{t("computer.mac.promptsDisabledTitle")}</div>
+          <p className="text-[12px] leading-4 text-ink-secondary">{t("computer.mac.promptsDisabledDetail")}</p>
+          {error && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <button type="button" data-mac-enable-prompts="" onClick={() => void setPromptsDisabled(false)} disabled={pending} className="settings-quiet cursor-pointer">
+              {t("computer.mac.promptsEnable")}
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (hidden) return null;
 
   if (settings) {
     // In Settings: an ordinary row. A 16 px warning mark, the title, its reason, and one primary; Retry and Not now quiet.
@@ -97,6 +135,7 @@ export function MacLocalControl() {
             )}
             <button type="button" onClick={() => void retry()} disabled={pending} className="settings-quiet cursor-pointer">{t("commandAllowlist.retry")}</button>
             {!pending && <button type="button" onClick={hideMacLocalControlUntilRelaunch} className="settings-quiet cursor-pointer">{t("phone.intro.notNow")}</button>}
+            {!pending && <button type="button" data-mac-dont-ask="" onClick={() => void setPromptsDisabled(true)} className="settings-quiet cursor-pointer">{t("computer.mac.dontAskAgain")}</button>}
           </div>
         </div>
       </section>
@@ -141,6 +180,16 @@ export function MacLocalControl() {
               {t("commandAllowlist.retry")}
             </button>
             {!pending && <NotNowButton onClick={hideMacLocalControlUntilRelaunch} />}
+            {!pending && (
+              <button
+                type="button"
+                data-mac-dont-ask=""
+                onClick={() => void setPromptsDisabled(true)}
+                className="inline-flex items-center rounded-lg px-3 py-1.5 text-[13px] font-medium text-ink-secondary hover:bg-raised hover:text-ink"
+              >
+                {t("computer.mac.dontAskAgain")}
+              </button>
+            )}
           </div>
         </div>
       </div>

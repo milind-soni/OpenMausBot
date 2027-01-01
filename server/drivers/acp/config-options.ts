@@ -1,6 +1,7 @@
 import type { ModelCatalog, ModelVariantOption } from "../../contracts.ts";
 
-type SelectValue = { id: string; label: string; provider?: string };
+type SelectValue = ModelCatalog["options"][number];
+export type AcpOptionVariants = (option: Record<string, unknown>) => ModelVariantOption[] | undefined;
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -16,7 +17,7 @@ function configOptions(result: unknown): Record<string, unknown>[] {
   return Array.isArray(options) ? options.flatMap((entry) => { const value = record(entry); return value ? [value] : []; }) : [];
 }
 
-function selectValues(value: unknown): SelectValue[] {
+function selectValues(value: unknown, optionVariants?: AcpOptionVariants): SelectValue[] {
   const values: SelectValue[] = [];
   const seen = new Set<string>();
   const collect = (entries: unknown, provider?: string, depth = 0) => {
@@ -28,7 +29,8 @@ function selectValues(value: unknown): SelectValue[] {
       if (id && !seen.has(id)) {
         seen.add(id);
         const source = nonempty(entry.provider) ?? provider;
-        values.push({ id, label: nonempty(entry.name) ?? id, ...(source ? { provider: source } : {}) });
+        const variants = optionVariants?.(entry);
+        values.push({ id, label: nonempty(entry.name) ?? id, ...(source ? { provider: source } : {}), ...(variants && { variants }) });
       } else if (!id) {
         collect(entry.options, nonempty(entry.provider) ?? nonempty(entry.name) ?? nonempty(entry.group) ?? provider, depth + 1);
       }
@@ -51,7 +53,7 @@ export function acpVariantOption(result: unknown): { configId: string; options: 
   };
 }
 
-export function acpModelOption(result: unknown, configId = "model"): {
+export function acpModelOption(result: unknown, configId = "model", optionVariants?: AcpOptionVariants): {
   configId?: string;
   currentValue?: string;
   options: ModelCatalog["options"];
@@ -61,7 +63,7 @@ export function acpModelOption(result: unknown, configId = "model"): {
     ?? configs.find((entry) => entry.type === "select" && entry.category === "model" && nonempty(entry.id));
   if (option) {
     const currentValue = nonempty(option.currentValue);
-    return { configId: option.id as string, options: selectValues(option.options), ...(currentValue ? { currentValue } : {}) };
+    return { configId: option.id as string, options: selectValues(option.options, optionVariants), ...(currentValue ? { currentValue } : {}) };
   }
   const models = record(record(result)?.models);
   if (!models || !Array.isArray(models.availableModels)) return;

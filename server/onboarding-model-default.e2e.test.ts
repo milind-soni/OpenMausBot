@@ -244,3 +244,37 @@ it("a genuine first install stays unset until its provider account becomes ready
     console.info(JSON.stringify({ logPath }));
   }
 }, 120_000);
+
+it.each([
+  ["signed out", { environment: { FAKE_CLAUDE_AUTH: "out" } }, "New bots use Claude, and it isn't signed in. Sign in to Claude, or choose another AI for Newbie."],
+  ["uninstalled", { config: { cli: "/nowhere/claude" } }, "New bots use Claude, and it isn't ready. Set up Claude, or choose another AI for Newbie."],
+])("a new bot stays off another connected AI while the saved default is %s, says so, and answers on the one a person picks", async (_state, claude, says) => {
+  const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["codex"], undefined, undefined, (config) => {
+    config.defaultModelSelection = DEFAULT;
+    config.instances.claude = { ...config.instances.claude, displayName: "Claude", ...claude };
+  });
+  const api = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(fixture.info.url + path, { method, headers: { "content-type": "application/json", origin: fixture.info.url },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(30_000) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const botNow = async (id: string) => (await api("GET", "/api/bots")).body.bots.find((bot: any) => bot.id === id);
+  try {
+    const { bot } = (await api("POST", "/api/bots", { name: "Newbie" })).body;
+    const { instances } = (await api("GET", "/api/instances?fresh=1")).body;
+    expect(instances.find((instance: any) => instance.instanceId === "codex").snapshot).toMatchObject({ state: "available", authenticated: true });
+    expect((await botNow(bot.id)).modelSelection).toEqual(EMPTY);
+    expect((await api("GET", "/api/config")).body.newBots).toEqual({ instanceId: "claude" });
+    expect(await api("POST", `/api/bots/${bot.id}/messages`, { text: "hi" }))
+      .toEqual({ status: 409, body: { error: `Newbie has no AI yet. ${says}`, code: "no_ai" } });
+
+    const codex = instances.find((instance: any) => instance.instanceId === "codex");
+    const picked = { instanceId: "codex", model: codex.models.default };
+    expect((await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: picked })).status).toBe(200);
+    expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "hi" })).status).toBe(202);
+    await expect.poll(async () => (await botNow(bot.id)).messages.some((message: any) => message.role === "bot" && message.turnSucceeded === true), { timeout: 20_000 }).toBe(true);
+    expect((await api("POST", "/api/bots", { name: "Next" })).body.bot.modelSelection).toEqual(EMPTY);
+  } finally {
+    await fixture.close();
+  }
+}, 60_000);

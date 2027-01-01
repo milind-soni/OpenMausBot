@@ -6,6 +6,7 @@ import vm from "node:vm";
 
 import { THEME_COLOR_ROLES } from "../shared/theme-tokens.ts";
 import { CHROME_RAIL_PATH, LOOK_COLOR_ROLES, RAIL_OFFER_GRACE_MS, TABS_LOADING_GRACES, TABS_ROOM_CSS, TABS_ROOM_MAX_HEIGHT, TABS_ROOM_MIN_WIDTH, collapsedTabsRoom, createChromeRail, readLook, readTabsRoom } from "./chrome-rail.mjs";
+import { HEALTHY_MS, PAGE_RELOADS } from "./page-recovery.mjs";
 import { TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
 
 const RAIL = "http://127.0.0.1:8799/rail";
@@ -28,7 +29,7 @@ function viewMaker() {
   const createView = (options) => {
     const contents = Object.assign(new EventEmitter(), { mainFrame: { id: "rail-frame" }, loaded: [], sent: [], focused: 0, closed: false, opener: null,
       loadURL(url) { this.loaded.push(url); return Promise.resolve(); }, setWindowOpenHandler(handler) { this.opener = handler; },
-      send(channel, ...values) { this.sent.push([channel, ...values]); }, focus() { this.focused++; }, isDestroyed() { return this.closed; }, close() { this.closed = true; } });
+      send(channel, ...values) { this.sent.push([channel, ...values]); }, focus() { this.focused++; }, isDestroyed() { return this.closed; }, close() { this.closed = true; }, isLoadingMainFrame: () => false });
     const view = { options, webContents: contents, bounds: null, background: null, setBounds(bounds) { this.bounds = bounds; }, setBackgroundColor(color) { this.background = color; } };
     made.push(view);
     return view;
@@ -771,4 +772,28 @@ test("the window discards its recent snapshots when closed, even if a new window
   assert.equal(w.rail.recent("https://team.example"), true);
   w.win.emit("closed");
   assert.equal(w.rail.recent("https://team.example"), false);
+});
+
+test("the rail's page whose process goes away loads again by itself: at once, then once a minute until it stays", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const w = world();
+  w.attach();
+  const contents = w.made[0].webContents, loads = () => contents.loaded.length;
+  const crash = () => contents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 5 });
+  const arrive = () => contents.emit("did-navigate", {}, RAIL);
+  arrive();
+  crash();
+  assert.equal(loads(), 2);
+  for (let i = 0; i < 10; i++) crash();
+  assert.equal(loads(), 1 + PAGE_RELOADS);
+  t.mock.timers.tick(HEALTHY_MS);
+  assert.equal(loads(), 2 + PAGE_RELOADS);
+  arrive();
+  t.mock.timers.tick(HEALTHY_MS * 5);
+  assert.equal(loads(), 2 + PAGE_RELOADS);
+  crash();
+  w.win.emit("closed");
+  contents.emit("destroyed");
+  t.mock.timers.tick(HEALTHY_MS * 5);
+  assert.equal(loads(), 3 + PAGE_RELOADS, "nothing more once its window closed");
 });

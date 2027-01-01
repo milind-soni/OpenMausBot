@@ -7,9 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureDirs } from "../../config.ts";
 import type { ProviderDriver, ProviderInstance, TextGenerationUsage } from "../../contracts.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
+import { droidFixture } from "../../testing/droid-fixture.ts";
 import * as procs from "../../procs.ts";
+import { encodeInjectId } from "../local-inject.ts";
 import { BACKGROUND_TEXT_TIMEOUT_MS } from "./background-text.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
+import { droidInjectId } from "./droid.ts";
 import { GeminiAgentDriver } from "./gemini.ts";
 import { GrokAgentDriver } from "./grok.ts";
 import { QwenAgentDriver } from "./qwen.ts";
@@ -276,6 +279,71 @@ describe("ACP memory one-shot (generateMemoryText)", () => {
       const resolveTurnModel = () => { throw new Error("model is no longer configured"); };
       await (await create(createAcpDriver({ ...support, resolveTurnModel }))).generateMemoryText!("prompt", { fallback: { model: "m-bot", refused: new Set<string>(), onRefused: () => {} } });
       expect(promptedModels()).toEqual(["m-default"]);
+    });
+
+    it("attempts a known unlisted catalog model under allowLegacy:configure and requires confirmation", async () => {
+      const custom = await droidFixture({
+        apiKey: "fixture",
+        settings: { customModels: [{ id: "custom:my-byok", model: "my-byok", displayName: "My BYOK" }] },
+      });
+      try {
+        const usage: TextGenerationUsage[] = [];
+        await custom.instance.generateMemoryText!("meeting", { model: "custom:my-byok", requireModel: true, onUsage: (row) => usage.push(row) });
+        expect(usage).toEqual([expect.objectContaining({ model: "custom:my-byok" })]);
+        await expect(custom.instance.generateMemoryText!("meeting", { model: "m-unknown", requireModel: true }))
+          .rejects.toMatchObject({ code: "model_unavailable" });
+      } finally {
+        await custom.dispose();
+      }
+
+      const injected = await droidFixture();
+      try {
+        const wire = droidInjectId("omlx", "qwen");
+        const usage: TextGenerationUsage[] = [];
+        await injected.instance.generateMemoryText!("meeting", { model: encodeInjectId("omlx", "qwen"), requireModel: true, onUsage: (row) => usage.push(row) });
+        expect(usage).toEqual([expect.objectContaining({ model: wire })]);
+        expect(injected.calls("session/prompt")).toMatchObject([{ key: "local" }]);
+      } finally {
+        await injected.dispose();
+      }
+
+      const sticky = await droidFixture({
+        profile: "stick-model",
+        apiKey: "fixture",
+        settings: { customModels: [{ id: "custom:my-byok", model: "my-byok", displayName: "My BYOK" }] },
+      });
+      try {
+        await expect(sticky.instance.generateMemoryText!("meeting", { model: "custom:my-byok", requireModel: true }))
+          .rejects.toThrow("did not switch to custom:my-byok (still first)");
+        expect(sticky.calls("session/prompt")).toEqual([]);
+      } finally {
+        await sticky.dispose();
+      }
+    });
+
+    it.each([
+      { profile: "reset-after-switch", variant: undefined, error: /did not switch to custom:my-byok \(still first\)/ },
+      { profile: "reset-at-mode", variant: undefined, error: /changed model to first before the prompt/ },
+      { profile: "reset-at-variant", variant: "xhigh", error: /changed model to first before the prompt/ },
+    ])("aborts without prompting or billing when the model resets ($profile)", async ({ profile, variant, error }) => {
+      const reset = await droidFixture({
+        profile,
+        apiKey: "fixture",
+        settings: { customModels: [{ id: "custom:my-byok", model: "my-byok", displayName: "My BYOK" }] },
+      });
+      try {
+        const usage: TextGenerationUsage[] = [];
+        await expect(reset.instance.generateMemoryText!("meeting", {
+          model: "custom:my-byok",
+          ...(variant ? { variant } : {}),
+          requireModel: true,
+          onUsage: (row) => usage.push(row),
+        })).rejects.toThrow(error);
+        expect(reset.calls("session/prompt")).toEqual([]);
+        expect(usage).toEqual([]);
+      } finally {
+        await reset.dispose();
+      }
     });
   });
 

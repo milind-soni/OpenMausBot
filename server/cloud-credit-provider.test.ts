@@ -289,6 +289,41 @@ describe("the credit's engine on a Cloud home", () => {
     expect(restarted.lasts()).toBe(false);
   });
 
+  it("a plan with no credit after its first month says so until a turn is answered, however long and across a restart, and stops no turn from trying", async () => {
+    vi.useFakeTimers();
+    const over = "Your Pro plan has no Claude credit after its first month. To keep your bots working, connect your own Claude or ChatGPT account, or an API key, on your Cloud.";
+    const first = fakeRegistry(), onChange = vi.fn();
+    const provider = make({ registry: first.registry, fetch: relay(200, MODELS), onChange });
+    await provider.start();
+    const { emit } = first.loaded[0]!, turnEnds = (ok: boolean) => ({ ...runtimeError(""), type: "turn.completed", ok, stopReason: ok ? "end_turn" : "error", cost: null }) as RuntimeEvent;
+    emit(runtimeError(`upstream HTTP 402: ${PLAN_USED_UP} (plan_credit_used_up)`));
+    expect(provider.over()).toBe("");
+    emit(runtimeError(`upstream HTTP 402: ${over} (plan_credit_unavailable)`));
+    emit(turnEnds(false));
+    // One the relay let in before the month was over.
+    emit(turnEnds(true));
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    emit(runtimeError("upstream HTTP 502")); emit(turnEnds(false));
+    expect(provider.over()).toBe(over);
+    expect(provider.returns()).toBe(true);
+    // Bots still try the credit, and are chosen for it, as after any plan refusal.
+    expect(provider.status()).toBe("active");
+
+    const second = fakeRegistry();
+    const restarted = make({ registry: second.registry, fetch: relay(200, MODELS), onChange });
+    await restarted.start();
+    expect(restarted.over()).toBe(over);
+    expect(restarted.status()).toBe("active");
+    onChange.mockClear();
+    second.loaded[0]!.emit(turnEnds(true));
+    expect(restarted.over()).toBe("");
+    expect(restarted.returns()).toBe(false);
+    expect(onChange).toHaveBeenCalledWith([CLOUD_CREDIT_INSTANCE]);
+    const third = make({ registry: fakeRegistry().registry, fetch: relay(200, MODELS) });
+    await third.start();
+    expect(third.over()).toBe("");
+  });
+
   it("a background call the relay refuses ends the credit too, and says it plainly", async () => {
     const { registry, loaded } = fakeRegistry();
     const provider = make({ registry, fetch: relay(200, MODELS) });

@@ -7,7 +7,7 @@ import { mkdir, open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { createInflateRaw, inflateRawSync } from "node:zlib";
+import { constants, createInflateRaw, inflateRawSync } from "node:zlib";
 
 export interface ZipMember {
   name: string;
@@ -175,8 +175,9 @@ function localHeaderLengths(header: Buffer, entry: ZipMember): { nameBytes: numb
   return { nameBytes: header.readUInt16LE(26), extraBytes: header.readUInt16LE(28) };
 }
 
-/** One member's bytes, read synchronously; the caller bounds its declared sizes, and inflating past them is refused. */
-export function readZipMemberSync(archivePath: string, entry: ZipMember): Buffer {
+/** One member's bytes, read synchronously; the caller bounds its declared sizes, and inflating past them is refused.
+ * With `limits`, a member with more compressed data than that gives only its start, and unpacking past `bytes` is refused. */
+export function readZipMemberSync(archivePath: string, entry: ZipMember, limits = { compressedBytes: Infinity, bytes: Infinity }): Buffer {
   const fd = openSync(archivePath, "r");
   try {
     const header = Buffer.alloc(30);
@@ -186,13 +187,17 @@ export function readZipMemberSync(archivePath: string, entry: ZipMember): Buffer
     if (!fillBufferSync(fd, name, entry.localHeaderOffset + 30) || name.toString("utf8") !== entry.name) {
       throw new Error("An archive member name did not match its directory.");
     }
-    const data = Buffer.alloc(entry.compressedBytes);
+    const data = Buffer.alloc(Math.min(entry.compressedBytes, limits.compressedBytes));
     if (!fillBufferSync(fd, data, entry.localHeaderOffset + 30 + nameBytes + extraBytes)) {
       throw new Error("An archive member was truncated.");
     }
+    const whole = data.length === entry.compressedBytes;
     // zlib refuses a maxOutputLength of 0.
-    const bytes = entry.compression === 8 ? inflateRawSync(data, { maxOutputLength: Math.max(entry.uncompressedBytes, 1) }) : data;
-    if (bytes.length !== entry.uncompressedBytes) throw new Error("An archive member did not match its declared size.");
+    const bytes = entry.compression === 8 ? inflateRawSync(data, {
+      maxOutputLength: Math.max(Math.min(entry.uncompressedBytes, limits.bytes), 1),
+      ...(whole ? {} : { finishFlush: constants.Z_SYNC_FLUSH }),
+    }) : data;
+    if (whole && bytes.length !== entry.uncompressedBytes) throw new Error("An archive member did not match its declared size.");
     return bytes;
   } finally {
     closeSync(fd);

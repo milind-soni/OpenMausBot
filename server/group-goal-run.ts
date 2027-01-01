@@ -282,6 +282,8 @@ export interface GoalRunDeps<Bot extends GoalRunMember> {
   members: readonly Bot[];
   solo?: boolean;
   cancelled(): boolean;
+  /** The last turn failed on what only the owner can fix, so a second start would be refused the same way. */
+  awaitsOwner?(): boolean;
   /** The member as the store has it now. */
   current(botId: string): Bot | undefined;
   /** One member turn; a step counts against the run's turns once its member is claimed. */
@@ -297,7 +299,7 @@ const TRANSIENT_STEP: ReadonlySet<GoalStepOutcome | undefined> = new Set(["provi
 
 async function stepOnceRetried<Bot extends GoalRunMember>(deps: GoalRunDeps<Bot>, bot: Bot, coordinator: boolean, instructions: string): Promise<GoalStepResult> {
   const first = await deps.step(bot, coordinator, instructions);
-  if (!TRANSIENT_STEP.has(first.outcome) || deps.cancelled()) return first;
+  if (!TRANSIENT_STEP.has(first.outcome) || deps.cancelled() || deps.awaitsOwner?.()) return first;
   const why = { provider_failed: "chat.notice.part.providerFailed", dispatch_failed: "chat.notice.part.dispatchFailed", stalled: "chat.notice.part.goalStalled", timed_out: "chat.notice.part.goalTimedOut" }[first.outcome as "provider_failed" | "dispatch_failed" | "stalled" | "timed_out"];
   const retry = noticeFailure("chat.notice.goalRetry", { name: bot.name, why });
   deps.progress(retry.message, retry.text);

@@ -62,7 +62,7 @@ export function FirstConversationTour({ quiet = false }: { quiet?: boolean }) {
       bot?.messages.some((m) => m.kind === "options" && m.card?.requestId && m.card.tool && !m.card.answered && !m.card.dismissed),
     ),
     connectorVisible: Boolean(
-      bot?.messages.some((m) => m.kind === "connector" && m.connector && !m.connector.dismissed && m.connector.status !== "connected"),
+      bot?.messages.some((m) => m.kind === "connector" && m.connector && !m.connector.signedOut && !m.connector.dismissed && m.connector.status !== "connected"),
     ),
   };
 

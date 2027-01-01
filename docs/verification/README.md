@@ -187,7 +187,8 @@ and the relay.
 
 The [Connected Apps OAuth fixture](connected-apps-oauth.md) checks blocked-popup
 recovery, safe authorization links and abandoned-account retries through real
-renderer components and isolated HTTP routes.
+renderer components and isolated HTTP routes, and what happens when a provider
+signs an app out, on a real server against the broker's own code.
 
 The [desktop server connection smoke](desktop-server-connection.md) mounts the
 real Settings connection component in disposable Electron windows.
@@ -231,6 +232,9 @@ and Docker-over-SSH timeout cleanup without contacting a real server.
 The [live browser fixture](browser-live.md) mounts the real Browser panel with
 an explicitly selected native engine and Chrome in a disposable home, covering
 watching, takeover, input, and profile switching.
+
+The [browser target check](browser-targeting.md) measures wrong presses,
+correct refusals and action latency on both browser engines.
 
 The [page health and recorded browser steps check](browser-steps.md) drives the
 real engine against a fixture page with failing requests and page errors, and

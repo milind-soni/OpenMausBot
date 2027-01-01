@@ -54,6 +54,8 @@ export interface UsageRow {
   steps?: number;
   tools?: number;
   toolErrors?: number;
+  compactions?: number;
+  rebuilt?: true;
   cacheWrite?: number;
   reasoning?: number;
   contextTokens?: number;

@@ -125,6 +125,11 @@ export function deciderFailureText(result: { reason: string; status?: number }, 
 
 const asProvider = (value: string | undefined): Provider => (value === "openrouter" || value === "custom" ? value : "jev");
 
+const EFFORTS = [
+  ["default", "settings.newBotEffort.default"], ["off", "decider.reasoning.off"], ["low", "decider.reasoning.low"],
+  ["medium", "decider.reasoning.medium"], ["high", "decider.reasoning.high"],
+] as const satisfies readonly (readonly [string, LocaleKey])[];
+
 /** A text setting saved when it loses focus or on Enter, and only when it changed. */
 function SavedText({ saved, onSave, disabled, label, placeholder, testId }: {
   saved: string; onSave: (value: string) => void; disabled: boolean; label: string; placeholder: string; testId: string;
@@ -163,10 +168,12 @@ export function DecisionModelSettings() {
   const sharedOpenRouter = openrouter && usingShared;
   const sharedKey = openrouter && decider?.sharedKey === true;
   const borrowedGemini = configured && decider?.provider === "gemini";
-  const ownKey = configured && !included && !usingShared && !borrowedGemini;
+  const keyConfigured = configured && decider?.provider !== "workersai";
+  const ownKey = keyConfigured && !included && !usingShared && !borrowedGemini;
   const enabled = decider?.enabled ?? false;
   const roomRouting = decider?.jobs.roomRouting ?? true;
   const turnEffort = decider?.jobs.turnEffort === true;
+  const turnModel = decider?.jobs.turnModel === true;
   const timeouts = decider?.timeouts;
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
@@ -238,7 +245,7 @@ export function DecisionModelSettings() {
   };
 
   const test = async () => {
-    if (testing || saving || (!draft && !configured)) return;
+    if (testing || saving || (!draft && !keyConfigured)) return;
     setTesting(true);
     setVerdict(null);
     setError(null);
@@ -247,7 +254,8 @@ export function DecisionModelSettings() {
     // The saved Gemini key answers a test with no draft; its verdict must not name Jev or OpenRouter.
     const testingGemini = !draft && borrowedGemini;
     try {
-      const result = await api<TestResult>("/api/decider/test", { method: "POST", body: JSON.stringify(draft ? { key: draft } : {}) });
+      const key = decider?.provider === "workersai" ? { key: draft, provider } : { key: draft };
+      const result = await api<TestResult>("/api/decider/test", { method: "POST", body: JSON.stringify(draft ? key : {}) });
       setVerdict(result.ok
         ? {
           ok: true,
@@ -267,6 +275,21 @@ export function DecisionModelSettings() {
   };
 
   const keyLabel = t(COPY[provider].keyLabel);
+  // The effort a chat model is asked for: extraction on OpenRouter is one whatever decides, and a custom gateway's model only when its protocol is chat.
+  // The other protocols have no such setting, and neither has a server that does not say it.
+  const effort = decider?.reasoning !== undefined && (provider === "openrouter" || decider.provider === "openrouter" || decider.api === "chat") ? (
+    <SettingRow title={t("decider.reasoning.label")} subtitle={t("decider.reasoning.detail")}>
+      <Select
+        data-testid="decider-reasoning"
+        value={decider.reasoning}
+        onChange={(event) => { setVerdict(null); void patch({ reasoning: event.target.value }); }}
+        disabled={switching || !state.config}
+        aria-label={t("decider.reasoning.label")}
+      >
+        {EFFORTS.map(([level, label]) => <option key={level} value={level}>{t(label)}</option>)}
+      </Select>
+    </SettingRow>
+  ) : null;
   const routingWarning = verdict?.routingLatencyMs !== undefined && timeouts && verdict.routingLatencyMs > timeouts.roomRoutingMs
     ? t("decider.test.overRoutingBudget", { ms: timeouts.roomRoutingMs })
     : null;
@@ -274,7 +297,7 @@ export function DecisionModelSettings() {
     ? t("keys.includedWithCloudPro")
     : usingShared
       ? t("decider.openrouter.status.shared")
-      : configured
+      : keyConfigured
         ? t(sharedKey ? "decider.openrouter.status.own" : "decider.status.connected")
         : t("decider.status.notConnected");
   return (
@@ -368,6 +391,7 @@ export function DecisionModelSettings() {
               </Select>
             </SettingRow>
           )}
+          {effort}
           <div data-decider-key="" className="flex flex-col gap-2 px-4 pb-1 pt-3">
             <SettingsField label={keyLabel}>
               <input
@@ -397,7 +421,7 @@ export function DecisionModelSettings() {
             </p>
           </div>
           <SettingsFormFoot status={<span className="flex flex-col gap-1">
-            <span role="status" className="flex items-center"><StatusDot tone={configured ? "success" : null} />{!configured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
+            <span role="status" className="flex items-center"><StatusDot tone={keyConfigured ? "success" : null} />{!keyConfigured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
             {error && <span role="alert" className="text-danger">{error}</span>}
             {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}{routingWarning && ` ${routingWarning}`}</span>}
           </span>}>
@@ -405,7 +429,7 @@ export function DecisionModelSettings() {
               type="button"
               data-testid="decider-test"
               onClick={() => void test()}
-              disabled={testing || saving || (!draft && !configured)}
+              disabled={testing || saving || (!draft && !keyConfigured)}
               className="ui-button ui-button-md cursor-pointer rounded-full"
             >
               {testing ? t("keys.testing") : t("keys.test")}
@@ -445,6 +469,16 @@ export function DecisionModelSettings() {
               checked={enabled && !included && turnEffort}
               disabled={!enabled || included || switching}
               onClick={() => void patch({ jobs: { turnEffort: !turnEffort } })}
+              className="cursor-pointer"
+            />
+          </SettingRow>
+          <SettingRow title={t("decider.jobs.turnModel")} subtitle={t("decider.jobs.turnModelWait")}>
+            <Switch
+              data-testid="decider-job-turnModel"
+              aria-label={t("decider.jobs.turnModel")}
+              checked={enabled && !included && turnModel}
+              disabled={!enabled || included || switching}
+              onClick={() => void patch({ jobs: { turnModel: !turnModel } })}
               className="cursor-pointer"
             />
           </SettingRow>

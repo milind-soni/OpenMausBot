@@ -8,7 +8,7 @@ import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { ChatToolSessionError, FIRST_TURN_START_GRACE_MS, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
-import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
+import { taskModelLimited } from "../task-routing-limits.ts"; import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
 import { conversationServerRank } from "../tool-usage.ts";
 import { modelContextWindow } from "../model-context-window.ts";
@@ -18,7 +18,9 @@ import { createChatToolApproval, refusal } from "./chat-tool-approval.ts";
 import { ChatProtocolError, ChatReasoningDetails, ChatToolCalls, CUT_REPLY_NOTE, cutReplyContinues, cutReplyWillContinue, object, redactAskQuestions, replayableToolCalls, toolArguments, type ChatToolCall } from "./openai-chat-protocol.ts";
 import { ContinuedReply, MaskedDeltas, maskSecretHalves } from "./cut-reply-text.ts";
 import { CORRECTIVE_ROUND, NUDGE_ANNOUNCED_ACTION, TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE, UNREADABLE_CALL } from "./openai-chat-prompts.ts";
-import { ChatHttpError, chatRetryDelay, completionError, dropRefusedImages, httpErrorDetail, refusedToolCall, refusedToolCallFailure, rejectsReasoningReplay, rejectsToolsParameter, RejectedToolCallError, sseData, StreamTruncatedError, UnsupportedChatToolsError, UnsupportedReasoningReplayError, type ProviderBody } from "./openai-chat-refusals.ts";
+import { completionUsage, usageFrom, type CompletionJson, type Usage } from "./openai-chat-usage.ts";
+import { partialProviderFailure, type PartialProviderFailure } from "./partial-provider-failure.ts";
+import { ChatCompletionError, ChatHttpError, chatRetryDelay, completionError, dropRefusedImages, httpErrorDetail, refusedToolCall, refusedToolCallFailure, rejectsReasoningReplay, rejectsToolsParameter, RejectedToolCallError, sseData, StreamTruncatedError, UnsupportedChatToolsError, UnsupportedReasoningReplayError } from "./openai-chat-refusals.ts";
 import { SseFrames } from "./sse-frames.ts";
 import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
@@ -45,11 +47,6 @@ export interface OpenAIChatMessage {
   reasoning?: string;
   reasoning_details?: Record<string, unknown>[];
 }
-interface Usage {
-  input: number;
-  output: number;
-  cachedInput?: number;
-}
 export interface Completion {
   text: string;
   reasoning: string;
@@ -60,18 +57,6 @@ export interface Completion {
   protocolReasoningDetails: Record<string, unknown>[];
   /** Every output item of a Responses API reply, encrypted reasoning included, for the next round of this turn only. */
   responseOutput?: ResponseItem[];
-}
-interface CompletionJson extends ProviderBody {
-  model?: string;
-  choices?: Array<{
-    index?: number;
-    message?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown; tool_calls?: unknown; function_call?: unknown };
-    delta?: { content?: unknown; reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown; tool_calls?: unknown; function_call?: unknown };
-    finish_reason?: string | null;
-  }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number };
-  /** Groq reports streaming usage in its final x_groq envelope. */
-  x_groq?: { usage?: CompletionJson["usage"] };
 }
 interface NativeLog {
   source: string;
@@ -135,18 +120,10 @@ interface RuntimeOptions<Config> {
    * them instead of the single default slot. */
   localConcurrency?: number;
 }
-const usageFrom = (usage: CompletionJson["usage"]): Usage | null => {
-  const cachedInput = usage?.prompt_tokens_details?.cached_tokens;
-  return usage
-    ? { input: usage.prompt_tokens ?? 0, output: usage.completion_tokens ?? 0,
-        ...(typeof cachedInput === "number" && Number.isFinite(cachedInput) && cachedInput >= 0 ? { cachedInput } : {}) }
-    : null;
-};
-
-const completionUsage = (json: CompletionJson) => json.usage ?? json.x_groq?.usage;
-
 const asError = (value: unknown): Error =>
   value instanceof Error ? value : new Error(String(value));
+
+class StreamIdleTimeout extends DOMException {}
 
 const MAX_ANNOUNCEMENT_NUDGES = 3;
 
@@ -226,7 +203,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
     const resetIdleTimer = () => {
       if (idleTimer) clearTimeout(idleTimer);
       idleTimer = setTimeout(() => {
-        timeoutController.abort(new DOMException("Streaming idle timeout elapsed", "AbortError"));
+        timeoutController.abort(new StreamIdleTimeout("Streaming idle timeout elapsed", "AbortError"));
       }, options.timeoutMs);
     };
 
@@ -402,7 +379,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       if (!sawChoice) throw new ChatProtocolError("provider returned no streaming completion choice");
       return { text, reasoning, usage, toolCalls: options.localModel && finishReason === "length" ? [] : calls.finish(finishReason, malformedFrame), finishReason, protocolReasoning, protocolReasoningDetails: details.blocks };
     } catch (error) {
-      if (timeoutController.signal.reason instanceof RuntimeNoticeError) throw timeoutController.signal.reason;
+      if (timeoutController.signal.reason instanceof RuntimeNoticeError || timeoutController.signal.reason instanceof StreamIdleTimeout) throw timeoutController.signal.reason;
       throw error;
     } finally {
       if (idleTimer) clearTimeout(idleTimer);
@@ -530,6 +507,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
       let ok = false;
       let stopReason: string | null = null;
       let failure: string | undefined;
+      let partialFailure: PartialProviderFailure | undefined;
       let failureText: ReturnType<typeof runtimeErrorText>;
       let toolFailed = false, repliedBeforeFailure = false, refusedAfterReply = false, unrefused = 0;
       let correctiveRounds = 0, cutOffs = 0;
@@ -573,7 +551,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           tools.definitions.push(ASK_USER_TOOL_DEFINITION);
         }
         for (let round = 0; ; round++) {
-          abort.signal.throwIfAborted();
+          abort.signal.throwIfAborted(); if (round > 0 && toolFailed && turn.stepEscalate && model !== turn.stepEscalate && turn.canStepEscalate?.() !== false && !taskModelLimited({ instanceId: input.instanceId, model: turn.stepEscalate })) { model = turn.stepEscalate; imagesRefused = false; emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(`Next step on ${model} after a tool failure`) }); }
             // Between rounds, never inside a tool batch.
           unread = turnEntry.asides.splice(0);
           if (unread.length) {
@@ -628,6 +606,14 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             } catch (value) {
               const error = asError(value);
               const verdict = classifyError(error, { openAi: isOpenAIAddress(options.apiUrl) });
+              if (verdict.reason !== "provider_safety" && round === 0 && answerStreamed && !seenCalls.size && !abort.signal.aborted) {
+                if (error instanceof StreamIdleTimeout) partialFailure = "timeout";
+                if (error instanceof ChatHttpError || error instanceof ChatCompletionError) {
+                  const { status } = error;
+                  if (status === 429 || (Number.isInteger(status) && status >= 500 && status < 600)) partialFailure = status;
+                }
+                if (partialFailure !== undefined) throw error;
+              }
               // Refused for too many tools, nothing ran: learn the limit and list fewer (after a call only when servers just joined).
               const listedBefore = tools.definitions.length, refit = streamed || (seenCalls.size && !joined) || abort.signal.aborted ? undefined : await refitChatTools(tools, error, chatToolLimitKey(options.apiUrl, model), [ASK_USER_TOOL_DEFINITION]);
               if (refit && tools.definitions.length < listedBefore) {
@@ -781,7 +767,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           if (replied && toolFailed) refusedAfterReply = false;
           const screenshotParts: ChatContentPart[] = [];
           const normalizeImages = (raw: ChatToolResult): ChatToolResult => {
-            if (raw.images?.length && (imagesRefused || !seesImages(turn))) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
+            if (raw.images?.length && (imagesRefused || options.imageInput?.(model) === false)) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
             if (raw.images?.length) { try { assertImageTransport(options.apiUrl); retainImages(raw.images); } catch (error) { throw new ChatToolSessionError(asError(error).message); } }
             return raw;
           };
@@ -910,7 +896,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           }
         }
         active.delete(turn.threadId);
-        emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
+        emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(turn.stepEscalate && model === turn.stepEscalate ? { escalatedModel: model } : {}),
+          ...(partialFailure !== undefined && stopReason === "error" && !cleanupFailed && !abort.signal.aborted &&
+            !seenCalls.size && !unread.length && !turnEntry.asides.length && !deliveredAsides.length
+            ? { [partialProviderFailure]: partialFailure } : {}),
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
           ...(denials.length ? { denials } : {}), ...customAmong(tools?.failedToStart ?? [], turn.integrations?.custom),
         });

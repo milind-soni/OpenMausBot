@@ -17,6 +17,8 @@ it("reports organized notes rather than saying nothing was tidied", () => {
   expect(tidySummary(report)).toBe("Nothing to tidy");
   expect(tidySummary({ ...report, organized: 1 })).toBe("Filed 1 note into topics");
   expect(tidySummary({ ...report, organized: 2 })).toBe("Filed 2 notes into topics");
+  expect(tidySummary({ ...report, archived: 1 })).toBe("Archived 1 older note");
+  expect(tidySummary({ ...report, archived: 4 })).toBe("Archived 4 older notes");
 });
 
 const index = (overrides: Partial<MemoryCapacity> = {}): MemoryCapacity => ({
