@@ -148,7 +148,7 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   const root = slash(facts.appRoot).replace(/\/+$/, "");
   if (path === root || path.startsWith(`${root}/`) || slash(found).startsWith(`${root}/`)) return { kind: "app" };
   const pkg = cliPackageOf(plan, real);
-  const npmCommand = `npm install -g ${pkg}@latest`;
+  const npmCommand = npmUpdateCommand(pkg, facts);
   const owner = packageOwner(pkg, found, real, facts);
   if (plan.selfUpdate && (owner || !custom)) {
     const shown = custom ? quoted(found) : plan.cli;
@@ -168,6 +168,9 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   if (new RegExp(`/node_modules/${escape(pkg)}/`).test(path)) return { kind: "manual", command: npmCommand };
   return { kind: "manual", command: plan.installer && !plan.installer.startsWith("npm ") ? plan.installer : npmCommand };
 }
+
+// PowerShell runs npm.ps1 for a bare `npm`, and Windows' default execution policy blocks every .ps1.
+const npmUpdateCommand = (pkg: string, facts: InstallFacts): string => `${facts.platform === "win32" ? "npm.cmd" : "npm"} install -g ${pkg}@latest`;
 
 /** Homebrew or npm's global folder, when the path shows one of them installed this copy and this user may change it.
  * Homebrew comes first: a formula such as gemini-cli keeps an npm tree inside its keg (Cellar/<formula>/<version>/libexec/
@@ -194,7 +197,7 @@ function packageOwner(pkg: string, found: string, real: string, facts: InstallFa
   const bin = win ? prefix : [prefix, "bin"].join(sep);
   if (!facts.writable(modules) || !facts.writable(bin)) return null;
   const own = win ? [prefix, "npm.cmd"].join(sep) : [prefix, "bin", "npm"].join(sep);
-  return { kind: "npm", program: facts.exists(own) ? own : "npm", prefix, pkg, command: `npm install -g ${pkg}@latest` };
+  return { kind: "npm", program: facts.exists(own) ? own : "npm", prefix, pkg, command: npmUpdateCommand(pkg, facts) };
 }
 
 export const MAX_REGISTRY_BODY_BYTES = 1024 * 1024;

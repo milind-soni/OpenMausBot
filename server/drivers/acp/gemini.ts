@@ -55,6 +55,7 @@ const support: AcpSupport = {
       win32: "npm install -g @google/gemini-cli",
     },
     npmPackage: "@google/gemini-cli",
+    needsNode: true,
     docsUrl: "https://github.com/google-gemini/gemini-cli",
   },
 
