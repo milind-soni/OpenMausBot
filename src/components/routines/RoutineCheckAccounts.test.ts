@@ -6,7 +6,7 @@ import type { ConnectorStatus } from "@/lib/connector-status";
 import { checkAccountRows, RoutineCheckAccountsField } from "./RoutineCheckAccounts";
 
 const services: Record<string, ConnectorStatus> = {
-  gmail: { connected: true, accounts: [{ id: "ca_a", alias: "Sales", status: "ACTIVE" }, { id: "ca_b", status: "ACTIVE" }, { id: "ca_c", alias: "Old", status: "EXPIRED" }] },
+  gmail: { connected: true, accounts: [{ id: "ca_a", alias: "Sales", status: "ACTIVE" }, { id: "ca_b", name: "ada@example.com", status: "ACTIVE" }, { id: "ca_c", alias: "Old", status: "EXPIRED" }] },
   googlecalendar: { connected: true, accounts: [{ id: "cal_a", status: "ACTIVE" }] },
   outlook: { connected: true, accounts: [{ id: "out_a", status: "ACTIVE" }, { id: "out_b", status: "ACTIVE" }] },
 };
@@ -14,7 +14,7 @@ const services: Record<string, ConnectorStatus> = {
 describe("choosing the account a routine's checks read", () => {
   it("offers a row only for an app the checks read where the bot may use more than one active account", () => {
     expect(checkAccountRows(["calendar", "mail", "runs"], services, undefined, {})).toEqual([
-      { app: "gmail", label: "routines.accounts.mail", options: [{ id: "ca_a", label: "Sales" }, { id: "ca_b", label: "ca_b" }] },
+      { app: "gmail", label: "routines.accounts.mail", options: [{ id: "ca_a", label: "Sales" }, { id: "ca_b", label: "ada@example.com" }] },
       { app: "outlook", label: "routines.accounts.outlook", options: [{ id: "out_a", label: "out_a" }, { id: "out_b", label: "out_b" }] },
     ]);
     expect(checkAccountRows(["calendar", "runs"], services, undefined, {})).toEqual([]);

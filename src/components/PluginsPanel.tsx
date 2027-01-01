@@ -14,6 +14,7 @@ import { reserveConnectionPage, type PendingAuthorization } from "@/lib/connecto
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { pollConnector } from "@/lib/connector-poll";
 import { connectorConnect } from "@/lib/product-events";
+import { accountTitle, type NamedAccount } from "../../shared/connector-account-link";
 import { managedConnectorUnavailableReason } from "../../shared/connector-availability";
 import { isConnectorToolGrantShape } from "@/lib/connector-grants";
 import {
@@ -61,11 +62,9 @@ export { preloadConnectedApps, type ConnectorInventory } from "@/lib/connected-a
 
 const connectedOnlyCard = (slug: string): ToolkitCard => ({ slug, label: composioAppName(slug), blurb: "", logo: null, domain: null });
 
-export function disconnectAccountConfirmation(
-  service: string,
-  account: { id: string; alias?: string },
-) {
-  const identity = account.alias ? `“${account.alias}” (${account.id})` : `“${account.id}”`;
+export function disconnectAccountConfirmation(service: string, account: NamedAccount) {
+  const title = accountTitle(account), also = account.name ?? account.id;
+  const identity = `“${title}”${also === title ? "" : ` (${also})`}`;
   return t("connectors.disconnectOnlyConfirm", { identity, service });
 }
 

@@ -17,6 +17,7 @@ import {
   type AppTriggerService,
   type AppTriggersSnapshot,
 } from "../shared/app-triggers.ts";
+import { givenLabel } from "../shared/connector-account-link.ts";
 import { appLabel } from "./app-event-catalog.ts";
 import { eventBlock, eventPreview, eventPrompt, matchesFilter, mergeEventBlock } from "./app-events.ts";
 import { ACCOUNT_NOT_ALLOWED, accountFor, accountProblem, accountStands, switchAccount, WorkingAccounts, type ConnectedApps, type TriggerAccount } from "./app-trigger-accounts.ts";
@@ -266,7 +267,7 @@ export class AppTriggerManager {
       id: input.id ?? randomUUID(), name, prompt, botId: input.botId, runOn: input.runOn ?? "maus", enabled: input.enabled ?? true,
       ...(input.enabled === false && input.verificationPending === true ? { verificationPending: true } : {}),
       app, appName: appLabel(app), event: type.slug, eventName: type.name || type.slug, delivery: type.type === "poll" ? "poll" : "instant",
-      accountId: account.id, ...(account.alias ? { accountLabel: account.alias } : {}), config, ...(filter ? { filter } : {}),
+      accountId: account.id, ...(givenLabel(account.alias) ? { accountLabel: account.alias } : {}), config, ...(filter ? { filter } : {}),
       remote: { state: "pending" }, ...(input.sourceThreadId ? { sourceThreadId: input.sourceThreadId } : {}),
       ...(input.sameConversation ? { sameConversation: true } : {}),
       received: 0, filtered: 0, createdAt: now, updatedAt: now,

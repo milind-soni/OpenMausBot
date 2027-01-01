@@ -6,6 +6,7 @@
 // something the bot can act on; this one names the other accounts of the same app, so the bot tries them before it
 // tells the person it has no access.
 
+import { accountForBot, type NamedAccount } from "../shared/connector-account-link.ts";
 import { toolkitOf } from "../shared/connector-scopes.ts";
 import { annotateFailedCall } from "./connector-scope-hint.ts";
 
@@ -20,9 +21,7 @@ const MISSING_ACCOUNT_ERROR = /multiple .* accounts connected/i;
 const NOTE = "\u0000omb-account-hint:";
 
 /** A connected account of one app, as the services inventory gives it. */
-export interface ConnectedAccount {
-  id: string;
-  alias?: string;
+export interface ConnectedAccount extends NamedAccount {
   status: string;
 }
 
@@ -57,7 +56,7 @@ export function accountHint(slugs: readonly string[], accounts: ConnectedAccount
   const known = usable(accounts, toolkit);
   if (known.length < 2) return "";
   const app = appName(toolkit);
-  const names = known.map((account) => account.alias?.trim() || account.id).join(", ");
+  const names = known.map(accountForBot).join(", ");
   return `OpenMausBot note: ${app} refused this because the connected account the call used cannot reach it. `
     + `That is about that account, not about a lack of access to ${app}: ${app} has ${known.length} connected accounts (${names}). `
     + `Name another one in the call's account field (an alias or an id) and try it once, `
@@ -72,7 +71,7 @@ export function missingAccountHint(slugs: readonly string[], accounts: Connected
   const known = usable(accounts, toolkit);
   if (!known.length) return "";
   const app = appName(toolkit);
-  const names = known.map((account) => account.alias?.trim() || account.id).join(", ");
+  const names = known.map(accountForBot).join(", ");
   if (known.length === 1)
     return `OpenMausBot note: ${app} refused this because the call named no account and ${app} has more than one `
       + `connected account, of which one can run a call (${names}). Name that one in the call's account field `

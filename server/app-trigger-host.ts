@@ -3,6 +3,7 @@
 import type { ServerResponse } from "node:http";
 
 import { botMayWatchApp, type AppEventCatalog } from "../shared/app-triggers.ts";
+import type { NamedAccount } from "../shared/connector-account-link.ts";
 import { accountLimit, type ConnectorScopes } from "../shared/connector-scopes.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { appEventCatalog, appLabel } from "./app-event-catalog.ts";
@@ -24,7 +25,7 @@ type Bot = RosterMember & {
   color: string; composio?: boolean;
   connectorTools?: Record<string, ConnectorToolGrant>; connectorScopes?: ConnectorScopes;
 };
-type Connected = Record<string, { connected: boolean; accounts: Array<{ id: string; alias?: string; status: string }> }>;
+type Connected = Record<string, { connected: boolean; accounts: Array<NamedAccount & { status: string }> }>;
 
 export interface AppTriggerHostDeps {
   file?: string;

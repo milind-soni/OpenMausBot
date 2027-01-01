@@ -14,6 +14,25 @@ const RETRY_LABEL = /^omb-retry-[0-9a-f-]+$/i;
 /** The label of a sign-in the person gave none, beside accounts that don't work. */
 export const retryLabel = (uuid: string): string => `omb-retry-${uuid}`;
 export const isRetryLabel = (label: string): boolean => RETRY_LABEL.test(label);
+/** The label of an account the person named, without one that only makes a nameless sign-in unique. */
+export const givenLabel = (alias: string | undefined): string | undefined => (alias && !isRetryLabel(alias) ? alias : undefined);
+
+export interface NamedAccount {
+  id: string;
+  alias?: string;
+  /** What the app itself calls it, such as an address or a login. For reading only: no call takes it, and two accounts of
+   *  an app can have the same one. */
+  name?: string;
+}
+
+/** What a person knows an account by: the label they gave it, else its name in the app. One with neither has its id. */
+export const accountTitle = ({ id, alias, name }: NamedAccount): string => givenLabel(alias?.trim()) ?? name ?? id;
+
+/** An account in a text for a bot: what the account field of a call takes, and the name the person knows it by. */
+export function accountForBot({ id, alias, name }: NamedAccount): string {
+  const field = givenLabel(alias?.trim()) ?? id;
+  return name ? `${field} (${name})` : field;
+}
 
 export const ACCOUNT_ALIAS_REQUIRED = "Add an account alias so the existing connection is not replaced";
 

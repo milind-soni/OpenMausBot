@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { accountSignedOut, accountWorks, revokesOnDelete } from "./connector-accounts.ts";
+import { accountForBot, accountTitle } from "./connector-account-link.ts";
+import { accountSignedOut, accountWorks, nameInApp, revokesOnDelete } from "./connector-accounts.ts";
 
 const account = (id: string, slug: string, status = "ACTIVE") => ({ id, status, toolkit: { slug } });
 
@@ -13,6 +14,21 @@ describe("a connected account's status", () => {
   it("is signed out only on a status that says so", () => {
     expect(["EXPIRED", "REVOKED", "INACTIVE", "FAILED"].every(accountSignedOut)).toBe(true);
     expect(["ACTIVE", "INITIATED", "INITIALIZING", "PENDING", "UNKNOWN", "", undefined].some(accountSignedOut)).toBe(false);
+  });
+});
+
+describe("how a connected account is called", () => {
+  it("is its label to the person, else its name in the app, else its id, and never a label that only made it unique", () => {
+    const name = "ada@example.com", retry = "omb-retry-7c1f0d52-0b1e-4c56-9a53-0e8f6a1f1c11";
+    expect([{ alias: "Work", name }, { alias: " ", name }, { alias: retry, name }, { name }, { alias: "Work" }, { alias: retry }, {}].map((one) => accountTitle({ id: "ca_1", ...one })))
+      .toEqual(["Work", name, name, name, "Work", "ca_1", "ca_1"]);
+    expect([{ alias: "Work", name }, { alias: retry, name }, { name }, { alias: "Work" }, {}].map((one) => accountForBot({ id: "ca_1", ...one })))
+      .toEqual(["Work (ada@example.com)", "ca_1 (ada@example.com)", "ca_1 (ada@example.com)", "Work", "ca_1"]);
+  });
+
+  it("is a single readable line of at most 200 characters", () => {
+    expect(["ada@example.com", "  Ada  ", "Zoë 🚀 Ltd.", "a".repeat(200)].map(nameInApp)).toEqual(["ada@example.com", "Ada", "Zoë 🚀 Ltd.", "a".repeat(200)]);
+    for (const none of [undefined, "", "  ", "a\nb", "a\u0000b", "a\u2028b", "a\u001b[31mb", "a".repeat(201)]) expect(nameInApp(none)).toBeUndefined();
   });
 });
 

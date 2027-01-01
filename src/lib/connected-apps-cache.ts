@@ -37,12 +37,14 @@ function parseConnectorStatus(value: unknown): ConnectorStatus | null {
         !isRecord(account) ||
         typeof account.id !== "string" ||
         typeof account.status !== "string" ||
-        (account.alias !== undefined && typeof account.alias !== "string")
+        (account.alias !== undefined && typeof account.alias !== "string") ||
+        (account.name !== undefined && typeof account.name !== "string")
       ) return null;
       return {
         id: account.id,
         status: account.status,
         ...(account.alias === undefined ? {} : { alias: account.alias }),
+        ...(account.name === undefined ? {} : { name: account.name }),
       };
     });
     if (accounts.some((account) => account === null)) return null;

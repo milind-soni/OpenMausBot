@@ -16,7 +16,7 @@ const fakeStorage = (seed: Record<string, string> = {}): Storage => {
   } as Storage;
 };
 
-const gmail = { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", status: "ACTIVE" }] };
+const gmail = { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", name: "ada@example.com", status: "ACTIVE" }] };
 
 describe("connected apps cache", () => {
   it("round-trips an inventory", () => {
@@ -46,6 +46,9 @@ describe("connected apps cache", () => {
     }))).toBeNull();
     expect(readCachedInventory(cached({
       gmail: { connected: true, accounts: [{ id: "ca_1", status: "ACTIVE", alias: 7 }] },
+    }))).toBeNull();
+    expect(readCachedInventory(cached({
+      gmail: { connected: true, accounts: [{ id: "ca_1", status: "ACTIVE", name: 7 }] },
     }))).toBeNull();
   });
 

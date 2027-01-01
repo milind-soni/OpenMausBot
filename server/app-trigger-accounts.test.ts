@@ -13,7 +13,7 @@ import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 
 const EVENT = "GMAIL_NEW_GMAIL_MESSAGE";
 const HOUR = 60 * 60_000;
-type Account = { id: string; alias?: string; status: string };
+type Account = { id: string; alias?: string; name?: string; status: string };
 
 let dir = "";
 let broker: BrokerFake;
@@ -294,6 +294,21 @@ describe("choosing another account for an automation", () => {
     expect(watched()).toEqual([{ account: support, on: true, config: { query: "from:acme.com" } }]);
     expect(await triggers.update(saved.id, { account: sales, filter: { from: "globex.com" } })).toMatchObject({ accountId: sales, accountLabel: "sales" });
     expect(watched()).toEqual([{ account: sales, on: true, config: { query: "from:globex.com" } }]);
+  });
+
+  it("is found by its name in the app where only one has it, which never becomes its label", async () => {
+    const home = broker.account(owner.userId, "gmail");
+    gmails({ id: sales, alias: "sales", name: "Ada" }, { id: support, name: "help@acme.com" }, { id: home, alias: "omb-retry-1", name: "Ada" });
+    let allowed: string[] | undefined;
+    const triggers = manager({ accountLimit: () => allowed });
+    const saved = await automation(triggers, { account: "Help@acme.com" });
+    expect([saved.accountId, saved.accountLabel]).toEqual([support, undefined]);
+    await expect(triggers.update(saved.id, { account: "ada" })).rejects.toThrow(`2 Gmail accounts are called ada (${sales}, ${home}). Pass the id of one as the account.`);
+    await expect(triggers.update(saved.id, { account: "billing" })).rejects.toThrow(`The accounts are: sales (Ada), ${support} (help@acme.com), ${home} (Ada).`);
+    expect(await triggers.update(saved.id, { account: "sales" })).toMatchObject({ accountId: sales, accountLabel: "sales" });
+    allowed = [support, home];
+    const moved = await triggers.update(saved.id, { account: "ada" });
+    expect([moved?.accountId, moved?.accountLabel]).toEqual([home, undefined]);
   });
 
   it("ends what was wrong with the account before, even while the service can't be reached", async () => {
@@ -585,12 +600,14 @@ describe("the app's own routes", () => {
 
   it("change the account, say that they can, and list one app's accounts", async () => {
     const support = broker.account(owner.userId, "gmail", "support");
-    gmails({ id: sales, alias: "sales" }, { id: support, alias: "support" });
+    gmails({ id: sales, alias: "sales", name: "sales@acme.com" }, { id: support, alias: "omb-retry-1", name: "help@acme.com" });
     connected!.slack = { connected: true, accounts: [{ id: broker.account(owner.userId, "slack"), status: "ACTIVE" }] };
     const { call, manager: triggers } = host();
     const saved = await automation(triggers, { account: "sales" });
     expect((await call("GET", "/api/app-triggers")).body.service).toMatchObject({ available: true, changesAccount: true });
-    expect((await call("GET", "/api/app-triggers/events?botId=scout&app=gmail")).body.apps).toMatchObject([{ app: "gmail", accounts: [{ id: sales }, { id: support }] }]);
+    expect((await call("GET", "/api/app-triggers/events?botId=scout&app=gmail")).body.apps)
+      .toMatchObject([{ app: "gmail", accounts: [{ id: sales, alias: "sales", name: "sales@acme.com" }, { id: support, name: "help@acme.com" }] }]);
+    expect((await call("GET", "/api/app-triggers/events?botId=scout&app=gmail")).body.apps[0].accounts[1]).not.toHaveProperty("alias");
     expect(await call("PATCH", `/api/app-triggers/${saved.id}`, { account: support })).toMatchObject({ status: 200, body: { trigger: { accountId: support } } });
     expect(await call("PATCH", `/api/app-triggers/${saved.id}`, { account: "billing" })).toMatchObject({ status: 400 });
   });

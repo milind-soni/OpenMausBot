@@ -43,6 +43,7 @@ import {
 } from "@/lib/connector-grants";
 import { inputCls } from "./field";
 import { openKeySettings } from "../keys/key-focus";
+import { accountTitle } from "../../../shared/connector-account-link";
 import type { ConnectorScope, ConnectorScopes } from "../../../shared/connector-scopes";
 import type { ConnectorAccount } from "@/lib/connector-status";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
@@ -949,7 +950,7 @@ export function ConnectorScopesControl({ connectedSlugs, labels = {}, accounts =
             const on = allowed.includes(account.id);
             return <label key={account.id} className="flex items-center gap-1.5 text-[12px] text-ink">
               <input type="checkbox" checked={on} disabled={on && allowed.length === 1} onChange={(event) => setAccount(slug, account.id, event.target.checked)} />
-              {account.alias ?? account.id}
+              {accountTitle(account)}
             </label>;
           })}
         </fieldset>}

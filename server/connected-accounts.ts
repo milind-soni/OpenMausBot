@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 
-import { isRetryLabel } from "../shared/connector-account-link.ts";
+import { givenLabel } from "../shared/connector-account-link.ts";
 import { accountSignedOut, accountWorks } from "../shared/connector-accounts.ts";
 import { writeFileAtomic } from "./atomic.ts";
 
@@ -56,8 +56,6 @@ export interface AccountsRead {
 export interface Succession { app: string; from: string; to: { id: string; alias?: string } }
 
 const labelOf = (alias: string | undefined): string => alias?.trim().toLowerCase() ?? "";
-/** The label of an account the person named, without one that only makes a nameless sign-in unique. */
-export const givenLabel = (alias: string | undefined): string | undefined => (alias && !isRetryLabel(alias) ? alias : undefined);
 /** Whether two accounts of one app go by the same name, or both by none. */
 export const sameLabel = (a: string | undefined, b: string | undefined): boolean => labelOf(a) === labelOf(b);
 /** False for two names the person gave: those are two accounts. A new sign-in can have some characters after the old name. */

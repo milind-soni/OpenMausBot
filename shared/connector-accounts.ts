@@ -7,6 +7,16 @@ const SIGNED_OUT = /^(?:expired|revoked|inactive|failed)$/i;
 export const accountWorks = (status: string | undefined): boolean => WORKS.test(status ?? "");
 export const accountSignedOut = (status: string | undefined): boolean => SIGNED_OUT.test(status ?? "");
 
+const NAME_MAX = 200;
+
+/** What the app itself calls a connected account, such as its address or login: Composio's `state.val.displayName`, filled in
+ *  once the account works (https://docs.composio.dev/docs/authentication/manually-authenticating#identify-the-connected-account).
+ *  One that is no single readable line counts as none. */
+export function nameInApp(displayName: string | undefined): string | undefined {
+  const name = displayName?.trim();
+  return name && name.length <= NAME_MAX && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) ? name : undefined;
+}
+
 export interface RevocableAccount {
   id?: string;
   status?: string;

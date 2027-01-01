@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { planAccountLink, retryLabel } from "../../../shared/connector-account-link";
+import { nameInApp } from "../../../shared/connector-accounts";
 import { appEventStats, composioWebhook, pollEvents, presentCloudGrant, queueTestEvent, runHourly } from "./app-events";
 import {
   ACCOUNT_ID,
@@ -48,6 +49,8 @@ interface ComposioSession {
 interface ConnectedAccountSummary {
   id: string;
   alias?: string;
+  /** What the app itself calls the account. */
+  name?: string;
   status: string;
 }
 
@@ -855,6 +858,8 @@ function summarizeAccounts(accounts: readonly ConnectedAccountResponse[], slugs:
       updatedAt: account.updated_at ?? "",
     };
     if (printableAliasSchema.safeParse(alias).success) summary.alias = alias;
+    const name = nameInApp(account.state?.val.displayName);
+    if (name) summary.name = name;
     const list = bySlug.get(slug) ?? [];
     list.push(summary);
     bySlug.set(slug, list);
@@ -863,9 +868,10 @@ function summarizeAccounts(accounts: readonly ConnectedAccountResponse[], slugs:
   return bySlug;
 }
 
-function publicAccount({ id, alias, status }: ConnectedAccountSummary): ConnectedAccountSummary {
+function publicAccount({ id, alias, name, status }: ConnectedAccountSummary): ConnectedAccountSummary {
   const account: ConnectedAccountSummary = { id, status };
   if (alias) account.alias = alias;
+  if (name) account.name = name;
   return account;
 }
 

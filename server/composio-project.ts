@@ -341,6 +341,8 @@ const connectedAccountResponseSchema = z.object({
   updated_at: z.string().optional(),
   toolkit: z.object({ slug: z.string().optional() }).optional(),
   auth_config: z.object({ id: z.string().optional(), is_composio_managed: z.boolean().optional() }).nullable().optional(),
+  // Security: `state` holds the account's credentials as well. Only its name in the app is ever taken from it.
+  state: z.object({ val: z.object({ displayName: z.string() }) }).optional().catch(undefined),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 
