@@ -640,6 +640,7 @@ describe("watchAntigravityPromptTokens", () => {
 
     // DB does not exist before Turn 1; swap deterministically after attempt 0 pins the Turn-1 inode.
     let sleeps = 0;
+    let swapped = false;
     const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-swap", {
       times: 3,
       ms: 30,
@@ -650,6 +651,7 @@ describe("watchAntigravityPromptTokens", () => {
             genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 999, rawOutput: 99, id11: "swapped" }) }],
           });
           renameSync(swapPath, dbPath);
+          swapped = true;
         }
       },
     });
@@ -658,6 +660,7 @@ describe("watchAntigravityPromptTokens", () => {
     writeDb(dbPath, { createGen: true, stepRows: [{ idx: 0, metadata: null }] });
 
     expect(await check({})).toBeNull();
+    expect(swapped).toBe(true);
     expect(sleeps).toBe(1);
   });
 
