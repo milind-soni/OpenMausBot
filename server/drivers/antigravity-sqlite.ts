@@ -7,7 +7,7 @@
 //   - apps/server/src/provider/Drivers/antigravityUsageReader.ts:14-101,
 //     316-339 (minimal protobuf wire decoder, timestamp helper, and read-only
 //     SQLite snapshot opener).
-import type { Stats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -22,7 +22,7 @@ export const ANTIGRAVITY_MAX_STEP_BYTES = 1024 * 1024;
 
 export interface AntigravityManagedEntry {
   readonly path: string;
-  readonly info: Stats;
+  readonly info: BigIntStats;
 }
 
 export type AntigravityManagedProbe =
@@ -57,10 +57,11 @@ export async function antigravityManagedPath(
   kind: "file" | "directory",
 ): Promise<AntigravityManagedEntry | undefined> {
   let current = profileRoot;
-  let info: Stats | undefined;
+  let info: BigIntStats | undefined;
   for (const [index, segment] of segments.entries()) {
     current = join(current, segment);
-    info = await lstat(current).catch(() => undefined);
+    // Windows NTFS 64-bit file IDs exceed Number.MAX_SAFE_INTEGER; bigint preserves exact dev/ino equality.
+    info = await lstat(current, { bigint: true }).catch(() => undefined);
     const expectFile = kind === "file" && index === segments.length - 1;
     if (info === undefined || info.isSymbolicLink() || (expectFile ? !info.isFile() : !info.isDirectory())) {
       return undefined;
@@ -72,8 +73,8 @@ export async function antigravityManagedPath(
 
 /** True when the database is the same inode as before the prompt, or did not exist yet when the prompt started. */
 export function sameAntigravityFile(
-  before: Pick<Stats, "dev" | "ino"> | undefined,
-  after: Pick<Stats, "dev" | "ino">,
+  before: Pick<BigIntStats, "dev" | "ino"> | undefined,
+  after: Pick<BigIntStats, "dev" | "ino">,
 ): boolean {
   return before === undefined || (before.dev === after.dev && before.ino === after.ino);
 }
@@ -91,9 +92,9 @@ export async function probeAntigravityManagedFile(
   for (const [index, segment] of segments.entries()) {
     current = join(current, segment);
     const isLast = index === segments.length - 1;
-    let info: Stats;
+    let info: BigIntStats;
     try {
-      info = await lstat(current);
+      info = await lstat(current, { bigint: true });
     } catch (error) {
       return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? { kind: "missing" } : { kind: "unsafe" };
     }
