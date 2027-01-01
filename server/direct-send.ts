@@ -49,6 +49,8 @@ export interface DirectSendInput {
   apps?: string[];
   /** The person let the teammates this message tags answer in this one-to-one chat themselves. */
   tagAnswers?: true;
+  /** When it came in, before anything it waited for. */
+  typedAt?: number;
   /** The sender is the team's Owner or an Admin, so a typed stop may end someone else's run. */
   admin?: boolean;
 }
@@ -109,11 +111,11 @@ export function priorDirectSend(
 
 /** A direct steer must never be restored as pending, even if the host goes away before the adapter answers. */
 export async function sendDirectSteer(input: DirectSendInput, send: () => Promise<SteerOutcome>) {
-  const { botId, threadId, text, sender, replyTo, dataContext, app, via, callId } = input;
+  const { botId, threadId, text, sender, replyTo, dataContext, app, via, callId, typedAt = Date.now() } = input;
   const id = newId();
   const payload: FollowupPayload = {
     directSteer: true, text, sendId: input.sendId ?? id, sender, replyToId: replyTo?.id, dataContext,
-    fromApp: app?.fromApp, pointedRefs: app?.pointed, ...spokenLineFields(via, callId),
+    fromApp: app?.fromApp, pointedRefs: app?.pointed, typedAt, ...spokenLineFields(via, callId),
   };
   saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload }, "dispatching");
   let outcome: SteerOutcome;
@@ -125,11 +127,11 @@ export async function sendDirectSteer(input: DirectSendInput, send: () => Promis
 }
 
 export function recordDirectSteer(store: Pick<Store, "appendMessage">, threadId: string, payload: FollowupPayload, confirmed = false) {
-  const { text, replyToId, sendId, sender, dataContext, fromApp, pointedRefs, via, callId } = payload;
+  const { text, replyToId, sendId, sender, dataContext, fromApp, pointedRefs, via, callId, typedAt } = payload;
   return store.appendMessage(threadId, {
     role: "user", kind: "text", text, replyToId, sendId, sender, steered: true,
     ...(!confirmed ? { steerUnconfirmed: true } : {}), ...spokenLineFields(via, callId),
-    ...(dataContext ? { dataContext } : {}), ...(fromApp ? { fromApp } : {}), ...(pointedRefs ? { pointed: pointedRefs } : {}),
+    ...(dataContext ? { dataContext } : {}), ...(fromApp ? { fromApp } : {}), ...(pointedRefs ? { pointed: pointedRefs } : {}), ...(typedAt !== undefined ? { typedAt } : {}),
   });
 }
 
@@ -143,7 +145,7 @@ export class DirectSendRefused extends Error {
   }
 }
 
-export type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers"> & {
+export type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers" | "typedAt"> & {
   replyTo?: ReplyTarget;
   trigger?: UsageTrigger;
   onDispatch?: (accepted: boolean) => void;
@@ -157,14 +159,14 @@ interface DirectHost {
 }
 
 export async function deliverDirect(host: DirectHost, line: DirectLine, immediate = false) {
-  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers } = line;
+  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, typedAt } = line;
   const decision = admit("direct", {}, host.state);
   if (decision.action === "queue") {
     if (immediate) refuseSpeech();
     const queued = queueSteeredMessage(botId, threadId, text, {
       replyToId: replyTo?.id,
       sendId,
-      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, wordsFrom: app?.wordsFrom, mentions, tagAnswers,
+      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, wordsFrom: app?.wordsFrom, mentions, tagAnswers, typedAt,
       reason: decision.reason,
       prompt: host.prompt(),
       sender,
@@ -175,7 +177,7 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: host.why(threadId, decision.reason) };
   }
-  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, onDispatch: line.onDispatch, allowRoomTurnElsewhere: true });
+  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, ...(typedAt !== undefined ? { typedAt } : {}), onDispatch: line.onDispatch, allowRoomTurnElsewhere: true });
   return { ok: true as const, threadId, message };
 }
 
@@ -200,8 +202,8 @@ export function createDirectDelivery(host: Pick<DirectHost, "start" | "why"> & {
     }, line, immediate);
   }
 
-  function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], tagAnswers?: true, immediate = false) {
-    return directDelivery({ botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers }, immediate);
+  function startOrQueueDirectMessage(botId: string, threadId: string, text: string, replyTo?: ReplyTarget, sendId?: string, sender?: ResolvedSender, trigger?: UsageTrigger, via?: "call", callId?: string, dataContext?: DataContext, app?: DirectApp, mentions?: string[], apps?: string[], tagAnswers?: true, immediate = false, typedAt?: number) {
+    return directDelivery({ botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, typedAt }, immediate);
   }
   return { directDelivery, startOrQueueDirectMessage };
 }

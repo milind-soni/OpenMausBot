@@ -37,10 +37,10 @@ import { appSandboxRelayRefusal, connectedAppGrantSlugs, withheldFileLinks, serv
 import { parseMcpResponse, withToolsListFallback } from "./connector-tools-list.ts";
 import { cachedConnectorTools, cachedDuringTransientFailure, pendingConnectorTools, rememberConnectorTools, trackConnectorTools, type ConnectorToolInventory, type ConnectorToolListing } from "./connector-tools-cache.ts";
 import { freshConnectionHeaders, retryTransientResponse } from "./transient-retry.ts";
-import { brokerAccess, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
+import { brokerAccess, brokerRetrying, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
 import { brokerRead, brokerRequest, throwBrokerError } from "./composio-broker-http.ts";
 import { readRelayBody } from "./composio-relay-body.ts";
-export { applyManagedBrokerMessage, brokerAccess, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
+export { applyManagedBrokerMessage, brokerAccess, brokerRetrying, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
 export type { ConnectorToolListing } from "./connector-tools-cache.ts";
 export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, projectApiKey, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
@@ -168,15 +168,17 @@ export function connectorAvailability(
   return storeState === "unavailable" ? "unreadable" : "unconfigured";
 }
 
-/** Only a host the managed service comes with (the desktop app, OMB_DESKTOP_PARENT=1, or a Cloud home) calls a missing one an outage. */
-export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable";
+/** Only a host the managed service comes with (the desktop app, OMB_DESKTOP_PARENT=1, or a Cloud home) calls a missing one an
+ * outage; "service-retrying" while that host still tries to register by itself. */
+export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable" | "service-retrying";
 
 export function connectorSetup(
   cfg: AppConfig,
   managedHost: boolean = process.env.OMB_DESKTOP_PARENT === "1",
 ): ConnectorSetup {
   if (configured(cfg)) return "ready";
-  return managedHost && !managedComposioBrokerOff() ? "service-unavailable" : "needs-setup";
+  if (!managedHost || managedComposioBrokerOff()) return "needs-setup";
+  return brokerRetrying() ? "service-retrying" : "service-unavailable";
 }
 
 function trustedAuthUrl(value: string | undefined, slug: string): string {
@@ -590,7 +592,7 @@ function readServiceSlugs(cfg: AppConfig, as: BrokerAccess | undefined, identity
     (services) => {
       const slugs = Object.keys(services);
       // A read that a connection change overtook answers its own caller and is not kept.
-      if (connectorServiceSlugsRequest?.slugs === read) connectorServiceSlugsCache = { at: Date.now(), identity, slugs };
+      if (connectorServiceSlugsRequest?.slugs === read) connectorServiceSlugsCache = { at: Date.now(), identity, slugs, services };
       return slugs;
     },
     () => connectorServiceSlugsCache?.identity === identity ? connectorServiceSlugsCache.slugs : [] as readonly string[],
@@ -603,6 +605,12 @@ function readServiceSlugs(cfg: AppConfig, as: BrokerAccess | undefined, identity
   return read;
 }
 
+/** The services behind the slugs a call was just judged by, with their accounts; undefined when they are not known. */
+export function heldServices(cfg: AppConfig): Record<string, ConnectorServiceState> | undefined {
+  const held = connectorServiceSlugsCache;
+  return held?.identity === connectorToolsIdentity(cfg) && Date.now() - held.at < CONNECTOR_SERVICE_SLUGS_STALE_MS ? held.services : undefined;
+}
+
 /** Resolves once no read of the service slugs is running. */
 export async function serviceSlugsReadSettled(): Promise<void> {
   while (serviceSlugReads.size) await Promise.all(serviceSlugReads);
@@ -612,7 +620,7 @@ const CONNECTOR_SERVICE_SLUGS_CACHE_MS = 60_000;
 export const CONNECTOR_SERVICE_SLUGS_STALE_MS = 5 * 60_000;
 /** How long a turn's start waits for the slugs when none it may use are held. */
 const TURN_START_SLUGS_WAIT_MS = 5_000;
-let connectorServiceSlugsCache: { at: number; identity: string; slugs: readonly string[] } | null = null;
+let connectorServiceSlugsCache: { at: number; identity: string; slugs: readonly string[]; services: Record<string, ConnectorServiceState> } | null = null;
 let connectorServiceSlugsRequest: { identity: string; slugs: Promise<readonly string[]> } | null = null;
 const serviceSlugReads = new Set<Promise<readonly string[]>>();
 
@@ -697,17 +705,11 @@ async function collectConnectorTools(cfg: AppConfig): Promise<Record<string, Con
 
 async function responseErrorFromBytes(status: number, bytes: Uint8Array): Promise<string> {
   try {
-    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    const message = body && typeof body === "object" && !Array.isArray(body)
-      ? (body as { error?: unknown }).error
-      : undefined;
-    if (message && typeof message === "object" && !Array.isArray(message)) {
-      const text = (message as { message?: unknown }).message;
-      if (typeof text === "string" && text) return text;
-    }
+    const body = JSON.parse(new TextDecoder().decode(bytes)) as { error?: string | { message?: unknown } } | null;
+    const error = body?.error;
+    const message = typeof error === "string" ? error : error?.message;
     if (typeof message === "string" && message) return message;
-  } catch {
-  }
+  } catch {}
   return `Composio tools/list: HTTP ${status}`;
 }
 

@@ -277,6 +277,13 @@ describe("connected apps setup notice", () => {
     });
   });
 
+  it("never asks for a restart while the host is still trying by itself", () => {
+    expect(connectorSetupNotice({ ...base, setup: "service-retrying" })).toEqual({
+      key: "connectors.serviceRetrying",
+      tone: "warning",
+    });
+  });
+
   it("still warns when the managed service really is unavailable", () => {
     expect(connectorSetupNotice({ ...base, setup: "service-unavailable" })).toEqual({
       key: "connectors.notConfigured",

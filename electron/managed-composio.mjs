@@ -1,4 +1,9 @@
+import { createBackoff, SESSION_RETRY_MS } from "./cloud-cadence.mjs";
+import { retryAfterSeconds } from "./cloud-signin.mjs";
+
 const TOKEN = /^[0-9a-f]{64}$/;
+/** The least time between two registrations, however often a window comes to the front or a bot wants an app. */
+const PROMPT_GAP_MS = 15_000;
 
 /** OpenMausBot's connected-apps service (cloudflare/composio-broker): the packaged desktop app and a Cloud home use it. */
 export const DEFAULT_MANAGED_COMPOSIO_BROKER_URL = "https://mcp.mausbot.com";
@@ -71,6 +76,7 @@ export async function ensureManagedComposioCredentials({
   fetchImpl = globalThis.fetch,
   saveCredentials,
   log = () => {},
+  onFailure = () => {},
   timeoutSignal = (milliseconds) => AbortSignal.timeout(milliseconds),
   existingCredentialTimeoutMs = 8_000,
   registrationTimeoutMs = 15_000,
@@ -106,7 +112,9 @@ export async function ensureManagedComposioCredentials({
       signal: timeoutSignal(registrationTimeoutMs),
     });
     const body = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
+    if (!response.ok) {
+      throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), { status: response.status, retryAfter: retryAfterSeconds(response.headers) });
+    }
     if (!TOKEN.test(body?.token ?? "") || typeof body?.installationId !== "string") {
       throw new Error("the connected-apps service returned invalid credentials");
     }
@@ -116,16 +124,82 @@ export async function ensureManagedComposioCredentials({
     log("connected-apps installation registered");
   } catch (error) {
     log(`connected-apps registration failed: ${error?.message ?? error}`);
+    onFailure(error);
   }
   return credentials;
 }
 
-export function registerManagedComposio({ brokerUrl, updateCredentials, fetchImpl, log }) {
-  if (!brokerUrl) return Promise.resolve();
-  return updateCredentials(async (credentials) => {
-    if (!ownComposioKey(credentials)) {
-      await ensureManagedComposioCredentials({ brokerUrl, credentials, fetchImpl, saveCredentials: async () => {}, log });
+/** A 4xx is the service's own no to this installation; no answer, a 5xx and a rate limit pass by themselves. */
+const passes = ({ status }) => status === undefined || status >= 500 || [408, 425, 429].includes(status);
+
+export function createManagedComposioRegistration({ brokerUrl, readCredentials, updateCredentials, changed, fetchImpl, log = () => {} }) {
+  // The wall clock can jump when a computer that started offline gets its time from the network.
+  const now = () => performance.now();
+  const backoff = createBackoff({ steps: SESSION_RETRY_MS, now });
+  let inflight = null;
+  let timer = null;
+  let trying = false;
+  let prompted = false;
+  let soonest = 0;
+
+  const tryAt = (at) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void attempt(), Math.max(1, at - now()));
+    timer.unref?.();
+  };
+
+  const register = async () => {
+    const held = readCredentials();
+    if (ownComposioKey(held)) return null;
+    let failure = null;
+    const next = await ensureManagedComposioCredentials({
+      brokerUrl: brokerUrl(), credentials: { ...held }, fetchImpl, saveCredentials: () => {}, log, onFailure: (error) => { failure = error; },
+    });
+    if (next.composioBrokerToken !== held.composioBrokerToken) {
+      const { composioBrokerToken, composioInstallationId } = next;
+      await updateCredentials((current) => ({ ...current, composioBrokerToken, composioInstallationId }));
     }
-    return credentials;
-  });
+    return failure;
+  };
+
+  const attempt = () => {
+    clearTimeout(timer);
+    prompted = false;
+    inflight ??= register().then((failure) => {
+      trying = failure !== null && passes(failure);
+      if (!trying) return backoff.ok();
+      const until = backoff.failed(failure);
+      soonest = failure.status === 429 || failure.retryAfter ? until : Math.min(until, now() + PROMPT_GAP_MS);
+      tryAt(prompted ? soonest : until);
+    }, (error) => {
+      // Registering again after a failed save would leave one more installation behind each time.
+      trying = false;
+      log(`connected-apps registration could not be saved: ${error?.message ?? error}`);
+    }).finally(() => {
+      inflight = null;
+      changed();
+    });
+    return inflight;
+  };
+
+  const retryNow = () => {
+    prompted = true;
+    if (trying && !inflight) tryAt(soonest);
+  };
+
+  return {
+    start() {
+      if (!brokerUrl()) return Promise.resolve();
+      trying = true;
+      changed();
+      return attempt();
+    },
+    retryNow,
+    receive(message) {
+      if (message?.type !== "openmausbot:connected-apps-wanted") return false;
+      retryNow();
+      return true;
+    },
+    trying: () => trying,
+  };
 }

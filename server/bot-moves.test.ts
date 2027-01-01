@@ -178,8 +178,10 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     const routines = [{ id: "brief", name: "Morning brief", botId: "scout", enabled: false }, { id: "weekly", name: "Weekly", botId: "scout", enabled: false }];
     const hooks = [{ id: "orders", name: "Orders", botId: "scout", enabled: false }];
     const events = [{ id: "mail", name: "New mail", botId: "scout", enabled: false }];
-    const removed: string[] = [];
+    const removed: string[] = [], watch: string[] = [];
+    const says = (what: string) => (botId: string) => { watch.push(`${what} ${botId}${(bots.get(botId)?.movedTo as { state?: string } | undefined)?.state ? "" : ", live"}`); return true; };
     const deps = {
+      appWatch: () => ({ switchOff: says("switchOff"), leave: says("leave"), arrive: says("arrive"), unpark: says("unpark"), passedOn: says("passedOn") }),
       store: { bot: (id: string) => (bots.get(id) as unknown as BotRecord) ?? null, patchBot: (id: string, patch: object) => Object.assign(bots.get(id)!, patch) as unknown as BotRecord,
         get bots() { return [...bots.values()] as unknown as BotRecord[]; } },
       routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never,
@@ -192,7 +194,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       stays: () => ({ logins: 2, secrets: 1, onePassword: true, connections: ["linear"] }),
     };
     const moves = createBotMoves(deps);
-    return { moves, bots, routines, hooks, events, removed, dir, tick: (ms: number) => { clock += ms; }, again: () => createBotMoves(deps) };
+    return { moves, bots, routines, hooks, events, removed, watch, dir, tick: (ms: number) => { clock += ms; }, again: () => createBotMoves(deps) };
   }
   const scoutOf = (bots: Map<string, Record<string, unknown>>) => bots.get("scout") as Record<string, any>;
   const live = (bot: Record<string, any>) => !bot.movedTo && bot.hidden !== true && botMoveRefusal(bot as never) === null;
@@ -281,6 +283,24 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(await again().arrived("scout", MY_CLOUD, []), "after a restart, from what was kept").toEqual(answer);
     expect(moves.state("scout")).toEqual({ movedTo: null, holding: false, arrived: (answer as { arrived: unknown }).arrived });
     expect(await moves.arrived("pip", MY_CLOUD, []), "a bot that is not coming").toEqual({ refused: "This bot is not coming here." });
+  });
+
+  it("what the bot watches stops where it leaves once it lives elsewhere, and goes on here before it is live; a stopped move changes nothing", async () => {
+    const there = place({ computer: false, scout: "live" }), here = place();
+    await there.moves.hold("scout", LAPTOP);
+    await here.moves.hold("scout", MY_CLOUD, { back: true });
+    await here.moves.hold("scout", MY_CLOUD, { back: true });
+    await there.moves.release("scout");
+    await here.moves.release("scout");
+    expect([there.watch, here.watch], "what waits here is dropped only when the other place brings its own").toEqual([[], []]);
+    await there.moves.hold("scout", LAPTOP);
+    await here.moves.hold("scout", MY_CLOUD, { back: true });
+    there.moves.moved("scout", LAPTOP);
+    await here.moves.arrived("scout", MY_CLOUD, []);
+    expect([there.watch, here.watch]).toEqual([["unpark scout", "switchOff scout"], ["arrive scout"]]);
+    // The app asks again when an answer was lost, also after a stop between the line and what it switches off.
+    there.moves.moved("scout", LAPTOP);
+    expect(there.watch).toEqual(["unpark scout", "switchOff scout", "switchOff scout"]);
   });
 
   it("finishes an arrival a crash cut short, from what it kept first", async () => {

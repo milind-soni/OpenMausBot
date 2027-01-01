@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { freezeAnswer, installOneHome, noCloudYet } from "./one-home-main.mjs";
+import { accountUnknown, freezeAnswer, installOneHome, noCloudYet } from "./one-home-main.mjs";
 import nativeText from "./native-text.cjs";
 
 const json = (value, status = 200) => new Response(JSON.stringify(value), { status });
@@ -87,6 +87,12 @@ test("the switch that keeps this computer's bots here: only on this app's pages,
     state = { ...state, machine: { ...machine, moves: false } };
     assert.deepEqual(ask("one-home:keep", "local"), { shown: true, on: true, moved: false, coming: false }, "switched on, it stays shown, so it can be switched off");
   } finally { main.close(); }
+});
+
+test("a sign-in is not known yet while it is read, signs in or can't be checked, and is known once it is signed out or has to sign in again", () => {
+  const account = { id: "a1", email: "person@example.test" };
+  for (const state of [null, { status: "signed-out", message: "restoring" }, { status: "connecting" }, { status: "unavailable", account }]) assert.equal(accountUnknown(state), true, JSON.stringify(state));
+  for (const state of [{ status: "signed-out" }, { status: "reauth-required", account }, { status: "connected", account }]) assert.equal(accountUnknown(state), false, JSON.stringify(state));
 });
 
 test("My Cloud is offered to someone who can get one of their own, signed in or not, and to nobody else", () => {

@@ -244,6 +244,15 @@ describe("quota switch", () => {
       expect(moves, "so it goes back once the limit resets").toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX }]);
     });
 
+    it.each([["typed", 5], ["written, when nothing says it waited", undefined]])("sends a line again with the time it was %s", async (_what, typedAt) => {
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      const messageId = said("me@home.com", { typedAt });
+      await limited({ messageId });
+      expect(directDelivery.mock.calls[0]![0].typedAt).toBe(typedAt ?? store.messagesFor(bot.threadId).find(({ id }) => id === messageId)!.at);
+    });
+
     it("sends a line again with whose words it carries", async () => {
       const wordsFrom = { id: "p_guest", name: "Guest" };
       const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));

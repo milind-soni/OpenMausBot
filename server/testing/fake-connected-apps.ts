@@ -27,6 +27,8 @@ export interface FakeConnectedApps {
   threads: Record<string, unknown[]>;
   /** While set, every Gmail tool answers with this error, as Composio passes Google's on. */
   gmailError?: string;
+  /** Tools a test answers itself, by slug; a `ToolFailure` thrown there is the tool's own error. */
+  answers: Record<string, (args: unknown, item: Record<string, unknown>) => unknown>;
   /** Every tool call that reached the service, with its arguments and the whole multi-execute item. */
   calls: Array<{ tool: string; arguments: unknown; item: Record<string, unknown> }>;
   /** Each file a tool call was to read: the upload request, then the bytes put to its link. */
@@ -43,19 +45,20 @@ export interface FakeConnectedApps {
 
 type Frame = { id?: unknown; method?: string; params?: { name?: string; arguments?: { tools?: Array<Record<string, unknown>> } } };
 
-class ToolFailure extends Error {}
+export class ToolFailure extends Error {}
 // Google's own answer for a message that is gone, as Composio passes it on.
 const NOT_FOUND = "Requested entity was not found.";
 const field = (value: unknown, name: string): unknown => (value && typeof value === "object" ? (value as Record<string, unknown>)[name] : undefined);
 
 export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
   const fake: Omit<FakeConnectedApps, "url" | "token" | "close"> = {
-    connected: { gmail: true, googlecalendar: true }, accounts: {}, address: "me@example.test", events: [], emails: [], calls: [], threads: {}, outlook: [], uploads: [],
+    connected: { gmail: true, googlecalendar: true }, accounts: {}, address: "me@example.test", events: [], emails: [], calls: [], threads: {}, answers: {}, outlook: [], uploads: [],
     staged: {}, signature: "fake-signature", storageHits: [], listReads: 0,
     calendars: [{ id: "me@example.test", primary: true, accessRole: "owner", selected: true }],
   };
 
-  function answer(slug: string, args: unknown): unknown {
+  function answer(slug: string, args: unknown, item: Record<string, unknown>): unknown {
+    if (fake.answers[slug]) return fake.answers[slug](args, item);
     if (slug.startsWith("GMAIL_") && fake.gmailError) throw new ToolFailure(fake.gmailError);
     if (slug === CALENDAR_LIST_TOOL) return { items: fake.events };
     if (slug === CALENDARS_TOOL) return { items: fake.calendars };
@@ -145,17 +148,20 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
         return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "COMPOSIO_MULTI_EXECUTE_TOOL", description: "Run app tools", inputSchema: { type: "object" } }] } }));
       }
       if (body.method === "tools/call") {
-        const item = body.params?.name === "COMPOSIO_MULTI_EXECUTE_TOOL" ? body.params.arguments?.tools?.[0] ?? {} : { tool_slug: body.params?.name, arguments: body.params?.arguments };
-        const slug = String(item.tool_slug ?? "");
-        fake.calls.push({ tool: slug, arguments: item.arguments, item });
-        let response: { successful: boolean; data: unknown; error: string | null };
-        try {
-          response = { successful: true, data: answer(slug, item.arguments), error: null };
-        } catch (error) {
-          if (!(error instanceof ToolFailure)) throw error;
-          response = { successful: false, data: null, error: error.message };
-        }
-        const text = JSON.stringify({ successful: true, data: { results: [{ tool_slug: slug, response }] }, error: null });
+        const items = body.params?.name === "COMPOSIO_MULTI_EXECUTE_TOOL" ? body.params.arguments?.tools ?? [{}] : [{ tool_slug: body.params?.name, arguments: body.params?.arguments }];
+        const results = items.map((item, index) => {
+          const slug = String(item.tool_slug ?? "");
+          fake.calls.push({ tool: slug, arguments: item.arguments, item });
+          let response: { successful: boolean; data: unknown; error: string | null };
+          try {
+            response = { successful: true, data: answer(slug, item.arguments, item), error: null };
+          } catch (error) {
+            if (!(error instanceof ToolFailure)) throw error;
+            response = { successful: false, data: null, error: error.message };
+          }
+          return { tool_slug: slug, ...(items.length > 1 ? { index } : {}), response };
+        });
+        const text = JSON.stringify({ successful: true, data: { results }, error: null });
         return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { content: [{ type: "text", text }] } }));
       }
       return res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {} }));

@@ -3,9 +3,10 @@
 // says the same (cloud-connections-prompt.ts), but a line from the server is not left to a model.
 import { readFileSync } from "node:fs";
 
+import { launcherOf } from "../shared/package-runner.ts";
 import { canUseMcpServer } from "../shared/tool-scope.ts";
 import { writeFileAtomic } from "./atomic.ts";
-import { isMailConnector, launcherOf } from "./cloud-connections.ts";
+import { isMailConnector } from "./cloud-connections.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpRunsOn } from "./mcp-registry.ts";
 import { serverLine } from "./server-lines.ts";
 import { mcpSelectionAllows } from "../shared/mcp-bot-access.ts";

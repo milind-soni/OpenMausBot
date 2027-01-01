@@ -11,6 +11,7 @@ import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
 import { serverLine } from "../server-lines.ts";
 import type { SideJobText } from "../side-jobs.ts";
 import type { BotRecord, Store, TaskRecord } from "../store.ts";
+import { ask } from "./ask.ts";
 import { settledCard, SUGGESTION_DECLINE, SUGGESTION_TAKE, suggestionCard } from "./card.ts";
 import { factsHold, figuresIn, mixAllows, quotesHold, repeats, speakerFor, type Speaker } from "./check.ts";
 import { citedMaterial, isOwnersLine, isReport, lookMaterial, type Report } from "./material.ts";
@@ -23,9 +24,6 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const READ_BACK_MS = 14 * DAY;
 const URGENT_A_DAY = 2;
-const CALL_MS = 3 * MINUTE;
-/** A call that hangs, or waits this long for its slot, must not hold up every later tick. */
-const GIVE_UP_MS = 10 * MINUTE;
 const TRY_AGAIN_MS = 30 * MINUTE;
 const QUOTE_CHARS = 1_500;
 const SAID_NOTHING = /"nothing"\s*:\s*true/;
@@ -134,20 +132,6 @@ export function createBotSuggestions(deps: BotSuggestionsDeps) {
       reports, callers,
       pace: { state: state.get(), chosen: deps.level(), now: at, zone: zone(), news: others.length ? others : [...callers.keys()], lastPersonAt: lately.length ? Math.max(...lately) : undefined },
     };
-  }
-
-  /** `may` is asked again when the call leaves the queue: the account was picked before it. */
-  async function ask(writer: SideJobText, prompt: string, may: () => boolean): Promise<string> {
-    const stop = new AbortController();
-    const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(GIVE_UP_MS)]);
-    const ended = new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
-    return Promise.race([writer.generateText(prompt, {
-      signal, timeoutMs: CALL_MS,
-      started: () => {
-        if (!may()) stop.abort();
-        stop.signal.throwIfAborted();
-      },
-    }), ended]);
   }
 
   /** The messages the quotes were found in. */
