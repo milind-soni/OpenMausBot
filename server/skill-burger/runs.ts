@@ -98,8 +98,15 @@ export function createSkillBurgerRuns(deps: {
 }) {
   const states = createRunStates(join(deps.dataDir, "skill-burger-runs"));
   const scriptRuns = createScriptRuns(join(deps.dataDir, "skill-burger-scripts"));
-  states.recover();
-  scriptRuns.recover();
+  const recoverStore = (label: string, store: { recover(): number }) => {
+    try {
+      store.recover();
+    } catch (error) {
+      console.warn(`skill burger: could not recover paused ${label}`, error);
+    }
+  };
+  recoverStore("runs", states);
+  recoverStore("script runs", scriptRuns);
   const scripts = createScriptBurgers(scriptRuns);
   const history = createRunHistory(join(deps.dataDir, "skill-burger-runs"));
   const editUndo = createEditUndo(deps.root ?? skillsLibraryRoot());

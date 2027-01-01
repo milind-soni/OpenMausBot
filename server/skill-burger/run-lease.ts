@@ -435,8 +435,12 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
     if (!match || !isOwnedTemp(match[1]!)) return false;
     const pid = Number(match[2]);
     if (pid !== self.pid) return !self.isAlive(pid);
-    const stat = statSync(path, { throwIfNoEntry: false });
-    return Boolean(stat && stat.mtimeMs < PROCESS_STARTED_AT);
+    try {
+      const stat = statSync(path, { throwIfNoEntry: false });
+      return Boolean(stat && stat.mtimeMs < PROCESS_STARTED_AT);
+    } catch {
+      return false;
+    }
   }
 
   function scan(only?: string) {
@@ -473,7 +477,9 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
   }
 
   function cleanDeadTemps(paths: string[]): void {
-    for (const path of paths) rmSync(path, { force: true });
+    for (const path of paths) {
+      try { rmSync(path, { force: true }); } catch {}
+    }
   }
 
   function recoverOne(id: string, files: Files): boolean {
@@ -527,11 +533,22 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
     }
   }
 
-  function recover(scanned: { groups: Map<string, Files>; deadTemps: string[] }): number {
+  function recover(scanned: { groups: Map<string, Files>; deadTemps: string[] }, throwOnError = true): number {
+    let firstError: unknown;
+    const attempt = (fn: () => void) => {
+      try {
+        fn();
+      } catch (error) {
+        firstError ??= error;
+      }
+    };
     cleanDeadTemps(scanned.deadTemps);
-    if (format.extension === "run") recoverSealKey(dir, self, storePublishOps);
+    if (format.extension === "run") attempt(() => recoverSealKey(dir, self, storePublishOps));
     let restored = 0;
-    for (const [id, files] of scanned.groups) if (recoverOne(id, files)) restored++;
+    for (const [id, files] of scanned.groups) {
+      attempt(() => { if (recoverOne(id, files)) restored++; });
+    }
+    if (throwOnError && firstError !== undefined) throw firstError;
     return restored;
   }
 
@@ -544,16 +561,23 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
   }
 
   function* pauses() {
-    const scanned = scan();
-    recover(scanned);
+    let scanned: { groups: Map<string, Files>; deadTemps: string[] };
+    try {
+      scanned = scan();
+    } catch {
+      return;
+    }
+    recover(scanned, false);
     for (const [id, files] of scanned.groups) if (files.available && !files.live) yield id;
   }
 
   function sweep() {
     for (const id of pauses()) {
-      const path = file(id);
-      const stat = statSync(path, { throwIfNoEntry: false });
-      if (stat && now() - stat.mtimeMs > format.minTtl && !read(path, id)) rmSync(path, { force: true });
+      try {
+        const path = file(id);
+        const stat = statSync(path, { throwIfNoEntry: false });
+        if (stat && now() - stat.mtimeMs > format.minTtl && !read(path, id)) rmSync(path, { force: true });
+      } catch {}
     }
   }
 
@@ -663,8 +687,10 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
     },
     *waiting() {
       for (const id of pauses()) {
-        const state = read(file(id), id);
-        if (state) yield state;
+        try {
+          const state = read(file(id), id);
+          if (state) yield state;
+        } catch {}
       }
     },
   };

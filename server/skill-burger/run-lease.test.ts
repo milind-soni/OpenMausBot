@@ -1,10 +1,12 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   fsyncSync,
   linkSync,
   lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -21,9 +23,10 @@ import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { writeFileAtomic } from "../atomic.ts";
-import { DEFAULT_LEASE_TTL_MS, publishIfAbsent } from "./run-lease.ts";
+import { createRunStore, DEFAULT_LEASE_TTL_MS, publishIfAbsent } from "./run-lease.ts";
 import { createRunStates } from "./run-state.ts";
 import type { RunState } from "./runner.ts";
+import { createSkillBurgerRuns } from "./runs.ts";
 import { createScriptRuns } from "./script/state.ts";
 
 const dirs: string[] = [];
@@ -461,6 +464,86 @@ describe("publishIfAbsent", () => {
     expect(store.recover()).toBe(1);
     expect(store.take(id, saved.botId)).toEqual(saved);
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("isolates a persistently unreadable run during recover, sweep, saveNext, and waiting while still failing direct claim", () => {
+    const dir = makeDir("burger-unreadable-isolate-");
+    const badLeaseId = "00000000-0000-4000-8000-000000000001";
+    const badSavedId = "00000000-0000-4000-8000-000000000002";
+    const goodId = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+    const addedId = "ffffffff-ffff-4fff-8fff-fffffffffffe";
+    const at = Date.now();
+    const good = sampleState(goodId, at, "good");
+    const added = sampleState(addedId, at, "added");
+    const badLeasePath = join(dir, `${badLeaseId}.lease.0.p.101.dead.1.aaaa`);
+    const badSavedPath = join(dir, `${badSavedId}.json`);
+    writeFileSync(badLeasePath, JSON.stringify(sampleState(badLeaseId, at, "bad-lease")), { mode: 0o600 });
+    writeFileSync(badSavedPath, JSON.stringify(sampleState(badSavedId, at, "bad-saved")), { mode: 0o600 });
+    writeFileSync(join(dir, `${goodId}.lease.0.p.101.dead.1.bbbb`), JSON.stringify(good), { mode: 0o600 });
+
+    const store = createRunStore<RunState>(dir, () => at, { pid: 202, isAlive: () => false }, {
+      extension: "json",
+      encode: (state) => JSON.stringify(state),
+      decode(bytes) {
+        const parsed = JSON.parse(bytes.toString("utf8")) as RunState;
+        if (parsed.id === badLeaseId || parsed.id === badSavedId) throw errno("EIO");
+        return parsed;
+      },
+      minTtl: 60_000,
+      ttl: () => 60_000,
+    });
+
+    expect(() => store.recover()).toThrow("EIO");
+    expect(existsSync(badLeasePath)).toBe(true);
+    expect(existsSync(join(dir, `${goodId}.json`))).toBe(true);
+
+    expect(() => store.save(added)).not.toThrow();
+    const lease = store.claim(addedId, added.botId)!;
+    expect(() => lease.saveNext({ ...added, name: "added-next" })).not.toThrow();
+    expect([...store.waiting()].map((one) => one.id).sort()).toEqual([addedId, goodId]);
+    expect(() => store.claim(badLeaseId, "bot-1")).toThrow("EIO");
+    expect(() => store.claim(badSavedId, "bot-1")).toThrow("EIO");
+  });
+
+  it("does not abort startup or block waitingIn when one stale lease is unreadable (EACCES)", () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    const dataDir = makeDir("burger-startup-eacces-");
+    const runsDir = join(dataDir, "skill-burger-runs");
+    const scriptsDir = join(dataDir, "skill-burger-scripts");
+    mkdirSync(runsDir, { recursive: true });
+    mkdirSync(scriptsDir, { recursive: true });
+
+    const at = Date.now();
+    const badLeaseId = "00000000-0000-4000-8000-000000000010";
+    const goodRunId = "ffffffff-ffff-4fff-8fff-000000000011";
+    const goodScriptId = "ffffffff-ffff-4fff-8fff-000000000012";
+    const badLeasePath = join(runsDir, `${badLeaseId}.lease.0.p.101.dead.1.aaaa`);
+    writeFileSync(badLeasePath, JSON.stringify(sampleState(badLeaseId, at, "bad")), { mode: 0o600 });
+
+    const goodWaiting: RunState = {
+      ...sampleState(goodRunId, at, "healthy"),
+      waiting: { step: "s1", type: "teammates" },
+      delegation: { step: "s1", round: 1, who: { p1: { id: "b2", name: "Peer" } }, requests: [{ part: "p1", botId: "b2", name: "Peer", requestId: "req-1" }], replies: {} },
+    };
+    writeFileSync(join(runsDir, `${goodRunId}.lease.0.p.101.dead.1.bbbb`), JSON.stringify(goodWaiting), { mode: 0o600 });
+
+    const scriptSeed = createScriptRuns(scriptsDir, () => at);
+    scriptSeed.save({ id: goodScriptId, name: "s", botId: "bot-1", threadId: "t1", source: "return 1", args: {}, waiting: [], journal: {}, snapshot: "", createdAt: at });
+    renameSync(join(scriptsDir, `${goodScriptId}.run`), join(scriptsDir, `${goodScriptId}.lease.0.p.101.dead.1.cccc`));
+
+    chmodSync(badLeasePath, 0);
+    try {
+      const runs = createSkillBurgerRuns({ dataDir });
+      expect(runs.waitingNote("t1", ["req-1"])).toContain(goodRunId);
+      expect(existsSync(join(scriptsDir, `${goodScriptId}.run`))).toBe(true);
+      const states = createRunStates(runsDir, () => at);
+      const extra = sampleState(randomUUID(), at, "extra");
+      expect(() => states.save(extra)).not.toThrow();
+      expect(states.waitingIn("t1", ["req-1"])?.id).toBe(goodRunId);
+      expect(() => states.claim(badLeaseId, "bot-1")).toThrow(/EACCES/);
+    } finally {
+      chmodSync(badLeasePath, 0o600);
+    }
   });
 
   it("cleans dead-writer staging temps in both run stores while preserving live and unrelated files", () => {
