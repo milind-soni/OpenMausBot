@@ -122,6 +122,9 @@ export interface SendTurnInput {
   /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
    * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
+  /** The person's turn text before host-prepended wrappers (recall, unread thread posts, turn clock), used when
+   * dispatching native slash commands as typed. */
+  userText?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
   /** The conversation's level right now, which the person may change while the turn runs. A driver that gates its own
@@ -266,6 +269,9 @@ export type McpServerSpec = StdioMcpSpec | RemoteMcpSpec;
 
 export interface TurnStartResult {
   turnId: TurnId;
+  /** True when the driver sent the turn as a native slash command using `userText`, omitting host-prepended context
+   * such as unread thread posts so the host keeps them unread for the next ordinary turn. */
+  slashCommand?: true;
 }
 
 export interface ProviderAdapter {

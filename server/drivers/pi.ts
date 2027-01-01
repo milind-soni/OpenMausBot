@@ -222,7 +222,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
       const launch = launchFor(turn, toolScope);
       // A cursor that cannot be resumed here starts a new session, which gets the conversation the harness built for it.
-      if (!launch.sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText };
+      if (!launch.sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText, userText: undefined };
       await spares.get(threadId);
       const kept = turn.sessionReset ? (await warm.close(threadId, "context reset"), null) : await warm.take(threadId, launch.contract, launch.sessionPath);
       if (turn.sessionReset) showCommands(threadId, turnId, [], { clearIfMissing: turn.sessionCommandsStored === true });
@@ -235,7 +235,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let assistantText = "";
       let compactionObserved = false;
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
-      let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false;
+      let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false, dispatchedSlashCommand = false;
       const send = (obj: Record<string, unknown>) => proc.send(obj);
 
       const flushAssistantText = () => {
@@ -555,8 +555,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         }
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: next.sessionId, model: next.model });
         void next.commands.then((commands) => showCommands(threadId, turnId, commands, {
-          force: !reused || turn.sessionCommandsStored === false,
-          clearIfMissing: !reused && turn.sessionCommandsStored === true,
+          force: next.turns === 1 || turn.sessionCommandsStored === false,
+          clearIfMissing: turn.sessionCommandsStored === true,
         }));
         const words = piUserWords(turn);
         const command = piSendsCommandsAsTyped(turn) && /^\/\S/.test(words) ? leadingPiCommand(words, await piCommandsWithin(next, SLASH_TURN_WAIT_MS)) : null;
@@ -577,6 +577,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         }
 
         const { message, pending: pendingReceipt, slashCommand } = piTurnMessage(turn, next.sessionFile, next.roster, command);
+        dispatchedSlashCommand = Boolean(slashCommand);
         if (!slashCommand) next.roster = turn.systemRoster ?? "";
         try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
@@ -633,7 +634,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
       emit({ ...base(threadId, turnId), type: "turn.started" });
       await begin(proc, kept !== null);
-      return { turnId };
+      return dispatchedSlashCommand ? { turnId, slashCommand: true as const } : { turnId };
     };
 
     /** Starts a conversation's process before its next message, exactly as a turn with `turn` would, and keeps it for that

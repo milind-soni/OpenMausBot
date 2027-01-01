@@ -511,7 +511,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       try {
         const note = prepareShareNote(bot.id, threadId, liveAssigned(bot), conversationStartedAt(threadId), listSkills(bot.id).map((skill) => skill.name));
         if (!note.text) return NO_TURN_NOTE;
-        return { text: note.text, after: (dispatch) => dispatch.then((value) => { commitNote(note.commit); return value; }) };
+        return { text: note.text, after: (dispatch) => dispatch.then((value) => { if (!(value as { slashCommand?: boolean } | null)?.slashCommand) commitNote(note.commit); return value; }) };
       } catch (error) {
         console.warn(`[skills-library] could not prepare the shared-skill note: ${errorText(error)}`);
         return NO_TURN_NOTE;

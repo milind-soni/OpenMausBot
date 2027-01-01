@@ -17,8 +17,10 @@ export interface PiTurnMessage {
   slashCommand?: true;
 }
 
-/** The person's words: the turn's text without the recall block the harness put in front of it. */
-export function piUserWords(turn: Pick<SendTurnInput, "text" | "recalled">): string {
+/** The person's words: `userText` when the harness passed it separately from injected prefixes (recall, unread thread
+ * posts, turn clock), otherwise the turn's text without the recall block the harness put in front of it. */
+export function piUserWords(turn: Pick<SendTurnInput, "text" | "recalled" | "userText">): string {
+  if (turn.userText !== undefined) return turn.userText;
   return turn.recalled && turn.text.startsWith(`${turn.recalled}\n\n`) ? turn.text.slice(turn.recalled.length + 2) : turn.text;
 }
 
