@@ -6,6 +6,7 @@ import { isPlaceId } from "@/lib/place-chat";
 import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
 import { api, openBot, type Bot } from "@/state/store";
+import { botWindowThread } from "@/state/thread-navigation";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
@@ -249,12 +250,12 @@ export function BotContextMenu({
     </button>
   );
   const divider = (key: string) => <div key={key} role="separator" className={MENU_ITEM_SEPARATOR} />;
-  // This computer's chat, on a desktop that opens one in a window of its own.
+  // This computer's chat, on a desktop that opens one in a window of its own: the conversation the bot's row opens.
   const openWindow = remoteClient || isPlaceId(bot.id) ? null : openChatWindow(capabilities);
-  const openInWindow = (threadId: string) => openWindow ? item(
+  const openInWindow = () => openWindow ? item(
     <AppWindowMac size={16} className="text-ink-secondary" />,
     t("sidebar.bot.openWindow"),
-    () => openWindow(threadId, bot.id),
+    () => openWindow(botWindowThread(bot, showThreads, selectedIsBot), bot.id),
   ) : null;
   // The menu stays until the folder is open, so a folder that isn't there can say so where it was asked for.
   const openFolder = async () => {
@@ -411,7 +412,7 @@ export function BotContextMenu({
       ...moveToTeam.items(bot, item),
       ...flatMoves,
       copyId,
-      openInWindow(bot.threadId),
+      openInWindow(),
       ...deleteAll,
     ];
     // Simple view hides the thread list: start one, see them all (the panel's Threads page), and choose the one it opens.
@@ -534,7 +535,7 @@ export function BotContextMenu({
         item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => {
           void copyText(bot.threadId);
         }),
-        openInWindow(bot.threadId),
+        openInWindow(),
         divider("d3"), ...moveToTeam.items(bot, item), ...flatMoves, ...placeEntry,
         ...(bot.defaultBot ? [<HideDefaultBotItem key="hide" bot={bot} onDone={onClose} className={MENU_ITEM} />, ...(member ? [] : [<DemoteDefaultBotItem key="demote" bot={bot} onDone={onClose} className={MENU_ITEM} />])] : member ? ownDelete() : [
           item(<Archive size={16} className="text-ink-secondary" />, t("sidebar.bot.archive"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint }),

@@ -72,6 +72,22 @@ it.each([[false, "Simple"], [true, "Advanced"]])("a bot's %s menu opens the bot'
   expect(fixture.open).toHaveBeenCalledWith("openmausbot://thread/pricing?bot=research");
 });
 
+it("opens the conversation the bot's row opens: its main one in Simple mode while the bot is on another thread, and the one a switch is still going to", () => {
+  fixture.chatWindows = true;
+  fixture.bots = [research({ threadId: "deck", mainThreadId: "pricing" })];
+  botMenu(false);
+  flushSync(() => itemNamed(LABEL)!.click());
+  expect(fixture.open).toHaveBeenLastCalledWith("openmausbot://thread/pricing?bot=research");
+  // With the bot's conversations listed, its row opens the one the bot is on.
+  botMenu(true);
+  flushSync(() => itemNamed(LABEL)!.click());
+  expect(fixture.open).toHaveBeenLastCalledWith("openmausbot://thread/deck?bot=research");
+  fixture.bots = [research({ switchingTo: "deck" })];
+  botMenu(true);
+  flushSync(() => itemNamed(LABEL)!.click());
+  expect(fixture.open).toHaveBeenLastCalledWith("openmausbot://thread/deck?bot=research");
+});
+
 it("a browser, or an older app without the capability, offers no window even with a bridge", () => {
   botMenu(true);
   expect(itemNamed(LABEL)).toBeUndefined();

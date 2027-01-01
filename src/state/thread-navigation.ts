@@ -60,15 +60,22 @@ export function openBot(
 type BotDestination = Pick<NotificationThreadOwner, "id" | "threadId" | "mainThreadId" | "tasks"> & { yourAccess?: string };
 type BotRow = BotDestination & Partial<Pick<Bot, "activity" | "busy" | "messages" | "activeLeafId" | "hasMore" | "switchingTo" | "projects">>;
 
+/** On a team, opens through `open` the conversation clicking this bot opens there: its shared chat, or the person's own
+ * with it, made when there is none. True when it opened one, or will once the session says which conversations are
+ * theirs. False anywhere else, and for a bot this person can only view and has no conversation of their own with. */
+function openTeamDestination(dispatch: (action: Action) => void, bot: BotDestination, open: (threadId: string) => void): boolean {
+  const shared = teamThreadToOpen(bot, teamChats());
+  if (shared) { open(shared); return true; }
+  return openOwnTeamChat(dispatch, bot, open);
+}
+
 function openBotDestination(
   dispatch: (action: Action) => void,
   bot: BotDestination,
   threadsShown: boolean,
   open: (threadId: string, switchTask: boolean) => void,
 ) {
-  const shared = teamThreadToOpen(bot, teamChats());
-  if (shared) return open(shared, true);
-  if (openOwnTeamChat(dispatch, bot, (threadId) => open(threadId, true))) return;
+  if (openTeamDestination(dispatch, bot, (threadId) => open(threadId, true))) return;
   const opened = botOpensTo(bot, threadsShown);
   open(opened, opened !== bot.threadId);
 }
@@ -91,6 +98,23 @@ export function markedThread(bot: Pick<NotificationThreadOwner, "threadId" | "ma
   return marked[0]?.task.threadId ?? null;
 }
 
+/** Of a bot's own conversations, the one its row opens: the thread its mark is about, unless that is the one the bot opens
+ * to, or with the bot on screen the very thread it shows; else the one the bot opens to. No mark counts on a team, where
+ * a bot's row is the person's own chat. */
+export function botRowThread(bot: Pick<NotificationThreadOwner, "threadId" | "mainThreadId" | "tasks">, threadsShown: boolean, onScreen: boolean): string {
+  const home = botOpensTo(bot, threadsShown);
+  const marked = teamChats() ? null : markedThread(bot, threadsShown);
+  return !marked || marked === home || (onScreen && marked === bot.threadId) ? home : marked;
+}
+
+/** The conversation a bot's menu opens in a window of its own: the one a switch of the bot is still going to, which the
+ * sidebar already marks as current; else of the bot's own conversations, the one its row opens. On a team, where the row
+ * opens the person's chat with the bot, the window opens the conversation the bot is on. */
+export function botWindowThread(bot: BotRow, threadsShown: boolean, onScreen: boolean): string {
+  if (bot.switchingTo !== undefined) return bot.switchingTo;
+  return teamChats() ? bot.threadId : botRowThread(bot, threadsShown, onScreen);
+}
+
 /** A click on a bot's row or tile opens its blank chat when a message sent there still waits to be sent, else the thread its
  * mark is about; with neither, or with the bot already on screen, the bot as ever. Every other way into a bot is `openBot`. On a team a bot's row is the person's own chat. */
 export function openBotRow(
@@ -101,9 +125,9 @@ export function openBotRow(
 ) {
   if (!onScreen && reopenUnsentNewChat(dispatch, bot)) return;
   const open = (threadId: string, switchTask: boolean) => openBotThreadFocused(dispatch, bot, threadId, threadsShown, switchTask);
-  const marked = teamChats() ? null : markedThread(bot, threadsShown);
-  if (!marked || marked === botOpensTo(bot, threadsShown) || (onScreen && marked === bot.threadId)) openBotDestination(dispatch, bot, threadsShown, open);
-  else open(marked, true);
+  const thread = botRowThread(bot, threadsShown, onScreen), home = thread === botOpensTo(bot, threadsShown);
+  if (home && openTeamDestination(dispatch, bot, (threadId) => open(threadId, true))) return;
+  open(thread, !home || thread !== bot.threadId);
 }
 
 export function openTaskRow(dispatch: (action: Action) => void, bot: BotRow, threadId: string) {
