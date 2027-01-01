@@ -187,7 +187,7 @@ removed (the same redaction the transcript uses). Durations are written `90`,
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Failed, stopped or stalled, or you answered no |
+| 1 | Failed, stopped or stalled, no AI is connected, or you answered no |
 | 2 | The command line or a file is wrong, or a script left out `--yes` |
 | 3 | Someone must answer (a question or an approval card) |
 | 4 | Needs you signed in (`openmausbot login`); for `run` and `wait`, also timed out (the work keeps running) |

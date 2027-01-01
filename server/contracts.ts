@@ -744,6 +744,8 @@ export interface ProviderInstance {
   readonly readPlanUsage?: () => Promise<unknown>;
   /** Whether the plan lists this model at no charge, so it keeps running once the plan's allowance is used up. */
   readonly freeOfPlanLimit?: (model: string) => boolean;
+  /** The model a turn runs, and says it runs, in place of `model` while the engine's list lacks it; null when none stands in. */
+  standInModel?(model: string): string | null;
   readonly adapter: ProviderAdapter;
   /** `fresh`: something that can change the status happened, or a person asked again. An answer kept from before then does
    * not do. */
