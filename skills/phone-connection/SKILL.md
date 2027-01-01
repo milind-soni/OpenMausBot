@@ -20,7 +20,19 @@ computer, a phone with an older app still works on the same Wi-Fi, but away from
 it shows "No route to your computer at …" and keeps retrying. The phone app
 can't tell why.
 
-## What to say
+## When pairing fails on the same Wi-Fi
+
+For "Couldn't reach the computer on this Wi-Fi" during setup, check that
+OpenMausBot is open and the computer is awake. If a browser on the phone
+already connected, ask whether the app used a fresh code. Each code works
+once and expires after a few minutes. Choose **Create a new code** on the
+computer and scan it inside the MausBot app. Never ask for the QR code or link.
+
+If the browser connects but the app still fails with a fresh code, ask for
+the phone model, app and OS versions, and exact error. Include that difference
+in the report. A successful browser pairing doesn't pair the native app.
+
+## When a paired phone stops connecting
 
 1. Look in your instructions for a line that starts "Phone link:". It is there
    only when this computer's secure link for older phone apps has ended and a
