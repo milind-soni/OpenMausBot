@@ -23,7 +23,8 @@ export function holdTaskModel(selection: Pick<ModelSelection, "instanceId" | "mo
     const oldest = holds.keys().next().value;
     if (oldest !== undefined) holds.delete(oldest);
   }
-  holds.set(keyOf(selection), until);
+  const key = keyOf(selection);
+  holds.set(key, Math.max(holds.get(key) ?? 0, until));
 }
 
 export function taskModelLimited(selection: Pick<ModelSelection, "instanceId" | "model">, now = Date.now()): boolean {

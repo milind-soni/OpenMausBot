@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deliverDirect } from "./direct-send.ts";
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { ownersLine, ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
+import { modificationSource } from "./task-modification.ts";
 import { killCliTree } from "./procs.ts";
 import {
   cancelSteeredMessage,
@@ -138,6 +139,26 @@ describe("steer-queue module", () => {
     expect(prompts[0]).not.toContain("change b");
     expect(prompts[1]).toContain("request b");
     expect(prompts[2]).toBe("independent work");
+  });
+
+  it("keeps the same request through a second continuation and orders requeued changes by send time", () => {
+    const bot = fakeBot("bot-repeat", "thread-repeat", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    store.messages.push({ id: "initial", at: 1, role: "user", kind: "text", text: "create a chart" });
+    const edit = modificationSource(store.messages);
+    queueSteeredMessage(bot.id, bot.threadId, "blue", { ...edit, queuedAt: 3 });
+    queueSteeredMessage(bot.id, bot.threadId, "red", { ...edit, first: true, queuedAt: 2 });
+    restoreSteeredMessages();
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).toMatch(/1\. red[\s\S]*2\. blue/);
+    expect(run.mock.calls[0][6]).toMatchObject({ originalRequestId: "initial" });
+    const next = modificationSource(store.messages);
+    expect(next.originalRequestId).toBe("initial");
+    queueSteeredMessage(bot.id, bot.threadId, "add labels", next);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[1][2]).toContain("create a chart");
+    expect(run.mock.calls[1][6]).toMatchObject({ originalRequestId: "initial" });
   });
 
   it("continues a modification with the original request and the ordered changes", () => {

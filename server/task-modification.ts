@@ -21,9 +21,9 @@ export function modificationContinuationPrompt(original: string | undefined, mod
   ].join("\n\n");
 }
 
-export function modificationSource(messages: readonly { id: string; role: string; kind: string; steered?: boolean }[]) {
+export function modificationSource(messages: readonly { id: string; role: string; kind: string; steered?: boolean; originalRequestId?: string }[]) {
   const original = messages.findLast(line => line.role === "user" && line.kind === "text" && !line.steered);
-  return { modification: true as const, originalRequestId: original?.id };
+  return { modification: true as const, originalRequestId: original?.originalRequestId ?? original?.id };
 }
 
 /** A person's own busy send is a modification unless they chose to queue it or restart the turn. */

@@ -573,7 +573,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           tools.definitions.push(ASK_USER_TOOL_DEFINITION);
         }
         for (let round = 0; ; round++) {
-          abort.signal.throwIfAborted(); if (round > 0 && toolFailed && turn.stepEscalate && model !== turn.stepEscalate && !taskModelLimited({ instanceId: input.instanceId, model: turn.stepEscalate })) { model = turn.stepEscalate; emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(`Next step on ${model} after a tool failure`) }); }
+          abort.signal.throwIfAborted(); if (round > 0 && toolFailed && turn.stepEscalate && model !== turn.stepEscalate && !taskModelLimited({ instanceId: input.instanceId, model: turn.stepEscalate })) { model = turn.stepEscalate; imagesRefused = false; emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(`Next step on ${model} after a tool failure`) }); }
             // Between rounds, never inside a tool batch.
           unread = turnEntry.asides.splice(0);
           if (unread.length) {
@@ -781,7 +781,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           if (replied && toolFailed) refusedAfterReply = false;
           const screenshotParts: ChatContentPart[] = [];
           const normalizeImages = (raw: ChatToolResult): ChatToolResult => {
-            if (raw.images?.length && (imagesRefused || !seesImages(turn))) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
+            if (raw.images?.length && (imagesRefused || options.imageInput?.(model) === false)) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
             if (raw.images?.length) { try { assertImageTransport(options.apiUrl); retainImages(raw.images); } catch (error) { throw new ChatToolSessionError(asError(error).message); } }
             return raw;
           };
@@ -910,7 +910,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           }
         }
         active.delete(turn.threadId);
-        emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
+        emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(turn.stepEscalate && model === turn.stepEscalate ? { escalatedModel: model } : {}),
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
           ...(denials.length ? { denials } : {}), ...customAmong(tools?.failedToStart ?? [], turn.integrations?.custom),
         });

@@ -59,6 +59,15 @@ describe("limit holds", () => {
     expect(taskModelLimited({ instanceId: "other", model: "free" })).toBe(false);
   });
 
+  it("does not shorten a known reset after a concurrent refusal without a deadline", () => {
+    resetTaskModelHolds();
+    const now = Date.now(), model = { instanceId: "test", model: "one" };
+    holdTaskModel(model, now + 86_400_000);
+    holdTaskModel(model, limitHoldUntil(undefined, now));
+    expect(taskModelLimited(model, now + 360_000)).toBe(true);
+    expect(taskModelLimited(model, now + 86_400_000)).toBe(false);
+  });
+
   it("drops expired holds on write and keeps the table bounded", () => {
     resetTaskModelHolds();
     holdTaskModel({ instanceId: "openrouter", model: "stale" }, 1);

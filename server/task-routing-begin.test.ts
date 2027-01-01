@@ -34,10 +34,12 @@ describe("routeTurnHoldingSlot", () => {
       signal.addEventListener("abort", () => { aborted = true; resolve({ ok: false }); });
     }));
     const config = { decider: { enabled: true, key: "tsk_test", jobs: { turnModel: true } } };
-    const pending = routeTurnHoldingSlot(claims, claim, { ...input, config, decider: { choose } as unknown as Pick<Decider, "choose"> });
+    const drain = vi.fn();
+    const pending = routeTurnHoldingSlot(claims, claim, { ...input, config, decider: { choose } as unknown as Pick<Decider, "choose"> }, drain);
     claims.delete("t1");
     await expect(pending).rejects.toBeInstanceOf(DirectTurnSetupCancelled);
     expect(aborted).toBe(true);
+    expect(drain).toHaveBeenCalledTimes(1);
   });
 });
 

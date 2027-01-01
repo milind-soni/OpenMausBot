@@ -75,6 +75,16 @@ describe("resolveTaskRoutedTurn", () => {
     expect(result.route.effort).not.toBe("high");
   });
 
+  it("honors local tool and image restrictions even for a known model", async () => {
+    const local = { ...engine, models: { ...catalog, options: catalog.options.map(option =>
+      option.id === tiers.daily.model ? option : { ...option, local: { vision: false, tools: false } }) } };
+    for (const images of [0, 1]) {
+      const result = await resolveTaskRoutedTurn({ ...base, engines: () => local, text: "debug this", images });
+      expect(result.taskRoute?.tier).toBe("daily");
+      expect(result.stepEscalate).toBeUndefined();
+    }
+  });
+
   it("does not send images to a native text-only DeepSeek model", async () => {
     const result = await resolveTaskRoutedTurn({
       ...base, images: 1, text: "look", tiers: { ...tiers, free: { ...tiers.free, model: "deepseek-official/deepseek-v4-flash" } },

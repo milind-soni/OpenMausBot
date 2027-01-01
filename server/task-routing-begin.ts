@@ -18,6 +18,7 @@ export async function routeTurnHoldingSlot(
   claims: Claims,
   claim: DirectTurnDispatchClaim,
   input: Parameters<typeof resolveTaskRoutedTurn>[0],
+  onCancelled?: () => void,
 ): Promise<TaskRouteTurn> {
   claims.set(claim.threadId, claim);
   // Stop removes the claim: give up the classifier call, and do not start the turn it was choosing for.
@@ -31,6 +32,7 @@ export async function routeTurnHoldingSlot(
     return routed;
   } finally {
     if (claims.get(claim.threadId)?.id === claim.id) claims.delete(claim.threadId);
+    else if (!claims.get(claim.threadId)) onCancelled?.();
   }
 }
 

@@ -59,7 +59,7 @@ interface QueueEntry {
   }>;
 }
 
-export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers">;
+export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers" | "originalRequestId">;
 
 const queues = new Map<string, QueueEntry>();
 
@@ -84,7 +84,7 @@ export function queuedPointed(payload: Pick<FollowupPayload, "pointedRefs" | "wo
  * whose request runs, where several people write), ahead of everyone else's too. Live enqueue and restore share this, so
  * the two orders cannot drift. */
 function insertQueuedItem(entry: QueueEntry, item: QueueEntry["items"][number], first?: boolean, aheadOfOthers?: string): void {
-  const ahead = item.modification ? entry.items.findIndex(other => !other.modification) : first ? entry.items.findIndex((other) => other.peerAsk !== undefined || other.unattended === true || other.queuedAt > item.queuedAt
+  const ahead = item.modification ? entry.items.findIndex(other => !other.modification || other.queuedAt > item.queuedAt) : first ? entry.items.findIndex((other) => other.peerAsk !== undefined || other.unattended === true || other.queuedAt > item.queuedAt
     || (aheadOfOthers !== undefined && other.sender?.id !== aheadOfOthers)) : -1;
   if (ahead < 0) entry.items.push(item);
   else entry.items.splice(ahead, 0, item);
@@ -268,7 +268,7 @@ export function drainSteeredMessages(
       const appended: Message[] = [];
       const continuing = group.every((item) => item.modification === true);
       const source = group[0]?.originalRequestId;
-      const original = continuing && source ? store.messagesFor?.(threadId).find(row => row.id === source && row.role === "user" && row.kind === "text")?.text : undefined;
+      const original = continuing && source ? store.messagesFor?.(threadId).find(row => row.id === source && row.role === "user" && row.kind === "text") : undefined;
       for (const item of group) {
         const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
         appended.push(
@@ -280,6 +280,7 @@ export function drainSteeredMessages(
             sendId: item.sendId,
             ...(item.dataContext ? { dataContext: item.dataContext } : {}),
             queueId: item.messageId,
+            ...(original ? { originalRequestId: original.id } : {}),
             peerAsk: item.peerAsk,
             sender: item.sender,
             ...spokenLineFields(item.via, item.callId),
@@ -295,7 +296,7 @@ export function drainSteeredMessages(
       // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
       const joined = group.map((item, index) => classify && group.length > 1
         ? `Message ${index + 1} of ${group.length}:\n\n${item.prompt}` : item.prompt).join("\n\n");
-      const prompt = continuing ? modificationContinuationPrompt(original, group.map((item) => item.prompt)) : joined;
+      const prompt = continuing ? modificationContinuationPrompt(original?.text, group.map((item) => item.prompt)) : joined;
       const mentions = group.flatMap((item) => item.mentions ?? []);
       running = run(
         entry.botId,
@@ -305,7 +306,7 @@ export function drainSteeredMessages(
         appended.map((message) => message.id),
         // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
         group.some((item) => item.unattended === true),
-        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
+        { ...(original ? { originalRequestId: original.id } : {}), trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
           ...(group.some((item) => item.tagAnswers) ? { tagAnswers: true as const } : {}) },
       );
     } catch (error) { console.warn("steer-queue: queued dispatch threw", error); running = Promise.reject(error); }

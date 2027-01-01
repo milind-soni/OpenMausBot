@@ -41,14 +41,14 @@ export function routeKey(model: string): string {
 }
 
 export function factsFor(
-  option: { id: string; label: string; contextWindow?: number; imageInput?: false },
+  option: { id: string; label: string; contextWindow?: number; imageInput?: false; local?: Pick<import("./local-model.ts").LocalModelFacts, "vision" | "tools"> },
 ): ModelRouteFacts {
   const known = MODELS[routeKey(option.id)] ?? MODELS[option.id];
   return {
     id: option.id,
     label: option.label,
-    vision: known?.vision ?? option.imageInput !== false,
-    tools: known?.tools ?? true,
+    vision: option.imageInput !== false && option.local?.vision !== false && (known?.vision ?? true),
+    tools: option.local?.tools !== false && (known?.tools ?? true),
     contextWindow: option.contextWindow ?? known?.contextWindow,
   };
 }
