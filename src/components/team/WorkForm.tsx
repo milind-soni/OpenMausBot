@@ -1,3 +1,4 @@
+import { WorkRoomSelect } from "./WorkRoomSelect";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { BoardItem, BoardItemCreateBody, BoardItemPatchBody } from "../../../shared/board";
@@ -106,14 +107,13 @@ export function WorkForm({ text: start, groupId: asked, change: { busy, change, 
       <Labelled id={`${ids}who`} label={t("inbox.work.who")}><Who id={`${ids}who`} groupId={groupId} value={who} onChange={setWho} /></Labelled>
       <Labelled id={`${ids}due`} label={t("inbox.work.when")}><input id={`${ids}due`} type="date" className={DATE} value={due} onChange={(event) => setDue(event.target.value)} /></Labelled>
       {places.length > 1 && <Labelled id={`${ids}group`} label={t("inbox.work.group")}>
-        <Select id={`${ids}group`} size="lg" className={PICK} required value={groupId} onChange={(event) => setGroupId(event.target.value)}>
-          {!groupId && <option value="">{t("home.choose")}</option>}
-          {places.map((id) => <option key={id} value={id}>{name(id)}</option>)}
-        </Select>
+        <WorkRoomSelect id={`${ids}group`} className={PICK} value={groupId}
+          choices={places.map(id=>({id,title:name(id)}))} onPick={setGroupId}/>
       </Labelled>}
       <label className="flex min-h-9 cursor-pointer items-center justify-between gap-4 ps-2 text-[15px] leading-5 text-ink touch:min-h-11">{t("inbox.work.check")}
         <Switch small checked={check} onClick={() => setCheck(!check)} aria-label={t("inbox.work.check")} />
       </label>
+      {check && <p className="px-2 text-[13px] text-ink-secondary">{t("quality.limit")}</p>}
       <div className="mt-2 flex items-center justify-between gap-4">
         <p className="min-w-0 text-pretty ps-2 text-[13px] leading-5 text-ink-tertiary">{everyone ? t("inbox.work.seenByAll", { team }) : group ? t("inbox.work.seenBy", { group: name(group.id) }) : ""}</p>
         <button type="submit" disabled={!ready || busy || starting} className={PRIMARY_BUTTON}>{t("inbox.work.create")}</button>

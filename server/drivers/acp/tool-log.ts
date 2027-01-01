@@ -22,6 +22,7 @@ function sanitizeToolLogValue(value: unknown, budget: { nodes: number; text: num
   if (!value || typeof value !== "object") return value;
   const record = value as Record<string, unknown>;
   return Object.fromEntries(Object.entries(record).flatMap(([key, entry]) => {
+    if (record.type === "diff" && (key === "oldText" || key === "newText")) return [];
     if ((record.type === "image" && (key === "data" || key === "blob")) ||
       (key === "blob" && typeof record.mimeType === "string" && record.mimeType.startsWith("image/"))) return [];
     const sanitized = sanitizeToolLogValue(entry, budget, depth + 1);

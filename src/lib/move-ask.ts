@@ -18,7 +18,7 @@ export function moveAskBot(bot: Pick<Bot, "id" | "movedTo">, bots: ReadonlyArray
  * servers and other computers, each with whether it can take a bot now. */
 export function movePlaces(known: PlaceMoveState, from: string): MovePlace[] {
   const place = (target: PlaceMoveTarget): MovePlace => ({ key: target.key, kind: targetKind(target), name: target.name, state: target.state });
-  const cloud = from === HERE ? known.more?.cloud : known.sources?.some((source) => source.key === MY_CLOUD) ? "ready" : null;
+  const cloud = from === HERE ? known.more?.cloud : known.sources?.some((source) => source.key === MY_CLOUD && source.onward !== false) ? "ready" : null;
   return [
     ...(from === HERE ? [] : [{ key: HERE, kind: "this-computer", name: known.here?.name ?? t("place.local"), state: "ready" } as const]),
     ...(cloud && from !== MY_CLOUD ? [{ key: MY_CLOUD, kind: "my-cloud", name: t("cloudSetup.myCloud"), state: cloud } as const] : []),
@@ -27,12 +27,12 @@ export function movePlaces(known: PlaceMoveState, from: string): MovePlace[] {
 }
 
 /** The place the card opens on: the one the person named or the best one that stays on; My Cloud's setup when there is no
- * place yet that could take the bot and they didn't name another. */
+ * place yet that could take the bot and they didn't name another, or none besides it. */
 export function firstPlace(said: string | undefined, places: readonly MovePlace[]): MovePlace | null {
   const found = suggestMovePlace(said, places);
   if (found) return found;
   const setup = places.find((place) => place.state === "setup");
-  return setup && (said?.trim() ? matchMovePlace(said, places) === setup : !places.some((place) => place.state === "ready")) ? setup : null;
+  return setup && (places.length === 1 || (said?.trim() ? matchMovePlace(said, places) === setup : !places.some((place) => place.state === "ready"))) ? setup : null;
 }
 
 export const placeName = (place: Pick<MovePlace, "kind" | "name">): string =>

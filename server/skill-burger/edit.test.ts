@@ -1,8 +1,11 @@
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { applyDecisions, parseDecisions } from "../../shared/skill-burger/decisions.ts";
 import { caseOf, workflowSchema, type Workflow } from "../../shared/skill-burger/format.ts";
-import { applyEdit, editSchema } from "./edit.ts";
+import { applyEdit, createEditUndo, editSchema } from "./edit.ts";
 
 const base: Workflow = workflowSchema.parse({
   version: 1, summary: "Sort new email", args: {},
@@ -65,5 +68,30 @@ describe("decisions the bot stated, made part of the saved burger", () => {
     expect(applyDecisions(base, parseDecisions("not json"))).toEqual(base);
     expect(applyDecisions(base, parseDecisions('{"conditions":[{"step":"s1","when":{"$step":"s2","op":"exists"}}]}'))).toEqual(base);
     expect(applyDecisions(base, parseDecisions('{"fork":{"after":"s2","question":"?","cases":["a","b"],"taken":"a","steps":["s1"]}}'))).toEqual(base);
+  });
+});
+
+describe("undo of a step edit", () => {
+  it("leaves unreadable history intact when saving an undo fails", () => {
+    const root = mkdtempSync(join(tmpdir(), "burger-edit-undo-"));
+    const file = join(root, "skill-burger-edits.json");
+    writeFileSync(file, "{");
+    expect(createEditUndo(root).keep("sort-mail", base, "sha-1")).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe("{");
+    expect(createEditUndo(file).keep("sort-mail", base, "sha-2")).toBeUndefined();
+  });
+
+  it("is kept on disk for a day, so a fresh store on the same library can take it, once", () => {
+    const root = mkdtempSync(join(tmpdir(), "burger-edit-undo-"));
+    let clock = 1_000;
+    const now = () => clock;
+    const first = createEditUndo(root, now);
+    const id = first.keep("sort-mail", base, "sha-1");
+    expect(createEditUndo(root, now).take(id!)).toEqual({ name: "sort-mail", previous: base, sha256: "sha-1" });
+    expect(first.take(id!)).toBeNull();
+
+    const stale = first.keep("sort-mail", base, "sha-2");
+    clock += 24 * 60 * 60_000 + 1;
+    expect(createEditUndo(root, now).take(stale!)).toBeNull();
   });
 });

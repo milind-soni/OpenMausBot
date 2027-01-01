@@ -137,7 +137,9 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
   /** Security: false for a caller who has not signed in (GET /.well-known/openmausbot/environment). A stranger learns no
    * host name (an unnamed server's label is "") and no operating system. `version` stays: released desktop apps read it
    * signed out, to confirm Update all and to say a saved server is behind. Unset: everything, as for a signed-in caller. */
-  signedIn?: boolean }): EnvironmentDescriptor {
+  signedIn?: boolean;
+  /** Asked from the server's own computer, where its terminal is. */
+  atLoopback?: boolean }): EnvironmentDescriptor {
   const named = input.label?.trim() || process.env.OMB_ENVIRONMENT_LABEL?.trim() || process.env.OMB_SERVER_NAME?.trim();
   const signedIn = input.signedIn !== false;
   return {
@@ -163,7 +165,7 @@ export function environmentDescriptor(input: { environmentId: string; desktopMan
       ...((input.cloudHome === true && input.cloudTeam !== true) || input.desktopManaged || input.ownHome === true ? { botCode: 1 as const } : {}),
       ...(input.cloudHome === true && input.cloudTeam === true ? { cloudTeam: true as const } : {}),
       selfUpdate: input.desktopManaged ? "desktop-managed" : "operator",
-      ...(input.desktopManaged ? {} : { install: serverInstall() }),
+      ...(input.desktopManaged ? {} : { install: serverInstall(), ...(input.atLoopback === true && process.env.OMB_TERMINAL_START === "1" ? { terminalStart: true as const } : {}) }),
       emailSignIn: input.emailSignIn === true,
       // The phone app signs in by emailed code too (POST /api/auth/email/app-verify with platform ios or android).
       ...(input.emailSignIn === true ? { phoneEmail: 1 as const } : {}),

@@ -16,7 +16,7 @@ export const PLAIN_GIT = { GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NU
 Object.assign(process.env, PLAIN_GIT);
 const WHO = { GIT_AUTHOR_NAME: "A", GIT_AUTHOR_EMAIL: "a@example.com", GIT_COMMITTER_NAME: "A", GIT_COMMITTER_EMAIL: "a@example.com" };
 
-export const run = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, env: { ...process.env, ...WHO }, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+export const run = (folder: string, ...args: string[]) => execFileSync("git", args, { cwd: folder, env: { ...process.env, ...WHO }, encoding: "utf8", windowsHide: true, timeout: 60_000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"] });
 export const put = (folder: string, path: string, body: string | Buffer, mode?: number) => { mkdirSync(dirname(join(folder, path)), { recursive: true }); writeFileSync(join(folder, path), body, mode ? { mode } : {}); };
 export const commit = (folder: string, message = "change") => { run(folder, "add", "-A"); run(folder, "commit", "-q", "-m", message); return run(folder, "rev-parse", "HEAD").trim(); };
 

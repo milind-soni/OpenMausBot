@@ -401,6 +401,8 @@ const bridge = {
     enable: () => ipcRenderer.invoke("cua:linux-enable"),
     disable: () => ipcRenderer.invoke("cua:linux-disable"),
     retry: () => ipcRenderer.invoke("cua:linux-retry"),
+    permissionPrompts: () => ipcRenderer.invoke("cua:permission-prompts-get"),
+    setPermissionPromptsDisabled: (disabled) => ipcRenderer.invoke("cua:permission-prompts-set", disabled === true),
   },
   /** Arms exactly one display-media request from the current renderer frame. */
   beginScreenPreviewIntent: () => ipcRenderer.sendSync("screen:preview-intent"),
@@ -742,7 +744,7 @@ const bridge = {
     retry: botId => ipcRenderer.invoke("place-move:retry", ...(typeof botId === "string" ? [botId] : [])),
     seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
     open: key => ipcRenderer.invoke("place-move:open", String(key)),
-    ask: (card, key) => ipcRenderer.invoke("place-move:ask", { id: String(card?.id), botId: String(card?.botId), bot: String(card?.bot), code: card?.code === true }, String(key)),
+    ask: (card, key) => ipcRenderer.invoke("place-move:ask", { id: String(card?.id), botId: String(card?.botId), bot: String(card?.bot), code: Array.isArray(card?.code) ? card.code.map(String) : card?.code ? [] : null }, String(key)),
     onChanged: hear("place-move:changed", null),
   } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.

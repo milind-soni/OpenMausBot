@@ -74,7 +74,7 @@ beforeEach(async () => {
     if (method === "GET" && path === "/api/team/my-connections") return { mcp: fixture.personalMcp.map((name) => ({ name })) };
     if (method === "POST" && path === "/api/mcp/servers") {
       fixture.sharedHeaders[body.name] = body.headers ?? {};
-      fixture.servers = [...fixture.servers, { name: body.name, type: body.type, url: body.url, headerKeys: Object.keys(body.headers ?? {}), enabled: false }];
+      fixture.servers = [...fixture.servers, { name: body.name, ...(body.command ? { command: body.command, args: body.args, envKeys: [] } : { type: body.type, url: body.url, headerKeys: Object.keys(body.headers ?? {}) }), enabled: false }];
       return { servers: fixture.servers };
     }
     if (method === "POST" && path.endsWith("/test")) return fixture.test;
@@ -671,6 +671,63 @@ describe("A saved server's switch", () => {
     await settle();
     expect(host.querySelector("[data-mcp-testing]")).toBeNull();
     expect(host.textContent).toContain("Connected: 1 tool");
+  });
+
+  it("says the first start may be a download, then shows what the server printed as plain text", async () => {
+    let answer: (result: Record<string, unknown>) => void = () => {};
+    const previous = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && path.endsWith("/test")
+      ? new Promise((resolve) => { answer = resolve; }) : previous(path, init));
+    await click("Add server");
+    await type("textarea[aria-label='Server link or setup command']", "npx -y notes-mcpp");
+    await click("Add");
+    expect(host.querySelector("[data-mcp-testing]")?.textContent?.trim())
+      .toBe("Off until it passes a test: testing it now. The first start downloads it, which can take up to two minutes.");
+    await act(async () => answer({ ok: false, error: "The server stopped before the MCP handshake finished.", output: "npm error 404 <b>Not Found</b>\nhttps://registry.npmjs.org/notes-mcpp" }));
+    await settle();
+    expect(host.querySelector("[data-mcp-testing]")).toBeNull();
+    expect(host.textContent).toContain("Saved, but off: the test failed. The server stopped before the MCP handshake finished.");
+    const output = host.querySelector("[data-mcp-output]")!;
+    expect(output.textContent).toBe("npm error 404 <b>Not Found</b>\nhttps://registry.npmjs.org/notes-mcpp");
+    expect(output.children).toHaveLength(0);
+    expect(calls("PATCH")).toEqual([]);
+  });
+
+  it("Test says the first start may be a download, asks on until the test ends, and leaves every other server usable", async () => {
+    const answers: Array<(result: Record<string, unknown>) => void> = [];
+    const previous = fixture.api.getMockImplementation()!;
+    fixture.api.mockImplementation(async (path: string, init?: RequestInit) => init?.method === "POST" && path === "/api/mcp/servers/notes/test"
+      ? new Promise((resolve) => { answers.push(resolve); }) : previous(path, init));
+    fixture.servers = [
+      { name: "notes", command: "npx", args: ["-y", "notes-mcp"], envKeys: [], enabled: false },
+      { name: "mail", type: "http", url: "https://mail.example.com/mcp", headerKeys: [], enabled: false },
+    ];
+    await act(async () => host.querySelector<HTMLButtonElement>("[aria-label='Refresh MCP servers']")!.click());
+    await settle();
+    const row = (name: string) => [...host.querySelectorAll("[data-mcp-row]")].find((element) => element.textContent?.startsWith(name))!;
+    const controls = (name: string) => [...row(name).querySelectorAll<HTMLButtonElement>("[data-mcp-row-actions] button")];
+    await act(async () => controls("notes").find((element) => element.textContent?.trim() === "Test")!.click());
+    await settle();
+    const waiting = () => host.querySelector("[data-mcp-testing]")?.textContent?.trim();
+    expect(waiting()).toBe("The first start downloads it, which can take up to two minutes.");
+    expect(controls("notes").every((element) => element.disabled)).toBe(true);
+    expect(controls("mail").some((element) => element.disabled)).toBe(false);
+    expect(button("Add server")!.disabled).toBe(false);
+    await act(async () => row("mail").querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    await settle();
+    expect(calls("PATCH")).toEqual([{ url: "/api/mcp/servers/mail", body: { enabled: true } }]);
+
+    await act(async () => answers[0]!({ ok: false, reason: "starting", error: "It is still starting." }));
+    await settle();
+    expect(answers).toHaveLength(2);
+    expect(waiting()).toBe("The first start downloads it, which can take up to two minutes.");
+    expect(host.textContent).not.toContain("It is still starting.");
+    await act(async () => answers[1]!({ ok: true, tools: [{ name: "read_notes" }] }));
+    await settle();
+    expect(waiting()).toBeUndefined();
+    expect(host.textContent).toContain("Connected: 1 tool");
+    expect(controls("notes").some((element) => element.disabled)).toBe(false);
+    expect(calls("PATCH", "/api/mcp/servers/notes"), "Test alone switches nothing on").toEqual([]);
   });
 
   it("keeps a server a passing test just switched on, on, when a click lands right after", async () => {

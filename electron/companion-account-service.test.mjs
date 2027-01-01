@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ControlPlaneError } from "./control-plane-client.mjs";
+import { ControlPlaneError, createControlPlaneClient } from "./control-plane-client.mjs";
 import {
   COMPANION_ACCOUNT_CLEANUP_PENDING_FIELD,
   COMPANION_ACCOUNT_EMAIL_FIELD,
@@ -200,19 +200,173 @@ describe("Companion account service", () => {
     await expect(service.state()).resolves.toEqual({ available: true, status: "signed-out" });
   });
 
+  describe("when the service answers, but only after the health check's limit", () => {
+    const answer = (body, headers) => new Response(JSON.stringify(body), { headers });
+    const ANSWERS = {
+      "/api/auth/email-otp/send-verification-otp": () => answer({ success: true }),
+      "/api/auth/sign-in/email-otp": () => answer({ user: { id: "user-1", email: "ada@example.com" } }, { "set-auth-token": ACCOUNT_TOKEN }),
+      "/v1/installations/self": () => answer({ installation: { id: INSTALLATION_ID, clientInstanceId: UUID } }),
+      "/v1/installations": () => answer({ installations: [], installation: { id: INSTALLATION_ID, clientInstanceId: UUID }, credential: INSTALLATION_CREDENTIAL }),
+      "/v1/installations/self/endpoint": () => answer({ endpoint: { url: ENDPOINT }, connectorToken: CONNECTOR_TOKEN }),
+    };
+    /** The real client: every health check runs out of time, and `silent` paths do too while they are listed. */
+    const slowService = () => {
+      const silent = new Set(["/healthz"]);
+      const asked = [];
+      const client = createControlPlaneClient({
+        baseURL: "https://accounts.openmausbot.com",
+        timeoutSignal: () => new AbortController().signal,
+        fetchImpl: async (url, init) => {
+          const { pathname } = new URL(url);
+          asked.push(pathname);
+          if (!silent.has(pathname)) return ANSWERS[pathname]();
+          Object.defineProperty(init.signal, "aborted", { value: true });
+          throw init.signal.reason;
+        },
+      });
+      return { client, silent, asked };
+    };
+
+    it("still offers the sign-in, sends the code and accepts it", async () => {
+      const { client } = slowService();
+      const { service } = serviceFixture({ client });
+
+      await expect(service.state()).resolves.toEqual({ available: true, status: "signed-out" });
+      await expect(service.requestCode("ada@example.com")).resolves.toEqual({ available: true, status: "signed-out", email: "ada@example.com" });
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "ready", endpoint: ENDPOINT });
+    });
+
+    it("accepts the same code again after a check of it ran out of time, without a new email", async () => {
+      const verify = "/api/auth/sign-in/email-otp";
+      const { client, silent, asked } = slowService();
+      silent.add(verify);
+      const { service } = serviceFixture({ client });
+
+      await expect(service.verifyCode("ada@example.com", "12345678")).rejects.toThrow("could not reach its secure connection service");
+      await expect(service.state()).resolves.toMatchObject({ available: true, status: "signed-out", email: "ada@example.com" });
+      silent.delete(verify);
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "ready" });
+      expect(asked).not.toContain("/api/auth/email-otp/send-verification-otp");
+    });
+
+    it("tries a timed-out address again soon, once, then waits as long as for a service that is down", async () => {
+      const { client, silent } = slowService();
+      silent.add("/v1/installations/self/endpoint");
+      const timers = manualTimers();
+      const { service } = serviceFixture({
+        client,
+        autoRecover: true,
+        random: () => 0.5,
+        setTimer: timers.setTimer,
+        clearTimer: timers.clearTimer,
+      });
+
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "error", problem: "unreachable" });
+      expect(timers.delays()).toEqual([60_000]);
+      timers.fire();
+      await vi.waitFor(() => expect(timers.delays()).toEqual([20 * 60_000]));
+      silent.delete("/v1/installations/self/endpoint");
+      timers.fire();
+      await vi.waitFor(async () => expect(await service.state()).toMatchObject({ status: "ready", endpoint: ENDPOINT }));
+      expect(timers.delays()).toEqual([]);
+    });
+  });
+
   it("shows a specific rate-limit message instead of the generic secure-access error", async () => {
     const requestId = "44444444-4444-4444-8444-444444444444";
     const client = readyClient({
       requestOTP: vi.fn(async () => {
-        throw new ControlPlaneError("rate_limited", 429, requestId);
+        throw new ControlPlaneError("rate_limited", 429, requestId, 661_000);
       }),
     });
     const { service } = serviceFixture({ client });
 
     const request = service.requestCode("ada@example.com");
-    await expect(request).rejects.toThrow("Too many attempts were made");
+    await expect(request).rejects.toThrow("Too many attempts were made. Wait 12 minutes, then try again.");
     await expect(request).rejects.toThrow(`Reference: ${requestId}`);
     await expect(request).rejects.not.toThrow("Secure access could not be updated");
+  });
+
+  it("counts a refused code request's wait down, and says nothing once it is over", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 429, "", 900_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    const retryAt = now + 900_000;
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("Wait 15 minutes, then try again.");
+
+    const waitAt = async (left) => {
+      now = retryAt - left;
+      return service.state();
+    };
+    expect(await waitAt(599_000)).toMatchObject({ message: "Too many attempts were made. Wait 10 minutes, then try again.", retryAt });
+    expect(await waitAt(118_000)).toMatchObject({ message: "Too many attempts were made. Wait 2 minutes, then try again.", retryAt });
+    expect(await waitAt(38_000)).toMatchObject({ message: "Too many attempts were made. Wait 40 seconds, then try again.", retryAt });
+    for (const left of [0, -3 * 60 * 60_000]) {
+      const over = await waitAt(left);
+      expect(over).toMatchObject({ status: "signed-out", email: "ada@example.com" });
+      expect(over).not.toHaveProperty("message");
+      expect(over).not.toHaveProperty("retryAt");
+    }
+  });
+
+  it("never shows a longer wait than the service asked for when the clock is set back, and still counts down", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 429, "", 900_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("Wait 15 minutes");
+
+    now -= 3 * 60 * 60_000;
+    const retryAt = now + 900_000;
+    expect(await service.state()).toMatchObject({ message: "Too many attempts were made. Wait 15 minutes, then try again.", retryAt });
+    now += 600_000;
+    expect(await service.state()).toMatchObject({ message: "Too many attempts were made. Wait 5 minutes, then try again.", retryAt });
+    now += 300_000;
+    expect(await service.state()).not.toHaveProperty("message");
+  });
+
+  it("does not repeat a sign-in refusal whose wait was never stated", async () => {
+    const client = readyClient({
+      verifyOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 403);
+      }),
+    });
+    const { service } = serviceFixture({ client });
+    await expect(service.verifyCode("ada@example.com", "12345678")).rejects.toThrow("Wait a few minutes, then try again.");
+    expect(await service.state()).not.toHaveProperty("message");
+  });
+
+  it("drops an ended wait from a secure address that could not be made", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      ensureEndpoint: vi.fn(async () => {
+        throw new ControlPlaneError("endpoint_capacity", 503, "", 600_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    expect(await service.verifyCode("ada@example.com", "12345678")).toMatchObject({ status: "error", message: expect.stringContaining("Try again in 10 minutes") });
+    now += 600_000;
+    const over = await service.state();
+    expect(over).toMatchObject({ status: "error", problem: "busy" });
+    expect(over).not.toHaveProperty("message");
+  });
+
+  it("says the code was not sent when the email could not go out", async () => {
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("email_not_sent", 503);
+      }),
+    });
+    const { service } = serviceFixture({ client });
+
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("We could not send the code. Try again.");
   });
 
   it("does not classify local settled-state failures as request failures", async () => {

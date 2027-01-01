@@ -63,7 +63,7 @@ export function useMoveBack() {
     const from = source(bot);
     if (!from) return [];
     const sources = known.sources ?? [];
-    return [...sources.filter((place) => place.key === MY_CLOUD), ...known.places].filter((place) => place.key !== from.key);
+    return [...sources.filter((place) => place.key === MY_CLOUD && place.onward !== false), ...known.places].filter((place) => place.key !== from.key);
   };
   /** Main reads the place the bot is in first, so the confirm opens with what it will say. */
   const ask = (bot: Bot, to: { key: string; name: string; kind?: PlaceMoveTarget["kind"] } = { key: HERE, name: t("place.local") }) => {

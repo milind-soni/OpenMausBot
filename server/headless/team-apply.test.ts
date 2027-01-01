@@ -503,6 +503,19 @@ describe("botPatch", () => {
     expect(botPatch({ ...same, tools: { allow: [] } }, { ...echo, toolScope: undefined }, "Launch Room").patch).toEqual({ toolScope: { allow: [] } });
   });
 
+  it("sets, changes and clears a bot's cards, and leaves them alone when the file says nothing or they are already there", () => {
+    const cards = [{ title: "What's pending?", hint: "The task list", start: "What's pending?" }, { title: "Show the list", start: "Show the list" }];
+    const withCards = (starters?: DesiredBot["starters"]): DesiredBot => ({ ...same, starters });
+    expect(botPatch(withCards(cards), echo, "Launch Room")).toEqual({ patch: { starters: cards }, changes: ["starters set (2 cards)"] });
+    expect(botPatch(withCards([{ title: "Show the list", start: "Show the list" }]), { ...echo, starters: cards }, "Launch Room")).toEqual({ patch: { starters: [{ title: "Show the list", start: "Show the list" }] }, changes: ["starters set (1 card)"] });
+    expect(botPatch(withCards([]), { ...echo, starters: cards }, "Launch Room")).toEqual({ patch: { starters: [] }, changes: ["starters cleared"] });
+    // Whatever order the server wrote a card's keys in, the same cards are the same.
+    expect(botPatch(withCards(cards), { ...echo, starters: [{ start: "What's pending?", hint: "The task list", title: "What's pending?" }, { start: "Show the list", title: "Show the list" }] }, "Launch Room"))
+      .toEqual({ patch: {}, changes: [] });
+    expect(botPatch(withCards([]), { ...echo }, "Launch Room")).toEqual({ patch: {}, changes: [] });
+    expect(botPatch(withCards(), { ...echo, starters: cards }, "Launch Room")).toEqual({ patch: {}, changes: [] });
+  });
+
   it("sends Auto on this computer's confirmation whenever the change leaves the bot there, and only then", () => {
     expect(botPatch({ ...same, computer: "local", approval: "auto" }, echo, "Launch Room").patch).toMatchObject({
       computer: "local", approvalMode: "auto", applyToAllThreads: true, acknowledgeLocalAuto: true });
@@ -599,6 +612,42 @@ describe("team export", () => {
       writes.length = 0;
       expect(await reconcile(client, back, options())).toMatchObject({ created: 0, changed: 0, deleted: 0, writes: 0 });
       expect(state.bots.find((bot) => bot.name === "Room Lead")!.soul).toContain(KEY);
+    } finally {
+      await removeTempDir(dir);
+    }
+  });
+
+  it("writes a bot's cards into the file, with a key in one taken out, and applying that file leaves the server's cards alone", async () => {
+    const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
+    const { client, writes, state } = workspace();
+    await reconcile(client, file(), options());
+    const lead = state.bots.find((bot) => bot.name === "Room Lead")!;
+    const cards = [{ title: "What's pending?", hint: "The task list", start: "What's pending?" }, { title: "Check the key", start: `Check ${KEY}` }];
+    lead.starters = cards;
+    const dir = mkdtempSync(join(tmpdir(), "omb-team-export-cards-"));
+    try {
+      const out = join(dir, "team.yaml");
+      const exported = await teamExportVerb(exportContext(client, out));
+      expect((exported.result as Rec).redacted).toEqual(['bot "Room Lead" card 2 start']);
+      expect(readFileSync(out, "utf8")).not.toContain(KEY);
+      const back = loadTeamFile(out);
+      expect(back.bots.find((bot) => bot.name === "Room Lead")).not.toHaveProperty("starters");
+      expect(back.warnings).toEqual(['bot "Room Lead": a card has a secret taken out («redacted …»), so its cards are left as they are']);
+      writes.length = 0;
+      expect(await reconcile(client, back, options())).toMatchObject({ created: 0, changed: 0, deleted: 0, writes: 0 });
+      expect(lead.starters).toEqual(cards);
+
+      lead.starters = [cards[0]];
+      const clean = join(dir, "clean.yaml");
+      await teamExportVerb(exportContext(client, clean));
+      const round = loadTeamFile(clean);
+      expect(round.bots.find((bot) => bot.name === "Room Lead")!.starters).toEqual([cards[0]]);
+      expect(round.warnings).toEqual([]);
+      lead.starters = undefined;
+      writes.length = 0;
+      expect(await reconcile(client, round, options())).toMatchObject({ changed: 1, writes: 1 });
+      expect(writes).toEqual([`PATCH /api/bots/${lead.id}`]);
+      expect(lead.starters).toEqual([cards[0]]);
     } finally {
       await removeTempDir(dir);
     }

@@ -18,12 +18,15 @@ export interface RecallRow {
   kind: string;
   from_name: string | null;
   peer_name: string | null;
+  sender_id: string | null;
+  sender_name: string | null;
   head: string;
   snippet: string;
 }
 
 const MATCHING_ROWS =
   "SELECT m.thread_id, m.id, m.at, m.role, m.kind, json_extract(m.json, '$.from.name') AS from_name, " +
+  "json_extract(m.json, '$.sender.id') AS sender_id, json_extract(m.json, '$.sender.name') AS sender_name, " +
   `json_extract(m.json, '$.peerAsk.name') AS peer_name, substr(m.text, 1, ${PEER_NOTE_HEAD_CHARS}) AS head, ` +
   `snippet(messages_fts, 0, '[', ']', '…', ${SNIPPET_TOKENS}) AS snippet ` +
   "FROM messages_fts CROSS JOIN messages m ON m.rowid = messages_fts.rowid WHERE messages_fts MATCH ? AND m.kind IN ('text', 'digest') AND ";

@@ -11,6 +11,7 @@ import { closeMessageDb } from "./message-db.ts";
 import { createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import type { SkippedBackup } from "./host/limit-takeover.ts";
+import { createQuotaSwitchHost, type QuotaSwitchHostDeps } from "./host/quota-switch.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
 
 const QUOTA = "You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)";
@@ -241,6 +242,25 @@ describe("quota switch", () => {
       expect(notices()).toContainEqual({ name: "notice: continuing on Codex after hitting the usage limit", nameCode: "chat.notice.backupContinuingLimit", nameParams: { name: "Codex", engine: "Claude" }, ok: true });
       expect(told).toEqual([{ botId: bot.id, from: defaultSelection(), facts: { scope: "engine", backup: CODEX } }]);
       expect(moves, "so it goes back once the limit resets").toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX }]);
+    });
+
+    it.each([["typed", 5], ["written, when nothing says it waited", undefined]])("sends a line again with the time it was %s", async (_what, typedAt) => {
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      const messageId = said("me@home.com", { typedAt });
+      await limited({ messageId });
+      expect(directDelivery.mock.calls[0]![0].typedAt).toBe(typedAt ?? store.messagesFor(bot.threadId).find(({ id }) => id === messageId)!.at);
+    });
+
+    it("sends a line again with whose words it carries", async () => {
+      const wordsFrom = { id: "p_guest", name: "Guest" };
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      await limited({ messageId: said("call the baker", { wordsFrom }) });
+      expect(directDelivery).toHaveBeenCalledTimes(1);
+      expect(directDelivery).toHaveBeenCalledWith(expect.objectContaining({ text: "call the baker", app: { wordsFrom } }));
     });
 
     it("moves the request only once the turn's conversation has settled, since a working conversation's model cannot change", async () => {
@@ -549,6 +569,15 @@ describe("quota switch", () => {
         expect(shown, "the notice is handed on, to say the AI is signed in again later").toEqual([{ threadId: bot.threadId, instanceId: defaultSelection().instanceId, id: notice.id }]);
         expect(thread().modelSelection).toEqual(defaultSelection());
         expect(resend).not.toHaveBeenCalled();
+      });
+
+      it("carries a refused account's request on, and never says it is signed out", async () => {
+        backups = [CODEX];
+        deps.turnStops = { failureCause: () => cause, read: () => ({ flags: { setup: true, accountRefused: true } }) };
+        deps.takeover!.tell = () => null;
+        await signedOut({ messageId: said("plan the launch") }, "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.");
+        expect(notices()).toEqual([{ name: "notice: Claude refused the signed-in account, so Codex took over.", nameCode: "chat.notice.backupAccountRefused", nameParams: { from: "Claude", to: "Codex" }, ok: true }]);
+        expect(resend).toHaveBeenCalledTimes(1);
       });
 
       it("takes an account out of credit that stopped the same way for no sign-out", async () => {

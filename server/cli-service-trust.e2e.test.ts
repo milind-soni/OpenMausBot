@@ -70,9 +70,16 @@ describe.skipIf(process.platform === "win32")("openmausbot serve under service l
   it("not in a terminal, prints no code into a log; points at email sign-in, and keeps running", async () => {
     expect(output).toContain("local requests: service trust (OMB_LOOPBACK_TRUST)");
     expect(output).not.toMatch(/Pairing code {3}[A-Z0-9]{4}-/);
-    expect(output).toContain("Let people sign in with their email: openmausbot access add you@example.com");
+    expect(output).toContain(`Let people sign in with their email: openmausbot access add you@example.com --port ${PORT} --data-dir ${join(home, "data")}`);
+    expect(output, "it refuses a pair command without a token").not.toMatch(/openmausbot pair(?! --token-file)/);
     expect(serve.exitCode).toBeNull();
     expect((await fetch(`http://127.0.0.1:${PORT}/api/health`)).status).toBe(200);
+  });
+
+  it("takes the pairing command it prints, once the token's file is named", async () => {
+    const printed = /openmausbot (pair --token-file FILE .+)/.exec(output)![1]!.split(" ").map((word) => (word === "FILE" ? join(home, "admin-token") : word));
+    const { stdout } = await run(process.execPath, ["--experimental-strip-types", ENTRY, ...printed], { env: environment(), timeout: 20_000 });
+    expect(stdout).toMatch(/^Pairing code {3}[A-Z0-9]{4}-/m);
   });
 
   it("refuses everyone else on this machine the pairing route", async () => {
@@ -116,8 +123,11 @@ describe.skipIf(process.platform === "win32")("openmausbot serve under service l
       const result = await cli(args);
       expect(result.code, args.join(" ")).toBe(1);
       expect(result.stderr, args.join(" ")).toContain("does not treat commands on this computer as its owner");
+      expect(result.stderr, args.join(" ")).toContain(`(openmausbot access add you@example.com --port ${PORT} --data-dir ${join(home, "data")})`);
       expect(result.stderr, args.join(" ")).toContain("--token-file FILE");
       expect(result.stdout).not.toContain("no paired devices yet");
     }
+    const portOnly = await run(process.execPath, ["--experimental-strip-types", ENTRY, "pair", "--port", String(PORT)], { env: environment(), timeout: 20_000 }).catch((error: { stderr: string }) => error);
+    expect(portOnly.stderr, "the port alone does not tell the folder").toContain(`(openmausbot access add you@example.com --port ${PORT}; if the server has its own data folder, add its --data-dir)`);
   }, 60_000);
 });

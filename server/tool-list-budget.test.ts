@@ -135,6 +135,23 @@ describe("fitting a list into its share", () => {
     expect(cliDrops(fitted.tools, 400)).toEqual([]);
   });
 
+  it("keeps core computer tools under a tight share, leaving out diagnostic tools first", () => {
+    const core = ["list_windows", "get_window_state", "click", "type_text", "set_value", "run_steps", "run_script", "bring_to_front", "get_desktop_state", "get_screen_size"];
+    const diagnostics = ["get_accessibility_tree", "install_ffmpeg", "check_for_update", "debug_window_info", "get_recording_state"];
+    const computer = [...core, ...diagnostics].map((name) => ({
+      name,
+      description: "words ".repeat(60),
+      inputSchema: { type: "object", properties: { pid: { type: "integer", description: "Process id ".repeat(10) } } },
+    }));
+    const fitted = fitToolListToShare(computer, 1_500);
+    expect(fitted.fits).toBe(false);
+    expect(fitted.bytes).toBeLessThanOrEqual(1_500);
+    expect(fitted.left).toEqual(expect.arrayContaining(diagnostics));
+    expect(fitted.left.filter((name) => core.includes(name))).toEqual([]);
+    expect(names(fitted.tools)).toEqual(expect.arrayContaining(core));
+    expect(cliDrops(fitted.tools, 1_500)).toEqual([]);
+  });
+
   it("keeps the protected tools even when they alone are over the share, and says by how much", () => {
     const protectedOnly = agents.filter((tool) => PROTECTED_TOOLS.includes(tool.name));
     const fitted = fitToolListToShare(protectedOnly, 500);

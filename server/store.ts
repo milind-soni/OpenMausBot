@@ -22,7 +22,7 @@ import type { Destination } from "./surface.ts";
 import { newId, type ModelSelection } from "./contracts.ts";
 import { pickBotName } from "./names.ts";
 import { rotationColor } from "./bot-look.ts";
-import { redactBotAuthored } from "./message-redaction.ts"; import { withOrigin } from "./message-origin.ts";
+import { redactBotAuthored } from "./message-redaction.ts"; import { withOrigin, wordsSentAgain, type WordsFrom } from "./message-origin.ts";
 import { AVATAR_FOCUS_CENTER, AVATAR_ZOOM_MIN, botAvatarProfile, clampAvatarFocus, clampAvatarZoom } from "../shared/bot-avatar.ts";
 import { approvalModeFor, botLevelOnItsEngine, isApprovalMode, modelSwitchNeedsAsk, threadApproval, type ApprovalMode } from "../shared/approval-mode.ts";
 import { lastChangeRequestUrl } from "../shared/thread-link.ts";
@@ -59,7 +59,10 @@ export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDe
 export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
 export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
+export type Message = WireMessage & /* Server-only: message-pages.ts leaves it out. */ WordsFrom & {
+  checkedFile?: import("./harness/task-file.ts").CheckedFile;
+  skipMemoryCapture?: boolean;
+  /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: when a line that waited before it came here was typed. */ typedAt?: number; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -91,7 +94,7 @@ export interface TaskRecord extends Omit<WireTask, TaskWireDerivedKeys> {
   /** Absent (legacy) may be a person's choice: only an "auto" pin yields to a Works on change. */
   surfaceSource?: "user" | "auto";
   /** Epoch ms a person last wrote here: never a teammate, routine, webhook, the bot itself or a Slack relay. */
-  askedAt?: number; replacementApplied?: ModelSelection;
+  askedAt?: number; /** The email account the person sends from here, and the bot's drafts that wait for it or stay where they are. */ sendFrom?: { app?: string; accountId?: string; name?: string; drafts?: { id: string; account: string; stays?: true }[] }; replacementApplied?: ModelSelection;
   botApiRoot?: { messageId: string; id: string; verifiedReply?: string; failed?: true; previous?: Array<{ messageId: string; id: string; verifiedReply?: string; failed?: true }> };
 }
 
@@ -102,7 +105,7 @@ const ASK_NOW = { approvalMode: "ask" as const, autoApprove: false, alwaysAllow:
 const TASK_PATCH_FIELDS = [
   "title", "titleMode", "projectId", "modelSelection", "approvalMode", "autoApprove", "alwaysAllow",
   "unread", "heldUnread", "lastReadMessageId", "rewound", "archivedAt", "pinned", "pinnedMessageId", "resumeCursors", "lastInstanceId", "cwd",
-  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "incidentRetryFor", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiRoot", "botApiPlatform", "outside", "quiet",
+  "routineRunId", "surface", "surfaceSource", "snoozedUntil", "link", "linkAuto", "appliedCompactionId", "contextFloor", "lastContextModel", "incidentRetryFor", "usage", "setupRequest", "botApi", "botApiAsOwner", "botApiRoot", "botApiPlatform", "outside", "quiet", "sendFrom",
 ] as const satisfies readonly (keyof TaskRecord)[];
 export type TaskPatch = Partial<Pick<TaskRecord, typeof TASK_PATCH_FIELDS[number] | "archiveReadId">>;
 
@@ -123,20 +126,7 @@ export type StoreChange =
   | { type: "group"; groupId: string }
   | { type: "group.deleted"; groupId: string };
 
-export function titleFromLlm(raw: string): string | null {
-  const line = raw
-    .trim()
-    .split("\n")[0]!
-    .replace(/^[#*\-\u2022]+/, "")
-    .replace(/^["'\u201C\u201D\u2018\u2019\u0060]+/, "")
-    .replace(/["'\u201C\u201D\u2018\u2019\u0060]+$/, "")
-    .replace(/^[#*\-\u2022]+/, "")
-    .replace(/[#*]+$/, "")
-    .replace(/[.\u3002]+$/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return line.length >= 1 && line.length <= 48 ? line : null;
-}
+export { titleFromLlm } from "./thread-title.ts";
 
 export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
   tasks?: TaskRecord[];
@@ -1078,12 +1068,12 @@ export class Store {
   /** activePath from its newest message back, read only as far as the caller goes. */
   branchEnd(threadId: string): BranchEnd { return branchEnd(this.threads, threadId); }
 
-  markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {
+  markTerminalAssistantMessage(threadId: string, turnId: string, assess?: (reply: string) => Pick<Message, "text" | "checkedFile" | "turnSucceeded">): Message | null {
     const t = this.thread(threadId);
     const path = isLinearPath(t) ? t.messages : branchPath(t.messages, t.activeLeafId);
     const message = path.findLast((m) => m.role === "bot" && m.kind === "text" && m.turnId === turnId);
     if (!message || message.turnTerminal) return message ?? null;
-    return this.patchMessage(threadId, message.id, { turnTerminal: true, turnCompletedAt: Date.now() });
+    return this.patchMessage(threadId, message.id, { ...assess?.(message.text ?? ""), turnTerminal: true, turnCompletedAt: Date.now() });
   }
 
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {
@@ -1165,7 +1155,7 @@ export class Store {
       ...(source.reaction && source.text === text ? { reaction: source.reaction } : {}),
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
       ...((source.automated === true || source.peerAsk || source.origin === "routine") && source.text?.trim() === text.trim() ? { ...(source.automated === true ? { automated: true } : {}), ...(source.peerAsk ? { peerAsk: source.peerAsk } : {}), ...(source.origin ? { origin: source.origin } : {}), ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),
-      ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}),
+      ...(sendId ? { sendId } : {}), ...(sender ? { sender } : {}), ...(from ? {} : wordsSentAgain(source, text, sender)),
       ...(dataContext ? { dataContext } : {}), ...from,
     });
     mdb.appendMessage(threadId, full);

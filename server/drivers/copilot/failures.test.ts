@@ -13,10 +13,14 @@ describe("what Copilot reports as going wrong", () => {
     ["the person's own limit is reached", { errorType: "rate_limit", errorCode: "user_weekly_rate_limited" }, "usage_limit"],
     ["GitHub slows requests down", { errorType: "rate_limit" }, "rate_limit"],
     ["GitHub refuses the account", { errorType: "authorization" }, "account_refused"],
+    ["a company's rule refuses the account", { errorType: "policy", statusCode: 403, remediation: "switch_account" }, "account_refused"],
+    ["GitHub no longer takes the sign-in", { errorType: "authentication" }, "login_refused"],
+    ["GitHub refuses the token", { errorType: "authorization", statusCode: 401 }, "login_refused"],
+    ["only a new sign-in helps", { errorType: "authorization", remediation: "sign_in" }, "login_refused"],
     ["there is no account", { errorType: "query", errorCode: "no_account" }, "signed_out"],
     ["anything else fails", { errorType: "query" }, "other"],
   ])("ends the turn when %s", (_what, data, copilot) => {
-    expect(failure("session.error", { message: "It failed.", retryAfterSeconds: 60, ...data })).toMatchObject({ message: "It failed.", data: { copilot, retryAfterSeconds: 60 } });
+    expect(failure("session.error", { message: "It failed.", retryAfterSeconds: 60, ...data })).toMatchObject({ message: expect.stringMatching(/^It failed\./), data: { copilot, retryAfterSeconds: 60 } });
   });
 
   it("says the step to take, and links what the message does not", () => {

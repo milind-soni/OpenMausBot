@@ -366,6 +366,7 @@ export function quietVerdict(input: {
 }
 
 const BUSY_CPU_MS_PER_MIN = 3_000;
+const COMPUTING_CPU_MS_PER_MIN = 30_000;
 
 export function classifyQuiet(input: {
   logged: LogSignal | null;
@@ -373,6 +374,7 @@ export function classifyQuiet(input: {
   sample: ProcessSample;
   previous: ProcessSample | null;
   sinceMs: number;
+  wasBusy?: boolean;
 }): QuietState {
   const { logged, sample, previous } = input;
   if (logged?.kind === "retry") return { kind: "retrying", status: logged.status, delayMs: logged.delayMs, attempt: logged.attempt };
@@ -380,9 +382,11 @@ export function classifyQuiet(input: {
   if (logged?.kind === "provider-error") return { kind: "provider-error", message: logged.message };
   const nearFullContext = input.context !== null && input.context.threshold > 0
     && input.context.tokens >= input.context.threshold * 0.9;
-  if (sample.connections !== null && sample.connections > 0) return { kind: "waiting-model", nearFullContext };
   const cpuDelta = sample.cpuMs !== null && previous?.cpuMs != null ? sample.cpuMs - previous.cpuMs : null;
-  if (cpuDelta !== null && input.sinceMs > 0 && cpuDelta > BUSY_CPU_MS_PER_MIN * (input.sinceMs / 60_000)) return { kind: "busy" };
+  const usesMoreThan = (msPerMinute: number) => cpuDelta !== null && input.sinceMs > 0 && cpuDelta > msPerMinute * (input.sinceMs / 60_000);
+  if (usesMoreThan(input.wasBusy ? BUSY_CPU_MS_PER_MIN : COMPUTING_CPU_MS_PER_MIN)) return { kind: "busy" };
+  if (sample.connections !== null && sample.connections > 0) return { kind: "waiting-model", nearFullContext };
+  if (usesMoreThan(BUSY_CPU_MS_PER_MIN)) return { kind: "busy" };
   if (sample.connections === 0 && cpuDelta !== null) return { kind: "no-signs" };
   return { kind: "unknown" };
 }

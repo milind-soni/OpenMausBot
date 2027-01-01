@@ -17,6 +17,11 @@ import { driverFailure } from "./cua-failure.mjs";
 import { createHelperRestarts, followLinuxConnection, linuxRestartResult } from "./cua-restart.mjs";
 import { watchDriver } from "./cua-watch.mjs";
 import { missingPermissions } from "./lent-screen-failures.mjs";
+import {
+  createMacPermissionPrompts,
+  MAC_PERMISSION_PROMPTS_DISABLED_CODE,
+  MAC_PERMISSION_PROMPTS_DISABLED_MESSAGE,
+} from "./mac-permission-prompts.mjs";
 
 const { localOnly } = localOriginModule;
 
@@ -74,6 +79,31 @@ let stateListener = () => {};
 const connectionStore = createCuaConnectionStore({
   getUserData: () => app.getPath("userData"),
 });
+const macPermissionPrompts = createMacPermissionPrompts({
+  file: () => path.join(app.getPath("userData"), "mac-permission-prompts.json"),
+});
+
+export function macPermissionPromptsDisabled() {
+  return process.platform === "darwin" && macPermissionPrompts.disabled();
+}
+
+function permissionPromptsDisabledConnection() {
+  return {
+    mode: "unavailable",
+    reasonCode: MAC_PERMISSION_PROMPTS_DISABLED_CODE,
+    reason: MAC_PERMISSION_PROMPTS_DISABLED_MESSAGE,
+  };
+}
+
+function permissionPromptsDisabledStatus() {
+  return {
+    enabled: false,
+    status: "unavailable",
+    reasonCode: MAC_PERMISSION_PROMPTS_DISABLED_CODE,
+    message: MAC_PERMISSION_PROMPTS_DISABLED_MESSAGE,
+  };
+}
+
 const localComputerGrant = createLocalComputerGrant({
   connection: () => connectionStore.get(),
   log: (line) => console.error(`[cua] ${line}`),
@@ -83,7 +113,11 @@ const helperRestarts = createHelperRestarts({
     if (process.platform === "linux") return linuxRestartResult(await (await ensureLinuxRuntime()).retry());
     const connection = await startCua({ attempt: RETRY_AFTER_MS.length });
     if (connection?.mode === "embedded" || connection?.mode === "standalone") return true;
-    return driverBlocked(connection?.reason) || missingPermissions(connection?.reason).length > 0 ? "needs-person" : false;
+    return connection?.reasonCode === MAC_PERMISSION_PROMPTS_DISABLED_CODE ||
+      driverBlocked(connection?.reason) ||
+      missingPermissions(connection?.reason).length > 0
+      ? "needs-person"
+      : false;
   },
   // Linux already published its own unavailable record: a legacy-shaped one would not fit its schema.
   report: (reason) => { if (process.platform !== "linux") persistAndNotify({ mode: "unavailable", reason }); },
@@ -328,6 +362,7 @@ export async function startCua({ attempt = 0, askPermissions = false } = {}) {
   if (process.platform === "linux") return (await ensureLinuxRuntime()).initialize();
   const tooOld = macDriverUnsupported(process.platform, os.release());
   if (tooOld) return persistAndNotify({ mode: "unavailable", ...tooOld });
+  if (macPermissionPromptsDisabled()) return persistAndNotify(permissionPromptsDisabledConnection());
   clearTimeout(retryTimer);
   retryTimer = null;
   lifecycleGeneration++;
@@ -484,6 +519,7 @@ export async function stopCua({ restarting = false } = {}) {
 /** Starts computer control again on macOS and Windows; on macOS that asks for the permissions it lacks. One restart at a
  * time; a later explicit Stop (or quit) cancels it. */
 function restartCua() {
+  if (macPermissionPromptsDisabled()) return Promise.resolve(permissionPromptsDisabledStatus());
   const platformLabel = process.platform === "darwin" ? "macOS" : "Windows";
   macRetry ??= (async () => {
     try {
@@ -529,6 +565,20 @@ export async function requestComputerUse() {
 export function registerCuaIpc() {
   ipcMain.handle("cua:connection", localOnly("cua:connection", () => connectionStore.get()));
   ipcMain.handle("cua:permissions", localOnly("cua:permissions", () => cuaPermissionsStatus()));
+  ipcMain.handle("cua:permission-prompts-get", localOnly("cua:permission-prompts-get", () => ({
+    disabled: macPermissionPromptsDisabled(),
+  })));
+  ipcMain.handle("cua:permission-prompts-set", localOnly("cua:permission-prompts-set", async (_event, disabled) => {
+    if (process.platform !== "darwin") return { disabled: false };
+    const next = macPermissionPrompts.setDisabled(disabled === true);
+    if (next) {
+      await stopCua();
+      persistAndNotify(permissionPromptsDisabledConnection());
+    } else {
+      await startCua();
+    }
+    return { disabled: next };
+  }));
   ipcMain.handle("cua:linux-status", localOnly("cua:linux-status", async () =>
     process.platform === "linux"
       ? (await ensureLinuxRuntime()).getStatus()

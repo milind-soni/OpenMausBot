@@ -23,7 +23,13 @@ until it passes. One that doesn't answer stays off and says so plainly: *Saved,
 but off: the test failed*, with the reason, and that bots can use it once it's
 on. When it refused the keys (HTTP 401 or 403), the line names the headers
 to check and **Fix the keys** asks for just their values, then tests again; when
-it couldn't be reached or timed out, **Try again** tests again. One that wants
+it couldn't be reached or timed out, **Try again** tests again. A command gets
+8 seconds to answer. One started with `npx`, `uvx` or another package runner gets
+up to two minutes, because its first start downloads it. When a command fails,
+the last lines it wrote to stderr are shown under the reason. The values you
+configured are masked where they appear as configured, and known kinds of keys
+are masked too, but a server can still print a secret in another form: read the
+lines before you share them. One that wants
 you to sign in opens its sign-in page. A click on a server's switch in the
 moment after a passing test turned it on keeps it on (*it passed its test a
 moment ago*): it was aimed at the Off you saw, never at switching it straight

@@ -58,6 +58,19 @@ describe("a turn the trial's Claude credit refused", () => {
     for (const kind of ["paused", "too_low"] as const) expect(show(stored(kind), vi.fn()).html).toContain("danger");
   });
 
+  it("of a plan, keeps the relay's own words and renewal date, never a trial's, with the same way on", () => {
+    for (const [kind, words] of [
+      ["used_up", "Your $20 of Claude credit for this month is used up. It renews on 21 Jan."],
+      ["ended", "Your Pro plan has no Claude credit right now."],
+      ["too_low", "Your Claude credit has $0.20 left this month, too little for this request."],
+    ] as const) {
+      const { html, buttons } = show(failedTurnTool(words, { setup: true, trialCredit: kind }));
+      expect(html).toContain(words);
+      expect(html.replace(/data-trial-credit-notice/g, "")).not.toMatch(/trial/i);
+      expect(buttons).toEqual(["Connect your own AI"]);
+    }
+  });
+
   it("is told apart by its words alone, whichever engine the turn ran on", () => {
     const html = renderToStaticMarkup(createElement(FailedTurnRow, { tool: stored("used_up"), engine: undefined }));
     expect(html).toContain("Your trial Claude credit is used up. Sign in with your own Claude or ChatGPT account, or add an API key, to keep your bots working.");

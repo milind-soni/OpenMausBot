@@ -57,6 +57,7 @@ const failureOf = (error: unknown) => ((error as Failed | null)?.data?.copilot ?
 /** A rate limit passes within minutes, so it is none of these: they stop the engine until somebody acts. */
 const ACCOUNT_ERRORS: Partial<Record<CopilotFailure, AccountErrorCode>> = {
   signed_out: "invalid_credentials",
+  login_refused: "invalid_credentials",
   account_refused: "inactive_subscription",
   usage_limit: "quota_or_region_restriction",
 };
@@ -186,7 +187,7 @@ function reportedFailure(error: unknown, limits: AccountReading["limits"]): Erro
   const text = error.message.replace(/ \([a-z_/]+\)$/, "");
   // A process whose CLI did not start fails every later turn as well.
   const facts = { data, ...(data.unstarted === true ? { acpSessionFailure: true } : {}) };
-  const words = (told: { message: string }, usageLimit = false) => Object.assign(new AcpReportedFailure(told, usageLimit), facts);
+  const words = (told: AcpReportedFailure["facts"], usageLimit = false) => Object.assign(new AcpReportedFailure(told, usageLimit), facts);
   switch (failure) {
     case "usage_limit": {
       const seconds = Number(data.retryAfterSeconds);
@@ -195,7 +196,11 @@ function reportedFailure(error: unknown, limits: AccountReading["limits"]): Erro
       return words({ ...engineFailure(COPILOT_NAME, text, { kind: "usage_limit", status: null, resetsAt })!, ...(resetsAt ? { limitResetsAt: resetsAt } : {}) }, true);
     }
     case "rate_limit": return words(engineFailure(COPILOT_NAME, text, { kind: "rate_limit", status: null })!);
-    case "account_refused": return words(/^GitHub answered \d/.test(text) ? noticeFailure("chat.notice.copilotAccountRefused") : { message: text });
+    case "login_refused": return words({ message: text });
+    case "account_refused": {
+      const ours = noticeFailure("chat.notice.copilotAccountRefused");
+      return words(/^GitHub answered \d/.test(text) ? ours : { message: text, shared: ours });
+    }
     default: {
       const problem = CLI_PROBLEMS[failure!];
       return problem ? words({ message: problem }) : Object.assign(new Error(text), facts);
@@ -246,7 +251,7 @@ export const CopilotAgentDriver: ProviderDriver<AcpConfig> = {
       reportedFailure(error) {
         const failure = failureOf(error);
         const { limits = [] } = readings.last?.reading ?? {};
-        if (failure === "account_refused" || failure === "usage_limit") readings.forget();
+        if (failure === "login_refused" || failure === "account_refused" || failure === "usage_limit") readings.forget();
         return reportedFailure(error, limits);
       },
       /** GitHub's limit says nothing about models of the person's own. */

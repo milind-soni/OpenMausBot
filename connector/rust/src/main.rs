@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process;
 
 use omb_connector::link::{
-    ConnectorConfig, enrol, log_line, normalize_allow_list, run_forever, validate_cloud_url,
+    ConnectorConfig, enrol, enrolled_line, log_line, normalize_allow_list, run_forever,
+    validate_cloud_url,
 };
 use omb_connector::sites::format_network_site;
 
@@ -166,11 +167,7 @@ async fn main() {
         if let Err(e) = write_config_0600(&config_path, &enrolled) {
             stop(&e);
         }
-        log_line(&format!(
-            "enrolled as \"{}\"; saved {}. Edit its \"allow\" list to narrow what this connector reaches.",
-            enrolled.name,
-            config_path.display()
-        ));
+        log_line(&enrolled_line(&enrolled.name, &config_path));
         config = Some(enrolled);
     }
 

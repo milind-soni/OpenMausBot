@@ -3,66 +3,7 @@ import test from "node:test";
 
 import { choosable, createBotMove, MY_CLOUD } from "./bot-move-main.mjs";
 
-const reply = (status, body = {}) => ({ ok: status < 400, status, body });
-const bots = (count) => Array.from({ length: count }, (_, i) => ({ id: `b${i}`, name: `Bot ${i}` }));
-
-/** This computer's server (each bot holds or goes on as it is told), the send, My Cloud's session, and the clock's timers. */
-function world({ busy = () => null, checks = [], untouched = [], ready = () => true, lease = null, sleep = async () => {}, installation, elsewhere, halfway, cloudAnswer = () => reply(200, { v: 1 }), code = () => reply(404) } = {}) {
-  let journal = null, clock = 1_000;
-  const timers = [];
-  const w = {
-    holds: new Map(), calls: [], leaving: [], cloud: [], passes: [], scopes: [],
-    get journal() { return journal; },
-    set journal(value) { journal = structuredClone(value); },
-    advance(ms) { clock += ms; },
-    timers,
-    async tick() { for (const timer of timers.splice(0)) timer.work(); await w.move.kick(); },
-  };
-  const local = {
-    async call(method, route, body) {
-      if (route === "/api/move/leaving") {
-        w.leaving.push([body.bots, w.passes.length]);
-        return w.taken && body.bots.includes(w.taken) ? reply(409, { error: "taken", busy: "Bot 1" }) : reply(200, { v: 1 });
-      }
-      w.calls.push([method, route, body]);
-      if (route.includes("/code")) return code(method, route, w);
-      if (route === "/api/cloud-send/scope") { w.scopes.push(body.bots); return reply(200, { v: 1, scope: `scope-${w.scopes.length}` }); }
-      if (route.startsWith("/api/cloud-send?move=1")) return reply(200, { v: 1, items: w.chosen().filter((id) => !untouched.includes(id)).map((id) => ({ key: `bot:${id}`, kind: "bot", id, parts: {} })) });
-      if (route === "/api/cloud-connections") return reply(200, { computer: { label: "MacBook Air" } });
-      if (route === "/api/bots?messages=0") return reply(200, { bots: [...new Set([...w.chosen(), ...(w.away?.keys() ?? [])])].map((id) => ({ id, cwd: `/work/${id}`, ...(w.away?.has(id) ? { movedTo: w.away.get(id), hidden: true } : w.lives?.has(id) ? { hidden: true, movedTo: { state: "moved", team: { id: "place-s1", name: "Mac mini" } } } : {}) })) });
-      const id = /^\/api\/bot-moves\/([\w-]+)(?:\?|$)/u.exec(route)?.[1];
-      if (id && method === "DELETE") { assert.ok(route.endsWith("?team=my-cloud&state=moving"), "only its own hold"); w.holds.delete(id); return reply(200, { v: 1, released: true }); }
-      if (id && body.state === "moving") {
-        const who = busy(id);
-        if (who) return reply(409, { busy: who });
-        w.holds.set(id, "moving");
-        return reply(200, { v: 1, movedTo: { held: [`routine:r-${id}`, `webhook:w-${id}`] } });
-      }
-      if (id && body.state === "moved") { w.holds.set(id, "moved"); return reply(200, { v: 1, movedTo: {} }); }
-      if (id && body.state === "back") { if (w.elsewhere?.has(id)) return reply(409, { error: "lives elsewhere" }); w.holds.delete(id); return reply(200, { v: 1, released: true }); }
-      return reply(404);
-    },
-  };
-  w.chosen = () => (journal?.moves ?? []).flatMap((move) => move.bots.map((bot) => bot.id));
-  w.lent = [];
-  w.lendWith = (lender) => { w.lender = lender; };
-  w.move = createBotMove({
-    journal: { read: () => structuredClone(journal), write: (value) => { journal = structuredClone(value); } },
-    local,
-    send: {
-      async move(options) { w.passes.push({ ...options }); },
-      async check(options) { w.passes.push({ check: true, ...options }); const next = checks.shift(); if (next instanceof Error) throw next; return { ok: next ?? true }; },
-      ...halfway,
-    },
-    session: async () => { w.sessions = (w.sessions ?? 0) + 1; return { async call(method, route, body) { w.cloud.push([method, route, body]); return cloudAnswer(method, route, body); } }; },
-    ready, lease, sleep, ...(installation ? { installation } : {}), ...(elsewhere ? { elsewhere } : {}),
-    lend: async (projects) => { (w.lender ?? ((seen) => w.lent.push(seen)))(projects); },
-    now: () => clock,
-    timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); } },
-  });
-  return w;
-}
-const settle = async (w) => { await w.move.kick(); await new Promise((resolve) => setImmediate(resolve)); await w.move.kick(); };
+import { reply, bots, world, settle } from "./testing/bot-move-world.mjs";
 
 test("a choice of bots goes as one move: each is held, what was on here goes on there, and each stays here as the line that opens it", async () => {
   const w = world();
@@ -75,7 +16,7 @@ test("a choice of bots goes as one move: each is held, what was on here goes on 
   assert.deepEqual(w.passes.map((pass) => pass.check ? "check" : pass.final ? "final" : "copy"), ["copy", "final", "check"], "one copy, one final and one check for all of them");
   assert.ok(w.passes.every((pass) => pass.scope === "scope-1"), "every read of this computer's server is kept to the choice");
   assert.deepEqual(w.cloud.filter(([method]) => method === "PATCH").map(([, route]) => route).sort(), ["/api/routines/r-b0", "/api/routines/r-b1", "/api/routines/r-b2", "/api/webhooks/w-b0", "/api/webhooks/w-b1", "/api/webhooks/w-b2"]);
-  assert.deepEqual(w.cloud.find(([, route]) => route === "/api/cloud-send/arrived")[2], { v: 1, computer: "MacBook Air", webhooks: ["w-b0", "w-b1", "w-b2"] });
+  assert.deepEqual(w.cloud.find(([, route]) => route === "/api/cloud-send/arrived")[2], { v: 1, computer: "MacBook Air", webhooks: ["w-b0", "w-b1", "w-b2"], bots: ["b0", "b1", "b2"] });
   assert.deepEqual(w.lent, [["/work/b0", "/work/b1", "/work/b2"]], "My Cloud can reach their folders on this computer");
   assert.deepEqual(w.move.view(), { bot: { id: move.bot.id, name: "Bot 0" }, team: { id: "my-cloud", name: "My Cloud" }, phase: "done", bots: 3 });
 });
@@ -691,7 +632,7 @@ const withCode = (steps, said, more = {}) => { const code = codeGoes(steps, said
 test("the code the person agreed to goes with its bot: looked at before the copy, carried while the bot is held, in its place before anything is on there", async () => {
   const steps = [], w = withCode(steps, (what, world_) => { if (what.endsWith("/pack")) assert.equal(world_.holds.get("b0"), "moving"); if (what.endsWith("/look")) assert.equal(world_.passes.length, 0);
     if (what.endsWith("/place")) assert.equal(world_.cloud.some(([method]) => method === "PATCH"), false); return null; });
-  w.move.start(bots(2), null, { code: { b0: "~/code/app" } });
+  w.move.start(bots(2), null, { code: { b0: { folder: "~/code/app" } } });
   await settle(w);
   assert.equal(w.journal.moves[0].phase, "done", JSON.stringify(w.journal.moves[0]));
   assert.deepEqual(steps, ["GET b0/code/there", "POST b0/code/look", "GET b0/code/there", "POST b0/code/pack", "POST b0/code/stage", "POST b0/code/place", "DELETE b0/code", "DELETE b0/code"], "only the bot whose code goes, and nothing is left at either end");
@@ -700,7 +641,7 @@ test("the code the person agreed to goes with its bot: looked at before the copy
 test("code that can't go any more once its bot is held: every bot goes on here, and the next look stops the choice with why", async () => {
   let merging = false;
   const steps = [], w = withCode(steps, (what) => { if (what.endsWith("/pack")) merging = true; return merging && /look|pack/u.test(what) ? reply(200, { goes: false, why: "busy" }) : null; });
-  w.move.start(bots(2), null, { code: { b1: "~/code/app" } });
+  w.move.start(bots(2), null, { code: { b1: { folder: "~/code/app" } } });
   await settle(w);
   assert.equal(w.holds.size, 0);
   w.advance(3_600_000);
@@ -709,7 +650,7 @@ test("code that can't go any more once its bot is held: every bot goes on here, 
   assert.equal(w.holds.size, 0);
   assert.deepEqual(w.cloud.filter(([method]) => method === "PATCH"), []);
   assert.equal(w.move.view().phase, "failed");
-  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. ~/code/app stays where it is: a merge or rebase in it isn't finished. To move Bot 1 without it, start the move again.");
+  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. /work/b1 stays where it is: a merge or rebase in it isn't finished. To move Bot 1 without it, start the move again.", "with its folder as it is now");
   assert.deepEqual(steps.slice(-2), ["DELETE b1/code", "DELETE b1/code"]);
   const count = steps.length;
   w.advance(3_600_000);
@@ -720,7 +661,7 @@ test("code that can't go any more once its bot is held: every bot goes on here, 
 test("a project that can't be put in its place there switches nothing on, and the next try carries it again", async () => {
   let refuse = true;
   const steps = [], w = withCode(steps, (what) => (what.endsWith("/place") && refuse ? reply(500, { error: "disk" }) : null));
-  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  w.move.start(bots(1), null, { code: { b0: { folder: "~/code/app" } } });
   await settle(w);
   assert.notEqual(w.journal.moves[0].phase, "done");
   assert.deepEqual(w.cloud.filter(([method]) => method === "PATCH"), []);
@@ -733,7 +674,7 @@ test("a project that can't be put in its place there switches nothing on, and th
 
 test("a bot with nothing to move is left out with its code, and the others go at the first try", async () => {
   const steps = [], w = withCode(steps, (what) => (what.startsWith("POST b1/") ? reply(404, { error: "This bot is no longer here." }) : null), { untouched: ["b1"] });
-  w.move.start(bots(2), null, { code: { b0: "~/a", b1: "~/b" } });
+  w.move.start(bots(2), null, { code: { b0: { folder: "~/a" }, b1: { folder: "~/b" } } });
   await settle(w);
   assert.equal(w.journal.moves[0].phase, "done", JSON.stringify(w.journal.moves[0]));
   assert.deepEqual(steps.filter((step) => step.includes("b1/")), []);
@@ -741,13 +682,13 @@ test("a bot with nothing to move is left out with its code, and the others go at
 
 test("code that fails each time it is carried stops the choice, and is named as stuck until the bot goes without it", async () => {
   const steps = [], w = withCode(steps, (what) => (what.endsWith("/stage") ? reply(500, { error: "disk" }) : null));
-  w.move.start(bots(2), null, { code: { b1: "~/code/app" } });
+  w.move.start(bots(2), null, { code: { b1: { folder: "~/code/app" } } });
   await settle(w);
   assert.equal(w.move.codeStuck("b1"), null);
   for (let tries = 0; tries < 4; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
   assert.equal(steps.filter((step) => step.endsWith("/stage")).length, 2);
   assert.equal(w.holds.size, 0);
-  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. ~/code/app stays where it is: taking its code to My Cloud didn't work. To move Bot 1 without it, start the move again.");
+  assert.equal(w.move.view().codeError, "Bot 1 didn't move, because its code can't go along any more. /work/b1 stays where it is: taking its code to My Cloud didn't work. To move Bot 1 without it, start the move again.");
   assert.deepEqual([w.move.codeStuck("b0"), w.move.codeStuck("b1")], [null, { why: "failed", params: {} }]);
   // "Try again" is another go at it.
   await w.move.retry();
@@ -757,15 +698,15 @@ test("code that fails each time it is carried stops the choice, and is named as 
   assert.equal(w.move.moving().includes("b1"), true);
 });
 
-const AHEAD = "~/code/app stays where it is: My Cloud has commits on main that it doesn't.";
+const AHEAD = "/work/b0 stays where it is: My Cloud has commits on main that it doesn't.";
 for (const [why, params] of [["ahead", { branch: "main" }], ["noRoom", {}]]) {
   test(`${why}: code My Cloud turns away after the person's yes is known at the next step, and the bot goes without it`, async () => {
     const there = { git: "ok", tip: "abc", roots: ["r"] };
     const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(200, { there }) : what.endsWith("/look") ? reply(200, { goes: false, why, params }) : null));
-    w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+    w.move.start(bots(1), null, { code: { b0: { folder: "~/code/app" } } });
     await settle(w);
     assert.equal(w.move.view().phase, "failed");
-    assert.match(w.move.view().codeError, /^Bot 0 didn't move, because its code can't go along any more\. ~\/code\/app stays/u);
+    assert.match(w.move.view().codeError, /^Bot 0 didn't move, because its code can't go along any more\. \/work\/b0 stays/u);
     assert.deepEqual(w.move.codeThere("b0"), there);
     assert.deepEqual(w.move.moving(), [], "it can be chosen again");
     w.move.start(bots(1));
@@ -780,13 +721,13 @@ for (const [why, params] of [["ahead", { branch: "main" }], ["noRoom", {}]]) {
 test("a choice of several stops with all that can't go known, not one a try, and goes then without that code", async () => {
   const there = { tip: "abc" };
   const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(200, { there }) : /b[02]\/code\/look/u.test(what) ? reply(200, { goes: false, why: "ahead", params: { branch: "main" } }) : null));
-  w.move.start(bots(4), null, { code: { b0: "~/code/app", b1: "~/code/b", b2: "~/code/c" } });
+  w.move.start(bots(4), null, { code: { b0: { folder: "~/code/app" }, b1: { folder: "~/code/b" }, b2: { folder: "~/code/c" } } });
   await settle(w);
   assert.ok(w.move.view().codeError.includes(AHEAD), w.move.view().codeError);
   assert.deepEqual(["b0", "b1", "b2", "b3"].map((id) => w.move.codeThere(id)), [there, null, there, null]);
   assert.equal(w.passes.length, 0, "nothing was copied");
   // A new choice without one of them takes the place of the one that stopped, and what is known of that bot's code stays.
-  w.move.start(bots(4).filter((bot) => bot.id !== "b2"), null, { code: { b1: "~/code/b" } });
+  w.move.start(bots(4).filter((bot) => bot.id !== "b2"), null, { code: { b1: { folder: "~/code/b" } } });
   await settle(w);
   assert.deepEqual(w.journal.moves.map((move) => [move.phase, Boolean(move.stopped), move.bots.map((bot) => bot.id)]), [["done", false, ["b0", "b1", "b3"]]]);
   assert.deepEqual(w.move.view(), { bot: { id: w.journal.moves[0].bot.id, name: "Bot 0" }, team: { id: "my-cloud", name: "My Cloud" }, phase: "done", bots: 3 }, "no line of the choice that stopped is left");
@@ -800,9 +741,9 @@ test("a choice of several stops with all that can't go known, not one a try, and
 test("what is known of the code of a bot left out stays known when the bots that took its choice's place go elsewhere", async () => {
   const there = { tip: "abc" };
   const w = withCode([], (what) => (what.endsWith("/there") ? reply(200, { there }) : what.endsWith("/look") ? reply(200, { goes: false, why: "ahead", params: { branch: "main" } }) : null));
-  w.move.start(bots(2), null, { code: { b0: "~/code/app", b1: "~/code/b" } });
+  w.move.start(bots(2), null, { code: { b0: { folder: "~/code/app" }, b1: { folder: "~/code/b" } } });
   await settle(w);
-  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  w.move.start(bots(1), null, { code: { b0: { folder: "~/code/app" } } });
   await settle(w);
   w.move.letGo("b0");
   assert.deepEqual([w.journal.moves, w.move.codeThere("b0"), w.move.codeThere("b1")], [[], there, there]);
@@ -810,7 +751,7 @@ test("what is known of the code of a bot left out stays known when the bots that
 
 test("a My Cloud from before code went along, not known as one when the step asked: the next step says so, and the bot goes without it", async () => {
   const steps = [], w = withCode(steps, (what) => (what.endsWith("/there") ? reply(404) : null));
-  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  w.move.start(bots(1), null, { code: { b0: { folder: "~/code/app" } } });
   await settle(w);
   assert.match(w.move.view().codeError, /My Cloud needs an update first/u);
   assert.deepEqual(w.move.codeStuck("b0"), { why: "update", params: {} });
@@ -821,7 +762,7 @@ test("a My Cloud from before code went along, not known as one when the step ask
 
 test("a choice whose code brings My Cloud down each time stops after five tries, and can be chosen again without it", async () => {
   const steps = [], w = withCode(steps, (what) => (what.endsWith("/stage") ? reply(502) : null));
-  w.move.start(bots(1), null, { code: { b0: "~/code/app" } });
+  w.move.start(bots(1), null, { code: { b0: { folder: "~/code/app" } } });
   await settle(w);
   for (let tries = 0; tries < 12; tries++) { w.advance(3_600_000); await w.tick(); await settle(w); }
   assert.equal(steps.filter((step) => step.endsWith("/stage")).length, 5);
@@ -839,7 +780,7 @@ function stoppedWorld(ids, more = {}) {
   const full = new Set(ids);
   const w = withCode([], (what) => (what.endsWith("/look") && full.has(what.split(" ")[1].split("/")[0]) ? reply(200, { goes: false, why: "noRoom" }) : null), more);
   w.clear = () => full.clear();
-  w.codeFor = (...chosen) => ({ code: Object.fromEntries(chosen.map((id) => [id, `~/code/${id}`])) });
+  w.codeFor = (...chosen) => ({ code: Object.fromEntries(chosen.map((id) => [id, { folder: `~/code/${id}` }])) });
   return w;
 }
 const phases = (w) => w.journal.moves.map((move) => [move.phase, Boolean(move.stopped), move.bots.map((bot) => bot.id)]);
@@ -852,7 +793,7 @@ test("a bot another move takes leaves the choice that stopped: its line speaks o
   assert.match(w.move.view().codeError, /^Bot 0 didn't move/u);
   w.move.letGo("b0");
   assert.deepEqual([w.move.view().bot.name, w.move.view().bots], ["Bot 1", 1]);
-  assert.match(w.move.view().codeError, /^Bot 1 didn't move.*~\/code\/b1/u);
+  assert.match(w.move.view().codeError, /^Bot 1 didn't move.*\/work\/b1/u);
   w.clear();
   await Promise.all([w.move.retry(), w.move.retry()]);
   await settle(w);
@@ -905,7 +846,7 @@ test("a bot that another move has, or that lives elsewhere by now, is not moved 
 test("a bot taken by another move while its choice waits for the next try is left out of it", async () => {
   let fail = true;
   const w = withCode([], (what) => (what.endsWith("/stage") && fail ? reply(500) : null));
-  w.move.start(bots(2), null, { code: { b1: "~/b" } });
+  w.move.start(bots(2), null, { code: { b1: { folder: "~/b" } } });
   await settle(w);
   w.away = new Map([["b0", GARAGE]]);
   fail = false;
@@ -997,4 +938,14 @@ test("a next move waits until the line is made before it holds it, and a line ma
   v.move.start(bots(1));
   await settle(v);
   assert.deepEqual(v.cloud.slice(0, 2).map(([method, route]) => `${method} ${route}`), ["DELETE /api/bot-moves/b0?team=computer-abc&state=moving", "POST /api/bot-moves/b0"]);
+});
+
+test("what the bots of the choice watch goes on there once it was brought; another bot's from an earlier move does not", async () => {
+  const w = world();
+  w.switches = { "app-watch:b0": true, "app-watch:b1": false, "app-watch:other": true, "routine:old": true };
+  w.move.start(bots(2));
+  await settle(w);
+  assert.equal(w.journal.moves[0].phase, "done");
+  assert.deepEqual(w.cloud.filter(([, route]) => route.startsWith("/api/app-watch/")), [["PATCH", "/api/app-watch/b0", { enabled: true }]]);
+  assert.ok(!w.cloud.some(([, route]) => route.includes("old")));
 });

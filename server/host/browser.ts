@@ -41,7 +41,7 @@ import { chromeLauncher } from "../browser/chrome/launcher.ts";
 import { LAUNCHER_SECCOMP_FD, browserLanguage } from "../browser/chrome/wrapper.ts";
 import type { HostKind } from "../browser/chrome/flags.ts";
 import { browserRetirement } from "./browser-retirement.ts";
-import { botBrowser, browserEngineKind, browserPaneWanted, cloudDisplayWanted, type BrowserEngineKind } from "../browser/config.ts";
+import { botBrowser, browserEngineKind, browserGpuMode, browserPaneWanted, cloudDisplayWanted, type BrowserEngineKind } from "../browser/config.ts";
 import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { ChromeEngine, chromeTarget, LiveRouter, profileKey, RuntimeRouter } from "../browser/engines.ts";
 import { agentBrowserLoginFrames } from "../browser/login-frames.ts";
@@ -183,7 +183,7 @@ export function createBrowserHost(deps: BrowserHostDeps) {
     idleMs,
     language: deps.language,
     // The private display's lock-down policy covers Chrome's and Chromium's policy folders, not Brave's.
-    cloudDisplay: () => cloudDisplayWanted(cfg, host) && !chromeEngine.launcher.startsBrave(),
+    cloudDisplay: () => cloudDisplayWanted(cfg, host) && !chromeEngine.launcher.startsBrave(), gpu: () => browserGpuMode(cfg),
     held: (session) => !turnResources.free(`browser:${session}`),
     log: (line) => console.warn(line),
   });
