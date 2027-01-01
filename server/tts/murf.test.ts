@@ -47,7 +47,7 @@ describe("Murf speech", () => {
   it("needs its own key and a voice", () => {
     expect(voiceReady({ tts: { provider: "murf", fishKey: "fish-only" } }, "bot-voice")).toBe(false);
     expect(voiceReady({ tts: { provider: "murf", murfKey: key } })).toBe(false);
-    expect(() => speak({ tts: { provider: "murf", voice: "v" } }, "Hello")).toThrow("Add a Murf API key");
+    expect(() => speak({ tts: { provider: "murf", voice: "v" } }, "Hello")).toThrow("Add a Murf AI key");
     expect(() => speak({ tts: { provider: "murf", murfKey: key } }, "Hello")).toThrow("Pick a voice");
   });
 
@@ -88,9 +88,9 @@ describe("Murf speech", () => {
   it("checks the key against the voice list and keeps remote error details private", async () => {
     const fetcher = stubFetch(() => new Response(`Do not echo ${key}`, { status: 403 }));
     const checked = await verifyKey("murf", key);
-    expect(checked).toEqual({ ok: false, message: expect.stringContaining("Murf rejected the API key") });
+    expect(checked).toEqual({ ok: false, message: expect.stringContaining("Murf AI rejected the API key") });
     expect(JSON.stringify(checked)).not.toContain(key);
-    await expect(speak(config, "private transcript")).rejects.toThrow("Murf rejected the API key");
+    await expect(speak(config, "private transcript")).rejects.toThrow("Murf AI rejected the API key");
     fetcher.mockResolvedValueOnce(new Response("", { status: 402 }));
     await expect(speak(config, "Hello")).rejects.toThrow("needs credits");
     fetcher.mockResolvedValueOnce(new Response("", { status: 429 }));
@@ -102,7 +102,7 @@ describe("Murf speech", () => {
   it("never repeats a key that cannot be sent as a header", async () => {
     const fetcher = stubFetch(() => Response.json(catalog));
     const checked = await verifyKey("murf", "secret\nvalue");
-    expect(checked).toEqual({ ok: false, message: expect.stringContaining("Murf rejected the API key") });
+    expect(checked).toEqual({ ok: false, message: expect.stringContaining("Murf AI rejected the API key") });
     expect(JSON.stringify(checked)).not.toContain("secret");
     expect(fetcher).not.toHaveBeenCalled();
   });
@@ -123,7 +123,7 @@ describe("Murf speech", () => {
     const controller = new AbortController();
     const speaking = speak(config, "Hello", undefined, undefined, controller.signal);
     controller.abort();
-    await expect(speaking).rejects.toThrow("Murf speech was cancelled");
+    await expect(speaking).rejects.toThrow("Murf AI speech was cancelled");
   });
 
   it("explains a connection lost or a playback stopped while the audio is arriving", async () => {
@@ -133,8 +133,8 @@ describe("Murf speech", () => {
       pull: (stream) => { fail(); stream.error(new TypeError("terminated")); },
     }, { highWaterMark: 0 }));
     const fetcher = stubFetch(() => broken(() => {}));
-    await expect(speak(config, "Hello")).rejects.toThrow("Could not reach Murf");
+    await expect(speak(config, "Hello")).rejects.toThrow("Could not reach Murf AI");
     fetcher.mockResolvedValueOnce(broken(() => controller.abort()));
-    await expect(speak(config, "Hello", undefined, undefined, controller.signal)).rejects.toThrow("Murf speech was cancelled");
+    await expect(speak(config, "Hello", undefined, undefined, controller.signal)).rejects.toThrow("Murf AI speech was cancelled");
   });
 });

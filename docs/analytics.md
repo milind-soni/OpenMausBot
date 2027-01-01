@@ -297,7 +297,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `two_places_card` | You act on the card that says your bots live in two places (this computer and a server of your own, or My Cloud) | `action`: `bring`, `not_now`; `kind`: `server`, `cloud`, the place it offered |
 
 `api_key_saved` reports `ok` for a key the server checks with its provider before saving it (Boat, Composio,
-ElevenLabs, Fish Audio, Murf), and for a model provider key whose test passed right after saving. A key nothing checks before
+ElevenLabs, Fish Audio, Murf AI), and for a model provider key whose test passed right after saving. A key nothing checks before
 it is used (OpenCode, OpenAI images, an added OpenAI-compatible server, an xAI key from a chat request) reports
 `unverified`.
 

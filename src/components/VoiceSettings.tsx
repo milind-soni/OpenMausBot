@@ -84,7 +84,7 @@ export function VoiceSettings({
     ? { id: "cartesia" as const, name: "Cartesia", credential: "cartesiaTtsKey" as const, configField: "cartesiaKey" as const,
         placeholder: t("voice.cartesia.keyPlaceholder"), keyUrl: "https://play.cartesia.ai/keys" }
     : provider === "murf"
-    ? { id: "murf" as const, name: "Murf", credential: "murfTtsKey" as const, configField: "murfKey" as const,
+    ? { id: "murf" as const, name: "Murf AI", credential: "murfTtsKey" as const, configField: "murfKey" as const,
         placeholder: t("voice.murf.keyPlaceholder"), keyUrl: "https://murf.ai/api/dashboard" }
     : provider === "gemini"
     ? { id: "gemini" as const, name: "Gemini", credential: "geminiTtsKey" as const, configField: "geminiKey" as const,
@@ -117,7 +117,7 @@ export function VoiceSettings({
         ? t("voice.hostLabel", { provider: t("voice.chatterboxLabel") })
         : provider === "openai" ? t("voice.hostLabel", { provider: "OpenAI" })
           : provider === "deepseek" ? t("voice.hostLabel", { provider: "DeepSeek" })
-          : provider === "murf" ? t("voice.hostLabel", { provider: "Murf" })
+          : provider === "murf" ? t("voice.hostLabel", { provider: "Murf AI" })
           : provider === "xai" ? t("voice.grok.host") : t("voice.host");
   const windowsVoices = capabilities.host.platform === "win32";
   const systemVoicesAvailable = capabilities.host.platform === "darwin" || windowsVoices;
@@ -368,7 +368,7 @@ export function VoiceSettings({
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
               { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
-              { value: "murf", label: "Murf", available: true, span: "col-span-1" },
+              { value: "murf", label: "Murf AI", available: true, span: "col-span-1" },
             ] as const).map((option) => (
               <button
                 key={option.value}

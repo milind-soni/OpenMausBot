@@ -168,7 +168,7 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
     target: { patch: (value) => ({ tts: { cartesiaKey: value } }), slot: "cartesiaTtsKey", verifiedOnSave: true,
       saved: (config) => flag(config.savedKeys?.cartesiaTtsKey), placeholder: "…", placeholderKey: "voice.cartesia.keyPlaceholder",
       href: "https://play.cartesia.ai/keys", analytics: "cartesia_tts" } },
-  { id: "murfTts", section: "voice", labelKey: "keys.label.murfTts", purposeKey: "keys.purpose.murfTts", name: "Murf", env: ["OMB_MURF_API_KEY"],
+  { id: "murfTts", section: "voice", labelKey: "keys.label.murfTts", purposeKey: "keys.purpose.murfTts", name: "Murf AI", env: ["OMB_MURF_API_KEY"],
     words: ["murf", "falcon", "voice", "voices", "speech", "tts"], mark: { icon: AudioLines }, kind: "key",
     target: { patch: (value) => ({ tts: { murfKey: value } }), slot: "murfTtsKey", verifiedOnSave: true,
       saved: (config) => flag(config.savedKeys?.murfTtsKey), placeholder: "…", placeholderKey: "voice.murf.keyPlaceholder",

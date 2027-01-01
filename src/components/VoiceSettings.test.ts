@@ -119,7 +119,7 @@ describe("VoiceSettings", () => {
     fixture.api.mockResolvedValue({ voices: [] });
     await render(bot("pepper"), vi.fn());
     const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia", "Murf"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia", "Murf AI"]);
     expect(radios.map((radio) => radio.className.match(/col-span-\d/)?.[0])).toEqual([
       "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
     ]);
@@ -208,7 +208,7 @@ it("keeps a new per-bot speed in Advanced mode, showing Simple mode one already 
 
 describe.each([
   { name: "Cartesia", provider: "cartesia", field: "cartesiaKey" },
-  { name: "Murf", provider: "murf", field: "murfKey" },
+  { name: "Murf AI", provider: "murf", field: "murfKey" },
 ] as const)("$name voice settings", ({ name, provider, field }) => {
   it("saves the key in its own field and picks a voice", async () => {
     fixture.config = { tts: { provider, configured: false, voice: "" } };

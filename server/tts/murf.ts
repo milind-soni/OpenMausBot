@@ -17,7 +17,7 @@ const voiceList = z.array(z.object({
   supportedLocales: z.record(z.string(), z.object({ detail: text })).nullish(),
 }));
 
-const KEY_REJECTED = "Murf rejected the API key. Check the key in Settings.";
+const KEY_REJECTED = "Murf AI rejected the API key. Check the key in Settings.";
 
 async function request(url: string, key: string, init: RequestInit, what: string, timeoutMs: number, signal?: AbortSignal): Promise<Uint8Array> {
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -30,27 +30,27 @@ async function request(url: string, key: string, init: RequestInit, what: string
     if (response.ok) return await readAudioBody(response, what);
   } catch (error) {
     if (error instanceof AudioTooLargeError) throw error;
-    if (signal?.aborted) throw new Error("Murf speech was cancelled.");
-    if (timeout.aborted) throw new Error("Murf did not answer in time. Try again.");
-    throw new Error("Could not reach Murf. Check your connection.");
+    if (signal?.aborted) throw new Error("Murf AI speech was cancelled.");
+    if (timeout.aborted) throw new Error("Murf AI did not answer in time. Try again.");
+    throw new Error("Could not reach Murf AI. Check your connection.");
   }
   await response.body?.cancel().catch(() => {});
   // Remote errors can echo a credential or private transcript.
   const { status } = response;
   if (status === 401 || status === 403) throw new Error(KEY_REJECTED);
-  if (status === 402) throw new Error("The Murf account needs credits to generate speech.");
-  if (status === 429) throw new Error("Murf is rate-limiting requests. Wait a moment and try again.");
-  throw new Error(`Murf request failed (HTTP ${status}). Check your voice and try again.`);
+  if (status === 402) throw new Error("The Murf AI account needs credits to generate speech.");
+  if (status === 429) throw new Error("Murf AI is rate-limiting requests. Wait a moment and try again.");
+  throw new Error(`Murf AI request failed (HTTP ${status}). Check your voice and try again.`);
 }
 
-const requestVoices = (key: string) => request(`${VOICES_API}?model=${MODEL}`, key, {}, "Murf voice list", 20_000);
+const requestVoices = (key: string) => request(`${VOICES_API}?model=${MODEL}`, key, {}, "Murf AI voice list", 20_000);
 
 export async function verifyKey(key: string): Promise<VerifyResult> {
   try {
     await requestVoices(key);
     return { ok: true };
   } catch (error) {
-    return { ok: false, message: error instanceof Error ? error.message : "Could not check the Murf API key." };
+    return { ok: false, message: error instanceof Error ? error.message : "Could not check the Murf AI key." };
   }
 }
 
@@ -59,7 +59,7 @@ export async function listVoices(key: string, { query }: { query?: string } = {}
   let body: unknown;
   try { body = JSON.parse(Buffer.from(bytes).toString("utf-8")); } catch { body = null; }
   const parsed = voiceList.safeParse(body);
-  if (!parsed.success) throw new Error("Murf returned an invalid voice list. Try again later.");
+  if (!parsed.success) throw new Error("Murf AI returned an invalid voice list. Try again later.");
   const needle = query?.trim().toLowerCase() ?? "";
   return parsed.data.flatMap((voice): Voice[] => {
     if (!voice.voiceId) return [];
@@ -86,9 +86,9 @@ async function speakPart(part: string, voiceId: string, key: string, signal?: Ab
     // No accept header: Murf answers 406 to audio/mpeg, even for MP3.
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ model: MODEL, voiceId, text: part, format: "MP3", channelType: "MONO", sampleRate: 24_000 }),
-  }, "Murf speech", 60_000, signal);
-  if (!bytes.length) throw new Error("Murf returned empty audio. Try again.");
-  if (!isMp3(bytes)) throw new Error("Murf returned an unexpected audio format. Try again later.");
+  }, "Murf AI speech", 60_000, signal);
+  if (!bytes.length) throw new Error("Murf AI returned empty audio. Try again.");
+  if (!isMp3(bytes)) throw new Error("Murf AI returned an unexpected audio format. Try again later.");
   return bytes;
 }
 
@@ -99,7 +99,7 @@ export async function synthesize(spoken: string, voiceId: string, key: string, s
   for (const part of splitForRequests(spoken, MURF_MAX_CHARS)) {
     const clip = await speakPart(part, voiceId, key, signal);
     size += clip.byteLength;
-    if (size > MAX_AUDIO_BYTES) throw new AudioTooLargeError("Murf speech");
+    if (size > MAX_AUDIO_BYTES) throw new AudioTooLargeError("Murf AI speech");
     clips.push(clip);
   }
   return { bytes: joinMp3(clips), mime: "audio/mpeg" };

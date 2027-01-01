@@ -223,7 +223,7 @@ export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: syst
   }
   if (provider === "murf") {
     const key = cfg.tts?.murfKey;
-    if (!key) throw new NoVoiceConfigured("key", "Add a Murf API key in Voice settings.");
+    if (!key) throw new NoVoiceConfigured("key", "Add a Murf AI key in Voice settings.");
     const voice = voiceId || cfg.tts?.voice;
     if (!voice) throw new NoVoiceConfigured("voice");
     return murf.synthesize(text, voice, key, signal);
