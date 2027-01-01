@@ -83,7 +83,7 @@ When bots use the new Chrome engine (`browserEngine.engine: "chrome"`) on a Linu
 
 In Docker, pass the GPU into the `omb` service with one of the supplied Compose overlays:
 
-- **Intel / AMD (`/dev/dri`):** build with `BROWSER_GPU=1` (adds Mesa DRI/EGL/Vulkan libraries) and start with `docker compose -f compose.yaml -f deploy/compose.gpu.yaml up -d --build` (or `-f deploy/docker-compose.yml`).
+- **Intel / AMD (`/dev/dri`):** build with `BROWSER_GPU=1` (adds Mesa DRI/EGL/Vulkan libraries), set `OMB_GPU_RENDER_GID` to your host's numeric render group GID (`stat -c '%g' /dev/dri/renderD128`), and start with `docker compose -f compose.yaml -f deploy/compose.gpu.yaml up -d --build` (or `-f deploy/docker-compose.yml`).
 - **NVIDIA (NVIDIA Container Toolkit):** start with `docker compose -f compose.yaml -f deploy/compose.gpu-nvidia.yaml up -d` (no rebuild required for the NVIDIA userspace drivers).
 
 ## When a site doesn’t work

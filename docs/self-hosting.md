@@ -688,7 +688,7 @@ docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) omb && docker comp
   ```sh
   docker compose -f docker-compose.yml -f compose.gpu.yaml up -d --build
   ```
-  If the host's `video` or `render` group uses a different numeric GID than Debian's, set `OMB_GPU_VIDEO_GID` and/or `OMB_GPU_RENDER_GID` in `.env`.
+  Set `OMB_GPU_RENDER_GID` in `.env` to your host's numeric render group GID (`stat -c '%g' /dev/dri/renderD128`), and set `OMB_GPU_VIDEO_GID` if your host's video group GID differs from `44`.
 - **NVIDIA (NVIDIA Container Toolkit):** layer `deploy/compose.gpu-nvidia.yaml` (no custom image build required):
   ```sh
   docker compose -f docker-compose.yml -f compose.gpu-nvidia.yaml up -d

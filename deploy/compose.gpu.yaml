@@ -7,14 +7,15 @@
 #   docker compose -f deploy/docker-compose.yml -f deploy/compose.gpu.yaml up -d
 #
 # For Mesa DRI/Vulkan userspace drivers inside the container, build with BROWSER_GPU=1 in .env (or
-# --build-arg BROWSER_GPU=1). If your host's `video` or `render` group uses a different numeric GID than Debian's,
-# set OMB_GPU_VIDEO_GID and/or OMB_GPU_RENDER_GID (for example `stat -c '%g' /dev/dri/renderD128`) in .env.
+# --build-arg BROWSER_GPU=1). Set OMB_GPU_RENDER_GID in .env to your host's numeric render group GID
+# (for example `OMB_GPU_RENDER_GID=$(stat -c '%g' /dev/dri/renderD128)`), and set OMB_GPU_VIDEO_GID if
+# your host's video group GID differs from 44 (`stat -c '%g' /dev/dri/card0`).
 services:
   omb:
     devices:
       - /dev/dri:/dev/dri
     group_add:
-      - ${OMB_GPU_VIDEO_GID:-video}
-      - ${OMB_GPU_RENDER_GID:-render}
+      - "${OMB_GPU_VIDEO_GID:-44}"
+      - "${OMB_GPU_RENDER_GID:?Set OMB_GPU_RENDER_GID to your host render group numeric GID (stat -c '%g' /dev/dri/renderD128)}"
     environment:
       OMB_BROWSER_GPU: ${OMB_BROWSER_GPU:-auto}

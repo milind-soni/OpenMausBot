@@ -22,10 +22,18 @@ describe("detectLinuxGpuDevices", () => {
     expect(detectLinuxGpuDevices(exists, readdir, () => false)).toEqual(DRI_DENIED);
   });
 
-  it("detects NVIDIA device nodes and their access", () => {
-    const exists = (path: string) => path === "/dev/nvidia0" || path === "/dev/nvidiactl";
-    expect(detectLinuxGpuDevices(exists, () => [], (path) => path === "/dev/nvidia0")).toEqual(NVIDIA_OK);
-    expect(detectLinuxGpuDevices(exists, () => [], () => false)).toEqual(NVIDIA_DENIED);
+  it("detects per-GPU /dev/nvidia<N> nodes and ignores control-only /dev/nvidiactl", () => {
+    const exists = (path: string) => path === "/dev";
+    const readdir = (dir: string) => (dir === "/dev" ? ["null", "nvidiactl", "nvidia-uvm", "nvidia0"] : []);
+    expect(detectLinuxGpuDevices(exists, readdir, (path) => path.endsWith("nvidia0"))).toEqual(NVIDIA_OK);
+    // Accessible /dev/nvidiactl alone does not grant access to a per-GPU node.
+    expect(detectLinuxGpuDevices(exists, readdir, (path) => path.endsWith("nvidiactl"))).toEqual(NVIDIA_DENIED);
+    // Hosts whose GPU numbering starts above zero still work.
+    const gpuOne = (dir: string) => (dir === "/dev" ? ["nvidiactl", "nvidia1"] : []);
+    expect(detectLinuxGpuDevices(exists, gpuOne, (path) => path.endsWith("nvidia1"))).toEqual(NVIDIA_OK);
+    // Control node without any /dev/nvidia<N> node reports no usable NVIDIA GPU.
+    const ctlOnly = (dir: string) => (dir === "/dev" ? ["nvidiactl", "nvidia-modeset"] : []);
+    expect(detectLinuxGpuDevices(exists, ctlOnly, () => true)).toEqual(NONE);
   });
 
   it("returns all false when no GPU devices exist", () => {

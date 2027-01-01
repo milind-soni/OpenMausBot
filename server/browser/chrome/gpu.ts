@@ -13,9 +13,9 @@ export interface LinuxGpuDevices {
   driPresent: boolean;
   /** This process can open at least one /dev/dri render or card node for read/write. */
   driAccessible: boolean;
-  /** An NVIDIA device node (/dev/nvidia0 or /dev/nvidiactl) exists. */
+  /** A per-GPU NVIDIA device node (/dev/nvidia<N>) exists. */
   nvidiaPresent: boolean;
-  /** This process can open an NVIDIA device node for read/write. */
+  /** This process can open at least one per-GPU NVIDIA device node (/dev/nvidia<N>) for read/write. */
   nvidiaAccessible: boolean;
 }
 
@@ -25,7 +25,7 @@ export interface ResolvedChromeGpu {
 }
 
 const DRI_NODE = /^(?:renderD\d+|card\d+)$/;
-const NVIDIA_NODES = ["/dev/nvidia0", "/dev/nvidiactl"] as const;
+const NVIDIA_GPU_NODE = /^nvidia\d+$/;
 
 function canReadWrite(path: string): boolean {
   try {
@@ -53,9 +53,18 @@ export function detectLinuxGpuDevices(
       driAccessible = false;
     }
   }
-  const presentNvidia = NVIDIA_NODES.filter((node) => exists(node));
-  const nvidiaPresent = presentNvidia.length > 0;
-  const nvidiaAccessible = presentNvidia.some((node) => accessible(node));
+  let nvidiaPresent = false;
+  let nvidiaAccessible = false;
+  if (exists("/dev")) {
+    try {
+      const nodes = readdir("/dev").filter((name) => NVIDIA_GPU_NODE.test(name));
+      nvidiaPresent = nodes.length > 0;
+      nvidiaAccessible = nodes.some((name) => accessible(join("/dev", name)));
+    } catch {
+      nvidiaPresent = false;
+      nvidiaAccessible = false;
+    }
+  }
   return { driPresent, driAccessible, nvidiaPresent, nvidiaAccessible };
 }
 
