@@ -105,10 +105,10 @@ export function deciderEnabled(cfg: AppConfig): boolean {
   return helpersOn(cfg, deciderAccount(cfg));
 }
 
-/** Absent means on, except turnEffort, which is on only when switched on. */
+/** Absent means on, except turnEffort and turnModel, which are on only when switched on. */
 export function deciderJobOn(cfg: AppConfig, job: DeciderJob): boolean {
   const set = cfg.decider?.jobs?.[job];
-  return job === "turnEffort" ? set === true : set !== false;
+  return job === "turnEffort" || job === "turnModel" ? set === true : set !== false;
 }
 
 export function deciderReady(cfg: AppConfig, job: DeciderJob): boolean {
@@ -158,7 +158,7 @@ export function describeDecider(cfg: AppConfig) {
     ...(account?.included ? { included: true as const } : {}),
     enabled: deciderEnabled(cfg),
     // turnEffort is listed only when switched on.
-    jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}) },
+    jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}), ...(deciderJobOn(cfg, "turnModel") ? { turnModel: true as const } : {}) },
     timeouts: {
       roomRoutingMs: decisionTimeoutMs(cfg, "roomRouting", account?.provider),
       turnEffortMs: decisionTimeoutMs(cfg, "turnEffort", deciderAccount(cfg, "turnEffort")?.provider),

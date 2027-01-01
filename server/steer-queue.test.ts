@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deliverDirect } from "./direct-send.ts";
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { ownersLine, ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
+import { modificationSource } from "./task-modification.ts";
 import { killCliTree } from "./procs.ts";
 import {
   cancelSteeredMessage,
@@ -61,6 +62,7 @@ function fakeStore(bots: BotRecord[]): SteerStore & { messages: Message[] } {
   let nextId = 0;
   return {
     messages,
+    messagesFor: () => messages,
     bot: (id) => bots.find((b) => b.id === id) ?? null,
     appendMessage: (threadId, message) => {
       const full: Message = { id: `m${(nextId += 1)}-${threadId}`, at: Date.now(), ...message };
@@ -118,6 +120,84 @@ describe("steer-queue module", () => {
     drainSteeredMessages(store, run);
     expect(run.mock.calls[0][2]).toBe(prompt);
     expect(store.messages[0].text).toBe(prompt);
+  });
+
+  it("keeps changes tied to separate requests ahead of ordinary work after restart", () => {
+    const bot = fakeBot("bot-restore-edits", "thread-restore-edits", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    queueSteeredMessage(bot.id, bot.threadId, "independent work");
+    for (const id of ["a", "b"]) {
+      store.messages.push({ id, at: 1, role: "user", kind: "text", text: "request " + id });
+      queueSteeredMessage(bot.id, bot.threadId, "change " + id, { modification: true, originalRequestId: id });
+    }
+    restoreSteeredMessages();
+    for (let i = 0; i < 3; i++) drainSteeredMessages(store, run);
+    const prompts = run.mock.calls.map(call => call[2]);
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).toContain("request a");
+    expect(prompts[0]).not.toContain("change b");
+    expect(prompts[1]).toContain("request b");
+    expect(prompts[2]).toBe("independent work");
+  });
+
+  it("keeps the same request through a second continuation and orders requeued changes by send time", () => {
+    const bot = fakeBot("bot-repeat", "thread-repeat", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    store.messages.push({ id: "initial", at: 1, role: "user", kind: "text", text: "create a chart" });
+    const edit = modificationSource(store.messages);
+    queueSteeredMessage(bot.id, bot.threadId, "blue", { ...edit, queuedAt: 3 });
+    queueSteeredMessage(bot.id, bot.threadId, "red", { ...edit, first: true, queuedAt: 2 });
+    restoreSteeredMessages();
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).toMatch(/1\. red[\s\S]*2\. blue/);
+    expect(run.mock.calls[0][6]).toMatchObject({ originalRequestId: "initial" });
+    const next = modificationSource(store.messages);
+    expect(next.originalRequestId).toBe("initial");
+    queueSteeredMessage(bot.id, bot.threadId, "add labels", next);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[1][2]).toContain("create a chart");
+    expect(run.mock.calls[1][6]).toMatchObject({ originalRequestId: "initial" });
+  });
+
+  it("never forwards a person-only message as background for a change", () => {
+    const bot = fakeBot("bot-shared", "thread-shared", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    store.messages.push({ id: "a", at: 1, role: "user", kind: "text", text: "draft a memo" });
+    store.messages.push({ id: "b", at: 2, role: "user", kind: "text", text: "people-only note", peopleOnly: true });
+    expect(modificationSource(store.messages).originalRequestId).toBe("a");
+    store.messages.push({ id: "c", at: 3, role: "user", kind: "text", text: "unrelated message" });
+    const edit = modificationSource(store.messages, { messageId: "a" });
+    expect(edit.originalRequestId).toBe("a");
+    queueSteeredMessage(bot.id, bot.threadId, "shorter", edit);
+    queueSteeredMessage(bot.id, bot.threadId, "older queued change", { modification: true, originalRequestId: "b" });
+    restoreSteeredMessages();
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).toContain("draft a memo");
+    expect(run.mock.calls[1][2]).toContain("older queued change");
+    for (const call of run.mock.calls) expect(call[2]).not.toMatch(/people-only note|unrelated message/);
+  });
+
+  it("continues a modification with the original request and the ordered changes", () => {
+    const bot = fakeBot("bot-modification-drain", "thread-modification-drain", false);
+    const store = fakeStore([bot]);
+    store.messages.push({ id: "orig", at: 1, role: "user", kind: "text", text: "draft the launch note" });
+    queueSteeredMessage(bot.id, bot.threadId, "use the staging URL", { modification: true, originalRequestId: "orig" });
+    queueSteeredMessage(bot.id, bot.threadId, "keep it under 80 words", { modification: true, originalRequestId: "orig" });
+    store.messages.push({ id: "other", at: 2, role: "user", kind: "text", text: "unrelated task" });
+    const run = vi.fn();
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).not.toContain("unrelated task");
+    expect(run.mock.calls[0][3].steered).toBeUndefined();
+    expect(store.messages.slice(2).map((message) => message.text))
+      .toEqual(["use the staging URL", "keep it under 80 words"]);
+    expect(run.mock.calls[0][2]).toContain("draft the launch note");
+    expect(run.mock.calls[0][2]).toContain("1. use the staging URL");
+    expect(run.mock.calls[0][2]).toContain("2. keep it under 80 words");
+    expect(run.mock.calls[0][2]).toContain("later one wins");
   });
 
   // After a crash the first coordinator read opens the job runtime, whose restart changes drain the queue from inside it.

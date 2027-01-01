@@ -8,7 +8,7 @@ import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { ChatToolSessionError, FIRST_TURN_START_GRACE_MS, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
-import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
+import { taskModelLimited } from "../task-routing-limits.ts"; import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
 import { conversationServerRank } from "../tool-usage.ts";
 import { modelContextWindow } from "../model-context-window.ts";
@@ -551,7 +551,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           tools.definitions.push(ASK_USER_TOOL_DEFINITION);
         }
         for (let round = 0; ; round++) {
-          abort.signal.throwIfAborted();
+          abort.signal.throwIfAborted(); if (round > 0 && toolFailed && turn.stepEscalate && model !== turn.stepEscalate && turn.canStepEscalate?.() !== false && !taskModelLimited({ instanceId: input.instanceId, model: turn.stepEscalate })) { model = turn.stepEscalate; imagesRefused = false; emit({ ...base(turn.threadId, turnId), type: "runtime.notice", message: safeText(`Next step on ${model} after a tool failure`) }); }
             // Between rounds, never inside a tool batch.
           unread = turnEntry.asides.splice(0);
           if (unread.length) {
@@ -767,7 +767,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           if (replied && toolFailed) refusedAfterReply = false;
           const screenshotParts: ChatContentPart[] = [];
           const normalizeImages = (raw: ChatToolResult): ChatToolResult => {
-            if (raw.images?.length && (imagesRefused || !seesImages(turn))) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
+            if (raw.images?.length && (imagesRefused || options.imageInput?.(model) === false)) { const { images: _dropped, ...rest } = raw; return { ...rest, text: `${rest.text}\n${TEXT_ONLY_SCREENSHOT_NOTE}` }; }
             if (raw.images?.length) { try { assertImageTransport(options.apiUrl); retainImages(raw.images); } catch (error) { throw new ChatToolSessionError(asError(error).message); } }
             return raw;
           };
@@ -896,7 +896,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           }
         }
         active.delete(turn.threadId);
-        emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
+        emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(turn.stepEscalate && model === turn.stepEscalate ? { escalatedModel: model } : {}),
           ...(partialFailure !== undefined && stopReason === "error" && !cleanupFailed && !abort.signal.aborted &&
             !seenCalls.size && !unread.length && !turnEntry.asides.length && !deliveredAsides.length
             ? { [partialProviderFailure]: partialFailure } : {}),
