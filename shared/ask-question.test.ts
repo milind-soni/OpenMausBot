@@ -317,8 +317,10 @@ describe("questionAnswersByQuestion", () => {
 
   it("rejects malformed encoded answers and ignores unasked or ambiguous questions", () => {
     const prefix = "The user answered your questions.\n\nAnswers (JSON):\n";
-    for (const body of ["{", "null", "{}", '[["Which model?",42]]', '[["Which model?","yes","extra"]]']) {
+    for (const body of ["{", "null", "{}", '[["Which model?",42]]', '[["Which model?","yes","extra"]]', '[["Which model?",{"picked":[42]}]]', '[["Which model?",{"picked":["Opus"],"custom":42}]]']) {
       expect(questionAnswersByQuestion(prefix + body, questions.slice(0, 1))).toEqual({});
+      expect(questionAnswersById(prefix + body, questions.slice(0, 1).map((question) => ({ id: "q0", question })))).toEqual({});
+      expect(questionAnswerPartsByQuestion(prefix + body, questions.slice(0, 1))).toEqual({});
     }
     const reply = prefix + JSON.stringify([["Unasked?", "yes"], ["Which model?", ""], ["Which stores?", "Notes\nMore"]]);
     expect(questionAnswersByQuestion(reply, questions)).toEqual({ "Which stores?": "Notes\nMore" });

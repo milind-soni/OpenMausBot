@@ -244,8 +244,13 @@ export interface QuestionAnswerParts {
 
 export type QuestionAnswerInput = readonly string[] | QuestionAnswerParts;
 
-const structuredAnswer = (value: unknown): value is QuestionAnswerParts =>
-  Boolean(value) && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as QuestionAnswerParts).picked);
+const structuredAnswer = (value: unknown): value is QuestionAnswerParts => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const picked = (value as QuestionAnswerParts).picked;
+  if (!Array.isArray(picked) || !picked.every((entry) => typeof entry === "string")) return false;
+  const custom = (value as QuestionAnswerParts).custom;
+  return custom === undefined || typeof custom === "string";
+};
 
 function answerValues(answer: QuestionAnswerInput | undefined): { values: string[]; parts?: QuestionAnswerParts } {
   if (!answer) return { values: [] };
