@@ -5,9 +5,35 @@
 // regurgitate these blocks into the assistant message stream.
 
 const PREAMBLE_REGEX = /^(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n?/gim;
-const SYSTEM_TAG_BLOCK_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*?<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
-const UNCLOSED_SYSTEM_TAG_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*$/gi;
+/** Opens a leaked block: a preamble sentence with its opener, or an opener alone. */
+const BLOCK_START_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
 const ORPHANED_TAG_REGEX = /<\/?SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
+
+/** The end of the first closing tag at or after `from`, or -1. `indexOf` walks the text once, rather than a regex
+ * scanning the rest of the text for every start position. */
+function closingTagEnd(text: string, from: number): number {
+  for (let at = text.indexOf("</SYSTEM_", from); at >= 0; at = text.indexOf("</SYSTEM_", at + 1)) {
+    const tag = /^<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/i.exec(text.slice(at, at + 22));
+    if (tag) return at + tag[0].length;
+  }
+  return -1;
+}
+
+/** Removes each leaked block, opened at its start in turn. An unclosed opener takes the rest of the text. Every opener
+ * is met once: the text is not re-scanned from each of them. */
+function stripSystemTagBlocks(text: string): string {
+  let out = "", at = 0;
+  for (;;) {
+    BLOCK_START_REGEX.lastIndex = at;
+    const start = BLOCK_START_REGEX.exec(text);
+    if (!start) return out + text.slice(at);
+    const end = start.index + start[0].length;
+    const close = closingTagEnd(text, end);
+    if (close < 0) return out + text.slice(at, start.index);
+    out += text.slice(at, start.index);
+    at = close;
+  }
+}
 /** A turn digest as the harness writes it (server/digest.ts), or as a model reworded it. "What I did this run: …" is the
  * bot's own prose. */
 const DIGEST_LINE = /^\[What (?:.+? did in an earlier turn|this run did|(?!(?:I|[Ww]e) did )[^:\n]+? did (?:in this turn|this run|in this run|in earlier turns)): /;
@@ -112,8 +138,7 @@ function stripTeammateReports(text: string): string {
 /** Strips leaked harness system messages and prompt injection preambles from text. */
 export function stripLeakedSystemHarnessMessages(text: string | null | undefined): string {
   if (!text || typeof text !== "string") return "";
-  let result = text.replace(SYSTEM_TAG_BLOCK_REGEX, "");
-  result = result.replace(UNCLOSED_SYSTEM_TAG_REGEX, "");
+  let result = stripSystemTagBlocks(text);
   result = result.replace(PREAMBLE_REGEX, "");
   result = result.replace(ORPHANED_TAG_REGEX, "");
   result = stripDigests(result);
