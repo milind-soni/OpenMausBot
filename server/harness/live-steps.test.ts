@@ -182,6 +182,11 @@ describe("LiveSteps: a long call's sign of life", () => {
 });
 
 describe("outputTail", () => {
+  it("masks a multiline credential before selecting the last two lines", () => {
+    const tail = outputTail("-----BEGIN PRIVATE KEY-----\nfixture-material\n-----END PRIVATE KEY-----");
+    expect(tail).toEqual(["«redacted 16 chars»", "-----END PRIVATE KEY-----"]);
+  });
+
   it("keeps the last two lines as printed: no escape codes, a progress bar at its newest state, capped", () => {
     expect(outputTail("\x1b[32mok\x1b[0m one\nfetching 10%\rfetching 55%\rfetching 90%\n\n")).toEqual(["ok one", "fetching 90%"]);
     const [line] = outputTail("x".repeat(500));

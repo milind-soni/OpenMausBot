@@ -33,6 +33,7 @@ interface Call {
 
 export interface LiveStepsOptions {
   offer(event: ProgressEvent): void;
+  botForThread?(threadId: string): string | undefined;
   /** The local process running the engine of this event's turn, when the engine has one. */
   enginePid(event: Pick<RuntimeEvent, "threadId" | "providerInstanceId">): number | undefined;
   sample?: (pid: number, since: number) => Promise<ProcessSample>;
@@ -45,13 +46,15 @@ export interface LiveStepsOptions {
 const ENV_LINE = /^((?:export |declare -x |set )?[A-Za-z_][A-Za-z0-9_]*=).+$/;
 
 /** The last lines a command printed, as a person would read them: no escape codes, a progress bar at its latest state. */
-export function outputTail(output: string): string[] {
-  return stripVTControlCharacters(output).split(/\r?\n/)
+export function outputTail(output: string, botId?: string): string[] {
+  const text = stripVTControlCharacters(output).split(/\r?\n/)
     .map((line) => (line.split("\r").filter((part) => part.trim()).pop() ?? "").replace(/\p{Cc}/gu, "").trim())
+    .join("\n");
+  return redactSecretsInText(text, botId).split("\n")
     .filter(Boolean)
     .slice(-TAIL_LINES)
     .map((line) => {
-      const safe = redactSecretsInText(line).replace(ENV_LINE, "$1…");
+      const safe = line.replace(ENV_LINE, "$1…");
       return safe.length > TAIL_LINE_MAX ? `${safe.slice(0, TAIL_LINE_MAX - 1)}…` : safe;
     });
 }
@@ -98,7 +101,7 @@ export class LiveSteps {
       return event;
     }
     if ((event.type !== "item.started" && event.type !== "item.updated") || event.itemType !== "tool" || !event.itemId) return event;
-    const step = toolStep(event);
+    const step = toolStep(event, this.opts.botForThread?.(event.threadId));
     if (!step) return event;
     let calls = this.threads.get(event.threadId);
     if (!calls) this.threads.set(event.threadId, (calls = new Map()));
@@ -138,7 +141,9 @@ export class LiveSteps {
     const call = event.itemId ? this.threads.get(event.threadId)?.get(event.itemId) : undefined;
     if (!call || !event.text || call.frame.activity !== "command") return;
     const output = event.whole ? event.text : call.output + event.text;
-    call.output = output.length > OUTPUT_KEPT ? output.slice(-OUTPUT_KEPT) : output;
+    call.output = output.length > OUTPUT_KEPT
+      ? redactSecretsInText(output, this.opts.botForThread?.(event.threadId)).slice(-OUTPUT_KEPT)
+      : output;
     call.outputAt = this.now();
     if (call.tailTimer) return;
     const wait = call.tailSentAt + TAIL_FRAME_MS - this.now();
@@ -156,7 +161,7 @@ export class LiveSteps {
   private sendTail(call: Call): void {
     if (!this.tracked(call)) return;
     call.tailSentAt = this.now();
-    const tail = outputTail(call.output);
+    const tail = outputTail(call.output, this.opts.botForThread?.(call.frame.threadId));
     const noticed = this.now() - call.startedAt >= (this.opts.noticeMs?.() ?? quietNoticeMs());
     const quiet: StepQuiet | undefined = noticed && call.outputAt !== null ? { kind: "output", at: call.outputAt } : call.quiet;
     if (tail.join("\n") === call.tail?.join("\n") && sameQuiet(quiet, call.quiet)) return;

@@ -27,6 +27,22 @@ describe("a question's card, whose answer comes back under the text it showed", 
     expect(consentQuestion("Deploy now?").question).toBe("Deploy now?");
   });
 
+  it("masks credentials before shortening questions and choice labels and maps the displayed label to its value", () => {
+    const secret = "sk-" + "x".repeat(48);
+    const question = "q".repeat(MAX_QUESTION_TEXT - 40) + " " + secret;
+    const label = "l".repeat(109) + " " + secret;
+    const own = userInputQuestion({ question, choices: [label] });
+    const consent = consentQuestion(question);
+    const fields = form({ color: { type: "string", oneOf: [{ const: "blue", title: label }] } })!;
+    const displayed = own.options[0]!.label;
+    expect(displayed).toBe("l".repeat(109) + " «redacted");
+    expect(consent.question).toBe(own.question);
+    expect(own.question).toContain("«redacted");
+    expect(JSON.stringify([own, consent, fields.questions])).not.toContain("sk-x");
+    expect(fields.questions[0]!.options[0]!.label).toBe(displayed);
+    expect(fields.content({ [fields.questions[0]!.question]: displayed })).toEqual({ color: "blue" });
+  });
+
   it("tells fields with the same words apart, however long those are", () => {
     for (const description of ["Date", LONG]) {
       const { questions, content } = form({ from: { type: "string", description }, to: { type: "string", description }, back: { type: "string", description } })!;

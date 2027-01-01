@@ -1,10 +1,13 @@
 import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../../shared/ask-question.ts";
 import { spawnAllowEnv } from "../../bot-box/env.ts";
 import { newId, type DriverCreateInput, type RequestOutcome, type RuntimeEvent } from "../../contracts.ts";
+import { permissionSummary } from "../../harness/event-redaction.ts";
 import { acpReadPaths } from "../../own-file-reads.ts";
 import type { TurnStartClock } from "../../perf/turn-starts.ts";
 import { describeSpawnFailure, spawnCli } from "../../procs.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
+import { redactSecretsInText } from "../../redact.ts";
+import { COMMAND_SUMMARY_MAX } from "../../tool-summary.ts";
 import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts";
 import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
@@ -154,11 +157,14 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       const mcpTitle = !isQuestion && !/^(?:execute|edit|delete|move)$/.test(kind) && typeof toolCall.title === "string" && /^mcp__[\w-]+__[\w.-]+$/.test(toolCall.title) ? toolCall.title : undefined;
       const tool = mcpTitle ?? (kind === "execute" ? "shell" : kind === "edit" ? "edit" : kind || "tool");
       const isShellCommand = !isQuestion && kind === "execute" && !/^mcp(?:__|[.:])/i.test(String(toolCall.title ?? ""));
-      const rawSummary = String(shown.rawInput?.command ?? shown.title ?? tool);
-      const summary = rawSummary.slice(0, isQuestion ? MAX_QUESTION_TEXT : 200) + (!isQuestion && typeof shown.rawInput?.justification === "string" ? `\nReason: ${shown.rawInput.justification.slice(0, 300)}` : "");
-      const questionChoices = isQuestion
-        ? options.flatMap((option) => typeof option.name === "string" && option.name.trim() ? [option.name.trim()] : [])
+      const rawSummary = String(shown.rawInput?.command ?? shown.rawInput?.CommandLine ?? shown.title ?? tool);
+      const justification = shown.rawInput?.justification;
+      const summary = redactSecretsInText(rawSummary, current.turn.botId).slice(0, isQuestion ? MAX_QUESTION_TEXT : COMMAND_SUMMARY_MAX)
+        + (!isQuestion && typeof justification === "string" ? `\nReason: ${redactSecretsInText(justification, current.turn.botId).slice(0, 300)}` : "");
+      const labels = isQuestion
+        ? options.map(({ name }) => typeof name === "string" ? redactSecretsInText(name.trim(), current.turn.botId) : "")
         : [];
+      const questionChoices = labels.filter(Boolean);
       const askQuestions = isQuestion && questionChoices.length
         // An ACP question answers with one of its option ids, never free text.
         ? parseAskQuestions({ questions: [{ question: summary, options: questionChoices, custom: false }] }) ?? undefined
@@ -178,7 +184,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
           ? questionAnswersByQuestion(message ?? "", askQuestions)[askQuestions[0]!.question] ?? message
           : message;
         const named = isQuestion && behavior === "answer"
-          ? options.filter((option) => option.optionId === picked || parseChoices([option.name], 1)?.[0] === picked)
+          ? options.filter((option, index) => option.optionId === picked || parseChoices([labels[index]], 1)?.[0] === picked)
           : [];
         const optionId = behavior === "cancel"
           ? null
@@ -227,7 +233,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
         requestId,
         requestType: isQuestion ? "question" : "permission",
         tool,
-        summary,
+        ...(isQuestion ? { summary } : permissionSummary(tool, rawSummary, summary)),
         ...acpShellRequest(isShellCommand, isQuestion ? undefined : toolCall.rawInput, commandCwd), ...(!isQuestion && acpReadPaths(toolCall) ? { reads: acpReadPaths(toolCall) } : {}),
         requiresExplicitApproval: isShellCommand && (
           toolCall.rawInput?.dangerouslyDisableSandbox === true || toolCall.rawInput?.sandbox_permissions === "require_escalated"

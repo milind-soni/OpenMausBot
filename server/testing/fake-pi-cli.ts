@@ -342,7 +342,7 @@ const streamQuestionSelectTurn = () => {
 const streamQuestionInputTurn = () => {
   send({ type: "agent_start" });
   send({ type: "turn_start" });
-  send({ type: "extension_ui_request", id: "ask-input", method: "input", title: "Which city?" });
+  send({ type: "extension_ui_request", id: "ask-input", method: process.env.FAKE_PI_ASK_METHOD ?? "input", title: process.env.FAKE_PI_ASK_TITLE ?? "Which city?" });
 };
 
 const streamInterleaveTurn = () => {

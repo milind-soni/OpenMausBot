@@ -1,6 +1,7 @@
 // Copilot's questions, its own and those an MCP server puts through it, as OpenMausBot's question card.
 import type { ElicitationContext, UserInputRequest } from "@microsoft/copilot-sdk";
 import { MAX_OPTIONS, MAX_QUESTION_TEXT, MAX_QUESTIONS, pickedOptionLabels, type AskQuestion } from "../../../shared/ask-question.ts";
+import { redactSecretsInText } from "../../../shared/redact.ts";
 
 const MAX_LABEL = 120;
 /** A server's form is not a place to type a credential into. */
@@ -24,12 +25,12 @@ interface Field {
 }
 
 const words = (value: unknown) => typeof value === "string" ? value.trim() : "";
-const asLabel = (text: string) => text.trim().slice(0, MAX_LABEL).trim();
+const asLabel = (text: string) => redactSecretsInText(text.trim()).slice(0, MAX_LABEL).trim();
 
 const CUT = "\n… (too long to show in full)";
 /** A question as its card will show it: an answer comes back under exactly the text that was shown. */
 function asShown(text: string): string {
-  const whole = text.trim();
+  const whole = redactSecretsInText(text.trim());
   return whole.length > MAX_QUESTION_TEXT ? whole.slice(0, MAX_QUESTION_TEXT - CUT.length).trimEnd() + CUT : whole || "GitHub Copilot needs your input";
 }
 
