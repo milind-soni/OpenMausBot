@@ -68,6 +68,12 @@ describe("a rule for how to do one kind of task", () => {
     expect(heldBySkill(["회의 자료는 인쇄해서 나눠 준다"], ["1. 회의 요약은 결정 사항을 먼저 쓴다"])).toBe(false);
   });
 
+  it("keeps Latin terms typed inside a CJK clause and ignores Japanese particles", () => {
+    expect(heldBySkill(["使用JSON格式，保存YAML配置，生成HTML报告"], ["1. 使用XML格式，保存TOML配置，生成PDF报告"])).toBe(false);
+    expect(heldBySkill(["使用JSON格式，保存YAML配置，生成HTML报告"], ["1. 使用JSON格式，保存YAML配置，生成HTML报告"])).toBe(true);
+    expect(heldBySkill(["すべての回答を日本語で書く"], ["# 会議の要約\n1. 会議の要約を日本語で書く"])).toBe(false);
+  });
+
   it("never swallows a preference for every task beside a long skill", () => {
     const long = `${SKILL}\n## Procedure\n${Array.from({ length: 40 }, (_, index) => `${index + 1}. Ask the person which replies, answers, drafts and summaries they want, then write them in plain words and send them.`).join("\n")}\n`;
     expect(heldBySkill(["The person wants replies in English", "please always answer in English"], [long])).toBe(false);
