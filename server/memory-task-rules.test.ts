@@ -51,6 +51,12 @@ describe("a rule for how to do one kind of task", () => {
     expect(heldBySkill(["recaps"], [SKILL])).toBe(false);
   });
 
+  it("keeps opposing instructions and broader rules distinct", () => {
+    expect(heldBySkill(["会議の要約に名前を書かない"], ["会議の要約に名前を書く"])).toBe(false);
+    expect(heldBySkill(["总结邮件时不要列出客户姓名"], ["总结邮件时列出客户姓名"])).toBe(false);
+    expect(heldBySkill(["항상 한국어로 해 주세요"], ["회의 요약은 항상 한국어로 해 주세요"])).toBe(false);
+  });
+
   it("recognizes a CJK task rule a skill already holds", () => {
     const skill = ["# 邮件总结", "", "## Rules (the person's own words)", "1. 每次总结邮件先写结论再列待办", ""].join("\n");
     expect(heldBySkill(["每次总结邮件先写结论再列待办"], [skill])).toBe(true);

@@ -146,25 +146,32 @@ export function createEditUndo(root: string, now: () => number = Date.now) {
       if (value && typeof value === "object" && !Array.isArray(value)) {
         return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry && typeof entry === "object" && now() - (entry as Entry).at <= UNDO_KEEP_MS)) as Record<string, Entry>;
       }
-    } catch { /* no edits kept yet */ }
-    return {};
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    }
+    throw new Error("Invalid edit history");
   };
   const write = (entries: Record<string, Entry>) => {
     mkdirSync(root, { recursive: true });
     writeFileAtomic(file, `${JSON.stringify(entries)}\n`, { mode: 0o600 });
   };
   return {
-    keep(name: string, previous: Workflow, sha256: string): string {
-      const entries = read();
-      const id = randomUUID();
-      entries[id] = { name, previous, sha256, at: now() };
-      write(entries);
-      return id;
+    keep(name: string, previous: Workflow, sha256: string): string | undefined {
+      try {
+        const entries = read();
+        const id = randomUUID();
+        entries[id] = { name, previous, sha256, at: now() };
+        write(entries);
+        return id;
+      } catch {
+        return undefined;
+      }
     },
     take(id: string): { name: string; previous: Workflow; sha256: string } | null {
       const entries = read();
       const entry = entries[id];
-      if (!entry) return null;
+      if (!Object.hasOwn(entries, id) || !entry) return null;
       delete entries[id];
       write(entries);
       return { name: entry.name, previous: entry.previous, sha256: entry.sha256 };

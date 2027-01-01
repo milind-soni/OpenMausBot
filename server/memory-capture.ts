@@ -276,7 +276,7 @@ const STOP_WORDS = new Set(["from", "this", "that", "then", "than", "with", "wha
 const RULE_WORDS = new Intl.Segmenter(undefined, { granularity: "word" });
 /** Japanese particles and endings written in kana alone, and common Chinese function characters: they carry no rule of
  * their own, so two rules that only share them must not look alike. */
-const CJK_FUNCTION_WORD = /^(?:\p{Script=Hiragana}{1,2}|[的了在是和与及或并把被对])$/u;
+const CJK_FUNCTION_WORD = /^(?:\p{Script=Hiragana}{1,2}|[的了在是和与及或并把被对]|해|주세요|하십시오)$/u;
 const CJK_RUNS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 /** Words of four or more letters or digits, as before. Chinese, Japanese and Korean are written without spaces, so a
@@ -310,10 +310,12 @@ export function missedRules(conversations: readonly CaptureBatch[], still: reado
 }
 
 export function heldBySkill(quotes: readonly string[], skillTexts: readonly string[]): boolean {
-  const skills = skillTexts.map(ruleWords);
+  const negative = (text: string) => /不要|不能|禁止|不许|不得|しない|ない|ません|하지\s*마|않|금지/u.test(text);
+  const skills = skillTexts.map((text) => ({ words: ruleWords(text), negative: negative(text) }));
   return quotes.some((quote) => {
     const words = [...ruleWords(quote)];
-    return words.length >= 3 && skills.some((held) => words.filter((word) => held.has(word)).length >= 0.7 * words.length);
+    const negated = negative(quote);
+    return words.length >= 3 && skills.some((held) => held.negative === negated && words.filter((word) => held.words.has(word)).length >= 0.7 * words.length);
   });
 }
 

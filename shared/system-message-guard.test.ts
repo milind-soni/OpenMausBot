@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "./system-message-guard.ts";
 
 describe("system-message-guard", () => {
+  it("preserves replies after mixed-case closers and between two blocks on a line", () => {
+    const text = "The following is a <SYSTEM_MESSAGE>internal</system_message>Actual answer<SYSTEM_NOTIFICATION>note</System_Notification>";
+    expect(stripLeakedSystemHarnessMessages(text)).toBe("Actual answer");
+  });
+
   it("leaves ordinary conversational text alone", () => {
     const text = "Hello! Here is the summary of your task.";
     expect(stripLeakedSystemHarnessMessages(text)).toBe(text);

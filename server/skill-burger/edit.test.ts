@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -72,17 +72,26 @@ describe("decisions the bot stated, made part of the saved burger", () => {
 });
 
 describe("undo of a step edit", () => {
+  it("leaves unreadable history intact when saving an undo fails", () => {
+    const root = mkdtempSync(join(tmpdir(), "burger-edit-undo-"));
+    const file = join(root, "skill-burger-edits.json");
+    writeFileSync(file, "{");
+    expect(createEditUndo(root).keep("sort-mail", base, "sha-1")).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe("{");
+    expect(createEditUndo(file).keep("sort-mail", base, "sha-2")).toBeUndefined();
+  });
+
   it("is kept on disk for a day, so a fresh store on the same library can take it, once", () => {
     const root = mkdtempSync(join(tmpdir(), "burger-edit-undo-"));
     let clock = 1_000;
     const now = () => clock;
     const first = createEditUndo(root, now);
     const id = first.keep("sort-mail", base, "sha-1");
-    expect(createEditUndo(root, now).take(id)).toEqual({ name: "sort-mail", previous: base, sha256: "sha-1" });
-    expect(first.take(id)).toBeNull();
+    expect(createEditUndo(root, now).take(id!)).toEqual({ name: "sort-mail", previous: base, sha256: "sha-1" });
+    expect(first.take(id!)).toBeNull();
 
     const stale = first.keep("sort-mail", base, "sha-2");
     clock += 24 * 60 * 60_000 + 1;
-    expect(createEditUndo(root, now).take(stale)).toBeNull();
+    expect(createEditUndo(root, now).take(stale!)).toBeNull();
   });
 });
