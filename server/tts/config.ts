@@ -4,7 +4,7 @@ import { FISH_TTS_MODELS, fishSynthesisSchema } from "../../shared/fish-voice.ts
 import { CALL_PAUSE_MS_MAX, CALL_PAUSE_MS_MIN } from "../../shared/live-call.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../../shared/voice-playback.ts";
 
-export const voiceProviders = ["elevenlabs", "fish", "system", "chatterbox", "xai", "gemini", "openai", "deepseek", "cartesia"] as const;
+export const voiceProviders = ["elevenlabs", "fish", "system", "chatterbox", "kokoro", "xai", "gemini", "openai", "deepseek", "cartesia"] as const;
 export type VoiceProvider = (typeof voiceProviders)[number];
 const key = z.string().trim().optional();
 
@@ -20,6 +20,9 @@ export const ttsConfigSchema = z.object({
   baseUrl: z.string().trim().max(2048)
     .refine((value) => !value || /^https?:\/\//i.test(value), "the Chatterbox server address must start with http:// or https://").optional(),
   model: z.string().optional(),
+  kokoroUrl: z.string().trim().max(2048)
+    .refine((value) => !value || /^https?:\/\//i.test(value), "the Kokoro server address must start with http:// or https://").optional(),
+  kokoroModel: z.string().trim().max(100).optional(),
   ...hearingConfigShape,
   fishModel: z.enum(FISH_TTS_MODELS).optional(),
   fishSynthesis: fishSynthesisSchema.optional(),

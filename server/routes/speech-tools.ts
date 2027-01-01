@@ -26,7 +26,7 @@ export const SPEECH_MESSAGES = {
 } as const;
 
 const PROVIDER_NAMES: Record<VoiceProvider, string> = {
-  elevenlabs: "ElevenLabs", fish: "Fish Audio", system: "system", chatterbox: "Chatterbox", xai: "Grok",
+  elevenlabs: "ElevenLabs", fish: "Fish Audio", system: "system", chatterbox: "Chatterbox", kokoro: "Kokoro", xai: "Grok",
   gemini: "Gemini", openai: "OpenAI", deepseek: "DeepSeek", cartesia: "Cartesia",
 };
 const EXTENSIONS = [...new Set(Object.values(AUDIO_FORMATS).map((format) => format.extension))];

@@ -112,6 +112,8 @@ export function VoiceSettings({
       ? t("voice.hostLabel", { provider: t("voice.elevenlabs.label") })
       : provider === "chatterbox"
         ? t("voice.hostLabel", { provider: t("voice.chatterboxLabel") })
+        : provider === "kokoro"
+          ? t("voice.hostLabel", { provider: t("voice.kokoroLabel") })
         : provider === "openai" ? t("voice.hostLabel", { provider: "OpenAI" })
           : provider === "deepseek" ? t("voice.hostLabel", { provider: "DeepSeek" })
           : provider === "xai" ? t("voice.grok.host") : t("voice.host");
@@ -142,9 +144,9 @@ export function VoiceSettings({
   useEffect(() => setVoiceQuery(""), [provider]);
 
   useEffect(() => {
-    setServerUrl(tts?.baseUrl ?? "");
+    setServerUrl(provider === "kokoro" ? (tts?.kokoroUrl ?? "") : (tts?.baseUrl ?? ""));
     setModel(tts?.model ?? "");
-  }, [tts?.baseUrl, tts?.model]);
+  }, [provider, tts?.baseUrl, tts?.kokoroUrl, tts?.model]);
 
   // Security: discard the draft on every provider change, and keep it tagged, so one provider's credential never goes
   // to another service.
@@ -267,7 +269,8 @@ export function VoiceSettings({
   };
 
   const saveServer = () => {
-    const savedUrl = tts?.baseUrl?.trim() ?? "";
+    const isKokoro = provider === "kokoro";
+    const savedUrl = (isKokoro ? tts?.kokoroUrl : tts?.baseUrl)?.trim() ?? "";
     const next = serverUrl.trim();
     if (savingServer || (!next && !savedUrl)) return Promise.resolve();
     if (next && !/^https?:\/\//i.test(next)) {
@@ -276,7 +279,8 @@ export function VoiceSettings({
     }
     setSavingServer(true);
     setError(null);
-    return api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { baseUrl: next, model: model.trim() } }) })
+    const patch = isKokoro ? { kokoroUrl: next, kokoroModel: model.trim() } : { baseUrl: next, model: model.trim() };
+    return api("/api/config", { method: "PUT", body: JSON.stringify({ tts: patch }) })
       .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
       .catch((e: Error) => setError(e.message))
       .finally(() => setSavingServer(false));
@@ -297,7 +301,7 @@ export function VoiceSettings({
   const selectedVoice = usesLocalSystem ? deviceVoice : (bot.voice ?? "");
   const ready = usesLocalSystem || (hostConfigured && Boolean(selectedVoice || tts.voice || tts.ready));
   const selectedDescription = voices.find((voice) => voice.id === selectedVoice)?.description;
-  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
+  const providerName = cloudProvider?.name ?? (provider === "xai" ? "Grok" : provider === "chatterbox" ? "Chatterbox" : provider === "kokoro" ? "Kokoro" : provider === "deepseek" ? "DeepSeek" : builtInLabel);
   const everyReply = bot.voiceNoteEveryReply ?? tts?.everyReply === true;
 
   return (
@@ -319,6 +323,8 @@ export function VoiceSettings({
                   ? ` ${t("voice.deepseek.sharedKey")}`
                 : provider === "chatterbox"
                   ? ` ${t("voice.chatterboxShared")}`
+                : provider === "kokoro"
+                  ? ` ${t("voice.kokoroShared")}`
                   : ` ${t("voice.providerShared", { provider: cloudProvider?.name ?? t("voice.provider") })}`}</>}
       </div>
 
@@ -362,6 +368,7 @@ export function VoiceSettings({
               { value: "gemini", label: "Gemini", available: true, span: "col-span-1" },
               { value: "system", label: builtInLabel, available: systemVoicesAvailable, span: "col-span-1" },
               { value: "chatterbox", label: t("voice.chatterboxLocal"), available: true, span: "col-span-1" },
+              { value: "kokoro", label: t("voice.kokoroLocal"), available: true, span: "col-span-1" },
               { value: "deepseek", label: "DeepSeek", available: true, span: "col-span-1" },
               { value: "cartesia", label: "Cartesia", available: true, span: "col-span-1" },
             ] as const).map((option) => (
@@ -465,11 +472,14 @@ export function VoiceSettings({
         </p>
       )}
 
-      {!workspaceConfigurationLocked && provider === "chatterbox" && (
+      {!workspaceConfigurationLocked && (provider === "chatterbox" || provider === "kokoro") && (() => {
+        const isKokoro = provider === "kokoro";
+        const savedLocalUrl = (isKokoro ? tts?.kokoroUrl : tts?.baseUrl)?.trim() ?? "";
+        return (
         <div className="mt-4">
         <div className="mb-1.5 flex items-center gap-2 text-[13px] text-ink-secondary">
           <span className={cn("size-1.5 rounded-full", configured ? "bg-success" : "bg-raised-hover")} />
-          <span>{t("voice.chatterboxServer")}</span>
+          <span>{t(isKokoro ? "voice.kokoroServer" : "voice.chatterboxServer")}</span>
           {configured && <span className="text-[11px] text-success">{t("common.saved")}</span>}
         </div>
         <div className="flex gap-2">
@@ -478,15 +488,15 @@ export function VoiceSettings({
             value={serverUrl}
             onChange={(e) => setServerUrl(e.target.value)}
             onKeyDown={(e) => onEnter(e, () => { void saveServer(); })}
-            placeholder="http://127.0.0.1:4123"
-            aria-label={t("voice.chatterboxAddress")}
+            placeholder={isKokoro ? "http://127.0.0.1:8880" : "http://127.0.0.1:4123"}
+            aria-label={t(isKokoro ? "voice.kokoroAddress" : "voice.chatterboxAddress")}
             autoComplete="off"
             spellCheck={false}
             className="w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
           />
           <button
             onClick={() => void saveServer()}
-            disabled={savingServer || (!serverUrl.trim() && !tts?.baseUrl?.trim())}
+            disabled={savingServer || (!serverUrl.trim() && !savedLocalUrl)}
             className="flex w-[72px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-control py-2 text-[13px] text-ink hover:bg-raised-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             {savingServer ? <Loader2 size={13} className="animate-spin" /> : <><Check size={13} />{t("common.save")}</>}
@@ -497,25 +507,26 @@ export function VoiceSettings({
           value={model}
           onChange={(e) => setModel(e.target.value)}
           onKeyDown={(e) => onEnter(e, () => { void saveServer(); })}
-          placeholder={t("voice.chatterboxModelPlaceholder")}
-          aria-label={t("voice.chatterboxModel")}
+          placeholder={t(isKokoro ? "voice.kokoroModelPlaceholder" : "voice.chatterboxModelPlaceholder")}
+          aria-label={t(isKokoro ? "voice.kokoroModel" : "voice.chatterboxModel")}
           autoComplete="off"
           spellCheck={false}
           className="mt-2 w-full rounded-lg border border-hairline/40 bg-inset px-3 py-2 text-[13px] text-ink placeholder:text-ink-secondary focus:outline-none"
         />
         <div className="mt-1.5 text-[12px] leading-relaxed text-ink-secondary">
-          {t("voice.chatterboxHelp")}{" "}
+          {t(isKokoro ? "voice.kokoroHelp" : "voice.chatterboxHelp")}{" "}
           <a
-            href="https://github.com/resemble-ai/chatterbox"
+            href={isKokoro ? "https://github.com/remsky/Kokoro-FastAPI" : "https://github.com/resemble-ai/chatterbox"}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-accent hover:underline"
           >
-            {t("voice.chatterboxHowTo")}
+            {t(isKokoro ? "voice.kokoroHowTo" : "voice.chatterboxHowTo")}
           </a>
         </div>
         </div>
-      )}
+        );
+      })()}
 
       {!workspaceConfigurationLocked && provider === "gemini" && (
         <label className="mt-4 block text-[13px] text-ink-secondary">
