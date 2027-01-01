@@ -395,7 +395,7 @@ export function brokerHarness(options: { migrations?: number } = {}) {
     REGISTRATION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.registration }) },
     LINK_LIMITER: { limit: async () => ({ success: limits.link }) },
     GROK_LINK: grokLinks.namespace,
-    SESSION_LIMITER: { limit: async () => ({ success: limits.session }) },
+    SESSION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.session }) },
     EVENTS_LIMITER: { limit: async () => ({ success: limits.events }) },
   };
   const background: Promise<unknown>[] = [];
