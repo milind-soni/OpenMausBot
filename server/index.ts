@@ -8110,7 +8110,7 @@ async function beginTurn(
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
       const waitedFor = routines?.waitTenantOf(directRequestOwners.get(threadId)?.automationRunId);
       usageTrace.dispatching(threadId, opts?.coordination ? { node: opts.coordination.id, resumed: opts.coordination.resumed } : waitedFor ? { tenant: waitedFor } : undefined);
-      const comingBackNote = comingBackApplies({ conversations: recallConversations && requestOrigin.kind === "user" && !confined && !guestConfined && !linkLimited, personLine, recoveryRetry: Boolean(opts?.attemptedRecoveryModels?.length || opts?.incidentRetry), memoryEnabled: builtInMemoryOn(bot, threadId), owner: !cloudGuestDriven(threadId) && ownerSent(userMessage.sender) }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring, text: resolvedImages.text, attached: resolvedImages.images.length + resolvedImages.videos.length > 0 || Boolean(userMessage.attachments?.length) }) : "";
+      const comingBackNote = comingBackApplies({ conversations: recallConversations && requestOrigin.kind === "user" && !confined && !guestConfined && !linkLimited, personLine, recoveryRetry: Boolean(opts?.attemptedRecoveryModels?.length || opts?.incidentRetry), memoryEnabled: builtInMemoryOn(bot, threadId), owner: !cloudGuestDriven(threadId) && ownerSent(userMessage.sender), slashCommand: userTurnText.trimStart().startsWith("/") }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring, text: resolvedImages.text, attached: resolvedImages.images.length + resolvedImages.videos.length > 0 || Boolean(userMessage.attachments?.length) }) : "";
       const guidance = [comingBackNote, recallConversations && lookupPersonLine && requestOrigin.kind === "user" && !confined && !guestConfined && !linkLimited && wantsBatches(userMessage.text ?? "") ? [BATCH_NOTE, recalled].filter(Boolean).join("\n\n") : recalled].filter(Boolean).join("\n\n");
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
       const shareNote = skillsHost.shareNote(bot, threadId, Boolean(privateWorkspace)), opensNoFiles = !worksInWorkspace || guestConfined || linkLimited;
@@ -8133,7 +8133,7 @@ async function beginTurn(
         effort,
         variant,
         resumeCursor: dispatchContext.resumeCursor,
-        sessionReset: dispatchContext.sessionReset,
+        sessionReset: dispatchContext.sessionReset, ...(sessionCommands.get(threadId, instanceId).length === 0 ? { republishCommands: true } : {}),
         ...(dispatchContext.recoveryText !== undefined ? { recoveryText: withTurnClock(clock, withRecalled(guidance, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.recoveryText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text)) } : {}),
         transcript,
         system: prompt.text,

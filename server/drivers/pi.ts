@@ -33,8 +33,7 @@ import { applyPiLocalCatalog, fetchPiModels, PI_DRIVER_KIND, PI_EFFORT_LEVELS, P
 import { planPiLaunch, piScopeReadyPath, type PiLaunch } from "./pi-launch.ts";
 import { PiProcess, PiRpcRefusalError, type PiEvent, type PiTurnLink } from "./pi-process.ts";
 import { piSendsCommandsAsTyped, piTurnMessage, piUserWords } from "./pi-prompt.ts";
-import { leadingPiCommand, loadPiCommands, piCommandsWithin, SLASH_TURN_WAIT_MS } from "./pi-commands.ts";
-import { sameSessionCommands } from "./acp/session-commands.ts";
+import { createPiCommandCache, leadingPiCommand, loadPiCommands, piCommandsWithin, SLASH_TURN_WAIT_MS } from "./pi-commands.ts";
 import type { SessionSlashCommand } from "../../shared/runtime-events.ts";
 import { readPiPromptImages } from "./pi-rpc.ts";
 import { piMessageUsage, PiRunUsage, type TurnUsage } from "./pi-usage.ts";
@@ -163,12 +162,9 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       turnId,
       createdAt: new Date().toISOString(),
     });
-    const shownCommands = new Map<string, SessionSlashCommand[]>();
-    const showCommands = (threadId: string, turnId: string, commands: SessionSlashCommand[]) => {
-      const shown = shownCommands.get(threadId);
-      if (shown ? sameSessionCommands(shown, commands) : commands.length === 0) return;
-      if (commands.length) shownCommands.set(threadId, commands);
-      else shownCommands.delete(threadId);
+    const shownCommands = createPiCommandCache();
+    const showCommands = (threadId: string, turnId: string, commands: SessionSlashCommand[], force = false) => {
+      if (!shownCommands.shouldEmit(threadId, commands, force)) return;
       emit({ ...base(threadId, turnId), type: "session.commands", commands });
     };
     const contextWindowOf = (model: SendTurnInput["model"]) => models.options.find((option) => option.id === model)?.contextWindow;
@@ -554,7 +550,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           if (settled) return;
         }
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: next.sessionId, model: next.model });
-        void next.commands.then((commands) => showCommands(threadId, turnId, commands));
+        void next.commands.then((commands) => showCommands(threadId, turnId, commands, !reused || Boolean(turn.republishCommands)));
         const words = piUserWords(turn);
         const command = piSendsCommandsAsTyped(turn) && /^\/\S/.test(words) ? leadingPiCommand(words, await piCommandsWithin(next, SLASH_TURN_WAIT_MS)) : null;
         if (settled) return;

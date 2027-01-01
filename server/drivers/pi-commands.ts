@@ -1,12 +1,33 @@
 // Pi's own slash commands: extension commands, prompt templates and skills. Pi lists them over RPC (`get_commands`,
 // pi-coding-agent docs/rpc-commands.md) and runs one only when a prompt message starts with its `/name`.
 import type { SessionSlashCommand } from "../../shared/runtime-events.ts";
-import { normalizeSlashCommands } from "./acp/session-commands.ts";
+import { normalizeSlashCommands, sameSessionCommands } from "./acp/session-commands.ts";
 import type { PiProcess } from "./pi-process.ts";
 
 const COMMANDS_TIMEOUT_MS = 10_000;
+const MAX_SHOWN_COMMAND_THREADS = 500;
 /** How long a turn that starts with `/` waits for a new process's list before sending its words as they are. */
 export const SLASH_TURN_WAIT_MS = 3_000;
+
+/** Bounded cache of the command list last emitted per thread (matching the host and client 500-thread stores), so a
+ * thread whose entry was evicted from the shared store or whose process restarted publishes its commands again. */
+export function createPiCommandCache(maxThreads = MAX_SHOWN_COMMAND_THREADS) {
+  const shown = new Map<string, SessionSlashCommand[]>();
+  return {
+    shouldEmit(threadId: string, commands: SessionSlashCommand[], force = false): boolean {
+      if (commands.length === 0) return shown.delete(threadId);
+      const prev = shown.get(threadId);
+      shown.delete(threadId);
+      shown.set(threadId, commands);
+      while (shown.size > maxThreads) {
+        const oldest = shown.keys().next().value;
+        if (oldest === undefined) break;
+        shown.delete(oldest);
+      }
+      return force || !prev || !sameSessionCommands(prev, commands);
+    },
+  };
+}
 
 /** Asks a new process for its commands; a pi or fork that refuses or never answers `get_commands` has none. */
 export function loadPiCommands(proc: PiProcess): void {
