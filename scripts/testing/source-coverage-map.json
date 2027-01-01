@@ -77,7 +77,6 @@
   "server/pictures/small-picture-process.ts",
   "server/platform-backup.ts",
   "server/room-folder.ts",
-  "server/routes/antigravity-accounts.ts",
   "server/routes/bot-lifecycle.ts",
   "server/routes/bot-soul-history.ts",
   "server/routes/custom-domain.ts",
