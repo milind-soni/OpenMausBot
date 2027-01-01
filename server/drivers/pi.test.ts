@@ -533,18 +533,36 @@ describe("PiDriver turns (fake CLI)", () => {
       expect(launches()).toBe(before);
     });
 
-    it("finds a /command behind the recall block the harness put first, and sends only the person's words", async () => {
+    it("finds a /command behind recall or unread thread posts via userText and marks the start as slashCommand", async () => {
       const { threadId, send, prompts } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
       await send("hello");
+      const cursor = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
       const recalled = "From earlier conversations:\n- the login diff was reviewed last week";
-      const { turnId } = await instance.adapter.sendTurn({
+      const unreadPost = "[Thread post from Scout]\nBuild finished.\n\n";
+      const started = await instance.adapter.sendTurn({
         threadId,
-        text: `${recalled}\n\n/review the login diff`, recalled, system: "Standing rules.\n\nMemory: likes quiet hours.",
+        text: `${recalled}\n\n${unreadPost}/review the login diff`,
+        recalled,
+        userText: "/review the login diff",
+        system: "Standing rules.\n\nMemory: likes quiet hours.",
         systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
-        resumeCursor: (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId,
+        resumeCursor: cursor,
       });
-      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === started.turnId);
+      expect(started.slashCommand).toBe(true);
       expect(prompts().at(-1)).toBe("/review the login diff");
+
+      const ordinary = await instance.adapter.sendTurn({
+        threadId,
+        text: `${unreadPost}thanks`,
+        userText: "thanks",
+        system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+        resumeCursor: cursor,
+      });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === ordinary.turnId);
+      expect(ordinary.slashCommand).toBeUndefined();
+      expect(prompts().at(-1)).toContain("Build finished.");
     });
 
     it("keeps an unsplit standing prompt in the message, so a /command there goes as before", async () => {
@@ -599,6 +617,20 @@ describe("PiDriver turns (fake CLI)", () => {
       });
       await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
       expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(2);
+
+      // A prestarted replacement reporting no commands still clears stale host entries when sessionCommandsStored is true.
+      recorder.stop();
+      await instance.dispose();
+      await create(undefined, { FAKE_PI_COMMANDS: "[]" });
+      const prestartedThread = "t-pi-prestart-clear-" + randomUUID();
+      const baseTurn = {
+        threadId: prestartedThread, text: "hi", system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+      };
+      expect(await instance.adapter.prestart?.start(baseTurn)).toBe(true);
+      const cleared = await instance.adapter.sendTurn({ ...baseTurn, sessionCommandsStored: true });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === cleared.turnId);
+      expect(recorder.events.filter((e) => e.type === "session.commands")).toMatchObject([{ threadId: prestartedThread, commands: [] }]);
     });
   });
   it("reassembles chunked turn frames from a protocol-v2 runtime", async () => {
