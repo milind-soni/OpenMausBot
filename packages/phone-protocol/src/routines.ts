@@ -116,6 +116,13 @@ export type RoutineDelivery = "brief";
 
 /** Why OpenMausBot paused a routine by itself, after its owner left: no AI of theirs is signed in here any more, they
  * removed every connected app and server, or the plan was cancelled. It turns back on once that changes. */
+/** The failed runs in a row that switched a routine off, when, and the last one's error. */
+export interface RoutineFailurePause {
+  runs: number;
+  at: number;
+  error: string;
+}
+
 export type RoutineHoldCause = "plan_cancelled" | "no_engine" | "no_connections";
 export const ROUTINE_HOLD_CAUSES: readonly RoutineHoldCause[] = ["plan_cancelled", "no_engine", "no_connections"];
 
@@ -269,6 +276,8 @@ export interface Routine {
   warning?: string;
   /** Set while OpenMausBot keeps it paused because its owner left; turning it on or off clears it. */
   heldFor?: RoutineHoldCause;
+  /** Set when OpenMausBot switched the routine off because its runs kept failing; any change to it clears it. */
+  pausedForFailures?: RoutineFailurePause;
   attachments?: RoutineContextAttachment[];
   sourceThreadId?: string;
   /** The computer each run works on, kept from the chat the routine was made in when that chat was set to one.

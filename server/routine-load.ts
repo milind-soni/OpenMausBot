@@ -153,6 +153,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     lastSkippedAt: Number.isSafeInteger(routine.lastSkippedAt) && routine.lastSkippedAt! >= 0 && routine.lastSkippedAt! <= MAX_DATE_MS ? routine.lastSkippedAt : undefined,
     installedPackage: loadInstalledPackage(routine.installedPackage),
     checkedAt: instant(routine.checkedAt),
+    quietAt: instant(routine.quietAt),
     checkTrouble: typeof routine.checkTrouble === "string" && routine.checkTrouble ? routine.checkTrouble.slice(0, 300) : undefined,
     checkTroubleCode: typeof routine.checkTrouble === "string" && routine.checkTrouble && typeof routine.checkTroubleCode === "string" ? routine.checkTroubleCode.slice(0, 80) : undefined,
     signedOut: savedSignedOut.parse(routine.signedOut),
@@ -161,13 +162,28 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     editedAt: instant(routine.editedAt) ?? routine.updatedAt,
     scriptFromChat: routine.scriptFromChat === true || (routine.editedAt === undefined && routine.script && routine.updatedAt !== routine.createdAt) ? true : undefined,
     heldFor: isRoutineHoldCause(routine.heldFor) ? routine.heldFor : undefined,
+    pausedForFailures: routine.enabled ? undefined : loadFailurePause(routine.pausedForFailures),
+    failedInRow: routine.enabled ? loadFailedInRow(routine.failedInRow) : undefined,
     computer: routineComputer(routine.computer, { target, runOn: routine.runOn }),
     script: target === "bot" ? loadScript(routine.script) : undefined,
     scriptRun: target === "bot" && routine.script ? loadScriptRun(routine.scriptRun) : undefined,
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "quietAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "pausedForFailures", "failedInRow", "computer", "useLentComputer", "script", "scriptRun"]));
+}
+
+function loadFailurePause(raw: unknown): Routine["pausedForFailures"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { runs, at, error } = raw as Record<string, unknown>;
+  if (!Number.isSafeInteger(runs) || (runs as number) < 1 || instant(at) === undefined || typeof error !== "string") return undefined;
+  return { runs: runs as number, at: at as number, error: error.slice(0, 500) };
+}
+
+function loadFailedInRow(raw: unknown): Routine["failedInRow"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { runs, at } = raw as Record<string, unknown>;
+  return Number.isSafeInteger(runs) && (runs as number) >= 1 && instant(at) !== undefined ? { runs: runs as number, at: at as number } : undefined;
 }
 
 const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);
