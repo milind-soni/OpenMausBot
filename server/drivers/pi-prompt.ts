@@ -12,10 +12,15 @@ export interface PiTurnMessage {
   message: string;
   /** The receipt to record once pi accepts the prompt. */
   pending: { key: string; receipt: PromptSplitReceipt } | null;
+  /** The message is one of pi's own slash commands, sent as the person typed it: pi runs one only when the message
+   * starts with it. The notes wait for the next turn, so the process's roster stays as it was. */
+  slashCommand?: true;
 }
 
-/** `sessionFile`: the session the prompt lands in, when known; `roster`: the roster the process has now. */
-export function piTurnMessage(turn: SendTurnInput, sessionFile: string | null, roster: string): PiTurnMessage {
+/** `sessionFile`: the session the prompt lands in, when known; `roster`: the roster the process has now; `command`:
+ * the pi slash command the person's words start with, if any. */
+export function piTurnMessage(turn: SendTurnInput, sessionFile: string | null, roster: string, command: string | null = null): PiTurnMessage {
+  if (command) return { message: turn.text, pending: null, slashCommand: true };
   const halves = promptHalves(turn);
   if (halves.stable === null) return { message: turn.system ? `${turn.system}\n\n${turn.text}` : turn.text, pending: null };
   const key = sessionFile ? JSON.stringify([turn.threadId, sessionFile]) : null;

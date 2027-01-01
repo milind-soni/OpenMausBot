@@ -454,6 +454,94 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(instance.adapter.hasSession("t-happy")).toBe(false);
   });
 
+  describe("pi's own slash commands", () => {
+    const COMMANDS = JSON.stringify([
+      { name: "deploy", description: "Ship   the\nbranch", source: "extension", sourceInfo: { path: "/ext/deploy.ts" } },
+      { name: "review", description: "Review a diff", source: "prompt" },
+      { name: "skill:triage", source: "skill" },
+      { name: "Deploy", description: "duplicate", source: "extension" },
+    ]);
+    const listed = [
+      { name: "deploy", description: "Ship the branch" },
+      { name: "review", description: "Review a diff" },
+      { name: "skill:triage", description: "" },
+    ];
+
+    const splitTurns = async (environment: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), "omb-pi-commands-"));
+      const dump = join(dir, "dump.jsonl");
+      await create(undefined, { FAKE_PI_DUMP: dump, ...environment });
+      const threadId = "t-pi-commands-" + randomUUID();
+      const prompts = () => readFileSync(dump, "utf8").split("\n").filter(Boolean)
+        .map((line) => JSON.parse(line) as { prompt?: { message?: string } }).filter((row) => row.prompt).map((row) => row.prompt!.message!);
+      let cursor: string | undefined;
+      const send = async (text: string, systemRoster?: string) => {
+        const { turnId } = await instance.adapter.sendTurn({
+          threadId, text, system: "Standing rules.\n\nMemory: likes quiet hours.", systemStable: "Standing rules.",
+          systemVolatile: "Memory: likes quiet hours.", ...(systemRoster ? { systemRoster } : {}), ...(cursor ? { resumeCursor: cursor } : {}),
+        });
+        const done = await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+        cursor = (recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId) as { sessionId: string }).sessionId;
+        return { message: prompts().at(-1)!, done };
+      };
+      const launches = () => readFileSync(dump, "utf8").split("\n").filter(Boolean).filter((line) => (JSON.parse(line) as { argv?: unknown }).argv).length;
+      return { threadId, send, launches };
+    };
+
+    it("lists them for the chat once, cleaned and without duplicates", async () => {
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      await send("again");
+      const shown = recorder.events.filter((e) => e.type === "session.commands");
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toMatchObject({ threadId, providerInstanceId: "pi-test", commands: listed });
+    });
+
+    it("lists nothing, and keeps the turn's events as they were, when pi has no commands or refuses get_commands", async () => {
+      for (const FAKE_PI_COMMANDS of ["[]", "unsupported"]) {
+        const { send } = await splitTurns({ FAKE_PI_COMMANDS });
+        const { done } = await send("hello");
+        expect(done).toMatchObject({ ok: true, stopReason: "end_turn" });
+        expect(recorder.events.some((e) => e.type === "session.commands")).toBe(false);
+        recorder.stop();
+        await instance.dispose();
+      }
+    });
+
+    it("sends a known /command as typed, and the context and roster notes with the next ordinary turn", async () => {
+      const { send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      expect((await send("/review the login diff", "Team: Maus")).message).toBe("/review the login diff");
+      const context = await send("thanks", "Team: Maus");
+      expect(context.message).toContain("Memory: likes quiet hours.");
+      expect(context.message.endsWith("thanks")).toBe(true);
+      expect((await send("/REVIEW again", "Team: Maus, Scout")).message).toBe("/REVIEW again");
+      const roster = await send("and now", "Team: Maus, Scout");
+      expect(roster.message).toContain("Team: Maus, Scout");
+      expect(roster.message.endsWith("and now")).toBe(true);
+    });
+
+    it("ends a turn pi answered as handled by an extension command, and keeps the process for the next turn", async () => {
+      const { send, launches } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      const { message, done } = await send("/deploy staging");
+      expect(message).toBe("/deploy staging");
+      expect(done).toMatchObject({ ok: true, stopReason: "end_turn" });
+      const before = launches();
+      const next = await send("hi");
+      expect(next.done).toMatchObject({ ok: true, stopReason: "end_turn" });
+      expect(launches()).toBe(before);
+    });
+
+    it("clears the listed commands when the conversation's context is reset", async () => {
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "fresh", sessionReset: true });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      const shown = recorder.events.filter((e) => e.type === "session.commands").map((e) => (e as { commands: unknown[] }).commands.length);
+      expect(shown.slice(0, 2)).toEqual([3, 0]);
+    });
+  });
   it("reassembles chunked turn frames from a protocol-v2 runtime", async () => {
     await create("omp-chunk");
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-omp-chunk", text: "hi" });

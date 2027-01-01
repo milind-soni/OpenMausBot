@@ -7,6 +7,7 @@ import { killCliTree } from "../procs.ts";
 import { appendNative } from "./native.ts";
 import { decodePiFrame, PiRpcChunks, piLineReader, piNativeLogMessage } from "./pi-rpc.ts";
 import type { PiUsage } from "./pi-usage.ts";
+import type { SessionSlashCommand } from "../../shared/runtime-events.ts";
 
 /** pi answered success:false: an explicit refusal from a live runtime, not a transport failure. */
 export class PiRpcRefusalError extends Error {}
@@ -54,6 +55,8 @@ export class PiProcess {
   model: string | null = null;
   /** The team roster the process's system prompt or a later note gave it (prompt-split.ts withRosterNote). */
   roster = "";
+  /** Pi's own slash commands, once the process has listed them. */
+  commands: Promise<SessionSlashCommand[]> = Promise.resolve([]);
   /** Turns that have used the process. A prestarted one no turn has taken yet has none. */
   turns = 0;
   /** Launched to resume a session rather than start one. */
