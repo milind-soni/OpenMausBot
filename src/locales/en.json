@@ -4368,6 +4368,8 @@
   "chat.liveness.outputHours": "last output {count} h ago",
   "chat.liveness.silentMinutes": "nothing new for {count} min",
   "chat.liveness.silentHours": "nothing new for {count} h",
+  "chat.liveness.runningMinutes": "still running, {count} min",
+  "chat.liveness.runningHours": "still running, {count} h",
   "chat.liveness.network": "waiting on the network",
   "chat.liveness.busy": "busy, no output yet",
   "chat.liveness.idle": "idle, no output yet",

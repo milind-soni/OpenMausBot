@@ -2964,6 +2964,8 @@
   "chat.liveness.outputHours": "son çıktı {count} sa önce",
   "chat.liveness.silentMinutes": "{count} dakikadır yeni bir şey yok",
   "chat.liveness.silentHours": "{count} saattir yeni bir şey yok",
+  "chat.liveness.runningMinutes": "hâlâ sürüyor, {count} dk",
+  "chat.liveness.runningHours": "hâlâ sürüyor, {count} sa",
   "chat.liveness.network": "ağı bekliyor",
   "chat.liveness.busy": "meşgul, henüz çıktı yok",
   "chat.liveness.idle": "boşta, henüz çıktı yok",
