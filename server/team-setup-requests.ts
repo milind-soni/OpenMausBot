@@ -14,6 +14,7 @@ import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "./mcp-registry.ts";
 import { redactSecretsInText } from "./redact.ts"; import { chiefLevel } from "./chief-level.ts"; import { defaultBotRefusal } from "./default-bot.ts";
 import type { BotRecord, OptionCardData } from "./store.ts"; import { outsideDepartmentReason, setupChangeCovered } from "./peer-roster.ts";
 import type { TeamSetupFields, TeamSetupOperation, TeamSetupRequest, TeamSetupResult, TeamSetupUndo } from "../shared/team-setup.ts";
+import { teamSetupMascotBody, teamSetupMascotExpression } from "./team-setup-look.ts";
 import {
   applyDepartmentRenames, createTeamSetupDepartments, departmentCardLines, departmentControlCharFree, departmentOpsCovered,
   departmentRenameMap, departmentUndoProblem, hasDepartmentOps, renamedResourcesRevision, rollbackDepartmentRenames, sectionOrderRevision,
@@ -26,7 +27,7 @@ export { createTeamSetupDepartments, type TeamSetupDepartments };
 const section = (value?: string) => value?.trim() || "";
 const teamName = z.string().trim().min(1).max(60).refine(fitsOnOneLine).refine(departmentControlCharFree, "Department names cannot contain control characters").refine((value) => redactSecretsInText(value) === value, "Team names cannot contain credentials");
 const renameTeamSchema = z.object({ from: teamName, to: teamName }).strict();
-const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Department", cwd: "Working folder" };
+const FIELD_LABELS: Record<string, string> = { name: "Name", title: "Title", description: "Description", section: "Department", cwd: "Working folder", mascotBody: "Mascot body", mascotExpression: "Mascot expression" };
 const modelSelectionText = (selection: ModelSelection) =>
   `${selection.instanceId}/${selection.model}${selection.variant ? ` (variant ${selection.variant})` : " (no variant)"}${selection.effort ? ` (effort ${selection.effort})` : ""}`;
 /** One setup may edit a whole department at once (a model switch, an added rule), but each new bot still needs a close review. */
@@ -44,6 +45,8 @@ const fieldsSchema = z.object({
     model: z.string().trim().min(1).max(500),
   }).strict()).max(5, "A bot can have at most five backup AIs").optional(),
   mcpServers: z.array(z.string()).max(MAX_MCP_SERVERS_TOTAL, `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.`).optional(),
+  mascotBody: z.string().nullable().optional(),
+  mascotExpression: z.string().nullable().optional(),
 }).strict();
 /** The card says which execution permission a plan changes when it changes a bot's MCP servers. */
 const touchesMcp = (request: TeamSetupRequest) => request.operations.some((operation) => operation.fields.mcpServers !== undefined);
@@ -108,6 +111,8 @@ export function teamSetupRevision(bot: BotRecord, fields?: TeamSetupFields): str
   if (fields.fallback !== undefined) scope.fallback = bot.fallback ?? [];
   if (fields.chiefOfStaff !== undefined) scope.chiefOfStaff = Boolean(bot.chiefOfStaff);
   if (fields.mcpServers !== undefined) Object.assign(scope, mcpSelectionOf(bot));
+  if (fields.mascotBody !== undefined) scope.mascotBody = bot.mascotBody ?? null;
+  if (fields.mascotExpression !== undefined) scope.mascotExpression = bot.mascotExpression ?? null;
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex");
 }
 
@@ -180,7 +185,7 @@ export class TeamSetupRequestService {
   }
 
   private fields(input: z.infer<typeof fieldsSchema>, current?: BotRecord): TeamSetupFields {
-    const { section: targetSection, modelSelection, fallback, chiefOfStaff, cwd: rawCwd, mcpServers, ...profile } = input;
+    const { section: targetSection, modelSelection, fallback, chiefOfStaff, cwd: rawCwd, mcpServers, mascotBody: rawBody, mascotExpression: rawExpression, ...profile } = input;
     const safe = Object.fromEntries(Object.entries(profile).map(([key, value]) => [key, redactSecretsInText(value!)]));
     const parsed = parseBotProfilePatch(safe, true);
     if (!parsed.ok) throw new TeamSetupError(parsed.error);
@@ -220,6 +225,20 @@ export class TeamSetupRequestService {
         if (problem) throw new TeamSetupError(`MCP server ${JSON.stringify(name)}: ${problem}`);
       }
       result.mcpServers = names;
+    }
+    if (rawBody !== undefined) {
+      if (rawBody === null) result.mascotBody = null;
+      else {
+        try { result.mascotBody = teamSetupMascotBody(rawBody); }
+        catch (error) { throw new TeamSetupError(error instanceof Error ? error.message : "invalid mascotBody"); }
+      }
+    }
+    if (rawExpression !== undefined) {
+      if (rawExpression === null) result.mascotExpression = null;
+      else {
+        try { result.mascotExpression = teamSetupMascotExpression(rawExpression); }
+        catch (error) { throw new TeamSetupError(error instanceof Error ? error.message : "invalid mascotExpression"); }
+      }
     }
     return result;
   }
@@ -446,7 +465,8 @@ export class TeamSetupRequestService {
     if (!request.deletion) {
       if (request.operations.length) lines.push("\nDefault models apply to groups and new threads. Every existing thread keeps its current model and permissions.");
       if (request.operations.some((operation) => operation.action === "create")) {
-        lines.push(`New bots stay owner-owned after creation: the same connected apps as @${chief.name}, the workspace's default access level, a private workspace by default, avatar untouched.`);
+        const lookNamed = request.operations.some((operation) => operation.action === "create" && (operation.fields.mascotBody !== undefined || operation.fields.mascotExpression !== undefined));
+        lines.push(`New bots stay owner-owned after creation: the same connected apps as @${chief.name}, the workspace's default access level, a private workspace by default, ${lookNamed ? "built-in look as named in this setup, custom picture unchanged" : "avatar untouched"}.`);
       }
       if (request.operations.length) lines.push(touchesMcp(request) ? "Other execution permissions are unchanged." : "Existing execution permissions are unchanged.");
     }
@@ -703,6 +723,7 @@ export class TeamSetupRequestService {
       for (const key of Object.keys(operation.fields) as Array<keyof TeamSetupFields>) {
         if (key === "cwd") continue;
         if (key === "fallback") fields.fallback = structuredClone(bot.fallback ?? []);
+        else if (key === "mascotBody" || key === "mascotExpression") fields[key] = bot[key] ?? null;
         else fields[key] = key === "section" ? section(bot.section) : key === "chiefOfStaff" ? Boolean(bot.chiefOfStaff) : structuredClone(bot[key]) ?? "";
       }
       const teams = operation.fields.chiefOfStaff !== undefined ||
@@ -774,9 +795,16 @@ export class TeamSetupRequestService {
       const { fields, picks } = this.serversBack(entry, bot);
       return mcpSelectionRevision({ mcpServers: Array.isArray(fields.mcpServers) ? fields.mcpServers : undefined, mcpOptIns: picks }) === mcpSelectionRevision(bot);
     });
+    const lookMoved = (id: string) => {
+      const bot = this.options.store.bot(id);
+      const applied = request.operations.find((operation) => operation.botId === id)?.fields;
+      if (!bot || !applied) return false;
+      return (applied.mascotBody !== undefined && (bot.mascotBody ?? null) !== applied.mascotBody)
+        || (applied.mascotExpression !== undefined && (bot.mascotExpression ?? null) !== applied.mascotExpression);
+    };
     const changed = (ids: string[]) => ids.some((id) => {
       const bot = this.options.store.bot(id);
-      return !bot || teamSetupRevision(bot) !== revisions[id] || (selections?.[id] !== undefined && mcpSelectionRevision(bot) !== selections[id] && !serversAreBack(bot)) || (created.includes(id) &&
+      return !bot || teamSetupRevision(bot) !== revisions[id] || lookMoved(id) || (selections?.[id] !== undefined && mcpSelectionRevision(bot) !== selections[id] && !serversAreBack(bot)) || (created.includes(id) &&
         ((bot.tasks?.length ?? 1) > 1 || this.options.store.messagesFor(bot.threadId).some((line) => line.role === "user")));
     });
     const ids = Object.keys(revisions);

@@ -1,3 +1,4 @@
+import type { BotBodyId } from "./bot-body.ts";
 import type { ModelSelection } from "./wire.ts";
 
 export interface TeamSetupFields {
@@ -14,6 +15,10 @@ export interface TeamSetupFields {
   chiefOfStaff?: boolean;
   /** Update only: the bot's MCP servers by name. Applies like the plan's other changes. */
   mcpServers?: string[];
+  /** Built-in body id. A custom picture stays unless the owner asked to replace it. */
+  mascotBody?: BotBodyId | null;
+  /** Built-in expression. */
+  mascotExpression?: string | null;
 }
 
 export interface TeamSetupOperation {

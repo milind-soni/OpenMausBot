@@ -103,7 +103,7 @@ describe("what a Chief of Staff reads about its team", () => {
       teams: ["Work"],
       bots: [
         { id: "chief", section: "Work", chiefOfStaff: true },
-        { id: "writer", title: "Writer", section: "Work", chiefOfStaff: false, modelSelection: { instanceId: "claude", model: "sonnet" }, fallback: [{ instanceId: "codex", model: "gpt-fixture" }] },
+        { id: "writer", title: "Writer", section: "Work", chiefOfStaff: false, modelSelection: { instanceId: "claude", model: "sonnet" }, fallback: [{ instanceId: "codex", model: "gpt-fixture" }], mascotBody: null, mascotExpression: null, picture: false },
       ],
       instances: [{ instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude", state: "available", effortLevels: ["low", "high"] }],
     });
