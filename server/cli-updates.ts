@@ -492,7 +492,7 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
         const group = liveJob(key)?.group;
         return group && !off?.has(group.plan.driverKind) ? [group] : [];
       });
-      return [...found, ...ended].flatMap((group) => rowOf(group) ?? []);
+      return [...found.filter((group) => !off?.has(group.plan.driverKind)), ...ended].flatMap((group) => rowOf(group) ?? []);
     },
     async start(key) {
       const group = groups().find((one) => one.key === key);

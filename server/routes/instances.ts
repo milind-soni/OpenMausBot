@@ -569,7 +569,11 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           }
           if (!instance.openSignInTerminal) return json(res, 400, { error: "This account does not sign in with Terminal." });
           await readBody(req, 4096);
-          await instance.openSignInTerminal();
+          const current = registry.get(instanceId);
+          if (!current?.openSignInTerminal) return json(res, 404, { error: "unknown instance" });
+          const disabled = disabledEngineRefusal(current.driverKind, cfg);
+          if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
+          await current.openSignInTerminal();
           registry.forgetSnapshots();
           return json(res, 200, { ok: true });
         }
@@ -651,7 +655,7 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       claudeUpdatesInFlight.add(target.cli);
       try {
         const cli = target.cli;
-        const result = await appUpdateLock.run(() => updateClaudeCli(cli, cliProbeEnvironment()));
+        const result = await appUpdateLock.run(() => updateClaudeCli(cli, cliProbeEnvironment(), undefined, undefined, () => isEngineDisabled("claudeAgent", cfg)));
         resetPathCache();
         return json(res, 200, { ok: true, version: result.version });
       } catch (error) {

@@ -542,6 +542,30 @@ describe("instance routes refuse mutations and probes for disabled engines", () 
     };
   }
 
+  it("opens no sign-in Terminal for an engine disabled while the request body was read", async () => {
+    const cfg: AppConfig = {};
+    bindDisabledEngines(() => cfg);
+    const openSignInTerminal = vi.fn(async () => {});
+    const deps = instanceDeps(cfg, vi.fn(async () => ({ ok: true })));
+    const live = { instanceId: "claude", driverKind: "claudeAgent", openSignInTerminal };
+    deps.registry = { ...deps.registry, get: ((id: string) => (id === "claude" && !cfg.disabledEngines ? live : null)) as never };
+    const routes = createInstanceRoutes({ ...deps, env: {}, teamHomes: () => false });
+    const reply = await new Promise<{ status: number; body: Record<string, unknown> }>((resolve) => {
+      void routes({
+        req: { headers: { "content-type": "application/json" }, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage,
+        res: { setHeader: () => {} } as unknown as ServerResponse,
+        url: new URL("http://127.0.0.1/api/instances/claude/auth/terminal"),
+        path: "/api/instances/claude/auth/terminal",
+        method: "POST",
+        auth: { kind: "loopback", scopes: ["admin", "client"], desktopViewer: true } as RouteContext["auth"],
+        json: (_res, status, payload) => { resolve({ status, body: payload as Record<string, unknown> }); return true; },
+        readBody: async () => { cfg.disabledEngines = ["claudeAgent"]; return {}; },
+      });
+    });
+    expect(reply.status).not.toBe(200);
+    expect(openSignInTerminal).not.toHaveBeenCalled();
+  });
+
   it("rechecks the disable switch after a slow request body arrives", async () => {
     const cfg: AppConfig = {};
     bindDisabledEngines(() => cfg);

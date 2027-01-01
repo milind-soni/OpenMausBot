@@ -108,7 +108,9 @@ export async function updateClaudeCli(
   env: NodeJS.ProcessEnv,
   execute: ExecCli = execCli,
   own: AppCopy = appCopy,
+  disabled: () => boolean = () => false,
 ): Promise<{ version: string }> {
+  if (disabled()) throw new Error("Claude is disabled, so it was not updated.");
   if (own.owns(cli)) {
     try {
       await own.reinstall(cli, env);
@@ -131,6 +133,7 @@ export async function updateClaudeCli(
     }
   }
 
+  if (disabled()) throw new Error("Claude was disabled during the update, so its new version was not checked.");
   try {
     const stdout = await run(execute, cli, ["--version"], {
       env,

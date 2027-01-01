@@ -199,6 +199,12 @@ describe("createCliUpdates", () => {
     expect(await updates.rows()).toEqual([]);
   });
 
+  it("offers no update for an AI disabled while the registry was being asked", async () => {
+    const off = new Set<string>();
+    const { updates } = harness({ disabled: () => off, latest: async () => { off.add("claudeAgent"); return "2.1.300"; } });
+    expect(await updates.rows({ fresh: true })).toEqual([]);
+  });
+
   it("runs no command once its AI is disabled while the update closes its processes", async () => {
     const off = new Set<string>();
     let resume!: () => void;
