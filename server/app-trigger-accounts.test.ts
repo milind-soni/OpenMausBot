@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -262,6 +262,23 @@ describe("accountReplaced", () => {
     expect(await triggers.accountReplaced("gmail", sales, again)).toEqual([]);
     expect(await manager().restore(saved.id)).toMatchObject({ accountId: again.id, accountLabel: "sales", remote: { state: "active" } });
     expect(watched()).toEqual([{ account: again.id, on: true, config: { query: "from:acme.com" } }]);
+  });
+
+  it("is still to be done after the automations couldn't be read or saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const saved = await automation(manager()), kept = readFileSync(fileOf()), again = signsInAgain("sales team");
+    writeFileSync(fileOf(), "{ not json");
+    await expect(manager().accountReplaced("gmail", sales, again)).rejects.toThrow("could not be read");
+
+    writeFileSync(fileOf(), kept);
+    const triggers = manager();
+    rmSync(fileOf());
+    mkdirSync(join(fileOf(), "in its place"), { recursive: true });
+    await expect(triggers.accountReplaced("gmail", sales, again)).rejects.toThrow();
+    expect(triggers.get(saved.id)).toEqual(saved);
+    rmSync(fileOf(), { recursive: true });
+    expect(await triggers.accountReplaced("gmail", sales, again)).toEqual([saved.id]);
+    expect(manager().get(saved.id)).toMatchObject({ accountId: again.id, accountLabel: "sales team" });
   });
 
   it("does nothing a second time, or for an account no automation is on", async () => {

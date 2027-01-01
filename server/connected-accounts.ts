@@ -103,6 +103,11 @@ export function createConnectedAccounts(file: string, now: () => number = Date.n
     return [...new Set([...(arrived.alias ? again : oneOf(again)), ...removed, ...exchanged, ...only])];
   }
 
+  /** The account it goes on as: the last one the person signed in to in its place, or itself. */
+  const latest = (id: string): string => {
+    const successor = known.get(id)?.successor;
+    return successor === undefined ? id : latest(successor);
+  };
   const signedOut = (): KnownAccount[] => [...known.values()].filter((one) => one.signedOutAt !== undefined && one.goneAt === undefined && one.successor === undefined);
 
   return {
@@ -118,8 +123,8 @@ export function createConnectedAccounts(file: string, now: () => number = Date.n
       const next = new Map(begins ? [] : known), ended: string[] = [], working: string[] = [], listed = new Set<string>();
       for (const [app, service] of Object.entries(read.services)) for (const { id, alias, status } of service.accounts ?? []) {
         listed.add(id);
-        // A list that came up short can be without the labels.
-        if (!read.complete && !next.has(id)) continue;
+        // A list that came up short can be without the labels, and without another new one that could be the one signed in to again.
+        if (!read.complete && !next.get(id)?.worked) continue;
         const { goneAt: _gone, alias: kept, ...was }: KnownAccount = next.get(id) ?? { id, app };
         const name = givenLabel(alias) ?? (read.complete ? undefined : kept), one: KnownAccount = { ...was, ...(name ? { alias: name } : {}) };
         if (accountWorks(status)) {
@@ -169,6 +174,7 @@ export function createConnectedAccounts(file: string, now: () => number = Date.n
       return over;
     },
     account: (id: string): KnownAccount | undefined => known.get(id),
+    latest,
     apps: (): string[] => [...new Set([...known.values()].map((one) => one.app))],
     /** The accounts of an app that work, as last read. */
     working: (app: string): KnownAccount[] => [...known.values()].filter((one) => one.app === app && works(one)),
@@ -177,9 +183,9 @@ export function createConnectedAccounts(file: string, now: () => number = Date.n
     /** Those of them the person has not heard of. */
     toTell: (): KnownAccount[] => signedOut().filter((one) => one.toldAt === undefined || (one.signedOutAt! > one.toldAt && now() - one.toldAt >= TELL_AGAIN_MS)),
     told(ids: readonly string[]): void { change(ids, { toldAt: now() }); },
-    /** What still has to go on with another account, in the order it happened. */
+    /** What still has to go on with another account. Each goes to the latest, so their order does not matter. */
     successions: (): Succession[] => [...known.values()].flatMap((one) => {
-      const to = one.successor && !one.carried ? known.get(one.successor) : undefined;
+      const to = one.successor && !one.carried ? known.get(latest(one.id)) : undefined;
       return to ? [{ app: one.app, from: one.id, to: { id: to.id, ...(to.alias ? { alias: to.alias } : {}) } }] : [];
     }),
     carried(from: string): void { change([from], { carried: true }); },

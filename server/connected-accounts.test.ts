@@ -272,6 +272,16 @@ describe("an account the person signed in to again", () => {
     expect(accounts.successions()).toEqual([]);
   });
 
+  it("is not chosen from a list that came up short, which can be without another one that could be it", () => {
+    const { accounts, read } = signedOut();
+    accounts.removed("gmail", "ca_old");
+    accounts.saw(read({ gmail: [{ id: "ca_work", alias: "Work", status: "INITIATED" }, { id: "ca_home", alias: "Private", status: "INITIATED" }] }));
+    expect(accounts.saw(read({ gmail: [active("ca_work")] }, { complete: false })).works).toEqual([]);
+    expect(accounts.successions()).toEqual([]);
+    expect(ids(accounts.saw(read({ gmail: [active("ca_work", "Work"), active("ca_home", "Private")] })).works)).toEqual(["ca_work", "ca_home"]);
+    expect(accounts.successions()).toEqual([]);
+  });
+
   it("is another one when that removal is long ago", () => {
     const { accounts, read, clock } = signedOut();
     accounts.removed("gmail", "ca_old");
@@ -352,7 +362,9 @@ describe("an account the person signed in to again", () => {
     accounts.saw(read({ gmail: [expired("ca_2")] }));
     expect(ids(accounts.toTell())).toEqual(["ca_2"]);
     accounts.saw(read({ gmail: [active("ca_3")] }));
-    expect(accounts.successions().map(({ from, to }) => [from, to.id])).toEqual([["ca_old", "ca_2"], ["ca_2", "ca_3"]]);
+    expect(accounts.successions().map(({ from, to }) => [from, to.id])).toEqual([["ca_old", "ca_3"], ["ca_2", "ca_3"]]);
+    accounts.carried("ca_2");
+    expect(accounts.successions().map(({ from, to }) => [from, to.id])).toEqual([["ca_old", "ca_3"]]);
   });
 });
 

@@ -109,16 +109,12 @@ export function createSignedOutApps(deps: SignedOutAppsDeps & SignedOutAppsPlace
       deps.routines()?.setSignedOut(id, { app: account.app, name: another ? labelled(name, account) : name, ...(another ? { account: account.id } : {}) });
     }
   }
-  const latest = (id: string): string => {
-    const successor = accounts.account(id)?.successor;
-    return successor === undefined ? id : latest(successor);
-  };
   const marks = () => (deps.routines()?.listRoutines() ?? []).flatMap(({ id, botId, signedOut }) => (signedOut ?? []).map(({ app, account }) => ({ id, botId, app, account })));
   /** Until their app works for them again. */
   function unmark(): void {
     for (const { id, botId, app, account } of marks()) {
       const working = needs.usable(botId, app);
-      if (account ? working.some((one) => one.id === latest(account)) : working.length) deps.routines()?.clearSignedOut(id, app, true);
+      if (account ? working.some((one) => one.id === accounts.latest(account)) : working.length) deps.routines()?.clearSignedOut(id, app, true);
     }
   }
   /** Nobody signs in to it again. */

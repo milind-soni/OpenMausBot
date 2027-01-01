@@ -390,14 +390,20 @@ export class AppTriggerManager {
   /** The person signed `from` in again, which made another connected account, `to`. Every automation on `from` whose bot
    *  may use `to` goes on with it, and so does a deleted one that can still be brought back. Answers the ids it moved,
    *  without the deleted ones. Reconciliation removes the copies on `from`, and finishes what the service could not be
-   *  reached for. */
+   *  reached for. Throws when it was not saved: then nothing is moved, and it is to be tried again. */
   accountReplaced(app: string, from: string, to: TriggerAccount): Promise<string[]> {
     return this.exclusive(async () => {
+      this.assertWritable();
       const goesOn = (trigger: StoredTrigger) => trigger.app === app && trigger.accountId === from && this.botMayUse(trigger.botId, app, to.id);
       const moved = this.triggers.filter(goesOn), deleted = this.deleted.map((entry) => entry.trigger).filter(goesOn);
       if (from === to.id || moved.length + deleted.length === 0) return [];
-      for (const trigger of [...moved, ...deleted]) switchAccount(trigger, to);
-      this.save();
+      const before = [...moved, ...deleted].map((trigger) => ({ trigger, was: { ...trigger } }));
+      for (const { trigger } of before) switchAccount(trigger, to);
+      try { this.save(); }
+      catch (error) {
+        for (const { trigger, was } of before) { delete trigger.accountLabel; Object.assign(trigger, was); }
+        throw error;
+      }
       for (const trigger of moved) this.emitTrigger(trigger);
       for (const trigger of moved) {
         try { await this.bind(trigger); await this.applyEnabled(trigger.remote.triggerId); }
