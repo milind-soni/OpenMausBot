@@ -32,7 +32,7 @@ describe("Droid browser sign-in", () => {
     const droid = await droidFixture({ profile: "pair", settings: { modelFavorites: ["second"] } });
     const { instance, factory, home, calls } = droid;
     try {
-      expect(instance.authenticationMethod).toBe("browser");
+      expect(instance.authenticationMethod).toBe("browser-url");
       expect(calls("authenticate")).toEqual([]);
       const started = await instance.startAuthentication!();
       expect(started.phase).toBe("waiting");

@@ -372,7 +372,7 @@ const support: AcpSupport = {
     }
   },
   modelVariants: true,
-  resolveTurnModel: (model, env, catalog) => ensureDroidInjectModel(model ?? catalog.default, env),
+  resolveTurnModel: (model, env) => (model ? ensureDroidInjectModel(model, env) : model),
   applyTurnEnv: (env, { requestedModel }) => {
     applyDroidLocalAuthEnv(env, requestedModel);
   },
@@ -384,11 +384,8 @@ const support: AcpSupport = {
       await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
       applied?.accepted("sessionMode", modeId);
     }
-    if (!configOptions.some((option) => option?.id === "model")) {
-      const modelId = turn.model ?? MODELS.default;
-      if (currentModelId !== modelId) {
-        await applySetting(request, "session/set_model", { sessionId, modelId }, `model "${modelId}"`);
-      }
+    if (!configOptions.some((option) => option?.id === "model") && turn.model && currentModelId !== turn.model) {
+      await applySetting(request, "session/set_model", { sessionId, modelId: turn.model }, `model "${turn.model}"`);
     }
   },
 
