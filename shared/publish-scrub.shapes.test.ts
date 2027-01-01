@@ -62,4 +62,9 @@ describe("the publish scrubber's secret shapes", () => {
       " or omw_" + "b".repeat(42) + " and ommon_settings_for_the_monitoring_dashboard_page";
     expect(scrubText(text).text).toBe(text);
   });
+
+  it("leaves names of the AP2 payments protocol, which start like a Murf AI key, alone", () => {
+    const text = "Call ap2_payment_v2_mandate_handler, then ap2_checkout_2027_01_02_final or ap2_payment-mandate-handler-v2.";
+    expect(scrubText(text)).toMatchObject({ text, counts: { secrets: 0 } });
+  });
 });

@@ -140,8 +140,9 @@ describe("buildDiagnosticsReport", () => {
   });
 
   it("masks a bare Murf AI key", () => {
-    const key = `ap2_${"a1".repeat(4)}-${"b2".repeat(6)}`;
-    expect(redactSecretsInLine(`murf ${key} done`)).not.toContain(key);
+    const key = `ap2_${"3f0c2b1e"}-9d1a-4c55-8a51-0a3a6f1e2b7c`;
+    expect(redactSecretsInLine(`murf ${key} done`)).not.toContain("9d1a");
+    expect(redactSecretsInLine("ap2_payment_v2_mandate_handler")).toBe("ap2_payment_v2_mandate_handler");
   });
 
   it("masks long-term and temporary AWS access key ids", () => {
