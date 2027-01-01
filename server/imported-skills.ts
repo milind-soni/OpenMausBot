@@ -14,7 +14,7 @@ import {
   readSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import path, { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 import { rankSkills } from "../shared/skill-fit.ts";
@@ -612,20 +612,126 @@ function linkDirectory(root: string, relative: string, create: boolean): string 
   return at;
 }
 
-const comparableEntry = (path: string) => {
-  const resolved = resolve(path);
-  const leaf = basename(resolved);
-  return join(comparable(dirname(resolved)), process.platform === "win32" ? leaf.toLowerCase() : leaf);
-};
+function stripExtendedPrefix(value: string, win32: boolean): string {
+  if (!win32) return value;
+  if (/^\\\\\?\\unc\\/i.test(value)) return `\\\\${value.slice(8)}`;
+  return value.startsWith("\\\\?\\") ? value.slice(4) : value;
+}
 
-/** The link text only, never followed. Returns the comparable target if it points into a managed skills store. */
+function isDriveRelative(value: string, win32: boolean): boolean {
+  return win32 && /^[a-z]:(?![\\/])/i.test(value);
+}
+
+function resolveExistingDir(
+  dir: string,
+  realpath: (p: string) => string,
+  isDirectory: (p: string) => boolean,
+  pathOps: typeof path,
+  win32: boolean,
+): string | null {
+  const cleaned = stripExtendedPrefix(dir, win32);
+  if (!cleaned || isDriveRelative(cleaned, win32)) return null;
+  const resolved = pathOps.resolve(cleaned);
+  const tail: string[] = [];
+  let cur = resolved;
+  for (;;) {
+    try {
+      const real = stripExtendedPrefix(realpath(cur), win32);
+      if (!isDirectory(real)) return null;
+      return tail.length ? pathOps.join(real, ...tail.reverse()) : real;
+    } catch {
+      const next = pathOps.dirname(cur);
+      if (next === cur) return resolved;
+      tail.push(pathOps.basename(cur));
+      cur = next;
+    }
+  }
+}
+
+/** Resolves a skill link target physically through existing parent directories without collapsing `..` across symlinks
+ * or following the leaf itself. */
+export function resolveSkillTargetPath(
+  target: string,
+  base?: string,
+  options: { realpath?: (p: string) => string; isDirectory?: (p: string) => boolean; pathOps?: typeof path; win32?: boolean } = {},
+): string | null {
+  const realpath = options.realpath ?? realpathSync.native;
+  const isDirectory = options.isDirectory ?? ((p: string) => statSync(p).isDirectory());
+  const pathOps = options.pathOps ?? path;
+  const win32 = options.win32 ?? process.platform === "win32";
+  const cleaned = stripExtendedPrefix(target, win32);
+  if (!cleaned || isDriveRelative(cleaned, win32)) return null;
+
+  let cur: string;
+  let rest: string;
+  if (pathOps.isAbsolute(cleaned)) {
+    const { root } = pathOps.parse(cleaned);
+    if (win32 && (root === "\\" || root === "/")) {
+      const resolvedBase = resolveExistingDir(base ?? process.cwd(), realpath, isDirectory, pathOps, win32);
+      if (!resolvedBase) return null;
+      cur = pathOps.parse(resolvedBase).root;
+    } else {
+      cur = root;
+    }
+    try { cur = stripExtendedPrefix(realpath(cur), win32); } catch {}
+    rest = cleaned.slice(root.length);
+  } else {
+    const resolvedBase = resolveExistingDir(base ?? process.cwd(), realpath, isDirectory, pathOps, win32);
+    if (!resolvedBase) return null;
+    cur = resolvedBase;
+    rest = cleaned;
+  }
+
+  const parts = rest.split(win32 ? /[\\/]+/ : /\/+/).filter(Boolean);
+  while (parts.length > 1 && parts[parts.length - 1] === ".") parts.pop();
+  if (parts.length === 0) return win32 ? cur.toLowerCase() : cur;
+
+  let missing = 0;
+  for (const seg of parts.slice(0, -1)) {
+    if (seg === ".") continue;
+    if (seg === "..") {
+      if (missing > 0) return null;
+      cur = pathOps.dirname(cur);
+      continue;
+    }
+    cur = pathOps.join(cur, seg);
+    if (missing === 0) {
+      try {
+        cur = stripExtendedPrefix(realpath(cur), win32);
+      } catch {
+        missing = 1;
+        continue;
+      }
+      try {
+        if (!isDirectory(cur)) return null;
+      } catch {
+        missing = 1;
+      }
+    } else {
+      missing += 1;
+    }
+  }
+
+  const leaf = parts[parts.length - 1]!;
+  if (leaf === "..") {
+    if (missing > 0) return null;
+    cur = pathOps.dirname(cur);
+  } else if (leaf !== ".") {
+    cur = pathOps.join(cur, leaf);
+  }
+  const normalized = stripExtendedPrefix(cur, win32);
+  return win32 ? normalized.toLowerCase() : normalized;
+}
+
+/** The link text only, never followed. Returns the resolved target if it points into a managed skills store. */
 function managedSkillLinkTarget(link: string, name: string, base = dirname(link), dataDir: string = DATA_DIR): string | null {
   try {
     if (!lstatSync(link).isSymbolicLink()) return null;
-    const target = comparableEntry(resolve(base, readlinkSync(link).replace(/^\\\\\?\\/, "")));
+    const target = resolveSkillTargetPath(readlinkSync(link), base);
+    if (!target) return null;
     const roots = [IMPORTED_SKILLS_DIR, join(dataDir, "workspace-skills", "skills")];
     if (dataDir !== DATA_DIR) roots.push(join(dataDir, "imported-skills"));
-    return roots.some((root) => target === comparableEntry(join(root, name))) ? target : null;
+    return roots.some((root) => target === resolveSkillTargetPath(join(root, name))) ? target : null;
   } catch {
     return null;
   }
@@ -678,7 +784,7 @@ export function syncImportedSkillLinks(
       const current = managedSkillLinkTarget(link, name, dir, dataDir);
       if (!current) continue;
       const desired = wanted.get(name);
-      if (desired && current === comparableEntry(desired)) wanted.delete(name);
+      if (desired && current === resolveSkillTargetPath(desired)) wanted.delete(name);
       else removeLink(botId, link, name, dataDir);
     }
     for (const [name, target] of wanted) {
