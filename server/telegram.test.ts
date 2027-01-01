@@ -38,6 +38,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   const send = vi.fn((text: string) => { sent.push(text); return ok(true); });
   const rich = vi.fn((_markdown: string) => error(400));
   const offsets: number[] = [];
+  const updates: unknown[] = [];
   const request: typeof fetch = async (url, init) => {
     const data = JSON.parse(String(init!.body));
     switch (String(url).split("/").at(-1)) {
@@ -49,6 +50,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
       case "sendRichMessage": return rich(data.rich_message.markdown);
       case "getUpdates":
         offsets.push(data.offset);
+        if (updates.length) return ok(updates.splice(0, data.limit));
         return new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       default: throw new Error("Unexpected request");
     }
@@ -60,7 +62,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   };
   const telegram = createTelegram(chat, disk, request);
   cleanup.push(() => { telegram.stop(); rmSync(dir, { recursive: true, force: true }); });
-  return { telegram, send, rich, sent, offsets, dir, disk, chat, typing, drafts, parts, sendDraft };
+  return { telegram, send, rich, sent, offsets, dir, disk, chat, typing, drafts, parts, sendDraft, updates };
 }
 
 it("rejects invalid tokens, rate limits, conflicts and existing webhooks without exposing the token", async () => {
@@ -95,6 +97,33 @@ it("keeps pairing ephemeral, redacts secrets and expires the challenge after fiv
   expect(telegram.status().startUrl).not.toBe(link);
   await vi.advanceTimersByTimeAsync(600_001);
   expect(telegram.status()).toEqual({ state: "off", issue: "expired" });
+});
+
+it.each([["private", 20], ["group", 8]] as const)("bounds %s bursts and restores every accepted request", async (type, limit) => {
+  const saved = account();
+  saved.members[0]!.pending = [];
+  const direct = type === "private";
+  if (!direct) saved.groups.push({ chatId: -55, key: "group", title: "Group", since: 1, botId: "bot", pending: [] });
+  const { telegram, chat, disk, updates, sent } = fixture(() => ({ state: "working" }), saved);
+  for (let i = 0; i < limit + 2; i++) {
+    const input = i === limit + 1 ? "/status" : `task ${i}`;
+    updates.push({ update_id: 10 + i, message: { date: 2, chat: { type, id: direct ? 55 : -55 },
+      from: { id: 55, is_bot: false }, text: direct ? input : `@TestMausBot ${input}` } });
+  }
+  telegram.start();
+  await expect.poll(() => sent.length, { timeout: 10000 }).toBe(2);
+  expect(sent[0]).toContain("queue is full");
+  expect(sent[1]).toContain(direct ? "Pending: 20/20" : "MausBot is working");
+  const calls = vi.mocked(chat.submit).mock.calls;
+  expect(calls.map(call => call[3])).toEqual(Array.from({ length: limit }, (_, i) => `task ${i}`));
+  const ids = calls.map(call => call[2]);
+  expect(new Set(ids).size).toBe(limit);
+  telegram.stop();
+  telegram.start();
+  const restored = disk.load()!;
+  const route = direct ? restored.members[0]! : restored.groups[0]!;
+  expect(route.pending.map(item => item.id)).toEqual(ids);
+  expect(chat.submit).toHaveBeenCalledTimes(limit);
 });
 
 it("resumes waiting work after restart and sends the completed reply once", async () => {

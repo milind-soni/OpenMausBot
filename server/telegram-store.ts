@@ -6,15 +6,19 @@ import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
 import { telegramToken, telegramUser } from "./telegram-api.ts";
 
+export const TELEGRAM_DM_LIMIT = 20;
+export const TELEGRAM_GROUP_LIMIT = 8;
+
 const pending = z.object({
   id: z.string(), person: z.string(), notified: z.boolean().optional(), sent: z.number().int().nonnegative().optional(),
   voice: z.boolean().optional(),
 });
 const route = z.object({
   chatId: z.number().int(), topic: z.number().int().positive().optional(), since: z.number().int(),
-  botId: z.string(), threadId: z.string().optional(), pending: z.array(pending).max(8),
+  botId: z.string(), threadId: z.string().optional(), pending: z.array(pending).max(TELEGRAM_GROUP_LIMIT),
 });
 const member = route.extend({
+  pending: z.array(pending).max(TELEGRAM_DM_LIMIT),
   chatId: z.number().int().positive(), account: z.string(), person: z.string(), session: z.string().optional(),
   spoken: z.boolean().optional(),
 });
