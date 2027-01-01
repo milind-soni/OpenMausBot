@@ -185,6 +185,11 @@ describe("errorReplyFailure", () => {
     expect(errorReplyFailure("omp", anthropic(402, "billing_error", "Your credit balance is too low to access the Anthropic API."), NOW)).toEqual(outOfCredits);
     expect(errorReplyFailure("omp", `${anthropic(429, "billing_error", "Your credit balance is too low to access the Anthropic API.")} retry-after-ms=300000`, NOW))
       .toEqual(outOfCredits);
+    expect(errorReplyFailure("omp", `${anthropic(429, "billing_error", "Your prepaid balance is exhausted.")} retry-after-ms=300000`, NOW))
+      .toMatchObject({ stopReason: "auth_required", setup: true });
+    expect(errorReplyFailure("omp", `${anthropic(429, "rate_limit_error", "Too many requests. If your prepaid balance is exhausted, add credits.")} retry-after-ms=300000`, NOW))
+      .toMatchObject({ stopReason: "quota", limit: "engine", limitResetsAt: NOW + 300_000 });
+    expect(engineFailureKind("Too many requests. If your prepaid balance is exhausted, add credits.", 429)).toBe("rate_limit");
   });
 
   it("leaves any other text a reply: an error quoted in words, a success status, a body that is no error", () => {

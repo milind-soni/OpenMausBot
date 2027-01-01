@@ -711,13 +711,17 @@ function arrayItemsOptions(
  * does not allow, a credential, too many fields, a required name with no property, two fields the card cannot tell
  * apart, or a constraint the card cannot enforce.
  */
-export function elicitationForm(schema: unknown): ElicitationField[] | null {
+export function elicitationForm(
+  schema: unknown,
+  options?: { maxFields?: number },
+): ElicitationField[] | null {
   const requested = plainRecord(schema);
   if (!requested || (requested.type !== undefined && requested.type !== "object")) return null;
   const properties = plainRecord(requested.properties);
   if (!properties) return null;
   const entries = Object.entries(properties);
-  if (!entries.length || entries.length > MAX_QUESTIONS) return null;
+  const limit = options?.maxFields ?? MAX_QUESTIONS;
+  if (!entries.length || entries.length > limit) return null;
   const required = new Set<string>();
   if (requested.required !== undefined) {
     if (!Array.isArray(requested.required)) return null;
@@ -882,6 +886,13 @@ function valueOf(field: ElicitationField, answer: string): string | number | boo
 export function elicitationContent(fields: readonly ElicitationField[], message: string | undefined): Record<string, unknown> | null {
   if (!message || message === QUESTION_DISMISS_MESSAGE) return null;
   const answers = questionAnswersByQuestion(message, fields.map((field) => field.ask));
+  return elicitationContentFromAnswers(fields, answers);
+}
+
+export function elicitationContentFromAnswers(
+  fields: readonly ElicitationField[],
+  answers: Readonly<Record<string, string>>,
+): Record<string, unknown> | null {
   const hasAnyAnswer = Object.keys(answers).length > 0;
   const content: Record<string, unknown> = {};
   for (const field of fields) {

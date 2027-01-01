@@ -165,6 +165,8 @@ export interface ConfigStatus {
     api?: "chat" | "decisions" | "systemone";
     /** The custom endpoint's base URL (the person's own setting, not a secret); custom only. */
     baseUrl?: string;
+    /** How hard a chat model thinks before it answers; `default` sends no level. Absent on an older server. */
+    reasoning?: "default" | "off" | "low" | "medium" | "high";
     configured: boolean;
     keySource?: "own" | "shared";
     sharedKey?: boolean;

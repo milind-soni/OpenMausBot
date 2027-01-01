@@ -28,6 +28,9 @@ export interface AcpBrowserSignInSpec {
   /** Checked while the engine still holds `authenticate`: once the sign-in is there where a turn reads it, the flow
    * ends well even if the engine never answers. */
   signedIn?(env: Env): boolean;
+  /** Per-marker snapshot of the engine's stored login files (key -> high-precision stat stamp for each present
+   * marker); distinguishes a newly created or rewritten credential from a pre-existing or deleted stale file. */
+  credentialStamp?(env: Env): Readonly<Record<string, string>> | null;
   /** On a server the engine's browser cannot reach the person's screen: one sentence of guidance. */
   serverHint?: string;
   /** One safe sentence for a failed sign-in, per stage; `detail` is the app's own observation. */
@@ -59,6 +62,9 @@ type Flow = {
   status: ProviderAuthenticationStatus;
   child: ChildProcess | null;
   ready: boolean;
+  authenticating: boolean;
+  signedInAtStart: boolean;
+  startStamp: Readonly<Record<string, string>> | null;
   resolve: ((value: ProviderAuthenticationStart) => void) | null;
   startupTimer: NodeJS.Timeout;
   expiryTimer: NodeJS.Timeout;
@@ -104,6 +110,8 @@ export class AcpBrowserAuth {
     if (this.disposed) throw new Error("This provider was removed. Refresh Settings before signing in.");
     return new Promise<ProviderAuthenticationStart>((resolveStart, rejectStart) => {
       const env = this.options.environment();
+      const signedInAtStart = Boolean(this.spec.signedIn?.(env));
+      const startStamp = this.spec.credentialStamp?.(env) ?? null;
       const lifetimeMs = this.options.lifetimeMs ?? 15 * 60_000;
       const flow: Flow = {
         id: randomUUID(),
@@ -111,7 +119,7 @@ export class AcpBrowserAuth {
           phase: "waiting", flowId: null, authorizationUrl: null,
           expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
         },
-        child: null, ready: false, resolve: null,
+        child: null, ready: false, authenticating: false, signedInAtStart, startStamp, resolve: null,
         startupTimer: setTimeout(() => this.finish(flow, "failed", this.spec.failure("start")), this.options.startupTimeoutMs ?? 30_000),
         expiryTimer: setTimeout(() => this.finish(flow, "expired", this.spec.failure("expired")), lifetimeMs),
       };
@@ -198,6 +206,7 @@ export class AcpBrowserAuth {
           ? (raw as { authMethods: Array<{ id?: string }> }).authMethods : [];
         const methodId = this.spec.methodId(methods, env);
         if (!methodId) { failFlow("start"); return; }
+        flow.authenticating = true;
         request("authenticate", { methodId }, lifetimeMs).then(
           () => this.finish(flow, "succeeded"),
           () => failFlow("authenticate"),
@@ -213,8 +222,20 @@ export class AcpBrowserAuth {
     if (this.finished?.flowId === flowId) return { ...this.finished.status };
     if (!flowId || this.flow?.id !== flowId) throw new Error("This sign-in is no longer available. Start sign-in again.");
     const flow = this.flow;
-    if (!flow.ready && this.spec.signedIn && this.spec.signedIn(this.options.environment())) this.finish(flow, "succeeded");
+    if (!flow.ready && this.readinessReached(flow)) this.finish(flow, "succeeded");
     return { ...(this.flow === flow ? flow.status : this.finished?.status ?? flow.status) };
+  }
+
+  private readinessReached(flow: Flow): boolean {
+    if (!flow.authenticating || !this.spec.signedIn) return false;
+    const env = this.options.environment();
+    if (!this.spec.signedIn(env)) return false;
+    if (!flow.signedInAtStart) return true;
+    if (!this.spec.credentialStamp) return false;
+    const currentStamp = this.spec.credentialStamp(env);
+    if (!currentStamp) return false;
+    return Object.entries(currentStamp).some(([key, value]) =>
+      !(flow.startStamp && Object.hasOwn(flow.startStamp, key) && flow.startStamp[key] === value));
   }
 
   async cancel(): Promise<void> {

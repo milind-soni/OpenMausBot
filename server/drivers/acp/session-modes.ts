@@ -60,6 +60,12 @@ export function selectAdvertisedMode(
   return null;
 }
 
+/** Reads `modes.currentModeId` from a session result even when `availableModes` was not advertised. */
+export function readCurrentSessionModeId(result: unknown): string | undefined {
+  const rawCurrent = (result as { modes?: { currentModeId?: unknown } } | null)?.modes?.currentModeId;
+  return typeof rawCurrent === "string" && rawCurrent.trim() ? rawCurrent.trim() : undefined;
+}
+
 /** Records a newly confirmed or notified ACP `currentModeId` without discarding advertised `availableModes`. */
 export function withSessionMode(result: any, modeId: unknown): any {
   if (typeof modeId !== "string" || !modeId.trim()) return result;

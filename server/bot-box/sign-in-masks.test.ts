@@ -34,6 +34,7 @@ function volume(name: string) {
     pi: join(home, ".pi", "agent", "auth.json"),
     muse: join(home, ".config", "muse", "auth.json"),
     copilot: join(home, ".copilot", "config.json"),
+    droid: join(home, ".factory", "auth.v2.loginkeychain"),
     devin: join(home, ".local", "share", "devin", "credentials.toml"),
   };
   for (const file of Object.values(signIns)) put(file, `{"token":"${file}"}`);
@@ -54,6 +55,43 @@ function volume(name: string) {
 describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own engine account's sign-in", () => {
   const cloud = volume("my-cloud");
   const { signIns, home, dataDir } = cloud;
+
+  it("shares the Factory Keychain file only with Droid", () => {
+    const factory = ENGINE_FOLDERS.find((folder) => folder.drivers.includes("droidAgent"));
+    expect(factory?.shared).toContain(".factory/auth.v2.loginkeychain");
+    const env = { HOME: home };
+    const droidPlan = cloud.plan({ env, engine: "droidAgent" });
+    expect(visibleInBox(droidPlan, signIns.droid)).toBe("rw");
+    for (const other of [signIns.claude, signIns.codex, signIns.grok]) expect(visibleInBox(droidPlan, other), other).toBe("none");
+    for (const engine of ["claudeAgent", "codex"]) expect(visibleInBox(cloud.plan({ env, engine }), signIns.droid), engine).toBe("none");
+  });
+
+  it("masks a custom FACTORY_HOME_OVERRIDE under HOME for every engine except Droid", () => {
+    const custom = volume("custom-factory-cloud");
+    const factoryHome = join(custom.home, "factory-work");
+    const customKeychain = join(factoryHome, ".factory", "auth.v2.loginkeychain");
+    const customSettings = join(factoryHome, ".factory", "settings.json");
+    put(customKeychain, `{"token":"custom-droid"}`);
+    put(customSettings, `{"model":"custom"}`);
+    const env = { HOME: custom.home, FACTORY_HOME_OVERRIDE: factoryHome };
+    const droidPlan = custom.plan({ env, engine: "droidAgent" });
+    expect(visibleInBox(droidPlan, customKeychain)).toBe("rw");
+    expect(visibleInBox(droidPlan, customSettings)).toBe("rw");
+    expect(visibleInBox(droidPlan, custom.signIns.droid)).toBe("none");
+    for (const other of [custom.signIns.claude, custom.signIns.codex, custom.signIns.grok]) {
+      expect(visibleInBox(droidPlan, other), other).toBe("none");
+    }
+    for (const engine of ["claudeAgent", "codex", undefined]) {
+      const plan = custom.plan({ env, engine });
+      expect(visibleInBox(plan, customKeychain), String(engine)).toBe("none");
+      expect(visibleInBox(plan, customSettings), String(engine)).toBe("none");
+    }
+    rmSync(join(custom.home, ".gemini"), { recursive: true });
+    symlinkSync(join(factoryHome, ".factory"), join(custom.home, ".gemini"));
+    const geminiPlan = custom.plan({ env, engine: "geminiAgent" });
+    expect(visibleInBox(geminiPlan, customSettings)).toBe("none");
+    expect(visibleInBox(geminiPlan, customKeychain)).toBe("none");
+  });
 
   it("a Claude bot on the default account keeps its login and no other engine's, nor the data folder or the edge's keys", () => {
     const plan = cloud.plan({ env: { HOME: home }, engine: "claudeAgent" });
@@ -207,7 +245,7 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
   });
 
   it("every boxed spawn of an engine that signs in in HOME names its engine, or its bots would lose their login", () => {
-    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "pi-launch.ts", "pi-models.ts", "muse-code.ts", "acp/core.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
+    const files = ["claude.ts", "claude-keepwarm.ts", "claude-sdk.ts", "codex.ts", "pi.ts", "pi-launch.ts", "pi-models.ts", "muse-code.ts", "acp/core.ts", "acp/session-pool.ts", "acp/browser-auth.ts", "acp/opencode-probe.ts", "acp/opencode-go.ts", "acp/deepseek.ts"];
     let checked = 0;
     for (const file of files) {
       const source = readFileSync(join(import.meta.dirname, "..", "drivers", file), "utf8");

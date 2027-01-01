@@ -111,6 +111,27 @@ describe("a custom decision endpoint", () => {
     expect(JSON.stringify(init?.headers)).not.toContain("openrouter");
   });
 
+  it("sends a chosen effort flat, as an OpenAI-compatible server takes it, and only to chat", async () => {
+    const say = () => reply({ model: MODEL, choices: [{ message: { role: "assistant", content: JSON.stringify({ answers: {
+      wants_refund: { noul: 0.98 }, queue: { choice: "billing", probabilities: { billing: 0.9, technical: 0.05, other: 0.05 } },
+      urgency: { score: 1.7, probabilities: { 0: 0.05, 1: 0.2, 2: 0.75 } },
+    } }) } }] });
+    const sent = async (config: AppConfig) => {
+      const { fetchImpl, result } = run(config, say());
+      await result;
+      return JSON.parse(String(fetchImpl.mock.calls[0]![1]?.body));
+    };
+    for (const [reasoning, effort] of [["off", "none"], ["low", "low"], ["medium", "medium"], ["high", "high"]] as const) {
+      expect((await sent({ decider: { ...ON("chat").decider, reasoning } })).reasoning_effort).toBe(effort);
+    }
+    for (const reasoning of ["default", undefined] as const) {
+      const body = await sent({ decider: { ...ON("chat").decider, reasoning } });
+      expect(body).not.toHaveProperty("reasoning_effort");
+      expect(body).not.toHaveProperty("reasoning");
+    }
+    expect(await sent({ decider: { ...ON("systemone").decider, reasoning: "off" } })).not.toHaveProperty("reasoning_effort");
+  });
+
   it("refuses a chat reply that is not the answers JSON", async () => {
     const say = (content: unknown) => reply({ choices: [{ message: { role: "assistant", content } }] });
     expect(await run(ON("chat"), say("Sure! The queue is billing.")).result).toMatchObject({ ok: false, reason: "malformed" });
@@ -133,11 +154,12 @@ describe("a custom decision endpoint", () => {
     expect(deciderAccount(local)).toMatchObject({ provider: "custom", api: "http://127.0.0.1:8080/v1" });
   });
 
-  it("decides only while it is the chosen provider, and Settings sees its model, protocol and address but not the key", () => {
-    const both: AppConfig = { decider: { ...ON("decisions").decider, key: "jev-key" } };
+  it("decides only while it is the chosen provider, and Settings sees its model, protocol, address and effort but not the key", () => {
+    const both: AppConfig = { decider: { ...ON("decisions").decider, key: "jev-key", reasoning: "low" } };
     expect(deciderAccount(both)?.provider).toBe("custom");
     const described = describeDecider(both);
-    expect(described).toMatchObject({ provider: "custom", model: MODEL, api: "decisions", baseUrl: BASE, configured: true });
+    expect(described).toMatchObject({ provider: "custom", model: MODEL, api: "decisions", baseUrl: BASE, reasoning: "low", configured: true });
+    expect(describeDecider(ON("chat")).reasoning).toBe("default");
     expect(JSON.stringify(described)).not.toContain(KEY);
     const backToJev: AppConfig = { decider: { ...both.decider, provider: "jev" } };
     expect(deciderAccount(backToJev)?.provider).toBe("jev");
