@@ -48,13 +48,22 @@ const TITLE: Partial<Record<NotifyKind, ServerLineKey>> = {
   mention: "server.notify.mention",
   wait: "server.notify.wait",
   suggestion: "server.notify.suggestion",
+  watch: "server.notify.watch",
 };
 
-export const URGENT_TITLE: Record<NonNullable<Notification["urgent"]>, ServerLineKey> = {
+type UrgentReason = Extract<Notification["urgent"], string>;
+
+export const URGENT_TITLE: Record<UrgentReason, ServerLineKey> = {
   today: "server.notify.dueToday",
   tomorrow: "server.notify.dueTomorrow",
   clash: "server.notify.clash",
 };
+
+/** `urgent` as this kind may carry it: a reason on a suggestion, `true` on a watch, nothing on any other. */
+export function urgencyOf(kind: string, urgent: unknown): UrgentReason | true | undefined {
+  if (kind === "watch") return urgent === true || undefined;
+  return kind === "suggestion" && typeof urgent === "string" && Object.hasOwn(URGENT_TITLE, urgent) ? urgent as UrgentReason : undefined;
+}
 
 export function buildNotification(
   kind: NotifyKind,
@@ -68,13 +77,13 @@ export function buildNotification(
   const body = summarize(detail);
   const language = conversationLanguage(threadId);
   const who = extra?.group ? serverLine(language, "server.notify.inRoom", { bot: bot.name, room: extra.group.name }) : bot.name;
-  const urgent = kind === "suggestion" ? extra?.urgent : undefined;
+  const urgent = urgencyOf(kind, extra?.urgent);
   const title = kind === "secret" ? serverLine(language, "server.notify.secret", { who, label: extra?.label ?? "" })
     : kind === "sign-in"
       ? extra?.handoff ? serverLine(language, "server.notify.handoff", { who })
         : extra?.app ? serverLine(language, "server.notify.connect", { who, app: extra.app })
         : extra?.site ? serverLine(language, "server.notify.signIn", { who, site: extra.site }) : serverLine(language, "server.notify.signInWebsite", { who })
-      : serverLine(language, urgent ? URGENT_TITLE[urgent] : TITLE[kind] ?? "server.notify.done", { who });
+      : serverLine(language, typeof urgent === "string" ? URGENT_TITLE[urgent] : TITLE[kind] ?? "server.notify.done", { who });
 
   if ((kind === "done" || kind === "mention") && !body) return null;
 
@@ -83,7 +92,7 @@ export function buildNotification(
   if (extra?.avatarUrl) notification.avatarUrl = extra.avatarUrl;
   if (extra?.group) notification.groupId = extra.group.id;
   if (extra?.routine && kind === "done") notification.routine = true;
-  if (extra?.pushLine && kind === "done") notification.pushLine = extra.pushLine;
+  if (extra?.pushLine && (kind === "done" || kind === "watch")) notification.pushLine = extra.pushLine;
   if (urgent) notification.urgent = urgent;
   return notification;
 }

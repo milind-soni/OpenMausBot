@@ -405,11 +405,14 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
     const error = typeof r.error === "string" ? r.error : `HTTP ${status}`;
     return { text: `The trigger change did not apply: ${error}\n\nDo not claim it was applied. Fix what the error says, or tell the person plainly what is missing.`, isError: true };
   }
+  if (r.state === "unchanged") return { text: String(r.text) };
   return r.state === "pending" ? pendingText(r) : appliedText(r, done, String(body.action ?? ""));
 }
 
 /** Everything a trigger call may carry beyond the fields it sets. */
 const CALL_KEYS = new Set(["action", "trigger_id", "for_bot_id"]);
+/** Some engines send a boolean as text. */
+const watchAppCannot = (args: Json) => (String(args.watch_app_cannot) === "true" ? { watchAppCannot: true } : {});
 const CREATE_ONLY = ["when", "app", "event", "account", "engine", "repeat"] as const;
 
 export async function callTriggerTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
@@ -435,7 +438,7 @@ export async function callTriggerTool(name: string, args: Json, context: ToolCal
   if (args.automation_id != null) return { text: "Choose automation_id only when creating an app or webhook trigger.", isError: true };
   const { fields, error } = triggerFields(Object.fromEntries(Object.entries(args).filter(([key]) => !CALL_KEYS.has(key))));
   if (error) return { text: error, isError: true };
-  const body: Json = { action, triggerId, ...(forBotId ? { forBotId } : {}) };
+  const body: Json = { action, triggerId, ...(forBotId ? { forBotId } : {}), ...watchAppCannot(args) };
   if (action === "update") {
     if (!Object.keys(fields).length) return { text: `The update action needs at least one supported field to change.${TAKES()}`, isError: true };
     body.changes = fields;
@@ -483,7 +486,7 @@ async function listEvents(args: Json, context: ToolCallContext): Promise<ToolCal
     : "";
   if (!apps.length) return { text: `No connected app this bot may use offers events.${connect}` };
   return {
-    text: `Events you can watch (delivery "poll" checks every 15 minutes; "instant" arrives at once). Filter at the source with filter for Gmail; put other required settings in event_config:\n${JSON.stringify(apps, null, 2)}${connect}`,
+    text: `Events you can watch (delivery "poll" can take up to 15 minutes; "instant" arrives at once). Filter at the source with filter for Gmail; put other required settings in event_config:\n${JSON.stringify(apps, null, 2)}${connect}`,
   };
 }
 
@@ -518,7 +521,7 @@ async function createTrigger(args: Json, forBotId: string | undefined, context: 
       ...(fields.filter ? { filter: fields.filter } : {}), ...(fields.config ? { config: fields.config } : {}), ...(fields.runOn ? { runOn: fields.runOn } : {}),
       ...(fields.sameConversation !== undefined ? { sameConversation: fields.sameConversation } : {}),
     };
-    return request({ action: "create", kind: "app", trigger, ...(forBotId ? { forBotId } : {}) }, context, `Created the app-event trigger “${String(fields.name)}”`);
+    return request({ action: "create", kind: "app", trigger, ...(forBotId ? { forBotId } : {}), ...watchAppCannot(args) }, context, `Created the app-event trigger “${String(fields.name)}”`);
   }
   if (when === "limit_reset") {
     const misplaced = ["schedule", "webhook_event_types", "webhook_payload_filter", "run_on_startup", "runOnStartup"].find((key) => args[key] !== undefined && args[key] !== null);

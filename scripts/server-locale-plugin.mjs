@@ -1,9 +1,9 @@
 // The app's language packs (src/locales/*.json) hold every screen's words, about 13 MB. The server reads only the lines
-// it writes itself, the "server." and "suggestion.card." keys (server/server-lines.ts), so the server's bundles carry
+// it writes itself, the "server.", "suggestion.card." and "watch.card." keys (server/server-lines.ts), so the server's bundles carry
 // only those.
 import { readFileSync } from "node:fs";
 
-const SERVER_KEYS = ["server.", "suggestion.card."];
+const SERVER_KEYS = ["server.", "suggestion.card.", "watch.card."];
 const PACK = /[\\/]src[\\/]locales[\\/][a-z0-9-]+\.json$/;
 
 /** The pack with only the server's own keys. */
