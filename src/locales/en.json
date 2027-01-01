@@ -8239,6 +8239,8 @@
   "engineSetup.engineBrowser.start": "Sign in to {name}",
   "engineSetup.engineBrowser.starting": "Opening the {name} sign-in…",
   "engineSetup.engineBrowser.waiting": "Finish the sign-in in the browser that opened…",
+  "engineSetup.engineBrowser.open": "Open {name} sign-in",
+  "engineSetup.engineBrowser.invalidLink": "A valid sign-in link was not returned. Cancel and try again.",
   "engineSetup.engineBrowser.expires": "The sign-in window closes at {time}.",
   "engineSetup.engineBrowser.connected": "Connected to {name}. Your models are being refreshed.",
   "engineSetup.engineBrowser.failed": "The {name} sign-in did not finish. Start it again to retry.",

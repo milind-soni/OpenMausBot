@@ -713,7 +713,7 @@ export function EngineSetup({
   /** A Cloud's "not installed" reason only says to install it in a terminal or use Set CLI; the card says what to do instead. */
   const cloudReasonHidden = cloudCantInstall || (cloudHome && !signInOnly && Boolean(install?.server) && instance.snapshot.notEngineCli !== true);
   const deviceSignIn = signInOnly && deviceSignInOffered(instance);
-  const engineBrowserSignIn = signInOnly && instance.authentication?.method === "browser";
+  const engineBrowserSignIn = signInOnly && (instance.authentication?.method === "browser" || instance.authentication?.method === "browser-url");
   const browserSignIn = signInOnly && instance.authentication?.method === "browser-pkce";
   const claudeSignIn = signInOnly && claudeSignInOffered(instance, claudeWay);
   const provider = deviceSignInProvider(instance.driverKind);

@@ -17,7 +17,7 @@ export function questionResponse(row: InboxRow, question: AskQuestion, picked: r
   const words = note.trim();
   if (!picked.length && !words) return null;
   if (row.card?.questionRequest) {
-    const message = formatQuestionAnswers([question], [[...picked, ...(words ? [words] : [])]]);
+    const message = formatQuestionAnswers([question], [question.multiSelect && words ? { picked, custom: words } : [...picked, ...(words ? [words] : [])]]);
     return message ? { behavior: "answer", message } : null;
   }
   const chosen = picked.map((label) => cardAnswerFor(row.card, label)).join(", ");

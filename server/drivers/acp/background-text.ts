@@ -58,7 +58,7 @@ export function applyOneShotEnv(
     : ctx.model;
   if (options.requireModel && requestedModel && selection && !model && requestedModel !== selection.agentDefault) throw unavailable(requestedModel);
   support.applyTurnEnv?.(env, { ...ctx, noEngineImages: true, ...(model ? { model, requestedModel } : {}) });
-  return model && selection ? { configId: selection.configId, id: model, legacy: selection.allowLegacy } : undefined;
+  return model && selection ? { configId: selection.configId, id: model, legacy: selection.allowLegacy, setWhenUnlisted: selection.setModelWhenUnlisted } : undefined;
 }
 
 /** A model the engine can no longer route (e.g. a deleted Qwen provider entry) leaves the session's default to run, as an
@@ -91,8 +91,9 @@ export interface AcpOneShotInput {
   /** The model usage is booked to when the session names none. */
   defaultModel: string;
   /** Picked through this session config option when the session offers it; otherwise the session's own model runs.
-   * `legacy`: a required model may also be picked from ACP's older models list, with session/set_model. */
-  model?: { configId: string; id: string; legacy?: boolean | undefined } | undefined;
+   * `legacy`: a required model may also be picked from ACP's older models list, with session/set_model.
+   * `setWhenUnlisted`: with `legacy`, call session/set_model even when the session lists no models. */
+  model?: { configId: string; id: string; legacy?: boolean | undefined; setWhenUnlisted?: boolean | undefined } | undefined;
   /** The model's reasoning level or mode, picked the same way, among those the session offers for that model. */
   variant?: string;
   /** Model applied outside `selectModel` (e.g. via argv or `configure`), used for usage attribution once configured. */
@@ -265,9 +266,11 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
           if (now !== undefined && now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
         }
         model = wanted.id;
-      } else if (wanted && input.options?.requireModel) {
+      } else if (wanted && (input.options?.requireModel || (wanted.legacy && wanted.setWhenUnlisted && (!offered || offered.options.length === 0)))) {
+        const listed = offered?.options.some(({ id }) => id === wanted.id) === true;
+        const unlisted = wanted.legacy === true && wanted.setWhenUnlisted === true && (!offered || offered.options.length === 0);
         if ((offered?.currentValue ?? model) !== wanted.id) {
-          if (!wanted.legacy || !offered?.options.some(({ id }) => id === wanted.id)) throw unavailable(wanted.id);
+          if (!wanted.legacy || (!listed && !unlisted)) throw unavailable(wanted.id);
           const reply = await request("session/set_model", { sessionId, modelId: wanted.id });
           const now = reply?.models?.currentModelId ?? wanted.id;
           if (now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);

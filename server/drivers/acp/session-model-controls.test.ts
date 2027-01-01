@@ -97,6 +97,24 @@ describe("ACP session model controls", () => {
     expect(request).toHaveBeenCalledWith("session/set_model", { sessionId: "s", modelId: "two" }, 100, expect.any(Function));
   });
 
+  it("treats an empty model list as unlisted so a later selection still calls session/set_model", async () => {
+    let state: any = { models: { currentModelId: "one", availableModels: [] } };
+    let wanted = "two";
+    const controls = new SessionModelControls({
+      selection: { configId: "model", allowLegacy: true, setModelWhenUnlisted: true }, variants: false,
+      displayName: "Droid", model: () => wanted, reportedModel: () => wanted,
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    const request = vi.fn(async (_method, _params, _timeout, receive) => { receive?.({}); return {}; });
+    await expect(controls.select(request, "s", 100)).resolves.toBe("two");
+    wanted = "three";
+    await expect(controls.select(request, "s", 100)).resolves.toBe("three");
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      { sessionId: "s", modelId: "two" },
+      { sessionId: "s", modelId: "three" },
+    ]);
+  });
+
   it("accepts a legacy model response with model-specific thought options and preserves the model on thought updates", async () => {
     const { controls, state } = fixture();
     controls.receive(legacy("one"), true);

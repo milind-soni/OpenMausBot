@@ -20,6 +20,7 @@ import {
   pickedOptionLabels,
   shouldSettleRequestCard,
   questionAnswersById,
+  questionAnswerPartsByQuestion,
   questionAnswersByQuestion,
   questionChoices,
   type AskQuestion,
@@ -279,6 +280,18 @@ describe("questionAnswersByQuestion", () => {
     expect(questionAnswersByQuestion(answer, questions)).toEqual({
       "Which model?": "Opus",
       "Which stores?": "Instamart, Blinkit",
+    });
+  });
+
+  it("keeps multi-select picks and custom text apart when the card sends them separately", () => {
+    const answer = formatQuestionAnswers(questions, [["Opus"], { picked: ["Instamart"], custom: "Blinkit, then notes" }]);
+    expect(questionAnswersByQuestion(answer, questions)).toEqual({
+      "Which model?": "Opus",
+      "Which stores?": "Instamart, Blinkit, then notes",
+    });
+    expect(questionAnswerPartsByQuestion(answer, questions)).toEqual({
+      "Which model?": { text: "Opus" },
+      "Which stores?": { text: "Instamart, Blinkit, then notes", picked: ["Instamart"], custom: "Blinkit, then notes" },
     });
   });
 

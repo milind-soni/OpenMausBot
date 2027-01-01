@@ -4,17 +4,18 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-const calls = vi.hoisted(() => ({ posts: [] as string[], expired: false }));
+const calls = vi.hoisted(() => ({ posts: [] as string[], expired: false, pairingUrl: null as string | null }));
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   useStore: () => ({ refreshInstances: async () => {}, refreshModels: async () => {} }),
   api: async (path: string, init?: { method?: string }) => {
     if (init?.method === "POST") calls.posts.push(path);
     if (path.endsWith("/start")) return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: null, expiresAt: calls.expired ? new Date(Date.now() - 1000).toISOString() : null } };
+    if (path.includes("/status")) return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: calls.pairingUrl, expiresAt: null } };
     return {};
   },
 }));
-import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
+import { EngineBrowserSignIn, engineBrowserSignInLink } from "./EngineBrowserSignIn";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => { document.body.innerHTML = ""; });
@@ -58,4 +59,20 @@ it("uses the same name on the retry button after a failed sign-in", async () => 
   // The fake auth status resolves as waiting and never succeeds; the expiry/failed copy still names the engine.
   expect(host.textContent).not.toContain("{name}");
   root.unmount();
+});
+
+it("shows a validated HTTPS pairing link from the polled sign-in status", async () => {
+  setLocale("en");
+  calls.pairingUrl = "https://app.factory.ai/pair?code=TEST";
+  const { root, host } = await mounted("Droid");
+  const button = host.querySelector<HTMLButtonElement>("[data-engine-browser-sign-in] button")!;
+  await act(async () => { button.click(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+  const link = host.querySelector<HTMLAnchorElement>("a[href='https://app.factory.ai/pair?code=TEST']");
+  expect(link).not.toBeNull();
+  expect(link?.textContent).toContain("Open Droid sign-in");
+  expect(engineBrowserSignInLink("http://evil.example/pair")).toBeNull();
+  expect(engineBrowserSignInLink("javascript:alert(1)")).toBeNull();
+  root.unmount();
+  calls.pairingUrl = null;
 });

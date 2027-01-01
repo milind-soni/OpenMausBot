@@ -87,6 +87,57 @@ describe("parseDroidElicitationForm", () => {
     expect(form!.answered(QUESTION_DISMISS_MESSAGE)).toBeNull();
   });
 
+  it("keeps colliding multi-select labels distinct and custom text apart from option titles", () => {
+    const colliding = parseDroidElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        required: ["question_1"],
+        properties: {
+          question_1: {
+            type: "array",
+            title: "Letters",
+            description: "Pick letters",
+            items: {
+              anyOf: [
+                { const: "option_0", title: "A" },
+                { const: "option_1", title: "B" },
+                { const: "option_2", title: "A, B" },
+                { const: "other", title: "Other answer" },
+              ],
+            },
+          },
+          question_1_other: otherField("Letters"),
+        },
+      },
+    });
+    expect(colliding).not.toBeNull();
+    const labels = colliding!.questions[0]!.options.map((option) => option.label);
+    expect(new Set(labels).size).toBe(3);
+    expect(colliding!.answered(formatQuestionAnswers(colliding!.questions, [{ picked: [labels[0]!, labels[1]!] }]))).toEqual({
+      question_1: ["option_0", "option_1"],
+    });
+
+    const checks = parseDroidElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        required: ["question_1"],
+        properties: {
+          question_1: multiChoice,
+          question_1_other: otherField("Checks"),
+        },
+      },
+    });
+    expect(checks!.answered(formatQuestionAnswers(checks!.questions, [{
+      picked: ["Type checking"],
+      custom: "Linting, then smoke tests",
+    }]))).toEqual({
+      question_1: ["option_0", "other"],
+      question_1_other: "Linting, then smoke tests",
+    });
+  });
+
   it("returns null for a schema that is not Droid AskUser so the generic form can run", () => {
     expect(parseDroidElicitationForm({
       mode: "form",

@@ -1,11 +1,13 @@
 // A sign-in whose engine opens the person's browser itself (Mistral Vibe's ACP authenticate): the app starts the
-// flow, then only polls until the engine reports it done — there is no link or code to show.
+// flow, then only polls until the engine reports it done. URL device pairing also reports an HTTPS page to open.
 import { useStoreActions } from "@/state/store-select";
 import { useEffect, useRef, useState } from "react";
-import { Loader2, LogIn } from "lucide-react";
+import { ExternalLink, Loader2, LogIn } from "lucide-react";
 import { api } from "@/state/store";
 import { intlLocale, t } from "@/lib/i18n";
 import { engineSignedIn } from "@/lib/product-events";
+import { openExternalLink } from "@/lib/app-links";
+import { CopySignInLink } from "./SignInPlace";
 import { deviceFlowUnavailable, type DeviceSignInStatus } from "./DeviceSignIn";
 
 function ended(phase: "failed" | "expired", name: string): DeviceSignInStatus {
@@ -13,6 +15,18 @@ function ended(phase: "failed" | "expired", name: string): DeviceSignInStatus {
     phase, flowId: null, authorizationUrl: null, expiresAt: null,
     ...(phase === "failed" ? { message: t("engineSetup.engineBrowser.failed", { name }) } : {}),
   };
+}
+
+/** Only an HTTPS pairing page may be shown or opened from the polled sign-in status. */
+export function engineBrowserSignInLink(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
 }
 
 /** A start button, a spinner while the person finishes in their browser, and the outcome. */
@@ -32,6 +46,7 @@ export function EngineBrowserSignIn({ instanceId, name, autoStart = false, onDon
   const [error, setError] = useState<string | null>(null);
   const base = `/api/instances/${encodeURIComponent(instanceId)}/auth`;
   const failed = t("engineSetup.engineBrowser.failed", { name });
+  const pairingLink = auth?.phase === "waiting" ? engineBrowserSignInLink(auth.authorizationUrl) : null;
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
@@ -144,6 +159,19 @@ export function EngineBrowserSignIn({ instanceId, name, autoStart = false, onDon
           <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
             <Loader2 size={12} className="animate-spin" /> {t("engineSetup.engineBrowser.waiting")}
           </p>
+          {pairingLink && (
+            <>
+              <a href={pairingLink} target="_blank" rel="noopener noreferrer" onClick={(event) => {
+                if (window.ogb?.openExternal) { event.preventDefault(); void openExternalLink(pairingLink); }
+              }} className="flex items-center justify-center gap-2 rounded-lg bg-accent px-3 py-2 text-[13px] font-semibold text-white hover:brightness-110">
+                {t("engineSetup.engineBrowser.open", { name })} <ExternalLink size={13} />
+              </a>
+              <CopySignInLink link={pairingLink} />
+            </>
+          )}
+          {auth.authorizationUrl && !pairingLink && (
+            <p role="alert" className="text-[12px] text-danger">{t("engineSetup.engineBrowser.invalidLink")}</p>
+          )}
           {auth.expiresAt && Number.isFinite(Date.parse(auth.expiresAt)) && (
             <p className="text-[11px] text-ink-secondary">{t("engineSetup.engineBrowser.expires", { time: new Date(auth.expiresAt).toLocaleTimeString(intlLocale(), { hour: "2-digit", minute: "2-digit" }) })}</p>
           )}

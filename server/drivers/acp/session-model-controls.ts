@@ -129,7 +129,8 @@ export class SessionModelControls {
     const option = this.input.selection?.allowLegacy ? acpModelOption(this.input.state(), configId) : undefined;
     if (this.input.selection?.allowLegacy && option?.configId === undefined
       && (option !== undefined || this.input.selection.setModelWhenUnlisted === true)) {
-      if (option && !option.options.some((entry) => entry.id === wanted)) {
+      const unlisted = this.input.selection.setModelWhenUnlisted === true && (!option || option.options.length === 0);
+      if (option && !unlisted && !option.options.some((entry) => entry.id === wanted)) {
         throw new Error(`${this.input.displayName} does not advertise model ${wanted}`);
       }
       const before = this.revision;

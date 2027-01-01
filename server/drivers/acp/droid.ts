@@ -2,7 +2,7 @@
 // droid ignores argv for session settings; `droid exec --help` ("Stream JSON-RPC Mode"): "CLI flags do
 // not configure JSON-RPC sessions: -m/--model, --auto, -r/--reasoning-effort, and
 // --disable-builtin-skills are still validated, but session settings come from JSON-RPC requests."
-// So model and autonomy are set over the wire in configureSession (verified on droid 0.196.0).
+// So the model is selected over the wire and autonomy is set in configureSession (verified on droid 0.196.0).
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -309,16 +309,9 @@ const support: AcpSupport = {
     applyDroidLocalAuthEnv(env, requestedModel);
   },
 
-  async configureSession({ request, sessionId, config, turn, configOptions }) {
+  async configureSession({ request, sessionId, config }) {
     const modeId = config.fullAuto ? MODE_FULL_AUTO : MODE_DEFAULT;
     await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
-    if (turn.model) return;
-    const modelId = MODELS.default;
-    if (configOptions.some((option) => option.id === "model")) {
-      await applySetting(request, "session/set_config_option", { sessionId, configId: "model", value: modelId }, `model "${modelId}"`);
-    } else {
-      await applySetting(request, "session/set_model", { sessionId, modelId }, `model "${modelId}"`);
-    }
   },
 
   buildPromptText: (turn) => (turn.system ? `${turn.system}\n\n${turn.text}` : turn.text),

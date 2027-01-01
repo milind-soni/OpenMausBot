@@ -5,13 +5,14 @@ import {
   askQuestionSummary,
   MAX_QUESTIONS,
   QUESTION_DISMISS_MESSAGE,
-  questionAnswersByQuestion,
+  questionAnswerPartsByQuestion,
   type AskQuestion,
   type AskQuestionOption,
 } from "../../shared/ask-question.ts";
 import type { AcpElicitationFormResult } from "./acp/elicitation.ts";
 import {
   decodeMultiSelectAnswer,
+  disambiguateMultiSelectChoices,
   isSecretElicitationField,
   parseChoiceEntry,
   UNSAFE_FIELD,
@@ -110,15 +111,19 @@ export function parseDroidElicitationForm(params: Record<string, unknown>): AcpE
     if (!property || !companionField(properties[otherId])) return null;
     const choices = choiceEntries(property);
     if (!choices) return null;
-    const options: AskQuestionOption[] = [];
-    const labelToConst = new Map<string, string>();
+    const rawOptions: Array<{ label: string; value: string; description?: string }> = [];
+    const seenLabels = new Set<string>();
     for (const entry of choices.entries) {
       if (entry.const === OTHER) continue;
       const label = entry.title?.trim() || entry.const;
-      if (labelToConst.has(label)) return null;
-      labelToConst.set(label, entry.const);
-      options.push(entry.description && entry.description !== label ? { label, description: entry.description } : { label });
+      if (seenLabels.has(label)) return null;
+      seenLabels.add(label);
+      rawOptions.push(entry.description && entry.description !== label ? { label, value: entry.const, description: entry.description } : { label, value: entry.const });
     }
+    const disambiguated = choices.multiSelect ? disambiguateMultiSelectChoices(rawOptions) : null;
+    const options: AskQuestionOption[] = disambiguated?.options ?? rawOptions.map((entry) =>
+      entry.description && entry.description !== entry.label ? { label: entry.label, description: entry.description } : { label: entry.label });
+    const labelToConst = disambiguated?.choiceValues ?? new Map(rawOptions.map((entry) => [entry.label, entry.value]));
     const title = text(property.title);
     const description = text(property.description);
     parsed.push({
@@ -145,20 +150,30 @@ export function parseDroidElicitationForm(params: Record<string, unknown>): AcpE
     summary: askQuestionSummary(questions),
     answered: (message: string): Record<string, unknown> | null => {
       if (!message || message === QUESTION_DISMISS_MESSAGE) return null;
-      const answers = questionAnswersByQuestion(message, questions);
+      const answers = questionAnswerPartsByQuestion(message, questions);
       const content: Record<string, string | string[]> = {};
       for (const item of parsed) {
-        const raw = answers[item.ask.question];
-        if (raw === undefined) {
+        const part = answers[item.ask.question];
+        if (part === undefined) {
           if (required.has(item.id)) return null;
           continue;
         }
         if (item.multiSelect) {
-          const { labels, other } = decodeMultiSelectAnswer(raw, item.ask.options.map((option) => option.label));
           const selected: string[] = [];
-          for (const label of labels) {
-            const value = item.labelToConst.get(label);
-            if (value !== undefined && !selected.includes(value)) selected.push(value);
+          let other = "";
+          if (part.picked) {
+            for (const label of part.picked) {
+              const value = item.labelToConst.get(label);
+              if (value !== undefined && !selected.includes(value)) selected.push(value);
+            }
+            other = part.custom ?? "";
+          } else {
+            const decoded = decodeMultiSelectAnswer(part.text, item.ask.options.map((option) => option.label));
+            for (const label of decoded.labels) {
+              const value = item.labelToConst.get(label);
+              if (value !== undefined && !selected.includes(value)) selected.push(value);
+            }
+            other = decoded.other ?? "";
           }
           if (other) {
             selected.push(OTHER);
@@ -167,7 +182,7 @@ export function parseDroidElicitationForm(params: Record<string, unknown>): AcpE
           if (selected.length === 0) return null;
           content[item.id] = selected;
         } else {
-          const trimmed = raw.trim();
+          const trimmed = part.text.trim();
           const mapped = item.labelToConst.get(trimmed);
           if (mapped !== undefined) content[item.id] = mapped;
           else if (trimmed.length > 0) {

@@ -73,7 +73,7 @@ type Flow = {
  * device-auth.ts). */
 export function acpBrowserAuthInstanceSurface(auth: AcpBrowserAuth, spec: AcpBrowserSignInSpec) {
   return {
-    authenticationMethod: "browser" as const,
+    authenticationMethod: spec.urlElicitation ? "browser-url" as const : "browser" as const,
     startAuthentication: () => auth.start(),
     getAuthentication: (flowId: string) => auth.get(flowId),
     cancelAuthentication: () => auth.cancel(),

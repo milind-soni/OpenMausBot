@@ -277,7 +277,7 @@ describe("Droid ACP v1 parity", () => {
       FAKE_ACP_AUTH_METHOD: "device-pairing",
       FAKE_ACP_DROID_SIGNIN: "1",
     });
-    expect(instance.authenticationMethod).toBe("browser");
+    expect(instance.authenticationMethod).toBe("browser-url");
     expect(instance.startAuthentication).toBeTypeOf("function");
     const started = await instance.startAuthentication!();
     expect(started.phase).toBe("waiting");
@@ -290,5 +290,41 @@ describe("Droid ACP v1 parity", () => {
     await instance.signOut!();
     expect(existsSync(join(scratch, ".factory", "auth.v2.file"))).toBe(false);
     expect((await instance.snapshot()).authenticated).toBe(false);
+  });
+
+  it("reports the session model that will receive a turn that names none", async () => {
+    const { instance, recorder } = await create({
+      FAKE_ACP_MODELS: "claude-sonnet-5,claude-opus-5",
+    });
+    await instance.adapter.sendTurn({ threadId: "t-default-model", text: "go", cwd: scratch });
+    const started = await recorder.until((event) => event.type === "session.started");
+    await recorder.until((event) => event.type === "turn.completed");
+    expect(started).toMatchObject({ model: "claude-sonnet-5" });
+    const settings = existsSync(join(scratch, "dump.json.config.json"))
+      ? JSON.parse(readFileSync(join(scratch, "dump.json.config.json"), "utf8")) as Array<{ method: string; params: { value?: string; modelId?: string } }>
+      : [];
+    expect(settings.some((call) => call.params.value === "claude-opus-5" || call.params.modelId === "claude-opus-5")).toBe(false);
+  });
+
+  it("keeps a required background model instead of replacing it with the curated default", async () => {
+    const { instance } = await create({
+      FAKE_ACP_MODELS: "claude-opus-5,claude-sonnet-5",
+      FAKE_ACP_TEXT_REPLY: "[]",
+    });
+    const usage: Array<{ model?: string }> = [];
+    await instance.generateMemoryText!("meeting", { model: "claude-sonnet-5", requireModel: true, onUsage: (row) => usage.push(row) });
+    expect(JSON.parse(readFileSync(`${join(scratch, "dump.json")}.prompts.jsonl`, "utf8").trim().split("\n").at(-1)!)).toMatchObject({ model: "claude-sonnet-5" });
+    expect(usage).toEqual([expect.objectContaining({ model: "claude-sonnet-5" })]);
+    const settings = JSON.parse(readFileSync(join(scratch, "dump.json.config.json"), "utf8")) as Array<{ method: string; params: { value?: string } }>;
+    expect(settings.some((call) => call.params.value === "claude-opus-5")).toBe(false);
+  });
+
+  it("sets a required background model when the CLI lists none", async () => {
+    const { instance } = await create({ FAKE_ACP_TEXT_REPLY: "[]" });
+    await instance.generateMemoryText!("meeting", { model: "claude-sonnet-5", requireModel: true });
+    const settings = JSON.parse(readFileSync(join(scratch, "dump.json.config.json"), "utf8")) as Array<{ method: string; params: { modelId?: string } }>;
+    expect(settings).toEqual(expect.arrayContaining([
+      { method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } },
+    ]));
   });
 });
