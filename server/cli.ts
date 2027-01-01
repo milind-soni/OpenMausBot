@@ -730,7 +730,11 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     }
     if (startupCancelled) throw new SetupCancelled();
     if (publicUrl) env.OMB_PUBLIC_URL = publicUrl;
-    child = spawn(entry.command, entry.args, { env, stdio: [ownerToken ? "pipe" : "ignore", logFd ?? "inherit", logFd ?? "inherit"], windowsHide: true });
+    // A terminal interrupt reaches the whole foreground group. Only the launcher should forward it.
+    child = spawn(entry.command, entry.args, {
+      env, detached: drainOnStop, windowsHide: true,
+      stdio: [ownerToken ? "pipe" : "ignore", logFd ?? "inherit", logFd ?? "inherit", ...(drainOnStop ? ["ipc" as const] : [])],
+    });
     if (ownerToken) {
       child.stdin?.on("error", () => {});
       child.stdin?.end(`${ownerToken}\n`);
@@ -759,7 +763,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     child.once("exit", (code, signal) => { exited = stopper?.isStopping() ? 0 : code ?? (signal === "SIGTERM" || signal === "SIGINT" ? 0 : crashed(null, signal) ? CRASH_EXIT_CODE : 1); done(exited); }); // However it ends during a stop, that is the stop: a server killed over a log it cannot finish is not started again.
   });
   stopper = createServeChildStopper({
-    child, childExit, isExited: () => exited !== null, drainOnStop,
+    child, childExit, isExited: () => exited !== null, drainOnStop, isReady: () => ready,
     stopEdges: async () => {
       serving.tunnel = null;
       plan?.account?.service.dispose();

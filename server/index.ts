@@ -520,7 +520,7 @@ import {
   guardTurnDispatch,
   isTurnEventQuarantined, stoppedTurnsReported, TURN_ENDED_REFUSAL,
 } from "./turn-dispatch-guard.ts";
-import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { createDrainOnStop, drainOnStopEnabled } from "./drain-on-stop.ts"; import { publishListenUrl } from "./listen-url.ts";
+import { createGracefulShutdown } from "./graceful-shutdown.ts"; import { createDrainOnStop, drainOnStopEnabled, installStopHandlers } from "./drain-on-stop.ts"; import { publishListenUrl } from "./listen-url.ts";
 import { acquireDataDirLeaseForProcess, releaseOnceAtExit } from "./data-dir-lease.ts"; import { markEngineRunClean, startEngineRecords } from "./engine-records.ts";
 import { createWorkspaceAccess, describeEdition, editionForSettings, editionStatus, entitled, hostedWorkspaceConfiguration, hostedWorkspaceConfigured, licenseWarning, sharedWorkspaceFullAccessConfigured, licenseRefreshWanted, loadEnterpriseLayer, refreshLicense, workspaceMembership, type WorkspaceAccess } from "./enterprise.ts"; import { licensePlace, startLicenseRefresh } from "./license-source.ts";
 import { environmentDescriptor, loadEnvironmentId, OWNER_LENDING, serverInstall, serverVersion } from "./environment.ts"; import { checkinSilenced, createDailyCheckin } from "./daily-checkin.ts"; import { dataFormatAtStart } from "./data-format.ts"; import { openStoreOrStop } from "./registry-start.ts"; import { doctorAtStart } from "./doctor/start.ts"; import { createSelfHelpHost } from "./host/self-help-host.ts"; import { aboutDocsDir } from "./self-help.ts"; import { serverUpdateChecker } from "./routes/update-check.ts";
@@ -6874,7 +6874,7 @@ const { directDelivery, startOrQueueDirectMessage } = createDirectDelivery({
   prompt: ({ app, apps, threadId, sender, text, dataContext, replyTo }) => (app?.context ?? "") + appMentionPrompt(apps) + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(text, dataContext), replyTo, userNameFor(threadId))),
 });
 
-function directSendRefusal(botId: string, threadId: string, alreadyStored = false): DirectSendRefused | null { const restarting = alreadyStored ? null : (restartHold.refusal() ?? drainOnStop.refusal()); if (restarting) return new DirectSendRefused(409, { error: restarting, code: "restarting" }); const standIn = store.standIns.get(botId); if (standIn) return new DirectSendRefused(409, { error: botMoveRefusal(standIn)!, code: "moved" });
+function directSendRefusal(botId: string, threadId: string, alreadyStored = false): DirectSendRefused | null { const restarting = alreadyStored ? null : restartHold.refusal(); if (restarting) return new DirectSendRefused(409, { error: restarting, code: "restarting" }); const standIn = store.standIns.get(botId); if (standIn) return new DirectSendRefused(409, { error: botMoveRefusal(standIn)!, code: "moved" });
   try {
     if (!alreadyStored) { assertWithinBudget(cfg, DATA_DIR); usageCapGate.assertTurn(botId, true, threadLanguage(threadId)); }
   } catch (error) {
@@ -7010,7 +7010,7 @@ async function acceptDirectSend(
 }
 
 const personReplies = createPersonReplies({
-  store, sendSequencer, messageSender, usageTriggerFor, groupThreadIsWorking, startGroupTurn, startOrQueueDirectMessage,
+  store, sendSequencer, messageSender, usageTriggerFor, groupThreadIsWorking: (id, thread) => drainOnStop.draining() || groupThreadIsWorking(id, thread), startGroupTurn, startOrQueueDirectMessage,
   assertWithinBudget: () => assertWithinBudget(cfg, DATA_DIR),
 });
 const deliverLateQuestionAnswer: typeof personReplies.deliverLateQuestionAnswer = async (auth, threadId, requestId, answer, cardMessage, owner, via, callId) =>
@@ -11850,7 +11850,7 @@ ROUTES.push(createChannelRoutes({ admitSpeech: speechRegistration?.admitSpeech, 
   groupWithThread,
   updateChannel,
   groupIsWorking,
-  groupThreadIsWorking,
+  groupThreadIsWorking, draining: drainOnStop.draining,
   readCursor,
   pageSize,
   messagePage,
@@ -14218,7 +14218,7 @@ function runtimeHoldsRoot(threadId: string): boolean {
   return coordinator.active().some((n) => !n.parentId && n.threadId === threadId && !ENDED.has(n.status));
 }
 
-drainActive = () => [...store.bots.flatMap((bot) => store.tasks(bot.id).filter((task) => threadBusy(bot.id, task.threadId)).map((task) => `direct:${bot.name} (${task.threadId})`)), ...[...groupSpeakers.entries()].map(([threadId, speaker]) => `room:${store.groupByThread(threadId)?.name ?? threadId}:${speaker.name} (${threadId})`)]; drainPause = () => { routines?.stop(); calendarCalls?.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); }; const gracefulShutdown = createGracefulShutdown({ drain: drainOnStopEnabled() ? drainOnStop.handle : undefined,
+drainActive = () => [...store.bots.flatMap((bot) => store.tasks(bot.id).filter((task) => task.busy || directTurnDispatchClaims.has(task.threadId)).map((task) => `direct:${task.threadId}`)), ...[...groupSpeakers.entries()].map(([threadId, speaker]) => `room:${threadId}:${speaker.botId}`)]; drainPause = () => { routines?.stop(); calendarCalls?.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); }; const gracefulShutdown = createGracefulShutdown({ drain: drainOnStopEnabled() ? drainOnStop.handle : undefined,
   cleanup: [
     () => {
       followupsReady = false;
@@ -14294,5 +14294,5 @@ drainActive = () => [...store.bots.flatMap((bot) => store.tasks(bot.id).filter((
   },
 });
 
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => gracefulShutdown());
+installStopHandlers(gracefulShutdown);
 installCrashGuard({ failTurn: (turn) => watchdog.fail(turn.threadId), redact: redactSecretsInText, shutdown: (code) => { /* Fatal: no flush of what memory holds (ledgers, journals, sessions, bus, registries); running turns stay "running" in the runtime store, so the next start reruns them. Engines are stopped so none is orphaned. */ companyShutdown = true; try { noteTurnsCutByShutdown(); } catch { /* best effort */ } void Promise.race([registry.disposeAll(), new Promise((done) => setTimeout(done, 5_000))]).catch(() => {}).finally(() => { releaseDataDirLeaseAtExit(); exitPastStuckLogs(code); }); } }); threadMaps.start(keepThreadEntry(store, threadBusy));

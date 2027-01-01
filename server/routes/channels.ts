@@ -104,6 +104,7 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
   updateChannel(groupId: string, value: unknown): GroupRecord;
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
+  draining?(): boolean;
   readCursor(threadId: string): { lastReadMessageId?: string };
   prepareArchiveRead?(auth: RequestAuth, threadId: string): import("../host/archive-read.ts").ArchiveCommit | undefined;
   /** A person opened this room (a Team Cloud's Needs you lines for them there are done). */
@@ -617,7 +618,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
           const admission = () => {
-            const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
+            const threadWorking = deps.draining?.() || groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
             return admit("room", {}, { roomWorking: threadWorking, threadWorking });
           };
           const immediate = speech ? admission() : undefined;

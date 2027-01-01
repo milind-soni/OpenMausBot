@@ -50,6 +50,25 @@ describe("createGracefulShutdown", () => {
     }
   });
 
+  it("keeps a fatal exit bounded even when a normal drain would wait forever", async () => {
+    const wait = vi.fn(() => new Promise<void>(() => {}));
+    const exit = vi.fn();
+    const shutdown = createGracefulShutdown({ drain: { wait, force: vi.fn() }, cleanup: [], exit });
+    shutdown(1);
+    expect(wait).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+  });
+
+  it("starts cleanup if taking the drain snapshot fails", async () => {
+    const exit = vi.fn();
+    const shutdown = createGracefulShutdown({
+      drain: { wait: async () => { throw new Error("snapshot unavailable"); }, force: vi.fn() },
+      cleanup: [], exit,
+    });
+    shutdown();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+  });
+
   it("waits for drain before running cleanup and its 8 s deadline, and forces drain on a second call", async () => {
     vi.useFakeTimers();
     try {
@@ -69,7 +88,6 @@ describe("createGracefulShutdown", () => {
       expect(cleanup).not.toHaveBeenCalled();
       expect(exit).not.toHaveBeenCalled();
 
-      // Second call during draining forces drain to settle immediately, then runs cleanup and exits.
       shutdown();
       expect(force).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());

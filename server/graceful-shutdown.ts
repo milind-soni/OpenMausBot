@@ -21,6 +21,7 @@ export function createGracefulShutdown({
   let phase: "idle" | "draining" | "stopping" = "idle";
 
   const runCleanup = (code: number) => {
+    if (phase === "stopping") return;
     phase = "stopping";
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => {
@@ -39,13 +40,21 @@ export function createGracefulShutdown({
   /** `code`: what the process exits with once closed (server/crash-guard.ts passes CRASH_EXIT_CODE); 0 by default. */
   return (code = 0) => {
     if (phase === "stopping") return;
+    if (code !== 0) {
+      runCleanup(code);
+      return;
+    }
     if (phase === "draining") {
       drain?.force();
       return;
     }
     if (drain) {
       phase = "draining";
-      void Promise.resolve().then(() => drain.wait()).finally(() => runCleanup(code));
+      try {
+        void drain.wait().then(() => runCleanup(code), () => runCleanup(code));
+      } catch {
+        runCleanup(code);
+      }
       return;
     }
     runCleanup(code);

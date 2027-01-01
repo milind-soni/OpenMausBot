@@ -71,6 +71,22 @@ describe("createDrainOnStop", () => {
     }
   });
 
+  it("continues shutdown if the active turn list becomes unavailable while waiting", async () => {
+    vi.useFakeTimers();
+    try {
+      const log = vi.fn();
+      const active = vi.fn((): string[] => { throw new Error("store closed"); }).mockReturnValueOnce(["direct:t1"]);
+      const drain = createDrainOnStop({ active, log, pollMs: 100 });
+      const waiting = drain.handle.wait();
+      await vi.advanceTimersByTimeAsync(100);
+      await waiting;
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("could not read active turns"));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("forces stop immediately on a second signal and logs the turns cut", async () => {
     vi.useFakeTimers();
     try {
@@ -100,6 +116,46 @@ describe("createDrainOnStop", () => {
 });
 
 describe("createServeChildStopper", () => {
+  it("bounds startup cancellation if the server never registers its stop handler", async () => {
+    vi.useFakeTimers();
+    try {
+      const kill = vi.fn(() => true);
+      let finish!: (code: number) => void;
+      const stopper = createServeChildStopper({
+        child: { connected: true, send: () => true, kill },
+        childExit: new Promise<number>((resolve) => { finish = resolve; }),
+        isExited: () => false, isReady: () => false, drainOnStop: true,
+        stopEdges: async () => {}, afterExit: () => {},
+      });
+      const stopping = stopper.stop();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(kill).toHaveBeenCalledWith("SIGKILL");
+      finish(0);
+      await stopping;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("forwards both stops over the Windows launcher pipe without terminating the server", async () => {
+    const kill = vi.fn(() => true);
+    const send = vi.fn(() => true);
+    let done!: (code: number) => void;
+    const stopper = createServeChildStopper({
+      child: { connected: true, send, kill },
+      childExit: new Promise<number>((resolve) => { done = resolve; }),
+      isExited: () => false, drainOnStop: true, stopEdges: async () => {}, afterExit: () => {},
+    });
+    const stopping = stopper.stop();
+    await Promise.resolve();
+    stopper.onSignal();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledWith("omb:drain-stop", expect.any(Function));
+    expect(kill).not.toHaveBeenCalled();
+    done(0);
+    await stopping;
+  });
+
   it("keeps the 10 s SIGKILL fallback when drain-on-stop is off", async () => {
     vi.useFakeTimers();
     try {

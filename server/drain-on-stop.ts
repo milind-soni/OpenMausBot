@@ -1,7 +1,10 @@
-// Opt-in drain on stop (OMB_DRAIN_ON_STOP=1 / `serve --drain-on-stop`):
-// On the first SIGTERM/SIGINT, the server stops intake and waits for actively running turns to finish (direct turns
-// and actively speaking room bots — never `groupThreadIsWorking`, which spans an entire goal run). A second signal
-// forces the stop and logs the turns cut. Default behavior without this opt-in stays unchanged.
+export function installStopHandlers(shutdown: () => void): void {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => shutdown());
+  if (drainOnStopEnabled() && process.send) {
+    process.on("message", (message) => { if (message === "omb:drain-stop") shutdown(); });
+    process.once("disconnect", () => shutdown());
+  }
+}
 
 export function drainOnStopEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.OMB_DRAIN_ON_STOP?.trim() === "1";
@@ -47,7 +50,14 @@ export function createDrainOnStop({
     timer = null;
   };
 
-  const snapshot = (): string[] => [...new Set(active())].sort();
+  const snapshot = (): string[] | null => {
+    try {
+      return [...new Set(active())].sort();
+    } catch {
+      log("drain: could not read active turns; continuing shutdown");
+      return null;
+    }
+  };
 
   const wait = (): Promise<void> => {
     if (pending) return pending;
@@ -56,8 +66,8 @@ export function createDrainOnStop({
       log(`drain: intake pause failed (${error instanceof Error ? error.message : String(error)})`);
     }
     const initial = snapshot();
-    if (!initial.length) {
-      log("drain: no active turns; stopping now");
+    if (!initial?.length) {
+      if (initial) log("drain: no active turns; stopping now");
       pending = Promise.resolve();
       return pending;
     }
@@ -71,8 +81,8 @@ export function createDrainOnStop({
       };
       timer = setInterval(() => {
         const current = snapshot();
-        if (!current.length) {
-          log("drain: all active turns finished; stopping now");
+        if (!current?.length) {
+          if (current) log("drain: all active turns finished; stopping now");
           settle?.();
           return;
         }
@@ -90,7 +100,7 @@ export function createDrainOnStop({
   const force = (): void => {
     if (!settle) return;
     const cut = snapshot();
-    log(cut.length
+    log(cut?.length
       ? `drain: forced stop; cutting ${cut.length} turn(s): ${cut.join(", ")}`
       : "drain: forced stop");
     settle();
@@ -107,9 +117,10 @@ export function createDrainOnStop({
 }
 
 export interface ServeChildStopperOptions {
-  child: { kill(signal?: NodeJS.Signals | number): boolean };
+  child: { kill(signal?: NodeJS.Signals | number): boolean; connected?: boolean; send?(message: string, callback: (error: Error | null) => void): boolean };
   childExit: Promise<number>;
   isExited(): boolean;
+  isReady?(): boolean;
   drainOnStop: boolean;
   stopEdges(): Promise<void>;
   afterExit(): void;
@@ -122,6 +133,7 @@ export function createServeChildStopper({
   child,
   childExit,
   isExited,
+  isReady = () => true,
   drainOnStop,
   stopEdges,
   afterExit,
@@ -131,6 +143,17 @@ export function createServeChildStopper({
   let sentFirst = false;
   let forced = false;
   let killTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // On Windows ChildProcess.kill("SIGTERM") exits immediately, bypassing the server's signal handlers.
+  const requestStop = () => {
+    if (drainOnStop && child.connected && child.send) {
+      child.send("omb:drain-stop", (error) => {
+        if (error && !isExited()) child.kill("SIGTERM");
+      });
+    } else {
+      child.kill("SIGTERM");
+    }
+  };
 
   const armKill = () => {
     if (killTimer || isExited()) return;
@@ -145,12 +168,12 @@ export function createServeChildStopper({
       await stopEdges();
       if (!isExited()) {
         sentFirst = true;
-        child.kill("SIGTERM");
-        if (!drainOnStop) armKill();
+        requestStop();
+        if (!drainOnStop || !isReady()) armKill();
         else if (forced) {
           // A second signal arrived while edges were still shutting down: force immediately after the first signal.
           queueMicrotask(() => {
-            if (!isExited()) child.kill("SIGTERM");
+            if (!isExited()) requestStop();
           });
           armKill();
         }
@@ -171,7 +194,7 @@ export function createServeChildStopper({
     if (!drainOnStop || isExited()) return;
     forced = true;
     if (sentFirst) {
-      child.kill("SIGTERM");
+      requestStop();
       armKill();
     }
   };
