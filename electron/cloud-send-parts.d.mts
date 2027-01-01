@@ -1,4 +1,4 @@
-export type MoveKind = "routine" | "call" | "webhook" | "app-event" | "imported-skill" | "library-skill";
+export type MoveKind = "routine" | "call" | "webhook" | "app-event" | "app-watch" | "imported-skill" | "library-skill";
 export type SendKind = "bot" | "skill" | "login" | "1password" | "secret" | "setting" | MoveKind;
 
 export interface SendItem {
@@ -12,8 +12,9 @@ export interface SendItem {
   /** Of a bot coming back to the side that lists it: the other side's is newer, and goes. */
   returning?: true;
 }
-/** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id. */
-export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; chats?: true; vault?: true }
+/** `chats`: the server takes chats by row (server/cloud-send-chats.ts). `vault`: it takes saved Vault secrets by id.
+ * `appWatch`: it takes what bots watch and follow, which is in `watches`, apart from the items a plan compares. `mcpAccess`: it keeps a bot's grants for selected-only MCP servers. */
+export interface SendSummary { v: 1; appVersion: string | null; items: SendItem[]; watches?: SendItem[]; chats?: true; vault?: true; appWatch?: true; mcpAccess?: true }
 
 export type RowState = "only-here" | "on-both" | "to-update" | "differs" | "removed" | "off";
 export interface PlanRow {

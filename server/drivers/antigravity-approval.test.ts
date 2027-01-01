@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -370,6 +370,29 @@ describe("antigravityAllowsAlone security matrix", () => {
         autoActive,
       ),
     ).toBe(false);
+  });
+
+  it("answers a read of this turn's own staged skill files at every level, and no other request about them", () => {
+    const skills = join(realpathSync.native(makeDir()), "omb-skills"), staged = join(skills, "a".repeat(64)), other = join(skills, "b".repeat(64));
+    for (const folder of [staged, other]) {
+      mkdirSync(join(folder, "references"), { recursive: true });
+      writeFileSync(join(folder, "SKILL.md"), "Read references/guide.md.");
+      writeFileSync(join(folder, "references", "guide.md"), "Reviewed guide");
+    }
+    const skillFile = join(staged, "SKILL.md"), read = (...paths: string[]) => ({ kind: "read", locations: paths.map((path) => ({ path })) });
+    for (const approvalMode of ["ask", "edits", "auto", "full"]) {
+      const turn = { approvalMode, cwd: makeDir(), integrations: fullIntegrations, skillFiles: [skillFile] };
+      expect(antigravityAllowsAlone(turn, read(skillFile)), approvalMode).toBe(true);
+      expect(antigravityAllowsAlone(turn, read(join(staged, "references", "guide.md"))), approvalMode).toBe(true);
+      expect(antigravityAllowsAlone({ ...turn, skillFiles: undefined }, read(skillFile)), approvalMode).toBe(false);
+      for (const [name, request] of Object.entries({
+        "a skill of another turn": read(join(other, "SKILL.md")),
+        "a file beside it": read(skillFile, join(other, "SKILL.md")),
+        "its folder": read(staged),
+        "an edit": { kind: "edit", locations: [{ path: skillFile }] },
+        "a command": { ...read(skillFile), rawInput: { CommandLine: "rm -rf ~" } },
+      })) expect(antigravityAllowsAlone(turn, request), `${approvalMode}: ${name}`).toBe(false);
+    }
   });
 
   it("honours live approvalModeNow changes and keeps edits/ask/full semantics", () => {

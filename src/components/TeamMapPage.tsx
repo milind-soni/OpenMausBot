@@ -1,3 +1,4 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import { isPlaceId } from "@/lib/place-chat";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -430,6 +431,7 @@ export function TeamMapPage() {
           </details>}
         </div>}
       </header>
+      <WeeklyResults departments/>
       {(error || refreshError) && <div role="alert" className="flex shrink-0 items-center justify-between gap-3 border-b border-danger/20 bg-danger/10 px-6 py-2 text-[12px] text-danger">
         {error || refreshError}
         <button aria-label={t("common.close")} className="rounded p-1 hover:bg-danger/10" onClick={() => { setError(null); setRefreshError(null); }}><X size={14} /></button>

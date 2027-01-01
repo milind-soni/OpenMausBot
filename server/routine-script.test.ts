@@ -108,6 +108,8 @@ describe("readResult", () => {
     [null, { ok: true }],
     [{ state: { seen: 3 } }, { ok: true, state: { seen: 3 } }],
     [{ done: true }, { ok: true, done: true }],
+    [{ result: "verified", done: true }, { ok: true, result: "verified", done: true }],
+    [{ result: "partial", state: 4 }, { ok: true, result: "partial", state: 4 }],
     [{ done: false }, { ok: true }],
     [{ send: { prompt: "  CI failed  " } }, { ok: true, send: { prompt: "CI failed" } }],
     [{ send: { prompt: "z".repeat(SEND_CHARS + 5) } }, { ok: true, send: { prompt: `${"z".repeat(SEND_CHARS)}… (5 more characters)` } }],
@@ -121,6 +123,12 @@ describe("readResult", () => {
     [{ send: { prompt: "a", to: { subagent: "x" } } }, /send takes only prompt/],
     [{ send: { prompt: " " } }, /send needs a prompt/],
     [{ done: "yes" }, /done must be/],
+    [{ result: "accepted" }, /verified/],
+    [{ result: "partial", done: true }, /verified/],
+    [{ result: "needs_input", send: { prompt: "retry" } }, /cannot send/],
+    [{ result: "pending", resume: { types: ["ready"], at: 100 } }, /key/],
+    [{ result: "pending", resume: { types: ["ready"], key: "job" } }, /deadline/],
+    [{ result: "unknown", resume: { at: 100 } }, /pending/],
     [{ state: "x".repeat(70 * 1024) }, /64 KB/],
   ])("refuses %j", (value, error) => expect(readResult(value)).toMatch(error));
 });

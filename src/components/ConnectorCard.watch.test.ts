@@ -10,6 +10,8 @@ import { inStore } from "@/testing/in-store";
 const api = vi.hoisted(() => vi.fn());
 // CardHint reads the store when there is one; this card is drawn outside any.
 vi.mock("@/state/store", async () => ({ api, StoreContext: (await import("react")).createContext(null) }));
+const preloadConnectedApps = vi.hoisted(() => vi.fn(async () => ({ services: {}, authoritative: true })));
+vi.mock("@/lib/connected-apps", () => ({ preloadConnectedApps }));
 const { ConnectorCard } = await import("./ConnectorCard");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,4 +79,15 @@ it("does not watch a card that is not waiting for a sign-in", async () => {
   await render({ status: "required" });
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); window.dispatchEvent(new Event("focus")); });
   expect(statusChecks()).toBe(0);
+});
+
+it("has the connected apps read afresh once its sign-in is done, and only then", async () => {
+  await render({ status: "connected" });
+  await render({ status: "authorizing" });
+  expect(preloadConnectedApps).not.toHaveBeenCalled();
+  await render({ status: "connected" });
+  expect(preloadConnectedApps.mock.calls).toEqual([[true]]);
+  await render({ status: "authorizing", source: "mcp" });
+  await render({ status: "connected", source: "mcp" });
+  expect(preloadConnectedApps).toHaveBeenCalledTimes(1);
 });

@@ -3,9 +3,9 @@ import { createElement, type Dispatch } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getDraft, recoverFailedComposerSend } from "@/lib/drafts";
+import { confirmSend, failedComposerSends, getDraft, holdUnsentSend, recoverFailedComposerSend, rememberFailedComposerSend } from "@/lib/drafts";
 import { StoreProvider, useStore, type Action, type AppState, type Bot, type Message } from "./store";
-import { newChatBot, newChatThreadId } from "./new-chat";
+import { newChatBot, newChatThreadId, reopenUnsentNewChat } from "./new-chat";
 import { ownChatStarted, setTeamChats } from "./team-chats";
 import { BOT_LIMIT_CODE } from "../../shared/bot-limit";
 
@@ -159,6 +159,16 @@ describe("a new conversation opens blank and is made by its first send", () => {
 
     expect(creates).toHaveLength(1);
     expect(sends[0]).toMatchObject({ threadId: "made", text: "No thread named" });
+  });
+
+  it("leaves a message written in the side panel in that panel's conversation", async () => {
+    openBlank();
+    flushSync(() => dispatch({ type: "send", botId: "bot", threadId: "a", text: "From the side", sendId: "side", inPanel: true }));
+    await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(creates).toHaveLength(0);
+    expect(sends[0]).toMatchObject({ threadId: "a", text: "From the side" });
+    expect(state.newChat?.botId).toBe("bot");
   });
 
   it("stays open when a conversation switch started before it answers afterwards", async () => {
@@ -364,6 +374,23 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
   });
 
+  it("puts a first message that failed again after a retry back in the conversation the retry made", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    openBlank();
+    send("Hi", { onError: () => {
+      recoverFailedComposerSend({
+        draftId: `bot:bot:${DRAFT}`, revision: 0, attachments: [], sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT,
+      });
+    } });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+
+    createAnswer = Promise.resolve(json({ bot: bot("remade", ["a", "remade"]) }, 201));
+    rejectMessage = true;
+    flushSync(() => dispatch({ type: "retryNewChat", botId: "bot" }));
+    await vi.waitFor(() => expect(getDraft(localStorage, "bot:bot:remade")).toBe("Hi"));
+    expect(getDraft(localStorage, `bot:bot:${DRAFT}`)).toBe("");
+  });
+
   it("keeps a first message that could not make its conversation on screen, says so, and sends it again on retry", async () => {
     createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
     const failed = vi.fn();
@@ -414,7 +441,7 @@ describe("a new conversation opens blank and is made by its first send", () => {
       flushSync(() => dispatch({ type: "setModel", botId: "bot", threadId: DRAFT, selection, ...(resetApprovalToAsk ? { resetApprovalToAsk } : {}) }));
     const patch = (fields: Extract<Action, { type: "updateTask" }>["patch"]) =>
       flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: fields }));
-    const applied = () => json({ bot: bot("made", ["a", "made"]), task: { threadId: "made" }, replacementApplied: true }, 201);
+    const applied = () => json({ bot: { ...bot("made", ["a", "made"]), approvalMode: "ask" }, task: { threadId: "made", approvalMode: "ask" }, replacementApplied: true }, 201);
 
     it("stays the conversation's model when an approval pick separates it from an earlier model", async () => {
       createAnswer = Promise.resolve(applied());
@@ -519,6 +546,138 @@ describe("a new conversation opens blank and is made by its first send", () => {
     expect(failed).not.toHaveBeenCalled();
     flushSync(() => dispatch({ type: "select", id: "other" }));
     await vi.waitFor(() => expect(failed).toHaveBeenCalledTimes(1));
+    expect(failed).toHaveBeenCalledWith(true);
+  });
+
+  it("opens again as it was left, in its folder and with its choices, for a first message still to be sent", async () => {
+    createAnswer = Promise.resolve(json({ error: "no room for another" }, 409));
+    const draftId = `bot:bot:${DRAFT}`, unsent = { sendId: "send-Hi", text: "Hi", requestText: "Hi", threadId: DRAFT };
+    openBlank("trips");
+    flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode: "ask" } }));
+    holdUnsentSend(draftId, unsent);
+    send("Hi", { onError: () => rememberFailedComposerSend(draftId, unsent) });
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    flushSync(() => dispatch({ type: "select", id: "other" }));
+    await settle();
+
+    expect(reopenUnsentNewChat(dispatch, other)).toBe(false);
+    flushSync(() => { expect(reopenUnsentNewChat(dispatch, { ...pepper(), projects: [{ id: "trips", name: "Trips" }] })).toBe(true); });
+    expect(state.newChat).toMatchObject({ botId: "bot", projectId: "trips" });
+    expect(newChatBot(pepper(), state.newChat).approvalMode).toBe("ask");
+    flushSync(() => { reopenUnsentNewChat(dispatch, pepper()); });
+    expect(state.newChat?.projectId, "a folder deleted since").toBeUndefined();
+    confirmSend("send-Hi");
+  });
+
+  describe("while a first message for another folder still waits", () => {
+    const folders = [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }], draftId = `bot:bot:${DRAFT}`;
+    const waits = (text: string) => ({ sendId: `send-${text}`, text, requestText: text, threadId: DRAFT });
+    const left = () => failedComposerSends(draftId);
+    /** Sends as the message box does: kept until it is confirmed, and put beside the box when the person has left. */
+    const type = (text: string) => { holdUnsentSend(draftId, waits(text)); send(text, { onError: () => rememberFailedComposerSend(draftId, waits(text)) }); };
+    /** What Retry on the waiting message's row does. */
+    const retry = (text: string) => { const { newChat } = left().find((row) => row.text === text)!; confirmSend(`send-${text}`); send(text, { newChat }); };
+    const pick = (approvalMode: "ask" | "full") => flushSync(() => dispatch({ type: "updateTask", botId: "bot", threadId: DRAFT, patch: { approvalMode } }));
+    const leave = async () => { flushSync(() => dispatch({ type: "select", id: "other" })); await settle(); };
+    const waitIn = async (projectId: string | undefined, text: string, approvalMode?: "ask" | "full") => {
+      createAnswer = Promise.reject(new TypeError("connection lost"));
+      openBlank(projectId);
+      if (approvalMode) pick(approvalMode);
+      type(text);
+      await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+      createAnswer = null;
+    };
+
+    beforeEach(() => flushSync(() => dispatch({ type: "botPatched", bot: { ...pepper(), projects: folders } })));
+    afterEach(() => { for (const { sendId } of left()) confirmSend(sendId); });
+
+    it.each([["another folder", "beta"], ["no folder", undefined]])("makes a conversation of its own in %s, and the waiting one keeps its message and its key", async (_name, folder) => {
+      await waitIn("alpha", "For Alpha");
+      await leave();
+      expect(left()).toHaveLength(1);
+      openBlank(folder);
+      send("For here");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(creates.map((made) => made.projectId)).toEqual(["alpha", folder]);
+      expect(creates[1]!.sendId).not.toBe(creates[0]!.sendId);
+      expect(left().map((row) => row.text), "nothing carries it into the other conversation").toEqual(["For Alpha"]);
+
+      openBlank("alpha");
+      retry("For Alpha");
+      await vi.waitFor(() => expect(sends).toHaveLength(2));
+      expect(creates[2]).toEqual(creates[0]);
+    });
+
+    it("sends the waiting message to its own folder, with its own choices, when Retry is pressed in another folder's blank chat", async () => {
+      await waitIn("alpha", "For Alpha", "ask");
+      openBlank("beta");
+      await settle();
+      pick("full");
+      retry("For Alpha");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(creates).toHaveLength(2);
+      expect(creates[1]).toEqual(creates[0]);
+      await vi.waitFor(() => expect(taskPatchBodies).toEqual([{ approvalMode: "ask" }]));
+    });
+
+    it("does the same when the browser stores nothing", async () => {
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("full"); }, removeItem: () => {}, clear: () => {} });
+      await waitIn("alpha", "For Alpha");
+      openBlank("beta");
+      await settle();
+      retry("For Alpha");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(creates.map((made) => made.projectId)).toEqual(["alpha", "alpha"]);
+      expect(creates[1]!.sendId).toBe(creates[0]!.sendId);
+    });
+
+    it("opens the waiting chat again in the same folder, with its key and its choices", async () => {
+      await waitIn("alpha", "For Alpha", "ask");
+      await leave();
+      openBlank("alpha");
+      expect(newChatBot(pepper(), state.newChat).approvalMode).toBe("ask");
+      send("Also for Alpha");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(creates[1]).toEqual(creates[0]);
+      expect(taskPatchBodies).toEqual([{ approvalMode: "ask" }]);
+    });
+
+    it("finds each folder's own waiting chat when several wait", async () => {
+      await waitIn("alpha", "For Alpha");
+      await waitIn("beta", "For Beta");
+      openBlank();
+      await settle();
+      expect(left()).toHaveLength(2);
+      retry("For Beta");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(creates[2]).toEqual(creates[1]);
+      openBlank("alpha");
+      retry("For Alpha");
+      await vi.waitFor(() => expect(sends).toHaveLength(2));
+      expect(creates[3]).toEqual(creates[0]);
+    });
+
+    it("counts a waiting chat whose folder was deleted as one in no folder", async () => {
+      await waitIn("alpha", "For Alpha");
+      openBlank("beta");
+      await settle();
+      flushSync(() => dispatch({ type: "botPatched", bot: { ...pepper(), projects: [folders[1]!] } }));
+      retry("For Alpha");
+      await vi.waitFor(() => expect(sends).toHaveLength(1));
+      expect(creates[1]).toEqual({ sendId: creates[0]!.sendId, requireSavedModel: true });
+    });
+  });
+
+  it("opens the conversation another tab delivered the failed first message into", async () => {
+    createAnswer = Promise.reject(new TypeError("connection lost"));
+    openBlank();
+    send("Hi");
+    await vi.waitFor(() => expect(state.newChat?.pending?.failed).toBeTruthy());
+    createAnswer = null;
+    FixtureEventSource.current.send({ kind: "message", threadId: "made", message: { ...line("their-copy"), sendId: "send-Hi" } });
+    await vi.waitFor(() => expect(pepper().threadId).toBe("made"));
+    expect(state.newChat).toBeNull();
+    expect(new Set(creates.map((made) => made.sendId)).size).toBe(1);
   });
 
   it("shows the first message at once, before its conversation is made", async () => {

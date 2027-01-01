@@ -26,20 +26,22 @@ describe("packaged native modules", () => {
     expect(nativelyRequired()).toEqual(["@1password/sdk", "@duckdb/node-api", "@resvg/resvg-js"]);
   });
 
-  it("declares every natively required package in the npm manifest at the app's exact pin", () => {
+  it("declares the app's Node.js minimum and every natively required package at its exact pin in the npm manifest", () => {
     const checkout = mkdtempSync(join(tmpdir(), "omb-npm-package-"));
     temporaryDirectories.push(checkout);
     const pins = Object.fromEntries(nativelyRequired().map((name, i) => [name, `9.9.${i}`]));
-    writeFileSync(join(checkout, "package.json"), JSON.stringify({ version: "0.0.1", dependencies: { ...pins, react: "19.0.0" } }));
+    writeFileSync(join(checkout, "package.json"), JSON.stringify({ version: "0.0.1", engines: { node: ">=42" }, dependencies: { ...pins, react: "19.0.0" } }));
     for (const file of ["dist-server/index.js", "dist-server/openmausbot.js", "dist/index.html", "LICENSE"]) {
       mkdirSync(join(checkout, file, ".."), { recursive: true });
       writeFileSync(join(checkout, file), "");
     }
     mkdirSync(join(checkout, "scripts"));
-    copyFileSync(join(root, "scripts", "build-npm-package.mjs"), join(checkout, "scripts", "build-npm-package.mjs"));
+    mkdirSync(join(checkout, "server"));
+    for (const file of ["scripts/build-npm-package.mjs", "scripts/npm-cli.mjs", "server/old-node.mjs"]) copyFileSync(join(root, file), join(checkout, file));
     execFileSync(process.execPath, [join(checkout, "scripts", "build-npm-package.mjs")], { stdio: "pipe" });
     const manifest = JSON.parse(readFileSync(join(checkout, "release", "npm", "package.json"), "utf8"));
     expect(manifest.dependencies).toEqual(pins);
+    expect(manifest.engines).toEqual({ node: ">=42" });
   });
 
   it("stages the native tree in the Podman image where the server looks for it", () => {

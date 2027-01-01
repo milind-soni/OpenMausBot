@@ -6,6 +6,7 @@ import {
 } from "../shared/app.ts";
 import { BOT_HTML_NETWORK } from "../shared/app-frame/csp.ts";
 import { botHtmlDocument, mcpAppDocument, publishedBotHtml, ROOM_CAN } from "../shared/app-frame/document.ts";
+import { viewportHeightRefusal, viewportHeightUnit } from "../shared/app-frame/page-rules.ts";
 import { jsxPublishedHtml } from "../shared/app-frame/jsx-page.ts";
 import { APP_DOCS_SWEEP_GRACE_MS, AppDocs, type AppDocData, type AppDocPut } from "./app-docs.ts";
 import { AppStates } from "./app-state.ts";
@@ -22,6 +23,8 @@ import type { Message, StoreChange } from "./store.ts";
 import { userError, type UserError } from "./user-errors.ts";
 import type { PublishedPageCard as PublishedPage } from "../shared/published-page.ts";
 import type { MausColor } from "../shared/wire.ts";
+import { checkPage, PAGE_CHECK_WIDTHS, pageCheckRefusal, type PageCheck } from "./page-check.ts";
+import type { PageChrome } from "./page-chrome.ts";
 
 const NO_SUCH_PAGE = "No page with that id in this conversation.";
 const NOT_A_PAGE = "That app came from an MCP server, not from show_html; it cannot be replaced. Show a new page instead.";
@@ -119,6 +122,8 @@ export function createAppCard(args: {
   input: Record<string, unknown>;
   authored?(messageId: string): void;
   folders?: BotFolders;
+  /** A new page sits in the reply at its own height (AppPayload.fit). */
+  fit?: boolean;
 }): AgentCardResult | Promise<AgentCardResult> {
   const { store, threadId, input } = args;
   if (input.tool !== "show_html" && input.tool !== "update_html") {
@@ -130,17 +135,40 @@ export function createAppCard(args: {
   const title = parsed.value.title ?? existing?.app.title ?? "Page";
   if (parsed.value.path === undefined) {
     const made = pageText(parsed.value, title, args.bot.id);
-    return made.ok ? placePage(args, parsed.value, made) : { ok: false, status: 400, error: made.error };
+    return made.ok ? placeWhereItSits(args, parsed.value, made) : { ok: false, status: 400, error: made.error };
   }
   const folders = args.folders;
   if (!folders) return { ok: false, status: 400, error: "path: a page from a folder can't be shown here; send html instead." };
-  return folderPage(parsed.value.path, title, folders, args.bot.id).then((made) => (made.ok ? placePage(args, parsed.value, made) : made));
+  return folderPage(parsed.value.path, title, folders, args.bot.id).then((made) => (made.ok ? placeWhereItSits(args, parsed.value, made) : made));
+}
+
+/** Whether a bot's new page sits in its reply at its own height, without a card: with features.inlinePages (on unless
+ * false), except in a room and in a conversation work from outside drives. Security: there the frame is what tells a
+ * page someone else asked for from the chat around it. */
+export function pagesSitInReply(cfg: { features?: { inlinePages?: boolean } }, conversation: { room: boolean; outside: boolean }): boolean {
+  return cfg.features?.inlinePages !== false && !conversation.room && !conversation.outside;
+}
+
+/** Why a page that sits in the reply is refused as written: its frame grows to its height, so a height that follows the
+ * frame grows without end. */
+function endlessHeight(page: PageText): string | undefined {
+  const found = page.format === "jsx" ? undefined : viewportHeightUnit(page.html);
+  return found && viewportHeightRefusal(found);
+}
+
+/** A replacement stays where its row is, in the reply or in a card; one that asks for the card's frame gets the card. */
+function placeWhereItSits(args: Parameters<typeof placePage>[0] & { fit?: boolean }, value: Parameters<typeof placePage>[1], made: MadePage): AgentCardResult {
+  const existing = value.appId === undefined ? undefined : appRow(args.store, args.threadId, value.appId);
+  const fit = existing ? existing.app.fit === true && value.frameless !== false : args.fit === true;
+  const refused = fit ? endlessHeight(made.page) : undefined;
+  return refused ? { ok: false, status: 400, error: refused } : placePage(args, value, made, fit);
 }
 
 function placePage(
   args: { store: AgentCardStore; docs: AppDocs; bot: { id: string; name: string; color: MausColor }; threadId: string; authored?(messageId: string): void },
   value: { appId?: string; height?: number; fallbackText?: string; frameless?: boolean; live?: boolean; uses?: AppUse[]; connectors?: AppConnectorUse[] },
   given: MadePage,
+  fit: boolean,
 ): AgentCardResult {
   const { store, docs, bot, threadId } = args;
   const made = value.uses === undefined ? given : { ...given, page: { ...given.page, uses: value.uses, connectors: value.connectors ?? [] } };
@@ -153,6 +181,7 @@ function placePage(
       ...(page.format ? { format: page.format } : {}),
       ...(value.height !== undefined ? { height: value.height } : {}),
       border: value.frameless !== true,
+      ...(fit ? { fit: true as const } : {}),
       ...(value.live && page.folder ? { live: true as const } : {}),
       network: { connect: [...BOT_HTML_NETWORK.connect], resources: [...BOT_HTML_NETWORK.resources] },
       ...(stored.ok ? {} : { blocked: "too-large" as const }),
@@ -161,35 +190,44 @@ function placePage(
     args.authored?.(message.id);
     return { ok: true, messageId: message.id, ...(made.masked ? { masked: true as const } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) };
   }
-  const existing = appRow(store, threadId, value.appId);
-  if (!existing || (existing.from && existing.from.botId !== bot.id)) return { ok: false, status: 404, error: NO_SUCH_PAGE };
-  if (existing.app.source !== "html") return { ok: false, status: 409, error: NOT_A_PAGE };
-  const patched = replacePage(store, docs, threadId, existing, made, { frameless: value.frameless, live: value.live });
+  const found = ownPage(store, threadId, value.appId, bot.id);
+  if (!found.ok) return found;
+  const patched = replacePage(store, docs, threadId, found.row, made, { frameless: value.frameless, live: value.live, fit });
   if (!patched) return { ok: false, status: 404, error: NO_SUCH_PAGE };
   args.authored?.(patched.id);
   return { ok: true, messageId: patched.id, ...(made.masked ? { masked: true as const } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) };
 }
 
+/** The page a bot may replace: one it showed itself in this conversation. */
+function ownPage(store: Pick<AgentCardStore, "messagesFor">, threadId: string, appId: string, botId: string): { ok: true; row: Message & { app: AppPayload } } | { ok: false; status: 404 | 409; error: string } {
+  const row = appRow(store, threadId, appId);
+  if (!row || (row.from && row.from.botId !== botId)) return { ok: false, status: 404, error: NO_SUCH_PAGE };
+  return row.app.source === "html" ? { ok: true, row } : { ok: false, status: 409, error: NOT_A_PAGE };
+}
+
 /** The next version of a row's page; the row is unchanged when the page is the same document. */
 function replacePage(
   store: Pick<AgentCardStore, "patchMessage">, docs: AppDocs, threadId: string, existing: Message & { app: AppPayload }, made: MadePage,
-  options: { frameless?: boolean; live?: boolean } = {},
+  options: { frameless?: boolean; live?: boolean; fit?: boolean } = {},
 ): Message | null {
   // A version that says nothing about `uses` (a live folder's reload, a replacement without it) keeps what the page declared.
   const before = made.page.uses !== undefined ? undefined : docs.read(existing.app.doc)?.data;
   const page = before === undefined ? made.page : { ...made.page, uses: before?.uses, connectors: before?.connectors };
   const stored = storePage(docs, page);
   const border = options.frameless === undefined ? existing.app.border : !options.frameless;
+  // A version nobody is there to refuse (a live folder's reload, a published page) goes into a card instead.
+  const fit = options.fit ?? (existing.app.fit === true && !endlessHeight(page));
+  const fitField = fit ? { fit: true as const } : {};
   // Only a page from a folder can stay live; a page sent as html or jsx stops being live.
   const live = Boolean(page.folder) && (options.live ?? existing.app.live === true);
   const liveField = live ? { live: true as const } : {};
   if (stored.ok && stored.doc === existing.app.doc && made.title === existing.app.title) {
-    if (border === existing.app.border && live === (existing.app.live === true) && !existing.app.liveHeld) return existing;
-    const { live: _wasLive, liveHeld: _held, ...same } = existing.app;
-    return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...liveField } });
+    if (border === existing.app.border && fit === (existing.app.fit === true) && live === (existing.app.live === true) && !existing.app.liveHeld) return existing;
+    const { live: _wasLive, liveHeld: _held, fit: _wasFit, ...same } = existing.app;
+    return store.patchMessage(threadId, existing.id, { app: { ...same, border, ...fitField, ...liveField } });
   }
   // The page reloads: what the old one told the model about itself no longer holds.
-  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, ...kept } = existing.app;
+  const { context: _context, blocked: _blocked, format: _format, history: earlier, live: _live, liveHeld: _held, fit: _fit, ...kept } = existing.app;
   const history = [...(earlier ?? []), ...(existing.app.doc ? [existing.app.doc] : [])].slice(-(APP_PAGE_VERSIONS - 1));
   const payload: AppPayload = {
     ...kept,
@@ -198,6 +236,7 @@ function replacePage(
     rev: (existing.app.rev ?? 0) + 1,
     bytes: pageBytes(page),
     border,
+    ...fitField,
     ...liveField,
     ...(history.length ? { history } : {}),
     ...(page.format ? { format: page.format } : {}),
@@ -479,12 +518,18 @@ export interface ChatApps {
   paused(): boolean;
   createAppCard(args: {
     bot: { id: string; name: string; color: MausColor }; threadId: string; input: Record<string, unknown>; authored?(messageId: string): void; folders?: BotFolders;
+    /** The page fills its window, so it keeps a card of its own where new pages sit in the reply. */
+    card?: true;
   }): AgentCardResult | Promise<AgentCardResult>;
   /** `origin`: the web origin the client reaches this app at, which a folder page's files load from. `viewer`: who asked,
    * whose own token those files load with. */
   appDocument(threadId: string, messageId: string, rev?: number, origin?: string, viewer?: PageFilesViewer): AppDocument | null;
   publishablePage(threadId: string, messageId: string, rev?: number): PublishablePage;
   showPublishedPage(args: { threadId: string; card: PublishedPage; bundle: PageBundle; bot: { id: string; name: string; color: MausColor } }): string | null;
+  /** show_html `check`: the page drawn once headless as it would sit in this conversation's reply; nothing is shown. */
+  checkPage(input: Record<string, unknown>, from: { botId: string; threadId: string }): Promise<PageCheckResult>;
+  /** Closes the check Chrome (shutdown). */
+  closeChecks(): Promise<void>;
   /** The folder pages' files route, ahead of the sign-in gate: true when the request was its own. */
   serveFile(req: IncomingMessage, res: ServerResponse, path: string, method: string): boolean;
   setAppContext(args: { threadId: string; messageId: string; botId?: string; content?: unknown; structuredContent?: unknown }): AppRouteResult;
@@ -563,6 +608,11 @@ export function createChatApps(deps: {
   paused?(): boolean;
   /** The folders the page's bot may read in this conversation now; null once the bot is gone. A live page outside them stops being live. */
   liveRoots?(threadId: string, botId: string | undefined): readonly string[] | null;
+  /** Whether a new page sits in the reply in this conversation (pagesSitInReply). */
+  fit?(threadId: string): boolean;
+  /** The Chrome page checks draw in (page-chrome.ts). */
+  checks?: PageChrome;
+  runCheck?: typeof checkPage;
   /** Starts the bot of a conversation whose live pages stopped updating, with the host's note; `botId` is the pages'
    * speaker, given only in a room. */
   wake?(input: { threadId: string; botId: string | undefined; prompt: string }): Promise<LiveWake>;
@@ -765,13 +815,17 @@ export function createChatApps(deps: {
       return row?.app.source === "html" && row.app.doc ? docs.read(row.app.doc)?.data?.connectors ?? [] : [];
     },
     paused: () => deps.paused?.() ?? false,
-    createAppCard: (args) => {
-      const result = createAppCard({ ...args, store: deps.store, docs });
+    createAppCard: ({ card, ...args }) => {
+      const result = createAppCard({ ...args, store: deps.store, docs, fit: !card && deps.fit?.(args.threadId) === true });
       return result instanceof Promise ? result.then((done) => watchIfLive(args.threadId, done)) : watchIfLive(args.threadId, result);
     },
     appDocument: (threadId, messageId, rev, origin, viewer) => appDocument({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}),
       ...(apps.mcpAccess ? { mcpAccess: apps.mcpAccess } : {}),
       ...(origin ? { files: { origin, folder: (target) => files.folder(target, { key: viewer?.key ?? "", allowed: () => stillShown(target) && (viewer?.allowed() ?? true) }) } } : {}) }),
+    checkPage: (input, from) => checkBotPage(input, {
+      ...from, store: deps.store, docs, fit: deps.fit?.(from.threadId) === true, chrome: deps.checks ?? null, run: deps.runCheck ?? checkPage,
+    }),
+    closeChecks: () => deps.checks?.close() ?? Promise.resolve(),
     publishablePage: (threadId, messageId, rev) => publishablePage({ store: deps.store, docs, threadId, messageId, ...(rev !== undefined ? { rev } : {}) }),
     showPublishedPage: (args) => showPublishedPage({ ...args, store: deps.store, docs }),
     serveFile: (req, res, path, method) => files.serve(req, res, path, method),
@@ -789,4 +843,48 @@ export function createChatApps(deps: {
     },
   };
   return apps;
+}
+
+export type PageCheckResult =
+  | { ok: true; check: PageCheck; refusal: string | null }
+  | { ok: false; status: 400 | 404 | 409 | 503; error: string };
+
+const CHECK_OF_A_CARD = "check: this page is shown in a card of its own, not in the reply, so there is nothing to check here. Show it without check.";
+
+/** `input`: show_html's own, with app_id when the page is to replace one the bot showed. */
+async function checkBotPage(input: Record<string, unknown>, deps: {
+  botId: string; threadId: string; store: Pick<AgentCardStore, "messagesFor">; docs: Pick<AppDocs, "read">; fit: boolean;
+  chrome: PageChrome | null; run: typeof checkPage;
+}): Promise<PageCheckResult> {
+  const titled = { ...input, title: typeof input.title === "string" && input.title.trim() ? input.title : "Check" };
+  const parsed = input.app_id === undefined ? parseShowHtmlInput(titled) : parseUpdateHtmlInput(titled);
+  if (!parsed.ok) return { ok: false, status: 400, error: parsed.error };
+  const { value } = parsed;
+  if (value.path !== undefined) return { ok: false, status: 400, error: "check: send the page as html or jsx; a folder page is checked by showing it." };
+  const replaces = "appId" in value ? ownPage(deps.store, deps.threadId, value.appId, deps.botId) : undefined;
+  if (replaces && !replaces.ok) return replaces;
+  if (!deps.fit || (replaces && replaces.row.app.fit !== true)) return { ok: false, status: 400, error: CHECK_OF_A_CARD };
+  const made = pageText(value, titled.title, deps.botId);
+  if (!made.ok) return { ok: false, status: 400, error: made.error };
+  const refused = endlessHeight(made.page);
+  if (refused) return { ok: false, status: 400, error: refused };
+  const { chrome } = deps;
+  if (!chrome || !(await chrome.available())) return { ok: false, status: 503, error: "check: this computer has no Chrome to draw the page in. Show it without check." };
+  const width = typeof input.width === "number" && Number.isFinite(input.width)
+    ? Math.round(Math.min(PAGE_CHECK_WIDTHS.max, Math.max(PAGE_CHECK_WIDTHS.min, input.width))) : PAGE_CHECK_WIDTHS.reply;
+  const theme = input.appearance === "light" ? "light" : "dark";
+  // A replacement that does not say what it uses keeps what the page declared, as it will once shown.
+  const declared = value.uses === undefined && replaces ? deps.docs.read(replaces.row.app.doc)?.data : value;
+  const doc = botHtmlDocument({
+    messageId: "check", rev: 0, html: made.page.html, title: made.title, ...(made.page.format ? { format: made.page.format } : {}),
+    ...(declared?.uses ? { uses: declared.uses } : {}), ...(declared?.connectors ? { connectors: declared.connectors } : {}),
+  });
+  try {
+    const source = made.page.format !== "jsx" && typeof input.html === "string" ? input.html : undefined;
+    const startHeight = replaces ? replaces.row.app.height : "height" in value ? value.height : undefined;
+    const check = await deps.run({ chrome, doc, width, theme, ...(startHeight === undefined ? {} : { startHeight }), ...(source ? { source } : {}) });
+    return { ok: true, check, refusal: pageCheckRefusal(check) };
+  } catch (error) {
+    return { ok: false, status: 503, error: `check: the page could not be drawn (${error instanceof Error ? error.message : String(error)}). Show it without check.` };
+  }
 }

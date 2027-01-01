@@ -355,6 +355,12 @@ export function createTeamFiles(options: TeamFilesOptions) {
       if (inside(to, from)) throw new TeamFilesError(400, "bad_path", "A folder can't go inside itself.");
       const source = resolve(from, "any");
       if (!mayRemove(from, actor)) throw new TeamFilesError(403, "forbidden", "Only an admin, or whoever uploaded it, can rename this.");
+      if (source.stat!.isDirectory() && !actor.admin) {
+        // A member's own folder moves only when everything in it is theirs too: another person's file does not move with it.
+        const owners = readActivity().owners;
+        const others = [...(walk()?.files.keys() ?? [])].filter((path) => inside(path, from) && owners[path] !== actor.person);
+        if (others.length) throw new TeamFilesError(403, "forbidden", "That folder has other people's files in it: only an admin can rename it.");
+      }
       mayAdd(to, actor);
       if (dirname(to) !== "." && dirname(to) !== "") resolve(dirname(to), "folder");
       const target = resolve(to, "absent");

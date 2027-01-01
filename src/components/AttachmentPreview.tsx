@@ -113,24 +113,36 @@ export function safeDownloadFilename(value: string | null | undefined): string {
     .join("");
   if (!bounded) return "download";
   const stem = bounded.split(".", 1)[0]!.toUpperCase();
-  return /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem) ? `_${bounded}` : bounded;
+  return /^(?:CON|PRN|AUX|NUL|(?:COM|LPT)[1-9¹²³])$/.test(stem) ? `_${bounded}` : bounded;
 }
 
 /** Prefers RFC 5987's UTF-8 filename* form. */
 export function contentDispositionFilename(header: string | null): string | null {
   if (!header) return null;
-  const encoded = /(?:^|;)\s*filename\*\s*=\s*(?:UTF-8'[^']*')?([^;]*)/i.exec(header)?.[1]?.trim();
-  if (encoded) {
-    const unquoted = encoded.replace(/^"|"$/g, "");
-    try {
-      return safeDownloadFilename(decodeURIComponent(unquoted));
-    } catch {
+  let fallback: string | undefined;
+  let start = 0, quoted = false;
+  for (let i = 0; i <= header.length; i++) {
+    if (quoted && header[i] === "\\") { i++; continue; }
+    if (header[i] === '"') quoted = !quoted;
+    if (quoted || (header[i] !== ";" && i !== header.length)) continue;
+    const field = header.slice(start, i).trim();
+    start = i + 1;
+    const match = /^filename(\*?)\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^"]+))$/i.exec(field);
+    if (!match) continue;
+    const value = match[2]?.replace(/\\(.)/g, "$1") ?? match[3]!;
+    if (!match[1]) {
+      fallback ??= value;
+    } else if (value) {
+      const encoded = value.replace(/^UTF-8'[^']*'/i, "");
+      if (!encoded) continue;
+      try {
+        return safeDownloadFilename(decodeURIComponent(encoded));
+      } catch {
+        // A malformed escape leaves the plain filename in effect.
+      }
     }
   }
-  const quoted = /(?:^|;)\s*filename\s*=\s*"((?:\\.|[^"\\])*)"/i.exec(header)?.[1];
-  if (quoted !== undefined) return safeDownloadFilename(quoted.replace(/\\(.)/g, "$1"));
-  const plain = /(?:^|;)\s*filename\s*=\s*([^;]*)/i.exec(header)?.[1]?.trim();
-  return plain ? safeDownloadFilename(plain) : null;
+  return fallback === undefined ? null : safeDownloadFilename(fallback);
 }
 
 function sourceImageExtension(source: string | undefined): string | null {

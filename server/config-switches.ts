@@ -4,6 +4,7 @@
 // one turn may make on the engines built on OpenAI-compatible chat. Stored values are read leniently, so a typo here
 // never sets the whole file aside: it falls back to the default with one log line. Saves are checked strictly.
 import { z } from "zod";
+import { ENGINE_DRIVER_KINDS } from "../shared/disabled-engines.ts";
 
 export const TEAMMATE_SKILLS_MODES = ["apply", "ask", "off"] as const;
 export type TeammateSkillsMode = (typeof TEAMMATE_SKILLS_MODES)[number];
@@ -22,12 +23,13 @@ export const MAX_ATTACHMENTS_MAX_BYTES = 1024 * 1024 * 1024 * 1024;
 export const TEAMMATE_SKILLS_OFF = "Changing other bots' skills is turned off on this server. Nothing was changed; the person can change a bot's skills in that bot's settings.";
 
 /** As config.json holds them: anything, read by the functions below. */
-export const configSwitchesStoredShape = { teammateSkills: z.unknown().optional(), maxTurnToolCalls: z.unknown().optional(), attachmentsMaxBytes: z.unknown().optional() };
+export const configSwitchesStoredShape = { teammateSkills: z.unknown().optional(), maxTurnToolCalls: z.unknown().optional(), attachmentsMaxBytes: z.unknown().optional(), disabledEngines: z.unknown().optional() };
 /** As PUT /api/config takes them; null puts the default back. */
 export const configSwitchesPatchShape = {
   teammateSkills: z.enum(TEAMMATE_SKILLS_MODES).nullable().optional(),
   maxTurnToolCalls: z.number().int().min(MIN_MAX_TURN_TOOL_CALLS).max(MAX_MAX_TURN_TOOL_CALLS).nullable().optional(),
   attachmentsMaxBytes: z.number().int().min(MIN_ATTACHMENTS_MAX_BYTES).max(MAX_ATTACHMENTS_MAX_BYTES).nullable().optional(),
+  disabledEngines: z.array(z.enum(ENGINE_DRIVER_KINDS)).max(ENGINE_DRIVER_KINDS.length).nullable().optional(),
 };
 
 const warned = new Set<string>();

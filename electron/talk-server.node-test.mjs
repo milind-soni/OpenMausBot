@@ -225,8 +225,8 @@ test("a failed turn that still said something is done, not failed", async () => 
 test("readFrames joins frames split across chunks and skips heartbeats and junk", async () => {
   const chunks = [": heartbeat\n\n", "id: s:1\ndata: {\"kind\":\"he", "llo\"}\n\ndata: not json\n\n", "data: {\"kind\":\"x\"}\n\n"];
   const frames = [];
-  await readFrames(ReadableStream.from(chunks.map(c => new TextEncoder().encode(c))), f => frames.push(f));
-  assert.deepEqual(frames, [{ kind: "hello" }, { kind: "x" }]);
+  await readFrames(ReadableStream.from(chunks.map(c => new TextEncoder().encode(c))), (f, id) => frames.push([f, id]));
+  assert.deepEqual(frames, [[{ kind: "hello" }, "s:1"], [{ kind: "x" }, "s:1"]]);
 });
 
 test("a late Quick asks listing cannot return a saved chat after a place change", { timeout: 5000 }, async () => {

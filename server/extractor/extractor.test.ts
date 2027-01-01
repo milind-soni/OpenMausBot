@@ -160,6 +160,18 @@ describe("whose key reads: own Workers AI, Cloud's relay, OpenRouter, nothing", 
     expect(body.messages[0].content).toContain("untrusted data");
   });
 
+  it("reads at the chosen effort, as reasoning.effort, and sends none by default", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => json({ choices: [{ message: { content: JSON.stringify({ values: workersFixture.values }) } }] }));
+    const read = async (reasoning: "off" | "low" | "default" | undefined) => {
+      fetchImpl.mockClear();
+      await extractor({ openrouter: { key: OR_KEY }, decider: { enabled: true, reasoning } }, fetchImpl).extract("botExtract", FIELDS, INPUT);
+      return sent(fetchImpl).body;
+    };
+    expect((await read("off")).reasoning).toEqual({ effort: "none" });
+    expect((await read("low")).reasoning).toEqual({ effort: "low" });
+    for (const reasoning of ["default", undefined] as const) expect(await read(reasoning)).not.toHaveProperty("reasoning");
+  });
+
   it("a Jev key alone cannot extract: Jev only decides", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const config: AppConfig = { decider: { enabled: true, key: "tsk_only_jev" } };

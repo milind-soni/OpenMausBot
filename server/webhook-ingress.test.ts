@@ -11,8 +11,10 @@ import {
   doorBaseUrl,
   listenWebhookIngress,
   MAX_WEBHOOK_BODY_BYTES,
+  startWebhookIngress,
   webhookPublicUrlForEdge,
   webhookCredential,
+  webhookReach,
   type WebhookIngress,
 } from "./webhook-ingress.ts";
 import { WebhookManager } from "./webhooks.ts";
@@ -346,6 +348,37 @@ describe("requests with a wrong secret", () => {
       rmSync(floodDir, { recursive: true, force: true });
     }
   }, 60_000);
+});
+
+describe("who can send to a webhook address", () => {
+  it.each([
+    ["http://127.0.0.1:8800", "computer"],
+    ["http://127.8.0.1:8800", "computer"],
+    ["http://localhost:8080", "computer"],
+    ["http://[::1]:8800", "computer"],
+    ["http://[::ffff:127.0.0.1]:8800", "computer"],
+    ["http://192.168.1.20:8800", "network"],
+    ["https://10.0.0.5", "network"],
+    ["http://[fd12:3456::1]:8800", "network"],
+    ["http://studio.local:8800", "network"],
+    ["http://100.101.102.103:8800", "network"],
+    ["http://studio.tail1234.ts.net:8800", "network"],
+    ["https://studio.tail1234.ts.net", "network"],
+    ["https://studio.tail1234.ts.net.", "network"],
+    ["http://studio.tail1234.ts.net.:8800", "network"],
+    ["https://bots.example.com", "internet"],
+    ["http://203.0.113.7:8800", "internet"],
+  ])("%s: %s", (baseUrl, reach) => {
+    expect(webhookReach(baseUrl)).toBe(reach);
+  });
+
+  it("goes with the address: this computer without a public address, the internet with one", async () => {
+    for (const [publicBaseUrl, reach] of [[undefined, "computer"], ["https://bots.example.com", "internet"]] as const) {
+      const { webhookIngress, webhookIngressStatus } = await startWebhookIngress(manager, { port: 0, publicBaseUrl });
+      expect(webhookIngressStatus()).toEqual({ available: true, baseUrl: webhookIngress!.baseUrl, reach });
+      await new Promise<void>((resolve) => webhookIngress!.server.close(() => resolve()));
+    }
+  });
 });
 
 describe("advertised base URL", () => {

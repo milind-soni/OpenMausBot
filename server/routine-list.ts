@@ -16,11 +16,12 @@ export function heldRun(run: RoutineRun): RoutineRun {
     ...run,
     attachments: cloneAttachments(run.attachments),
     denials: run.denials ? [...run.denials] : undefined,
+    backupRefusals: run.backupRefusals ? run.backupRefusals.map((refusal) => ({ ...refusal, selection: { ...refusal.selection }, ...(refusal.models ? { models: [...refusal.models] } : {}) })) : undefined,
   };
 }
 
 export function cloneRun(run: RoutineRun): RoutineRun {
-  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, waitTenant: _tenant, ...shown } = heldRun(run);
+  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, waitTenant: _tenant, pauseAfterFiringHandled: _handled, backupRefusals: _refusals, ...shown } = heldRun(run);
   return shown;
 }
 

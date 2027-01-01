@@ -36,10 +36,11 @@ async function carry(key: string) {
   expect(held.status, JSON.stringify(held.body)).toBe(200);
   return fx.local("PUT", "/api/cloud-send/kind", { v: 1, key, dataDir: held.body.dataDir, record: held.body.record, ...(held.body.runs ? { runs: held.body.runs } : {}) });
 }
+const shaOf = (text: string) => createHash("sha256").update(text).digest("hex");
 /** A bot file sent into this computer's server as main sends it: the app's capability, no page. */
 async function sendFile(path: string, text: string, headers: Record<string, string> = { "x-openmausbot-desktop-owner": fx.ownerCapability }) {
   const bytes = Buffer.from(text);
-  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const sha256 = shaOf(text);
   const query = new URLSearchParams({ path, size: String(bytes.length), sha256, offset: "0", mode: "new" });
   const response = await fetch(`${fx.desktopBase}/api/cloud-send/files?${query}`, { method: "POST", headers: { ...headers, "content-type": "application/octet-stream" }, body: bytes });
   return { status: response.status, body: await response.json().catch(() => null) };
@@ -70,7 +71,7 @@ it("this computer's server takes a move's writes only from the app's own main pr
 it("a bot that went to My Cloud comes back: its line here is brought up to date, never made again; it is live in one place at every step, also across crashes", async () => {
   rover = (await fx.local("POST", "/api/bots", { name: "Rover", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect((await fx.local("PATCH", `/api/bots/${rover.id}`, { soul: "You are Rover." })).status).toBe(200);
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   await fx.call("cloud-send:move-bots", "local", [rover.id]);
   await expect.poll(() => moves().moves.length > 0 && moves().moves.every((entry) => entry.phase === "done"), { timeout: 120_000, interval: 250, message: JSON.stringify(moves()) }).toBe(true);
   await liveOnlyOn(rover.id, "cloud");
@@ -109,7 +110,7 @@ it("a bot that went to My Cloud comes back: its line here is brought up to date,
   expect(holding.body.movedTo.lapseAt).toBeGreaterThan(Date.now() + 25 * 60_000);
 
   // The copy, over the app's own capability: its fields (its archived switch waits for the arrival), routine, webhook and a
-  // file its old line kept here, which gives way to the newer one and is kept aside.
+  // file its old line kept here, which gives way to the newer one once the sender names it, and is kept aside.
   expect((await fx.local("PATCH", `/api/bots/${rover.id}`, { title: "Field reporter" })).status).toBe(200);
   const others = async () => ((await fx.local("GET", "/api/bots")).body.bots as Array<Bot & Record<string, unknown>>).filter((bot) => bot.id !== rover.id)
     .map((bot) => [bot.id, bot.hidden ?? false, bot.chiefOfStaff ?? false, Boolean(bot.defaultBot)]);
@@ -124,7 +125,12 @@ it("a bot that went to My Cloud comes back: its line here is brought up to date,
   const notes = `workspaces/${rover.id}/notes.md`;
   mkdirSync(join(fx.desktopDataDir, "workspaces", rover.id), { recursive: true });
   writeFileSync(join(fx.desktopDataDir, notes), "old notes\n");
-  expect(await sendFile(notes, "newer notes from My Cloud\n")).toMatchObject({ status: 201, body: { stored: true, setAside: true } });
+  const newer = "newer notes from My Cloud\n";
+  expect(await sendFile(notes, newer), "nobody said that the one here is older").toEqual({ status: 409, body: { conflict: true } });
+  expect(readFileSync(join(fx.desktopDataDir, notes), "utf8")).toBe("old notes\n");
+  const again = await fetch(`${fx.desktopBase}/api/cloud-send/files?${new URLSearchParams({ path: notes, size: String(newer.length), sha256: shaOf(newer), offset: String(newer.length), mode: "replace", expect: shaOf("old notes\n") })}`,
+    { method: "POST", headers: { "x-openmausbot-desktop-owner": fx.ownerCapability, "content-type": "application/octet-stream" } });
+  expect([again.status, await again.json()]).toEqual([201, { stored: true, setAside: true }]);
   expect(readFileSync(join(fx.desktopDataDir, notes), "utf8")).toBe("newer notes from My Cloud\n");
   const returningAt = (await botOn(fx.local, rover.id))!.movedTo as unknown as { at: number };
   expect(readFileSync(join(fx.desktopDataDir, "move-back-kept", `${rover.id}-${returningAt.at}`, notes), "utf8")).toBe("old notes\n");
@@ -229,7 +235,7 @@ const quiet = (side: Side) => expect.poll(async () => ((await side("GET", "/api/
   { timeout: 60_000, interval: 100 }).toBe(true);
 /** A bot of this computer moved to My Cloud by today's move of chosen bots, leaving its line here. */
 async function onMyCloud(name: string) {
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   const bot = (await fx.local("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
   expect((await fx.local("PATCH", `/api/bots/${bot.id}`, { soul: `You are ${name}.`, mcpServers: [] })).status).toBe(200);
   await fx.call("cloud-send:move-bots", "local", [bot.id]);
@@ -251,7 +257,7 @@ it("the app's engine moves a bot back from My Cloud: what it did there comes, we
   expect((await fx.onCloud("POST", "/api/logins", { site: "https://cloud-only.example.test", username: "person", password: "stays-on-my-cloud", bots: [ivy.id] })).status).toBeLessThan(300);
 
   const state = await fx.call<any>("place-move:state", "local");
-  expect(state.sources).toContainEqual({ key: "cloud", name: "My Cloud", state: "ready" });
+  expect(state.sources).toContainEqual({ key: "cloud", kind: "my-cloud", name: "My Cloud", state: "ready" });
   expect(await fx.call("place-move:facts", "local", ivy.id, "computer")).toMatchObject({ bot: { id: ivy.id }, to: { key: "computer" }, from: { key: "cloud", name: "My Cloud" }, webhooks: 1 });
   const seen = await watching(ivy.id, async () => {
     expect(await fx.call("place-move:start", "local", ivy.id, "computer")).toEqual({ started: true });

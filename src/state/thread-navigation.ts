@@ -1,8 +1,10 @@
+import { panelBesideNext } from "./fork-panel";
 import { notificationTrayPinned } from "@/lib/notification-preferences";
 import { newestWaitingHandoff } from "@/lib/handoff";
 import { openPersonWait, overtakenQuestions, restingOnPerson } from "../../shared/person-wait";
 import { visibleMessages } from "./snapshot-navigation";
 import { leavesRunsOut } from "./held-runs";
+import { reopenUnsentNewChat } from "./new-chat";
 import type { Action, AppState, Bot } from "./store";
 import { openOwnTeamChat, teamChats } from "./team-chats";
 import { teamThreadToOpen } from "./team-side";
@@ -57,7 +59,7 @@ export function openBot(
 }
 
 type BotDestination = Pick<NotificationThreadOwner, "id" | "threadId" | "mainThreadId" | "tasks"> & { yourAccess?: string };
-type BotRow = BotDestination & Partial<Pick<Bot, "activity" | "busy" | "messages" | "activeLeafId" | "hasMore" | "switchingTo">>;
+type BotRow = BotDestination & Partial<Pick<Bot, "activity" | "busy" | "messages" | "activeLeafId" | "hasMore" | "switchingTo" | "projects">>;
 
 function openBotDestination(
   dispatch: (action: Action) => void,
@@ -90,14 +92,15 @@ export function markedThread(bot: Pick<NotificationThreadOwner, "threadId" | "ma
   return marked[0]?.task.threadId ?? null;
 }
 
-/** A click on a bot's row or tile opens the thread its mark is about; with no mark, or with that thread already on screen,
- * the bot as ever. Every other way into a bot is `openBot`. On a team a bot's row is the person's own chat. */
+/** A click on a bot's row or tile opens its blank chat when a message sent there still waits to be sent, else the thread its
+ * mark is about; with neither, or with the bot already on screen, the bot as ever. Every other way into a bot is `openBot`. On a team a bot's row is the person's own chat. */
 export function openBotRow(
   dispatch: (action: Action) => void,
   bot: BotRow,
   threadsShown: boolean,
   onScreen: boolean,
 ) {
+  if (!onScreen && reopenUnsentNewChat(dispatch, bot)) return;
   const open = (threadId: string, switchTask: boolean) => openBotThreadFocused(dispatch, bot, threadId, threadsShown, switchTask);
   const marked = teamChats() ? null : markedThread(bot, threadsShown);
   if (!marked || marked === botOpensTo(bot, threadsShown) || (onScreen && marked === bot.threadId)) openBotDestination(dispatch, bot, threadsShown, open);
@@ -138,7 +141,7 @@ function waitingMessageId(bot: BotRow): string | undefined {
 /** After a switch to a waiting thread: focuses its wait, or, when the page that came back does not reach it (or lacks the
  * selected branch's leaf) and older messages remain, sends `loadWhole` a switch that fetches the whole thread once and looks again. */
 export function focusSwitchedWait(dispatch: (action: Action) => void, state: AppState, botId: string, threadId: string, loadWhole?: (action: Action) => void): void {
-  if (state.selectedId !== botId || state.activeView !== "chat" || state.forkPanel) return;
+  if (state.selectedId !== botId || state.activeView !== "chat" || (state.forkPanel && !state.forkPanel.beside)) return;
   const bot = state.bots.find((candidate) => candidate.id === botId && candidate.threadId === threadId);
   if (!bot || !waitingThread(bot, threadId)) return;
   const messageId = waitingMessageId(bot);
@@ -155,7 +158,7 @@ export function openBotThread(
   focusWait = false,
   sidebar: "reveal" | "preserve" = "reveal",
 ) {
-  if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id });
+  if (threadsShown || threadId === bot.threadId) dispatch({ type: "select", id: bot.id, ...(threadId !== bot.threadId ? { keepPanel: true } : {}) });
   dispatch({ type: "switchTask", botId: bot.id, threadId, ...(focusWait ? { focusWait: true } : {}), ...(sidebar === "preserve" ? { preserveSidebar: true } : {}) });
 }
 
@@ -174,7 +177,7 @@ export function prepareThreadSwitch(state: AppState, action: Extract<Action, { t
     ...next,
     backgroundThreadEvents,
     selectedId: botId,
-    forkPanel: null,
+    forkPanel: panelBesideNext(state, botId, threadId),
     activeView: "chat",
     ...threadReveal(next, threadId, preserveSidebar),
   };
@@ -233,7 +236,9 @@ export function dropPendingSwitch(state: AppState, botId: string, failedThread?:
   const pending = state.bots.find((bot) => bot.id === botId)?.switchingTo;
   if (!pending || (failedThread && failedThread !== pending)) return state;
   const { [pending]: _discarded, ...backgroundThreadEvents } = state.backgroundThreadEvents;
-  return { ...state, backgroundThreadEvents, bots: state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot)) };
+  const bots = state.bots.map((bot) => (bot.id === botId ? { ...bot, switchingTo: undefined } : bot));
+  const back = failedThread && state.selectedId === botId ? bots.find((bot) => bot.id === botId)?.threadId : undefined;
+  return { ...state, backgroundThreadEvents, bots, ...(back && state.forkPanel?.beside ? { forkPanel: panelBesideNext(state, botId, back) } : {}) };
 }
 
 /** Opening the chat already on screen is not leaving it. */

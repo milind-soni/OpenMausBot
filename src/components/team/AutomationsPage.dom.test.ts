@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RESULTS_JUST_ME } from "../../../shared/routines";
+import type { AppTrigger } from "@/lib/app-triggers";
 import type { Automation } from "@/lib/automations";
 import type { RoutineRun, RoutineSchedule } from "@/lib/routines";
 
@@ -13,8 +14,9 @@ vi.mock("@/state/store", async (original) => ({ ...await original<typeof import(
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => f.admin }));
 const { ApiError } = await import("@/state/api");
 const { BotEditorStore, initialState } = await import("@/state/store");
+const { applyAppTriggerSnapshot } = await import("@/lib/app-triggers");
 const { setLocale } = await import("@/lib/i18n");
-const { selectBehind } = await import("@/testing/select");
+const { pickOption, selectBehind } = await import("@/testing/select");
 const { setTeamChats } = await import("@/state/team-chats");
 const { AutomationsPage } = await import("./AutomationsPage");
 const { AutomationsPage: BotAutomations } = await import("./BotAutomations");
@@ -125,9 +127,9 @@ describe("the list", () => {
     expect(row("mine").textContent).toContain("You can't run this now.");
     expect(row("other").textContent).not.toContain("You can't");
   });
-  it("is one line and one button when there is nothing", async () => {
+  it("offers a sample, team import and a single new automation action when empty", async () => {
     await draw([]);
-    expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["New automation"]);
+    expect([...host.querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Try Lead shortlist", "Import a team draft", "New automation"]);
     expect(host.querySelector("[data-list-empty] p")).not.toBeNull();
   });
   it("waits for the schedules before it shows anything, and says when they didn't load", async () => {
@@ -183,6 +185,36 @@ describe("one automation", () => {
       expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe(words);
     }
   });
+  it("lets an admin move an app's automation to another account when its own isn't connected any more", async () => {
+    const trigger = { id: "replies", name: "replies", botId: "triage", prompt: "do replies", enabled: true, app: "gmail", appName: "Gmail", event: "GMAIL_NEW_MESSAGE", eventName: "New message", accountId: "ca_1", accountLabel: "sales", problem: { kind: "reconnect", at: 1, chooseAccount: true } } as AppTrigger;
+    applyAppTriggerSnapshot({ triggers: [trigger], attempts: [], service: { available: true, changesAccount: true } });
+    f.api.mockImplementation(async (path: string) => (path.startsWith("/api/app-triggers/events") ? { apps: [{ app: "gmail", name: "Gmail", accounts: ["ca_2", "ca_3"].map((id) => ({ id, name: "help@acme.com" })), events: [] }], notConnected: [] } : { trigger }));
+    f.admin = true;
+    await open(auto("replies", { kind: "app", schedule: undefined, appTrigger: trigger }));
+    expect(sheet()!.querySelector("[data-automation-reason]")!.textContent).toContain("Choose another one.");
+    const picker = sheet()!.querySelector('[data-select-trigger][aria-label="Account"]');
+    expect([...selectBehind(picker)!.options].map((option) => option.textContent)).toEqual(["sales (not available)", "help@acme.com (ca_2)", "help@acme.com (ca_3)"]);
+    await pickOption(picker!, "ca_2");
+    await submit();
+    expect(wrote()).toEqual([["PATCH", "/api/app-triggers/replies", { account: "ca_2" }]]);
+  });
+  it("says that the other accounts can't be read, and reads them again", async () => {
+    const trigger = { id: "replies", name: "replies", botId: "triage", prompt: "do replies", enabled: true, app: "gmail", appName: "Gmail", event: "GMAIL_NEW_MESSAGE", eventName: "New message", accountId: "ca_1", accountLabel: "sales", problem: { kind: "reconnect", at: 1, chooseAccount: true } } as AppTrigger;
+    applyAppTriggerSnapshot({ triggers: [trigger], attempts: [], service: { available: true, changesAccount: true } });
+    let accounts: Array<{ id: string; alias: string }> | null = null;
+    f.api.mockImplementation(async (path: string) => {
+      if (!path.startsWith("/api/app-triggers/events")) return { trigger };
+      if (!accounts) throw new TypeError("Failed to fetch");
+      return { apps: [{ app: "gmail", name: "Gmail", accounts, events: [] }], notConnected: [] };
+    });
+    f.admin = true;
+    await open(auto("replies", { kind: "app", schedule: undefined, appTrigger: trigger }));
+    expect(sheet()!.querySelector('[role="alert"]')?.textContent).toBe("Couldn't read your Gmail accounts. Try again");
+    accounts = [{ id: "ca_2", alias: "support" }];
+    await press(button("Try again", sheet()!));
+    expect(sheet()!.querySelector('[role="alert"]')).toBeNull();
+    expect(sheet()!.querySelector('[data-select-trigger][aria-label="Account"]')).not.toBeNull();
+  });
   it("is words and Done for whoever may only see it", async () => {
     await open(auto("pay", { botId: "payroll", mayChange: false }));
     expect(sheet()!.querySelectorAll("input, textarea, select")).toHaveLength(0);
@@ -197,6 +229,11 @@ describe("one automation", () => {
     await press(button("Done", sheet()!));
     await open(auto("digest", { enabled: false }), { routines: [{ id: "digest", botId: "triage", enabled: false, heldFor: "no_engine" }] });
     expect(why()).toContain("none of your AI accounts is signed in");
+  });
+  it("shows all four recent cycles required for weekly review", async () => {
+    const runs = Array.from({ length: 5 }, (_, i) => run("completed", { id: "cycle-" + i }));
+    await open(auto("digest", { runs }));
+    expect(sheet()!.querySelectorAll("[data-automation-run]")).toHaveLength(4);
   });
   it("shows why a run failed, opens it, and counts it as seen", async () => {
     await open(auto("digest", { runs: [run("failed", { error: "The site is down.", threadId: "t1" })] }));

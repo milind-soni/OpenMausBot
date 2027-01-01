@@ -54,6 +54,8 @@ export interface UsageRow {
   steps?: number;
   tools?: number;
   toolErrors?: number;
+  compactions?: number;
+  rebuilt?: true;
   cacheWrite?: number;
   reasoning?: number;
   contextTokens?: number;
@@ -495,6 +497,10 @@ export function createSessionTurnModels() {
   const models = new Map<string, SessionTurnModel>();
   return {
     note(threadId: string, model: SessionTurnModel): void { models.set(threadId, model); },
+    of(threadId: string, turnId: string): SessionTurnModel | undefined {
+      const said = models.get(threadId);
+      return said?.turnId === turnId ? said : undefined;
+    },
     /**
      * Takes what the session said for the completed turn's thread (it is forgotten), and answers the billing of each
      * of the turn's rows (openCodeTurnBilling). `ran`: the engine and turn that completed; `snapshotBilling`: that

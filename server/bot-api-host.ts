@@ -485,8 +485,9 @@ export function createBotApiHost(deps: BotApiHostDeps) {
   deps.store.onChange(change => {
     if (change.type === "bot.deleted") {
       try { manager.removeForBot(change.botId); } finally { platform.forget(change.botId); }
-    } else if (change.type === "bot" && change.threadId) conversationChanged(change.botId, change.threadId);
-    else if ((change.type === "message" || change.type === "message.patch") && change.message.card) {
+    } else if (change.type === "bot") {
+      for (const threadId of change.threadId ? [change.threadId] : change.threadIds ?? []) conversationChanged(change.botId, threadId);
+    } else if ((change.type === "message" || change.type === "message.patch") && change.message.card) {
       conversationChanged(deps.store.botByThread(change.threadId)?.id, change.threadId);
     }
   });

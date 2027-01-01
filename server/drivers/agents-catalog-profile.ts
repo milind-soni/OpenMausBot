@@ -35,6 +35,9 @@ export interface CatalogProfile {
   /** A direct chat whose bot may pick where it works (Works on is not Off and no team computer is its own): select_computer
    * is mounted, and the harness refuses a pick on any turn but a person's own message. */
   computerSelection?: boolean;
+  /** A bot's own chat with its person, for a bot that can move by itself: ask_to_move is mounted. "offer": for one that
+   * can't, on the person's computer, in its short form. Absent means off. */
+  moveAsk?: boolean | "offer";
   /** This server can give a bot a Local VM: a supported container runtime is installed on the host.
    * Absent means it can. */
   localVm?: boolean;
@@ -50,10 +53,16 @@ export interface CatalogProfile {
   hindsight?: boolean;
   /** The owner has a phone bots may ring, Live calls are set up, not a Team Cloud and not a room: call_phone is mounted. */
   callPhone?: boolean;
+  /** Watch apps for me is on, on a personal place, and not a room: watch_app is mounted. */
+  appWatch?: boolean;
+  /** The person asked for this work, so trigger and watch_app say which of the two a wish about email is for. */
+  watchCue?: boolean;
   /** A cloud computer can be had here (Boat): the meeting tools and reset_cloud_computer are mounted. */
   meetings?: boolean;
   /** The plan's included app hosting reaches this server: publish_app is mounted. */
   appHosting?: boolean;
+  /** features.inlinePages: show_html carries the reply layout guide and its check. Absent means off. */
+  inlinePages?: boolean;
   /** The tool groups this bot's person turned off: none of their tools is mounted. */
   toolsOff?: readonly ToolGroup[];
 }
@@ -77,6 +86,7 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     board: env.OMB_TEAM_BOARD === "1",
     mausbot: env.OMB_MAUSBOT === "1",
     computerSelection: env.OMB_COMPUTER_SELECTION === "1",
+    moveAsk: env.OMB_MOVE_ASK === "offer" ? "offer" : env.OMB_MOVE_ASK === "1",
     localVm: env.OMB_LOCAL_VM !== "0",
     room: env.OMB_ROOM === "1",
     roomMeeting: env.OMB_ROOM_MEETING === "1",
@@ -84,8 +94,11 @@ export function catalogProfileFromEnv(env: NodeJS.ProcessEnv): CatalogProfile {
     videoGeneration: env.OMB_VIDEO_GENERATION === "1",
     hindsight: env.OMB_HINDSIGHT === "1",
     callPhone: env.OMB_CALL_PHONE === "1",
+    appWatch: env.OMB_APP_WATCH === "1",
+    watchCue: env.OMB_WATCH_CUE === "1",
     meetings: env.OMB_MEETINGS === "1",
     appHosting: env.OMB_APP_HOSTING === "1",
+    inlinePages: env.OMB_INLINE_PAGES === "1",
     toolsOff: toolsOffFromEnv(env.OMB_TOOLS_OFF),
   };
 }

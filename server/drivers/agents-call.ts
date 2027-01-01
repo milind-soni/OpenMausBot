@@ -28,11 +28,11 @@ import { callRoomPlanTool, ROOM_PLAN_TOOL } from "./agents-room-plan-tool.ts";
 import { callMeetingWorkTool, MEETING_WORK_TOOL } from "./agents-meeting-work-tool.ts";
 import { callWaitTool, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts"; import { callCheckBackTool, CHECK_BACK_TOOL_NAMES } from "./agents-check-back-tool.ts"; import { BOARD_TOOL_NAMES, callBoardTool } from "./agents-board-tools.ts";
 import { callBurstTool } from "./agents-burst-tool.ts";
-import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts";
+import { callComputerAskTool, COMPUTER_ASK_TOOL_NAMES } from "./agents-computer-ask-tool.ts"; import { callMoveAskTool, MOVE_ASK_TOOL_NAMES } from "./agents-move-ask-tool.ts";
 import { callMediaTool, MEDIA_TOOL_NAMES } from "./agents-media-tools.ts";
 import { callHostingTool, HOSTING_TOOL_NAMES } from "./agents-hosting-tools.ts";
 import { callMeetingTool, MEETING_TOOL_NAMES } from "./agents-meeting-tools.ts";
-import { callHindsightTool, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_NAMES, callPhoneTool } from "./agents-call-phone-tool.ts";
+import { callHindsightTool, HINDSIGHT_TOOL_NAMES } from "./agents-hindsight-tools.ts"; import { CALL_PHONE_TOOL_NAMES, callPhoneTool } from "./agents-call-phone-tool.ts"; import { callWatchAppTool, WATCH_APP_TOOL_NAMES } from "./agents-watch-app-tool.ts";
 import { callMausBotTool, MAUSBOT_TOOL_NAMES } from "./agents-mausbot-tools.ts";
 import { callPageTool, PAGE_TOOL_NAMES } from "./agents-pages-tools.ts";
 import { callHomeWidgetTool, HOME_WIDGET_TOOL_NAMES } from "./agents-home-widget-tools.ts";
@@ -47,6 +47,8 @@ export interface ToolCallContext {
   externalRuntime: boolean;
   // Presentation only: the server still authenticates and scopes every call.
   sharedComputers: boolean;
+  /** The bot was shown the page tool of a page that sits in the reply. Absent means the card's. */
+  inlinePages?: boolean;
   client: HarnessClient;
 }
 
@@ -63,6 +65,7 @@ export function toolCallContextFromEnv(env: NodeJS.ProcessEnv, signal?: AbortSig
     threadId: env.OMB_THREAD_ID ?? "",
     externalRuntime: env.OMB_EXTERNAL_RUNTIME === "1",
     sharedComputers: profile.sharedComputers,
+    ...(profile.inlinePages ? { inlinePages: true } : {}),
     client: harnessClientFromEnv(env, signal),
   };
 }
@@ -158,6 +161,16 @@ function jsonRecord(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function modelSelectionArgument(raw: unknown, tool: string): { selection: Record<string, string> } | { error: string } {
+  const fields = jsonRecord(raw) ? raw : null;
+  if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
+    || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
+    || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
+    return { error: `${tool} model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model. Copy the ids from list_models, for example: {"model_selection":{"instanceId":"codex","model":"gpt-5"}}` };
+  }
+  return { selection: { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) } };
+}
+
 function confirmationResult(r: Json, fallback: string, noun = "routine"): { text: string; isError?: boolean } {
   const completed = completedProposalResult(r, fallback);
   if (completed) return completed;
@@ -186,7 +199,7 @@ function recallWhen(at: unknown, dateOnly: boolean): string {
 export async function callTool(called: string, input: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const { name, arguments: given } = resolveAgentsCall(called, input);
   const args = dropBlankArguments(name, given);
-  const refused = outOfBounds(name, fullInputSchema(name), args);
+  const refused = outOfBounds(name, fullInputSchema(name, context.inlinePages), args);
   if (refused) return { text: refused, isError: true };
   const member = agentsCallMember(name, args);
   const { botId: BOT_ID, threadId: THREAD_ID } = context;
@@ -226,6 +239,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (MEETING_TOOL_NAMES.has(name)) return callMeetingTool(name, args, context);
   if (HINDSIGHT_TOOL_NAMES.has(name)) return callHindsightTool(name, args, context);
   if (CALL_PHONE_TOOL_NAMES.has(name)) return callPhoneTool(args, context);
+  if (WATCH_APP_TOOL_NAMES.has(name)) return callWatchAppTool(args, context);
   if (MAUSBOT_TOOL_NAMES.has(name)) return callMausBotTool(name, args, context);
   if (PAGE_TOOL_NAMES.has(name)) return callPageTool(name, args, context);
   if (HOME_WIDGET_TOOL_NAMES.has(name)) return callHomeWidgetTool(name, args, context);
@@ -235,7 +249,7 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
   if (TRIGGER_TOOL_NAMES.has(name)) return callTriggerTool(name, args, context);
   if (WAIT_TOOL_NAMES.has(name)) return callWaitTool(name, args, context); if (CHECK_BACK_TOOL_NAMES.has(name)) return callCheckBackTool(args, context); if (BOARD_TOOL_NAMES.has(name)) return callBoardTool(name, args, context);
   if (name === USAGE_LIMITS_TOOL) return callUsageLimitsTool(context, args);
-  if (COMPUTER_ASK_TOOL_NAMES.has(name)) return callComputerAskTool(args, context);
+  if (COMPUTER_ASK_TOOL_NAMES.has(name)) return callComputerAskTool(args, context); if (MOVE_ASK_TOOL_NAMES.has(name)) return callMoveAskTool(args, context);
   // Second lock: with sharing off the catalog already omits these tools.
   if (SHARED_COMPUTER_TOOL_NAMES.has(name) && !context.sharedComputers) {
     return { text: "Computer sharing is turned off in this workspace. There are no shared computers to use.", isError: true };
@@ -293,12 +307,19 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         isError: true,
       };
     }
+    let modelSelection: Record<string, string> | undefined;
+    if (args.model_selection !== undefined && args.model_selection !== null && args.model_selection !== "") {
+      const parsed = modelSelectionArgument(args.model_selection, "coordinate_bots");
+      if ("error" in parsed) return { text: parsed.error, isError: true };
+      modelSelection = parsed.selection;
+    }
     const answer = await apiResponse("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
       groupId: typeof canonical.group_id === "string" && canonical.group_id.trim() ? canonical.group_id.trim() : undefined, botIds: ids, message: canonical.message,
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
       rework: canonical.rework,
       thread: canonical.thread, reply: canonical.reply,
       title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder,
+      ...(modelSelection ? { modelSelection } : {}),
       done_when: typeof canonical.done_when === "string" && canonical.done_when.trim() ? canonical.done_when.trim() : undefined,
       amend: canonical.amend === true ? true : undefined,
       answers: typeof canonical.answers === "string" && canonical.answers.trim() ? canonical.answers.trim() : undefined, files: Array.isArray(canonical.files) && canonical.files.some((path) => path.trim()) ? canonical.files.filter((path) => path.trim()) : undefined,
@@ -444,13 +465,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (toBotId) body.toBotId = toBotId;
     if (folder) body.folder = folder;
     if (args.model_selection !== undefined) {
-      const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
-      if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
-        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
-        || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
-        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.", isError: true };
-      }
-      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) };
+      const parsed = modelSelectionArgument(args.model_selection, "start_thread");
+      if ("error" in parsed) return { text: parsed.error, isError: true };
+      body.modelSelection = parsed.selection;
     }
     if (args.report_back === true) body.reportBack = true;
     if (args.helper === true) {

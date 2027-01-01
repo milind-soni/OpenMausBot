@@ -499,3 +499,56 @@ test("an attachment refused beside others and gone from here since is still repo
   assert.deepEqual((await lone.send.send({ reason: "move" })).result.failed.map((entry) => entry.key), [`attachment:${names[0]}`]);
   assert.deepEqual(lone.started, [names[0]]);
 });
+
+const watching = (id, def = "w1") => ({ key: `app-watch:${id}`, kind: "app-watch", label: id, id, bot: id, parts: { def } });
+/** This computer's bot that watches an app, and a My Cloud that takes what it is sent. */
+const watcher = (options = {}) => {
+  const put = [], here = [bot("ember", { soul: "s" }), watching("ember")];
+  const move = sides({ here, there: [bot("ember", { soul: "s" })], bots: { ember: { soul: "s" } }, ...options,
+    onCall: (method, route, body, cloud) => {
+      if (route === "/api/bots?messages=0") return reply(200, { bots: [...cloud.values()].filter((item) => item.kind === "bot") });
+      if (method !== "PUT" || route !== "/api/cloud-send/kind") return null;
+      put.push(body.key); cloud.set(body.key, { ...watching(body.key.split(":")[1]), parts: { def: "there" } });
+      return reply(200, { v: 1, ok: true });
+    } });
+  return { ...move, put, here, send: createCloudSend(move.deps) };
+};
+
+test("what a bot watches goes in the final pass alone, each time as it is then, and never after the move", async () => {
+  const { send, put, here, deps } = watcher();
+  assert.deepEqual((await send.send({ reason: "move" })).result.failed, []);
+  assert.deepEqual([put, send.switches()], [[], {}], "it is still watched here");
+  await send.send({ reason: "move", final: true });
+  assert.deepEqual([put, send.switches()], [["app-watch:ember"], { "app-watch:ember": true }]);
+  await send.send({ reason: "move", final: true });
+  assert.equal(put.length, 2, "again after a move that failed, though both sides say nothing changed");
+  assert.deepEqual(createCloudSend({ ...deps, store: stored(structuredClone(deps.store.value)) }).switches(), { "app-watch:ember": true }, "a restart keeps it");
+  assert.equal(deps.store.value.clouds[CLOUD].off["app-watch:ember"], undefined);
+  await send.send({ reason: "move", final: true, files: false });
+  assert.equal(put.length, 2, "the top-up of a newer app brings nothing the old home still holds");
+  here.splice(1, 1);
+  await send.send({ reason: "move", final: true });
+  assert.deepEqual(send.switches(), {}, "nothing is on there that is over here");
+});
+
+test("a My Cloud from before bots watched apps is sent nothing of it, and the move goes as before", async () => {
+  const { send, put } = watcher({ takesWatches: false });
+  const final = await send.send({ reason: "move", final: true });
+  assert.deepEqual([final.result.failed, put, send.switches()], [[], [], {}]);
+});
+
+test("a copy leaves what a bot watches, and so does a bot My Cloud does not have", async () => {
+  const copy = watcher();
+  assert.deepEqual((await copy.send.send({ reason: "copy" })).result.failed, []);
+  assert.deepEqual([copy.put, copy.send.switches()], [[], {}]);
+  const gone = watcher({ there: [] });
+  gone.deps.store = stored({ v: 1, clouds: { [CLOUD]: { sent: { "bot:ember": { soul: ["s", "s"] } }, off: { "bot:ember": "removed" } } } });
+  assert.deepEqual((await createCloudSend(gone.deps).send({ reason: "move", final: true })).result.failed, []);
+  assert.deepEqual(gone.put, []);
+});
+
+test("coming home, a bot My Cloud took is known by what it began to watch there", async () => {
+  const { deps } = watcher();
+  deps.store = stored({ v: 1, clouds: { [CLOUD]: { sent: { "bot:ember": { soul: ["s", "s"] } }, on: { "routine:r1": true } } } });
+  assert.deepEqual(createCloudSend(deps).bringsHome(), { "routine:r1": true, "app-watch:ember": false });
+});

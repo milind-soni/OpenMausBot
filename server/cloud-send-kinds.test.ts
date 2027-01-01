@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { itemKey } from "../electron/cloud-send-parts.mjs";
+import { createAppWatch } from "./app-watch/engine.ts";
+import { world } from "./app-watch/testing/world.ts";
 import { CalendarCallManager } from "./calendar-calls.ts";
-import { automatedBot, importedSkillHash, kindRecord, moveItems, moveKindsRoute, type MoveKindsDeps } from "./cloud-send-kinds.ts";
+import { automatedBot, automationSwitches, importedSkillHash, kindRecord, moveItems, moveKindsRoute, type MoveKindsDeps } from "./cloud-send-kinds.ts";
 import { IMPORTED_SKILLS_DIR, readImportedSkills } from "./imported-skills.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 import { installLibrarySkill, readSkillLibraryIndex } from "./skill-library.ts";
@@ -29,7 +31,7 @@ const run = (id: string, status: string, fields: Partial<RoutineRun> = {}): Rout
   scheduledFor: 10, status: status as never, manual: false, createdAt: 10, output: `Wrote ${HERE}/workspaces/b1/out.md`, ...fields });
 
 function deps(dataDir: string, over: Partial<MoveKindsDeps> = {}): MoveKindsDeps & { owned: Array<[string, string]>; patched: Array<[string, unknown]>; chief: string[] } {
-  const bots = new Map<string, Record<string, unknown>>([["b1", { id: "b1", projects: [{ id: "p-cloud", name: "Mine" }] }]]);
+  const bots = new Map<string, Record<string, unknown>>([["b1", { id: "b1", name: "Scout", projects: [{ id: "p-cloud", name: "Mine" }] }]]);
   const owned: Array<[string, string]> = [], patched: Array<[string, unknown]> = [], chief: string[] = [];
   return {
     dataDir, owned, patched, chief,
@@ -64,6 +66,16 @@ describe("what a move compares", () => {
     expect(edited.parts.def).not.toBe(mine!.parts.def);
     const ranAgain = moveItems(deps(HERE, { routines: () => routinesHeld([routine()], [run("run-1", "completed"), run("run-2", "failed")]) }), new Set(["b1"]))[0]!;
     expect([ranAgain.parts.def, ranAgain.parts.runs === mine!.parts.runs]).toEqual([mine!.parts.def, false]);
+  });
+
+  it("moves Pause after firing once with the routine, and counts a change to it", async () => {
+    const sent = kindRecord(deps(HERE, { routines: () => routinesHeld([routine({ pauseAfterFiring: true })]) }), "routine", "r1")!.record;
+    expect(sent).toMatchObject({ pauseAfterFiring: true });
+    const held = routinesHeld();
+    expect((await take(deps(mkdtempSync(join(tmpdir(), "omb-kinds-")), { routines: () => held }), itemKey.moved("routine", "r1"), sent)).status).toBe(200);
+    expect(held.routines[0]!.pauseAfterFiring).toBe(true);
+    const hash = (fields: Partial<Routine>) => moveItems(deps(HERE, { routines: () => routinesHeld([routine(fields)]) }), new Set(["b1"]))[0]!.parts.def;
+    expect(hash({ pauseAfterFiring: true })).not.toBe(hash({}));
   });
 
   it("tells the move whether a routine is on here, for the switch that turns it on there", () => {
@@ -142,6 +154,60 @@ describe("My Cloud takes an app event", () => {
     const notYet = await take(deps(HERE), itemKey.moved("app-event", "t1"), event);
     expect(notYet.status).toBe(503);
     expect(notYet.body.final).toBeUndefined();
+  });
+});
+
+describe("My Cloud takes what a bot watches and follows", () => {
+  type Engine = ReturnType<typeof createAppWatch>;
+  const place = (engine: Engine) => deps(HERE, { appWatch: () => ({ ...engine, moves: (botId: string) => engine.moves(botId, false) }) });
+  const key = itemKey.moved("app-watch", "b1");
+  const two = () => { const here = world(), there = world(); for (const w of [here, there]) w.bot("b1"); return { here, there, end() { there.end(); here.end(); } }; };
+
+  it("as one item of its bot, which arrives doing nothing until it is switched on there, and reads the same on both sides", async () => {
+    const { here, there, end } = two();
+    try {
+      here.watcher("b1", "ca_1", "gmail", { rules: ["Never parking."] });
+      await here.send("b1", "b1-main", "t1");
+      const [mine] = moveItems(place(here.engine), new Set(["b1"]));
+      expect(mine).toMatchObject({ key, kind: "app-watch", bot: "b1", parts: { def: expect.any(String) } });
+      expect(automationSwitches(place(here.engine))).toEqual([{ key, on: true }]);
+      const got = await ask(place(here.engine), "GET", `?key=${key}`);
+      expect(got.body.record).toMatchObject({ enabled: true, watches: [{ rules: ["Never parking."] }], followed: [{ subjectId: "t1" }] });
+      expect((await take(place(there.engine), key, JSON.parse(JSON.stringify(got.body.record)))).status).toBe(200);
+      expect(moveItems(place(there.engine), new Set(["b1"])).map(({ parts }) => parts)).toEqual([mine!.parts]);
+      expect([automationSwitches(place(there.engine)), there.engine.wanted()]).toEqual([[], []]);
+      const later = { ...here.engine.moves("b1", true)!, seen: ["of another bot"], checks: [], botSent: [{ key: "too", at: 1 }] };
+      expect(moveItems(deps(HERE, { appWatch: () => ({ ...here.engine, moves: () => later }) }), new Set(["b1"]))[0]!.parts, "another bot goes on with the account").toEqual(mine!.parts);
+    } finally { end(); }
+  });
+
+  it("only of the bots a move carries, never for a team, and not at all where a bot has nothing", () => {
+    const { here, end } = two();
+    try {
+      here.watcher("b1");
+      expect(moveItems(place(here.engine), new Set(["b2"]))).toEqual([]);
+      expect(moveItems(place(here.engine), new Set(["b1"]), { id: "b1" }), "another person's place").toEqual([]);
+      expect(automationSwitches(place(here.engine), "b1")).toEqual([]);
+      const empty = place(world().engine);
+      expect([moveItems(empty, new Set(["b1"])), automationSwitches(empty)]).toEqual([[], []]);
+    } finally { end(); }
+  });
+
+  it("counts a bot that watches as in use", () => {
+    const { here, there, end } = two();
+    try {
+      here.watcher("b1");
+      expect([automatedBot(place(here.engine), "b1"), automatedBot(place(there.engine), "b1")]).toEqual([true, false]);
+    } finally { end(); }
+  });
+
+  it("only once its bot is there; a record this version cannot read, or a place where no bot watches, lets the move go on without it", async () => {
+    const { there, end } = two();
+    try {
+      expect(await take(place(there.engine), itemKey.moved("app-watch", "gone"), { enabled: true })).toMatchObject({ status: 409, body: { error: "This bot is not on My Cloud yet." } });
+      expect(await take(place(there.engine), key, { enabled: true })).toMatchObject({ status: 400, body: { final: true } });
+      expect(await take(deps(HERE), key, { enabled: true })).toMatchObject({ status: 409, body: { final: true } });
+    } finally { end(); }
   });
 });
 

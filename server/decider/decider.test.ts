@@ -571,7 +571,7 @@ describe("OpenRouter as the provider", () => {
 
   it("Settings status names the provider and the model in use, and never a key", () => {
     const status = describeDecider(OR);
-    expect(status).toEqual({ provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+    expect(status).toEqual({ provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", reasoning: "default", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
     expect(JSON.stringify(status)).not.toContain(OR_KEY);
     expect(describeDecider({ decider: { enabled: true, provider: "openrouter", key: KEY } })).toMatchObject({ provider: "jev", configured: true, enabled: true });
     expect(describeDecider({ decider: { enabled: true, key: KEY } })).toEqual({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
@@ -649,7 +649,7 @@ describe("OpenRouter as the provider", () => {
     it("status says which key is in use and whether a shared one is on file, never the key", () => {
       const status = (config: AppConfig) => describeDecider(config);
       expect(status(shared())).toEqual({
-        provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "shared", sharedKey: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 },
+        provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", reasoning: "default", configured: true, keySource: "shared", sharedKey: true, enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 },
       });
       expect(status(shared({ openrouterKey: OR_KEY }))).toMatchObject({ configured: true, keySource: "own", sharedKey: true });
       expect(status({ decider: { enabled: true, provider: "openrouter", openrouterKey: OR_KEY } })).toMatchObject({ configured: true, keySource: "own" });

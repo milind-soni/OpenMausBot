@@ -57,7 +57,7 @@ it("negotiates WebRTC with the CLI login, relays user speech and stops the isola
     ephemeral: true, environments: [], sandbox: "read-only", approvalPolicy: "never",
   } }]);
   expect(sent).toContainEqual(expect.objectContaining({ method: "thread/realtime/start", params: expect.objectContaining({
-    includeStartupContext: false, transport: { type: "webrtc", sdp: "v=0\r\noffer" },
+    includeStartupContext: false, voice: "juniper", transport: { type: "webrtc", sdp: "v=0\r\noffer" },
   }) }));
   expect(sent).toContainEqual(expect.objectContaining({ method: "thread/realtime/appendSpeech", params: {
     threadId: "synthetic-thread", text: "The answer is 391.",

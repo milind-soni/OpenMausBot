@@ -122,6 +122,8 @@ export interface EngineUpdaterOptions {
   switchWait?: { forMs: number; everyMs: number };
   /** Where turns on an engine wait while its copy switches. */
   gate?: EngineGate;
+  /** Disabled driver kinds: never checked, installed, updated or listed. */
+  disabled?: () => ReadonlySet<string>;
 }
 
 interface EngineState {
@@ -202,6 +204,11 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   let running: Promise<void> | null = null;
   const lastOutcome = new Map<string, Outcome>();
   const knownLatest = new Map<string, string>();
+  const switchedOff = (plan: EnginePlan): boolean => options.disabled?.().has(plan.driverKind) === true;
+  const activePlans = () => {
+    const off = options.disabled?.();
+    return off?.size ? options.plans.filter((plan) => !off.has(plan.driverKind)) : options.plans;
+  };
 
   const save = () => {
     try {
@@ -246,6 +253,10 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   /** Run just before a new copy takes over: it must answer the engine's handshake, and the engine must be free. The
    * engine's gate is shut from then until `switching.open()`, once the switch is done or failed. */
   const beforeSwitch = (plan: EnginePlan, aborted: { busy: boolean }, switching: { open?: () => void }) => async (command: string): Promise<string | null> => {
+    if (switchedOff(plan)) {
+      aborted.busy = true;
+      return "it was disabled";
+    }
     if (plan.pin.acp) {
       const env = { ...cliProbeEnvironment(), ...plan.standalone?.runEnv };
       stripControlPlaneEnv(env as Record<string, string | undefined>);
@@ -253,9 +264,13 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       if (refused) return refused;
     }
     for (const until = now() + switchWait.forMs; ;) {
+      if (switchedOff(plan)) {
+        aborted.busy = true;
+        return "it was disabled";
+      }
       if (!engineInUse(plan)) {
         const open = await gate.shut(plan.driverKind);
-        if (open && !engineInUse(plan)) {
+        if (open && !switchedOff(plan) && !engineInUse(plan)) {
           switching.open = open;
           return null;
         }
@@ -288,6 +303,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     let outcome: Outcome = { kind: "current" };
     if (current === null || isNewerVersion(release.version, current)) {
       if (engineBusy(plan)) return { kind: "busy" };
+      if (switchedOff(plan)) return { kind: "waiting" };
       const aborted = { busy: false };
       const switching: { open?: () => void } = {};
       try {
@@ -302,7 +318,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     }
     // The npm copies an earlier install left go only once the app's own build is in place, and never one a setting runs.
     for (const { pkg } of npmCopies) {
-      if (engineBusy(plan) || configuredInto(pkg)) continue;
+      if (switchedOff(plan) || engineBusy(plan) || configuredInto(pkg)) continue;
       await steps.removeNpm(pkg, baseDir).catch((error: unknown) => {
         if (!(error instanceof EngineInUse)) log(`Engine update: ${plan.name}'s old copy (${pkg}) could not be removed: ${error instanceof Error ? error.message : String(error)}`);
       });
@@ -327,6 +343,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       }
     }
     if (!isNewerVersion(target, current)) return { kind: "current" };
+    if (switchedOff(plan)) return { kind: "waiting" };
     const aborted = { busy: false };
     const switching: { open?: () => void } = {};
     try {
@@ -360,8 +377,9 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     let failed: Extract<Outcome, { kind: "failed" }> | undefined;
     let busyAfter = false;
     for (;;) {
+      if (switchedOff(plan)) break;
       const found = await managed.older(tried);
-      if (found === null) break;
+      if (found === null || switchedOff(plan)) break;
       if (engineBusy(plan)) {
         if (!moves.length && !failed) return { kind: "busy" };
         busyAfter = true;
@@ -396,7 +414,8 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     await steps.sweep(baseDir).catch(() => {});
     let waiting = false;
     let changed = false;
-    for (const plan of options.plans) {
+    for (const plan of activePlans()) {
+      if (switchedOff(plan)) continue;
       const engine = state.engines[plan.driverKind] ?? {};
       if (!force && engine.retryAt !== undefined && engine.retryAt > now()) continue;
       let outcome: Outcome;
@@ -432,10 +451,14 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   }
 
   const dueAt = (): number => {
-    if (!passed) return startedAt + (options.plans.some(unusable) ? 0 : ENGINE_UPDATE_START_DELAY_MS);
+    if (!passed) return startedAt + (activePlans().some(unusable) ? 0 : ENGINE_UPDATE_START_DELAY_MS);
     const times = [(state.checkedAt ?? startedAt) + ENGINE_UPDATE_EVERY_MS];
     if (busyRetryAt !== null) times.push(busyRetryAt);
-    for (const engine of Object.values(state.engines)) if (engine.failures && engine.retryAt !== undefined) times.push(engine.retryAt);
+    const off = options.disabled?.();
+    for (const [driverKind, engine] of Object.entries(state.engines)) {
+      if (off?.has(driverKind)) continue;
+      if (engine.failures && engine.retryAt !== undefined) times.push(engine.retryAt);
+    }
     return Math.min(...times);
   };
 
@@ -470,7 +493,8 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
 
   async function engines({ fresh = false } = {}): Promise<EngineUpdateRow[]> {
     const rows: EngineUpdateRow[] = [];
-    for (const plan of options.plans) {
+    for (const plan of activePlans()) {
+      if (switchedOff(plan)) continue;
       const copy = installedVersion(plan);
       const managed = !copy && plan.managed?.versions ? await plan.managed.versions().catch(() => null) : null;
       const current = copy ?? managed?.current;
@@ -485,7 +509,8 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       else if (last?.kind === "failed" && (behind || latest === null)) Object.assign(row, { state: "failed", reason: last.reason.split("\n")[0] });
       rows.push(row);
     }
-    return rows;
+    const off = options.disabled?.();
+    return off?.size ? rows.filter((row) => !off.has(row.driverKind)) : rows;
   }
 
   return {
@@ -494,6 +519,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     engines,
     dueAt,
     shown(driverKind, running) {
+      if (options.disabled?.().has(driverKind)) return {};
       const engine = state.engines[driverKind];
       if (!engine?.updatedTo || engine.updatedAt === undefined || now() - engine.updatedAt >= SHOW_UPDATED_MS) return {};
       const versions = engine.updatedVersions ?? [engine.updatedTo];

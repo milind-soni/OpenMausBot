@@ -71,6 +71,8 @@ export interface EventRunFields { event?: AutomationEvent; eventDefinition?: str
 
 export function eventReady(run: RoutineRun, routine: Routine, runs: readonly RoutineRun[], checking: ReadonlySet<string>, now: number): boolean {
   if (checking.has(routine.id) || priorEventPending(runs, run)) return false;
+  const waiting = routine.scriptRun;
+  if (waiting?.result === "pending" && waiting.resume && run.event) return true;
   const hold = checkHold(runs.filter(other => other.routineId === routine.id && other.status !== "queued"), routine, now);
   if (hold) { run.retryAt = now + 60_000; return false; }
   return true;
@@ -108,8 +110,7 @@ export function startEvent(run: RoutineRun, routine: Routine, save: () => void) 
   if (before?.resume && run.event) {
     if (!matchesResume(before.resume, run.event)) return;
     if (before.resume.external) run.triggerSource = "webhook";
-    routine.scriptRun = { ...before };
-    delete routine.scriptRun.resume;
+    consumeCheckpoint(routine);
   }
   run.eventStarted = true;
   try { save(); } catch (error) {
@@ -118,6 +119,14 @@ export function startEvent(run: RoutineRun, routine: Routine, save: () => void) 
     delete run.eventStarted;
     throw error;
   }
+}
+
+export function consumeCheckpoint(routine: Routine): void {
+  const script = routine.scriptRun;
+  if (!script?.resume) return;
+  routine.scriptRun = { ...script };
+  delete routine.scriptRun.resume;
+  if (script.result === "pending") routine.scriptRun.result = "unknown";
 }
 
 export function dueTimeouts(routines: Routine[], runs: RoutineRun[], now: number) {

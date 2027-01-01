@@ -15,7 +15,7 @@ import { OPENROUTER_DEFAULT_API, OPENROUTER_DEFAULT_MODEL, openrouterBackend } f
 import { KEY_CHECK_QUESTION, KEY_CHECK_STATE, relayAccepts, relaySeam } from "./relay.ts";
 import type {
   Answers, AskOptions, BackendResult, ChoiceAnswer, ChoiceQuestion, CustomApi, DeciderBackend, DeciderFailure, DeciderJob,
-  DeciderProvider, DeciderQuestion, DeciderResult, DeciderSeam, OpenRouterApi, ScoreAnswer, YesNoAnswer,
+  DeciderProvider, DeciderQuestion, DeciderReasoning, DeciderResult, DeciderSeam, OpenRouterApi, ScoreAnswer, YesNoAnswer,
 } from "./types.ts";
 import { DECIDER_JOBS } from "./types.ts";
 import { workersAiBackend } from "./workers-ai.ts";
@@ -47,6 +47,11 @@ export function customDeciderApi(cfg: AppConfig): CustomApi {
 export function deciderApi(cfg: AppConfig): OpenRouterApi {
   if (!cfg.decider?.openrouterModel?.trim()) return OPENROUTER_DEFAULT_API;
   return cfg.decider.openrouterApi === "decisions" ? "decisions" : "chat";
+}
+
+/** The level a chat model is asked to think at; `default` when none is chosen, and nothing is sent. */
+export function deciderReasoning(cfg: AppConfig): DeciderReasoning {
+  return cfg.decider?.reasoning ?? "default";
 }
 
 /** A chosen custom gateway decides alone, or nothing does until it is set up. Otherwise, in order: the person's own Jev
@@ -100,10 +105,10 @@ export function deciderEnabled(cfg: AppConfig): boolean {
   return helpersOn(cfg, deciderAccount(cfg));
 }
 
-/** Absent means on, except turnEffort, which is on only when switched on. */
+/** Absent means on, except turnEffort and turnModel, which are on only when switched on. */
 export function deciderJobOn(cfg: AppConfig, job: DeciderJob): boolean {
   const set = cfg.decider?.jobs?.[job];
-  return job === "turnEffort" ? set === true : set !== false;
+  return job === "turnEffort" || job === "turnModel" ? set === true : set !== false;
 }
 
 export function deciderReady(cfg: AppConfig, job: DeciderJob): boolean {
@@ -140,11 +145,12 @@ export function describeDecider(cfg: AppConfig) {
   return {
     provider,
     ...(jevChosen ? { chosen: "jev" as const } : openrouterChosen ? { chosen: "openrouter" as const } : {}),
-    ...(provider === "openrouter" ? { model: deciderModel(cfg), api: deciderApi(cfg) } : {}),
+    ...(provider === "openrouter" ? { model: deciderModel(cfg), api: deciderApi(cfg), reasoning: deciderReasoning(cfg) } : {}),
     ...(provider === "custom" ? {
       model: cfg.decider?.customModel?.trim() ?? "",
       api: customDeciderApi(cfg),
       baseUrl: cfg.decider?.customBaseUrl?.trim() ?? "",
+      reasoning: deciderReasoning(cfg),
     } : {}),
     configured: Boolean(account),
     ...(account?.keySource ? { keySource: account.keySource } : {}),
@@ -152,7 +158,7 @@ export function describeDecider(cfg: AppConfig) {
     ...(account?.included ? { included: true as const } : {}),
     enabled: deciderEnabled(cfg),
     // turnEffort is listed only when switched on.
-    jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}) },
+    jobs: { roomRouting: deciderJobOn(cfg, "roomRouting"), ...(deciderJobOn(cfg, "turnEffort") ? { turnEffort: true as const } : {}), ...(deciderJobOn(cfg, "turnModel") ? { turnModel: true as const } : {}) },
     timeouts: {
       roomRoutingMs: decisionTimeoutMs(cfg, "roomRouting", account?.provider),
       turnEffortMs: decisionTimeoutMs(cfg, "turnEffort", deciderAccount(cfg, "turnEffort")?.provider),
@@ -313,7 +319,7 @@ export function createDecider(deps: DeciderDeps): Decider {
   async function call<Qs extends Record<string, DeciderQuestion>>(
     seam: DeciderSeam,
     account: HelperAccount,
-    request: { model?: string; api?: OpenRouterApi | CustomApi; state: unknown; questions: Qs },
+    request: { model?: string; api?: OpenRouterApi | CustomApi; reasoning?: DeciderReasoning; state: unknown; questions: Qs },
     options: AskOptions,
   ): Promise<DeciderResult<Answers<Qs>>> {
     const provider = account.provider;
@@ -382,13 +388,16 @@ export function createDecider(deps: DeciderDeps): Decider {
     };
   }
 
+  /** The model and protocol a request goes with, and the reasoning level a chat model is asked for; the other protocols take none. */
   const modelRequest = (cfg: AppConfig, account: HelperAccount, input: { model?: string; api?: OpenRouterApi | CustomApi } = {}) => {
+    const withThinking = (request: { model?: string; api: OpenRouterApi | CustomApi }) =>
+      request.api === "chat" ? { ...request, reasoning: deciderReasoning(cfg) } : request;
     if (account.provider === "custom") {
       const model = input.model?.trim() || cfg.decider?.customModel?.trim();
-      return { ...(model ? { model } : {}), api: input.api ? customApiOf(input.api) : customDeciderApi(cfg) };
+      return withThinking({ ...(model ? { model } : {}), api: input.api ? customApiOf(input.api) : customDeciderApi(cfg) });
     }
     if (account.provider !== "openrouter") return {};
-    return input.model?.trim() ? { model: input.model.trim(), api: input.api ?? "chat" } : { model: deciderModel(cfg), api: deciderApi(cfg) };
+    return withThinking(input.model?.trim() ? { model: input.model.trim(), api: input.api ?? "chat" } : { model: deciderModel(cfg), api: deciderApi(cfg) });
   };
 
   async function ask<Qs extends Record<string, DeciderQuestion>>(

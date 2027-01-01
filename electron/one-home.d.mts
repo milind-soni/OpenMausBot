@@ -13,6 +13,7 @@ export type OneHomeSlow = { until: number };
 export type OneHomeQueued = { name: string };
 /** A connector that stayed on this computer. */
 export type OneHomeStayed = { name: string; needs?: string };
+export type OneHomeCode = { bot: string; left: string; folder: string };
 type OneHomePhase =
   /** `chats`: conversations gone of those to go; `failing`: it has failed for a day, or its check found things missing pass
    * after pass, with why and what did not go; `updating`: My Cloud is too old
@@ -35,12 +36,15 @@ type OneHomePhase =
    * `elsewhere`, they came back to that other computer and this one keeps its own copy from `since`, with automations off.
    * `kept`: My Cloud goes on, and this computer's bots came home because the person keeps them here. `gone`: the Cloud this
    * computer moved to was deleted, or ended while another Cloud is My Cloud; its own copy is open as it was at the move, with
-   * every automation off. */
-  | { phase: "home-again" | "back"; lost?: true; elsewhere?: { name: string; since?: number }; kept?: true; gone?: true };
+   * every automation off. `code`: projects a bot has here twice now, `left` as it was here, as it holds work My Cloud never
+   * had, and `folder` as it came from My Cloud. */
+  | { phase: "home-again" | "back"; lost?: true; elsewhere?: { name: string; since?: number }; kept?: true; gone?: true; code?: OneHomeCode[] };
 export interface OneHomeCounts { bots: number; skills: number; logins: number; onePassword: boolean; chats: number; routines: number }
 
 export interface OneHomeCloud {
   origin: string | null; account: string; machine: string | null; ready: boolean; moves: boolean; ended: boolean; paid: boolean;
+  /** Single bots may move to it (one-home-main.mjs `cloudTakesBots`); `moves` alone is the move of everything. */
+  botMoves?: true;
   /** A server of the person's own, by the name they know it by: the move's line and the frozen copy say it. */
   name?: string;
   /** The computer an ended Cloud's things come home to, by installation (one-home-main.mjs `installationOf`). */
@@ -81,10 +85,10 @@ export function missingOf(report: unknown): string;
 export function createOneHome(deps: {
   journal: { read(): unknown; write(value: unknown): void };
   cloud(): OneHomeCloud | null;
-  send: { move(options?: { final?: boolean; files?: boolean }): Promise<unknown>; check(options?: { stopped?(): boolean }): Promise<{ ok: boolean }>; switches(): Record<string, boolean>; snapshot(): any };
+  send: { move(options?: { final?: boolean; files?: boolean }): Promise<unknown>; check(options?: { stopped?(): boolean }): Promise<{ ok: boolean }>; switches(): Record<string, boolean>; bringsHome?(): Record<string, boolean>; snapshot(): any };
   local: {
     freeze(origin: string): Promise<{ frozen: true } | { busy: string; what?: string }>;
-    unfreeze(options?: { automations?: "off" }): Promise<void>;
+    unfreeze(options?: { automations?: "off"; watches?: "off" }): Promise<void>;
     frozen(): Promise<boolean>;
     json(route: string): Promise<any>;
     call(method: string, route: string, body?: unknown): Promise<Answer>;

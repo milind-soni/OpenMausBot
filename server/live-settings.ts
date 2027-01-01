@@ -108,6 +108,7 @@ export function liveSettingsFor(cfg: AppConfig): LiveSettings {
     ...(cfg.live?.customModel ? { customModel: cfg.live.customModel } : {}),
     voice: cfg.live?.voice ?? "",
     ...(cfg.live?.geminiVoice ? { geminiVoice: cfg.live.geminiVoice } : {}),
+    ...(cfg.live?.codexVoice ? { codexVoice: cfg.live.codexVoice } : {}),
     ...(cfg.live?.geminiModel ? { geminiModel: cfg.live.geminiModel } : {}),
     readTypedReplies: cfg.live?.readTypedReplies ?? true,
     ...(cfg.live?.freeTalk === true ? { freeTalk: true } : {}),

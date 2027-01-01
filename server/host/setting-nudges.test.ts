@@ -31,7 +31,7 @@ function fixture(dataDir = mkdtempSync(join(tmpdir(), "nudges-"))) {
   const nudges = createSettingNudges({ dataDir, store: { messagesFor: () => rows } });
   /** One turn: the note it carries, as index.ts asks for it when the turn starts. */
   const turn = (over: Partial<NudgeTurn> = {}) => nudges.note("t", { ...OWNER, ...over });
-  return { dataDir, rows, add, failed, asks, replies, turn };
+  return { dataDir, rows, add, failed, asks, replies, nudges, turn };
 }
 
 describe("the setting that fixes a failed turn", () => {
@@ -116,5 +116,27 @@ describe("setting nudges", () => {
     for (const tool of [signedOut(), signedOut(), spend(), spend()]) { asks(); turn(); failed(tool); }
     asks();
     expect(turn()).toBe("");
+  });
+
+  it("keeps a prepared nudge uncommitted until commit() is called", () => {
+    const { nudges, asks, failed, replies } = fixture();
+    asks(); nudges.note("t", OWNER); failed(credits());
+    asks(); nudges.note("t", OWNER); failed(credits());
+    asks();
+    const skipped = nudges.prepareNote("t", OWNER);
+    expect(skipped.text).toContain("your last 2 turns");
+    replies();
+    // Because skipped.commit() was never called, the note is still due on the next failure turn rather than marked sent.
+    asks(); failed(credits());
+    asks(); failed(credits());
+    asks();
+    const next = nudges.prepareNote("t", OWNER);
+    expect(next.text).toContain("your last 2 turns");
+    next.commit();
+    replies();
+    asks(); failed(credits());
+    asks(); failed(credits());
+    asks();
+    expect(nudges.prepareNote("t", OWNER).text).toBe("");
   });
 });

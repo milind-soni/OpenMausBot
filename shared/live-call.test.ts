@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  botCallVoice, callPauseMs, CALL_PAUSE_MS_CHOICES, CALL_PAUSE_MS_DEFAULT, clampAppend, commentaryChunks, DEFAULT_LIVE_HISTORY_LIMITS,
+  botCallVoice, callPauseMs, CALL_PAUSE_MS_CHOICES, CALL_PAUSE_MS_DEFAULT, clampAppend, commentaryChunks, CODEX_LIVE_VOICE_OPTIONS, codexLiveVoice, DEFAULT_LIVE_HISTORY_LIMITS,
   formatCallDuration, FULL_ANSWER_IN_CHAT, geminiLiveVoice, isBotLiveVoice, joinFragments, LIVE_HISTORY_MIN, LIVE_HISTORY_PROVIDER_CAPS,
   LIVE_VOICE_OPTIONS, LiveTranscript, liveCallRowText, liveHistoryCaps, resolveLiveHistoryLimits, SpokenLines,
 } from "./live-call.ts";
@@ -29,6 +29,14 @@ describe("Live call voices", () => {
     expect(botCallVoice("cedar", "marin", false)).toBe("cedar");
     expect(botCallVoice("Kore", "Charon", true)).toBe("Kore");
     expect(botCallVoice("Kore", "marin", false)).toBe("marin");
+    expect(CODEX_LIVE_VOICE_OPTIONS[0]).toEqual({ id: "juniper", label: "Juniper (default)" });
+    expect(isBotLiveVoice("juniper")).toBe(true);
+    expect(botCallVoice("cove", "juniper", "codex")).toBe("cove");
+    expect(botCallVoice("cedar", "juniper", "codex")).toBe("juniper");
+    expect(botCallVoice("juniper", "marin", false)).toBe("marin");
+    expect(codexLiveVoice("sol")).toBe("sol");
+    expect(codexLiveVoice("marin")).toBe("juniper");
+    expect(codexLiveVoice(undefined)).toBe("juniper");
     for (const voice of [undefined, "", "unknown", "Nuri", " nuri "]) {
       expect(isBotLiveVoice(voice)).toBe(false);
       expect(botCallVoice(voice, "marin", false)).toBe("marin");

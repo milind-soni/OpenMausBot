@@ -1,3 +1,4 @@
+import { OutcomeRow } from "@/components/workflows/OutcomeRow";
 import { CheckCircle2, CircleAlert, Laptop, Loader2, XCircle } from "lucide-react";
 
 import { cn } from "@/lib/cn";
@@ -20,6 +21,7 @@ export function RecentRunRow({ run, current, onOpen }: { run: RoutineRun; curren
   const problem = isRoutineProblemRun(run) || run.goalStatus === "failed" || run.goalStatus === "blocked";
   const active = ["queued", "running", "waiting"].includes(run.status);
   return (
+    <>
     <button
       type="button"
       onClick={onOpen}
@@ -38,5 +40,7 @@ export function RecentRunRow({ run, current, onOpen }: { run: RoutineRun; curren
       <span className="min-w-0 flex-1 truncate text-[12px] text-ink">{new Date(at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" })}</span>
       <span className="shrink-0 text-[11px] tabular-nums text-ink-secondary">{niceTime(at)}{duration ? ` · ${duration}` : ""}</span>
     </button>
+    {current && run.status === "completed" && <OutcomeRow origin={{ kind: "routine", routineId: run.routineId }} runId={run.id} />}
+    </>
   );
 }

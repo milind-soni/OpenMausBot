@@ -123,7 +123,7 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
     expect(s.remote.resolve("LOCAL-ADA-TWIN")).toBeUndefined();
   });
 
-  it("refuses rooms, answers, posts, consult without a reply, and work that came in from outside", async () => {
+  it("refuses rooms, answers, posts, model choices, consult without a reply, and work that came in from outside", async () => {
     const outside = "This work came in from outside, so it stays in this conversation.";
     const s = setup({ outside: (threadId) => (threadId === "guest-chat" ? outside : undefined) });
     local.mockClear();
@@ -131,6 +131,7 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
       [call([REMOTE]), { ...s.context, address: { ...s.context.address, groupId: "room-1" } }, "in no room here"],
       [call([REMOTE], { answers: "a-1" }), s.context, "plain work or a question"],
       [call([REMOTE], { post: { deliveryId: "d", wake: true } }), s.context, "plain work or a question"],
+      [call([REMOTE], { thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } }), s.context, "model_selection works only on teammates on this server"],
       [call([REMOTE], { consult: true, reply: "none" }), s.context, "leave reply out"],
       [call([REMOTE]), { ...s.context, address: { ...s.context.address, threadId: "guest-chat" } }, "came in from outside"],
       [call([REMOTE]), { ...s.context, problem: "Your task is gone." }, "Your task is gone."],
@@ -140,6 +141,16 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
       expect(result.status).toBe(409);
       expect(result.body.error).toContain(said);
     }
+    expect(local).not.toHaveBeenCalled();
+    expect(s.coordinator.children("gen-1")).toEqual([]);
+  });
+
+  it("refuses the whole call before sending when model_selection is mixed with a remote teammate", async () => {
+    const s = setup();
+    local.mockClear();
+    const result = await s.remote.coordinate(call([REMOTE, "Builder"], { thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } }), s.context, local);
+    expect(result.status).toBe(409);
+    expect(String(result.body.error)).toContain("model_selection works only on teammates on this server");
     expect(local).not.toHaveBeenCalled();
     expect(s.coordinator.children("gen-1")).toEqual([]);
   });

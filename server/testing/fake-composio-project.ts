@@ -21,6 +21,8 @@ export interface FakeComposioProject {
   links: Array<{ user: string; toolkit: string }>;
   /** The person finished the sign-in: an active account for that user. */
   connect(userId: string, toolkit: string): string;
+  /** A fake-connected-apps.ts address: it then answers every app tool call. */
+  toolsFrom?: string;
   /** While true, every request answers 503. */
   down: boolean;
   close(): Promise<void>;
@@ -106,6 +108,7 @@ export async function startFakeComposioProject(apiKey: string): Promise<FakeComp
       if (frame.method === "tools/call") {
         const slugs = (frame.params?.arguments?.tools ?? []).map((tool) => String(tool.tool_slug));
         fake.toolCalls.push({ user, tool: String(frame.params?.name), slugs });
+        if (fake.toolsFrom) return send(200, await (await fetch(`${fake.toolsFrom}/v1/mcp`, { method: "POST", body: JSON.stringify(frame) })).json());
         const mine = fake.accounts.filter((entry) => entry.user_id === user).map((entry) => entry.id);
         return send(200, { jsonrpc: "2.0", id: frame.id, result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data: { as: user, accounts: mine } }) }] } });
       }

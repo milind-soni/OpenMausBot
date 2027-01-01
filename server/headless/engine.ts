@@ -57,9 +57,9 @@ export interface EngineRequest {
   progress?(event: Rec, words?: string): void;
 }
 
-// The server stops a standalone download after 20 minutes; the extra minute covers unpacking and its checks, so the
-// server's own plain message arrives before this client gives up.
-export const INSTALL_TIMEOUT_MS = 21 * 60_000;
+// The engines this command installs come from npm, and the server stops an npm run after 10 minutes. Node's fetch ends
+// the wait sooner: it gives up after 5 minutes without response headers.
+const INSTALL_TIMEOUT_MS = 21 * 60_000;
 
 async function installEngine(client: HeadlessClient, instanceId: string): Promise<string | undefined> {
   const response = await client.raw(`/api/instances/${encodeURIComponent(instanceId)}/install`, {

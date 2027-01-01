@@ -143,7 +143,7 @@ describe("decider config", () => {
       provider: "openrouter", openrouterModel: "openai/gpt-4o-mini", openrouterApi: "chat", openrouterKey: OR_KEY, enabled: true, jobs: { roomRouting: true },
     });
     expect(describeDecider(loadConfig())).toEqual({
-      provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 },
+      provider: "openrouter", model: "openai/gpt-4o-mini", api: "chat", reasoning: "default", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 },
     });
   });
 
@@ -192,6 +192,19 @@ describe("decider config", () => {
       expect(() => parseConfigPatch({ decider: { openrouterModel: bad } }), bad).toThrow();
     }
     expect(() => parseConfigPatch({ decider: { openrouterBaseUrl: "file:///etc/passwd" } })).toThrow();
+  });
+
+  it("takes an effort from its five words, keeps it through a save and a reload, and tells Settings which one is in effect", () => {
+    for (const reasoning of ["off", "low", "medium", "high", "default"]) {
+      expect(parseConfigPatch({ decider: { reasoning } }).decider).toEqual({ reasoning });
+    }
+    for (const bad of ["minimal", "xhigh", "OFF", null]) expect(() => parseConfigPatch({ decider: { reasoning: bad } }), String(bad)).toThrow();
+    saveConfig({ decider: { enabled: true, provider: "openrouter", openrouterKey: OR_KEY, openrouterModel: "openai/gpt-4.1-nano", reasoning: "off" } });
+    expect(loadConfig().decider).toMatchObject({ reasoning: "off" });
+    expect(describeDecider(loadConfig())).toMatchObject({ provider: "openrouter", api: "chat", reasoning: "off" });
+    saveConfig({ decider: { reasoning: "default" } });
+    expect(loadConfig().decider).toMatchObject({ reasoning: "default" });
+    expect(describeDecider(loadConfig()).reasoning).toBe("default");
   });
 
   it("validates the section: a base URL must be http(s), the provider known", () => {

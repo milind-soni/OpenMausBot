@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { heldBySkill } from "./memory-capture.ts";
+import { capturePrompt, heldBySkill, parseCandidates } from "./memory-capture.ts";
+import { dreamPrompt } from "./memory-dream.ts";
 import { createMemoryUpkeep, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { personRuleSkillTexts } from "./skills-index.ts";
@@ -29,12 +30,54 @@ const SKILL = [
 ].join("\n");
 
 describe("a rule for how to do one kind of task", () => {
+  it("is left out of capture and dream, which keep preferences for every task", () => {
+    const capture = capturePrompt({ botName: "Scout", turns: [{ person: RULE, bot: "Done." }], notebook: "", today: "2026-12-03" });
+    expect(capture).toContain("is never a memory item. Give it as an item of kind \"routine\" (steps to follow for a kind of request) or \"correction\" (a fix to how the assistant did a recurring task), with \"task\"");
+    expect(capture).toContain("A fix tied to one item (\"just this one\", \"only here\") is left out.");
+    expect(capture).toContain("a routine or correction item is the exception");
+    expect(parseCandidates(JSON.stringify([{ text: "Decisions first", kind: "routine", evidence: "decisions first" }, { text: "Decisions first", kind: "correction", evidence: "decisions first" }]), "2026-12-03")).toEqual([]);
+    expect(capture).toContain("Keep a preference only when it holds for every task");
+    const dream = dreamPrompt({ botName: "Scout", today: "2026-12-03", conversations: [], notebook: [] });
+    expect(dream).toContain("how they like answers in general, across their tasks (length, tone)");
+    expect(dream).toContain("never the format, sections, order or required fields of one kind of task (a recap's layout, a report's sections): those are task rules the assistant keeps in that task's skill");
+    expect(dream).not.toContain("how they like answers (length, tone, format)");
+  });
+
   it("counts as held by a skill only when most of its words are in one", () => {
     expect(heldBySkill([RULE], [SKILL])).toBe(true);
     expect(heldBySkill(["The person likes structured meeting recaps with decisions first"], [SKILL])).toBe(true);
     expect(heldBySkill(["I'm vegetarian and I live in Pune"], [SKILL])).toBe(false);
     expect(heldBySkill([RULE], [])).toBe(false);
     expect(heldBySkill(["recaps"], [SKILL])).toBe(false);
+  });
+
+  it("keeps opposing instructions and broader rules distinct", () => {
+    expect(heldBySkill(["会議の要約に名前を書かない"], ["会議の要約に名前を書く"])).toBe(false);
+    expect(heldBySkill(["总结邮件时不要列出客户姓名"], ["总结邮件时列出客户姓名"])).toBe(false);
+    expect(heldBySkill(["항상 한국어로 해 주세요"], ["회의 요약은 항상 한국어로 해 주세요"])).toBe(false);
+  });
+
+  it("recognizes a CJK task rule a skill already holds", () => {
+    const skill = ["# 邮件总结", "", "## Rules (the person's own words)", "1. 每次总结邮件先写结论再列待办", ""].join("\n");
+    expect(heldBySkill(["每次总结邮件先写结论再列待办"], [skill])).toBe(true);
+    expect(heldBySkill(["总结邮件的时候，先写结论再列待办事项"], [skill])).toBe(true);
+    expect(heldBySkill(["会議の要約では決定事項を最初に書くこと"], ["# 会議の要約\n1. 会議の要約は決定事項を最初に書く"])).toBe(true);
+    expect(heldBySkill(["회의 요약은 결정 사항을 먼저 써 주세요"], ["# 회의 요약\n1. 회의 요약은 결정 사항을 먼저 쓴다"])).toBe(true);
+  });
+
+  it("does not treat an unrelated CJK rule, or a short CJK fragment, as held", () => {
+    const skill = ["# 邮件总结", "", "## Rules (the person's own words)", "1. 每次总结邮件先写结论再列待办", ""].join("\n");
+    expect(heldBySkill(["每周一早上提醒我给团队发周报"], [skill])).toBe(false);
+    expect(heldBySkill(["邮件"], [skill])).toBe(false);
+    expect(heldBySkill(["总结邮件"], [skill])).toBe(false);
+    expect(heldBySkill(["会議の資料は印刷して配る"], ["1. 会議の要約は決定事項を最初に書く"])).toBe(false);
+    expect(heldBySkill(["회의 자료는 인쇄해서 나눠 준다"], ["1. 회의 요약은 결정 사항을 먼저 쓴다"])).toBe(false);
+  });
+
+  it("keeps Latin terms typed inside a CJK clause and ignores Japanese particles", () => {
+    expect(heldBySkill(["使用JSON格式，保存YAML配置，生成HTML报告"], ["1. 使用XML格式，保存TOML配置，生成PDF报告"])).toBe(false);
+    expect(heldBySkill(["使用JSON格式，保存YAML配置，生成HTML报告"], ["1. 使用JSON格式，保存YAML配置，生成HTML报告"])).toBe(true);
+    expect(heldBySkill(["すべての回答を日本語で書く"], ["# 会議の要約\n1. 会議の要約を日本語で書く"])).toBe(false);
   });
 
   it("never swallows a preference for every task beside a long skill", () => {

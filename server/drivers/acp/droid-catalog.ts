@@ -7,9 +7,30 @@ import type { ModelCatalog, ModelVariantOption } from "../../contracts.ts";
 type Option = ModelCatalog["options"][number];
 
 const DEFAULT_MARK = " (default)";
-const EFFORT_LABELS: Record<string, string> = { xhigh: "Extra high" };
+function effortOptions(values: readonly string[]): ModelVariantOption[] {
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of values) {
+    const id = raw.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    unique.push(id);
+  }
+  if (!unique.length || (unique.length === 1 && unique[0].toLowerCase() === "none")) return [];
+  return unique.map((id) => ({
+    id, label: id === "xhigh" ? "Extra high" : `${id.charAt(0).toUpperCase()}${id.slice(1)}`,
+  }));
+}
 
-const effortLabel = (value: string) => EFFORT_LABELS[value] ?? `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+export function normalizeDroidVariants(variants: readonly ModelVariantOption[]): ModelVariantOption[] {
+  return variants.length === 1 && variants[0].id.trim().toLowerCase() === "none" ? [] : [...variants];
+}
+
+export function droidOptionVariants(option: Record<string, unknown>): ModelVariantOption[] | undefined {
+  const meta = option._meta as { factory?: { supportedReasoningEfforts?: unknown } } | undefined;
+  const values = meta?.factory?.supportedReasoningEfforts;
+  return Array.isArray(values) ? effortOptions(values.filter((id): id is string => typeof id === "string")) : undefined;
+}
 
 function section(text: string, heading: string): string[] {
   const lines = text.split(/\r?\n/);
@@ -26,7 +47,7 @@ export function parseDroidHelpModels(text: string): ModelCatalog | null {
     const row = /^\s*-\s+(.+?):\s+supports reasoning:\s*(Yes|No);\s*supported:\s*\[([^\]]*)\]/.exec(line);
     if (!row || row[2] !== "Yes") continue;
     const values = row[3].split(",").map((value) => value.trim()).filter(Boolean);
-    efforts.set(row[1], values.map((id) => ({ id, label: effortLabel(id) })));
+    efforts.set(row[1], effortOptions(values));
   }
   let fallback: string | undefined;
   const options: Option[] = [];

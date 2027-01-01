@@ -43,6 +43,24 @@ const NO_BROWSER_NOTE =
 const OFF_NOTE =
   " This bot's \"Works on\" setting is Off, so no computer and no built-in browser are mounted this turn: you cannot open a page, click, or type on any screen. If the user asks for something that needs one, tell them Works on is Off in this bot's settings — never claim you are opening a browser you do not have.";
 
+/** Why a bot whose browser is switched on has none to open, and what the person can do; "" once it can open one. */
+export function browserMissingNote(
+  engine: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean },
+  profileReady?: boolean,
+  agentStatus?: () => { kind: "ready" | "unavailable"; reason?: string; installable?: boolean },
+): string {
+  if (profileReady) return "";
+  if (profileReady === false && engine.kind === "engine" && agentStatus) {
+    const status = agentStatus();
+    if (status.kind === "unavailable") return browserMissingNote({ ...status, kind: "unavailable", installing: engine.installing });
+  }
+  if (engine.installing) return " Your built-in browser is still being installed: when a task needs it, say so first in one short line and ask the person to try again in a minute.";
+  if (engine.kind === "engine") return "";
+  return engine.installable
+    ? " Your built-in browser is not installed. If a task needs it, first tell the person: Bot's screen → Browser → “Install the browser”."
+    : ` Your built-in browser is not available here (${(engine.reason ?? "no build for this computer").replace(/[\s.]+$/, "")}): when a task needs it, first tell the person so in one short line.`;
+}
+
 export function computerSkippedNote(cause: string): string {
   const why = cause.trim().replace(/[\s.]+$/, "");
   return ` This turn answers a Team incidents report and your computer could not be prepared for it (${why}), so no computer is mounted: you cannot open, click or check anything on it this turn. Act through your teammates, or tell the person what only they can fix — never claim to have checked that computer yourself.`;
@@ -193,12 +211,20 @@ const RESTATE_SENTENCE =
   " Before your first action on a screen or page in a task, say in one short sentence where you are working, using that same name.";
 
 const PLACE_CONTROL = "the Screen panel";
-/** surfacePrompt swaps exactly this phrase when select_computer is mounted. */
 const ASK_TO_SWITCH = `explain the mismatch and ask the user to change where this conversation works in ${PLACE_CONTROL}`;
 const REPORT_BACK = "tell the bot that gave you this job which place you need and end your turn, because no person watches this conversation";
 
-const SURFACE_AUTHORITY =
-  ` For browser and computer tasks, use OpenMausBot's mounted browser/computer tools first: inspect the target, perform the action, and verify its result before claiming success. Discover deferred tools by their server/name when needed. Do not substitute the provider's own desktop, a shell-launched browser, or another automation path for the selected OpenMausBot surface. Ordinary code and file tasks may still use their normal tools. Announcing an action is not performing it. A request naming another place does not move these tools: this computer is the user's host, Local VM is an isolated desktop, the cloud computer is remote, and the built-in browser is a separate browser. If the requested place differs from the mounted one, ${ASK_TO_SWITCH}; never act on a different computer or describe a host window as a VM.`;
+function surfaceAuthority(browser: boolean, cloudHome: boolean, switchAdvice: string): string {
+  const tools = browser
+    ? "For browser and computer tasks, use OpenMausBot's mounted browser/computer tools first"
+    : "For screen tasks, use OpenMausBot's mounted computer tools first";
+  const places = cloudHome
+    ? `the cloud computer is remote${browser ? ", the built-in browser is a separate browser," : ""} and ${UNREACHABLE_OWN}`
+    : browser
+      ? "this computer is the user's host, Local VM is an isolated desktop, the cloud computer is remote, and the built-in browser is a separate browser"
+      : "this computer is the user's host, Local VM is an isolated desktop, and the cloud computer is remote";
+  return ` ${tools}: inspect the target, perform the action, and verify its result before claiming success. Discover deferred tools by their server/name when needed. Do not substitute the provider's own desktop${browser ? ", a shell-launched browser," : ""} or another automation path for the selected OpenMausBot surface. Ordinary code and file tasks may still use their normal tools. Announcing an action is not performing it. A request naming another place does not move these tools: ${places}. If the requested place differs from the mounted one, ${switchAdvice}; never act on a different computer or describe a host window as a VM.`;
+}
 
 /** The one control that moves a bot onto this computer, in the app's own words (en.json chat.botScreen,
  * computer.simple.whereWorks, vm.dest.local). A bot left to guess sent the person to a "Settings → Computers" screen it made up. */
@@ -272,8 +298,6 @@ const OWN_COMPUTER_WORDING: ReadonlyArray<readonly [RegExp | string, string]> = 
 
 /** A Cloud home has neither this computer nor a Local VM; each pair rewrites one phrase of the wording above. */
 const CLOUD_HOME_WORDING: ReadonlyArray<readonly [string, string]> = [
-  ["this computer is the user's host, Local VM is an isolated desktop, the cloud computer is remote, and the built-in browser is a separate browser",
-    `the cloud computer is remote, the built-in browser is a separate browser, and ${UNREACHABLE_OWN}`],
   [" or describe a host window as a VM", ""],
   ["select an available Local VM without asking", "select an available cloud computer without asking"],
   [" Never silently replace an explicitly requested VM with the host desktop.", ""],
@@ -303,7 +327,7 @@ export function computerSelectionPrompt(opts: { cloudHome?: boolean } = {}): str
  * `lentToServer`: the same on any other server, for a person who lends it a computer. */
 export function surfacePrompt(
   mounted: MountedSurfaces,
-  opts: { pinned?: Surface | null; note?: string; canSelect?: boolean; selectionRules?: boolean; cloudHome?: boolean; botOpened?: boolean;
+  opts: { pinned?: Surface | null; note?: string; /** browserMissingNote, while the browser is on but not mounted. */ browserMissing?: string; canSelect?: boolean; selectionRules?: boolean; cloudHome?: boolean; botOpened?: boolean;
     ownComputer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     lentToServer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     /** The bot's Works on is Auto: no place of its own was chosen (Off refuses the lent screen, and a chosen place is the person's). */
@@ -331,9 +355,9 @@ export function surfacePrompt(
     text =
       " Everything you do on screen happens in the built-in browser tab; there is no desktop computer this turn, but your own shell and file tools still work for ordinary code and file tasks, if you have them. If you need the user to sign in, tell them it is in the Browser tab of the Screen panel.";
   }
-  if (text) text += RESTATE_SENTENCE + (opts.canSelect
-    ? SURFACE_AUTHORITY.replace(ASK_TO_SWITCH, "inspect connected choices with select_computer and select the requested available place; on a pending result end this turn so OpenMausBot can reconnect the correct tools and continue the original request")
-    : reportBack ? SURFACE_AUTHORITY.replace(ASK_TO_SWITCH, REPORT_BACK) : SURFACE_AUTHORITY);
+  if (text) text += RESTATE_SENTENCE + surfaceAuthority(mounted.browser, Boolean(opts.cloudHome), opts.canSelect
+    ? "inspect connected choices with select_computer and select the requested available place; on a pending result end this turn so OpenMausBot can reconnect the correct tools and continue the original request"
+    : reportBack ? REPORT_BACK : ASK_TO_SWITCH);
   else if (!opts.note && !opts.canSelect) {
     text = ` No computer or built-in browser tools are mounted this turn. You cannot open apps, click, or inspect a screen through OpenMausBot. If asked for screen work, ${reportBack ? REPORT_BACK : "explain this and ask the user to choose where this conversation works in the Screen panel"}; do not claim to have opened or checked it.`;
   }
@@ -342,8 +366,11 @@ export function surfacePrompt(
   }
   if (opts.canSelect) text += opts.selectionRules === false ? SELECTION_HERE : SELECTION_RULES;
   if (opts.canSelect && !computer && !mounted.browser) text += " No computer or browser tools are mounted yet; select_computer is the way to connect them before screen work, not a reason to claim you already performed it.";
-  if (computer || mounted.browser) text += CONNECTED_APP_FIRST;
-  if (computer || mounted.browser) text += " For online research, use the selected OpenMausBot browser when a search service is unavailable. A failed tool proves only that this attempt failed, not that every browser is unavailable. Inspect the current page after navigation; report a sign-in page, redirect or error as such. A completed model turn is not proof that the user's task succeeded.";
+  if (computer || mounted.browser) {
+    text += CONNECTED_APP_FIRST;
+    if (mounted.browser) text += " For online research, use the selected OpenMausBot browser when a search service is unavailable.";
+    text += " A failed tool proves only that this attempt failed, not that every browser is unavailable. Inspect the current page after navigation; report a sign-in page, redirect or error as such. A completed model turn is not proof that the user's task succeeded.";
+  }
   if (opts.cloudHome) for (const [desktop, cloudHome] of CLOUD_HOME_WORDING) text = text.replace(desktop, cloudHome);
   if (opts.cloudHome && opts.ownComputer) {
     // What this turn's places reach, never every screen: their own computer is reachable too, through shared_computer.
@@ -360,5 +387,6 @@ export function surfacePrompt(
   if (opts.thisComputer && !opts.cloudHome && !reportBack && mounted.computer !== "local") {
     text += ownFilesSentence(opts.thisComputer, mounted.computer, Boolean(opts.canSelect), opts.lentToServer);
   }
+  if (!computer && !mounted.browser) text += opts.browserMissing ?? "";
   return text + (opts.note ?? "");
 }

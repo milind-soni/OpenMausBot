@@ -10,6 +10,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const GMAIL = { gmail: "ac_gmail" };
 const LIST = "GET /auth_configs";
+const ACCOUNTS = "GET /connected_accounts";
 const MAKE = "POST /tool_router/session";
 const lookUp = (session: string) => `GET /tool_router/session/${session}`;
 const toMcp = (session: string) => `POST /tool_router/${session}/mcp`;
@@ -39,7 +40,6 @@ async function dataCenter() {
   vi.stubGlobal("caches", { default: cache });
   /** How Composio answers. `list` and `mcp`: the status it refuses the auth-config list or MCP messages with. */
   const project: { authConfigs: Record<string, string>; echoes: boolean; accountCap: number; headers?: Record<string, string>; list?: number; mcp?: number | "lost" } = { authConfigs: {}, echoes: true, accountCap: 10 };
-  const madeWith = new Map<string, unknown>();
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
     const response = await h.composio.fetchImpl(input, init);
     const { pathname } = new URL(String(input));
@@ -53,8 +53,7 @@ async function dataCenter() {
     }
     if (!response.ok || !/\/tool_router\/session(\/[^/]+)?$/.test(pathname)) return response;
     const session = await response.json() as Json;
-    if (init?.method === "POST") madeWith.set(session.session_id, (JSON.parse(String(init.body)) as Json).auth_configs);
-    const config = { ...session.config, multi_account: { enable: true, max_accounts_per_toolkit: project.accountCap }, ...(project.echoes ? { auth_configs: madeWith.get(session.session_id) } : {}) };
+    const config = { ...session.config, multi_account: { enable: true, max_accounts_per_toolkit: project.accountCap }, ...(project.echoes ? {} : { auth_configs: undefined }) };
     return Response.json({ ...session, mcp: { ...session.mcp, headers: project.headers }, config }, { status: response.status });
   });
 
@@ -140,7 +139,7 @@ describe("requests to Composio for an installation that has a Session", () => {
         expect((await (await dc.instance()).connected(me)).status).toBe(503);
       }
     }],
-    ["three requests on three instances when Composio leaves out the auth configs of its Sessions", 6, async (dc, me) => {
+    ["three requests on three instances when Composio leaves out the auth configs of its Sessions", 7, async (dc, me) => {
       Object.assign(dc.project, { authConfigs: GMAIL, echoes: false });
       for (let n = 0; n < 3; n += 1) await (await dc.instance()).mcp(me);
       expect.soft(dc.h.composio.sessions.size - 1, "Sessions made").toBe(1);
@@ -336,9 +335,30 @@ describe("a Session kept in the data center", () => {
     dc.sent();
     await holder.mcp(me);
     const made = dc.row(me).session_id;
-    expect(dc.sent()).toEqual([LIST, lookUp("trs_mine"), MAKE, toMcp(made)]);
+    expect(dc.sent()).toEqual([LIST, lookUp("trs_mine"), ACCOUNTS, MAKE, toMcp(made)]);
     await (await dc.instance()).mcp(me);
     expect(dc.sent()).toEqual([toMcp(made)]);
+  });
+
+  it("serves for its hour without the auth configs it names, and no account is judged by it", async () => {
+    const dc = await dataCenter();
+    dc.project.authConfigs = GMAIL;
+    const me = await dc.installed("trs_mine");
+    dc.h.composio.sessions.get("trs_mine")!.auth_configs = GMAIL;
+    await (await dc.instance()).mcp(me);
+    const [url] = dc.keptSessions();
+    await dc.cache.put(url!, new Response(signed(url!, Date.now(), { ...value(me, "trs_mine"), authConfigs: GMAIL }), { headers: { "cache-control": "public, max-age=3600" } }));
+    const gmail = dc.h.account(me, "gmail", "ACTIVE", { auth_config: { id: "ac_older" }, alias: "home" });
+    dc.sent();
+
+    const one = await dc.instance();
+    expect(await (await one.connected(me)).json()).toMatchObject({ complete: true, services: { gmail: { connected: true, accounts: [{ id: gmail, status: "ACTIVE" }] } } });
+    expect((await one.request(me, "/v1/connectors/gmail/authorize", { method: "POST", body: JSON.stringify({ alias: "work" }) })).status).toBe(200);
+    expect(dc.sent()).toEqual(["GET /tool_router/session/trs_mine/toolkits", ACCOUNTS, ACCOUNTS, "POST /tool_router/session/trs_mine/link"]);
+
+    pass(HOUR);
+    await one.mcp(me);
+    expect(dc.h.composio.sessions.get(dc.row(me).session_id)!.auth_configs).toEqual({ gmail: "ac_older" });
   });
 
   it("still has a lower account cap raised before the next sign-in link", async () => {
@@ -348,7 +368,7 @@ describe("a Session kept in the data center", () => {
     await (await dc.instance()).mcp(me);
     dc.sent();
     expect((await (await dc.instance()).request(me, "/v1/connectors/gmail/authorize", { method: "POST" })).status).toBe(200);
-    expect(dc.sent()).toEqual(["GET /connected_accounts", "PATCH /tool_router/session/trs_mine", "POST /tool_router/session/trs_mine/link"]);
+    expect(dc.sent()).toEqual([ACCOUNTS, "PATCH /tool_router/session/trs_mine", "POST /tool_router/session/trs_mine/link"]);
   });
 
   it.each([429, 408])("is still good after a %i", async (status) => {
@@ -473,7 +493,7 @@ describe("the project's auth configs, kept in the data center", () => {
     expect(dc.sent()).toEqual([LIST, toMcp(made)]);
 
     await reader.mcp(await dc.h.install());
-    expect(dc.h.composio.calls[0]).toMatchObject({ path: "/tool_router/session", body: { auth_configs: GMAIL } });
+    expect(dc.h.composio.calls.find((call) => call.method === "POST")).toMatchObject({ path: "/tool_router/session", body: { auth_configs: GMAIL } });
   });
 
   it.each([429, 500, 503])("have Sessions wait to be made until the list was read once (%i)", async (status) => {
@@ -495,7 +515,7 @@ describe("the project's auth configs, kept in the data center", () => {
     pass(MINUTE);
     for (const owner of [newcomer, old]) await one.mcp(owner);
     expect(dc.h.composio.calls.filter((call) => call.body?.user_id).map((call) => call.body)).toEqual([expect.objectContaining({ auth_configs: GMAIL }), expect.objectContaining({ auth_configs: GMAIL })]);
-    expect(dc.sent()).toEqual([LIST, MAKE, toMcp(dc.row(newcomer).session_id), lookUp("trs_old"), MAKE, toMcp(dc.row(old).session_id)]);
+    expect(dc.sent()).toEqual([LIST, ACCOUNTS, MAKE, toMcp(dc.row(newcomer).session_id), lookUp("trs_old"), ACCOUNTS, MAKE, toMcp(dc.row(old).session_id)]);
   });
 
   it("count as none for a project key that may not read them", async () => {

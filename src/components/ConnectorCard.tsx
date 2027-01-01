@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, PlugZap, RefreshCw, X } from "lucide-react";
 
+import { SIGN_IN_WATCH_MS } from "../../shared/connect-link";
 import { FIRST_HOUR_OFFER_KEY } from "../../shared/person-wait";
 import { api, type Bot, type Message } from "@/state/store";
 import { ApiError } from "@/state/api";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { AUTHORIZATION_LINK_MS, reserveConnectionPage, reusableConnectionUrl, type PendingAuthorization } from "@/lib/connector-oauth";
+import { reserveConnectionPage, reusableConnectionUrl, type PendingAuthorization } from "@/lib/connector-oauth";
+import { preloadConnectedApps } from "@/lib/connected-apps";
 import { accountAliasTaken, requiresAccountAlias } from "@/lib/connector-status";
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { cn } from "@/lib/cn";
@@ -16,8 +18,6 @@ import { ConnectorAlsoUseful } from "./ConnectorAlsoUseful";
 import { GithubChatCard } from "./github/GithubChatCard";
 
 const STATUS_CHECK_MS = 4_000;
-/** Composio marks an unfinished account EXPIRED shortly after its link lapses; the card keeps asking until it can say so. */
-const STATUS_WATCH_MS = AUTHORIZATION_LINK_MS + 2 * 60 * 1_000;
 
 type ConnectorCardProps = { botId: string; color?: Bot["color"]; threadId: string; message: Message; onSettled?: () => void };
 
@@ -29,6 +29,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
   const connector = message.connector!;
   const gone = connector.dismissed || connector.superseded;
   const isMcp = connector.source === "mcp";
+  const signedOut = connector.signedOut === true;
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
   const primary = useAskPrimary(color);
@@ -85,7 +86,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
         .catch(() => {});
     };
     const timer = setInterval(() => {
-      if (Date.now() - startedAt >= STATUS_WATCH_MS) clearInterval(timer);
+      if (Date.now() - startedAt >= SIGN_IN_WATCH_MS) clearInterval(timer);
       else check();
     }, STATUS_CHECK_MS);
     const onReturn = () => {
@@ -101,6 +102,12 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
       document.removeEventListener("visibilitychange", onReturn);
     };
   }, [checkStatus, gone, connector.status]);
+
+  const waited = useRef(false);
+  useEffect(() => {
+    if (connector.status === "connected" && waited.current && !isMcp) void preloadConnectedApps(true).catch(() => {});
+    waited.current = connector.status === "authorizing";
+  }, [connector.status, isMcp]);
 
   if (gone) return null;
 
@@ -119,7 +126,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
           method: "POST",
           body: JSON.stringify(alias ? { threadId, alias } : { threadId }),
         });
-      if (!isCurrent()) return;
+      if (!isCurrent() || ("connected" in result && result.connected === true)) return;
       const url = mcpSignInLink(typeof result.url === "string" ? result.url : null);
       if (!url) throw new Error(t("connectors.invalidAuthorizationUrl"));
       setAuthorization({ target, url, createdAt });
@@ -198,7 +205,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
     return (
       <AskSettledLine
         ariaLabel={connector.label}
-        action={!connector.resumed && !stopped && (
+        action={!connector.resumed && !stopped && !signedOut && (
           <button type="button" onClick={() => void resume()} disabled={busy} className={cn(ASK_QUIET_BUTTON, "text-accent-text")}>
             {busy ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
             {t("connectors.card.continueTask")}
@@ -206,10 +213,10 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
         )}
         detail={error && <p role="alert" className="ms-[19px] mt-1 text-[12px] text-danger">{typeof error === "string" ? error : t(error.key)}</p>}
       >
-        <span className="text-ink-secondary" title={connector.resumed ? t("connectors.card.resumed") : t("connectors.card.paused")}>
+        <span className="text-ink-secondary" title={signedOut ? undefined : connector.resumed ? t("connectors.card.resumed") : t("connectors.card.paused")}>
           {connector.label}
         </span>
-        <span> · {t("connectors.card.connected")}{connector.resumed ? ` · ${t("connectors.card.continuing")}` : stopped ? ` · ${t("chat.turnStopped")}` : ""}</span>
+        <span> · {t("connectors.card.connected")}{signedOut ? "" : connector.resumed ? ` · ${t("connectors.card.continuing")}` : stopped ? ` · ${t("chat.turnStopped")}` : ""}</span>
       </AskSettledLine>
     );
   }
@@ -218,7 +225,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
     <AskCard
       tour="connector"
       ariaLabel={connector.label}
-      stays={!connector.resumeKey.startsWith(FIRST_HOUR_OFFER_KEY)}
+      stays={!signedOut && !connector.resumeKey.startsWith(FIRST_HOUR_OFFER_KEY)}
       icon={<PlugZap size={15} />}
       title={isMcp ? t("connectors.card.signInTo", { label: connector.label }) : connector.label}
       explanation={connector.description}
@@ -228,7 +235,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
         <>
           <span className="me-auto flex min-w-0 items-center gap-1.5 text-[12px] text-ink-tertiary">
             {authorizing && <Loader2 size={12} className="shrink-0 animate-spin" />}
-            {authorizing ? t("connectors.card.waiting") : t("connectors.card.requested")}
+            {t(authorizing ? "connectors.card.waiting" : signedOut ? "connectors.card.signedOut" : "connectors.card.requested")}
           </span>
           <button
             type="button"
@@ -241,12 +248,12 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
               ? t("connectors.card.openAgain")
               : connector.status === "failed"
                 ? t("connectors.card.tryAgain")
-                : t(isMcp ? "connectors.card.signIn" : "connectors.card.connectSecurely")}
+                : t(signedOut ? "connectors.action.reconnect" : isMcp ? "connectors.card.signIn" : "connectors.card.connectSecurely")}
           </button>
         </>
       }
     >
-      <CardHint id="spot.connector" />
+      {!signedOut && <CardHint id="spot.connector" />}
       <p className="text-[12px] text-ink-tertiary">{t(isMcp ? "connectors.card.mcpSignInHint" : "connectors.card.signInHint")}</p>
       {refusal && <p role="status" className="mt-1.5 text-[12px] text-ink-secondary">{refusal}</p>}
       {labelNeeded ? (
@@ -280,7 +287,7 @@ function AppConnectorCard({ botId, color, threadId, message, onSettled }: Connec
           {t("connectors.openAuthorizationPage")}
         </a>
       )}
-      {!isMcp && <ConnectorAlsoUseful botId={botId} slug={connector.slug} />}
+      {!isMcp && !signedOut && <ConnectorAlsoUseful botId={botId} slug={connector.slug} />}
     </AskCard>
   );
 }

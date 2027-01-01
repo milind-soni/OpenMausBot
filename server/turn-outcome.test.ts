@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { RuntimeEvent } from "./contracts.ts";
 import { classifyError } from "./drivers/retry.ts";
 import type { Message } from "./store.ts";
-import { TurnStops, noRecordedWork, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
+import { TurnStops, logFailedTurn, noRecordedWork, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
 
 const event = (fields: Record<string, unknown>): RuntimeEvent =>
   ({ eventId: "e", provider: "fake", threadId: "t1", createdAt: "", ...fields }) as unknown as RuntimeEvent;
@@ -199,4 +199,20 @@ describe("turnEvidence", () => {
     expect(evidence.outward).toBeUndefined();
     expect(turnEvidence([])).toEqual({ toolCalls: 0, okToolCalls: 0, errors: [] });
   });
+});
+
+it.each([
+  ["Upstream model is rate limited", "rate_limited"],
+  ["Upstream model is temporarily unavailable", "server_error"],
+  ["Provider request timed out", "timeout"],
+  ["HTTP 401: upstream model is rate limited", "auth"],
+  ["Local file temporarily unavailable", "unknown"],
+])("logs only the failure category for %s", (message, reason) => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    logFailedTurn({ threadId: "t", turnId: "a", message: message + " private-account" });
+    expect(warn).toHaveBeenCalledWith(`[omb-turn] thread=t turn=a failed: ${reason}${message.startsWith("HTTP") ? " HTTP 401" : ""}`);
+  } finally {
+    warn.mockRestore();
+  }
 });

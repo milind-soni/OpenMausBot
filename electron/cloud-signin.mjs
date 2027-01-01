@@ -45,12 +45,15 @@ const said = (error, status, code) => !error?.opaque && error?.status === status
 /** Where the email route does not exist (an older or single sign-on Admin), the browser approval is the way in. */
 const noEmailRoute = error => [404, 405, 501].includes(error?.status) && (error.opaque || error.code === "unsupported" || error.code === "not_found" || error.code === undefined);
 
+/** `unreachable`: the request ended with no error status to read. Nothing answered, or something in between did: a captive
+ * portal's 200 page, a proxy's 407 (fetch rejects it), a page over the size limit. An error status nobody planned for is `failed`. */
 export function startFailure(error) {
   if (said(error, 403, "sso")) return "sso";
   if (said(error, 429)) return "rate-limited";
   if (noEmailRoute(error)) return "browser";
-  if (said(error, 400, "invalid_request")) return "invalid-email";
-  return "failed";
+  if (said(error, 400, "invalid_request")) return "check-email";
+  if (said(error, 503, "mail_unavailable")) return "mail-unavailable";
+  return error?.status === undefined ? "unreachable" : "failed";
 }
 
 export function verifyFailure(error) {
@@ -93,6 +96,9 @@ export const settledWithin = (promise, ms) => new Promise((done) => {
  * error's code (a certificate, a name not found, a timeout). Never an address, an email or a token. */
 export function failureKind(error) {
   if (Number.isSafeInteger(error?.status)) return `HTTP ${error.status}${error.opaque ? " (not the Admin's own answer)" : /^[a-z_]{1,40}$/.test(error.code ?? "") ? ` ${error.code}` : ""}`;
+  // Electron 43's fetch gives Chromium's network error only as the message.
+  const chromium = /^net::(ERR_\w+)$/.exec(error?.message ?? "");
+  if (chromium) return chromium[1];
   const named = [error?.cause?.code, error?.code, error?.cause?.name, error?.name].find(value => typeof value === "string" && /^[A-Za-z_]{1,60}$/.test(value));
   return named ?? "error";
 }

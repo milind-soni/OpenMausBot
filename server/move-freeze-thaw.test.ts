@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { CalendarCallManager } from "./calendar-calls.ts";
 import { createMoveFreeze, ENDED_REFUSAL, switchAutomationsOff, type MoveAutomations } from "./move-freeze.ts";
@@ -34,14 +34,15 @@ function frozenCopy({ exportOnly = false } = {}) {
   const call = calls.create({ name: "Sync", botIds: ["b1"], schedule: { type: "once", at: clock + 30 * 60_000 }, durationMinutes: 120 });
   const webhook = webhooks.create({ name: "Orders", prompt: "File it.", botId: "b1" }).webhook;
   const appEvents = { switched: [] as Array<[string, unknown]>, list: () => [{ id: "e1", enabled: true }], update: async (id: string, patch: unknown) => { appEvents.switched.push([id, patch]); return null; } };
+  const appWatch = { switched: [] as string[], switches: () => ["b1", "b2"], switchOff: (id: string) => { appWatch.switched.push(id); } };
   const freeze = createMoveFreeze({ dataDir: dir, exportOnly });
   freeze.freeze("https://omb-t-1.fly.dev");
   freeze.hold(() => routines.start(), () => routines.stop());
   freeze.hold(() => calls.start(), () => calls.stop());
   // Frozen past both times: the morning routine and the call are due the moment the schedulers start.
   clock += 75 * 60_000;
-  const automations = { routines: () => routines, calls: () => calls, webhooks: () => webhooks, appEvents: () => appEvents, waits: () => null } as unknown as MoveAutomations;
-  const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, automationsOff: () => switchAutomationsOff(automations) });
+  const automations = { routines: () => routines, calls: () => calls, webhooks: () => webhooks, appEvents: () => appEvents, appWatch: () => appWatch, waits: () => null } as unknown as MoveAutomations;
+  const route = createMoveFreezeRoutes({ freeze, busy: () => null, restart() {}, automationsOff: () => switchAutomationsOff(automations), watches: () => appWatch });
   const lift = async (body: unknown) => {
     let answered: { status: number; body: any } | undefined;
     await route({ path: "/api/move/freeze", method: "DELETE", url: new URL("http://127.0.0.1/api/move/freeze"), req: {} as never, res: {} as never,
@@ -51,7 +52,7 @@ function frozenCopy({ exportOnly = false } = {}) {
   /** Whatever the schedulers would start now has started. */
   const settle = async () => { for (let pass = 0; pass < 3; pass++) { await routines.tick(); await calls.tick(); await new Promise((resolve) => setTimeout(resolve, 20)); } };
   const close = () => { routines.close(); calls.stop(); };
-  return { freeze, routines, calls, webhooks, appEvents, turns, kickoffs, lift, settle, close, ids: { startup: startup.id, morning: morning.id, paused: paused.id, call: call.id, webhook: webhook.id } };
+  return { freeze, automations, routines, calls, webhooks, appEvents, appWatch, turns, kickoffs, lift, settle, close, ids: { startup: startup.id, morning: morning.id, paused: paused.id, call: call.id, webhook: webhook.id } };
 }
 
 it("lifted while another computer is home now, every automation is switched off first, so none of them runs; lifted as it was, what is due runs at once", async () => {
@@ -61,7 +62,7 @@ it("lifted while another computer is home now, every automation is switched off 
     await asItWas.settle();
     expect(asItWas.turns.map((prompt) => prompt.split("\n").at(-1)).sort(), "the scheduler spies see the runs a thaw starts").toEqual(["Report.", "Say hello."]);
     expect(asItWas.kickoffs).toEqual(["Sync"]);
-    expect(asItWas.appEvents.switched).toEqual([]);
+    expect([asItWas.appEvents.switched, asItWas.appWatch.switched]).toEqual([[], []]);
   } finally { asItWas.close(); }
   const copy = frozenCopy();
   try {
@@ -75,9 +76,18 @@ it("lifted while another computer is home now, every automation is switched off 
     expect(copy.calls.list().map((call) => call.nextRunAt)).toEqual([null]);
     expect(copy.webhooks.list().map((webhook) => webhook.enabled)).toEqual([false]);
     expect(copy.appEvents.switched).toEqual([["e1", { enabled: false }]]);
+    expect(copy.appWatch.switched, "no bot listens or follows up here any more").toEqual(["b1", "b2"]);
     // Each stays where the person can switch it on by hand.
     expect(copy.routines.update(copy.ids.morning, { enabled: true })?.enabled).toBe(true);
     expect(copy.calls.update(copy.ids.call, {}).nextRunAt).not.toBeNull();
+  } finally { copy.close(); }
+});
+
+it("switches off what a bot watches and follows only for the bots that are named", async () => {
+  const copy = frozenCopy();
+  try {
+    expect(await switchAutomationsOff(copy.automations, new Set(["app-watch:b2", "app-watch:other"]))).toEqual(["app-watch:b2"]);
+    expect([copy.appWatch.switched, copy.appEvents.switched]).toEqual([["b2"], []]);
   } finally { copy.close(); }
 });
 
@@ -90,4 +100,25 @@ it("an ended Cloud open for its owner's export is never lifted, and switches not
     expect(copy.appEvents.switched).toEqual([]);
     expect(await copy.lift({ automations: "on" }), "only off is understood").toMatchObject({ status: 400 });
   } finally { copy.close(); }
+});
+
+it("lifted when My Cloud ended, only what bots watched there is off first", async () => {
+  const copy = frozenCopy();
+  try {
+    copy.appWatch.switchOff = (id) => { expect(copy.freeze.frozen()).toBe(true); copy.appWatch.switched.push(id); };
+    expect((await copy.lift({ watches: "off" })).status).toBe(200);
+    expect([copy.appWatch.switched, copy.appEvents.switched, copy.freeze.frozen()]).toEqual([["b1", "b2"], [], false]);
+  } finally { copy.close(); }
+});
+
+it("a bot whose watching can't be switched off is no reason to stay frozen, and holds up no other", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const body of [{ watches: "off" }, { automations: "off" }]) {
+    const copy = frozenCopy();
+    try {
+      copy.appWatch.switchOff = (id) => { if (id === "b1") throw new Error("disk full"); copy.appWatch.switched.push(id); };
+      expect(await copy.lift(body)).toEqual({ status: 200, body: { frozen: false } });
+      expect(copy.appWatch.switched).toEqual(["b2"]);
+    } finally { copy.close(); }
+  }
 });

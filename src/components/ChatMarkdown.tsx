@@ -27,6 +27,7 @@ import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
 import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
+import { openMediaCopy } from "./message-media-click";
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe"; import { OutsideFileSaveButton } from "./OutsideWorkspacePreview";
 import { canRevealHostPath, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
@@ -397,7 +398,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
   }
   // Only the desktop app probes; elsewhere the hook stays null and the link must stay usable.
   const probing = revealHere && canRevealHostPath(filePath) && fileOutsideWorkspace === null;
-  const pathAction = async (event: { currentTarget: HTMLElement }) => {
+  const pathAction = async (event: React.MouseEvent<HTMLButtonElement>) => {
     if (preview.opens) {
       preview.show(event);
       return;
@@ -409,7 +410,8 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
       if (problem) setRevealProblem(problem);
       return;
     }
-    void save.save();
+    const target = event.currentTarget;
+    if (!await openMediaCopy(event, filePath, message) && target.isConnected) void save.save();
   };
   const label = save.state === "saving"
     ? t("common.saving")

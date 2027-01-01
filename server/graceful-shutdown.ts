@@ -2,6 +2,8 @@ export interface GracefulShutdownOptions {
   cleanup: ReadonlyArray<() => void | Promise<void>>;
   exit: (code: number) => void;
   timeoutMs?: number;
+  /** Optional drain gate (OMB_DRAIN_ON_STOP=1): waits for active turns before running cleanup; a second call forces stop. */
+  drain?: { wait: () => Promise<void>; force: () => void };
 }
 
 /** Above the engines' kill path (engine-stop.ts: 0.5 s after end of input, 1.5 s after SIGTERM, 1 s after SIGKILL) and the
@@ -14,13 +16,13 @@ export function createGracefulShutdown({
   cleanup,
   exit,
   timeoutMs = SHUTDOWN_DEADLINE_MS,
+  drain,
 }: GracefulShutdownOptions): (code?: number) => void {
-  let started = false;
-  /** `code`: what the process exits with once closed (server/crash-guard.ts passes CRASH_EXIT_CODE); 0 by default. */
-  return (code = 0) => {
-    if (started) return;
-    started = true;
+  let phase: "idle" | "draining" | "stopping" = "idle";
 
+  const runCleanup = (code: number) => {
+    if (phase === "stopping") return;
+    phase = "stopping";
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, timeoutMs);
@@ -33,5 +35,28 @@ export function createGracefulShutdown({
       if (timer) clearTimeout(timer);
       exit(code);
     });
+  };
+
+  /** `code`: what the process exits with once closed (server/crash-guard.ts passes CRASH_EXIT_CODE); 0 by default. */
+  return (code = 0) => {
+    if (phase === "stopping") return;
+    if (code !== 0) {
+      runCleanup(code);
+      return;
+    }
+    if (phase === "draining") {
+      drain?.force();
+      return;
+    }
+    if (drain) {
+      phase = "draining";
+      try {
+        void drain.wait().then(() => runCleanup(code), () => runCleanup(code));
+      } catch {
+        runCleanup(code);
+      }
+      return;
+    }
+    runCleanup(code);
   };
 }

@@ -111,3 +111,10 @@ it("offers no Topics for a bot's fork or a direct message", () => {
   render();
   expect(topics()).toBeNull();
 });
+
+it("names a bot's conversation opened beside the chat by its own title", () => {
+  store.state = { ...store.state, selectedId: "other", forkPanel: { ...panel("t2"), kind: "bot", ownerId: "scout" },
+    bots: [{ id: "scout", name: "Scout", threadId: "t1", tasks: [{ threadId: "t2", title: "Fix the login", createdAt: 1 }] }] };
+  render();
+  expect(container.querySelector("h2")?.textContent).toBe("Fix the login");
+});

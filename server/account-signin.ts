@@ -3,7 +3,7 @@
 // does not expose the routes. The result is an ordinary local session.
 import { resolveCompanionControlPlaneURL } from "../electron/companion-account-service.mjs";
 import { ControlPlaneError, createControlPlaneClient, normalizeAccountEmail, type ControlPlaneClient } from "../electron/control-plane-client.mjs";
-import type { Scope } from "./sessions.ts";
+import { utcClock, type Scope } from "./sessions.ts";
 import { createSignInMail, SignInMailError, type MailTransport, type SignInMail } from "./sign-in-mail.ts";
 import { userError, type UserError } from "./user-errors.ts";
 
@@ -38,12 +38,19 @@ export type SignInFailure = { ok: false; status: number } & UserError;
 
 export interface EmailSignIn {
   enabled(): boolean;
-  /** `target`: the host the code signs in to, for the email's subject. */
+  /** `target`: the host the code signs in to, for the email's subject. Status 429: a code emailed earlier may still work; 409: none does. */
   start(email: string, target?: string | null): Promise<{ ok: true } | SignInFailure>;
   verify(email: string, code: string): Promise<{ ok: true; email: string; userId: string; scopes: Scope[] } | SignInFailure>;
 }
 
+/** The account service counts the codes asked for an address in windows of this length. */
+const SEND_WINDOW_MS = 15 * 60_000;
+/** Not a 502 or 504: Cloudflare replaces their body with its own. */
+const NO_CODE_WORKS = 409;
+const MAX_REFUSED = 100;
+
 const NOT_WELCOME: SignInFailure = { ok: false, status: 403, ...userError("serverError.email.notAllowed") };
+const NOT_SENT: SignInFailure = { ok: false, status: 502, ...userError("serverError.email.notSent") };
 
 export function createEmailSignIn(options: {
   allow: SignInAllowList | (() => SignInAllowList);
@@ -67,6 +74,9 @@ export function createEmailSignIn(options: {
     client = createControlPlaneClient({ baseURL: url, fetchImpl: options.fetchImpl });
     return client;
   };
+  // The service cancels an address's earlier code before it emails the next, so a refused email leaves no code that works.
+  const refusedAt = new Map<string, number>();
+  const newestRefused = (email: string) => Date.now() - (refusedAt.get(email) ?? 0) < SEND_WINDOW_MS;
   return {
     enabled: () => signInEnabled(allow()),
     async start(rawEmail, target) {
@@ -77,8 +87,17 @@ export function createEmailSignIn(options: {
       try {
         await controlPlane().requestOTP(email);
       } catch (error) {
+        if (error instanceof ControlPlaneError && error.status === 429) return sendLimited(error.retryAfterMs, newestRefused(email));
+        refusedAt.delete(email);
+        if (error instanceof ControlPlaneError && error.code === "email_not_sent") {
+          for (const address of refusedAt.keys()) if (!newestRefused(address)) refusedAt.delete(address);
+          if (refusedAt.size >= MAX_REFUSED) refusedAt.delete(refusedAt.keys().next().value!);
+          refusedAt.set(email, Date.now());
+          return NOT_SENT;
+        }
         return unavailable(error);
       }
+      refusedAt.delete(email);
       return { ok: true };
     },
     async verify(rawEmail, code) {
@@ -137,6 +156,13 @@ function mailedSignIn(allow: () => SignInAllowList, mail: SignInMail): EmailSign
       return scopes ? { ok: true, email, userId: `email:${email}`, scopes } : NOT_WELCOME;
     },
   };
+}
+
+function sendLimited(retryAfterMs: number, newestRefused: boolean): SignInFailure {
+  if (!retryAfterMs) return newestRefused ? { ...NOT_SENT, status: NO_CODE_WORKS } : { ok: false, status: 429, ...userError("serverError.email.tooMany") };
+  const until = Date.now() + retryAfterMs;
+  if (newestRefused) return { ok: false, status: NO_CODE_WORKS, ...userError("serverError.email.notSentLimited", { until, time: utcClock(until) }) };
+  return { ok: false, status: 429, ...userError("serverError.email.sendLimited", { until, time: utcClock(until) }) };
 }
 
 function unavailable(error: unknown): SignInFailure {

@@ -501,6 +501,8 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   { methods: ["POST"], path: /^\/api\/tts\/prepare$/ },
   { methods: ["POST"], path: /^\/api\/tts\/speak$/ },
   { methods: ["GET", "POST"], path: /^\/api\/automation-folders$/ },
+  { methods: ["GET"], path: /^\/api\/workflows(?:\/decisions|\/weekly|\/[\w-]+(?:\/(?:results|context|review-policy))?)?$/ },
+  { methods: ["POST"], path: /^\/api\/workflows(?:\/(?:import-cohort|propose-experiment|compare-campaigns|batch|start-batch|retry-failed|stop-batch|compare-models|use-model|preview-merge|merge|keep-weekly|try-example|install-example|prepare-copy|import-copy|test-copy|snooze-decision)|\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|change-memory|resolve-source|clear-source|prepare-finding|share-finding|set-review|revoke-review|flag-review|draft-setup|try-setup|activate))?$/ },
   // routines: the input carries no cwd or permission field
   { methods: ["GET", "POST"], path: /^\/api\/routines$/ },
   { methods: ["PATCH", "DELETE"], path: /^\/api\/routines\/[\w-]+$/ },
@@ -560,6 +562,7 @@ export const CLIENT_ALLOW: ReadonlyArray<{
   // a department's people, its bots (those the Lead can edit) and its brief: the handlers take the owner, an admin, or a Lead of that very department
   // (department-access.ts mayManageDepartment) and answer anyone else as they answer a missing department
   { methods: ["PUT"], path: /^\/api\/sidebar-sections\/(?:members|bots|defaults)$/ },
+  { methods: ["PATCH"], path: /^\/api\/sidebar-sections\/members$/ },
   { methods: ["GET", "PUT"], path: /^\/api\/section-context$/ },
   // the workspace's banner picture: everyone signed in here sees it; changing it (PUT, DELETE) is an admin's
   { methods: ["GET"], path: /^\/api\/workspace\/banner$/ },
@@ -685,7 +688,7 @@ export { phoneBotPatchViolation as pairedDeviceBotPatchViolation } from "../shar
  * bot) only an admin on the host sets. */
 const BOT_PROFILE_SETTINGS: ReadonlySet<string> = new Set([
   ...CLIENT_BOT_PATCH_FIELDS, ...BOT_PROFILE_PATCH_FIELDS, "hidden",
-  "modelSelection", "requireAvailableModel", "fallback", "projects", "playbooks", "assignedSkills",
+  "modelSelection", "requireAvailableModel", "fallback", "projects", "playbooks", "assignedSkills", "taskRouting", "taskRoutingTiers",
 ]);
 
 /** The first field of `fields` beyond a bot's profile; null when there is none. */
@@ -701,7 +704,7 @@ export function botProfileSettings(fields: Record<string, unknown>): Record<stri
  * team's connected apps and MCP servers it uses, and which built-in tool groups it is shown. Never what it may do on its
  * computer, where it runs, its department or whom it answers to or directs: those stay an admin's. */
 const EDITOR_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set([
-  ...BOT_PROFILE_SETTINGS, "threadId", "composio", "connectorTools", "connectorScopes", "mcpServers", "toolsOff",
+  ...BOT_PROFILE_SETTINGS, "threadId", "composio", "connectorTools", "connectorScopes", "mcpServers", "mcpOptIns", "mcpSwitch", "toolsOff",
 ]);
 /** A member who can only view a bot marks it read, nothing else. */
 const VIEWER_BOT_PATCH_FIELDS: ReadonlySet<string> = new Set(["unread"]);

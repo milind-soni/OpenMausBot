@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createClaudeAccountSchema } from "../claude-accounts.ts";
+import { disabledEngineRefusal } from "../disabled-engines.ts";
 import type { InstanceConfigMap } from "../contracts.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -18,6 +19,8 @@ export function createAntigravityAccountRoutes(deps: AntigravityAccountRouteDeps
   return async ({ req, res, path, method, json, readBody }) => {
     if (method !== "POST" || path !== "/api/instances/antigravity-accounts") return PASS;
     if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+    const disabled = disabledEngineRefusal("antigravityAgent");
+    if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
     const parsed = addAccount.safeParse(await readBody(req, 8192));
     if (!parsed.success) return json(res, 400, { error: "Enter an account name (up to 80 characters) and select an Antigravity provider." });
     const answered = deps.exclusive(async () => {

@@ -9,7 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "./atomic.ts";
 import { readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import {
-  backupScopeExcluded, legacyVmAppProfilePath, dataRelativePaths, excludedWorkspaceAuthPath, legacyMailboxCredentialPath,
+  backupScopeExcluded, checkpointHistoryPath, legacyVmAppProfilePath, dataRelativePaths, excludedWorkspaceAuthPath, legacyMailboxCredentialPath,
   linkStateFile, LINK_STATE_FILES, setAsideRegistryCopy, threadRowsFile,
   type FollowedTopLevelLink,
 } from "./workspace-backup-policy.ts";
@@ -26,13 +26,14 @@ export const WAITS_FILE = "waits.json";
 export const OPEN_READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | (process.platform === "win32" ? 0 : constants.O_NONBLOCK);
 
 export const EXCLUDED = new Set([ // exported so a test can add a name that a later release excludes
-  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence",
+  ".backups", "tools", "browser", "agent-browser-profiles", "cache", ".cache", "tmp", ".tmp", "dist-native", "tunnel-runtime", "evidence", "checkpoints",
   ".openmausbot-server-child", "environment-id", "sessions.json", "tunnel-account.json",
   "team-computers.json", ...LINK_STATE_FILES,
   "team-slack-messages.json", "team-direct",
   "openmausbot-server.lease", "box-create-requests.lock", "messages.db-wal", "messages.db-shm",
+  "workflows.sqlite-wal", "workflows.sqlite-shm", "workflows.sqlite-journal",
   "runtime.db-wal", "runtime.db-shm", "registry.db", "registry.db-wal", "registry.db-shm", "registry.db-journal", "registry.generation", "registry-history.json", "bots.before-rows.json", "groups.before-rows.json", "registry-backups",
-  "decider-log", "phone-notifications.json",
+  "decider-log", "phone-notifications.json", "connected-accounts.json",
   "cloud-owner.json", "cloud-limits.json",
   "sync",
   "claude-user-skills",
@@ -53,6 +54,7 @@ export const EXCLUSION_NOTES = [
   "Installed dependency folders (node_modules, .pnpm-store, Python virtual environments), Python bytecode caches, nested .cache folders, browser profile folders, symbolic links inside conversation work folders, and links in bot folders to nothing or to outside this backup; reinstall or recreate them in the project.",
   "External project folders, CLI login homes, browser session homes, OS keychains, companion devices and other servers.",
   "VM/container disk layers and remote cloud data; durable files inside this workspace are included.",
+  "Turn rewind history (checkpoints/) stays on the source computer. Restoring keeps any existing history on the destination and starts fresh if there is none.",
   "Waits bots set up: they end within a week, so ask the bot again after restoring.",
 ];
 
@@ -64,7 +66,7 @@ export function excluded(name: string): boolean {
 
 export function forbiddenArchivePath(path: string): boolean {
   const folded = path.toLowerCase();
-  return !legacyMailboxCredentialPath(folded) && !legacyVmAppProfilePath(path) && !threadRowsFile(folded) && !linkStateFile(folded) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
+  return !legacyMailboxCredentialPath(folded) && !legacyVmAppProfilePath(path) && !threadRowsFile(folded) && !linkStateFile(folded) && !checkpointHistoryPath(path) && (excluded(folded.split("/")[0]) || excludedWorkspaceAuthPath(folded) ||
     (path !== folded && ["config.json", "webhooks.json", "webhooks-events.json"].includes(folded)));
 }
 
@@ -215,7 +217,7 @@ export function passwordKey(password: string, salt: Buffer): Promise<Buffer> {
   }));
 }
 
-export function copyRegular(source: string, destination: string, sync = true, scratch?: Buffer): { size: number; mode: number; sha256: string } {
+export function copyRegular(source: string, destination: string, scratch?: Buffer): { size: number; mode: number; sha256: string } {
   const input = openSync(source, OPEN_READ_FLAGS);
   let output: number | undefined;
   try {
@@ -241,11 +243,19 @@ export function copyRegular(source: string, destination: string, sync = true, sc
       current.ino !== before.ino || current.dev !== before.dev || current.isSymbolicLink()) {
       throw new Error("A workspace file changed during backup. Stop its writer and retry.");
     }
-    if (sync) fsyncSync(output);
     return { size, mode, sha256: hash.digest("hex") };
   } finally {
     closeSync(input);
     if (output !== undefined) closeSync(output);
+  }
+}
+
+/** Forces each file to disk, for many files written just before. On APFS (macOS 26) forcing a file right after creating it
+ * takes about 4 ms every time; of files created together only the first one does. */
+export function syncFiles(paths: readonly string[]): void {
+  for (const path of paths) {
+    const fd = openSync(path, constants.O_RDWR | constants.O_NOFOLLOW);
+    try { fsyncSync(fd); } finally { closeSync(fd); }
   }
 }
 

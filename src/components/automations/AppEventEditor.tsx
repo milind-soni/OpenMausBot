@@ -10,8 +10,11 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { type Bot } from "@/state/store";
 import { Select } from "../Select";
+import { FailedLine } from "../team/TeamPageRow";
 import { suggestedName } from "../WebhookTrigger";
+import { useAccountChoices } from "./account-choices";
 import { useStoreDispatch } from "@/state/store-select";
+import { accountTitle } from "../../../shared/connector-account-link";
 
 const FIELD = "w-full rounded-xl border border-hairline/60 bg-panel px-3.5 py-2.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent/70";
 const LABEL = "mb-1.5 block text-[12px] font-medium text-ink-secondary";
@@ -22,7 +25,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
   const [catalog, setCatalog] = useState<AppEventCatalog | null>(null);
   const [app, setApp] = useState(trigger?.app ?? "");
   const [event, setEvent] = useState(trigger?.event ?? "");
-  const [account, setAccount] = useState(trigger?.accountId ?? "");
+  const [account, setAccount] = useState("");
   const [filter, setFilter] = useState<AppTriggerFilter>(trigger?.filter ?? {});
   const [config, setConfig] = useState<Record<string, string>>({});
   const [prompt, setPrompt] = useState(trigger?.prompt ?? "");
@@ -47,7 +50,9 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
     return () => { alive = false; };
   }, [botId, trigger]);
 
+  const { accounts: choices, unread } = useAccountChoices(trigger);
   const appEntry = catalog?.apps.find((candidate) => candidate.app === app);
+  const accounts = trigger ? choices : appEntry?.accounts ?? [];
   const events = appEntry?.events ?? [];
   const chosen = events.find((candidate) => candidate.event === event) ?? (trigger ? undefined : events[0]);
   useEffect(() => {
@@ -64,7 +69,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
     setError("");
     try {
       const saved = trigger
-        ? await appTriggerApi.update(trigger.id, { name: name.trim() || trigger.name, prompt: prompt.trim(), filter: Object.keys(cleanFilter).length ? cleanFilter : null })
+        ? await appTriggerApi.update(trigger.id, { name: name.trim() || trigger.name, prompt: prompt.trim(), filter: Object.keys(cleanFilter).length ? cleanFilter : null, ...(account ? { account } : {}) })
         : await appTriggerApi.create({
           botId, app, event: chosen?.event ?? event, prompt: prompt.trim(), name: name.trim() || suggestedName(prompt, bot),
           ...(account ? { account } : {}), ...(Object.keys(cleanFilter).length ? { filter: cleanFilter } : {}),
@@ -82,6 +87,15 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
     <label className="block" key={key}>
       <span className={LABEL}>{label}</span>
       <input value={filter[key] ?? ""} onChange={(input) => setFilter((current) => ({ ...current, [key]: input.target.value }))} placeholder={placeholder} className={FIELD} />
+    </label>
+  );
+  const accountField = accounts.length > 1 && (
+    <label className="block sm:col-span-2">
+      <span className={LABEL}>{t("automations.editor.appEvent.account")}</span>
+      <Select value={account || trigger?.accountId || ""} onChange={(change) => setAccount(change.target.value)} aria-label={t("automations.editor.appEvent.account")} className="w-full">
+        {!trigger && <option value="" />}
+        {accounts.map((candidate) => <option key={candidate.id} value={candidate.id}>{accountTitle(candidate, accounts)}</option>)}
+      </Select>
     </label>
   );
   const title = trigger ? t("automations.editor.app.editTitle") : t("automations.editor.appEvent.title");
@@ -125,15 +139,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
                   {events.map((candidate) => <option key={candidate.event} value={candidate.event}>{candidate.name}</option>)}
                 </Select>
               </label>
-              {appEntry.accounts.length > 1 && (
-                <label className="block sm:col-span-2">
-                  <span className={LABEL}>{t("automations.editor.appEvent.account")}</span>
-                  <Select value={account} onChange={(change) => setAccount(change.target.value)} aria-label={t("automations.editor.appEvent.account")} className="w-full">
-                    <option value="" />
-                    {appEntry.accounts.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.alias ?? candidate.id}</option>)}
-                  </Select>
-                </label>
-              )}
+              {accountField}
               {required.map((field) => (
                 <label className="block sm:col-span-2" key={field.name}>
                   <span className={LABEL}>{field.name}</span>
@@ -144,6 +150,8 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
           )}
           {(trigger || appEntry) && (
             <div className="grid gap-3 sm:grid-cols-2">
+              {trigger && accountField}
+              <FailedLine failure={unread} className="px-0 text-[13px] sm:col-span-2" />
               {gmail ? [
                 filterField("from", t("automations.editor.appEvent.from"), "acme.com"),
                 filterField("subject", t("automations.editor.appEvent.subject"), "order"),

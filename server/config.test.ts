@@ -1096,6 +1096,7 @@ describe("saving the newer sections", () => {
       teammateSkills: "review",
       maxTurnToolCalls: 42,
       attachmentsMaxBytes: 1073741824,
+      disabledEngines: ["claudeAgent"],
       vpsIdle: { timeoutMinutes: 30 },
       localVm: { maxInstances: 2 },
       features: { showToolCalls: true },
@@ -2443,9 +2444,9 @@ describe("customMcpServers", () => {
   it("narrows to a bot's own list when one is given, and to nothing for an empty list", () => {
     const all = cfg({ notes: { command: "a" }, linear: { command: "b" }, off: { command: "c", enabled: false } });
     expect(Object.keys(customMcpServers(all))).toEqual(["notes", "linear"]);
-    expect(Object.keys(customMcpServers(all, ["linear", "gone"]))).toEqual(["linear"]);
-    expect(customMcpServers(all, [])).toEqual({});
-    expect(customMcpServers(all, ["off"])).toEqual({});
+    expect(Object.keys(customMcpServers(all, { mcpServers: ["linear", "gone"] }))).toEqual(["linear"]);
+    expect(customMcpServers(all, { mcpServers: [] })).toEqual({});
+    expect(customMcpServers(all, { mcpServers: ["off"] })).toEqual({});
   });
 
   it("skips reserved names — a custom entry can never shadow a built-in", () => {

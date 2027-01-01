@@ -197,6 +197,37 @@ export const GEMINI_LIVE_DEFAULT_VOICE = "Puck";
 export const GEMINI_LIVE_DEFAULT_MODEL = "gemini-3.8-live";
 export const GEMINI_LIVE_MODEL_PATTERN = /^[\w.-]{1,80}$/;
 
+/** Codex realtime v3 voices from Codex CLI 0.167.0 (`RealtimeVoicesList::builtin().v3`). */
+export const CODEX_LIVE_VOICE_OPTIONS: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "juniper", label: "Juniper (default)" },
+  { id: "maple", label: "Maple" },
+  { id: "spruce", label: "Spruce" },
+  { id: "ember", label: "Ember" },
+  { id: "vale", label: "Vale" },
+  { id: "breeze", label: "Breeze" },
+  { id: "arbor", label: "Arbor" },
+  { id: "sol", label: "Sol" },
+  { id: "cove", label: "Cove" },
+  { id: "aube", label: "Aube" },
+  { id: "bubbie", label: "Bubbie" },
+  { id: "haetsal", label: "Haetsal" },
+  { id: "hanul", label: "Hanul" },
+  { id: "himari", label: "Himari" },
+  { id: "leher", label: "Leher" },
+  { id: "miko", label: "Miko" },
+  { id: "neer", label: "Neer" },
+  { id: "porto", label: "Porto" },
+  { id: "rindo", label: "Rindo" },
+  { id: "rio", label: "Rio" },
+  { id: "rivage", label: "Rivage" },
+  { id: "selva", label: "Selva" },
+  { id: "sonna", label: "Sonna" },
+  { id: "tinta", label: "Tinta" },
+  { id: "viola", label: "Viola" },
+];
+
+export const CODEX_LIVE_DEFAULT_VOICE = "juniper";
+
 /** A valid Gemini Live model id (with any leading `models/` stripped), else undefined. */
 export function parseGeminiLiveModel(raw: string | undefined): string | undefined {
   const model = raw?.trim().replace(/^models\//, "") ?? "";
@@ -208,14 +239,23 @@ export function geminiLiveVoice(voice: string | undefined): string {
   return GEMINI_LIVE_VOICE_OPTIONS.find((option) => option.id === voice?.trim())?.id ?? GEMINI_LIVE_DEFAULT_VOICE;
 }
 
-/** Whether `voice` is one of the voices a bot can have of its own for Live calls: a GPT-Live or a Gemini Live voice. */
+/** A saved Codex voice when it is one of Codex realtime v3's, else the default. */
+export function codexLiveVoice(voice: string | undefined): string {
+  return CODEX_LIVE_VOICE_OPTIONS.find((option) => option.id === voice?.trim())?.id ?? CODEX_LIVE_DEFAULT_VOICE;
+}
+
+function liveVoiceOptionsFor(kind: boolean | "codex"): ReadonlyArray<{ id: string }> {
+  return kind === "codex" ? CODEX_LIVE_VOICE_OPTIONS : kind ? GEMINI_LIVE_VOICE_OPTIONS : LIVE_VOICE_OPTIONS;
+}
+
+/** Whether `voice` is one of the voices a bot can have of its own for Live calls: a GPT-Live, Gemini Live or Codex voice. */
 export function isBotLiveVoice(voice: unknown): boolean {
-  return [...LIVE_VOICE_OPTIONS, ...GEMINI_LIVE_VOICE_OPTIONS].some((option) => option.id === voice);
+  return [...LIVE_VOICE_OPTIONS, ...GEMINI_LIVE_VOICE_OPTIONS, ...CODEX_LIVE_VOICE_OPTIONS].some((option) => option.id === voice);
 }
 
 /** The voice a Live call with a bot speaks in: the bot's own voice when it is one of this provider's, else the app's. */
-export function botCallVoice(botVoice: string | undefined, appVoice: string | undefined, gemini: boolean): string | undefined {
-  return (gemini ? GEMINI_LIVE_VOICE_OPTIONS : LIVE_VOICE_OPTIONS).some((option) => option.id === botVoice) ? botVoice : appVoice;
+export function botCallVoice(botVoice: string | undefined, appVoice: string | undefined, kind: boolean | "codex"): string | undefined {
+  return liveVoiceOptionsFor(kind).some((option) => option.id === botVoice) ? botVoice : appVoice;
 }
 
 /** A call's length as a clock: m:ss under an hour ("0:07", "1:42"),

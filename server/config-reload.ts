@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
+import { suggestionLevel } from "../shared/suggestion-level.ts";
 import { revokeChangedMcpGrants } from "./bot-box/broker-mcp.ts";
 import { parseStoredConfig, type AppConfig } from "./config.ts";
 import { parseJson } from "./schema.ts";
@@ -15,7 +16,7 @@ export type ConfigReloadResult =
  * timers, server/routes/config.ts after the save and the onConfigSaved listeners) or that only starting reads. A
  * reload leaves them as they run now; quitting and reopening applies them. */
 export const RESTART_SECTIONS: ReadonlySet<string> = new Set([
-  "instances", "opencodeGo", // engines are started with them
+  "instances", "disabledEngines", "opencodeGo", // engines are started with them
   "browserEngine", "browserProfiles", // a running browser is closed or moved
   "localVm", "vpsIdle", "vps", "vpsServers", "box", // computers and their idle timers
   "signIn", // signed-in people are checked again
@@ -108,9 +109,11 @@ export interface ConfigReloadDeps {
   load(): AppConfig;
   /** What the server would launch for each engine under these settings (engineLaunches). */
   engines(config: AppConfig): Record<string, unknown>;
+  /** The edit changed the suggestions level: what a save of it does. */
+  suggestionsSaved?(): void;
 }
 
-export function reloadConfig({ cfg, read, load, engines }: ConfigReloadDeps): ConfigReloadResult {
+export function reloadConfig({ cfg, read, load, engines, suggestionsSaved }: ConfigReloadDeps): ConfigReloadResult {
   let text: string;
   try {
     text = read();
@@ -137,6 +140,7 @@ export function reloadConfig({ cfg, read, load, engines }: ConfigReloadDeps): Co
   const live = cfg as Record<string, unknown>;
   const mcpBefore = live.mcpServers as Record<string, unknown> | undefined;
   const enginesBefore = engines(cfg);
+  const levelBefore = suggestionLevel(cfg.features);
   const applied: string[] = [];
   const restart: string[] = [];
   for (const key of [...new Set([...Object.keys(live), ...Object.keys(next)])].sort()) {
@@ -150,6 +154,7 @@ export function reloadConfig({ cfg, read, load, engines }: ConfigReloadDeps): Co
     else delete live[key];
     applied.push(key);
   }
+  if (suggestionLevel(cfg.features) !== levelBefore) suggestionsSaved?.();
   if (applied.includes("mcpServers")) revokeChangedMcpGrants(mcpBefore, live.mcpServers as Record<string, unknown> | undefined);
   return { ok: true, applied, restart };
 }
@@ -192,7 +197,7 @@ export function installConfigReloadSignal(deps: Omit<ConfigReloadDeps, "read"> &
   const log = deps.log ?? ((line: string) => console.log(line));
   const onHup = () => {
     try {
-      const result = reloadConfig({ cfg: deps.cfg, load: deps.load, engines: deps.engines, read: () => readFileSync(deps.file, "utf8") });
+      const result = reloadConfig({ ...deps, read: () => readFileSync(deps.file, "utf8") });
       if (result.ok && result.applied.length) deps.changed();
       log(formatConfigReloadLog(result));
     } catch (error) {

@@ -2,11 +2,12 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MoreHorizontal, X } from "lucide-react";
 
+import { changedPeople, type DepartmentPeopleChange } from "../../shared/department-people";
 import type { DepartmentPerson } from "../../shared/departments";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
 import { cn } from "@/lib/cn";
-import { saveDepartmentMembers } from "@/lib/department-api";
-import { personForEmail, personKey, suggestPeople, withChange, withoutPerson, withPerson, type OrganizationMember } from "@/lib/department-people";
+import { changeDepartmentMembers } from "@/lib/department-api";
+import { personForEmail, personKey, suggestPeople, type OrganizationMember } from "@/lib/department-people";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import { api } from "@/state/store";
@@ -27,19 +28,18 @@ type Choice = { kind: "member"; member: OrganizationMember } | { kind: "invite";
 export function DepartmentPeopleDialog({ section, onClose }: { section: string; onClose: () => void }) {
   const dispatch = useStoreDispatch();
   const { stored, team } = useStoreSelector((s) => ({ stored: s.departmentMeta.members[section] ?? NOBODY, team: Boolean(s.config?.team) }), sameFields);
-  const [pending, setPending] = useState<DepartmentPerson[] | null>(null);
+  const [unsaved, setUnsaved] = useState<readonly DepartmentPeopleChange[]>([]);
   const [members, setMembers] = useState<OrganizationMember[] | null>(null);
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ key: string; title: string } | null>(null);
-  const latest = useRef<DepartmentPerson[] | null>(null);
   const queue = useRef<Promise<void>>(Promise.resolve());
   const alive = useRef(true);
   const dialog = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const id = useId();
-  const people = pending ?? stored;
+  const people = useMemo(() => unsaved.reduce<DepartmentPerson[]>(changedPeople, stored), [stored, unsaved]);
 
   const titling = useRef<{ key: string; title: string } | null>(null);
   const editTitle = (next: { key: string; title: string } | null) => {
@@ -75,28 +75,19 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
   }, [members, people, query]);
   const active = Math.min(highlight, Math.max(choices.length - 1, 0));
 
-  /** Shows the change at once, then saves the whole list. Saves run one after another, and one that a newer change
-   * has overtaken is skipped. A save that fails puts back what the server last kept. */
-  const change = (edit: (now: DepartmentPerson[]) => DepartmentPerson[]) => {
-    const next = edit(latest.current ?? stored);
-    latest.current = next;
-    setPending(next);
+  /** Shows the change at once, over the list as the server last sent it, then saves that change alone. Saves run one
+   * after another, and one that fails is taken back. */
+  const change = (edit: DepartmentPeopleChange) => {
+    setUnsaved((now) => [...now, edit]);
     setError("");
     queue.current = queue.current.then(async () => {
-      if (latest.current !== next) return;
       try {
-        const result = await saveDepartmentMembers(section, next.map((person) => ({ ...person, name: nameOf(person) })));
-        dispatch({ type: "departmentMeta", departmentMeta: result.departmentMeta });
-        if (latest.current === next) {
-          latest.current = null;
-          if (alive.current) setPending(null);
-        }
+        const { departmentMeta } = await changeDepartmentMembers(section, edit);
+        dispatch({ type: "departmentMeta", departmentMeta });
       } catch {
-        latest.current = null;
-        if (!alive.current) return;
-        setPending(null);
-        setError(t("team.people.saveFailed"));
+        if (alive.current) setError(t("team.people.saveFailed"));
       }
+      if (alive.current) setUnsaved((now) => now.filter((one) => one !== edit));
     });
   };
 
@@ -104,7 +95,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
     const person = choice.kind === "member"
       ? { id: choice.member.email, name: choice.member.name || choice.member.email, email: choice.member.email }
       : choice.person;
-    change((now) => withPerson(now, person));
+    change({ add: person });
     setQuery("");
     setHighlight(0);
     field.current?.focus();
@@ -121,7 +112,7 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
     const edit = titling.current;
     if (!edit) return;
     const now = people.find((person) => personKey(person) === edit.key);
-    if (now && (now.role ?? "") !== edit.title.trim()) change((list) => withChange(list, edit.key, { role: edit.title }));
+    if (now && (now.role ?? "") !== edit.title.trim()) change({ change: edit.key, role: edit.title.trim() });
     editTitle(null);
   };
 
@@ -263,9 +254,9 @@ export function DepartmentPeopleDialog({ section, onClose }: { section: string; 
                   triggerClassName="shrink-0 rounded-lg"
                   triggerTitle={t("team.people.actionsFor", { name })}
                   items={[
-                    { key: "lead", label: t(lead ? "team.people.removeLead" : "team.people.makeLead"), onSelect: () => change((now) => withChange(now, key, { lead: !lead })) },
+                    { key: "lead", label: t(lead ? "team.people.removeLead" : "team.people.makeLead"), onSelect: () => change({ change: key, lead: !lead }) },
                     { key: "title", label: t("team.people.setTitle"), onSelect: () => editTitle({ key, title: person.role ?? "" }) },
-                    { key: "remove", label: t("team.people.removeFrom", { name: section }), separatorBefore: true, onSelect: () => change((now) => withoutPerson(now, key)) },
+                    { key: "remove", label: t("team.people.removeFrom", { name: section }), separatorBefore: true, onSelect: () => change({ remove: key }) },
                   ]}
                   renderTrigger={({ open: shown }) => (
                     <span data-person-menu className={cn("flex size-8 items-center justify-center rounded-lg text-ink-secondary hover:bg-ink/[0.06] hover:text-ink", shown && "bg-ink/[0.06] text-ink")}>

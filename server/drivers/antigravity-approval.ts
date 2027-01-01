@@ -7,6 +7,8 @@
 //     server-qualified ACP MCP permission matching);
 //   - packages/provider-acp/src/server/sessionConfig.ts:21-40 (reading advertised modes from
 //     session modes and flat or grouped configOptions).
+import { dirname } from "node:path";
+
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts";
 import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
@@ -18,7 +20,7 @@ import { CONTROL_TOOLS } from "../provider-tool-allow.ts";
 import { reportedConfigValue } from "./acp/applied-config.ts";
 import { readSessionModes, type AcpSessionModes } from "./acp/session-modes.ts";
 import { FIND_TOOL, USE_TOOL, bridgedCallTarget } from "./agents-bridge.ts";
-import { acpCarriesCommand, acpFileEditWithin } from "./permission-command.ts";
+import { acpCarriesCommand, acpFileEditWithin, acpFileReadWithin } from "./permission-command.ts";
 
 export type AntigravityPermissionMode = "yolo" | "auto_edit" | "auto" | "default";
 
@@ -55,6 +57,8 @@ export type AntigravityApprovalTurn = {
   cwd?: string;
   integrations?: SendTurnInput["integrations"];
   toolScope?: SendTurnInput["toolScope"];
+  /** The copies the driver staged of this turn's skills. */
+  skillFiles?: SendTurnInput["skillFiles"];
 };
 
 export type AntigravityApprovalToolCall = {
@@ -253,6 +257,9 @@ export function antigravityAllowsAlone(
   toolCall: AntigravityApprovalToolCall,
   options: { nativeAutoActive?: boolean } = {},
 ): boolean {
+  // Security: only a file inside a folder the app itself staged for this turn. The CLI asks for every read outside its
+  // session folder, at every level.
+  if (acpFileReadWithin(toolCall, (turn.skillFiles ?? []).map(dirname))) return true;
   const mode = turn.approvalModeNow?.() ?? turn.approvalMode;
   if (mode === "edits") return acpFileEditWithin(toolCall, turn.cwd);
   if (mode === "auto") return options.nativeAutoActive === true && isSafeMountedBuiltinMcpRequest(turn, toolCall);

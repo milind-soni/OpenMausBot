@@ -6,7 +6,8 @@
 //   freeze  this computer's server stops (server/move-freeze.ts): no turns, schedules, webhooks or app events
 //   final   the same pass again, for what changed since, with the sign-ins that refresh themselves
 //   check   what arrived, against what is here; anything missing goes again, three passes at most
-//   switch  My Cloud switches on what was on here, and keeps which computer its bots came from
+//   switch  My Cloud switches on what was on here, and keeps which computer its bots came from; a bot that had come back
+//           from My Cloud before is live there again (one-home-lines.mjs)
 //   done    home is My Cloud: this computer lends itself and says once what arrived
 //
 // Before the switch a failure lifts the freeze and tries again later; from the switch on the move only goes forward, so
@@ -30,6 +31,7 @@ import nativeText from "./native-text.cjs";
 
 import { failureOf, rateLimited } from "./move-failure.mjs";
 import { gapKey, gapSummary, stayedBehind } from "./move-gaps.mjs";
+import { createMoveLines } from "./one-home-lines.mjs";
 
 export { rateLimited };
 
@@ -73,7 +75,8 @@ const AWAY = new Set(["switch", "done", "keeping"]);
 const MOVING = new Set(["copy", "wait", "freeze", "final", "check", "switch"]);
 /** The phases a restart of this app would cut into: from the wait for the quiet moment to the switch. */
 const CUT_SHORT = new Set(["wait", ...FROZEN, "switch"]);
-const AUTOMATION = /^(routine|call|webhook|app-event):([\w-]{1,128})$/u;
+import { parseKeep, AUTOMATION, watched, switchOn, automationsOn, keptSwitches } from "./one-home-switches.mjs";
+export { switchOn, automationsOn, keptSwitches };
 
 /** At most this many ids of a kind in the log line. */
 const LOGGED_IDS = 10;
@@ -133,34 +136,7 @@ export const awayIn = (journal) => AWAY.has(journal?.phase ?? "");
  * computer opened again. */
 export const underWay = (journal) => journal?.phase === "keeping" && Boolean(journal.offThere || journal.thawed);
 
-/** This computer's own choice to keep its bots here, read back. */
-export function parseKeep(value) {
-  return { on: record(value) && value.v === 1 && value.on === true };
-}
-
-/** How one automation is switched on, over the routes its own page uses. */
-export function switchOn(key) {
-  const match = AUTOMATION.exec(key);
-  if (!match) return null;
-  const [, kind, id] = match;
-  if (kind === "routine") return { method: "PATCH", route: `/api/routines/${id}`, body: { enabled: true } };
-  // A call is on when it has a next time: saving it again works that out from its schedule.
-  if (kind === "call") return { method: "PATCH", route: `/api/calendar-calls/${id}`, body: {} };
-  if (kind === "webhook") return { method: "PATCH", route: `/api/webhooks/${id}`, body: { enabled: true } };
-  return { method: "PATCH", route: `/api/app-triggers/${id}`, body: { enabled: true } };
-}
-
-/** Each automation a manifest lists, by key, and whether it is on. */
-export function automationsOn(manifest) {
-  return Object.fromEntries((Array.isArray(manifest?.automations) ? manifest.automations : [])
-    .filter((entry) => record(entry) && typeof entry.key === "string" && AUTOMATION.test(entry.key) && typeof entry.on === "boolean").map((entry) => [entry.key, entry.on]));
-}
-
-/** The automations this computer brought, on or off as My Cloud has them (`there`, from its manifest): those on are
- * switched off there before this computer's bots come home, and on here once they are. */
-export function keptSwitches(brought, there) {
-  return Object.fromEntries(Object.entries(there ?? {}).filter(([key, on]) => Object.hasOwn(brought, key) && typeof on === "boolean" && AUTOMATION.test(key)));
-}
+export { parseKeep };
 
 /** What arrived, in counts a person recognises: only what both sides hold, this computer's manifest against My Cloud's. */
 export function arrivedCounts(here, there) {
@@ -181,9 +157,10 @@ export function arrivedCounts(here, there) {
  *   journal: { read(): unknown, write(value: unknown): void },
  *   cloud(): null | { origin: string | null, account: string, machine: string | null, ready: boolean, moves: boolean, ended: boolean, paid: boolean,
  *     homecoming?: { installationId: string, name: string }, signIn?: string, verified?: boolean, id?: string, formerOrigins?: string[] },
- *   send: { move(options?: { final?: boolean, files?: boolean }): Promise<unknown>, check(): Promise<{ ok: boolean }>, switches(): Record<string, boolean>, snapshot(): any },
- *   local: { freeze(origin: string): Promise<{ frozen: true } | { busy: string, what?: string }>, unfreeze(options?: { automations?: "off" }): Promise<void>, frozen(): Promise<boolean>, json(route: string): Promise<any>,
+ *   send: { move(options?: { final?: boolean, files?: boolean }): Promise<unknown>, check(): Promise<{ ok: boolean }>, switches(): Record<string, boolean>, bringsHome?(): Record<string, boolean>, snapshot(): any },
+ *   local: { freeze(origin: string): Promise<{ frozen: true } | { busy: string, what?: string }>, unfreeze(options?: { automations?: "off", watches?: "off" }): Promise<void>, frozen(): Promise<boolean>, json(route: string): Promise<any>,
  *     call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }>,
+ *     leave?(on: boolean): Promise<{ busy: string } | null>,
  *     marker?(): Promise<{ frozen: boolean, cloud?: string, place?: string }> },
  *   gone?(origin: string): Promise<"deleted" | "ended" | null>,
  *   session(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }>, close(): Promise<void> }>,
@@ -217,6 +194,8 @@ export function arrivedCounts(here, there) {
  * and kept only until it is deleted); null for anything else, and while it can't be asked. `cloud().verified`: the Admin
  * answered this sign-in just now (connected). `local.marker()`: this computer's freeze marker. `lease`: one computer at a
  * time runs the heavy part of a move into My Cloud (move-lease.mjs); `take()` is null once this one does, else who does.
+ * `local.leave(on)`: this computer's server is told that every bot here is on its way, before the first is copied, so no
+ * other computer's move takes one or brings one; it answers with the bot another computer's move holds now, else null.
  * `choosing`: no first move starts yet, as the person is asked which bots go; the line says so with phase "choose".
  */
 export function createOneHome(deps) {
@@ -235,7 +214,7 @@ export function createOneHome(deps) {
   /** No move has started, and the person is asked first which bots go (`deps.choosing`). */
   let choosing = false;
 
-  const read = () => parseJournal(deps.journal.read());
+  const read = () => { const journal = parseJournal(deps.journal.read()); return journal?.retryAt > now() + FROZEN_RETRY_MAX_MS ? { ...journal, retryAt: undefined } : journal; }; // No wait is that long: the clock was set back since.
   const kept = () => { try { return parseKeep(deps.keep?.read()).on; } catch { return false; } };
   const publish = () => { try { deps.onChange?.(view()); } catch {} };
   /** Each stage the journal enters is dated (`phaseAt`), so how long a move has stood still is known after a relaunch too. */
@@ -271,7 +250,7 @@ export function createOneHome(deps) {
     if (journal.phase === "keeping") return { phase: "keeping", ...(journal.updating ? { updating: true } : {}) };
     if (journal.phase === "home-again" || journal.phase === "back") {
       return { phase: journal.phase, ...(journal.lost ? { lost: true } : {}), ...(journal.elsewhere ? { elsewhere: journal.elsewhere } : {}), ...(journal.kept ? { kept: true } : {}),
-        ...(journal.phase === "back" && journal.gone ? { gone: true } : {}) };
+        ...(journal.phase === "back" && journal.gone ? { gone: true } : {}), ...(journal.phase === "back" && journal.code?.length ? { code: journal.code } : {}) };
     }
     const sent = deps.send.snapshot?.();
     const running = sent?.running;
@@ -318,7 +297,28 @@ export function createOneHome(deps) {
     return true;
   }
 
+  /** Another computer's move holds one of this computer's bots: this one waits until that is over. Otherwise none takes
+   * one from here on, until this move is over (`stayHere`). */
+  let toldLeaving = null;
+  async function heldElsewhere() {
+    const busy = (await deps.local.leave?.(true))?.busy;
+    if (busy === undefined) { toldLeaving = true; return false; }
+    waitingFor = busy;
+    waitingWhat = "bot";
+    await letGo();
+    later(BUSY_POLL_MS);
+    return true;
+  }
+  /** No move takes this computer's bots away any more: others may move them again. */
+  async function stayHere() {
+    if (toldLeaving === false) return;
+    try { await deps.local.leave?.(false); toldLeaving = false; } catch (error) { log(`one home: this computer's server hears later that its bots stay (${error?.message ?? error})`); }
+  }
+
   const letGo = () => deps.lease?.release().catch(() => {});
+
+  /** The bots that came back from My Cloud before (one-home-lines.mjs), held there for this move and kept in its journal. */
+  const lines = createMoveLines({ local: deps.local, installation: deps.installation, session: () => deps.session(), send: deps.send, write, otherAccount: (journal) => anotherAccount(journal), log, later: () => later(MINUTE), ownCopy: deps.ownCopy, version: deps.version, now, t });
 
   /** Lifts this computer's freeze; true once it is lifted. */
   async function thaw(journal) {
@@ -340,10 +340,11 @@ export function createOneHome(deps) {
     const frozenTries = hourly ? (journal.frozenTries ?? 0) + 1 : journal.frozenTries;
     const wait = resumes ? CHECK_RESUME_MS : hourly ? Math.min(FROZEN_RETRY_MAX_MS, FROZEN_RETRY_MS * 2 ** Math.min(frozenTries - 1, 8)) : COPY_RETRY_MS[Math.min(tries - 1, COPY_RETRY_MS.length - 1)];
     // A check's gaps are kept by key, so the next check can tell whether sending again carried any of them.
-    const next = write({ ...journal, phase: "copy", passes: 0, tries, frozenTries, error: said, ...errorText(error), failingSince: journal.failingSince ?? now(), failure: failureOf(error, journal.phase, journal.failure, now()),
+    const next = write({ ...journal, lines: read()?.lines, phase: "copy", passes: 0, tries, frozenTries, error: said, ...errorText(error), failingSince: journal.failingSince ?? now(), failure: failureOf(error, journal.phase, journal.failure, now()),
       gapKey: typeof error?.gapKey === "string" ? error.gapKey : undefined, gaps: typeof error?.gaps === "string" ? error.gaps : undefined,
       retryAt: now() + wait, hourly: hourly || undefined, ...(frozen ? { thaw: true } : {}) });
     if (frozen) await thaw(next);
+    await lines.letGo(read() ?? next);
     await letGo();
     return null;
   }
@@ -351,8 +352,9 @@ export function createOneHome(deps) {
   async function copy(journal) {
     waitingFor = waitingWhat = null;
     if (await queued()) return null;
-    try { await deps.send.move(); }
-    catch (error) { return error?.code === "outdated" ? (await letGo(), updating(journal, error)) : failed({ ...journal, updating: undefined }, error, false); }
+    try { if (await heldElsewhere()) return null; } catch (error) { return failed({ ...journal, updating: undefined }, error, false); }
+    try { journal = await lines.pass(await lines.hold(journal)); }
+    catch (error) { return error?.code === "outdated" ? (await letGo(), updating(await lines.letGo({ ...journal, lines: read()?.lines }), error)) : failed({ ...journal, updating: undefined }, error, false); }
     await letGo();
     return write({ ...journal, phase: "wait", retryAt: undefined, hourly: undefined, updating: undefined });
   }
@@ -377,7 +379,11 @@ export function createOneHome(deps) {
 
   async function freeze(journal) {
     let answer;
-    try { answer = await deps.local.freeze(journal.cloud.origin); }
+    try {
+      // Asked again: a bot another computer was already bringing here arrives first, and goes with the rest.
+      if (await heldElsewhere()) { write({ ...journal, phase: "wait" }); return null; }
+      answer = await deps.local.freeze(journal.cloud.origin);
+    }
     catch (error) { return failed(journal, error, true); }
     if (record(answer) && typeof answer.busy === "string") {
       // The server names what holds the move, and lets go of anything that is not a turn answering now within half an
@@ -396,7 +402,7 @@ export function createOneHome(deps) {
   async function final(journal) {
     // Held since the freeze; asked again only for an app that started again frozen, which never waits for it here.
     await deps.lease?.take().catch(() => null);
-    try { await deps.send.move({ final: true }); }
+    try { journal = await lines.pass(await lines.hold(journal), { final: true }); }
     catch (error) { return failed(journal, error, true); }
     return write({ ...journal, phase: "check", passes: 1 });
   }
@@ -418,18 +424,17 @@ export function createOneHome(deps) {
           if (key === first && again && (stuck = stayedBehind(report, t)).length) { log(`one home: moving on without what never arrived (${gapSummary(report)})`); break; }
           throw tagged(t("native.cloud.incomplete"), "incomplete", { gapKey: key, gaps: gapSummary(report) });
         }
-        await deps.send.move({ final: true });
-        passes += 1;
-        write({ ...journal, passes });
+        journal = await lines.pass(journal, { final: true });
+        write({ ...journal, passes: ++passes });
       }
     } catch (error) { return failed({ ...journal, passes }, error, true); }
-    let counts = null;
+    let counts = null, both = [];
     try {
       const session = await deps.session();
-      try { counts = arrivedCounts(await deps.local.json("/api/cloud-send/manifest"), (await session.call("GET", "/api/cloud-send/manifest")).body); }
+      try { both = [await deps.local.json("/api/cloud-send/manifest"), (await session.call("GET", "/api/cloud-send/manifest")).body]; counts = arrivedCounts(...both); }
       finally { await session.close().catch(() => {}); }
     } catch {}
-    return write({ ...journal, phase: "switch", passes, checkedAt: now(), ...(counts ? { counts } : {}), ...(stuck?.length ? { stuck } : {}) });
+    return write({ ...journal, phase: "switch", passes, checkedAt: now(), ...(counts ? { counts } : {}), ...await lines.staying(journal, both, stuck) });
   }
 
   /** The point of no return: My Cloud switches on what was on here, and keeps which computer its bots came from. What was
@@ -440,6 +445,7 @@ export function createOneHome(deps) {
     const switched = { ...journal.switched };
     let session;
     try {
+      journal = await lines.land(journal);
       session = await deps.session();
       for (const [key, on] of Object.entries(switches)) {
         const change = on && !switched[key] ? switchOn(key) : null;
@@ -452,11 +458,12 @@ export function createOneHome(deps) {
       }
       const computer = sentence((await deps.local.json("/api/cloud-connections").catch(() => null))?.computer?.label) ?? "this computer";
       const webhooks = Object.keys(switches).flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : []));
-      const arrived = await session.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks, ...(journal.cloud.name ? { place: journal.cloud.name } : {}) });
+      const bots = ((await deps.local.json("/api/bots?messages=0").catch(() => null))?.bots ?? []).flatMap((bot) => (typeof bot?.id === "string" ? [bot.id] : [])).slice(0, 1_000);
+      const arrived = await session.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks, ...(bots.length ? { bots } : {}), ...(journal.cloud.name ? { place: journal.cloud.name } : {}) });
       if (!arrived.ok) throw tagged(sentence(arrived.body?.error) ?? "My Cloud did not finish the move.", "switch_refused", { status: arrived.status });
     } catch (error) {
       log(`one home: switching over goes on later (${error?.message ?? error})`);
-      const next = write({ ...journal, switched, error: sentence(error?.message) ?? undefined, ...errorText(error), retryAt: now() + 2 * MINUTE, failure: failureOf(error, "switch", journal.failure, now()) });
+      const next = write({ ...lines.since(journal, read()), switched, error: sentence(error?.message) ?? undefined, ...errorText(error), retryAt: now() + 2 * MINUTE, failure: failureOf(error, "switch", journal.failure, now()) });
       later(next.retryAt - now());
       return null;
     } finally { await session?.close().catch(() => {}); await letGo(); }
@@ -500,10 +507,15 @@ export function createOneHome(deps) {
   async function steady(journal, cloud, waiting) {
     const next = await settle(journal, cloud);
     if (cloud?.ended) return ended(next, cloud);
+    if (waiting && deps.version && next.version !== deps.version) later(next.retryAt - now());
     // Not while this computer's own copy isn't the server answering: it goes as soon as it is, rather than an hour later.
     if (!waiting && !next.forgot && deps.version && next.version !== deps.version && cloud?.ready && deps.ownCopy?.() !== false) {
-      try { await deps.send.move({ final: true, files: false }); write({ ...next, version: deps.version, retryAt: undefined }); }
-      catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); write({ ...next, retryAt: now() + HOUR }); }
+      try {
+        // A bot an older app's move left as a line on My Cloud is live nowhere, as this computer is frozen: it arrives now.
+        const top = await lines.land(next, { done: true });
+        await deps.send.move({ final: true, files: false });
+        write({ ...top, version: deps.version, retryAt: undefined, failedTries: undefined });
+      } catch (error) { log(`one home: the top-up waits (${error?.message ?? error})`); later(write(lines.waits(read() ?? next, error)).retryAt - now()); }
     }
     return null;
   }
@@ -536,12 +548,12 @@ export function createOneHome(deps) {
    * and says so once. Nothing is asked of a Cloud that no longer exists. One already home, bringing that Cloud's things
    * back, only stops waiting for them. */
   async function cameHomeGone(from, gone) {
-    if (from.phase === "home-again") { write({ ...from, ...NO_FAILURE, phase: "back", lost: true, retryAt: undefined }); return; }
+    if (from.phase === "home-again") { lost({ ...from, retryAt: undefined }); return; }
     try { await deps.local.unfreeze({ automations: "off" }); }
     catch (error) { log(`one home: could not open this computer's copy yet (${error?.message ?? error})`); later(MINUTE); return; }
     try { deps.keep?.write({ v: 1, on: true, at: now() }); } catch {}
     // A way home already under way ends here: what it would have switched on here stays off.
-    const { retryAt: _retry, switchBack: _back, webhooks: _hooks, keptFrom: _from, keptAt: _at, offThere: _off, thawed: _thawed, updating: _updating, ...rest } = from;
+    const { retryAt: _retry, switchBack: _back, webhooks: _hooks, watched: _watched, keptFrom: _from, keptAt: _at, offThere: _off, thawed: _thawed, updating: _updating, ...rest } = from;
     log(`one home: the Cloud this computer moved to is ${gone}; its own copy is open again, with every automation off`);
     // A copy already deleted has nothing to say "as they were" about.
     write({ ...rest, ...NO_FAILURE, v: 1, phase: "back", gone, endedAt: from.endedAt ?? now(), told: from.forgot ? true : undefined });
@@ -602,15 +614,25 @@ export function createOneHome(deps) {
   const homeRetry = (journal) => (underWay(journal) || journal.phase === "home-again" ? HOME_RETRY_MS[0]
     : HOME_RETRY_MS[Math.min(journal.tries ?? 0, HOME_RETRY_MS.length - 1)]);
 
-  /** My Cloud ended: this computer is home again at once, as it was at the move, then brings back what was done there. */
+  const watchedThere = (journal) => Object.keys(journal.switched ?? {}).filter(watched);
+  /** Home, and nothing of My Cloud's comes any more: what its bots watched there goes on here as it was at the move. */
+  function lost(journal) {
+    const keys = watchedThere(journal);
+    if (keys.length) again = true;
+    return write({ ...journal, ...NO_FAILURE, phase: "back", lost: true, ...(keys.length ? { switchBack: Object.fromEntries(keys.map((key) => [key, true])) } : {}) });
+  }
+
+  /** My Cloud ended: this computer is home again at once, as it was at the move, then brings back what was done there.
+   * Until then its bots hear nothing of the apps they watched there: they would tell again what they told there. */
   async function homeAgain(journal) {
     let next = journal;
     if (next.phase !== "home-again") {
-      try { await deps.local.unfreeze(); } catch (error) { log(`one home: could not come home yet (${error?.message ?? error})`); later(MINUTE); return null; }
+      try { await deps.local.unfreeze(watchedThere(next).length ? { watches: "off" } : undefined); } catch (error) { log(`one home: could not come home yet (${error?.message ?? error})`); later(MINUTE); return null; }
       next = write({ ...next, ...NO_FAILURE, phase: "home-again", endedAt: now(), told: undefined });
       try { if (next.phone) await deps.phone?.start(); } catch {}
       deps.openLocal?.();
     }
+    // A server of the person's own that this app only forgot goes on watching itself.
     if (!deps.again) return write({ ...next, phase: "back", lost: true });
     const retry = (ms, error) => { write({ ...next, ...(error ? homeFailed(next, error) : {}), retryAt: now() + ms }); later(ms); return null; };
     // My Cloud's backup is only taken once this computer's own copy runs to restore it.
@@ -619,7 +641,7 @@ export function createOneHome(deps) {
     try { brought = await deps.again.bring(); }
     catch (error) { log(`one home: bringing My Cloud's things back waits (${error?.message ?? error})`); return retry(homeRetry(next), error); }
     if ("later" in brought) return retry(brought.later);
-    if ("deleted" in brought) return write({ ...next, ...NO_FAILURE, phase: "back", lost: true });
+    if ("deleted" in brought) return lost(next);
     write({ ...next, ...NO_FAILURE, phase: "back", restoreId: brought.restored, switchBack: brought.switches, retryAt: undefined });
     deps.restart?.();
     return null;
@@ -628,6 +650,7 @@ export function createOneHome(deps) {
   /** After coming home with My Cloud's backup: what was on at My Cloud is switched on here, which a restore leaves off, and
    * each bot that said on My Cloud that its webhook had a new address says it has one here again. */
   async function switchBack(journal) {
+    try { await lines.home(); } catch (error) { log(`one home: a bot that lives here is shown here later (${error?.message ?? error})`); later(MINUTE); return null; }
     const pending = { ...journal.switchBack };
     // One this computer doesn't have (404: deleted here since, or an app event the move let go of here) is not on here:
     // it is kept by key in `notOn`, never counted as switched back.
@@ -635,15 +658,19 @@ export function createOneHome(deps) {
     for (const [key, on] of Object.entries(pending)) {
       const change = on ? switchOn(key) : null;
       if (change) {
-        const answer = await deps.local.call(change.method, change.route, change.body).catch(() => null);
+        const read = journal.watched?.[key];
+        const call = (body) => deps.local.call(change.method, change.route, body).catch(() => null);
+        let answer = await call(read ? { ...change.body, record: read } : change.body);
+        // Read on a newer My Cloud, and not to be read here: what its backup brought goes on instead.
+        if (read && answer?.status === 400) answer = await call(change.body);
         if (!answer || (!answer.ok && answer.status !== 404)) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
         if (!answer.ok && !notOn.includes(key)) { notOn.push(key); log(`one home: ${key} is not on this computer, so it was not switched on here`); }
       }
       delete pending[key];
     }
-    await deps.local.call("POST", "/api/cloud-send/home", { v: 1, ...(journal.kept ? { webhooks: journal.webhooks ?? [] } : {}) }).catch(() => null);
-    const { switchBack: _, webhooks: _webhooks, ...rest } = journal;
-    write({ ...rest, ...(notOn.length ? { notOn } : {}) });
+    const home = await lines.arrivedHome(journal); if (!home) { later(MINUTE); write({ ...journal, switchBack: pending, ...(notOn.length ? { notOn } : {}) }); return null; }
+    const { switchBack: _, webhooks: _webhooks, watched: _watched, ...rest } = journal;
+    write({ ...rest, ...home, ...(notOn.length ? { notOn } : {}) });
     return null;
   }
 
@@ -670,6 +697,7 @@ export function createOneHome(deps) {
     }
     if (awayIn(journal)) return comeHome(journal, cloud);
     if ((FROZEN.has(journal.phase) || journal.thaw) && !(await thaw({ ...journal, thaw: true }))) return null;
+    await lines.letGo(journal);
     deps.journal.write(null);
     publish();
     return null;
@@ -729,25 +757,38 @@ export function createOneHome(deps) {
       if (frozen === null) return retry(MINUTE);
       if (!frozen) return stop("this computer's own copy was opened again before they came");
     }
+    // Kept here before the switch was through: a bot My Cloud still holds for it arrives first, so it comes home live.
+    try { next = await lines.arrive(next); } catch (error) { return retry(HOME_RETRY_MS[0], error); }
     let staged;
     try { staged = await deps.keepHome.stage(); } catch (error) { return retry(homeRetry(next), error); }
     if (!("staged" in staged)) return retry("later" in staged ? staged.later : HOUR);
     if (!kept() && !underWay(next)) return null;
     if (!next.switchBack) {
-      const switchBack = keptSwitches(deps.send.switches(), staged.switches);
+      const switchBack = keptSwitches(deps.send.bringsHome?.() ?? deps.send.switches(), staged.switches);
       next = write({ ...next, switchBack, webhooks: Object.keys(switchBack).flatMap((key) => (key.startsWith("webhook:") ? [key.slice("webhook:".length)] : [])) });
     }
     const on = Object.keys(next.switchBack).filter((key) => next.switchBack[key]);
-    if (on.length && !next.offThere) {
+    const watches = on.filter(watched);
+    if ((on.length && !next.offThere) || (watches.length && !next.watched)) {
       let session;
       try {
         session = await deps.session();
-        const answer = await session.call("POST", "/api/cloud-send/automations-off", { v: 1, keys: on });
-        if (answer.status === 404) return retry(COPY_RETRY_MS.at(-1), null, { updating: true });
-        if (!answer.ok) throw Object.assign(new Error(sentence(answer.body?.error) ?? "My Cloud did not stop this computer's automations."), { status: answer.status });
+        if (!next.offThere) {
+          const answer = await session.call("POST", "/api/cloud-send/automations-off", { v: 1, keys: on });
+          if (answer.status === 404) return retry(COPY_RETRY_MS.at(-1), null, { updating: true });
+          if (!answer.ok) throw Object.assign(new Error(sentence(answer.body?.error) ?? "My Cloud did not stop this computer's automations."), { status: answer.status });
+          next = write({ ...next, offThere: true, updating: undefined });
+        }
+        // Read once it is off: the backup is older, and what was told since would be told here again.
+        const read = {};
+        for (const key of watches) {
+          const held = await session.call("GET", `/api/cloud-send/kind?key=${encodeURIComponent(key)}`);
+          if (held.ok && record(held.body?.record)) read[key] = held.body.record;
+          else if (held.status !== 404) throw Object.assign(new Error(sentence(held.body?.error) ?? "My Cloud did not say what a bot watched."), { status: held.status });
+        }
+        if (watches.length) next = write({ ...next, watched: read });
       } catch (error) { return retry(HOME_RETRY_MS[0], error); }
       finally { await session?.close().catch(() => {}); }
-      next = write({ ...next, offThere: true, updating: undefined });
     }
     if (!next.thawed) {
       try { await deps.local.unfreeze({ automations: "off" }); } catch (error) { return retry(MINUTE, error); }
@@ -839,6 +880,7 @@ export function createOneHome(deps) {
       journal = read();
       if (journal?.switchBack || !journal?.kept) return;
     }
+    if (journal?.phase === "back" && !(journal = await lines.homeOnce(journal))) return;
     if (keepsHere(journal, cloud)) return void await keepHere(journal, cloud);
     if (!journal || journal.phase === "back") {
       if (!cloud?.ready || !cloud.moves || cloud.ended || !cloud.origin) return;
@@ -867,7 +909,7 @@ export function createOneHome(deps) {
       if (cloud?.ended || cloud && !cloud.moves) {
         // My Cloud ended, or moves were switched off (the Admin's kill switch), before the switch: a frozen server lifts.
         if (FROZEN.has(journal.phase) && !(await thaw({ ...journal, thaw: true }))) return;
-        if (cloud.ended) { deps.journal.write(null); publish(); } else write({ ...(read() ?? journal), phase: "copy", paused: true });
+        if (cloud.ended) { deps.journal.write(null); publish(); } else write({ ...await lines.letGo(read() ?? journal), phase: "copy", paused: true });
         return;
       }
       if (!cloud?.ready) {
@@ -904,6 +946,7 @@ export function createOneHome(deps) {
       } while (again && !closed);
       const journal = read();
       if (!journal || journal.paused || !MOVING.has(journal.phase)) { await letGo(); await deps.release?.(); }
+      if (!journal || journal.paused || (!MOVING.has(journal.phase) && !AWAY.has(journal.phase))) await stayHere();
     })().finally(() => { running = null; publish(); });
     return running;
   }

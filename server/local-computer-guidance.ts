@@ -23,8 +23,17 @@ export const WEB_PAGES_USE_BROWSER =
   "This app's window does not take a bot's background input on this desktop: Chromium, Chrome and Electron apps only listen to the person's own mouse and keyboard. For a website, use your own browser: if select_computer offers browser, select it and end your turn. For a native app, act on an element from get_window_state with its element_token. Do not switch to delivery_mode \"foreground\" just to get around this; that takes the person's mouse and keyboard. " +
   PLAIN_WORDS;
 
+export const NO_TYPING_WHILE_LOCKED =
+  "Nothing was typed: locked_input is not allowed here, because a bot never types on this computer while its screen is locked. " +
+  "Call again without locked_input. If the screen is locked, ask the person to unlock it.";
+
 const REFUSAL_CODE = "browser_consent_required";
 const NOT_BOUND = "client_not_bound";
+const CHROMIUM_SCROLL = "chromium_drops_background_scroll";
+const SCROLL_GUIDANCE =
+  "Do not repeat the background scroll on this window. Read it again with get_window_state and act on the target by element_token if available. " +
+  'Only if the person asked for foreground control or agrees to it, retry just the refused scroll once with delivery_mode "foreground". ' +
+  "This can move the pointer and change focus. Do not replay earlier steps.";
 
 function isObject(value: unknown): value is JsonObject {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -42,10 +51,20 @@ function refusesUnboundClient(result: JsonObject): boolean {
   return isObject(structured) && structured.reason === NOT_BOUND;
 }
 
-/** One MCP stdio frame from the local driver; only an existing-profile refusal and an unbound-client refusal (a
- * browser window on Omarchy) are parsed and changed. */
+// cua-driver 0.88.1 shortens each run_steps message to 300 characters but keeps the refusal reason on the failed step.
+function refusesChromiumScroll(result: JsonObject): boolean {
+  const report = result.structuredContent;
+  if (result.isError !== true || !isObject(report)) return false;
+  if (report.reason === CHROMIUM_SCROLL) return report.code === "background_unavailable" && report.effect === "refused";
+  const index = report.failed_step;
+  if (report.ok !== false || typeof index !== "number" || !Array.isArray(report.steps)) return false;
+  const step = report.steps[index];
+  return isObject(step) && step.index === index && step.tool === "scroll" && step.ok === false
+    && step.phase === "action" && step.code === "background_unavailable" && step.reason === CHROMIUM_SCROLL && !step.delivery_fallback;
+}
+
 export function localComputerResultLine(line: string): string {
-  if (!line.includes(REFUSAL_CODE) && !line.includes(NOT_BOUND)) return line;
+  if (!line.includes(REFUSAL_CODE) && !line.includes(NOT_BOUND) && !line.includes(CHROMIUM_SCROLL)) return line;
   let frame: unknown;
   try {
     frame = JSON.parse(line);
@@ -53,6 +72,10 @@ export function localComputerResultLine(line: string): string {
     return line;
   }
   if (!isObject(frame) || !isObject(frame.result) || !Array.isArray(frame.result.content)) return line;
+  if (refusesChromiumScroll(frame.result)) {
+    const content = [{ type: "text", text: SCROLL_GUIDANCE }, ...frame.result.content];
+    return JSON.stringify({ ...frame, result: { ...frame.result, content } });
+  }
   const guidance = refusesOwnProfile(frame.result)
     ? OWN_PROFILE_UNAVAILABLE
     : refusesUnboundClient(frame.result)
@@ -71,10 +94,14 @@ export function localComputerCallQuery(frame: unknown): Record<string, string> {
   return { ...(app ? { app } : {}), ...(site ? { site } : {}) };
 }
 
-/** The calls this computer's driver gets in a form of its own. Only on Windows: there foreground text is typed one
- * character at a time, and a click whose after-check failed is answered as the sent click it was. */
+/** The calls this computer's driver does not get as they came. `locked_input` (cua-driver 0.71, macOS) types under the
+ * lock screen, so it is refused. On Windows foreground text is typed one character at a time, and a click whose
+ * after-check failed is answered as the sent click it was. */
 export function localComputerRelay(platform: string) {
   return (call: ToolCall, child: ChildCalls): Promise<unknown> | null => {
+    if (call.arguments.locked_input !== undefined && call.arguments.locked_input !== false) {
+      return Promise.resolve({ content: [{ type: "text", text: NO_TYPING_WHILE_LOCKED }], isError: true });
+    }
     if (platform !== "win32") return null;
     if (typesInOneBurst(platform, child.driverVersion, call.name, call.arguments)) {
       return typeOneCharacterAtATime(child.call, call.arguments as ToolCall["arguments"] & { text: string });

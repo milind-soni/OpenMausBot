@@ -2,7 +2,7 @@
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 import { TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE } from "./openai-chat-prompts.ts";
 import { ChatProtocolError, object } from "./openai-chat-protocol.ts";
-import { computeBackoff } from "./retry.ts";
+import { classifyError, computeBackoff } from "./retry.ts";
 import { sseFrameData } from "./sse-frames.ts";
 
 export interface ProviderBody {
@@ -174,14 +174,20 @@ export function refusedToolCallFailure(error: RejectedToolCallError, earlierStep
   return `The model ${what}. ${next} Provider: ${words.slice(0, 200)}`;
 }
 
-export function completionError(json: ProviderBody, label: string): ChatProtocolError | null {
+export function completionError(json: ProviderBody, label: string): ChatProtocolError | ChatHttpError | null {
   const message = providerError(json);
   if (!message) return null;
   const text = `provider returned a ${label}: ${message.slice(0, 200)}`;
+  if (classifyError({ text: message }).reason === "provider_safety") {
+    return new ChatProtocolError(`Request blocked by the provider's safety systems. ${text}`);
+  }
   const refusal = toolCallRefusal(json.error);
   if (refusal) return new RejectedToolCallError(text, refusal);
   const code = object(json.error)?.code;
   const status = code === "rate_limit_exceeded" ? 429 : code;
+  if (status === 429 && classifyError({ text: `HTTP 429: ${message}` }).transient) {
+    return new ChatHttpError(status, `HTTP 429: ${text}`);
+  }
   const error = typeof status === "number" ? new ChatCompletionError(status, text) : new ChatProtocolError(text);
   classifyImageError(error, json.error);
   return error;

@@ -75,11 +75,11 @@ describe("app_settings about and doctor on this server", () => {
     expect(text).toMatch(/^This is OpenMausBot 0\.1\.195\./);
     expect(text).toContain("## Where a question goes");
     expect(text).not.toContain("Read config.json.");
-    expect(text).not.toContain("Turned on here:");
+    expect(text).toContain("Turned on here:\n- Skill review:");
   });
 
   it("about names a feature that is on here, in its own one line, and none that is off", () => {
-    const text = fixture({ features: { skillsLibrary: true } }).host.about();
+    const text = fixture({ features: { skillsLibrary: true, skillReview: false } }).host.about();
     expect(text).toContain("Turned on here:\n- Skills library:");
     expect(text).not.toContain("Skill review:");
   });
@@ -178,6 +178,7 @@ describe("settings that disagree", () => {
     expect(contradictions({ features: { skillReview: true, skillAuthoring: false } } as AppConfig)).toEqual([
       "Skill review is on, but bots may not draft skills (skillAuthoring is off), so no review runs.",
     ]);
+    expect(contradictions({ features: { skillAuthoring: false } } as AppConfig)).toEqual([]);
     expect(contradictions({ features: { shareLearnedSkills: "auto" } } as AppConfig)[0]).toMatch(/skills library is off/);
     expect(contradictions({ features: { shareLearnedSkills: "auto", skillsLibrary: true } } as AppConfig)).toEqual([]);
     expect(contradictions({ openaiCompat: { url: "https://a" } } as AppConfig)).toEqual([]);

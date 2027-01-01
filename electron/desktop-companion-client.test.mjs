@@ -7,6 +7,7 @@ import { createConnection } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Duplex } from "node:stream";
+import { gunzipSync, gzipSync } from "node:zlib";
 import {
   DESKTOP_COMPANION_FIELD,
   pointTransport,
@@ -434,6 +435,83 @@ describe("desktop companion loopback relay", () => {
     const response = await fetch(`http://127.0.0.1:${relay.address().port}/api/bots`);
     expect(response.status).toBe(502);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  /** A relay in front of a stand-in for the other computer, and a client that shows each answer as it came. */
+  async function relayTo(paired, handle) {
+    const companion = createServer(handle);
+    servers.push(companion);
+    const companionPort = await new Promise((resolve) =>
+      companion.listen(0, "127.0.0.1", () => resolve(companion.address().port)));
+    const session = paired ? {
+      openStream: () => createConnection({ host: "127.0.0.1", port: companionPort }),
+    } : undefined;
+    const relay = createServer((req, res) => proxyDesktopCompanionApi(
+      req,
+      res,
+      { ...access, endpoint: paired ? "https://127.0.0.1:1" : `http://127.0.0.1:${companionPort}` },
+      session,
+    ));
+    servers.push(relay);
+    const relayPort = await new Promise((resolve) =>
+      relay.listen(0, "127.0.0.1", () => resolve(relay.address().port)));
+    return (requestPath, headers) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: relayPort, path: requestPath, headers }, async (response) => {
+        const chunks = [];
+        for await (const chunk of response) chunks.push(chunk);
+        resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) });
+      }).on("error", reject);
+    });
+  }
+
+  it.each([false, true])("leaves an answer as compressed as the other computer sent it (session %s)", async (paired) => {
+    const list = JSON.stringify(Array.from({ length: 500 }, (_, id) => ({ id, name: "A bot" })));
+    const get = await relayTo(paired, (req, res) => {
+      const zipped = req.headers["accept-encoding"] === "gzip";
+      res.writeHead(200, { "content-type": "application/json", vary: "Accept-Encoding", ...(zipped && { "content-encoding": "gzip" }) });
+      res.end(zipped ? gzipSync(list) : list);
+    });
+
+    const zipped = await get("/api/bots", { "accept-encoding": "gzip" });
+    expect(zipped.headers).toMatchObject({ "content-encoding": "gzip", vary: "Accept-Encoding" });
+    expect(gunzipSync(zipped.body).toString()).toBe(list);
+    const plain = await get("/api/bots", {});
+    expect(plain.headers["content-encoding"]).toBeUndefined();
+    expect(plain.body.toString()).toBe(list);
+  });
+
+  it.each([false, true])("hands on the part of a voice note that a player asks for (session %s)", async (paired) => {
+    const note = Buffer.from("0123456789");
+    const get = await relayTo(paired, (req, res) => {
+      const [, start, end] = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "") ?? [];
+      const headers = { "content-type": "audio/mpeg", "accept-ranges": "bytes" };
+      if (req.headers.range && req.headers["accept-encoding"] !== "identity") headers["content-encoding"] = "gzip";
+      if (start === undefined) return res.writeHead(200, { ...headers, "content-length": note.length }).end(note);
+      if (Number(start) >= note.length) return res.writeHead(416, { ...headers, "content-range": `bytes */${note.length}` }).end();
+      const part = note.subarray(Number(start), end ? Number(end) + 1 : undefined);
+      res.writeHead(206, { ...headers, "content-length": part.length, "content-range": `bytes ${start}-${Number(start) + part.length - 1}/${note.length}` }).end(part);
+    });
+    const ask = async (range) => {
+      const { status, headers, body } = await get("/api/attachments/note.mp3", { "accept-encoding": "gzip", ...(range && { range }) });
+      return [status, headers["content-range"], headers["content-length"], headers["content-encoding"], body.toString()];
+    };
+
+    expect(await ask("bytes=4-6")).toEqual([206, "bytes 4-6/10", "3", undefined, "456"]);
+    expect(await ask("bytes=7-")).toEqual([206, "bytes 7-9/10", "3", undefined, "789"]);
+    expect(await ask("bytes=10-")).toEqual([416, "bytes */10", undefined, undefined, ""]);
+    expect(await ask()).toEqual([200, undefined, "10", undefined, "0123456789"]);
+    expect(await ask("bytes=2-3,5-6")).toEqual([200, undefined, "10", undefined, "0123456789"]);
+  });
+
+  it.each([false, true])("keeps the marks the page reads on a file's answer, and no other (session %s)", async (paired) => {
+    const marks = { "x-openmausbot-folder": "1", "x-openmausbot-kept-original": "1" };
+    const get = await relayTo(paired, (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", ...marks, "x-openmausbot-other": "1", "set-cookie": "a=b" }).end("{}");
+    });
+    const { headers } = await get("/api/threads/t/messages/m/file", {});
+    expect(headers).toMatchObject(marks);
+    expect(headers["x-openmausbot-other"]).toBeUndefined();
+    expect(headers["set-cookie"]).toBeUndefined();
   });
 
   describe("an upload over the encrypted connection", () => {

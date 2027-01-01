@@ -724,7 +724,7 @@ const support = (
   loadCatalog: OpenCodeCatalogLoader,
   ownAccess = new Map<string, boolean>(),
   sources: OpenCodeModelSources = {},
-): AcpSupport & { disposeCatalog(): void } => {
+): AcpSupport & { disposeCatalog(): void; standInModel(model: string, listed: ModelCatalog): string | null } => {
   let activeContext: DiscoveryContext | undefined;
   const currentCache = () => activeContext?.superseded ? undefined : activeContext?.cache;
   let priceCatalog: ModelCatalog | undefined;
@@ -755,6 +755,8 @@ const support = (
   };
   return {
     disposeCatalog() { if (activeContext) activeContext.superseded = true; },
+    standInModel: (model, listed) => preferredOpenCodeFallback(listed.options.map((option) => option.id), null, listed.default, model,
+      priceCatalog ?? currentCache()?.lastSuccessfulCatalog),
     driverKind: "opencodeGo",
     displayName: "OpenCode",
     models: NO_MODELS,
@@ -973,6 +975,7 @@ export function createOpenCodeDriver(
       instance.dispose = async () => { disposed = true; hooks.disposeCatalog(); await dispose(); };
       instance.prepareModelList = keepOpenCodeModelsFresh(instance, input.instanceId, { ...schedule,
         configMtimeMs: () => openCodeConfigMtimeMs({ ...process.env, ...input.environment }) });
+      instance.standInModel = (model) => hooks.standInModel(model, instance.models);
       const read = instance.snapshot.bind(instance);
       instance.snapshot = async () => {
         const snapshot = await read();

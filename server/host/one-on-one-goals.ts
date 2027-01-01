@@ -31,6 +31,7 @@ export interface OneOnOneGoalDeps {
     onSettled: (outcome: HostTurnResult) => void;
   }): Promise<unknown>;
   isUnattended(botId: string, threadId: string): boolean;
+  awaitsOwner(runId: string): boolean;
 }
 
 export interface OneOnOneGoalStart {
@@ -233,6 +234,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       members: [bot],
       solo: true,
       cancelled: () => goal.cancelled,
+      awaitsOwner: () => deps.awaitsOwner(goal.run.runId),
       current: (id) => store.bot(id) ?? undefined,
       step: (member, _coordinator, instructions) => step(goal, threadId, request, member, instructions),
       finish: (status, detail, text) => finish(threadId, goal, status, detail, text),

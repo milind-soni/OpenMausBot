@@ -6,6 +6,7 @@ import {
   authorizeService,
   connectedServiceSlugs,
   connectionStatus,
+  heldServices,
   mcpIntegration,
   removeService,
   serviceSlugsReadSettled,
@@ -68,6 +69,17 @@ describe("the connected services a tool's name is read against", () => {
     expect(reads()).toBe(2);
   });
 
+  it("keeps the services it read, with their accounts, for who asks without waiting; not past five minutes", async () => {
+    expect(heldServices({})).toBeUndefined();
+    fake.connected = { bland: { ...ACTIVE, accounts: [{ id: "ca_1", alias: "Work", status: "ACTIVE" }] } } as never;
+    await connectedServiceSlugs({});
+    expect(heldServices({})?.bland).toMatchObject({ accounts: [{ id: "ca_1", alias: "Work" }] });
+    expect(reads()).toBe(1);
+    later(CONNECTOR_SERVICE_SLUGS_STALE_MS);
+    expect(heldServices({})).toBeUndefined();
+    expect(reads()).toBe(1);
+  });
+
   it("never judges by a list older than five minutes: it waits for the read", async () => {
     await connectedServiceSlugs({});
     later(CONNECTOR_SERVICE_SLUGS_STALE_MS);
@@ -106,6 +118,23 @@ describe("the connected services a tool's name is read against", () => {
     fake.requests.connected = 0;
     expect(await waitedOnService(fake, () => connectedServiceSlugs({}))).toEqual({ waited: true, value: ["bland_ai"] });
     expect(reads()).toBe(1);
+  });
+
+  it("keeps the last good list when a read came up short, and tries again", async () => {
+    await connectedServiceSlugs({});
+    later(CONNECTOR_SERVICE_SLUGS_STALE_MS);
+    Object.assign(fake, { connected: {}, inventoryComplete: false });
+    expect(await connectedServiceSlugs({})).toEqual(["bland"]);
+    Object.assign(fake, { connected: { bland: ACTIVE, slack: ACTIVE }, inventoryComplete: true });
+    later(61_000);
+    await connectedServiceSlugs({});
+    await serviceSlugsReadSettled();
+    expect(await connectedServiceSlugs({})).toEqual(["bland", "slack"]);
+  });
+
+  it("uses a list that came up short when it has no other", async () => {
+    fake.inventoryComplete = false;
+    expect(await connectedServiceSlugs({})).toEqual(["bland"]);
   });
 
   it("answers the last good list when the read it waited for fails", async () => {

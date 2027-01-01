@@ -140,6 +140,47 @@ describe("LiveCallController lifecycle", () => {
     expect(t.controller.current()).toBeNull();
   });
 
+  it("starts a Codex call in the chosen Codex voice, or the bot's own, and keeps Juniper when none is set", async () => {
+    const socket = new FakeSocket("", "");
+    socket.open();
+    const chosen = setup({
+      settings: () => ({ provider: "codex", key: "", endpoint: CODEX_ENDPOINT, voice: "marin", codexVoice: "sol", readTypedReplies: true, idleMinutes: 5 }),
+      codexRefusal: () => null,
+      createSession: vi.fn(async () => ({ sessionId: "codex-session", sdp: "answer-sdp", socket })),
+      openSocket: vi.fn(),
+    });
+    const started = await chosen.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+    expect(chosen.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ voice: "sol" }));
+    expect(started.call.voice).toBe("sol");
+    await chosen.controller.shutdown();
+
+    const ownSocket = new FakeSocket("", "");
+    ownSocket.open();
+    const own = setup({
+      settings: () => ({ provider: "codex", key: "", endpoint: CODEX_ENDPOINT, voice: "cedar", codexVoice: "sol", readTypedReplies: true, idleMinutes: 5 }),
+      botVoice: () => "cove",
+      codexRefusal: () => null,
+      createSession: vi.fn(async () => ({ sessionId: "codex-own", sdp: "answer-sdp", socket: ownSocket })),
+      openSocket: vi.fn(),
+    });
+    await own.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+    expect(own.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ voice: "cove" }));
+    await own.controller.shutdown();
+
+    const gptSocket = new FakeSocket("", "");
+    gptSocket.open();
+    const gpt = setup({
+      settings: () => ({ provider: "codex", key: "", endpoint: CODEX_ENDPOINT, voice: "marin", readTypedReplies: true, idleMinutes: 5 }),
+      botVoice: () => "cedar",
+      codexRefusal: () => null,
+      createSession: vi.fn(async () => ({ sessionId: "codex-gpt", sdp: "answer-sdp", socket: gptSocket })),
+      openSocket: vi.fn(),
+    });
+    await gpt.controller.start({ auth: owner, ...BOT, client: "desktop", sdp: "offer-sdp" });
+    expect(gpt.deps.createSession).toHaveBeenCalledWith(expect.objectContaining({ voice: "juniper" }));
+    await gpt.controller.shutdown();
+  });
+
   it("speaks in the called bot's own Live voice; a bot without one keeps the app's", async () => {
     const voices: Record<string, string> = { bot1: "cedar" };
     const own = setup({ botVoice: (botId) => voices[botId] });
@@ -1934,6 +1975,7 @@ describe("LiveCallController relay", () => {
       expect(said[0]).toContain("Gmail");
       expect(said[0]).toContain("in the chat");
       t.message({ id: "k2", kind: "connector", connector: { ...connector, label: "Slack", status: "connected" } });
+      t.message({ id: "k3", kind: "connector", connector: { ...connector, label: "GitHub", signedOut: true } });
       await vi.advanceTimersByTimeAsync(0);
       expect(t.socket().appends("instructions")).toHaveLength(1);
     });

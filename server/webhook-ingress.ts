@@ -2,6 +2,8 @@ import { rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 
+import { isLoopbackHost, isPrivateHost } from "../shared/private-host.ts";
+import type { WebhookIngressStatus, WebhookReach } from "../shared/webhooks.ts";
 import { parseJson, type JsonValue } from "./schema.ts";
 import type { WebhookManager } from "./webhooks.ts";
 import { IDLE_HTTP_SERVER } from "./due-timer.ts";
@@ -192,6 +194,12 @@ export function advertisedWebhookBase(raw: string): string {
   return raw.replace(/\/+$/, "");
 }
 
+export function webhookReach(baseUrl: string): WebhookReach {
+  const { hostname } = new URL(baseUrl);
+  if (isLoopbackHost(hostname)) return "computer";
+  return isPrivateHost(hostname) ? "network" : "internet";
+}
+
 export function webhookPublicUrlForEdge(options: { configured?: string; edge: boolean; publicUrl?: string }): string | undefined {
   if (options.configured?.trim()) return options.configured.trim();
   if (!options.edge || !options.publicUrl) return undefined;
@@ -255,11 +263,15 @@ export async function startWebhookIngress(manager: WebhookManager, options: Webh
     console.error(`openmausbot webhook receiver unavailable: ${webhookIngressError}`);
   }
 
-  const webhookIngressStatus = () => ({
-    available: Boolean(webhookIngress),
-    baseUrl: webhookIngress?.baseUrl ?? `http://127.0.0.1:${options.port}`,
-    ...(webhookIngressError ? { error: webhookIngressError } : {}),
-  });
+  const webhookIngressStatus = (): WebhookIngressStatus => {
+    const baseUrl = webhookIngress?.baseUrl ?? `http://127.0.0.1:${options.port}`;
+    return {
+      available: Boolean(webhookIngress),
+      baseUrl,
+      reach: webhookReach(baseUrl),
+      ...(webhookIngressError ? { error: webhookIngressError } : {}),
+    };
+  };
   return { webhookIngress, webhookIngressStatus };
 }
 

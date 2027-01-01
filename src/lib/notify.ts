@@ -1,8 +1,9 @@
+import { notifyBanner } from "../../electron/notify-banner.mjs";
 import type { Notification } from "../../shared/notification";
 import { plainPreviewText } from "../../shared/plain-preview";
 import { b64u, fromB64u, utf8 } from "./e2e/bytes";
 import { t } from "./i18n";
-import { finishedNotificationsEnabled, notificationSoundsEnabled, reportNotificationsEnabled } from "./notification-preferences";
+import { finishedNotificationsEnabled, notificationSoundsEnabled, reportNotificationsEnabled, subscribeNotificationPreferences } from "./notification-preferences";
 
 export type NotifyFrame = Notification;
 
@@ -24,13 +25,13 @@ export async function requestNotificationPermission(): Promise<NotificationPermi
   }
 }
 
-export interface NotificationBotIdentity {
-  id: string;
-  avatarUrl?: string | null;
-}
+const notificationChoices = () => ({ sounds: notificationSoundsEnabled(), finished: finishedNotificationsEnabled(), reports: reportNotificationsEnabled() });
 
-export function buildNotificationOptions(bot: NotificationBotIdentity): NotificationOptions {
-  return { tag: `openmausbot:${bot.id}`, icon: bot.avatarUrl ?? undefined };
+/** The desktop app shows a bot's notifications itself while it has no window, by this device's choices: kept there now and at each change. */
+export function shareNotificationChoices(): () => void {
+  const share = () => void window.ogb?.desktopNotifications?.keepChoices?.(notificationChoices()).catch(() => {});
+  share();
+  return subscribeNotificationPreferences(share);
 }
 
 const placed = (title: string) => (placeName ? `${placeName} · ${title}` : title);
@@ -76,21 +77,13 @@ export function showNotification(
   visibleThreadId?: string | null,
 ) {
   if (typeof Notification === "undefined") return;
-  if (frame.kind === "done" && !(frame.routine ? reportNotificationsEnabled() : finishedNotificationsEnabled())) return;
-  const spend = frame.kind === "spend";
-  if (!spend && document.hasFocus() && visibleThreadId === frame.threadId) return;
+  // Entries saved before the harness spoke plain text still carry Markdown.
+  const banner = notifyBanner({ ...frame, body: plainPreviewText(frame.body) }, notificationChoices(), { place: placeName, picture: avatarUrl ?? undefined });
+  if (!banner) return;
+  if (frame.kind !== "spend" && document.hasFocus() && visibleThreadId === frame.threadId) return;
   if (Notification.permission !== "granted") return;
 
-  const title = placed(frame.title);
-  // Entries saved before the harness spoke plain text still carry Markdown.
-  const body = plainPreviewText(frame.body);
-  const options = {
-    body,
-    ...buildNotificationOptions({ id: frame.botId, avatarUrl }),
-    ...(spend ? { tag: "openmausbot:spend", icon: undefined } : {}),
-    ...quietly(),
-  };
-  const target = { botId: frame.botId, threadId: frame.threadId };
+  const { title, body, tag, picture, silent, ...target } = banner;
   const denial = frame.kind === "approval" && frame.denial?.threadId === frame.threadId && window.ogb?.desktopNotifications?.onDeny ? { ...frame.denial, label: t("approval.action.deny") } : undefined;
-  show(title, options, target, () => onOpen(target), denial);
+  show(title, { body, tag, icon: picture, ...(silent ? { silent } : {}) }, target, () => onOpen(target), denial);
 }
