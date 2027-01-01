@@ -18,6 +18,10 @@ it("opens the dialog for a sign-in that may need its redirect pasted back, which
   expect(pillWay(signedOut("callback-url"))).toBe("dialog");
 });
 
+it("opens the dialog for a pairing link the pill cannot show", () => {
+  expect(pillWay(signedOut("browser-url"))).toBe("dialog");
+});
+
 it("still installs that engine from the pill before its sign-in", () => {
   const notInstalled = { ...signedOut("callback-url"), snapshot: { state: "unavailable" }, authentication: undefined,
     install: { managed: { label: "Install", downloadBytes: 1 } } } as InstanceInfo;

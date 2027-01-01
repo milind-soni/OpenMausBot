@@ -20,10 +20,10 @@ import { EngineBrowserSignIn, engineBrowserSignInLink } from "./EngineBrowserSig
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterEach(() => { document.body.innerHTML = ""; });
 
-async function mounted(name: string) {
+async function mounted(name: string, pairing = false) {
   const host = document.createElement("div"); document.body.append(host);
   const root: Root = createRoot(host);
-  await act(async () => { root.render(createElement(EngineBrowserSignIn, { instanceId: "gemini-antigravity", name })); });
+  await act(async () => { root.render(createElement(EngineBrowserSignIn, { instanceId: "gemini-antigravity", name, pairing })); });
   return { root, host };
 }
 
@@ -64,13 +64,15 @@ it("uses the same name on the retry button after a failed sign-in", async () => 
 it("shows a validated HTTPS pairing link from the polled sign-in status", async () => {
   setLocale("en");
   calls.pairingUrl = "https://app.factory.ai/pair?code=TEST";
-  const { root, host } = await mounted("Droid");
+  const { root, host } = await mounted("Droid", true);
   const button = host.querySelector<HTMLButtonElement>("[data-engine-browser-sign-in] button")!;
   await act(async () => { button.click(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
   const link = host.querySelector<HTMLAnchorElement>("a[href='https://app.factory.ai/pair?code=TEST']");
   expect(link).not.toBeNull();
   expect(link?.textContent).toContain("Open Droid sign-in");
+  expect(host.textContent).toContain("Open the pairing link and finish signing in");
+  expect(host.textContent).not.toContain("browser that opened");
   expect(engineBrowserSignInLink("http://evil.example/pair")).toBeNull();
   expect(engineBrowserSignInLink("javascript:alert(1)")).toBeNull();
   root.unmount();

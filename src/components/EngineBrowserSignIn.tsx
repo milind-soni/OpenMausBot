@@ -30,10 +30,12 @@ export function engineBrowserSignInLink(value: string | null | undefined): strin
 }
 
 /** A start button, a spinner while the person finishes in their browser, and the outcome. */
-export function EngineBrowserSignIn({ instanceId, name, autoStart = false, onDone, onStart }: {
+export function EngineBrowserSignIn({ instanceId, name, pairing = false, autoStart = false, onDone, onStart }: {
   instanceId: string;
   /** The engine's display name, for the sign-in copy. */
   name: string;
+  /** URL device pairing: the person opens the displayed link; the engine does not open a browser. */
+  pairing?: boolean;
   autoStart?: boolean;
   onDone?: (signedIn: boolean) => void;
   /** A sign-in is starting. */
@@ -157,7 +159,7 @@ export function EngineBrowserSignIn({ instanceId, name, autoStart = false, onDon
       {auth?.phase === "waiting" && (
         <div className="space-y-2 rounded-lg border border-hairline/50 bg-app p-3">
           <p role="status" className="flex items-center gap-1.5 text-[12px] text-ink-secondary">
-            <Loader2 size={12} className="animate-spin" /> {t("engineSetup.engineBrowser.waiting")}
+            <Loader2 size={12} className="animate-spin" /> {t(pairing ? "engineSetup.engineBrowserUrl.waiting" : "engineSetup.engineBrowser.waiting")}
           </p>
           {pairingLink && (
             <>

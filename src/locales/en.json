@@ -8246,6 +8246,8 @@
   "engineSetup.engineBrowser.failed": "The {name} sign-in did not finish. Start it again to retry.",
   "engineSetup.engineBrowser.cancelled": "Sign-in cancelled.",
   "engineSetup.engineBrowser.expired": "The {name} sign-in window expired. Start it again to retry.",
+  "engineSetup.engineBrowserUrl.description": "Open the {name} pairing link to sign in. {app} keeps the sign-in open until you finish there.",
+  "engineSetup.engineBrowserUrl.waiting": "Open the pairing link and finish signing in…",
   "engineSetup.device.start": "Connect ChatGPT",
   "engineSetup.device.starting": "Getting your sign-in code…",
   "engineSetup.device.enterCode": "Enter this one-time code on OpenAI's sign-in page:",
