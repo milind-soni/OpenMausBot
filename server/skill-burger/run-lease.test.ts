@@ -546,6 +546,38 @@ describe("publishIfAbsent", () => {
     }
   });
 
+  it("skips script lease recovery when seal-key recovery fails so stale sealed leases are never deleted", () => {
+    const dir = makeDir("burger-seal-key-eio-");
+    const id = randomUUID();
+    const at = Date.now();
+    const saved = { id, name: "s", botId: "bot-1", threadId: "t1", source: "return 1", args: {}, waiting: [], journal: {}, snapshot: "", createdAt: at };
+    const seed = createScriptRuns(dir, () => at);
+    seed.save(saved);
+    const staleLease = join(dir, `${id}.lease.0.p.101.dead.1.aaaa`);
+    renameSync(join(dir, `${id}.run`), staleLease);
+    renameSync(join(dir, "seal.key"), join(dir, `seal.key.101.${randomUUID()}.tmp`));
+
+    let failSealProbe = true;
+    let probes = 0;
+    const store = createScriptRuns(dir, () => at, {
+      pid: 202,
+      isAlive() {
+        probes += 1;
+        if (failSealProbe && probes % 2 === 0) throw errno("EIO");
+        return false;
+      },
+    });
+
+    expect(() => store.recover()).toThrow("EIO");
+    expect(existsSync(staleLease)).toBe(true);
+    expect([...store.waiting()]).toEqual([]);
+    expect(existsSync(staleLease)).toBe(true);
+
+    failSealProbe = false;
+    expect(store.recover()).toBe(1);
+    expect(store.take(id, "bot-1")).toEqual(saved);
+  });
+
   it("cleans dead-writer staging temps in both run stores while preserving live and unrelated files", () => {
     const jsonDir = makeDir("burger-clean-json-");
     const runDir = makeDir("burger-clean-run-");

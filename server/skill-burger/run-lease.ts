@@ -533,20 +533,24 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
     }
   }
 
-  function recover(scanned: { groups: Map<string, Files>; deadTemps: string[] }, throwOnError = true): number {
-    let firstError: unknown;
-    const attempt = (fn: () => void) => {
+  function recover(scanned: { groups: Map<string, Files>; deadTemps: string[] }, throwOnError = true): number | null {
+    cleanDeadTemps(scanned.deadTemps);
+    if (format.extension === "run") {
       try {
-        fn();
+        recoverSealKey(dir, self, storePublishOps);
+      } catch (error) {
+        if (throwOnError) throw error;
+        return null;
+      }
+    }
+    let firstError: unknown;
+    let restored = 0;
+    for (const [id, files] of scanned.groups) {
+      try {
+        if (recoverOne(id, files)) restored++;
       } catch (error) {
         firstError ??= error;
       }
-    };
-    cleanDeadTemps(scanned.deadTemps);
-    if (format.extension === "run") attempt(() => recoverSealKey(dir, self, storePublishOps));
-    let restored = 0;
-    for (const [id, files] of scanned.groups) {
-      attempt(() => { if (recoverOne(id, files)) restored++; });
     }
     if (throwOnError && firstError !== undefined) throw firstError;
     return restored;
@@ -567,7 +571,7 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
     } catch {
       return;
     }
-    recover(scanned, false);
+    if (recover(scanned, false) === null) return;
     for (const [id, files] of scanned.groups) if (files.available && !files.live) yield id;
   }
 
@@ -658,7 +662,7 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
   }
 
   return {
-    recover: () => recover(scan()),
+    recover: () => recover(scan()) ?? 0,
     sweep,
     claim,
     has(id: string) {
