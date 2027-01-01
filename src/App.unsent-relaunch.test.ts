@@ -132,6 +132,22 @@ it("opens again on the new chat whose first message never left, and Retry sends 
   expect(notSent()).toEqual([]);
 });
 
+it("opens on the chat a link names instead, and the bot's row still leads to the new chat", async () => {
+  await launch();
+  await open("pepper");
+  await newThread();
+  await sendInto("Compare flights to Porto");
+
+  history.replaceState(null, "", "?thread=pepper-old&bot=pepper");
+  await launch();
+  expect(page!.host.querySelector("main")!.textContent).toContain("Pepper said hello");
+  expect(notSent()).toEqual([]);
+
+  await open("sage");
+  await open("pepper");
+  expect(notSent()).toEqual([expect.stringContaining("Compare flights to Porto")]);
+});
+
 it("offers it only to the person who sent it", async () => {
   session = signedIn("rui");
   await launch();

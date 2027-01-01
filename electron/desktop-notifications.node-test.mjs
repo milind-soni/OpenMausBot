@@ -420,6 +420,17 @@ test("with no window open, the switches the place's page last kept still decide,
   assert.equal(await again.notified(CLOUD, { ...FINISHED, routine: true }), false, "another place has its own switches, not reported yet");
 });
 
+test("with no window open, a suggestion goes by the finished switch, and an urgent one shows past it and stays", async () => {
+  const w = world({ shown: COMPUTER });
+  await w.choose({ sounds: true, finished: false, reports: true });
+  w.at.closed = true;
+  const suggestion = { ...FINISHED, kind: "suggestion" };
+  assert.equal(await w.notified(COMPUTER, suggestion), false);
+  assert.equal(await w.notified(COMPUTER, { ...suggestion, urgent: "today" }), true);
+  assert.equal(await w.notified(COMPUTER, { ...FINISHED, kind: "approval" }), true);
+  assert.deepEqual(w.banners.map((banner) => banner.closed), [false, false]);
+});
+
 for (const [name, saved] of [
   ["no file, as after an update", null],
   ["no place in the file", '{"v":1,"last":"shown"}'],
