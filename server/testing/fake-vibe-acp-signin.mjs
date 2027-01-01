@@ -4,7 +4,7 @@
 // process is killed. Modes: ok (answers authenticate once the ready file appears) | never (never answers) |
 // exit-after-init (closes before answering) | no-methods (initialize offers none) | refused (answers authenticate
 // with an error carrying a token, which must never reach the person). No network, no real credential.
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const mode = process.env.FAKE_VIBE_MODE || "ok";
@@ -21,6 +21,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   if (message.method !== "authenticate") return;
+  if (process.env.FAKE_VIBE_AUTHENTICATING) writeFileSync(process.env.FAKE_VIBE_AUTHENTICATING, "1");
   if (mode === "refused") {
     process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -1, message: "sign-in failed: secret-token-do-not-leak" } })}\n`);
     return;

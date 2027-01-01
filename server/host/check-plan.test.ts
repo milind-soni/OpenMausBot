@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { CalendarEvent, EmailHeader } from "../connected-reads.ts";
 import {
-  answered, automatedSender, clashes, EMAIL_MAX_AGE_MS, emailSince, FIRST_MAIL_LOOK_BACK_MS, fingerprint, mergeMeetings, nextMeetingDue, planMail, planMeetings, PREP_LEAD_MS, REMINDER_LEAD_MS, repliedEarlier, TRIAGE_BATCH,
+  answered, automatedSender, clashes, EMAIL_MAX_AGE_MS, emailSince, FIRST_MAIL_LOOK_BACK_MS, fingerprint, mailToRead, mergeMeetings, nextMeetingDue, planMail, planMeetings, PREP_LEAD_MS, REMINDER_LEAD_MS, repliedEarlier, TRIAGE_BATCH,
 } from "./check-plan.ts";
 
 const MINUTE = 60_000;
@@ -65,6 +65,11 @@ describe("mail", () => {
 
   it("starts from the cursor but never more than a day back, and a first check reads the last 12 hours", () => {
     expect(emailSince({ now })).toBe(now - FIRST_MAIL_LOOK_BACK_MS);
+    // A bot that watches the account takes over from its first moment, and gives back from where it got.
+    expect(mailToRead({ now, emailCursor: now - 5 })).toEqual({ since: now - 5, until: Infinity });
+    expect(mailToRead({ now, emailCursor: now - 5, watchedSince: now - 2 })).toEqual({ since: now - 5, until: now - 2 });
+    expect(mailToRead({ now, emailCursor: now - 2, watchedSince: now - 2 })).toBeNull();
+    expect(mailToRead({ now, emailCursor: now, handed: now - 9 })).toEqual({ since: now - 9, until: Infinity });
     expect(emailSince({ now, emailCursor: now - MINUTE })).toBe(now - MINUTE);
     expect(emailSince({ now, emailCursor: 0 })).toBe(now - EMAIL_MAX_AGE_MS);
   });

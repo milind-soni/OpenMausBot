@@ -642,13 +642,17 @@ async function playOneShot(prompt: string): Promise<void> {
     }, code);
   };
   // The server's connection check (server/engine-check.ts) stays out of every turn and one-shot capture and knob
-  // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it.
+  // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it,
+  // and FAKE_CLAUDE_SIGNED_OUT_FILE refuses it as signed out while that file exists.
   if (prompt.startsWith("This is a connection check.")) {
     if (process.env.FAKE_CLAUDE_CHECK_LOG) appendFileSync(process.env.FAKE_CLAUDE_CHECK_LOG, `${JSON.stringify({ prompt })}\n`);
     if (process.env.FAKE_CLAUDE_CHECK === "hang") await new Promise(() => setInterval(() => {}, 1 << 30));
     if (process.env.FAKE_CLAUDE_CHECK === "fail") {
       process.stderr.write("fake connection check failed\n");
       await replyText("fake connection check failed", 1, null);
+    }
+    if (process.env.FAKE_CLAUDE_SIGNED_OUT_FILE && existsSync(process.env.FAKE_CLAUDE_SIGNED_OUT_FILE)) {
+      await replyText("Not logged in \u00b7 Please run /login", 1, null);
     }
     await replyText("OK", 0, null);
   }
@@ -677,7 +681,8 @@ async function playOneShot(prompt: string): Promise<void> {
     process.exit(1);
   }
   // Background one-shots never overwrite the shared turn dump; FAKE_CLAUDE_TEXT_DUMP records them.
-  const upkeepCall = titleCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
+  const feedbackCall = prompt.startsWith("Classify the intent of the latest human turn in this conversation");
+  const upkeepCall = titleCall || feedbackCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
   const oneShotDump = process.env.FAKE_CLAUDE_TEXT_DUMP ?? (upkeepCall ? undefined : process.env.FAKE_CLAUDE_DUMP);
   if (oneShotDump) {
     writeDumpAtomic(
@@ -708,6 +713,7 @@ async function playOneShot(prompt: string): Promise<void> {
     }
     await replyText(reply);
   }
+  if (feedbackCall) await replyText(JSON.stringify({ kind: "ordinary", preference: "" }));
   await replyText("fake generated text\n");
 }
 

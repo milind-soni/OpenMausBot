@@ -63,6 +63,8 @@ describe("explain", () => {
     expect(await explain(status(409, "stop this bot's turn first"))).toMatchObject({ exitCode: 6, message: "stop this bot's turn first" });
     expect(await explain(status(409, 'OpenMausBot API error (409): {"error":"stop this bot\'s turn first","code":"thread_busy"}')))
       .toMatchObject({ exitCode: 6, message: "stop this bot's turn first" });
+    expect(await explain(status(409, 'OpenMausBot API error (409): {"error":"Connect an AI first, so bots can answer.","code":"no_ai"}')))
+      .toMatchObject({ exitCode: 1, message: "Connect an AI first, so bots can answer.", hint: expect.stringContaining("Settings → AI") });
     expect(await explain(status(403, 'OpenMausBot API error (403): {"error":"admin scope required"}'))).toMatchObject({ message: "not allowed: admin scope required" });
     expect(await explain(status(502, "OpenMausBot API error (502): <html>Bad gateway</html>"))).toMatchObject({ message: "OpenMausBot API error (502): <html>Bad gateway</html>" });
     expect(await explain(status(404, 'OpenMausBot API error (404): {"error":"no such bot"}'))).toMatchObject({ exitCode: 7, message: "no such bot" });

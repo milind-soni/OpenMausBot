@@ -69,12 +69,12 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
   ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
-  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
+  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>; speechSingleOwner?(): boolean;
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
   registry: Pick<ProviderRegistry, "get">;
-  /** On a team: the words for a turn with no AI to answer with, having told who can connect one. */
+  /** The words for a turn with no AI to answer with; on a team, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
   /** On a Team Cloud shared bot chat: true when a line @-tags teammates without tagging the bot, so the line is posted without waking the bot. */
   skipBotForPersonMention?(bot: BotRecord, threadId: string, text: string, mentions?: readonly string[]): boolean;

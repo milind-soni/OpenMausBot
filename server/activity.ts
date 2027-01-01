@@ -110,6 +110,7 @@ const TEAM_ACTION_KEYS: Record<string, string> = {
   hindsight_reflect: "activity.tool.team.hindsightReflect",
   hindsight_retain: "activity.tool.team.hindsightRetain",
   call_phone: "activity.tool.team.callPhone",
+  watch_app: "activity.tool.team.watchApp",
   list_bots: "activity.tool.team.listBots",
   list_room_targets: "activity.tool.team.listRoomTargets",
   list_rooms: "activity.tool.team.listRooms",

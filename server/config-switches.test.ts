@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { DATA_DIR, loadConfig, parseConfigPatch, parseStoredConfig, saveConfig } from "./config.ts";
+import { DATA_DIR, loadConfig, skillReviewEnabled, parseConfigPatch, parseStoredConfig, saveConfig } from "./config.ts";
 import { maxTurnToolCalls, teammateSkillsMode } from "./config-switches.ts";
 import { liveMaxTurnToolCalls, liveTeammateSkillsMode } from "./config-switches-live.ts";
 
@@ -88,5 +88,13 @@ describe("in config.json", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ everyBotRules: "be brief" });
     expect(liveTeammateSkillsMode()).toBe("apply");
     expect(liveMaxTurnToolCalls()).toBe(200);
+  });
+});
+
+describe("skill review", () => {
+  it("is on unless switched off", () => {
+    expect(skillReviewEnabled({} as never)).toBe(true);
+    expect(skillReviewEnabled({ features: { skillReview: false } } as never)).toBe(false);
+    expect(skillReviewEnabled({ features: { skillAuthoring: false } } as never)).toBe(false);
   });
 });

@@ -109,6 +109,104 @@ off, no chat is read for it and no model is called.
   what each card or coming deadline is about. Deleting the bot or the conversation removes them. A card is never saved
   to memory as something the person said.
 
+## Watching an app
+
+**Settings → Features → Watch apps for me** (`features.appWatch`, off by default) lets a bot watch a connected mail
+account and tell the person what matters. Only personal installs and personal Clouds have it, and while it is off
+nothing is offered, read or asked of a model, and bots have no tool for it. Turning it on starts no watch.
+
+- **How a watch starts.** Only when the person presses **Start watching**: on the card a bot shows once, after a
+  finished turn in its own chat, when its name, title, description or Access says it is there for that app; on the card
+  it shows when asked; or with the bot's own switch in the list under the setting. No bot, email or web page can start one. The press checks again
+  that the account is connected, that the bot may read it, and that no other bot watches it: one account has one watcher.
+- **A watch or an automation.** Being told about new email that matters is a watch. Doing something with each email,
+  such as a label or a post in Slack, is an automation, and so is hearing of every single email or of a particular
+  automated one, such as a receipt or an app approval, since a watch never tells of automated mail. When a bot sets up
+  an automation on new email at the person's own request, the server changes nothing the first time and tells the bot
+  about `watch_app`, or who watches that account already. The bot sends the same call again with `watch_app_cannot`
+  when the person asked for one of those. This holds in the person's own chat with a bot that can watch that account;
+  everywhere else, and in the app, automations are made as always.
+- **How it stops.** The same switch, or asking the bot, which has the tool `watch_app` for it. What it had not told
+  yet is dropped, and the inbox check may tell it. When the chat it tells in is deleted, it goes on in the
+  bot's main chat. Emails the bot sent are still followed. Turning the setting off stops
+  everything at once and keeps the watches and their rules; what came meanwhile is not told later.
+- **Rules.** The person tells the bot what to tell them and what not. `watch_app` keeps up to 20 rules for each watch and
+  lists them, with the examples from **Not useful**, when asked what it watches.
+- **The inbox check.** The routine that sorts the inbox leaves out what a bot watches and still reads the calendar. An
+  email is told by one of the two, also when a watch starts, stops or pauses. The same holds for an answer to an email a
+  bot sent: the bot tells it, also when the routine finds it first. While that bot is paused, the routine shows it.
+- **On a closed phone.** When the phone app is closed, the alert shows the title of the bot's message, such as "Scout:
+  Priya replied about the video". That title passes through MausBot's server and Apple or Google, and shows on the lock
+  screen. It can hold the email's subject, and the bot may quote a few words of the email in it; the rest of the text and
+  the prepared answer never go out. To stop it, turn off the switch for these alerts in the
+  phone app's notification settings: that phone then gets none of them. The same holds for the emails a bot follows up
+  on. A phone app without that switch says only "Scout has news for you".
+  [Phone push](phone-push.md#what-a-push-contains) has the details.
+- **When access is lost.** The bot says once that the account or its right to read it is gone and what to do. It goes on
+  by itself when it is back, and tells once what came in between, at most 30 days back. An account that is connected again
+  is another one to the connected-apps service, so MausBot knows it by its own address, never by the name it was given:
+  exactly one connected account of that app, which the bot may use, must have it. When the address was never read, as for
+  Outlook, or when a bot's Access names the accounts it may use, nothing goes on by itself: the bot says that it has to be
+  told again, or offers the new account once. An account that another bot watches already stays with that bot.
+
+## Following up on emails a bot sent
+
+With the same setting on, a bot that sent an
+email from one of the chats suggestions may read waits for the answer and tells the person in that chat, with an answer
+prepared. Nothing goes out until the person presses **Send**.
+
+- **Parts.** `server/app-watch/` is the engine and knows mail only through `apps/mail.ts`.
+  `server/host/app-watch-host.ts` connects it to chats, accounts, reads, models and alerts, and
+  `server/host/proactive.ts` runs it beside suggestions.
+- **How an answer is found.** By the connected-apps service's new-email event, and by a check once an hour that finds
+  what no event told of. With a Composio key of the person's own there are no events, so only the check does.
+- **At night.** An answer that comes between 21:00 and 9:00 is told at 9:00, unless it is due before that: then it is told
+  at once. The same model call that sorts watched emails decides that, and when it fails the answer waits for 9:00.
+- **What it reads.** Through the bot's own connection, one account at a time, and only while the bot's Access and the
+  owner's Rules allow every read. An email whose account cannot be told is not followed. Mail counts as the person's own
+  when their account sent it or it comes from the account's main address. Their other addresses only never get an answer:
+  a website's form may write from them, and that is news.
+- **The buttons** (`press.ts`). Only the owner or an admin can press them.
+  - **Send** sends what the server saved with the message, in the same conversation, from the account the email came in.
+    Who gets it comes only from the headers of that email (of a follow-up: from the bot's own email), read again at the
+    press, without the person's own addresses, the ones Gmail lets them send as included when the bot may read those.
+    When they are not those on the card, or when that cannot be checked, nothing is sent and the card says so. The press is the person's yes, so Rules that ask first do not ask again;
+    Access and Rules that forbid it do, also right before the call.
+  - Gmail quotes the last email of the conversation below the answer, and the card says so. So Send works only while the
+    email the card is about is that last one: any newer one, from the person, a bot or anybody else and also an automatic
+    one, means that nothing is sent. A long conversation is read to its end; when any of it may be missing, nothing is
+    sent. The person's Gmail signature is not added, since the card does not show it.
+  - One press sends at most once, and Sends in one conversation run one after the other. The claim is saved before the call, so a second press, another device or a restart
+    sends nothing. Only an error that is surely a refusal from before sending keeps Send. After any other the card
+    says that it may have gone out, and has no Send. The same after a restart in the middle of a call.
+  - **Change it** starts a turn that knows the email and the prepared answer, and asks what to change. The new version
+    comes as an email draft card.
+  - **Not useful** gives the model that decides an example of what the person does not want to hear of. It blocks no
+    sender. For a followed email it ends that one follow. **Not now** ends the message and nothing else.
+  - **Don't** on the line "I'll tell you when they answer." ends every follow of that bot in that chat (`POST /api/threads/<chat>/app-follows/<id>/stop`).
+  - Outlook has no Send: its reply tool names no recipients, so it cannot be told who would get the answer.
+- **Which address an email goes from.** Also with the setting off. When the bot may send from several of the person's
+  email accounts, Gmail and Outlook together, it may not pick one itself: a new email it wants to send is refused, and the
+  chat asks once with a button per address. A sentence that mentions an address is not taken as the choice; sending a draft
+  the person saw is ([how it is checked](verification/gmail-drafts.md#which-address-an-email-goes-from)).
+- **What it keeps.** `app-watch.json` in the data directory: also the prepared answers that can still be sent, for up to
+  30 days, and the address of each account it listens to. Deleting the bot, the conversation or the connected account removes what belongs to it. An email whose account is not known yet waits there for up to a day.
+- **A move.** What a bot watches, with its rules, and the emails it follows go along when it moves to My Cloud, to another
+  computer of yours, and back, whether it moves alone or with everything. They stop in the old home first and go on in the
+  new one from there: what comes in between is told once, as soon as the new home gets the new-email events itself, and so is news that was still waiting for the morning. When a
+  move fails or is cancelled, they go on where they were. A prepared answer can only be sent in the home it was prepared
+  in. An account that is not connected in the new home is not watched there, and the bot says so once; one with the same
+  address that is goes on. An account that
+  another bot in the new home watches already stays with that bot. A new home that is too old to take them leaves them
+  off, and a bot that comes back from there, also once that home was updated, or from a My Cloud that ended, goes on where
+  it stopped, at most 30 days back. They never go along to a team or in a copy to My Cloud. Where the person never chose
+  the setting, a move switches it on when it was on in the old home. Where they switched it off it stays off: nothing is
+  followed there and what was waiting to be told is dropped, but what comes meanwhile is told once when they switch it on
+  or the bot moves home.
+- **A restored backup.** In a restored copy following ends as other automations do and what waited to be told is
+  dropped, so two computers never follow the same email. You can start a watch there again. Whether the setting
+  is on or off stays as the person chose it on this computer; the backup decides only where they never chose.
+
 ## What loads, and the budget
 
 At the start of every turn the **first 200 lines or 24 KB of `MEMORY.md`,
@@ -289,6 +387,23 @@ off. It keeps the notes in shape without the bot having to decide to:
   pass in core memory, and none in a core file of fewer than five. Topic files
   may reconcile one pair even with two entries; writes recheck for concurrent edits. The archive is written before
   the file it came from, so undoing the newest change never loses a line.
+- **Nightly dream.** Every bot with Memory upkeep on, after the tidy-up and
+  never while it is working, reads the person's lines in all their 1:1 chats with
+  it since its last dream in one model call, when there are at least two
+  conversations (the newest 20). Usual asks are learned from every 1:1 chat. A
+  chat other than the main one keeps its own notes, so the dream marks it and
+  never learns a fact or updates a note from it: a learned or outdated line
+  citing one is dropped in code. Each chat is read as one conversation per day,
+  and days an earlier dream read are not read again.
+  Only the person's own words in their own chats count: rooms, routine runs,
+  hand-offs, webhooks, API turns, automated lines and other bots never do. The dream keeps
+  patterns that show across conversations (the checks are below), and
+  counts the person's **usual asks** — the kinds of request they keep making
+  (a report, a number, a check) — in `memory/usual-asks.md`, one line each:
+  `- MRR and ARR · seen 4 · last 2026-12-10`. Each dream adds the number of
+  days it saw an ask to its count; an offer the person turned down, or an ask
+  not seen for 30 days, is dropped. The owner bot's ideas from the dream go
+  into the brief.
 - **A heavy bot.** When the person's own text a bot loads every turn (memory,
   its instructions, About me, rules for every bot, a department's shared
   context) passes 24 KB, and at least 8 KB of it is memory, the bot's
@@ -353,6 +468,8 @@ calls. There is no Settings screen for this yet, and Settings still describes
 each engine by its own abilities: the line under **Learn skills
 automatically** that says bots on an engine won't learn skills this way does
 not know about the helper.
+
+Automatic skill review is on by default; `features.skillReview: false` turns it off.
 
 **What leaves the bot's provider.** With a helper set, the text those jobs
 read is sent to the helper's provider, which may not be the one the bot runs
@@ -600,6 +717,28 @@ language of the chat. Unsupported entries are skipped. An outdated note stays
 unchanged when its replacement fails the check. Entries that look like secrets
 are rejected with the existing secret detector. These checks also apply before
 a dream adds a fact to About me. They do not merge notes into summaries.
+A usual ask or a turned-down offer passes the same checks, except that its
+quote may be a question, since asking is how a request is made; a quote
+shorter than three characters or inside a "suppose…" or "what if…" sentence
+still fails. `memory/usual-asks.md` is left out of the topic list every turn
+sees and that capture, organizing and the dream file into, the nightly tidy-up
+never checks or rewrites it, and no step files a note there; it still shows in the Memory panel, and lines in it that are not
+asks are kept when the dream rewrites it.
+
+## When you come back
+
+On a 1:1 turn the owner started, two short notes can ride in front of their
+message (never in the system prompt), marked as a note from OpenMausBot and
+placed before any recalled passages. The owner's own paired phone or browser
+(a full-access pairing, on a server only they sign in to) counts as the owner here,
+in capture, in the dream and for About me. A teammate on a shared bot, a guest,
+a chat-only pairing or a guest on a personal Cloud never gets them. A rule the owner stated that the bot did not
+save is repeated, at most twice, and only while bots may write skills. After six hours away, up to three of their
+usual asks from `memory/usual-asks.md` (seen three or more times, last seen in
+the past 30 days) are offered in one line, only when the message is a short greeting
+(five words or fewer, nothing attached); the bot never runs them unasked.
+Rooms, routines, webhooks, other bots, continuations and automatic-recovery resends get neither, and neither appears
+when memory is off for the bot.
 
 A dream only updates notes. It offers the person nothing: a request they keep
 making by hand is for [Suggestions from your bots](#suggestions-from-your-bots)

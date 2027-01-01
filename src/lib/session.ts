@@ -1,4 +1,5 @@
 import { productName } from "./brand";
+import type { ServerInstall } from "../../packages/phone-protocol/src/environment";
 import { randomUuid } from "./random-uuid";
 import { t } from "./i18n";
 import { serverErrorText } from "./server-error";
@@ -11,7 +12,7 @@ export interface EnvironmentDescriptor {
   /** Left out for a visitor not signed in, as is an unnamed server's label (""). */
   platform?: string;
   version: string;
-  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
+  capabilities: { remoteSessions: true; selfUpdate: "desktop-managed" | "operator"; install?: ServerInstall; terminalStart?: true; emailSignIn?: boolean; sharedComputers?: true; cloudHome?: true; cloudTeam?: true };
 }
 
 /** A Team Cloud's session: the team and this person's role in it (owner, admin or member). */
@@ -167,9 +168,9 @@ export function newAttemptId(): string {
   return randomUuid();
 }
 
-function refusalText(body: unknown, res: Response): string {
+function refusalText(body: unknown, res: Response, wordless = `${res.status} ${res.statusText}`): string {
   const error = Reflect.get(Object(body), "error");
-  return serverErrorText(body, typeof error === "string" ? error : `${res.status} ${res.statusText}`);
+  return serverErrorText(body, typeof error === "string" ? error : wordless);
 }
 
 export async function pairWithCode(
@@ -219,7 +220,10 @@ export function cloudOwnerOf(session: unknown): string | null {
   return record.cloudHome === true && typeof record.owner === "string" && record.owner ? record.owner : null;
 }
 
-async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
+/** `limited`: the server asked to wait (429). A code emailed earlier may still work; after a 409 none does. */
+type EmailSignInResult = { ok: true } | { ok: false; error: string; limited?: true };
+
+async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: typeof serverFetch): Promise<EmailSignInResult> {
   let res: Response;
   try {
     res = await fetchImpl(path, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -230,14 +234,16 @@ async function postAuth(path: string, body: Record<string, unknown>, fetchImpl: 
   }
   const parsed: unknown = await res.json().catch(() => ({}));
   if (res.ok) return { ok: true };
-  return { ok: false, error: refusalText(parsed, res) };
+  // A proxy with its own error pages drops the server's sentence.
+  const wordless = res.status === 409 ? t("pair.noCodeSent") : undefined;
+  return { ok: false, error: refusalText(parsed, res, wordless), ...(res.status === 429 ? { limited: true as const } : {}) };
 }
 
-export function startEmailSignIn(email: string, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function startEmailSignIn(email: string, fetchImpl: typeof serverFetch = serverFetch): Promise<EmailSignInResult> {
   return postAuth("/api/auth/email/start", { email }, fetchImpl);
 }
 
-export function verifyEmailSignIn(input: { email: string; code: string; label: string }, fetchImpl: typeof serverFetch = serverFetch): Promise<{ ok: true } | { ok: false; error: string }> {
+export function verifyEmailSignIn(input: { email: string; code: string; label: string }, fetchImpl: typeof serverFetch = serverFetch): Promise<EmailSignInResult> {
   return postAuth("/api/auth/email/verify", { email: input.email, code: input.code, label: input.label }, fetchImpl);
 }
 
@@ -245,6 +251,7 @@ const QUIET_PAIR_AUTH_ERRORS = new Set([
   "serverError.auth.proxyPair",
   "serverError.auth.loopbackPair",
   "serverError.auth.crossOrigin",
+  "serverError.auth.browserNotSignedIn",
 ]);
 
 export function reasonWorthShowing(reason: string | undefined, errorKey?: string): string | null {

@@ -86,7 +86,7 @@ export { TeamMenuItems };
 import { SidebarResizeHandle, useSidebarWidth } from "./SidebarResizeHandle";
 import { SidebarPinnedArea } from "./SidebarPinnedArea";
 import { SIMPLE_DESK_BUTTON, SIMPLE_ROW_FOCUS, SidebarIconsSearch, SidebarSearchPill, sidebarCorner, sidebarTopButton } from "./SidebarSimpleTop"; import { departmentCardTint } from "./SidebarTeamColor";
-import { setSidebarView } from "@/lib/sidebar-view"; import { SidebarShowStrip, SidebarViewMenu, SidebarViewNotice, useSidebarToggleKey, useSidebarViewing } from "./SidebarViewMenu";
+import { setSidebarView, sortSidebarThreads, useSidebarView } from "@/lib/sidebar-view"; import { SidebarShowStrip, SidebarViewMenu, SidebarViewNotice, useSidebarToggleKey, useSidebarViewing } from "./SidebarViewMenu";
 import { SidebarRailSeparator, SimpleRailFooter } from "./SidebarSimpleRail";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { SidebarUnreadFilterList, SidebarUnreadFilterRow } from "./SidebarUnreadFilter";
@@ -452,7 +452,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
   activityLabel?: string;
   hidden?: boolean;
 }) {
-  const now = useRelativeNow();
+  const now = useRelativeNow(), threadSort = useSidebarView().threads;
   const tasks = (bot.tasks ?? [{ threadId: bot.threadId, title: t("task.newShort"), createdAt: 0 }])
     .filter((task) => !task.routineRunId)
     .map((task) => ({ ...task, queued: Boolean(pendingQueued[task.threadId]?.length) }));
@@ -475,7 +475,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
   useSnoozeExpiry(tasks);
   const bulk = useBulkSelect();
   const { own: ownTasks, helpers } = bulk.active ? { own: tasks, helpers: [] } : partitionHelperThreads(tasks, bot.threadId, query, projects, bot.mainThreadId);
-  const aside = archivedAside(ownTasks, bot.threadId, bot.mainThreadId, query, bulk.active), listedTasks = ownTasks.filter((task) => !aside.away(task)), visibleTasks = orderedThreadList(visibleSidebarThreads(listedTasks, bot.threadId, query, projects, showAll || bulk.active, routineRuns, bot.mainThreadId)), mainTask = visibleTasks.find((task) => task.threadId === bot.mainThreadId);
+  const aside = archivedAside(ownTasks, bot.threadId, bot.mainThreadId, query, bulk.active), listedTasks = ownTasks.filter((task) => !aside.away(task)), visibleTasks = sortSidebarThreads(visibleSidebarThreads(listedTasks, bot.threadId, query, projects, showAll || bulk.active, routineRuns, bot.mainThreadId, 6, threadSort), threadSort), mainTask = visibleTasks.find((task) => task.threadId === bot.mainThreadId);
   const visibleProjectIndex = (projectId: string) => visibleTasks.findIndex((task) => task !== mainTask && task.projectId === projectId);
   const folderRank = (projectId: string) => {
     const index = visibleProjectIndex(projectId);
@@ -507,7 +507,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
       selectMode={bulk.active} checked={selection.has(task.threadId)} onToggleSelect={bulk.toggle} draggable={!bulk.active && projects.length > 0 && task.threadId !== bot.mainThreadId} />;
   };
   const ungroupedTasks = listedTasks.filter((task) => !projects.some((project) => project.id === task.projectId));
-  const ungrouped = visibleSidebarThreads(ungroupedTasks, bot.threadId, query, [], showAll || bulk.active, routineRuns, bot.mainThreadId, ungroupedTasks.length > 10 ? 10 : 6)
+  const ungrouped = visibleSidebarThreads(ungroupedTasks, bot.threadId, query, [], showAll || bulk.active, routineRuns, bot.mainThreadId, ungroupedTasks.length > 10 ? 10 : 6, threadSort)
     .filter((task) => task !== mainTask);
   const shownRows = [...(mainTask ? [mainTask] : []), ...orderedProjects.filter((project) => query || bulk.active || !isCollapsed(project.id)).flatMap((project) => visibleTasks.filter((task) => task !== mainTask && task.projectId === project.id)), ...ungrouped]
     .map((task) => { const thread = currentTaskBot(bot, task.threadId); return { ...task, busy: thread.busy, activity: thread.activity }; });
@@ -611,7 +611,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
       <UngroupedThreadList key={String(showAll)} botId={bot.id} tasks={ungrouped} activeId={selected && !drafting ? bot.threadId : undefined} heading={projects.length > 0} expanded={showAll || bulk.active || Boolean(query.trim())} renderThread={renderThread} />{threadDrag.slot}
       <HelperThreadGroup tasks={orderedThreadList(helpers)} renderThread={renderThread} /><ArchivedThreadGroup tasks={aside.archived} renderThread={renderThread} />
       <ThreadListFooter bulk={bulk} rows={shownRows} selected={selection} total={listedTasks.length} canShowAll={!query && !showAll && listedTasks.length > visibleTasks.length} canSelect={tasks.length > 1}
-        onShowAll={() => setShowAll(true)} onShowFewer={showAll && !query && !bulk.active && visibleSidebarThreads(listedTasks, bot.threadId, query, projects, false, routineRuns, bot.mainThreadId).length < listedTasks.length ? () => setShowAll(false) : undefined} freshConversation onDelete={(threadIds) => deleteThreadsInBulk({ botId: bot.id }, threadIds, dispatch)}
+        onShowAll={() => setShowAll(true)} onShowFewer={showAll && !query && !bulk.active && visibleSidebarThreads(listedTasks, bot.threadId, query, projects, false, routineRuns, bot.mainThreadId, 6, threadSort).length < listedTasks.length ? () => setShowAll(false) : undefined} freshConversation onDelete={(threadIds) => deleteThreadsInBulk({ botId: bot.id }, threadIds, dispatch)}
         onRetitle={(threadIds) => retitleThreadsInBulk(bot.id, threadIds)} onArchive={(threadIds) => threadIds.forEach((threadId) => dispatch({ type: "updateTask", botId: bot.id, threadId, patch: { archivedAt: Date.now() } }))} />
       <LocalComputerAutoWarning
         open={permissionRefresh?.kind === "local-auto"}

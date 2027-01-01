@@ -244,6 +244,15 @@ describe("quota switch", () => {
       expect(moves, "so it goes back once the limit resets").toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX }]);
     });
 
+    it.each([["typed", 5], ["written, when nothing says it waited", undefined]])("sends a line again with the time it was %s", async (_what, typedAt) => {
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      const messageId = said("me@home.com", { typedAt });
+      await limited({ messageId });
+      expect(directDelivery.mock.calls[0]![0].typedAt).toBe(typedAt ?? store.messagesFor(bot.threadId).find(({ id }) => id === messageId)!.at);
+    });
+
     it("sends a line again with whose words it carries", async () => {
       const wordsFrom = { id: "p_guest", name: "Guest" };
       const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
@@ -560,6 +569,15 @@ describe("quota switch", () => {
         expect(shown, "the notice is handed on, to say the AI is signed in again later").toEqual([{ threadId: bot.threadId, instanceId: defaultSelection().instanceId, id: notice.id }]);
         expect(thread().modelSelection).toEqual(defaultSelection());
         expect(resend).not.toHaveBeenCalled();
+      });
+
+      it("carries a refused account's request on, and never says it is signed out", async () => {
+        backups = [CODEX];
+        deps.turnStops = { failureCause: () => cause, read: () => ({ flags: { setup: true, accountRefused: true } }) };
+        deps.takeover!.tell = () => null;
+        await signedOut({ messageId: said("plan the launch") }, "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.");
+        expect(notices()).toEqual([{ name: "notice: Claude refused the signed-in account, so Codex took over.", nameCode: "chat.notice.backupAccountRefused", nameParams: { from: "Claude", to: "Codex" }, ok: true }]);
+        expect(resend).toHaveBeenCalledTimes(1);
       });
 
       it("takes an account out of credit that stopped the same way for no sign-out", async () => {

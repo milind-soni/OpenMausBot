@@ -4,6 +4,7 @@ import { t } from "@/lib/i18n";
 import { usePageOpener } from "@/lib/page-open";
 import { shortPath } from "@/lib/short-path";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
+import { useOpenWorkingFolder } from "@/lib/working-folder";
 import { openBotThread, type Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { AttachedFileChip } from "../AttachmentPreview";
@@ -33,12 +34,16 @@ function FirstRows({ label, rows }: { label: string; rows: ReactNode[] }) {
 
 function Folder({ bot }: { bot: Bot }) {
   const { save, saving, error } = useWorkingFolder(bot);
+  const opening = useOpenWorkingFolder(bot);
   return (
     <RowGroup label={t("computer.files.folder")} data-bot-group="folder">
       <StillRow label={shortPath(bot.cwd!, undefined)}>
+        {opening.shown && (
+          <button type="button" data-bot-action="open-folder" title={bot.cwd} disabled={opening.opening} onClick={() => void opening.open()} className={ROW_BUTTON}>{t("botPanel.files.openFolder")}</button>
+        )}
         <button type="button" disabled={saving} onClick={() => void save(null)} className={ROW_BUTTON}>{t("botPanel.files.ownFolder")}</button>
       </StillRow>
-      {error && <RowNote wrong>{error}</RowNote>}
+      {(opening.problem || error) && <RowNote wrong>{opening.problem || error}</RowNote>}
     </RowGroup>
   );
 }

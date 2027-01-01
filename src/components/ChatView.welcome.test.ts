@@ -190,6 +190,40 @@ describe("a new conversation's welcome", () => {
     expect(posted).toEqual([]);
   });
 
+  it("offers the cards the bot's owner wrote in place of the built-in ones, and puts a card's start in the message box to be finished", async () => {
+    await draw(profile({ starters: [
+      { title: "What's pending?", hint: "Everything waiting on you", start: "What's pending?" },
+      { title: "Do task number", start: "Do task number" },
+      { title: " ", start: "Left out: no title" },
+      { title: "Left out: no start", start: " " },
+    ] }));
+    expect(starters()).toEqual(["own-0", "own-1"]);
+    const [first, second] = welcome()!.querySelectorAll<HTMLElement>("[data-starter]");
+    expect(first.textContent).toBe("What's pending?Everything waiting on you");
+    expect(second.textContent).toBe("Do task number");
+    posted.length = 0;
+    press("own-1");
+    await settle();
+    expect(field()?.value).toBe("Do task number ");
+    expect(document.activeElement).toBe(field());
+    press("own-0");
+    expect(field()?.value).toBe("What's pending? ");
+    expect(posted).toEqual([]);
+  });
+
+  it("prefers the bot's own cards to its goal's, draws four at most, and leaves a bot with none on the built-in ones", async () => {
+    await draw(profile({ name: "Sunny", title: "Routine planner", description: "Routine planner", starters: [{ title: "Mine", start: "Go" }] }));
+    expect(starters()).toEqual(["own-0"]);
+    await draw(profile({ starters: [1, 2, 3, 4, 5].map((n) => ({ title: `Card ${n}`, start: `Go ${n}` })) }));
+    expect(starters()).toEqual(["own-0", "own-1", "own-2", "own-3"]);
+    await draw(profile({ starters: [] }));
+    expect(starters()).toEqual(["compare", "duplicates", "notes", "computer"]);
+    await draw(profile({ starters: [{ title: "Fifth's gone", start: "Go" }] }));
+    expect(starters()).toEqual(["own-0"]);
+    await draw(profile());
+    expect(starters()).toEqual(["compare", "duplicates", "notes", "computer"]);
+  });
+
   it("brings only the request to an existing draft, keeping files and notes, without choosing files again", async () => {
     const bot = profile({ threadId: "with-files" });
     const id = "bot:pepper:with-files";

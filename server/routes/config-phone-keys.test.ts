@@ -105,6 +105,7 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { privacy: { usageData: false, dailyCheckin: true } },
     { features: { suggestedReplies: false } },
     { features: { suggestions: "more" } },
+    { features: { appWatch: "on" } },
     { features: { skillBurger: true, threadTabs: false, skillsLibrary: true, promotions: false } },
     { privacy: { offTheGrid: false }, features: { threadTabs: true } },
   ])("lets a switch past the guard: %j", async (body) => {
@@ -117,6 +118,7 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { privacy: { offTheGridForcedBy: "env" } },
     { features: { pointAndAsk: true } },
     { features: { suggestions: "lots" } },
+    { features: { appWatch: true } },
     { features: { phonePush: false } },
     { features: { suggestedReplies: true }, signIn: { admins: [] } },
     { privacy: { usageData: true }, mistral: { key: "k" } },

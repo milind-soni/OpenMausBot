@@ -2,6 +2,10 @@
 # TLS) and Caddyfile.tls (a server with its own domain).
 encode zstd gzip
 
+# Behind a hosting proxy that rewrites Host, the launcher writes the rule that puts the public name back here, before the
+# host rules below (edgeHostRule in server/cloud-home-start.ts). Everywhere else this line is blank.
+{$OMB_CLOUD_EDGE_HOST_RULE}
+
 # What the server reads as a by-address probe (server/cloud-power.ts): never a client's own copy.
 request_header -X-Omb-Probe
 @byAddress not host {$OMB_CLOUD_PUBLIC_HOST}

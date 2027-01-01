@@ -1,6 +1,6 @@
+import { answerObject, isRealTime, isRecord, within } from "../ai-answer.ts";
 import { validZone } from "../host/check-plan.ts";
-import { jsonPayload } from "../memory-capture.ts";
-import { clean, recordsText } from "../records-block.ts";
+import { clean, markedLines, recordsText } from "../records-block.ts";
 import type { Material, Quote, SuggestionChat, SuggestionKind } from "./types.ts";
 
 const OFFER_MAX = 600;
@@ -118,25 +118,6 @@ export function lookPrompt(input: { now: string; zone: string; bots: readonly { 
   ].join("\n");
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === "object" && !Array.isArray(value);
-
-/** The answer's object. `jsonPayload` stops at the first code fence, and a prepared text may hold one, so the whole is tried first. */
-function answerObject(raw: string): Record<string, unknown> | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1));
-  } catch {
-    value = jsonPayload(raw);
-  }
-  return isRecord(value) ? value : null;
-}
-
-/** Trimmed text of at most `max` characters; too long is no text, so nothing ever ends mid-sentence. */
-function within(raw: unknown, max: number): string | null {
-  const text = typeof raw === "string" ? raw.trim() : "";
-  return text && text.length <= max ? text : null;
-}
-
 function readQuotes(raw: unknown): Quote[] | null {
   if (!Array.isArray(raw) || !raw.length || raw.length > MAX_QUOTES) return null;
   const quotes = raw.flatMap((item): Quote[] => {
@@ -154,12 +135,6 @@ function readFind(raw: unknown): Find | null {
   return reason && quotes ? { kind: raw.kind as SuggestionKind, reason, quotes } : null;
 }
 
-/** `Date.parse` rolls February 30 over into March, so the time must read back as it was written. */
-export function isRealTime(due: string): boolean {
-  const at = Date.parse(due.includes("T") ? `${due}Z` : due);
-  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(due);
-}
-
 function readDated(raw: unknown): Dated | null {
   if (!isRecord(raw) || typeof raw.due !== "string" || !/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d)?$/.test(raw.due) || !isRealTime(raw.due)) return null;
   const what = within(raw.what, REASON_MAX);
@@ -174,9 +149,6 @@ export function parseLook(raw: string): { find: Find | null; dated: Dated[] } | 
   const dated = Array.isArray(answer.dated) ? answer.dated.flatMap((item) => readDated(item) ?? []) : [];
   return { find: readFind(answer.find), dated: dated.slice(0, MAX_DATED) };
 }
-
-/** Text with lines of its own, each marked so none can pass for a chat line or a heading. */
-const marked = (text: string) => text.split("\n").map((line) => clean(line, Infinity)).filter(Boolean).map((line) => `> ${line}`).join("\n") || "(none)";
 
 /** `read` is every fact the draft may use, for `factsHold`: neither the rules nor the look's own words, which nobody said. */
 export function writePrompt(input: { now: string; zone: string; botName: string; job: string; find: Find | Dated; material: Material; notes: string; memory: string; urgent: boolean }): { prompt: string; read: string } {
@@ -201,10 +173,10 @@ export function writePrompt(input: { now: string; zone: string; botName: string;
     input.material.chats.map((chat) => chatText(chat, "A chat", local)).join("\n\n"),
     "",
     "Notes from these chats:",
-    marked(input.notes),
+    markedLines(input.notes),
     "",
     "What you remember:",
-    marked(input.memory),
+    markedLines(input.memory),
   ].join("\n");
   const prompt = [
     "You are one of a person's bots, and you write one message to them that they did not ask for. You have no tools. Read only what is below.",

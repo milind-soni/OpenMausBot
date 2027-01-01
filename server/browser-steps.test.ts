@@ -138,10 +138,26 @@ describe("the refs a bot holds", () => {
   it("knows which refs sit inside an iframe, whose boxes are frame-relative", () => {
     const refs = new RefIndex();
     refs.replace([snapshot]);
-    expect(refs.get("@e6")).toEqual({ role: "button", name: "Inner button", inFrame: true });
+    expect(refs.get("@e6")).toEqual({ role: "button", name: "Inner button", inFrame: true, frameRef: "e2" });
     expect(refs.get("e3")).toEqual({ role: "button", name: "Far button", inFrame: false });
     expect(refs.get("@e2")?.inFrame).toBe(false);
     expect(refs.get("#css")).toBeUndefined();
+  });
+  it("associates a nested control with its immediate frame and keeps its ancestors", () => {
+    const refs = new RefIndex();
+    refs.replace(['- Iframe "Parent" [ref=e1]\n  - Iframe "Child" [ref=e2]\n    - button "Save" [ref=e3]\n  - textbox "Memo" [ref=e4]']);
+    expect(refs.get("e3")?.frameRef).toBe("e2");
+    expect(refs.get("e2")?.frameRef).toBe("e1");
+    expect(refs.get("e4")?.frameRef).toBe("e1");
+    refs.replace(['- Iframe [ref=e5]\n  - Iframe\n    - button "Inside" [ref=e6]']);
+    expect(refs.get("e6")).toEqual({ role: "button", name: "Inside", inFrame: true });
+  });
+  it("reads states before a ref without taking a ref from quoted page text", () => {
+    const refs = new RefIndex();
+    refs.replace(['- button "Save [ref=e9]" [disabled, ref=e5]\n- checkbox "Terms" [checked, ref=e6]']);
+    expect(refs.get("@e5")?.name).toBe("Save [ref=e9]");
+    expect(refs.get("@e6")?.name).toBe("Terms");
+    expect(refs.get("@e9")).toBeUndefined();
   });
   it("takes the engine's own refs map for exact names when it has one", () => {
     const refs = new RefIndex();
@@ -218,7 +234,7 @@ async function setup(options: { record?: boolean; stopped?: () => boolean; clock
       const before = await engine.tool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT }, 5_000);
       const result = await engine.tool(`agent_browser_${tool}`, args, 10_000);
       const after = await engine.tool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT }, 5_000);
-      return { before, after, out: await steps.after(call(tool, args), result, state, 12) };
+      return { before, result, after, out: await steps.after(call(tool, args), result, state, 12) };
     } finally { steps.endPlan(daemon.session); }
   };
   return { daemon, evidence, steps, run, resize, ctx, call, tick, remoteCalls, plans, planned };
@@ -244,6 +260,26 @@ describe("around every bot's browser call", () => {
     await run("type", { text: "ada@example.com" });
     expect(lines).toHaveLength(1);
     expect(lines.join("\n")).not.toContain("ada");
+  });
+
+  it("counts a confirmed fill once even when the page moves focus or opens the results", async () => {
+    const lines: string[] = [];
+    const { daemon, run } = await setup({ inputLog: createBrowserInputLog((line) => lines.push(line)) });
+    daemon.geometry.typed = false;
+    daemon.elements = { "#search": { value: "webgpu" }, "#rich": { text: "Web GPU" }, "#empty": { value: "" } };
+    for (const selector of ["#search", "#rich"]) {
+      const result = await run("fill", { selector, text: "webgpu" });
+      expect(result.failed).toBeUndefined();
+    }
+    await run("fill", { selector: "#empty", text: "webgpu" }, () => { daemon.geometry.url += "?q=webgpu"; });
+    await run("type", { selector: "#empty", text: "webgpu\n" });
+    expect(lines).toEqual([]);
+    expect(daemon.actions().filter(action => action === "inputvalue")).toHaveLength(2);
+    const dropped = await run("fill", { selector: "#empty", text: "webgpu" });
+    expect(dropped.failed).toBe(true);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("typed_not_landed");
+    expect(lines[0]).not.toContain("webgpu");
   });
 
   it("calls a click on a disabled target, and a fill or type whose text is not in its target, an error, as the engine does not", async () => {
@@ -362,6 +398,21 @@ describe("around every bot's browser call", () => {
     expect(planned.remoteCalls).toEqual([]);
   });
 
+  it("checks for a unique target beside Chrome before the runner can act", async () => {
+    const act = vi.fn(() => ({ ok: true, at: 0, ms: 1, value: { content: [] } }));
+    const planned = await setup({ remote: true, act });
+    planned.daemon.matches = 3;
+    for (const tool of ["click", "fill", "type", "check", "uncheck", "select"]) {
+      const { result } = await planned.planned(tool, { selector: ".open" });
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/Multiple.*@e/u) }] });
+    }
+    expect(act).not.toHaveBeenCalled();
+    expect(planned.remoteCalls).toEqual([]);
+    await planned.planned("click", { selector: "@e3" });
+    expect(act).toHaveBeenCalledTimes(1);
+    expect(planned.plans.at(-1)?.some((step) => step.kind === "command" && step.body.action === "hover")).toBe(true);
+  });
+
   it("reads nothing of a Chrome the plan found not connected, never live before the action, and skips the page read after a failed one", async () => {
     const planned = await setup({ remote: true, act: () => ({ ok: true, at: 0, ms: 1, value: { isError: true, content: [{ type: "text", text: "Element not found" }] } }) });
     planned.daemon.connected = false;
@@ -370,24 +421,65 @@ describe("around every bot's browser call", () => {
     expect(planned.daemon.actions()).toEqual(["stream_status", "evaluate", "stream_status"]);
     expect(planned.remoteCalls).toEqual([]);
     planned.daemon.connected = true;
+    planned.daemon.elements["#go"] = {};
     planned.daemon.commands.length = 0;
     const failed = await planned.planned("click", { selector: "#go" });
     expect(failed.after).toEqual({ isError: true, content: [] });
-    expect(planned.daemon.actions().filter((action) => action === "evaluate")).toHaveLength(2);
+    expect(planned.daemon.commands.filter((command) => command.script === OBSERVE_PAGE_SCRIPT)).toHaveLength(1);
   });
 
   it("answers the page read after a fill the engine refused from the plan too", async () => {
     const planned = await setup({ remote: true, act: () => ({ ok: true, at: 0, ms: 1, value: { isError: true, content: [{ type: "text", text: "not_editable: Element #plain (<div>) cannot be filled" }] } }) });
+    planned.daemon.elements["#plain"] = {};
     await planned.planned("fill", { selector: "#plain", text: "x" });
     expect(planned.remoteCalls).toEqual([]);
   });
 
   it("calls an action whose outcome the plan could not tell lost, and leaves no answers behind for the next call", async () => {
     const planned = await setup({ remote: true, act: () => ({ ok: false, at: 0, ms: 10_000, error: "timed out", timedOut: true }) });
+    planned.daemon.elements["#go"] = {};
     await expect(planned.planned("click", { selector: "#go" })).rejects.toBeInstanceOf(TransportError);
     // The next call reads live again (no tape is left).
     await planned.run("click", { selector: "#go" });
     expect(planned.remoteCalls[0]).toBe("stream_status");
+  });
+
+  it.each(["open", "snapshot"])("starts diagnostics during the local %s page read and attributes them to the current site", async tool => {
+    const { daemon, steps, call, run } = await setup({});
+    await run("snapshot", {});
+    const step = call(tool, tool === "open" ? { url: "https://app.example.com/signup" } : { compact: true });
+    const before = await steps.before(step);
+    steps.health.setPage(daemon.session, "https://unrelated.invalid/");
+    daemon.requests.push(failure);
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => { release = resolve; });
+    const sampled = new Set<string>();
+    daemon.onCommand = async body => {
+      if (body.action === "evaluate") await waiting;
+      if (["console", "errors", "requests"].includes(String(body.action))) sampled.add(String(body.action));
+    };
+    const result = steps.after(step, { content: [{ type: "text", text: "Ready" }] }, before);
+    try {
+      await vi.waitFor(() => expect(sampled).toEqual(new Set(["console", "errors", "requests"])), { timeout: 600 });
+      expect(steps.health.pageHost(daemon.session)).toBe("unrelated.invalid");
+    } finally {
+      release();
+      await result;
+    }
+    expect(steps.health.pageHost(daemon.session)).toBe("app.example.com");
+    expect((await result).parts.map(p => p.text).join(" ")).toContain('POST "/api/signup" → 500');
+  });
+
+  it("observes only the page of an already connected local session", async () => {
+    const { daemon, steps, call } = await setup({});
+    const action = call("click", { selector: "@e1" });
+    Object.assign(daemon.geometry, { text: "Order summary" });
+    expect(await steps.observePage(action, 5_000)).toEqual({ url: daemon.geometry.url, title: daemon.geometry.title, text: "Order summary" });
+    const reads = () => daemon.commands.filter((command) => command.action === "evaluate");
+    expect(reads()).toEqual([{ action: "evaluate", script: OBSERVE_PAGE_SCRIPT }]);
+    daemon.connected = false;
+    expect(await steps.observePage(action, 5_000)).toBeNull();
+    expect(reads()).toHaveLength(1);
   });
 
   it("never reads a browser whose Chrome is not connected, so it never starts one", async () => {

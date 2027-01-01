@@ -809,6 +809,43 @@ describe("an AI that is signed out", () => {
     expect(signedOutStop("quota", "Not logged in · Please run /login")).toBe(false);
   });
 
+  describe("that is signed in, and refused the account", () => {
+    const REFUSED = "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.";
+    const refuse = (instance: ReturnType<typeof takeover>["instance"]) => {
+      instance.noteRuntimeEvent("kai", CLAUDE_ON, event("runtime.error", { message: REFUSED, setup: true, accountRefused: true }));
+      instance.noteRuntimeEvent("kai", CLAUDE_ON, event("turn.completed", { ok: false, stopReason: "auth_required" }));
+    };
+    const TOOK_OVER = [{ name: "recovery: Claude refused the signed-in account, so Codex took over.", nameCode: "chat.notice.backupAccountRefused", nameParams: { from: "Claude", to: "Codex" }, ok: true }];
+
+    it("still carries later turns on with a backup, and is never called signed out, a restart included", () => {
+      const dir = freshDir();
+      const chosen = { chosen: () => [on("codex", "gpt-6")], where: "on the Cloud", cloud: true };
+      const { instance, told } = takeover(chosen, dir);
+      refuse(instance);
+      expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" }), "its failed turn's own row says it").toBeNull();
+      expect(told.map((entry) => entry.text)).toEqual([REFUSED]);
+      expect(instance.heldAtStart(KAI, CLAUDE_ON)).toEqual({ scope: "signed-out" });
+      expect(instance.carriedOn(KAI, "t2", CLAUDE_ON, on("codex", "gpt-6"), { scope: "signed-out" })).toEqual(TOOK_OVER);
+      expect(takeover(chosen, dir).instance.carriedOn(KAI, "t3", CLAUDE_ON, on("codex", "gpt-6"), { scope: "signed-out" })).toEqual(TOOK_OVER);
+    });
+
+    it("is told in the engine's own sentence, never the vendor's words, which can name the account", () => {
+      const { instance, told } = takeover();
+      instance.noteRuntimeEvent("kai", CLAUDE_ON, event("runtime.error", { message: "octocat must grant access to the acme-example organization.", setup: true, accountRefused: true, shared: { message: REFUSED, text: { key: "chat.notice.kiroAccountRefused" } } }));
+      instance.noteRuntimeEvent("kai", CLAUDE_ON, event("turn.completed", { ok: false, stopReason: "auth_required" }));
+      instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" });
+      expect(told.map((entry) => entry.text)).toEqual([REFUSED]);
+    });
+
+    it("tells a sign-out that follows, in a sign-out's words", () => {
+      const { instance } = takeover({ where: "on the Cloud", cloud: true });
+      refuse(instance);
+      instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" });
+      signedOut(instance);
+      expect(instance.tell(KAI, CLAUDE_ON, { scope: "signed-out" })).toBe("Claude isn't signed in on My Cloud yet. Sign in in Settings → AI to use it.");
+    });
+  });
+
   it("files one incident a sign-out, and another once it was signed in again", () => {
     const { instance } = takeover();
     signedOut(instance);

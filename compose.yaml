@@ -11,6 +11,7 @@ services:
         BASE_IMAGE: ${OMB_BASE_IMAGE:-ghcr.io/milind-soni/openmausbot:latest}
         ENGINES: ${ENGINES-@anthropic-ai/claude-code @openai/codex}
         BOT_BROWSER: ${BOT_BROWSER:-}
+        BROWSER_GPU: ${BROWSER_GPU:-}
     image: ${OMB_LOCAL_IMAGE:-openmausbot-local:latest}
     restart: unless-stopped
     volumes:
@@ -35,6 +36,9 @@ services:
       OMB_LICENSE_KEY: ${OMB_LICENSE_KEY:-}
       # Raises the most bots one workspace holds from 100, up to 10000 (docs/self-hosting.md, "How many bots").
       OMB_MAX_WORKSPACE_BOTS: ${OMB_MAX_WORKSPACE_BOTS:-}
+      # Hardware GPU acceleration for the new Chrome engine ("auto", "gl", "vulkan", or "off"). Passed only when
+      # set so a BROWSER_GPU=1 image keeps its default; pair with deploy/compose.gpu.yaml or deploy/compose.gpu-nvidia.yaml.
+      OMB_BROWSER_GPU:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s

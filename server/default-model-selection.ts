@@ -19,6 +19,8 @@ export interface DefaultSelectionContext {
   answered?: (instance: SelectableInstance) => boolean | undefined;
   /** The model a vendor names in place of one it has shut down, on an AI that runs at that vendor's own address. */
   replacement?: (model: string, instanceId: string) => string | null;
+  /** The model this AI's turns run in place of one its list lacks (ProviderInstance.standInModel). */
+  standIn?: (model: string, instanceId: string) => string | null | undefined;
 }
 
 /** The shared ranking (shared/ai-ranking.ts), with an AI that answered its test ahead of one that didn't or wasn't tested.
@@ -60,8 +62,9 @@ const defaultModel = (instance: SelectableInstance) => instance.models.default.t
   : instance.models.options.find((model) => model.id.trim())?.id ?? "";
 
 /** A saved choice is intentional: an unavailable provider sends new bots to setup, never silently to another provider. A
- * saved model that provider no longer has gives way only to the replacement its vendor names. On an enrolled desktop a
- * working personal engine beats a Company one, so billing stays the person's choice. */
+ * saved model that provider no longer has gives way only to the replacement its vendor names, and stays while the engine
+ * itself runs another in its place, as it does for a bot already on that model. On an enrolled desktop a working personal
+ * engine beats a Company one, so billing stays the person's choice. */
 export function selectDefaultModelSelection(
   instances: readonly SelectableInstance[],
   preferred?: ModelSelection,
@@ -70,7 +73,8 @@ export function selectDefaultModelSelection(
   if (preferred && (preferred.instanceId || preferred.model)) {
     const instance = instances.find((candidate) => candidate.instanceId === preferred.instanceId);
     const offered = (id: string) => instance?.models.default === id || instance?.models.options.some((option) => option.id === id);
-    const model = [preferred.model, context.replacement?.(preferred.model, preferred.instanceId) ?? ""].find((id) => id.trim() && offered(id));
+    const model = [preferred.model, context.replacement?.(preferred.model, preferred.instanceId) ?? ""].find((id) => id.trim() && offered(id))
+      ?? (context.standIn?.(preferred.model, preferred.instanceId) ? preferred.model : undefined);
     if (
       instance?.snapshot.state !== "available" ||
       instance.enabled === false ||

@@ -11,7 +11,7 @@ import { api } from "@/state/store";
 import { sameFields, useStoreSelector } from "@/state/store-select";
 import type { LocaleKey } from "@/locales";
 import type { TraceList, TraceRootSummary } from "../../shared/usage-trace";
-import { BotAvatar } from "./Avatar";
+import {WeeklyResults} from "./workflows/WeeklyResults"; import { BotAvatar } from "./Avatar";
 import { PlanUsage } from "./PlanUsage";
 import { Select } from "./Select";
 import { UsageBudgetCards, type BudgetState } from "./UsageBudget";
@@ -360,7 +360,7 @@ export function UsageSection() {
             <a href={usageExportHref(range)} download className="ui-button ui-button-md rounded-full">{t("usage.history.export")}</a>
           </div>
           {error && <p role="alert" className="px-1 text-[12px] text-danger">{error}</p>}
-          {insights}
+          {insights}<WeeklyResults/>
           <CostCaveats summary={summary} />
           <SettingsGroup label={t("usage.page.runs")} block="runs" footnote={untimed ? t("usage.page.untimedNote") : undefined}>
             <SettingsRows>
@@ -395,7 +395,7 @@ export function UsageSection() {
         )} />
       ) : (
         <>
-          {insights}
+          {insights}<WeeklyResults/>
           <CostCaveats summary={summary} />
           <WhereItWent range={range} version={version} />
           <section className="rounded-2xl border border-hairline/50 bg-card p-2" aria-label={t("usage.page.runs")}>

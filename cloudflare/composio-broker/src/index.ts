@@ -26,7 +26,7 @@ import { GROK_LINK_ATTACH_PATH, GROK_LINK_MCP_PATH } from "../../../shared/grok-
 import { grokLinkCall, grokLinkRoute, redactPath, sweepGrokLinks } from "./grok-link";
 import { edgeCache, keptValues } from "./kept";
 import { adoptSharedUser, me, shareUser } from "./sharing";
-import { createTrigger, deleteTrigger, getTriggerType, listTriggers, listTriggerTypes, updateTrigger } from "./triggers";
+import { createTrigger, deleteTrigger, followConversations, getTriggerType, listTriggers, listTriggerTypes, updateTrigger } from "./triggers";
 
 interface ComposioSession {
   sessionId: string;
@@ -1023,6 +1023,7 @@ async function requestAlias(request: Request) {
 }
 
 const TRIGGER_PATH = /^\/v1\/triggers\/([A-Za-z0-9_-]{1,128})$/;
+const TRIGGER_FOLLOW_PATH = /^\/v1\/triggers\/([A-Za-z0-9_-]{1,128})\/follow$/;
 const TRIGGER_TYPE_PATH = /^\/v1\/trigger-types\/([A-Za-z0-9_]{1,128})$/;
 
 /** The app-event routes, or null for any other path. */
@@ -1030,21 +1031,26 @@ async function appEventRoute(request: Request, url: URL, installation: Installat
   const { method } = request;
   const path = url.pathname;
   const triggerMatch = path.match(TRIGGER_PATH);
+  const followMatch = path.match(TRIGGER_FOLLOW_PATH);
   const typeMatch = path.match(TRIGGER_TYPE_PATH);
   const known = path === "/v1/events" || path === "/v1/events/test" || path === "/v1/installation/cloud"
-    || path === "/v1/triggers" || path === "/v1/trigger-types" || triggerMatch || typeMatch;
+    || path === "/v1/triggers" || path === "/v1/trigger-types" || triggerMatch || followMatch || typeMatch;
   if (!known) return null;
   const events = await eventInstallation(env, installation.id);
   if (!events) return json({ error: "unauthorized" }, 401);
   if (method === "GET" && path === "/v1/events") return pollEvents(request, url, events, env, ctx);
   if (method === "POST" && path === "/v1/events/test") return queueTestEvent(request, events, env);
-  if (method === "PUT" && path === "/v1/installation/cloud") return presentCloudGrant(request, events, env);
+  if (method === "PUT" && path === "/v1/installation/cloud") {
+    await limitSessionRequests(installation, env);
+    return presentCloudGrant(request, events, env);
+  }
   await limitSessionRequests(installation, env);
   if (method === "GET" && path === "/v1/trigger-types") return listTriggerTypes(url, events, env);
   if (method === "GET" && typeMatch) return getTriggerType(typeMatch[1], env);
   if (method === "GET" && path === "/v1/triggers") return listTriggers(events, env);
   if (method === "POST" && path === "/v1/triggers") return createTrigger(request, events, env);
   if (method === "PATCH" && triggerMatch) return updateTrigger(request, triggerMatch[1], events, env);
+  if (method === "PUT" && followMatch) return followConversations(request, followMatch[1], events, env);
   if (method === "DELETE" && triggerMatch) return deleteTrigger(triggerMatch[1], events, env);
   return json({ error: "not found" }, 404);
 }

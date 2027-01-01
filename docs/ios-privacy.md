@@ -58,8 +58,12 @@ account. A user may separately sign in on the desktop to enable the optional
   with the OpenMausBot control plane, which stores it with the installation
   ID, the APNs environment and timestamps so it can ask Apple to deliver an
   alert. An alert carries only its kind, the bot's and room's names,
-  opaque IDs and, for a finished routine run, the short line the user may have
-  written for that routine's alert; never message text, replies, file paths or secrets. Apple
+  opaque IDs, for a finished routine run, the short line the user may have
+  written for that routine's alert, and for something a bot watches in a
+  connected app, while the phone's switch for these alerts is on, the title of
+  the bot's message (such as the sender and subject of an email, or a few words
+  the bot quotes from it); never the rest of the text, replies, file paths or
+  secrets. Apple
   processes the token and alert under its own terms. The token is deleted
   when the phone is unpaired or removes the computer, when Apple reports it
   invalid, and when the computer's hosted access is revoked.

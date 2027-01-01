@@ -25,6 +25,8 @@ let rejectCredentials = false;
 let serverError = false;
 /** This many listings are cut off before any answer, as a dropped connection is. */
 let dropLists = 0;
+/** While true, a listing answers 302 to a path under the same host. */
+let redirectLists = false;
 /** Replies to POST /resume in order; the last one repeats. A 2xx wakes the computer. */
 let resumeReplies: Array<{ status: number; body: unknown }> = [];
 const requests: Array<{ method: string; path: string; auth: string }> = [];
@@ -50,10 +52,14 @@ beforeAll(async () => {
       if (rejectCredentials) return send(401, { ok: false, code: "unauthorized", message: "This cloud computer key is not valid." });
       if (serverError) return send(500, { ok: false, message: "internal error" });
       // Boat speaks its public API v1; the Admin relay at /api/box/v1 still speaks the old box dialect, and at /api/v1, v1.
-      const [, base = "", rest = ""] = /^(\/boat\/api\/v1|\/relay\/api\/box\/v1|\/relay\/api\/v1)(\/.*)$/.exec(url.pathname) ?? [];
-      const legacy = base === "/relay/api/box/v1";
+      const [, prefix = "", rest = ""] = /^(\/boat\/api\/v1|\/relay\/api\/box\/v1|\/relay\/api\/v1)(\/.*)$/.exec(url.pathname) ?? [];
+      const legacy = prefix === "/relay/api/box/v1";
       const [root, one, many] = legacy ? ["/boxes", "box", "boxes"] : ["/sandboxes", "sandbox", "sandboxes"];
       if (rest === root && dropLists > 0) { dropLists--; return void req.socket.destroy(); }
+      if (rest === root && redirectLists) {
+        res.writeHead(302, { location: `${base}/moved${rest}?limit=1` });
+        return res.end();
+      }
       if (rest === root) return send(200, { ok: true, [many]: [{ id: boxId, name: machineName, state }] });
       if (rest === `${root}/${boxId}` && req.method === "GET") return send(200, { ok: true, [one]: { id: boxId, name: machineName, state } });
       if (rest === `${root}/${boxId}` && req.method === "DELETE") {
@@ -85,6 +91,7 @@ beforeEach(async () => {
   rejectCredentials = false;
   serverError = false;
   dropLists = 0;
+  redirectLists = false;
   wakeOnResume = true;
   vi.stubEnv("BOX_TOKEN", undefined);
   vi.stubEnv("OMB_BOAT_API", `${base}/boat/api/v1`);
@@ -171,6 +178,19 @@ describe("included Boat computers", () => {
   it("verifies a key being saved against Boat only, never the relay", async () => {
     expect(await boat.verifyToken("box_new")).toEqual({ ok: true });
     expect(requests).toEqual([{ method: "GET", path: "/boat/api/v1/sandboxes", auth: "Bearer box_new" }]);
+  });
+
+  it("refuses a redirect while verifying a key, rather than follow it with the key", async () => {
+    redirectLists = true;
+    expect((await boat.verifyToken("box_new")).ok).toBe(false);
+    expect(requests.map((request) => request.path)).toEqual(["/boat/api/v1/sandboxes"]);
+  });
+
+  it("refuses a redirect on a Boat call such as listing computers, rather than follow it with the bearer", async () => {
+    redirectLists = true;
+    const listed = await boat.listManagedBoats({ box: { token: "box_own" } }, []);
+    expect(listed.problem).toBe("Could not reach boat.dev to list cloud computers — check your connection and refresh");
+    expect(requests.map((request) => request.path)).toEqual(["/boat/api/v1/sandboxes", "/boat/api/v1/sandboxes"]);
   });
 
   it("tells a revoked Boat key (boat_, or box_ from before v1) from something that is no Boat key", async () => {

@@ -1,4 +1,4 @@
-10141 bodies; each one not listed: saver
+10265 bodies; each one not listed: saver
 harness	{"opencodeGo":{"providerKeys":{"VENICE_API_KEY":"k"}}}
 harness	{"decider":{"enabled":false}}
 harness	{"decider":{"provider":"openrouter","openrouterModel":"a/b","openrouterApi":"decisions"}}
@@ -1471,6 +1471,8 @@ harness	{"hindsight":{"enabled":true},"privacy":{"usageData":"no"}}
 harness	{"hindsight":{"enabled":true},"features":{"threadTabs":true}}
 harness	{"hindsight":{"enabled":true},"features":{"suggestions":"more"}}
 harness	{"hindsight":{"enabled":true},"features":{"suggestions":"lots"}}
+harness	{"hindsight":{"enabled":true},"features":{"appWatch":"on"}}
+harness	{"hindsight":{"enabled":true},"features":{"appWatch":true}}
 harness	{"hindsight":{"enabled":true},"features":{"pointAndAsk":true}}
 harness	{"hindsight":{"enabled":true},"imageGen":{"maxPerTurn":2}}
 harness	{"hindsight":{"enabled":true},"imageGen":{"key":"k"}}
@@ -1488,6 +1490,8 @@ harness	{"profile":{"aboutMe":"x"},"privacy":{"usageData":"no"}}
 harness	{"profile":{"aboutMe":"x"},"features":{"threadTabs":true}}
 harness	{"profile":{"aboutMe":"x"},"features":{"suggestions":"more"}}
 harness	{"profile":{"aboutMe":"x"},"features":{"suggestions":"lots"}}
+harness	{"profile":{"aboutMe":"x"},"features":{"appWatch":"on"}}
+harness	{"profile":{"aboutMe":"x"},"features":{"appWatch":true}}
 harness	{"profile":{"aboutMe":"x"},"features":{"pointAndAsk":true}}
 harness	{"profile":{"aboutMe":"x"},"imageGen":{"maxPerTurn":2}}
 harness	{"profile":{"aboutMe":"x"},"imageGen":{"key":"k"}}
@@ -1505,6 +1509,8 @@ harness	{"profile":{"name":"n"},"privacy":{"usageData":"no"}}
 harness	{"profile":{"name":"n"},"features":{"threadTabs":true}}
 harness	{"profile":{"name":"n"},"features":{"suggestions":"more"}}
 harness	{"profile":{"name":"n"},"features":{"suggestions":"lots"}}
+harness	{"profile":{"name":"n"},"features":{"appWatch":"on"}}
+harness	{"profile":{"name":"n"},"features":{"appWatch":true}}
 harness	{"profile":{"name":"n"},"features":{"pointAndAsk":true}}
 harness	{"profile":{"name":"n"},"imageGen":{"maxPerTurn":2}}
 harness	{"profile":{"name":"n"},"imageGen":{"key":"k"}}
@@ -1522,6 +1528,8 @@ harness	{"profile":{},"privacy":{"usageData":"no"}}
 harness	{"profile":{},"features":{"threadTabs":true}}
 harness	{"profile":{},"features":{"suggestions":"more"}}
 harness	{"profile":{},"features":{"suggestions":"lots"}}
+harness	{"profile":{},"features":{"appWatch":"on"}}
+harness	{"profile":{},"features":{"appWatch":true}}
 harness	{"profile":{},"features":{"pointAndAsk":true}}
 harness	{"profile":{},"imageGen":{"maxPerTurn":2}}
 harness	{"profile":{},"imageGen":{"key":"k"}}
@@ -1540,6 +1548,8 @@ harness	{"privacy":{"usageData":false},"profile":{}}
 harness	{"privacy":{"usageData":false},"features":{"threadTabs":true}}
 harness	{"privacy":{"usageData":false},"features":{"suggestions":"more"}}
 harness	{"privacy":{"usageData":false},"features":{"suggestions":"lots"}}
+harness	{"privacy":{"usageData":false},"features":{"appWatch":"on"}}
+harness	{"privacy":{"usageData":false},"features":{"appWatch":true}}
 harness	{"privacy":{"usageData":false},"features":{"pointAndAsk":true}}
 harness	{"privacy":{"usageData":false},"imageGen":{"maxPerTurn":2}}
 harness	{"privacy":{"usageData":false},"imageGen":{"key":"k"}}
@@ -1558,6 +1568,8 @@ harness	{"privacy":{"usageData":"no"},"profile":{}}
 harness	{"privacy":{"usageData":"no"},"features":{"threadTabs":true}}
 harness	{"privacy":{"usageData":"no"},"features":{"suggestions":"more"}}
 harness	{"privacy":{"usageData":"no"},"features":{"suggestions":"lots"}}
+harness	{"privacy":{"usageData":"no"},"features":{"appWatch":"on"}}
+harness	{"privacy":{"usageData":"no"},"features":{"appWatch":true}}
 harness	{"privacy":{"usageData":"no"},"features":{"pointAndAsk":true}}
 harness	{"privacy":{"usageData":"no"},"imageGen":{"maxPerTurn":2}}
 harness	{"privacy":{"usageData":"no"},"imageGen":{"key":"k"}}
@@ -1617,6 +1629,38 @@ harness	{"features":{"suggestions":"lots"},"decider":{"enabled":true}}
 harness	{"features":{"suggestions":"lots"},"automaticRecovery":{"enabled":false}}
 harness	{"features":{"suggestions":"lots"},"opencodeGo":{"providerKeys":{"A_KEY":"k"}}}
 harness	{"features":{"suggestions":"lots"},"everyBotRules":"be kind"}
+harness	{"features":{"appWatch":"on"},"hindsight":{"enabled":true}}
+harness	{"features":{"appWatch":"on"},"profile":{"aboutMe":"x"}}
+harness	{"features":{"appWatch":"on"},"profile":{"name":"n"}}
+harness	{"features":{"appWatch":"on"},"profile":{}}
+harness	{"features":{"appWatch":"on"},"privacy":{"usageData":false}}
+harness	{"features":{"appWatch":"on"},"privacy":{"usageData":"no"}}
+harness	{"features":{"appWatch":"on"},"imageGen":{"maxPerTurn":2}}
+harness	{"features":{"appWatch":"on"},"imageGen":{"key":"k"}}
+harness	{"features":{"appWatch":"on"},"imageGen":{"provider":"custom"}}
+harness	{"features":{"appWatch":"on"},"videoGen":{"dailyUsd":5}}
+harness	{"features":{"appWatch":"on"},"videoGen":{"key":"k"}}
+harness	{"features":{"appWatch":"on"},"tts":{"voice":"v"}}
+harness	{"features":{"appWatch":"on"},"decider":{"enabled":true}}
+harness	{"features":{"appWatch":"on"},"automaticRecovery":{"enabled":false}}
+harness	{"features":{"appWatch":"on"},"opencodeGo":{"providerKeys":{"A_KEY":"k"}}}
+harness	{"features":{"appWatch":"on"},"everyBotRules":"be kind"}
+harness	{"features":{"appWatch":true},"hindsight":{"enabled":true}}
+harness	{"features":{"appWatch":true},"profile":{"aboutMe":"x"}}
+harness	{"features":{"appWatch":true},"profile":{"name":"n"}}
+harness	{"features":{"appWatch":true},"profile":{}}
+harness	{"features":{"appWatch":true},"privacy":{"usageData":false}}
+harness	{"features":{"appWatch":true},"privacy":{"usageData":"no"}}
+harness	{"features":{"appWatch":true},"imageGen":{"maxPerTurn":2}}
+harness	{"features":{"appWatch":true},"imageGen":{"key":"k"}}
+harness	{"features":{"appWatch":true},"imageGen":{"provider":"custom"}}
+harness	{"features":{"appWatch":true},"videoGen":{"dailyUsd":5}}
+harness	{"features":{"appWatch":true},"videoGen":{"key":"k"}}
+harness	{"features":{"appWatch":true},"tts":{"voice":"v"}}
+harness	{"features":{"appWatch":true},"decider":{"enabled":true}}
+harness	{"features":{"appWatch":true},"automaticRecovery":{"enabled":false}}
+harness	{"features":{"appWatch":true},"opencodeGo":{"providerKeys":{"A_KEY":"k"}}}
+harness	{"features":{"appWatch":true},"everyBotRules":"be kind"}
 harness	{"features":{"pointAndAsk":true},"hindsight":{"enabled":true}}
 harness	{"features":{"pointAndAsk":true},"profile":{"aboutMe":"x"}}
 harness	{"features":{"pointAndAsk":true},"profile":{"name":"n"}}
@@ -1642,6 +1686,8 @@ harness	{"imageGen":{"maxPerTurn":2},"privacy":{"usageData":"no"}}
 harness	{"imageGen":{"maxPerTurn":2},"features":{"threadTabs":true}}
 harness	{"imageGen":{"maxPerTurn":2},"features":{"suggestions":"more"}}
 harness	{"imageGen":{"maxPerTurn":2},"features":{"suggestions":"lots"}}
+harness	{"imageGen":{"maxPerTurn":2},"features":{"appWatch":"on"}}
+harness	{"imageGen":{"maxPerTurn":2},"features":{"appWatch":true}}
 harness	{"imageGen":{"maxPerTurn":2},"features":{"pointAndAsk":true}}
 harness	{"imageGen":{"maxPerTurn":2},"videoGen":{"dailyUsd":5}}
 harness	{"imageGen":{"maxPerTurn":2},"videoGen":{"key":"k"}}
@@ -1659,6 +1705,8 @@ harness	{"imageGen":{"key":"k"},"privacy":{"usageData":"no"}}
 harness	{"imageGen":{"key":"k"},"features":{"threadTabs":true}}
 harness	{"imageGen":{"key":"k"},"features":{"suggestions":"more"}}
 harness	{"imageGen":{"key":"k"},"features":{"suggestions":"lots"}}
+harness	{"imageGen":{"key":"k"},"features":{"appWatch":"on"}}
+harness	{"imageGen":{"key":"k"},"features":{"appWatch":true}}
 harness	{"imageGen":{"key":"k"},"features":{"pointAndAsk":true}}
 harness	{"imageGen":{"key":"k"},"videoGen":{"dailyUsd":5}}
 harness	{"imageGen":{"key":"k"},"videoGen":{"key":"k"}}
@@ -1676,6 +1724,8 @@ harness	{"imageGen":{"provider":"custom"},"privacy":{"usageData":"no"}}
 harness	{"imageGen":{"provider":"custom"},"features":{"threadTabs":true}}
 harness	{"imageGen":{"provider":"custom"},"features":{"suggestions":"more"}}
 harness	{"imageGen":{"provider":"custom"},"features":{"suggestions":"lots"}}
+harness	{"imageGen":{"provider":"custom"},"features":{"appWatch":"on"}}
+harness	{"imageGen":{"provider":"custom"},"features":{"appWatch":true}}
 harness	{"imageGen":{"provider":"custom"},"features":{"pointAndAsk":true}}
 harness	{"imageGen":{"provider":"custom"},"videoGen":{"dailyUsd":5}}
 harness	{"imageGen":{"provider":"custom"},"videoGen":{"key":"k"}}
@@ -1693,6 +1743,8 @@ harness	{"videoGen":{"dailyUsd":5},"privacy":{"usageData":"no"}}
 harness	{"videoGen":{"dailyUsd":5},"features":{"threadTabs":true}}
 harness	{"videoGen":{"dailyUsd":5},"features":{"suggestions":"more"}}
 harness	{"videoGen":{"dailyUsd":5},"features":{"suggestions":"lots"}}
+harness	{"videoGen":{"dailyUsd":5},"features":{"appWatch":"on"}}
+harness	{"videoGen":{"dailyUsd":5},"features":{"appWatch":true}}
 harness	{"videoGen":{"dailyUsd":5},"features":{"pointAndAsk":true}}
 harness	{"videoGen":{"dailyUsd":5},"imageGen":{"maxPerTurn":2}}
 harness	{"videoGen":{"dailyUsd":5},"imageGen":{"key":"k"}}
@@ -1711,6 +1763,8 @@ harness	{"videoGen":{"key":"k"},"privacy":{"usageData":"no"}}
 harness	{"videoGen":{"key":"k"},"features":{"threadTabs":true}}
 harness	{"videoGen":{"key":"k"},"features":{"suggestions":"more"}}
 harness	{"videoGen":{"key":"k"},"features":{"suggestions":"lots"}}
+harness	{"videoGen":{"key":"k"},"features":{"appWatch":"on"}}
+harness	{"videoGen":{"key":"k"},"features":{"appWatch":true}}
 harness	{"videoGen":{"key":"k"},"features":{"pointAndAsk":true}}
 harness	{"videoGen":{"key":"k"},"imageGen":{"maxPerTurn":2}}
 harness	{"videoGen":{"key":"k"},"imageGen":{"key":"k"}}
@@ -1729,6 +1783,8 @@ harness	{"tts":{"voice":"v"},"privacy":{"usageData":"no"}}
 harness	{"tts":{"voice":"v"},"features":{"threadTabs":true}}
 harness	{"tts":{"voice":"v"},"features":{"suggestions":"more"}}
 harness	{"tts":{"voice":"v"},"features":{"suggestions":"lots"}}
+harness	{"tts":{"voice":"v"},"features":{"appWatch":"on"}}
+harness	{"tts":{"voice":"v"},"features":{"appWatch":true}}
 harness	{"tts":{"voice":"v"},"features":{"pointAndAsk":true}}
 harness	{"tts":{"voice":"v"},"imageGen":{"maxPerTurn":2}}
 harness	{"tts":{"voice":"v"},"imageGen":{"key":"k"}}
@@ -1748,6 +1804,8 @@ harness	{"decider":{"enabled":true},"privacy":{"usageData":"no"}}
 harness	{"decider":{"enabled":true},"features":{"threadTabs":true}}
 harness	{"decider":{"enabled":true},"features":{"suggestions":"more"}}
 harness	{"decider":{"enabled":true},"features":{"suggestions":"lots"}}
+harness	{"decider":{"enabled":true},"features":{"appWatch":"on"}}
+harness	{"decider":{"enabled":true},"features":{"appWatch":true}}
 harness	{"decider":{"enabled":true},"features":{"pointAndAsk":true}}
 harness	{"decider":{"enabled":true},"imageGen":{"maxPerTurn":2}}
 harness	{"decider":{"enabled":true},"imageGen":{"key":"k"}}
@@ -1767,6 +1825,8 @@ harness	{"automaticRecovery":{"enabled":false},"privacy":{"usageData":"no"}}
 harness	{"automaticRecovery":{"enabled":false},"features":{"threadTabs":true}}
 harness	{"automaticRecovery":{"enabled":false},"features":{"suggestions":"more"}}
 harness	{"automaticRecovery":{"enabled":false},"features":{"suggestions":"lots"}}
+harness	{"automaticRecovery":{"enabled":false},"features":{"appWatch":"on"}}
+harness	{"automaticRecovery":{"enabled":false},"features":{"appWatch":true}}
 harness	{"automaticRecovery":{"enabled":false},"features":{"pointAndAsk":true}}
 harness	{"automaticRecovery":{"enabled":false},"imageGen":{"maxPerTurn":2}}
 harness	{"automaticRecovery":{"enabled":false},"imageGen":{"key":"k"}}
@@ -1786,6 +1846,8 @@ harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"privacy":{"usageData":"no"
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"threadTabs":true}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"suggestions":"more"}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"suggestions":"lots"}}
+harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"appWatch":"on"}}
+harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"appWatch":true}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"features":{"pointAndAsk":true}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"imageGen":{"maxPerTurn":2}}
 harness	{"opencodeGo":{"providerKeys":{"A_KEY":"k"}},"imageGen":{"key":"k"}}
@@ -1805,6 +1867,8 @@ harness	{"everyBotRules":"be kind","privacy":{"usageData":"no"}}
 harness	{"everyBotRules":"be kind","features":{"threadTabs":true}}
 harness	{"everyBotRules":"be kind","features":{"suggestions":"more"}}
 harness	{"everyBotRules":"be kind","features":{"suggestions":"lots"}}
+harness	{"everyBotRules":"be kind","features":{"appWatch":"on"}}
+harness	{"everyBotRules":"be kind","features":{"appWatch":true}}
 harness	{"everyBotRules":"be kind","features":{"pointAndAsk":true}}
 harness	{"everyBotRules":"be kind","imageGen":{"maxPerTurn":2}}
 harness	{"everyBotRules":"be kind","imageGen":{"key":"k"}}

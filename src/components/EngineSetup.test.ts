@@ -188,6 +188,27 @@ describe("install from Settings on the server", () => {
     expect(markup).toContain("npm install -g kimi-fixture");
   });
 
+  it("promises Check again without a restart, except for a Node.js the Windows app may not see until it starts again", () => {
+    const missing = npmEngine({ state: "unavailable", reason: "`kimi` CLI not found" }, false);
+    const windows = render({ ...missing, install: { ...missing.install, platform: "win32" } });
+    expect(windows).toContain("quit and reopen MausBot first");
+    expect(windows).not.toContain("No app restart needed");
+    const found = render({ ...missing, install: { ...missing.install, platform: "win32", server: { package: "kimi-fixture" } } });
+    for (const markup of [found, render({ ...missing, install: { ...missing.install, platform: "linux" } })]) {
+      expect(markup).toContain("No app restart needed");
+      expect(markup).not.toContain("quit and reopen");
+    }
+  });
+
+  it("says Claude's Windows install command runs in PowerShell, and nothing of it elsewhere", () => {
+    const claude = (platform: "win32" | "linux"): InstanceInfo => ({
+      ...instance({ state: "unavailable", reason: "`claude` CLI not found" }), instanceId: "claude", driverKind: "claudeAgent", displayName: "Claude",
+      install: { platform, command: { linux: "curl fixture | bash", win32: "irm fixture | iex" } },
+    });
+    expect(render(claude("win32"))).toContain("Run this in PowerShell.");
+    expect(render(claude("linux"))).not.toContain("PowerShell");
+  });
+
   it("offers the vendor's own build on a machine without Node.js, and drops the Node.js line", () => {
     const opencode = (server?: NonNullable<InstanceInfo["install"]>["server"]): InstanceInfo => ({
       ...instance({ state: "unavailable", reason: "`opencode` CLI not found" }),

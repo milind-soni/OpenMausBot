@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { CLOUD_COMPUTER_TOOLS } from "../cloud-computer-tools.ts";
 import { DATA_TOOLS } from "../data/tools.ts";
 import { EMAIL_TOOLS } from "../email/tools.ts";
-import { PHONE_TOOLS } from "../phones/tools.ts";
+import { DEVICE_TOOLS_ENV, PHONE_TOOLS } from "../phones/tools.ts";
 import { SPAWNED_PROXIES } from "../proxy-paths.ts";
 import { AGENTS_ENV_HEADER, TOOL_SHARE_HEADER } from "../routes/own-mcp-http-path.ts";
 import { cliDrops } from "../testing/cli-tool-drop.ts";
@@ -21,7 +21,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import { agentsToolList } from "./agents-mcp.ts";
 import { antigravityCliToolBudget } from "./antigravity-acp.ts";
 import { acpSessionMcpServers } from "./own-mcp-http.ts";
-import { sessionToolShares, withSessionToolShares, BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
+import { ownServerToolList, sessionToolShares, withSessionToolShares, BROWSER_CATALOG as BROWSER_TOOLS } from "./own-mcp-session-budget.ts";
 import { UNKNOWN_LIST_RESERVE } from "./session-tool-budget.ts";
 import { TOOL_LIST_SHARE_ENV } from "../tool-list-share.ts";
 import { acpMcpServers, type AcpMcpServer } from "./turn-mcp.ts";
@@ -156,6 +156,19 @@ describe("sharing out a session's budget", () => {
     const shares = shared.slice(0, 3).map((server) => toolListShare(envOf(server)[TOOL_SCHEMA_PROFILE_ENV]));
     expect(shares).toEqual(sessionToolShares([agentsList(CHIEF), catalog(BROWSER_TOOLS), catalog(DATA_TOOLS)], ANTIGRAVITY_CLI_TOOL_BUDGET).shares);
     expect(shared.slice(0, 3).map((server) => ("env" in server ? server.env.filter(({ name }) => name === TOOL_SCHEMA_PROFILE_ENV).length : 0))).toEqual([1, 1, 1]);
+  });
+
+  it("sizes the device server by the tools its mount names, not every phone tool", () => {
+    const device = (names?: string): AcpMcpServer => {
+      const server = harnessServer("device");
+      return names === undefined || !("env" in server) ? server : { ...server, env: [...server.env, { name: DEVICE_TOOLS_ENV, value: names }] };
+    };
+    expect(ownServerToolList(device("DESKTOP_GET_LOCATION"))!.map(({ name }) => name)).toEqual(["DESKTOP_GET_LOCATION"]);
+    expect(ownServerToolList(device(`${PHONE_TOOLS[0]!.name},DESKTOP_GET_LOCATION`))!.map(({ name }) => name)).toEqual([PHONE_TOOLS[0]!.name, "DESKTOP_GET_LOCATION"]);
+    expect(ownServerToolList(device(""))).toEqual([]);
+    expect(ownServerToolList(device())).toEqual(PHONE_TOOLS);
+    const shareOf = (server: AcpMcpServer) => toolListShare(envOf(withSessionToolShares([agentsServer(FULLEST), server], ANTIGRAVITY_CLI_TOOL_BUDGET)[0]!)[TOOL_SCHEMA_PROFILE_ENV]);
+    expect(shareOf(device("DESKTOP_GET_LOCATION"))).toBeGreaterThan(shareOf(device())!);
   });
 
   it("logs one line when the session cannot fit, by how much, and which servers it did not count", () => {

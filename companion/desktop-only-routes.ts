@@ -22,6 +22,7 @@ const TEST_HOOKS = "Test hooks only";
 const NOT_A_ROUTE = "Not a route of this server: another program's API that the server calls (Ollama, dweb, OpenCode, OpenRouter)";
 
 export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
+  "/api/chat-feedback": "Private preference review is offered by the desktop chat composer.",
   "/api/me": TEAM_CLOUD,
   "/api/me/welcome": TEAM_CLOUD,
   "/api/customers": "Self-hosted SDK customer administration",
@@ -247,6 +248,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/team-move-in/*": TEAM_CLOUD,
   "/api/team/*": TEAM_CLOUD,
   // Computer to Cloud
+  "/api/app-watch/:": CLOUD_LINK,
   "/api/bot-link/*": CLOUD_LINK,
   "/api/bot-moves/*": CLOUD_LINK,
   "/api/cloud-connections/*": CLOUD_LINK,

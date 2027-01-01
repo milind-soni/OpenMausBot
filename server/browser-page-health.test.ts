@@ -229,6 +229,51 @@ describe("reading a session's page health", () => {
     expect((await health.read("s", read, "t"))!.console.map((line) => line.text)).toEqual(["the bot's own"]);
   });
 
+  it("overlaps local diagnostics and leaves every cursor alone if a read fails", async () => {
+    const health = new PageHealthReader();
+    const { lists, read } = engine();
+    await health.read("s", read, "t");
+    lists.console.push({ type: "error", text: "still new" });
+    const calls: unknown[] = [];
+    const pending = health.read("s", async command => {
+      calls.push(command.action);
+      return command.action === "errors" ? null : read(command);
+    }, "t");
+    expect(calls).toEqual(["console", "errors", "requests"]);
+    expect(await pending).toBeNull();
+    expect((await health.read("s", read, "t"))?.console.map(line => line.text)).toEqual(["still new"]);
+  });
+
+  it.each(["local", "remote"] as const)("orders %s clears and keeps the cursor if clearing the console failed", async transport => {
+    const health = new PageHealthReader();
+    const { lists, read } = engine();
+    lists.console.push({ type: "error", text: "old" });
+    await health.read("s", read, "t");
+    const calls: unknown[] = [];
+    const pending = health.clear("s", async command => {
+      calls.push(command.action);
+      expect(command.clear).toBe(true);
+      return command.action === "console" ? null : read(command);
+    }, transport);
+    const started = calls.slice();
+    await pending;
+    expect(started).toEqual(transport === "local" ? ["console", "requests"] : ["console"]);
+    expect(calls).toEqual(["console", "requests"]);
+    lists.console.push({ type: "error", text: "new" });
+    expect((await health.read("s", read, "t"))?.console.map(line => line.text)).toEqual(["new"]);
+  });
+
+  it("stops reading the remote browser at the first missing answer", async () => {
+    const health = new PageHealthReader();
+    const calls: unknown[] = [];
+    const result = await health.read("s", async command => {
+      calls.push(command.action);
+      return null;
+    }, "t", false, undefined, "remote");
+    expect(calls).toEqual(["console"]);
+    expect(result).toBeNull();
+  });
+
   it("says nothing it does not know: a failed read is unknown, not empty", async () => {
     const health = new PageHealthReader();
     expect(await health.read("s", async () => null, "t")).toBeNull();

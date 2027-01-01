@@ -56,11 +56,13 @@ export const codeSaid = (look, names, cwd = null) => (look.goes ? [...codeLines(
 export const folderOf = (said) => (Array.isArray(said) ? said.find((line) => MARK.test(line)) : undefined);
 
 /** The lines of what would go now (`lines`, and `said` as `codeSaid` keeps them) that a yes (`agreed`) said nothing of. A
- * folder of the same name elsewhere is new, unless the yes is from before folders were marked. `room`: the most of a line a
- * card kept. */
-export function codeFresh({ lines, said }, agreed, room = Infinity) {
+ * folder of the same name elsewhere is new, unless the yes is from before folders were marked. A yes to older commits nobody
+ * had time to check holds for what a longer look finds in them. `folder`: as the lines call it. `room`: the most of a line
+ * a card kept. */
+export function codeFresh({ lines, said, folder }, agreed, room = Infinity) {
+  const unread = codeLines({ goes: true, unchecked: true }, { folder })[1].slice(0, room);
   const mark = said.find((line) => MARK.test(line)), elsewhere = mark !== undefined && agreed.some((line) => MARK.test(line)) && !agreed.includes(mark);
-  return lines.filter((_line, at) => (elsewhere && at === 0) || !agreed.includes(said[at].slice(0, room)));
+  return lines.filter((_line, at) => (elsewhere && at === 0) || !(agreed.includes(said[at].slice(0, room)) || (at === 1 && !elsewhere && agreed.includes(unread))));
 }
 
 /**
@@ -135,14 +137,14 @@ const READ_AT_MOST = 10;
  * code goes, by its id, its folder and what a yes agrees to of it (`codeSaid`), and `said`: the lines of what goes,
  * which come first, as `codeSaid` keeps them. `described`: My Cloud's own description; null when it did not answer in
  * time. `stuck(id)`: why a bot's code could not be carried there just now. `there(id)`: what My Cloud said of itself
- * when that code last could not go there.
- * @param {{ bots: Array<{ id: string, folder: string | null, cwd?: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, there?(id: string): unknown, t?(key: string, params?: Record<string, string | number>): string }} input
+ * when that code last could not go there. `moving`: a move asks, so nobody waits at a step.
+ * @param {{ bots: Array<{ id: string, folder: string | null, cwd?: string | null }>, source: Pick<CodeSource, "call">, described: unknown, name: string, stuck?(id: string): { why: string, params: Record<string, string> } | null, there?(id: string): unknown, moving?: boolean, t?(key: string, params?: Record<string, string | number>): string }} input
  */
-export async function codeForCloud({ bots, source, described, name, stuck = () => null, there = () => null, t = nativeText.englishText.t }) {
-  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], older = [], marks = [], until = lookUntil();
+export async function codeForCloud({ bots, source, described, name, stuck = () => null, there = () => null, moving = false, t = nativeText.englishText.t }) {
+  const working = bots.filter((bot) => bot.folder), goes = {}, stays = [], history = [], older = [], marks = [], until = moving ? undefined : lookUntil();
   if (!working.length || working.length > READ_AT_MOST) return { goes, lines: [], said: [] };
   for (const { id, folder, cwd } of working) {
-    const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: there(id) ?? CLOUD, until }).catch(() => ({ goes: false, why: "unread" }));
+    const look = described && !takesCode(described) ? { goes: false, why: "update" } : await lookAtCode({ botId: id, source, there: there(id) ?? CLOUD, until, moving }).catch(() => ({ goes: false, why: "unread" }));
     const names = { folder, from: null, place: name }, kept = look?.goes ? stuck(id) : null;
     if (look?.goes && !kept) {
       goes[id] = { folder, said: codeSaid(look, names, cwd) };
@@ -208,9 +210,7 @@ export function createCodeCarrier({ botId, id, source, target, refuse, called = 
     const agreed = kept.read()?.agreed;
     if (!look?.goes || !Array.isArray(agreed)) return;
     const at = cwd ?? await worksIn(from), names = { folder: (at && called(at)) || "" };
-    // A yes to older commits nobody had time to check holds for what the longer look of a move finds in them.
-    const unread = { goes: true, unchecked: true }, seen = look.history && agreed.includes(codeSaid(unread, names)[1]) ? unread : look;
-    const now = codeFresh({ lines: codeLines(seen, names, t), said: codeSaid(seen, names, at) }, agreed);
+    const now = codeFresh({ lines: codeLines(look, names, t), said: codeSaid(look, names, at), folder: names.folder }, agreed);
     if (now.length) throw refused({ now });
   };
   const looked = counted([source, target], async (from, to) => {

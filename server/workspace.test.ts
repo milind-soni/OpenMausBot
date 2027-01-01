@@ -508,6 +508,32 @@ describe("workspace", () => {
     expect(archive()).toBe("---\ntitle: Archive\n---\n- 2026-01-01 · kept for the record\n");
   });
 
+  it("places the moved marker before CRLF line endings when archiving Windows-edited entries", () => {
+    const now = new Date(2026, 9, 3, 12);
+    const lines = Array.from({ length: MEMORY_MAX_LINES }, (_, i) => `- 2026-09-01 · win fact ${i}`);
+    writeMemoryFile(BOT, `${lines.join("\r\n")}\r\n`);
+    const saved = updateMemory(BOT, { action: "append", text: "after crlf" }, { now });
+    expect(saved).toMatchObject({ ok: true, truncated: false, moved: ["- 2026-09-01 · win fact 0\r"] });
+    const archived = archive();
+    expect(archived).toContain("- 2026-09-01 · win fact 0 · moved 2026-10-03\r");
+    expect(archived).not.toContain("\r · moved");
+  });
+
+  it("keeps health and safety notes on continuation lines in active memory when making room", () => {
+    const now = new Date(2026, 9, 3, 12);
+    const lines = [
+      "- 2026-01-01 · Personal profile:",
+      "  Severe peanut allergy",
+      ...Array.from({ length: MEMORY_MAX_LINES - 2 }, (_, i) => `- 2026-09-01 · routine note ${i}`),
+    ];
+    writeMemoryFile(BOT, `${lines.join("\n")}\n`);
+    const saved = updateMemory(BOT, { action: "append", text: "latest note" }, { now });
+    expect(saved).toMatchObject({ ok: true, truncated: false, moved: ["- 2026-09-01 · routine note 0"] });
+    const current = readMemoryFile(BOT).text;
+    expect(current).toContain("- 2026-01-01 · Personal profile:\n  Severe peanut allergy");
+    expect(archive()).not.toContain("Severe peanut allergy");
+  });
+
   it("brings a file grown past the budget back within it on the next write, losing no line", () => {
     const now = new Date(2026, 9, 3, 12);
     const lines = Array.from({ length: MEMORY_MAX_LINES + 50 }, (_, i) => `- 2026-09-01 · fact ${i}`);
@@ -760,7 +786,7 @@ describe("workspace", () => {
   it("routes facts, procedures and short-lived notes to the right place, in both write modes", () => {
     for (const prompt of [memorySystemPrompt(BOT), memorySystemPrompt(BOT, { managedWrites: true })]) {
       expect(prompt).toContain("MEMORY.md is for facts that hold in every session");
-      expect(prompt).toContain("Write each one as a plain statement of fact, never as an instruction to yourself (an imperative is read back as a directive next session).");
+      expect(prompt).toContain("Write facts, not commands.");
       expect(prompt).toContain("MEMORY.md is for facts that hold in every session (who the person is, preferences that apply to every task, standing decisions)");
       expect(prompt).toContain("How to do one kind of task (its format, order, required fields or steps, and corrections of that output) belongs in that task's skill when you can write skills, never also here; without skill tools, in a memory/<topic>.md file.");
       expect(prompt).toContain("Anything stale within a week stays in the conversation.");

@@ -172,6 +172,45 @@ describe("a bot's settings on a team", () => {
   });
 });
 
+describe("a bot's working folder", () => {
+  const openFolder = vi.fn();
+  const folderRow = () => q('[data-bot-group="folder"]');
+  const openButton = () => q('[data-bot-action="open-folder"]');
+  const files = async (value: Bot) => { await draw(value); await click(row("files")); };
+
+  beforeEach(() => { openFolder.mockReset().mockResolvedValue("opened"); vi.stubGlobal("ogb", { openFolder }); });
+
+  it("opens from its row in the desktop app on this computer", async () => {
+    await files(bot({ cwd: "/projects/site" }));
+    expect(openButton()?.textContent).toBe("Open folder");
+    expect(openButton()?.getAttribute("title")).toBe("/projects/site");
+    await click(openButton());
+    expect(openFolder).toHaveBeenCalledWith("/projects/site");
+    expect(folderRow()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("says under the row what to do when the folder is gone", async () => {
+    openFolder.mockResolvedValue("missing");
+    await files(bot({ cwd: "/projects/site" }));
+    await click(openButton());
+    expect(folderRow()?.querySelector('[role="alert"]')?.textContent).toContain("Choose it again");
+  });
+
+  it("is not offered in a browser", async () => {
+    vi.stubGlobal("ogb", undefined);
+    await files(bot({ cwd: "/projects/site" }));
+    expect(openButton()).toBeNull();
+    expect(folderRow()?.textContent).toContain("Use its own");
+  });
+
+  it("is not offered in a window connected to another computer", async () => {
+    vi.stubGlobal("ogb", { openFolder, remoteClient: { active: true } });
+    await files(bot({ cwd: "/projects/site" }));
+    expect(openButton()).toBeNull();
+    expect(openFolder).not.toHaveBeenCalled();
+  });
+});
+
 describe("the model a member picks", () => {
   it("is the open conversation's, and so is the reasoning, until they use it everywhere", async () => {
     as(BOB, false);
