@@ -15,6 +15,11 @@ import type { RouteContext } from "./table.ts";
 
 const WAITING_CARD_KINDS: ReadonlySet<string> = new Set(["question", "approval", "password", "sign-in"]);
 
+export const CARD_WAITING_BODY = {
+  error: "a question, approval, sign-in or credential request is waiting in this conversation, so nothing was sent; answer it, then send again",
+  code: "card_waiting",
+};
+
 /** A question, approval, sign-in or credential request still open in this conversation, past any rows named in `skip`. */
 export const waitsOnCard = (messages: readonly Message[], skip?: ReadonlySet<string>): boolean =>
   messages.some((message) => {
@@ -45,7 +50,8 @@ function directAudience(auth: RouteContext["auth"], deps: BotMessageRouteDeps, b
   const readers = deps.speechReaders?.(threadId);
   if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
   const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
-  const detail = { botId, name: bot.name, threadId, title: task.title, people };
+  const onlyYou = !deps.speechReaders && deps.speechSingleOwner?.() === true;
+  const detail = { botId, name: bot.name, threadId, title: task.title, people, ...(onlyYou ? { onlyYou: true as const } : {}) };
   const audience = createHash("sha256").update(JSON.stringify([binding, purpose, detail, readers?.map(p => p.key)])).digest("hex");
   return { ...detail, audience, ...(paired ? { paired: true } : {}) };
 }

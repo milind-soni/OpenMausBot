@@ -1,6 +1,7 @@
-// No `reasoning` parameter is sent, and `provider.require_parameters` keeps the request on hosts that honour the
-// schema. Error bodies are never read into a message: they can echo the request.
-import type { BackendRequest, BackendResult, DeciderBackend, DeciderQuestion, OpenRouterApi } from "./types.ts";
+// A reasoning level goes out only when one is chosen (`decider.reasoning`); otherwise none is sent, and the gateway or the model decides.
+// `provider.require_parameters` keeps the request on hosts that honour the schema. Error bodies are never read into a message: they can
+// echo the request.
+import type { BackendRequest, BackendResult, DeciderBackend, DeciderQuestion, DeciderReasoning, OpenRouterApi } from "./types.ts";
 import { keySafeUrl } from "../provider-key-check.ts";
 import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 import { jevRequestBody, parseJevResponse, questionsFit, refusal } from "./jev.ts";
@@ -76,6 +77,14 @@ function keyChars(questions: Record<string, DeciderQuestion>): number {
   );
 }
 
+/** OpenRouter takes a level as `reasoning.effort`, and "none" there is its own switch for thinking off; an OpenAI-compatible server takes
+ * it flat as `reasoning_effort`, as OpenAI does. */
+export function reasoningParams(reasoning: DeciderReasoning | undefined, wire: "openrouter" | "openai"): Record<string, unknown> {
+  if (!reasoning || reasoning === "default") return {};
+  const effort = reasoning === "off" ? "none" : reasoning;
+  return wire === "openrouter" ? { reasoning: { effort } } : { reasoning_effort: effort };
+}
+
 /** An OpenAI-style chat request for strict JSON answers: shared with custom gateways that speak chat. */
 export function chatRequestBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string) {
   return {
@@ -96,8 +105,13 @@ export function chatRequestBody(state: unknown, questions: Record<string, Decide
   };
 }
 
-export function openrouterRequestBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string) {
-  return { ...chatRequestBody(state, questions, model), provider: { require_parameters: true } };
+export function reasoningBudget(effort?: DeciderReasoning): number {
+  return effort === "high" ? 4096 : effort === "medium" ? 2048 : effort === "low" ? 1024 : 0;
+}
+
+export function openrouterRequestBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string, reasoning?: DeciderReasoning) {
+  const chat = chatRequestBody(state, questions, model);
+  return { ...chat, max_tokens: chat.max_tokens + reasoningBudget(reasoning), ...reasoningParams(reasoning, "openrouter"), provider: { require_parameters: true } };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -143,7 +157,7 @@ async function decide(request: BackendRequest): Promise<BackendResult> {
       },
       body: JSON.stringify(decisions
         ? openrouterDecisionsBody(request.state, request.questions, asked)
-        : openrouterRequestBody(request.state, request.questions, asked)),
+        : openrouterRequestBody(request.state, request.questions, asked, request.reasoning)),
       signal: request.signal,
       // Never replay the key to wherever a redirect points.
       redirect: "error",

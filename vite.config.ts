@@ -5,6 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { ENTRY_PAGES } from "./shared/entry-pages.ts";
+import { pageFiles } from "./scripts/page-files.ts";
 import { DurationSequencer } from "./scripts/testing/duration-sequencer.ts";
 import { hostE2eOnly, portableE2eFiles } from "./scripts/testing/host-e2e.ts";
 import { hostTimeout, WAIT_TIMEOUT_MS } from "./server/testing/host-timeout.ts";
@@ -47,29 +48,13 @@ const include = [
 ];
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), entryPages()],
+  plugins: [react(), tailwindcss(), entryPages(), pageFiles()],
   build: {
     rollupOptions: {
       input: { index: page("./index.html"), ...Object.fromEntries(ENTRY_PAGES.map((name) => [name, page(`./${name}.html`)])) },
       output: {
         // Browsers run a module worker only when it is served as JavaScript, and web servers often have no type for .mjs.
         assetFileNames: ({ names }) => `assets/[name]-[hash]${names.some((name) => name.endsWith(".mjs")) ? ".js" : "[extname]"}`,
-        // A cold page fetched about 200 chunks before its first conversation, half of them under 5 KB: over HTTP/1.1
-        // that is a queue of round trips six at a time. Chunks under this size join a chunk loaded with them.
-        experimentalMinChunkSize: 10_000,
-        manualChunks(id) {
-          if (/[\\/]src[\\/]locales[\\/]en\.json$/.test(id)) return "locale-en";
-          if (!id.includes("node_modules")) return undefined;
-          if (/[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/.test(id)) return "vendor-react";
-          if (/[\\/]node_modules[\\/]lucide-react[\\/]/.test(id)) return "vendor-icons";
-          // Math stays in its own chunk, loaded only when a message has math (ChatMarkdown.tsx).
-          if (/[\\/]node_modules[\\/](katex|rehype-katex)[\\/]/.test(id)) return undefined;
-          if (/[\\/]node_modules[\\/](react-markdown|remark-|rehype-|micromark|mdast-|hast-|unist-|unified|vfile)[\\/]/.test(id)) return "vendor-markdown";
-          if (/[\\/]node_modules[\\/]ag-grid-(community|react)[\\/]/.test(id)) return "vendor-ag-grid";
-          if (/[\\/]node_modules[\\/](codemirror|@codemirror|@lezer)[\\/]/.test(id)) return "vendor-codemirror";
-          if (/[\\/]node_modules[\\/]@novnc[\\/]/.test(id)) return "vendor-novnc";
-          return undefined;
-        },
       },
     },
   },

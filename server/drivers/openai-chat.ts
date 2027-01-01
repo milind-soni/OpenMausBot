@@ -8,7 +8,7 @@ import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
 import { ChatToolSessionError, FIRST_TURN_START_GRACE_MS, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
-import { noteToolBudget } from "../tool-budgets.ts";
+import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
 import { conversationServerRank } from "../tool-usage.ts";
 import { modelContextWindow } from "../model-context-window.ts";
@@ -35,7 +35,7 @@ import { classifyContinuable, writeTurnHandoff } from "../turn-continuation.ts";
 import { KEY_REJECTED_REASON, keyRejected, noteKeyAccepted, noteKeyRejected, rejectsKey } from "../key-rejections.ts";
 import { ERROR_BODY_LIMIT_BYTES, FETCH_LIMIT_MS, fetchPastLimit, prepareChatModel, readBoundedJson, readBoundedText, JSON_BODY_LIMIT_BYTES } from "./openai-chat-fetch.ts";
 import { createContextRoom, createTextTrimTracker, CUT_OFF_NOTE, cutOffMessage, serverOutOfRoom } from "./chat-context-room.ts"; import { dispatchToolBatch } from "./chat-parallel-tools.ts"; import { localServerTurn } from "./local-server-queue.ts";
-import { announcesAction } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
+import { shouldNudge } from "./chat-announcement.ts"; import { shellOff } from "./shell-off.ts"; import { liveMaxTurnToolCalls } from "../config-switches-live.ts";
 export interface OpenAIChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string | ChatContentPart[] | null;
@@ -127,7 +127,7 @@ interface RuntimeOptions<Config> {
   servedModel?: (model: string) => Promise<string>;
   /** Smaller models announce a step and end the turn without calling a tool; such a reply gets a nudge, at most three
    * per turn and each only after tool progress since the last. */
-  nudgeAnnouncedAction?: boolean;
+  nudgeAnnouncedAction?: boolean | ((reply: string, guidance?: string) => boolean);
   /** A model on this machine or network: read a tool call it wrote as text, stop it repeating itself, and send it back
    * to fix a failed call instead of ending the turn on it. */
   localModel?: boolean;
@@ -742,7 +742,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               stopReason = "tool_error";
               throw new ChatProtocolError(toolFailureMessage(failedCalls, denials.filter((name) => name !== ASK_USER_TOOL), repliedBeforeFailure));
             }
-            if (options.nudgeAnnouncedAction && tools.definitions.length && announcesAction(completion.text)) {
+            if (tools.definitions.length && shouldNudge(options.nudgeAnnouncedAction, completion.text, turn.recalled)) {
               if (nudges >= MAX_ANNOUNCEMENT_NUDGES) {
                 stopReason = "incomplete_action";
                 throw new ChatProtocolError(`Stopped after ${MAX_ANNOUNCEMENT_NUDGES} announcement nudges without a verified final answer. Earlier operations may have taken effect; inspect their state and continue only the remaining work.`);
@@ -912,7 +912,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         active.delete(turn.threadId);
         emit({ ...base(turn.threadId, turnId), type: "turn.completed", ok, stopReason, cost: null,
           ...(hasUsage && (options.includeUsageInCompleted || seenCalls.size) ? { usage } : {}),
-          ...(denials.length ? { denials } : {}),
+          ...(denials.length ? { denials } : {}), ...customAmong(tools?.failedToStart ?? [], turn.integrations?.custom),
         });
         resolveDone();
       }
@@ -947,7 +947,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         queueing: true,
         ...(options.tools !== false ? { askTool: { kind: "native" as const, name: ASK_USER_TOOL } } : {}),
         guestTurns: "confined" },
-      sendTurn,
+      ...(options.tools !== false ? { connectsUrlMcp: (_name: string, server: { url: string }) => connectsItself(server.url) } : {}), sendTurn,
       interruptTurn: async (threadId, turnId) => {
         const turn = active.get(threadId);
         if (!turn || (turnId && turn.turnId !== turnId)) return;

@@ -321,6 +321,7 @@ WorkingDirectory=/home/maus
 Environment=HOME=/home/maus
 Environment=PATH=/home/maus/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/home/maus/.local/bin/openmausbot serve --tunnel
+OOMPolicy=continue
 Restart=always
 RestartPreventExitStatus=78
 RestartSec=5
@@ -335,6 +336,17 @@ journalctl -u openmausbot -f            # the server's log, including "tunnel: l
 ```
 
 Use `--tailscale` instead of `--tunnel` for path C. A service is not a terminal, so `serve` writes no pairing code into the journal; mint one with `npx openmausbot pair` when you need it. Docker (path B) restarts on its own (`restart: unless-stopped`).
+
+**Existing systemd services.** Run `npx openmausbot doctor --host` on the server.
+It warns if the loaded `openmausbot.service` uses `OOMPolicy=stop` or `kill`.
+With either setting, systemd can stop the whole service when Linux kills a
+child process that runs out of memory. To keep the other processes running,
+add `OOMPolicy=continue` under `[Service]` in the unit or a drop-in. Run
+`sudo systemctl daemon-reload` and check the effective setting with
+`systemctl show openmausbot.service --property=OOMPolicy`.
+
+This setting leaves command memory use uncapped. Linux can still kill the
+server itself under memory pressure.
 
 **A start that stops and asks for a choice (exit code 78).** The unit above does not start it again
 (`RestartPreventExitStatus=78`), and neither does the unit the Podman installer writes. Docker Compose has no setting

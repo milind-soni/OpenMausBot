@@ -7,13 +7,14 @@ import { z } from "zod";
 import { RUN_STEP_MARK } from "../../shared/skill-burger/layers.ts";
 import type { WorkflowStep } from "../../shared/skill-burger/format.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { applyEditWithTargets, editSchema, editUndo } from "./edit.ts";
+import { applyEditWithTargets, createEditUndo, editSchema } from "./edit.ts";
 import { createExecutors, type ExecutorContext } from "./executors.ts";
 import { createRunHistory } from "./history.ts";
 import { createRunStates } from "./run-state.ts";
 import { resumeRun, startRun, type RunDeps, type RunEnvelope, type StepExecutors, type StepResult } from "./runner.ts";
 import { createScriptBurgers, type ScriptTurn } from "./script/burger.ts";
 import { createScriptRuns } from "./script/state.ts";
+import { skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, replaceWorkflowSkill, workflowSkillListed } from "./store.ts";
 import { burgerTurn, type BurgerHostDeps, type CallingTurn } from "./turn-host.ts";
 
@@ -98,6 +99,7 @@ export function createSkillBurgerRuns(deps: {
   const scriptRuns = createScriptRuns(join(deps.dataDir, "skill-burger-scripts"));
   const scripts = createScriptBurgers(scriptRuns);
   const history = createRunHistory(join(deps.dataDir, "skill-burger-runs"));
+  const editUndo = createEditUndo(deps.root ?? skillsLibraryRoot());
   const open = new Map<string, Set<string>>();
   const runDeps = (turn: BurgerTurn, signal: AbortSignal): RunDeps => ({
     exec: deps.executors?.(turn) ?? createExecutors({ botId: turn.botId, cwd: turn.cwd, internal: turn.internal, ...(turn.connected ? { connected: turn.connected } : {}), ...(turn.desk ? { desk: turn.desk } : {}) }),
@@ -124,11 +126,11 @@ export function createSkillBurgerRuns(deps: {
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
       if (!found) {
         const listed = workflowSkillListed(turn.botId, parsed.data.name, deps.root);
-        const script = listed === true ? null : deps.scripts?.(turn.botId, parsed.data.name) ?? null;
-        if (listed !== false && !script) {
+        if (listed !== false) {
           return json(res, 422, { error: "The saved workflow could not be verified. Check the skill library before running it again." });
         }
         // A script Skill Burger: a skill of this bot's whose references/script.md holds an approved program.
+        const script = deps.scripts?.(turn.botId, parsed.data.name);
         if (!script) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
         if ("error" in script) return json(res, 422, { error: script.error });
         deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });

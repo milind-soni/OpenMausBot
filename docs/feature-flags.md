@@ -16,7 +16,7 @@ Stop that server (or quit the app if it runs the server), back up the file, merg
 only the keys you want into its existing `features` object, then start it again.
 Keep the other configuration, including engine instances and credentials.
 
-For example, this enables the shared skills library while leaving automatic
+For example, this enables the shared skills library while switching automatic
 skill review off:
 
 ```json
@@ -44,8 +44,9 @@ text and extra work can increase token usage.
 | Key under `features` | Default | Effect | Work or cost to consider |
 | --- | --- | --- | --- |
 | `skillAuthoring` | On | Lets bots draft skills for review. | Drafting uses the bot's engine; this is separate from automatic skill review. |
-| `skillReview` | Off | Reviews a conversation after `skillReviewSteps` tool steps and updates learned skills; words in a message (such as "no", "stop" or "remember") never start one; also requires `skillAuthoring`. The review can list, search and read skills before it writes, and patches an existing skill instead of adding a duplicate. It has no shell, files or network. A routine's run can start a review too, at most once a day per routine and only when a tool in the run failed twice and then worked; no one watches a routine, so that review only proposes its changes for the owner to confirm. While on, a person can also ask for a review of one conversation now: **Review this now** in the chat's ⋯ menu, or `/refine [what to look at]` as a message, which goes to the review instead of the bot. The chat shows that it started and then its result: each change with Undo, or one line saying there was nothing to change. It runs once the bot finishes its turn, joins one already running, and goes through the same checks. | Background model calls, up to five per review when it looks skills up. `skillReviewSteps` sets the interval. |
+| `skillReview` | On | Reviews a conversation after `skillReviewSteps` tool steps and updates learned skills; words in a message (such as "no", "stop" or "remember") never start one; also requires `skillAuthoring`. The review can list, search and read skills before it writes, and patches an existing skill instead of adding a duplicate. It has no shell, files or network. A routine's run can start a review too, at most once a day per routine and only when a tool in the run failed twice and then worked; no one watches a routine, so that review only proposes its changes for the owner to confirm. While on, a person can also ask for a review of one conversation now: **Review this now** in the chat's ⋯ menu, or `/refine [what to look at]` as a message, which goes to the review instead of the bot. The chat shows that it started and then its result: each change with Undo, or one line saying there was nothing to change. It runs once the bot finishes its turn, joins one already running, and goes through the same checks. | Background model calls, up to five per review when it looks skills up. `skillReviewSteps` sets the interval. |
 | `showToolCalls` | Off | Shows individual tool runs in the transcript. | Display option; it does not start tool runs. |
+| `inlinePages` | On | A page a bot makes sits in its reply, as tall as its content and with no card around it, and the bot can have the server draw it once, unshown, before it shows it. `false` puts each new page in a preview card. Pages in rooms and in chats that work from outside drives always come in a card, and pages made earlier keep theirs. | A check draws the page in a headless Chrome on the server, one at a time, and sends the bot a picture, which uses tokens. A server without Chrome says it can't check, and the page can still be shown. |
 | `browser` | On | Makes the built-in browser available, subject to engine and bot settings. | Browser work and the model turns using it still have their usual costs. |
 | `sharedComputers` | Single-owner lending only | Controls ordinary server lending; the bots' home has separate rules below. | Ordinary lending asks for consent; making a server home uses the home workflow. |
 | `claudeUserMcp` | Off | Claude bots also load this machine's personal Claude Code MCP servers. | Adds tools and may start those servers; their tools can consume tokens or contact services. |
@@ -58,6 +59,7 @@ text and extra work can increase token usage.
 | `acpPlanLines` | Off | Shows an ACP agent's plan as activity lines. | Each emitted line counts as a tool call wherever tool calls are counted; environment override below. |
 | `agentsToolBridge` | Off, except eligible local-model turns | Lists a smaller tool catalog with `find_tool` and `use_tool`. | Tool lookup can add model calls; smaller initial context is not a guaranteed saving. See [Agents tool bridge](agents-tool-bridge.md) for eligibility and measurements. |
 | `savedSteps` | On | Allows saving and repeating computer tasks from their steps on a supported host. | Currently requires a Mac server. Enabling it does not add host support. |
+| `automationCanvas` | Off | Adds Open as canvas to an automation's panel: its trigger, bot and results as connected steps, with the newest run's result on them. Settings → Features has the switch. | Off hides the canvas whole; the automations themselves are unchanged. The simple team layout has no canvas. |
 | `teamLayout` | On | On a Team Cloud, Simple mode shows one list of bots, group chats and people, opens each bot on the person's own chat, and puts one Share or Private button over it. `false` brings back the earlier layout for everyone on that team. | Display option; other servers don't report it. |
 | `usbPhoneTakeover` | Off | Shows the server's USB Android phone live in the Screen panel and lets a person take it over from the bots. | Not offered on a Cloud home or a hosted workspace. The first use downloads the scrcpy server (734 KB) from GitHub. |
 
@@ -106,6 +108,8 @@ own lending rules; this flag is not a universal pause control. See
 | --- | --- | --- |
 | `skillReviewSteps` | `10` | Integer from `3` to `100`: tool steps in a conversation between automatic reviews. Does not turn review on by itself. |
 | `shareLearnedSkills` | `"ask"` when the library is enabled; otherwise effectively `"off"` | `"off"`, `"ask"`, or `"auto"`: whether to share a learned skill through the library. Requires `skillsLibrary`; setting `"auto"` changes the sharing decision, not the skill-review switch. |
+| `suggestions` | `"off"` | `"off"`, `"fewer"` (at most 2 a week), `"normal"` (1 a day) or `"more"` (3 a day): how often bots bring up useful things from your own chats. Anything but `"off"` makes background AI calls on the account of the bot whose chat is read. Personal installs and personal Clouds only; also Settings → Features → Suggestions from your bots. |
+| `appWatch` | `"off"` | `"off"` or `"on"`: bots watch the mail account you let them watch and tell you what matters, and follow up on the emails they sent, with a reply you can send from the message. `"on"` starts no watch by itself. It reads the connected mail account and makes background AI calls on the account of the bot that watches it or sent the email. Personal installs and personal Clouds only; also Settings → Features → Watch apps for me. See [Bot memory](memory.md#watching-an-app). |
 
 ## Environment overrides
 

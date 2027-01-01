@@ -121,7 +121,7 @@ const envelope = (decision: Record<string, string>) =>
 const settled = (replyText: string): GoalStepResult => ({ ran: true, replyText, outcome: "settled" });
 
 /** Drives the real loop with scripted steps; a step that runs counts one turn, as a claimed member turn does. */
-function goalRun(options: { solo?: boolean; members?: Array<{ id: string; name: string }>; steps: Array<GoalStepResult | ((call: number) => GoalStepResult)>; cancelAfter?: number }) {
+function goalRun(options: { solo?: boolean; members?: Array<{ id: string; name: string }>; steps: Array<GoalStepResult | ((call: number) => GoalStepResult)>; cancelAfter?: number; awaitsOwner?: boolean }) {
   const members = options.members ?? [{ id: "solo-id", name: "Solo" }];
   const run = { goal: "Get every test passing", turnCount: 0, maxTurns: GROUP_GOAL_MAX_TURNS, finished: false };
   const calls: Array<{ bot: string; coordinator: boolean; instructions: string }> = [];
@@ -134,6 +134,7 @@ function goalRun(options: { solo?: boolean; members?: Array<{ id: string; name: 
     members,
     solo: options.solo,
     cancelled: () => cancelled,
+    awaitsOwner: () => options.awaitsOwner === true,
     current: (id) => members.find((member) => member.id === id),
     step: async (bot, coordinator, instructions) => {
       calls.push({ bot: bot.id, coordinator, instructions });
@@ -201,6 +202,13 @@ describe("one goal-run loop for a room and a one-on-one chat", () => {
     expect(goal.calls).toHaveLength(2);
     expect(goal.progress).toContain("Solo's turn did not settle (provider failed) — retrying once.");
     expect(goal.finished).toEqual([{ status: "failed", detail: "Solo could not complete the coordination step — exit 1." }]);
+  });
+
+  it("does not start a turn again that only the owner can let through", async () => {
+    const goal = goalRun({ solo: true, awaitsOwner: true, steps: [{ ran: true, replyText: "", outcome: "provider_failed", stopReason: "Not logged in" }] });
+    await goal.done;
+    expect(goal.calls).toHaveLength(1);
+    expect(goal.finished).toEqual([{ status: "failed", detail: "Solo could not complete the coordination step — Not logged in." }]);
   });
 
   it("never takes a reply without a valid marker as done", async () => {

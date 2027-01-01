@@ -38,6 +38,16 @@ describe("POST /api/cloud-send/arrived", () => {
     expect(told).toEqual(["de"]);
   });
 
+  it("names each bot that is live here now, and an app from before it did so names none", async () => {
+    const { ask, deps } = cloud();
+    const landed: string[] = [];
+    (deps as { landed?: (id: string) => void }).landed = (id) => { landed.push(id); };
+    expect((await ask({ v: 1, computer: "MacBook Air", webhooks: [] })).status).toBe(200);
+    expect(landed).toEqual([]);
+    expect((await ask({ v: 1, computer: "MacBook Air", webhooks: [], bots: ["scout", "ada"] })).status).toBe(200);
+    expect(landed).toEqual(["scout", "ada"]);
+  });
+
   it("keeps the computer the bots came from, and each webhook's bot says its new address is on its card, once", async () => {
     const { dataDir, lines, ask } = cloud();
     expect(await ask({ v: 1, computer: "MacBook Air", webhooks: ["w1", "w2", "w9"] })).toEqual({ status: 200, body: { v: 1, told: 1 } });
@@ -117,6 +127,7 @@ describe("POST /api/cloud-send/automations-off", () => {
       calls: () => ({ list: () => of("call").map(({ id: call, value }) => ({ id: call, nextRunAt: value ? 1 : null })), switchOff: (call: string) => { on.set(`call:${call}`, false); return true; } }),
       webhooks: () => ({ list: () => of("webhook").map(({ id: hook, value }) => ({ id: hook, enabled: value })), update: turnOff("webhook") }),
       appEvents: () => ({ list: () => of("app-event").map(({ id: trigger, value }) => ({ id: trigger, enabled: value })), update: turnOff("app-event") }),
+      appWatch: () => null,
       waits: () => null,
     } as unknown as MoveAutomations;
     return { on, deps };
@@ -135,6 +146,13 @@ describe("POST /api/cloud-send/automations-off", () => {
       .toEqual({ handled: true, status: 200, body: { v: 1, off: ["routine:a1", "call:a2", "webhook:a3", "app-event:a4"] } });
     expect(Object.fromEntries(on)).toEqual({ "routine:a1": false, "routine:b1": true, "call:a2": false, "webhook:a3": false, "app-event:a4": false, "routine:c1": true, "routine:a5": false });
     expect((await ask(deps, { v: 1, keys: ["routine:a1"] })).body, "asked again after a crash: nothing else changes").toEqual({ v: 1, off: [] });
+  });
+
+  it("stops what a bot watches and follows, by its bot, and only for the bots named", async () => {
+    const { deps } = automations(), off: string[] = [];
+    deps.appWatch = () => ({ switches: () => ["scout", "pip"], switchOff: (botId) => { off.push(botId); } });
+    expect((await ask(deps, { v: 1, keys: ["app-watch:scout", "app-watch:gone"] })).body).toEqual({ v: 1, off: ["app-watch:scout"] });
+    expect(off).toEqual(["scout"]);
   });
 
   it("only from My Cloud's owner, only by key, only POST", async () => {

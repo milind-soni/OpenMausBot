@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal } from "./trial-credit.ts";
+import { creditComesBack, TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal } from "./trial-credit.ts";
 import { trialCreditKind } from "../shared/trial-credit.ts";
 
 /** The relay's error body as the Admin writes it (server/cloud-credit.ts `error`): its code first. */
@@ -16,6 +16,17 @@ describe("the trial Claude credit's refusal", () => {
     expect(trialCreditRefusal(429, relay("trial_credit_paused", "Claude credit is paused for now.", "rate_limit_error"))).toBe("paused");
     expect(trialCreditRefusal(429)).toBe("paused");
     expect((["used_up", "ended", "too_low", "paused"] as const).map(trialCreditEnds)).toEqual([true, true, false, false]);
+  });
+
+  it("reads a plan's credit the same way, and that it comes back", () => {
+    for (const [status, code, reason] of [[402, "plan_credit_used_up", "used_up"], [402, "plan_credit_unavailable", "ended"], [400, "plan_credit_too_low", "too_low"]] as const) {
+      const body = relay(code, "Your $20 of Claude credit for this month is used up. It renews on 21 Nov."), line = `upstream HTTP ${status}: It renews on 21 Nov. (${code})`;
+      expect(trialCreditRefusal(status, body)).toBe(reason);
+      expect(trialCreditFailure(line)).toBe(reason);
+      expect(creditComesBack(body) && creditComesBack(line)).toBe(true);
+      expect(trialCreditRefusal(500, body)).toBeNull();
+    }
+    for (const code of ["trial_credit_used_up", "trial_credit_ended", "invalid_api_key"]) expect(creditComesBack(relay(code, "x"))).toBe(false);
   });
 
   it("never ends the credit on a refusal without the relay's own code: a proxy's page, an upstream's words, or a status alone", () => {

@@ -4,7 +4,11 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
+// @ts-expect-error Electron's dependency-free JavaScript is tested here too.
+import { planFiles } from "../electron/cloud-send-kinds.mjs";
+import { listBotFiles } from "./cloud-send-files.ts";
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
+import { movedOf, recordCame } from "./move-files-came.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
@@ -98,6 +102,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect([...privacy.bots]).toEqual(["bobs-own"]);
     expect(omittedAsTeamPrivate("workspaces/bobs-own/MEMORY.md", privacy)).toBe(true);
     expect(omittedAsTeamPrivate("person-inbox.json", privacy)).toBe(true);
+    for (const name of ["workflows.sqlite", "workflows.sqlite-wal", "workflows.sqlite-shm", "workflows.sqlite-journal"]) {
+      expect(omittedAsTeamPrivate(name, privacy)).toBe(true);
+    }
     const attachments = teamPrivateAttachments(root, join(root, "messages.db"), privacy);
     expect([...attachments].sort()).toEqual(["bobs.png", "unsent.png"]);
     expect(omittedAsTeamPrivate("attachments/bobs.png", { ...privacy, attachments })).toBe(true);
@@ -114,9 +121,28 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     for (const path of ["bots/bobs-own/data.duckdb", "bots/bot/data.duckdb", "bots/bot/data.duckdb.wal"]) expect(omittedAsTeamPrivate(path, privacy), path).toBe(true);
     expect(omittedAsTeamPrivate("bots/bot/SOUL.md", privacy)).toBe(false);
     expect(omittedAsTeamPrivate("peoplesoft/x", privacy)).toBe(false);
+    for (const path of ["move-files", "move-files/bot.ndjson"]) expect(omittedAsTeamPrivate(path, privacy), path).toBe(true);
+    for (const path of ["move-files-2/x", "workspaces/bot/move-files/plan.md"]) expect(omittedAsTeamPrivate(path, privacy), path).toBe(false);
     for (const kept of ["events/bob-chat.ndjson", "native/bob-chat.ndjson", `memory-journal/bot--member-${BOB}.ndjson`]) expect(omittedAsTeamPrivate(kept, privacy), kept).toBe(true);
     for (const shared of ["events/main.ndjson", "native/main.ndjson", "memory-journal/bot.ndjson", "memory-journal/bot--room-room.ndjson"]) expect(omittedAsTeamPrivate(shared, privacy), shared).toBe(false);
     expect(withoutTeamPrivate([{ id: "bot", tasks: [{ threadId: "main" }, { threadId: "bob-chat" }] }, { id: "bobs-own", tasks: [] }], privacy)).toEqual([{ id: "bot", tasks: [{ threadId: "main" }] }]);
+  });
+
+  it.each([["broken", "{ broken"], ["missing", null], ["filled by an older version", JSON.stringify(Object.fromEntries(Array.from({ length: 50_000 }, (_, n) => [`t${n}`, BOB])))]])("leaves out every bot conversation without an owner on record while that record is %s", (_name, text) => {
+    const root = directory();
+    teamData(root);
+    if (text === null) rmSync(join(root, "thread-starters.json")); else writeFileSync(join(root, "thread-starters.json"), text);
+    const { threads } = teamPrivateThreads({ starters: join(root, "thread-starters.json"), registry: readRegistryFolder(root) }, { OMB_CLOUD_ROLE: "team" })!;
+    for (const threadId of ["main", "bob-chat", "bobs-own-main", "bobs-inbox"]) expect(threads.has(threadId), threadId).toBe(true);
+    expect(threads.has("room-thread")).toBe(false);
+  });
+
+  it("leaves out what was opened while a start waited, also when the record itself is good again", () => {
+    const root = directory();
+    teamData(root);
+    json(join(root, "thread-starters.json.waiting"), { main: BOB });
+    const { threads } = teamPrivateThreads({ starters: join(root, "thread-starters.json"), registry: readRegistryFolder(root) }, { OMB_CLOUD_ROLE: "team" })!;
+    expect([...threads].sort()).toEqual(["bob-chat", "bobs-inbox", "bobs-own-main", "main"]);
   });
 
   it("leaves out the routines that live in a member's private chat and every run that names one", () => {
@@ -190,5 +216,30 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect(textOf(join(home.data, "bots", "bot", "data.duckdb"))).toBe("team tables");
     expect(textOf(join(home.data, "bots", "bobs-own", "data.duckdb"))).toBe("Bob's own tables");
     expect(table(join(home.data, "messages.db"), "SELECT thread_id AS id FROM messages").map((row) => row.id).sort()).toEqual(["bob-chat", "bobs-inbox", "main", "outside-thread", "room-thread"]);
+  }, 60_000);
+
+  it("leaves out the record of moved files, which names those of private chats: a restored team keeps both of a file that differs", async () => {
+    /** What a bot coming back does with its newer plan where `data` was restored. */
+    const comesBack = async (data: string) => {
+      const path = "task-workspaces/bot/main/plan.md", came = movedOf(data, "bot").came;
+      const there = (await listBotFiles(data, ["bot"])).map((held) => (came.has(held.path) ? { ...held, came: came.get(held.path)! } : held));
+      expect(there.map((held) => held.path)).toContain(path);
+      return planFiles([{ path, size: 5, sha256: "f".repeat(64) }], new Map(there.map((held) => [held.path, held])), {}, "Studio", new Set(["bot"])).map(({ to, mode }: { to: string; mode: string }) => ({ to, mode }));
+    };
+    const moved = async () => {
+      const root = directory();
+      teamData(root);
+      for (const held of await listBotFiles(root, ["bot"])) recordCame(root, "bot", held.path, held.sha256);
+      expect(textOf(join(root, "move-files", "bot.ndjson"))).toContain("bob-chat/draft.md");
+      return root;
+    };
+    process.env.OMB_CLOUD_ROLE = "team";
+    const team = (await exported(await moved())).data;
+    expect(existsSync(join(team, "move-files"))).toBe(false);
+    expect(await comesBack(team)).toEqual([{ to: "task-workspaces/bot/main/plan (Studio).md", mode: "new" }]);
+
+    // A person's own backup carries it, so there the older one is still known to be untouched.
+    process.env.OMB_CLOUD_ROLE = "home";
+    expect(await comesBack((await exported(await moved())).data)).toEqual([{ to: "task-workspaces/bot/main/plan.md", mode: "replace" }]);
   }, 60_000);
 });

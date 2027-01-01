@@ -245,6 +245,9 @@ export interface SignedInSessionResponse {
   expiresAt: number;
   via: "bearer" | "cookie" | "ticket";
   environmentId: string;
+  /** Who is signed in, the same each time they sign in to this server. A device paired by code where nothing else says whose
+   * it is counts as a person of its own until it is paired again. Absent: a server from before this. */
+  person?: string;
   email?: string;
   owner?: string;
   hosted?: true;
@@ -301,6 +304,8 @@ export interface RoomUpdateResponse {
 
 /** POST /api/bots/:id/tasks (201) and its fork, and PATCH /api/bots/:id/tasks/:threadId. */
 export interface TaskResponse {
+  /** The supplied replacement was applied to this conversation only. */
+  replacementApplied?: true;
   bot: WireBot;
   task: WireTask;
 }

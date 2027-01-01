@@ -483,7 +483,8 @@ it("carries an OpenCode bot at its usage limit on with the bot's own backup, and
       const rows = await messages();
       const followUp = rows.findLastIndex((message) => message.role === "user" && message.text === "try again");
       expect(rows.slice(followUp + 1).filter((message) => message.role === "bot" && message.kind === "text"), "the backup answers the follow-up too")
-        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true })]);
+        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true, ranOn: backup })]);
+      expect(rows.slice(0, followUp).findLast((message) => message.role === "bot" && message.kind === "text"), "the refused message's reply names the backup").toMatchObject({ ranOn: backup });
       expect(serverLog()).not.toContain("switch-refused");
       evidence.push({ messages: await messages() });
     });
@@ -513,4 +514,20 @@ it("moves an OpenCode bot whose refused turn had already run a tool to its own b
       expect(backupPrompts()).toHaveLength(1);
       evidence.push({ messages: await messages() });
     });
+}, 90_000);
+
+it("reaches the second provider when the first backup is signed out and removed from the eligible list", async () => {
+  await withRecoveryFixture({ enabled: false, backupFails: true, codexBackup: true }, async ({ api, control, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Two backups");
+    const threadId = bot.activeTaskId;
+    const healthy = { instanceId: "codex", model: "gpt-fake-default" };
+    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [backup, healthy] });
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "TWO_BACKUPS_9T");
+    const wait = await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30");
+    expect(backupPrompts()).toHaveLength(1);
+    expect(wait.status).toBe("settled");
+    const { messages } = await api("GET", `/api/threads/${threadId}/messages?limit=100`);
+    expect(messages.filter((message: any) => message.role === "user" && message.text === "TWO_BACKUPS_9T")).toHaveLength(1);
+    expect(messages.filter((message: any) => message.tool?.name?.startsWith("recovery:"))).toHaveLength(2);
+  });
 }, 90_000);

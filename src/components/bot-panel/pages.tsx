@@ -1,10 +1,12 @@
+import { JobMemory } from "@/components/workflows/JobMemory";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { FolderOpen, Plus, Server, Users } from "lucide-react";
 
 import { appSwitchPatch } from "@/lib/bot-app-access";
 import { useFeature } from "@/lib/use-feature";
 import { t } from "@/lib/i18n";
-import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
+import { mcpServersForBot, mcpServersOfBot, offForKey, useMcpServers } from "@/lib/mcp-servers";
+import { useMcpSwitch } from "@/lib/use-mcp-switch";
 import { fetchMemoryOverview, markMemoryReviewed, MEMORY_INDEX, saveMemoryDoc, saveThreadNotes, type LendingReview } from "@/lib/memory";
 import { shortPath } from "@/lib/short-path";
 import { isPlaceId } from "@/lib/place-chat";
@@ -52,7 +54,8 @@ export function AppsPage({ bot, derived }: PageContext) {
   const { servers: allServers, error: mcpError } = useMcpServers(!placed);
   const { patch, canUseConnectedApps } = derived;
   const servers = allServers ? mcpServersOfBot(allServers, bot.id) : [];
-  const mounted = new Set(mcpServersForBot(servers, bot.mcpServers, bot.id).map((server) => server.name));
+  const switching = useMcpSwitch();
+  const mounted = new Set(mcpServersForBot(servers, switching.shown(bot, servers)).map((server) => server.name));
 
   const toggle = (app: BotApp) => {
     const next = appSwitchPatch(bot, apps.connectedSlugs, app.slug, app.scope === null);
@@ -60,7 +63,7 @@ export function AppsPage({ bot, derived }: PageContext) {
   };
   const toggleServer = (name: string) => {
     if (bot.busy || mcpError) return;
-    patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, name) });
+    switching.send(bot.id, { name, on: !mounted.has(name) });
   };
   const note = !canUseConnectedApps
     ? t("botSettings.simple.appsCannot", { name: bot.name })
@@ -94,12 +97,13 @@ export function AppsPage({ bot, derived }: PageContext) {
       {(servers.length > 0 || mcpError) && (
         <Card label={t("connectors.tab.mcp")}>
           {mcpError && <NoteRow>{t("botAccess.mcpRefreshError")}</NoteRow>}
+          {switching.error && <NoteRow>{switching.error}</NoteRow>}
           {servers.map((server) => (
             <div key={server.name} data-simple-mcp={server.name} className={rowCls}>
               <RowIcon icon={Server} />
               <RowText
                 title={<span className="block truncate">{server.name}</span>}
-                hint={!server.enabled ? t("botAccess.mcpDisabled") : server.offFor?.includes(bot.id) ? t("mcp.offFor", { bots: bot.name }) : undefined}
+                hint={!server.enabled ? t("botAccess.mcpDisabled") : server.offFor?.includes(bot.id) ? t(offForKey(server), { bots: bot.name }) : undefined}
               />
               <BotSwitch
                 color={bot.color}
@@ -141,6 +145,7 @@ export function MemoryPage({ bot }: PageContext) {
   const topics = memory.mine ? memory.docs!.filter((doc) => doc.path !== MEMORY_INDEX) : [];
   return (
     <div key={`${bot.id}:${bot.threadId}`} data-panel-memory="" className="flex flex-col gap-4 px-1 pt-2">
+      <JobMemory botId={bot.id} reload={memory.reload}/>
       {!memory.mine && <MemoryReviewNotice bot={bot} />}
       {thread && (thread.scoped || thread.text.trim()) && (
         <MemoryText attr="thread" label={t("memoryPage.thisThread")} doc={thread} placeholder={t("memoryPage.empty")}

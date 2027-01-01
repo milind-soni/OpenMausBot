@@ -2,10 +2,13 @@
 // one-tap "Add the path" on the card: add a case with its steps, take a case away, or put a condition on a step. Each
 // change applies at once and keeps the copy it replaced, so its Undo puts that back.
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 
 import { caseName, caseOf, onCase, workflowStepSchema, type Workflow, type WorkflowStep } from "../../shared/skill-burger/format.ts";
 import type { FileTargetBindings } from "../../shared/skill-burger/file-target.ts";
+import { writeFileAtomic } from "../atomic.ts";
 
 const condition = z.object({ $step: z.string(), path: z.string().max(200).optional(), op: z.enum(["eq", "ne", "gt", "lt", "exists"]), value: z.unknown().optional() }).strict();
 
@@ -150,21 +153,50 @@ export function insertFixWithTargets(workflow: Workflow, id: string, fix: readon
   return { workflow: { ...workflow, steps: [...workflow.steps.slice(0, at), ...added, ...workflow.steps.slice(at)] }, fileTargets: { ...fileTargets, ...renamedFileTargets(addedTargets, renamed) } };
 }
 
-/** What each change replaced, by id, so its Undo can put it back. Kept a day. */
-export function createEditUndo(now: () => number = Date.now) {
-  const kept = new Map<string, { name: string; previous: Workflow; fileTargets: FileTargetBindings; sha256: string; at: number }>();
+const UNDO_FILE = "skill-burger-edits.json";
+const UNDO_KEEP_MS = 24 * 60 * 60_000;
+
+/** What each change replaced, by id, so its Undo can put it back after a restart too. Kept a day on disk. */
+export function createEditUndo(root: string, now: () => number = Date.now) {
+  type Snapshot = { name: string; previous: Workflow; sha256: string; fileTargets?: FileTargetBindings };
+  type Entry = Snapshot & { at: number };
+  const file = join(root, UNDO_FILE);
+  const read = (): Record<string, Entry> => {
+    try {
+      const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+      if (value && typeof value === "object" && !Array.isArray(value)) {
+        return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry && typeof entry === "object" && now() - (entry as Entry).at <= UNDO_KEEP_MS)) as Record<string, Entry>;
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    }
+    throw new Error("Invalid edit history");
+  };
+  const write = (entries: Record<string, Entry>) => {
+    mkdirSync(root, { recursive: true });
+    writeFileAtomic(file, `${JSON.stringify(entries)}\n`, { mode: 0o600 });
+  };
   return {
-    keep(name: string, previous: Workflow, sha256: string, fileTargets: FileTargetBindings = {}): string {
-      for (const [id, entry] of kept) if (now() - entry.at > 24 * 60 * 60_000) kept.delete(id);
-      const id = randomUUID();
-      kept.set(id, { name, previous, fileTargets, sha256, at: now() });
-      return id;
+    keep(name: string, previous: Workflow, sha256: string, fileTargets?: FileTargetBindings): string | undefined {
+      try {
+        const entries = read();
+        const id = randomUUID();
+        entries[id] = { name, previous, sha256, fileTargets, at: now() };
+        write(entries);
+        return id;
+      } catch {
+        return undefined;
+      }
     },
-    take(id: string): { name: string; previous: Workflow; fileTargets: FileTargetBindings; sha256: string } | null {
-      const entry = kept.get(id);
-      kept.delete(id);
-      return entry ?? null;
+    take(id: string): Snapshot | null {
+      const entries = read();
+      const entry = entries[id];
+      if (!Object.hasOwn(entries, id) || !entry) return null;
+      delete entries[id];
+      write(entries);
+      return { name: entry.name, previous: entry.previous, sha256: entry.sha256, fileTargets: entry.fileTargets };
     },
   };
 }
-export const editUndo = createEditUndo();
+export type EditUndo = ReturnType<typeof createEditUndo>;

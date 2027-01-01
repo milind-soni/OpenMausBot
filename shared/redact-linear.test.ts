@@ -5,7 +5,16 @@ import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import { expectLinearGrowth } from "../server/testing/growth.ts";
-import { maskValueAtEnd, redactSecretsInPrefix, redactSecretsInText } from "./redact.ts";
+import {
+  addHeldSecretScrubber,
+  addHeldWordScrubber,
+  HELD_SECRET_MASK,
+  maskValueAtEnd,
+  redactCredentialsInPrefix,
+  redactCredentialsInText,
+  redactSecretsInPrefix,
+  redactSecretsInText,
+} from "./redact.ts";
 
 const MB = 1_048_576;
 // Random base64url can hold a real key's shape after a dash or underscore (`-sk-…`, `_ghp_…`), which redaction masks by
@@ -64,6 +73,25 @@ describe("redactSecretsInText: names, schemes, JWTs and key blocks of any length
     const scheme = "a".repeat(40);
     expect(redactSecretsInText(`${scheme}://user:hunter2pass@host`)).toBe(`${scheme}://user:«redacted 11 chars»@host`);
     expect(redactSecretsInText("postgres://admin:hunter2pass@db.example.test/app")).not.toContain("hunter2pass");
+  });
+
+  it("masks a URL password only after a scheme with a letter in the 32 characters before ://", () => {
+    for (const scheme of ["a", "HTTPS", "git+ssh", "9a", "-x.1", `a${"1".repeat(31)}`, `é${"b".repeat(33)}`]) {
+      expect(redactSecretsInText(`${scheme}://user:hunter2pass@host`)).toBe(`${scheme}://user:«redacted 11 chars»@host`);
+      expect(redactSecretsInPrefix(`${scheme}://user:hunter2pass`)).toBe(`${scheme}://user:«redacted 11 chars»`);
+    }
+    for (const scheme of ["", " ", "123", "+", "é", "a ", `a${"1".repeat(32)}`]) {
+      const url = `${scheme}://user:hunter2pass`;
+      expect(redactSecretsInText(`${url}@host`)).toBe(`${url}@host`);
+      expect(redactSecretsInPrefix(url)).toBe(url);
+    }
+  });
+
+  it("masks the password of each URL in a row, whatever joins them", () => {
+    expect(redactSecretsInText("a://u:one@b://u:two@c://u:three@d"))
+      .toBe("a://u:«redacted 3 chars»@b://u:«redacted 3 chars»@c://u:«redacted 5 chars»@d");
+    expect(redactSecretsInText("http://http://u:one@h ://x:two@h,ftp://u:p:q@h"))
+      .toBe("http://http://u:«redacted 3 chars»@h ://x:two@h,ftp://u:«redacted 3 chars»@h");
   });
 
   it("masks a JWT whatever its size, and only from a word boundary to one", () => {
@@ -167,6 +195,19 @@ describe("redactSecretsInPrefix: a secret the cut left unterminated", () => {
     const whole = "why does api_key=sk-ant-oat01-abcdefghijklmnop fail?";
     expect(redactSecretsInPrefix(whole)).toBe(redactSecretsInText(whole));
     expect(redactSecretsInPrefix(whole)).toContain("«redacted");
+  });
+
+  it("masks built-in and held credentials without running user word scrubbers in redactCredentialsInPrefix and redactCredentialsInText", () => {
+    const removeCred = addHeldSecretScrubber((text) => text.replaceAll("HELDCRED99", HELD_SECRET_MASK));
+    const removeWord = addHeldWordScrubber((text) => text.replaceAll("token", HELD_SECRET_MASK));
+    try {
+      expect(redactCredentialsInPrefix("HELDCRED99 token=FIRSTVALUE1234")).toBe(`${HELD_SECRET_MASK} token=«redacted 14 chars»`);
+      expect(redactCredentialsInText("HELDCRED99 token=FIRSTVALUE1234")).toBe(`${HELD_SECRET_MASK} token=«redacted 14 chars»`);
+      expect(redactSecretsInPrefix("HELDCRED99 token=FIRSTVALUE1234")).toBe(`${HELD_SECRET_MASK} ${HELD_SECRET_MASK}=«redacted 14 chars»`);
+    } finally {
+      removeWord();
+      removeCred();
+    }
   });
 });
 

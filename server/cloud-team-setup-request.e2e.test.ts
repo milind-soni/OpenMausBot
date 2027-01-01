@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } from "../scripts/testing/cloud-send-fixture.ts";
 import { personKey } from "./person-key.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";`;
@@ -45,6 +46,7 @@ async function turn(token: string, botId: string, threadId: string, text: string
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
   await expect.poll(async () => await idle(token) && (await messages(token, threadId)).length >= before + 2 && existsSync(join(team.home, "dump.json")),
     { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await messages(token, threadId)).slice(before))).toEqual([]);
   return dump();
 }
 

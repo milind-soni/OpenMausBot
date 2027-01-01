@@ -132,8 +132,11 @@ it("keeps bindings through rename, edit and undo, and rejects explicit null on s
   const edited = replaceWorkflowSkill({ name: renamed.name, ...next, sha256: renamed.sha256, root });
   if ("error" in edited || "stale" in edited) throw new Error("edit failed");
   expect(readWorkflowSkill(renamed.name, root)?.fileTargets).toEqual(fileTargets);
-  const undo = createEditUndo();
-  const kept = undo.take(undo.keep(renamed.name, found.workflow, edited.sha256, found.fileTargets))!;
+  const id = createEditUndo(root).keep(renamed.name, found.workflow, edited.sha256, found.fileTargets);
+  if (!id) throw new Error("undo was not saved");
+  const kept = createEditUndo(root).take(id)!;
+  expect(kept.fileTargets).toEqual(fileTargets);
+  expect(createEditUndo(root).take(id)).toBeNull();
   expect(replaceWorkflowSkill({ name: kept.name, workflow: kept.previous, fileTargets: kept.fileTargets, sha256: kept.sha256, root })).not.toHaveProperty("error");
   expect(readWorkflowSkill(renamed.name, root)).toMatchObject({ workflow, fileTargets });
 });

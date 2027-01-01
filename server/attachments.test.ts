@@ -69,6 +69,7 @@ const {
   cleanupStaleAttachmentPartials,
   deleteAttachment,
   deleteAttachments,
+  discardUnpublishedAttachment,
   extensionForFileMime,
   extensionForMime,
   parseAudioRange,
@@ -438,6 +439,25 @@ describe("aggregate attachment storage", () => {
 
     expect(existsSync(outside)).toBe(true);
     expect(readFileSync(outside, "utf8")).toBe("keep me");
+  });
+
+  it("retries a briefly busy unpublished attachment without dropping its charged bytes early", () => {
+    const path = join(ATTACHMENTS_DIR, "pending-review-file.txt");
+    mkdirSync(ATTACHMENTS_DIR, { recursive: true });
+    writeFileSync(path, "draft");
+    const before = attachmentStorageUsage().usedBytes;
+    vi.useFakeTimers();
+    try {
+      vi.mocked(unlinkSync).mockImplementationOnce(() => { throw Object.assign(new Error("busy"), { code: "EBUSY" }); });
+      discardUnpublishedAttachment(path);
+      expect(existsSync(path)).toBe(true);
+      expect(attachmentStorageUsage().usedBytes).toBe(before);
+      vi.advanceTimersByTime(1_000);
+      expect(existsSync(path)).toBe(false);
+      expect(attachmentStorageUsage().usedBytes).toBe(before - 5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("frees quota after deleteAttachment, without a rescan, for a file the cache already knows about", () => {
@@ -880,10 +900,15 @@ describe("shared files", () => {
   });
 
   it.each([
+    ["plan.DWG", "application/x-dwg", ".dwg", "plan.dwg"],
+    ["plan.SKP", "application/x-skp", ".skp", "plan.skp"],
+    ["plan.DXF", "application/x-dxf", ".dxf", "plan.dxf"],
+    ["plan.RVT", "application/x-rvt", ".rvt", "plan.rvt"],
+    ["plan.3DM", "application/x-3dm", ".3dm", "plan.3dm"],
     ["Project.ZIP", "application/x-zip-compressed", ".zip", "Project.zip"],
     ["logs.tar.gz", "application/x-gzip", ".gz", "logs.tar.gz"],
     ["dump.rar", "application/x-rar-compressed", ".rar", "dump.rar"],
-  ])("stores %s sent as %s unchanged, under its archive extension", async (name, mime, extension, shown) => {
+  ])("stores %s sent as %s unchanged, under its mapped extension", async (name, mime, extension, shown) => {
     const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 1, 2]);
     const saved = await saveFile((async function* () { yield bytes; })(), name, mime, { uploadId: UPLOAD_A });
     expect(saved.path).toBe(join(ATTACHMENTS_DIR, `${UPLOAD_A}${extension}`));

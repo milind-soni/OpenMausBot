@@ -197,7 +197,7 @@ function unavailableUsage(instances: readonly InstanceInfo[], limits: readonly E
 
 /** When the usage was last read, each window's share left with its reset and a track filled by use; at the limit, how it
  * clears and a fresh check. */
-export function UsageRows({ limit }: { limit: EngineLimit }) {
+export function UsageRows({ limit, readOnly = false }: { limit: EngineLimit; readOnly?: boolean }) {
   const [checking, setChecking] = useState(false);
   const dispatch = useStoreDispatch();
   const now = Date.now();
@@ -234,7 +234,7 @@ export function UsageRows({ limit }: { limit: EngineLimit }) {
               </div>
             </div>
           ))}
-          {limit.blocked && (
+          {!readOnly && limit.blocked && (
             <div className="flex items-start justify-between gap-3 border-t-[0.5px] border-ink/10 pt-2.5 text-[12px] leading-4">
               <p className="min-w-0 text-ink-tertiary">{t("limits.clearsOnReply", { engine: limit.name })}</p>
               <span className="flex shrink-0 flex-col items-end gap-1.5">

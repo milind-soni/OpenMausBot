@@ -581,7 +581,7 @@ export function createBotLink(deps: BotLinkDeps) {
       const place = placeName(remote.peer), linked = linkedId(remote.peer, remote.bot.id);
       const unsupported = unsupportedHere(call, context, place) ?? context.notOwners ?? staysHere(rootId, remote.peer);
       if (unsupported) { refused.push(unsupported); receipts.push(receipt(remote, "failed", unsupported)); continue; }
-      const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
+      const threadId = call.continues ? call.thread : `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {
         // Masked here, before the runtime cuts the brief to its own size: a secret cut in half is no longer known as one.
         const brief = redactSecretsInText(call.message), doneWhen = call.doneWhen ? redactSecretsInText(call.doneWhen) : call.doneWhen;

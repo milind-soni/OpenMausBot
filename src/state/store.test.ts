@@ -35,6 +35,7 @@ import {
   type Action,
 } from "./store";
 import { LAST_CONVERSATION_KEY } from "@/lib/last-conversation";
+import { confirmSend, failedComposerSends, rememberFailedComposerSend } from "@/lib/drafts";
 import { cacheDesktopCapabilities, desktopCapabilitiesNow } from "@/lib/desktop";
 import { LAST_BOT_SECTION_KEY } from "@/lib/last-bot-section";
 import { NOTIFICATION_TRAY_PINNED_KEY } from "@/lib/notification-preferences";
@@ -2692,9 +2693,11 @@ describe("live config frames", () => {
 
   it("keeps an OMB Cloud home's flag through live config refreshes, and adds none elsewhere", () => {
     expect(configStatusFromFrame({ ...baseFrame, cloudHome: true }).cloudHome).toBe(true);
+    expect(configStatusFromFrame({ ...baseFrame, mcpLink: true }).mcpLink).toBe(true);
     expect(configStatusFromFrame({ ...baseFrame, awakeLimit: 3, pausedBots: ["scout"] })).toMatchObject({ awakeLimit: 3, pausedBots: ["scout"] });
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("pausedBots");
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
+    expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("mcpLink");
   });
 
   it("preserves edition, budgets and billing through configStatusFromFrame", () => {
@@ -3326,6 +3329,26 @@ describe("restoring the open conversation", () => {
       await settle();
       expect(seen.pendingQueued["bot-1-thread"]).toEqual([{ queueId: "q-steer-held", text: "and this" }]);
       expect(seen.notice).toMatchObject({ kind: "note", text: "Your message stayed queued. It will send when this turn finishes.", threadId: "bot-1-thread" });
+    });
+
+    it.each([
+      { answer: "a chat line", body: { ok: true, threadId: "bot-1-thread", message: { id: "m-kept", role: "user", kind: "text", text: "keep me", at: 1, parentId: null, sendId: "send-kept" } }, kept: false },
+      { answer: "a queued chip", body: { ok: true, queued: true, threadId: "bot-1-thread", queueId: "q-kept" }, kept: false },
+      { answer: "neither", body: { ok: true }, kept: true },
+    ])("a saved send answered with $answer is kept: $kept", async ({ body, kept }) => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.replace(/\?since=[^&]*$/, "").startsWith("/api/bots/bot-1/messages") ? body : {},
+      ))));
+      const draftId = "bot:bot-1:bot-1-thread", saved = { sendId: "send-kept", text: "keep me", requestText: "keep me", threadId: "bot-1-thread" };
+      const remembered = () => failedComposerSends(draftId).map((send) => send.sendId);
+      rememberFailedComposerSend(draftId, saved);
+      flushSync(() => dispatch({ type: "send", botId: "bot-1", text: "keep me", threadId: "bot-1-thread", sendId: "send-kept", onError: () => rememberFailedComposerSend(draftId, saved) }));
+      await settle();
+      expect(remembered()).toEqual(kept ? ["send-kept"] : []);
+      confirmSend("send-kept");
     });
 
     it("a send whose answer is neither a chat line nor a queued chip restores the draft", async () => {

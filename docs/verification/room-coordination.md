@@ -48,6 +48,18 @@ Accepted handoffs survive a failed source provider turn; explicit Stop,
 deleted conversations and revoked routes keep their existing cancellation
 behavior. This does not remove task capacity limits.
 
+On a phone in Simple mode, open the bot list from the Chief's main conversation.
+Each delegated request appears once under Activity with the title already
+generated for its work and its current state. Ordinary chat and one-way notices do not
+make topics. Recent finished work is folded. Open a topic to return to its
+original request in the same conversation without opening the worker's thread.
+A request made before its chat anchor was saved opens the Chief conversation
+without guessing a message to jump to.
+
+The scripted Chief fixture sends twenty Chinese messages with mixed questions,
+updates and independent work. It verifies ordering and that the chosen updates
+reach only their intended assignments, not a live model's interpretation.
+
 A restart (quit, update, Cloud rollout or crash) never ends a job silently.
 At the next start (the runtime's restart policy, `server/runtime/runtime.ts` `open()`, docs/runtime-contract.md §5):
 
@@ -474,6 +486,20 @@ hands work on; the run's root names the run as its requester
 Thread checks also cover self-owned jobs, queued provenance and the transition
 from a completed routine back to a normal user conversation.
 
+The direct-chat fixture also holds one independent Chief job while another
+finishes. The Chief reviews the first result while the second is still
+running, then reviews and returns the second without repeating the first.
+The jobs use separate new-thread calls; no additional setting is needed.
+Work sent in a single fan-out keeps its
+joined review.
+
+A second isolated direct-chat fixture sends twenty messages while the Chief
+turn is busy. It checks that all twenty reach the Chief in order, an independent
+job overlaps the one already running, each amendment reaches only its intended
+assignment, an ordinary answer and one clarification return in the same chat,
+and a rejected draft is withheld until corrected. The scripted fixture tests
+delivery and routing contracts, not any model's natural-language accuracy.
+
 ## Real-model and UI checks
 
 Use an isolated home and data directory, never the running app. Create Maya,
@@ -516,7 +542,7 @@ requester (see the top of this page).
 Limits (docs/runtime-contract.md §6; `DEFAULT_LIMITS` in `server/runtime/types.ts`
 and the coordinator's overrides): depth 4; per root, 24 requests, 48 executions
 and 48 wakes since its last durable progress; a queued assignment that never
-started within 24 hours expires; four hours without durable progress fails the
+started within two hours expires; four hours without durable progress fails the
 tree; a turn with no activity for 24 hours is stalled; a question to the person
 waits 30 minutes, then the assignment expires, never approved. Failures return
 to the sender, not a false success. Model quality and

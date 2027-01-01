@@ -80,6 +80,7 @@ Use only mapped, tested commands:
 - [Hand-off status: who's working on what](handoff-status.md)
 - [A new Cloud's first hour](first-hour.md)
 - [Chat widgets](widgets.md)
+- [Pages in the reply](reply-pages.md)
 - [Pages and apps in a room](room-pages.md)
 - [Published apps](published-apps.md)
 - [Included app hosting](included-hosting.md)
@@ -230,6 +231,9 @@ and Docker-over-SSH timeout cleanup without contacting a real server.
 The [live browser fixture](browser-live.md) mounts the real Browser panel with
 an explicitly selected native engine and Chrome in a disposable home, covering
 watching, takeover, input, and profile switching.
+
+The [browser target check](browser-targeting.md) measures wrong presses,
+correct refusals and action latency on both browser engines.
 
 The [page health and recorded browser steps check](browser-steps.md) drives the
 real engine against a fixture page with failing requests and page errors, and

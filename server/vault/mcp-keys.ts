@@ -51,6 +51,17 @@ export function createMcpKeys(deps: McpKeysDeps) {
   const linked = new Map<string, { value: string; at: number }>();
   const lastMarked = new Map<string, number>();
 
+  /** When an item was last used is only shown to the person: a Vault that can't be written still gives its keys. */
+  function noteUse(item: string): void {
+    if (now() - (lastMarked.get(item) ?? 0) < MARK_USED_MS) return;
+    lastMarked.set(item, now());
+    try {
+      deps.store.markUsed(item);
+    } catch {
+      console.error("[vault] Could not save when a tool server's key was last used.");
+    }
+  }
+
   function valueOf(server: string, item: string, botId: string | undefined): string | McpKeyOff {
     if (!deps.store.mcpServerKeys(server).includes(item)) return REMOVED;
     if (LINKED_ID.test(item)) {
@@ -64,7 +75,7 @@ export function createMcpKeys(deps: McpKeysDeps) {
     // Security: an MCP server serves the whole team, so a member's own secret is never its key.
     if (!secret || secret.person) return REMOVED;
     if (botId !== undefined && !loginUsableBy(secret, botId)) return KEPT;
-    if (botId !== undefined && now() - (lastMarked.get(item) ?? 0) >= MARK_USED_MS) { lastMarked.set(item, now()); deps.store.markUsed(item); }
+    if (botId !== undefined) noteUse(item);
     return secret.value;
   }
 

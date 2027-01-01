@@ -11,7 +11,7 @@
 // as one more place, with its own key, kind, name and state.
 import type { Dispatch } from "react";
 import { BOT_BODY_IDS, type BotBodyId } from "../../shared/bot-body";
-import { MASCOT_FACE_COLORS, mascotBodyColorSchema, mascotMaterialSchema, type MascotFaceColor } from "../../shared/bot-avatar";
+import { MASCOT_FACE_COLORS, botAvatarCropSchema, botAvatarPictureSchema, clampAvatarFocus, clampAvatarZoom, mascotBodyColorSchema, mascotMaterialSchema, type MascotFaceColor } from "../../shared/bot-avatar";
 import type { Action, Bot } from "@/state/store";
 import { citationPreviewText } from "./citations";
 import { t } from "./i18n";
@@ -56,7 +56,7 @@ export interface PlacedFrom {
   chief?: true;
 }
 
-export type PlacedBot = Bot & { placedFrom: PlacedFrom; lastAt?: number };
+export type PlacedBot = Bot & { avatarPicture?: string; placedFrom: PlacedFrom; lastAt?: number };
 
 export function isPlacedBot(bot: object): bot is PlacedBot {
   return "placedFrom" in bot;
@@ -67,6 +67,9 @@ const known = <T extends string>(list: readonly string[], value: string | undefi
 /** A row of the other place as a bot of this list. It carries only what the row does: a name, a look, a state, a time
  * and its preview line; never a whole message, an engine or a setting of the other place. */
 export function placedBot(row: PlaceBotRow | OwnPlaceRow, health: PlaceHealth, place: Place = placeOfHome(row.home === "cloud" ? "cloud" : "computer")): PlacedBot {
+  const avatarPicture = botAvatarPictureSchema.safeParse(row.avatarPicture).data;
+  const avatarCrop = avatarPicture ? botAvatarCropSchema.safeParse(row.avatarCrop).data : undefined;
+  const hasPicture = Boolean(avatarPicture && avatarCrop && avatarCrop !== "mascot");
   return {
     id: placeKeyed(place, row.id), threadId: placeKeyed(place, row.threadId),
     name: row.name, title: row.title ?? "", description: "", notifications: false,
@@ -75,6 +78,13 @@ export function placedBot(row: PlaceBotRow | OwnPlaceRow, health: PlaceHealth, p
     mascotFaceColor: known<MascotFaceColor>(MASCOT_FACE_COLORS, row.mascotFaceColor),
     mascotBodyColor: mascotBodyColorSchema.safeParse(row.mascotBodyColor).data ?? null,
     mascotMaterial: mascotMaterialSchema.safeParse(row.mascotMaterial).data ?? null,
+    ...(hasPicture ? {
+      avatarPicture,
+      avatarCrop,
+      avatarZoom: clampAvatarZoom(row.avatarZoom),
+      avatarFocusX: clampAvatarFocus(row.avatarFocusX),
+      avatarFocusY: clampAvatarFocus(row.avatarFocusY),
+    } : {}),
     unread: row.unread === true,
     // Working is believed only while its place answers: a row kept from before My Cloud slept, or while it can't be
     // reached, is not working now as far as anyone here knows.

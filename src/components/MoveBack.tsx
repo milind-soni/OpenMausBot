@@ -5,7 +5,7 @@
 // comes from, by this computer's own line for it.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowRightLeft, Cloud, Laptop, Loader2, MoreHorizontal, Server } from "lucide-react";
+import { ArrowRightLeft, Cloud, Laptop, Loader2, MoreHorizontal } from "lucide-react";
 import { ipcErrorText } from "@/lib/cloud-send";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
@@ -14,29 +14,32 @@ import { HERE, livesOnKey, MY_CLOUD, placeMoveLine, refreshPlaceMoves, usePlaceM
 import type { Bot } from "@/state/store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MENU_SHEET } from "./menu-recipe";
+import { PlaceIcon } from "./LivesOn";
+import { homeLine } from "./MoveToPlace";
 import { backRows, moveActions, MoveActionItems, MoveToFlyout, RowMoveNote, useRowMove } from "./MoveTo";
 
 const bridge = () => (!window.ogb?.remoteClient?.active ? window.ogb?.placeMove : undefined);
 
-/** What the confirm says stays behind or stays off, most missed first. Simple shows the two that matter most. */
+/** What the confirm says of the bot's code, then what stays behind or stays off, most missed first (Simple shows the two
+ * that matter most). */
 export function backLines(facts: PlaceMoveFacts | null, names: { bot: string; from: string }, advanced: boolean): string[] {
   const lines = [
     facts?.ai ? t("placeMove.back.ai", { bot: names.bot, ai: facts.ai.name }) : null,
     facts?.webhooks ? t("placeMove.confirm.webhooksOff") : null,
     t("placeMove.confirm.staysThere", { place: names.from }),
   ].filter((line): line is string => line !== null);
-  return advanced ? lines : lines.slice(0, 2);
+  return [...(facts?.code?.lines ?? []), ...(advanced ? lines : lines.slice(0, 2))];
 }
 
-/** What the confirm says of a bot this computer carries from one place to another: what stays behind or stays off, most
+/** What the confirm says of a bot this computer carries from one place to another: its code, what stays behind or stays off, most
  * missed first (Simple shows the one that matters most), and always that this computer carries it. */
-export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string; from: string }, toCloud: boolean, advanced: boolean): string[] {
+export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string; place: string; from: string }, toCloud: boolean, advanced: boolean, kind?: PlaceMoveTarget["kind"]): string[] {
   const lines = [
     facts?.ai ? t("placeMove.confirm.ai", { bot: names.bot, place: names.place, ai: facts.ai.name }) : null,
     !toCloud && facts?.webhooks ? t("placeMove.relay.webhooksOff", { place: names.place }) : null,
     t("placeMove.confirm.staysThere", { place: names.from }),
   ].filter((line): line is string => line !== null);
-  return [...(advanced ? lines : lines.slice(0, 1)), t("placeMove.relay.carries")];
+  return [...(facts?.code?.lines ?? []), ...(advanced ? lines : lines.slice(0, 1)), ...homeLine(kind, names.bot), t("placeMove.relay.carries")];
 }
 
 /** "Move to" for a bot that lives on another place of the person's own: this computer, or another of those places,
@@ -44,7 +47,7 @@ export function carriedLines(facts: PlaceMoveFacts | null, names: { bot: string;
 export function useMoveBack() {
   const known = usePlaceMoves();
   const advanced = useAdvancedMode();
-  const [asked, setAsked] = useState<{ bot: Bot; from: PlaceMoveTarget; to: { key: string; name: string }; facts: PlaceMoveFacts | null } | null>(null);
+  const [asked, setAsked] = useState<{ bot: Bot; from: PlaceMoveTarget; to: { key: string; name: string; kind?: PlaceMoveTarget["kind"] }; facts: PlaceMoveFacts | null } | null>(null);
   const [reading, setReading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,10 +63,10 @@ export function useMoveBack() {
     const from = source(bot);
     if (!from) return [];
     const sources = known.sources ?? [];
-    return [...sources.filter((place) => place.key === MY_CLOUD), ...known.places].filter((place) => place.key !== from.key);
+    return [...sources.filter((place) => place.key === MY_CLOUD && place.onward !== false), ...known.places].filter((place) => place.key !== from.key);
   };
   /** Main reads the place the bot is in first, so the confirm opens with what it will say. */
-  const ask = (bot: Bot, to: { key: string; name: string } = { key: HERE, name: t("place.local") }) => {
+  const ask = (bot: Bot, to: { key: string; name: string; kind?: PlaceMoveTarget["kind"] } = { key: HERE, name: t("place.local") }) => {
     const page = bridge(), from = source(bot);
     if (!page || !from || reading) return;
     setError(null);
@@ -85,11 +88,11 @@ export function useMoveBack() {
   return {
     on: known.on,
     source, onward, ask,
-    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={here ? <Laptop size={18} /> : toCloud ? <Cloud size={18} /> : <Server size={18} />}
+    dialog: <ConfirmDialog open={asked !== null} tone="neutral" icon={here ? <Laptop size={18} /> : toCloud ? <Cloud size={18} /> : <PlaceIcon place={{ kind: asked?.to.kind ?? "own-server" }} size={18} />}
       title={here ? t("placeMove.back.title", names) : t("placeMove.confirm.title", names)}
       body={<span className="flex flex-col gap-2" {...(here ? { "data-move-back-confirm": asked?.from.key ?? "" } : { "data-move-carried-confirm": asked?.to.key ?? "" })}>
         <span dir="auto">{here ? t("placeMove.back.goes", names) : t("placeMove.confirm.goes", names)}</span>
-        {(here ? backLines(asked?.facts ?? null, names, advanced) : carriedLines(asked?.facts ?? null, names, toCloud, advanced))
+        {(here ? backLines(asked?.facts ?? null, names, advanced) : carriedLines(asked?.facts ?? null, names, toCloud, advanced, asked?.to.kind))
           .map((line) => <span key={line} dir="auto" data-move-back-line="">{line}</span>)}
         {error && <span role="alert" className="text-danger">{error}</span>}
       </span>}

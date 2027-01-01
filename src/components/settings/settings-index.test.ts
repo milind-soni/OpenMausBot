@@ -232,6 +232,13 @@ describe("search", () => {
     }
   });
 
+  it("finds the automation canvas switch only where the server has it", () => {
+    expect(find("canvas").map((hit) => hit.entry.id)).toContain("automation-canvas");
+    for (const automationCanvas of [false, undefined]) {
+      expect(find("canvas", fullContext({ automationCanvas })).map((hit) => hit.entry.id)).not.toContain("automation-canvas");
+    }
+  });
+
   it("finds Activity in Data where it exists: a browser, for an admin", () => {
     expect(first("activity", PEOPLE["a team admin"])?.anchor).toBe("activity");
     expect(find("activity", fullContext()).some((hit) => hit.entry.anchor === "activity")).toBe(false);

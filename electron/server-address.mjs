@@ -6,6 +6,8 @@ export { tailnetSuffix };
 
 export const PAIRING_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 export const PAIRING_CODE_LENGTH = 12;
+/** A code on its own is three groups of four. `janes-mbp:8799` has twelve such characters too, but is an address. */
+const CODE_ALONE = /^\w{4}[\s\p{Pd}]*\w{4}[\s\p{Pd}]*\w{4}$/u;
 const PAIRING_CREDENTIAL = /^omb_pair_[A-Za-z0-9_-]{43}$/;
 /** The port `openmausbot serve` and the desktop app listen on. */
 export const DEFAULT_PORT = 8799;
@@ -20,8 +22,19 @@ function ipv4(host) {
   return octets.some((octet) => octet > 255) ? null : octets;
 }
 
+/** An IPv4-mapped IPv6 address (`::ffff:127.0.0.1` or `::ffff:7f00:1`) as its dotted IPv4 form, so it gets the same loopback and private-range checks. */
+function mappedIpv4(name) {
+  const dotted = /^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(name);
+  if (dotted) return dotted[1];
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(name);
+  if (!hex) return null;
+  const high = parseInt(hex[1], 16), low = parseInt(hex[2], 16);
+  return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+
 export function isLoopbackHost(host) {
-  const name = bareHost(host);
+  const raw = bareHost(host);
+  const name = mappedIpv4(raw) ?? raw;
   const v4 = ipv4(name);
   return name === "localhost" || name.endsWith(".localhost") || name === "::1" || (v4 !== null && v4[0] === 127);
 }
@@ -32,8 +45,9 @@ export function isLoopbackHost(host) {
  * such a network; any other host is the open internet, where http would carry the session in clear.
  */
 export function isPrivateHost(host) {
-  const name = bareHost(host);
-  if (!name) return false;
+  const raw = bareHost(host);
+  if (!raw) return false;
+  const name = mappedIpv4(raw) ?? raw;
   const v4 = ipv4(name);
   if (v4) {
     const [a, b] = v4;
@@ -100,12 +114,18 @@ export function plainHttpServerOrigins(environments) {
 
 const INSECURE_AS_SECURE = "unsafely-treat-insecure-origin-as-secure";
 
-/** Vouches for plainHttpServerOrigins, keeping any origin already given on the command line. Chromium reads the switch
- * only at launch (Electron 43), so a server saved later counts from the next start. */
-export function vouchForPlainHttpServers(commandLine, environments) {
+/** Electron's switch: Chromium opens at most six HTTP/1.1 connections to one host, shared by every window of a session.
+ * Six live streams or unanswered requests would hold back the next message for as long as they last. */
+const UNLIMITED_CONNECTIONS = "ignore-connections-limit";
+
+/** For the servers reached over plain http: vouches for plainHttpServerOrigins and lifts the connection limit, keeping any
+ * value already given on the command line. Chromium reads the switches only at launch (Electron 43), so a server saved
+ * later counts from the next start. */
+export function preparePlainHttpServers(commandLine, environments) {
+  const add = (name, values) => commandLine.appendSwitch(name, [commandLine.getSwitchValue(name), ...values].filter(Boolean).join(","));
   const origins = plainHttpServerOrigins(environments);
-  if (origins.length === 0) return;
-  commandLine.appendSwitch(INSECURE_AS_SECURE, [commandLine.getSwitchValue(INSECURE_AS_SECURE), ...origins].filter(Boolean).join(","));
+  add(UNLIMITED_CONNECTIONS, ["127.0.0.1", "localhost", ...origins.map((origin) => new URL(origin).hostname)]);
+  if (origins.length > 0) add(INSECURE_AS_SECURE, origins);
 }
 
 export function normalizePairingCode(input) {
@@ -165,7 +185,7 @@ export function parseServerInput(addressInput, codeInput = "") {
   let text = String(addressInput ?? "").trim();
   if (!text) return { ok: false, problem: "empty" };
   const asCode = readPairingCode(text);
-  if (asCode.kind === "code") return { ok: false, problem: "codeOnly", code: asCode.code };
+  if (asCode.kind === "code" && CODE_ALONE.test(text)) return { ok: false, problem: "codeOnly", code: asCode.code };
   if (asCode.kind === "wrong" && asCode.problem !== "notACode") return { ok: false, problem: asCode.problem };
   if (/[\s\\]/.test(text)) return { ok: false, problem: "notAnAddress" };
   let secret = null;

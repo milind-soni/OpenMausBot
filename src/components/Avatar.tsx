@@ -13,7 +13,7 @@ import { CHROME_EYES, CHROME_GRADIENT, MAUS_COLORS, type MausColor, type MausMot
 import { CursorAvatar, type CursorAvatarHandle } from "./CursorAvatar";
 import { ACTIVE_STATES } from "./mascot-motion";
 import { MOTION_FACE, useBeatState } from "./mascot-beat";
-import { avatarCropRadius, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, mascotBodyColorSchema, mascotFaceInk, mascotMaterialSchema, type BotAvatarCrop, type MascotFaceColor, type MascotMaterial } from "../../shared/bot-avatar";
+import { avatarCropRadius, botAvatarPictureSchema, botAvatarProfile, clampAvatarFocus, clampAvatarZoom, mascotBodyColorSchema, mascotFaceInk, mascotMaterialSchema, type BotAvatarCrop, type MascotFaceColor, type MascotMaterial } from "../../shared/bot-avatar";
 import { MASCOT_BODIES, botMascotBody } from "../../shared/mascot-bodies";
 import { isCarvedBody, type BotBodyId } from "../../shared/bot-body";
 import { engineBody } from "../../shared/object-bodies";
@@ -231,6 +231,7 @@ export type BotAvatarProps = Omit<MausAvatarProps, "color" | "gradient"> & {
     name?: string;
     color: MausColor;
     avatarUrl?: string | null;
+    avatarPicture?: string | null;
     avatarCrop?: BotAvatarCrop;
     avatarZoom?: number;
     avatarFocusX?: number;
@@ -259,14 +260,16 @@ export function resolveBotAvatarOutcome(params: {
 
 export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotProps }: BotAvatarProps) {
   const profile = botAvatarProfile(bot);
+  const picture = profile.avatarUrl ? undefined : botAvatarPictureSchema.safeParse(bot.avatarPicture).data;
+  const imageSrc = profile.avatarUrl ?? picture;
   const festival = useFestivalDress();
   const [imageFailed, setImageFailed] = useState(false);
 
-  useEffect(() => setImageFailed(false), [profile.avatarUrl]);
+  useEffect(() => setImageFailed(false), [imageSrc]);
 
   const outcome = resolveBotAvatarOutcome({
     avatarCrop: profile.avatarCrop,
-    hasUrl: Boolean(profile.avatarUrl),
+    hasUrl: Boolean(imageSrc),
     imageFailed,
   });
 
@@ -300,7 +303,7 @@ export function BotAvatar({ bot, size = 44, label, readable = false, ...mascotPr
       style={{ width: size, height: size, borderRadius: radius }}
     >
       <img
-        src={profile.avatarUrl && smallPictureSrc(profile.avatarUrl, size * zoom)}
+        src={profile.avatarUrl ? smallPictureSrc(profile.avatarUrl, size * zoom) : picture}
         alt={label ?? (bot.name ? t("avatar.alt", { name: bot.name }) : t("avatar.altFallback"))}
         width={size}
         height={size}

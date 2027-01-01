@@ -17,7 +17,7 @@
 //     discovery leaves variants off rather than switching through every model to read them.
 //   - `vibe-acp --version` prints "vibe-acp 3.1.2".
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -85,6 +85,33 @@ async function oidcStatus(env: VibeEnv, cli: string, allowEnv?: readonly string[
     const status = await request("_auth/status", {}) as { authenticated?: unknown } | null;
     return status?.authenticated === true;
   }).catch(() => false);
+}
+
+function fileStatStamp(path: string): string | null {
+  const file = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return file ? `${file.ino}:${file.mtimeNs}:${file.ctimeNs}:${file.size}` : null;
+}
+
+export function vibeCredentialStamp(env: Record<string, string | undefined>): Readonly<Record<string, string>> | null {
+  if (usesOidc(env)) return null;
+  const home = vibeHome(env);
+  const stamps: Record<string, string> = {};
+  const cachePath = join(home, "whoami_cache.json");
+  const cacheStamp = fileStatStamp(cachePath);
+  if (cacheStamp) {
+    try {
+      const content = readFileSync(cachePath, { encoding: "utf8" });
+      if (content.includes("customer_id") || content.includes("api_base")) stamps["whoami_cache.json"] = cacheStamp;
+    } catch {}
+  }
+  const envPath = join(home, ".env");
+  const envStamp = fileStatStamp(envPath);
+  if (envStamp) {
+    try {
+      if (/^(?:export )?MISTRAL_API_KEY=\S/mu.test(readFileSync(envPath, { encoding: "utf8" }))) stamps[".env"] = envStamp;
+    } catch {}
+  }
+  return Object.keys(stamps).length ? stamps : null;
 }
 
 export function vibeSignedIn(env: Record<string, string | undefined>, keychainProbe = macKeychainSignIn): boolean {
@@ -187,6 +214,7 @@ export const mistralVibeSupport: AcpSupport = {
     product: "Mistral",
     methodId: (methods) => (methods.some((method) => method.id === "browser-auth") ? "browser-auth" : null),
     signedIn: (env) => vibeSignedIn(env),
+    credentialStamp: vibeCredentialStamp,
     get serverHint() {
       return `${productName()} cannot reach a browser on this server. Sign in from a machine that runs ${productName()}, or paste a Mistral API key under Settings → AI → Providers.`;
     },

@@ -69,7 +69,7 @@ person.
 2. **The phone gives the token to its computer or Cloud,** over the link it
    already uses and with the credential it already has:
    `PUT /api/push/device {platform, token, environment?, pairing, kinds,
-   botChannels?, mutedBots?, routineReports?}`. The
+   botChannels?, mutedBots?, routineReports?, suggestions?, watch?, reportsWithoutChat?}`. The
    server knows which phone is asking from what authenticated the request (the
    phone's paired session, or the device the desktop's companion vouched for),
    never from the body. The phone does this after it connects, whenever the
@@ -84,19 +84,24 @@ person.
    `notify` frame as today. For each registered phone, it checks:
    - is phone push switched on;
    - is this one of the kinds a closed app is woken for: an **approval**, a
-     **question**, a **sign-in** request, or a **finished reply** (`done`);
-   - did this phone ask for this kind (its own Settings switches);
+     **question**, a **sign-in** request, a **finished reply** (`done`), a
+     bot's **suggestion**, something it **watches** in a connected app, or the
+     **brief** (all three sent as `done`);
+   - did this phone ask for this kind (its own Settings switches; see
+     "Suggestions, what a bot watches, and the brief");
    - does this phone hold a live event stream right now, one it has not said
      it is away from (then it gets the frame the normal way, and no push);
    - would this phone have been shown this frame at all (the same audience rule
      the event stream uses: bot visibility, rooms, admin-only frames, a Team
      Cloud's per-person frames);
    - has it had a push for the same kind and conversation in the last
-     10 seconds, or 60 pushes in the last hour (40 for a finished reply; see
-     "Rate limits").
+     10 seconds, or 60 pushes in the last hour (40 for a finished reply, an
+     ordinary suggestion, a roundup of what a bot watches or a brief; see "Rate
+     limits").
 5. **The server asks the control plane to send**
    (`POST /v1/installations/self/push/send`) with the kind, a title made from
-   names (or from the line you wrote for that routine), ids, the phone's tag for this computer, and a notification
+   names (or from the line you wrote for that routine, or the title of what a
+   bot watches), ids, the phone's tag for this computer, and a notification
    identifier. The send is queued in a small outbox: a failure the relay may
    recover from is retried after 5 s, 30 s and 2 min; a push still waiting
    after 10 minutes, or for a phone that connected in the meantime, is
@@ -112,14 +117,17 @@ person.
 
 ## What a push contains
 
-Never message text: the only free words it can carry are a line you wrote
-yourself for a routine (see below). The control plane's schema refuses any field that could
-carry it (`400 invalid_request`, not silently dropped).
+Never a message's text: the only free words an alert can carry are a line you
+wrote yourself for a routine and the title of what a bot watches, which may
+quote a few words of an email. A Live Activity can carry the short choices of
+the card a bot waits on, never its question (all below). The control plane's
+schema refuses any field that could carry more (`400 invalid_request`, not silently
+dropped).
 
 | Field | Example | Notes |
 | --- | --- | --- |
 | kind | `approval` | `approval`, `question`, `sign-in`, `done` |
-| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language; for a finished routine run with a line of its own, the bot's name and that line |
+| title | `Scout needs approval` | the server's own notification line for that kind, from the bot's name only (never the room's), in the conversation's language; for a finished routine run with a line of its own, the bot's name and that line; for something a bot watches, the bot's name and its title, on a phone that registered `watch: true` |
 | bot id, bot name | `bot_…`, `Scout` | |
 | thread id | `th_…` | which conversation to open |
 | room id, room name | `grp_…`, `Launch` | only in a room; for the app once it is open, not on the lock screen |
@@ -134,6 +142,52 @@ What the lock screen reads, by kind:
 - finished reply: "Scout finished"
 - finished run of a routine with a line of its own: "Scout: Morning brief is
   ready"
+- a bot's suggestion: "Scout has a suggestion"; an urgent one: "Scout: due
+  today", "Scout: due tomorrow" or "Scout: two plans clash"
+- something a bot watches, urgent or not: "Scout: Priya replied about the
+  video", or for a roundup "Scout: New in your Gmail"; on a phone that never sent
+  `watch: true`, "Scout has news for you"
+- the brief: "MausBot has something for you"
+
+**Suggestions, what a bot watches, and the brief.** The relay, the Admin and
+released phones know none of these kinds, so all go out as `done`, with a title
+made from the bot's name. What the suggestion or the brief says never leaves the
+server this way. Of a watch only the title does, and only for a phone that
+registered `watch: true`.
+
+- An ordinary suggestion and the brief go only to a phone that registered
+  `done`.
+- `suggestions: false` stops every suggestion, urgent ones too, and one still
+  waiting for a retry. The brief is not a suggestion and still arrives.
+- An urgent suggestion counts as an ask: it has the whole hour's 60, and its own
+  10 seconds beside a finished reply in the same chat. It also reaches a phone
+  without `done` that sent `suggestions: true`, because that phone has a switch
+  of its own for it. A phone that never sent the field gets none without `done`.
+- The readback always lists `device.suggestions`, true when the phone sent
+  nothing. A phone sends the field only to a computer whose readback lists it.
+- What a bot watches (`watch`) follows the same rules with a field of its own,
+  `watch`: `false` stops all of it, `true` lets an urgent one through without
+  `done`, absent follows `done`, and `device.watch` is always listed. Neither
+  field changes the other's alerts. Something told at once is urgent; a roundup
+  and a follow-up are not.
+- A connected phone that never sent `watch` gets the live `notify` frame as
+  `done`, without `urgent`: phone app 3.1.0 and older hide an alert's words only
+  on a finished reply. An app that knows the kind sends the field, on or off.
+  Browsers and desktop windows get the frame as it is, however they signed in:
+  their stream has a cookie or asks for `window=1`, which a phone app never
+  should.
+
+**The title of what a bot watches.** To a phone whose app is closed and that
+registered `watch: true`, the push carries the title of the bot's message after
+the bot's name, on one line of at most 100 characters, a longer one ending in
+"…". It says who and what: the
+bot's own title, or the sender and the subject. A sender without a name is shown
+by their email address. A roundup says only which app it is about. The bot's own title may
+quote a few words of the email; the rest of its text and the answer the bot
+prepared never go out. The title passes through MausBot's
+server and Apple or Google, and anyone who can see the lock screen can read it.
+Turning the phone's switch for these alerts off (`watch: false`) stops it, and
+the alerts with it.
 
 **A routine's own line.** The routine editor has an optional field, "Words for
 the phone alert" (under More options in the simple editor). Only a person can
@@ -162,6 +216,40 @@ control plane refuses `alert` on anything else. A phone that registers its
 status words (`statuses`) gets the activity in its content state version 1
 (`status`, `ask`, `waiting`, `version`); a phone that does not gets the
 earlier shape with `headline`, which the phone app also draws.
+
+A bot needs the person, and gets its activity started, whenever its
+conversation waits on them: an approval or question card, a sign-in, a
+password, an app to connect, or a question it rests on. Of several it shows the
+newest that the inbox lists under Needs you. A phone that also
+registers `answers: true` gets the waiting card's own choices on a pushed ask:
+the server sends `request` (`threadId`, `requestId`, `permission`) and
+`answers` (up to three option labels of at most 60 characters, each with
+`refusal`), and the control plane turns each into a button whose target is
+`{"answer": requestId, "t": threadId, "choice": label, "p": 0 | 1}`. That
+target is not a URL: only the activity's own button hands it to the app, which
+answers only a card it holds live under those ids. The question itself and any
+other message text are never sent. A card with a longer option, or a skill
+request, carries no choices and is answered in the chat; so is one whose
+choices would make the push larger than the 4 KB Apple takes, where the control
+plane leaves them out. A control plane or an
+Admin from before this refuses the two fields with `400`; the server then sends
+the same ask without them.
+
+An iPhone keeps one Live Activity: iOS wraps a lone activity around the
+camera and sets a second one apart from it. The server pushes to that one
+activity whichever bot it was started for, showing the bot that most needs the
+person in the phone app's own order: a card the island can answer, then any
+other wait, newest ask first, then a bot working, longest first. When the bot
+it shows stops needing the person and another still does, the activity moves to
+that bot; it ends only when no bot is left to show. `waiting` counts the bots
+this phone may see that wait on the person, and a change of the count alone is
+sent too, at the lower priority. The server starts an activity by push only
+while the phone has registered none, and only for a new ask. The phone then has
+a minute to register that activity before another start may go out, and what
+changed meanwhile goes to it as an update. A push that did not reach the phone
+is tried again at the next change, and an activity's token is kept until its
+end was taken. A phone that still lists an activity per bot has the others
+ended. Android keeps its ongoing notification per bot.
 
 ## No duplicates with local notifications
 
@@ -202,7 +290,7 @@ a status.
 
 **What Apple and Google learn.** The same names, ids and title, the device
 token, and when MausBot pushed to the phone. Not the content of any
-conversation.
+conversation beyond the title of what a bot watches.
 
 **Where tokens are kept.** On the computer or Cloud, in
 `<data dir>/push-devices.json` (mode 0600), beside the other paired-device
@@ -234,9 +322,10 @@ nothing, because the computer is no longer saved.
 
 **Rate limits.** On the server: one push per phone, kind and conversation in
 10 seconds, and 60 pushes per phone an hour, alerts and Live Activity changes
-together, the same as the control plane allows a token. Finished replies and
-activity changes stop at 40 in that hour, so a bot looping finished replies
-leaves the last 20 for approvals, questions and sign-ins. When the relay answers
+together, the same as the control plane allows a token. Finished replies,
+ordinary suggestions, briefs and activity changes stop at 40 in that hour, so a
+bot looping finished replies leaves the last 20 for approvals, questions,
+sign-ins and urgent suggestions. When the relay answers
 `429`, only that phone is left alone for the wait it names (a minute) and only
 its waiting pushes are dropped; every other phone's go on. In the control
 plane: 600 sends per installation and 60 per token per hour, 120 registrations
@@ -411,8 +500,8 @@ start themselves, in the chat the bot rang from.
   `app.config.ts`); a development build shows them as ordinary alerts.
 - On Android a push uses the app's existing channels: `approval_question`
   (high importance) for approvals, questions and sign-ins, and `bot_messages`
-  for finished replies. A phone that never opened the new app has no channels
-  yet and shows the push in the default channel.
+  for finished replies, suggestions and the brief. A phone that never opened the
+  new app has no channels yet and shows the push in the default channel.
 - An Android phone can name the bots it made a channel of their own for
   (`botChannels`, ids). A push for one of those bots then goes out with
   `botChannel: true`, and the control plane sends a finished reply on
@@ -439,6 +528,11 @@ start themselves, in the chat the bot rang from.
   on, so older phones are unchanged. The answer's `device` always lists
   `routineReports` on a computer that takes the field, and the phone sends it
   only to a computer that answers with it.
+- When chat replies are muted (`done` absent), scheduled reports stay silent
+  unless the person explicitly opts in. A phone may send `reportsWithoutChat: true`
+  only when the device readback lists that field. Never derive it from a saved
+  or default `routineReports: true`. Bot mutes and `routineReports: false`
+  still take precedence. Omitting the opt-in on registration clears it.
 - The categories (Allow and Deny on an approval, Answer on a question) are the
   ones the app registers today.
 

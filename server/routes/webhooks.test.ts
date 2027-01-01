@@ -23,12 +23,17 @@ function folder(): string {
   folders.push(made);
   return made;
 }
-const manager = (file: string) => new WebhookManager({ file, botState: (botId) => botId.startsWith("bot-") ? "ready" : "missing", enqueue: () => ({ id: "run-1" }), roomMember: () => ({ ok: true }),
+const manager = (file: string, barred?: (id: string) => boolean) => new WebhookManager({ file, barred, botState: (botId) => botId.startsWith("bot-") ? "ready" : "missing", enqueue: () => ({ id: "run-1" }), roomMember: () => ({ ok: true }),
   roomPost: async (trigger) => ({ posted: true, attachments: 0, threadId: `${trigger.groupId}-thread` }) });
 
-async function serve(seen: (botId: string) => boolean = () => true, file = join(folder(), "webhooks.json"), seesRoom: (groupId: string) => boolean = () => true) {
-  const webhooks = manager(file);
-  const routes = [createWebhookRoutes({ webhooks, ingress: () => ({ available: true, baseUrl: "http://127.0.0.1:8800" }), visible: () => ({ everything: false, bot: seen, group: seesRoom }) })];
+async function serve(seen: (botId: string) => boolean = () => true, file = join(folder(), "webhooks.json"), seesRoom: (groupId: string) => boolean = () => true,
+  team?: { person: string; lost: ReadonlySet<string> }) {
+  const webhooks: WebhookManager = manager(file, team && ((id) => {
+    const work = webhooks.work(id);
+    return team.lost.has(work?.maker ?? "") || team.lost.has(`${work?.maker} on ${work?.botId}`);
+  }));
+  const routes = [createWebhookRoutes({ webhooks, ingress: () => ({ available: true, baseUrl: "http://127.0.0.1:8800" }), visible: () => ({ everything: false, bot: seen, group: seesRoom }),
+    ...(team ? { maker: () => team.person } : {}) })];
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     // As the server answers a refusal the manager throws: its status and message.
@@ -45,6 +50,66 @@ async function serve(seen: (botId: string) => boolean = () => true, file = join(
   };
   return { webhooks, file, call };
 }
+
+describe("whose a webhook is", () => {
+  it("is whoever made it, and changing it leaves it theirs while they have the bot", async () => {
+    const team = { person: "p_ada", lost: new Set<string>() };
+    const { webhooks, call } = await serve(undefined, undefined, undefined, team);
+    const { webhook } = (await call("POST", "/api/webhooks", { name: "Orders", prompt: "Look", botId: "bot-a" })).body;
+    expect(webhook).not.toHaveProperty("maker");
+    team.person = "p_ben";
+    for (const patch of [{ name: "Orders, all" }, { prompt: "Look twice" }, { enabled: false }, { enabled: true }]) {
+      const answer = await call("PATCH", `/api/webhooks/${webhook.id}`, patch);
+      expect(answer).toMatchObject({ status: 200, body: { webhook: patch } });
+      expect(answer.body.webhook).not.toHaveProperty("maker");
+    }
+    expect(webhooks.work(webhook.id)?.maker).toBe("p_ada");
+    expect(JSON.stringify((await call("GET", "/api/webhooks")).body)).not.toContain("p_ada");
+  });
+
+  it("is taken over, once its maker lost the bot or it is nobody's, by writing its instructions, and only turning it on makes it nobody's", async () => {
+    const team = { person: "p_ada", lost: new Set<string>() };
+    const { webhooks, call } = await serve(undefined, undefined, undefined, team);
+    const made = async (name: string) => (await call("POST", "/api/webhooks", { name, prompt: "Look", botId: "bot-a" })).body.webhook.id as string;
+    const [on, renamed, written, both] = [await made("on"), await made("renamed"), await made("written"), await made("both")];
+    const older = webhooks.create({ name: "older", prompt: "Look", botId: "bot-a" }).webhook.id;
+    team.person = "p_ben";
+    team.lost.add("p_ada");
+    webhooks.endBarred();
+    expect(webhooks.list().filter((hook) => hook.enabled).map((hook) => hook.name)).toEqual(["older"]);
+    const whose = async (id: string, patch: unknown) => { await call("PATCH", `/api/webhooks/${id}`, patch); return webhooks.work(id)?.maker; };
+    expect(await whose(on, { enabled: true })).toBeNull();
+    expect(await whose(renamed, { name: "Renamed" })).toBe("p_ada");
+    expect(await whose(written, { prompt: "Look twice" })).toBe("p_ben");
+    expect(await whose(both, { enabled: true, prompt: "Look twice" })).toBe("p_ben");
+    expect(await whose(older, { name: "Older" }), "nobody's until someone writes it").toBeNull();
+    expect(await whose(older, { prompt: "Look twice" })).toBe("p_ben");
+    webhooks.endBarred();
+    expect(Object.fromEntries(webhooks.list().map((hook) => [hook.id, hook.enabled]))).toEqual({ [on]: true, [renamed]: false, [written]: false, [both]: true, [older]: true });
+  });
+
+  it("is taken over by the save that moves it to a bot its maker can't use", async () => {
+    const team = { person: "p_ada", lost: new Set(["p_ada on bot-b"]) };
+    const { webhooks, call } = await serve(undefined, undefined, undefined, team);
+    const made = async (name: string) => (await call("POST", "/api/webhooks", { name, prompt: "Look", botId: "bot-a" })).body.webhook.id as string;
+    const [written, on, moved, elsewhere] = [await made("written"), await made("on"), await made("moved"), await made("elsewhere")];
+    team.person = "p_ben";
+    const whose = async (id: string, patch: unknown) => { await call("PATCH", `/api/webhooks/${id}`, patch); return webhooks.work(id)?.maker; };
+    expect(await whose(written, { botId: "bot-b", prompt: "Look twice", enabled: true })).toBe("p_ben");
+    expect(await whose(on, { botId: "bot-b", enabled: true })).toBeNull();
+    expect(await whose(moved, { botId: "bot-b" })).toBe("p_ada");
+    expect(await whose(elsewhere, { botId: "bot-c", prompt: "Look twice" }), "she has that one").toBe("p_ada");
+    webhooks.endBarred();
+    expect(Object.fromEntries(webhooks.list().map((hook) => [hook.id, hook.enabled]))).toEqual({ [written]: true, [on]: true, [moved]: false, [elsewhere]: true });
+  });
+
+  it("is recorded nowhere off a team", async () => {
+    const { file, call } = await serve();
+    const { webhook } = (await call("POST", "/api/webhooks", { name: "Orders", prompt: "Look", botId: "bot-a" })).body;
+    for (const patch of [{ prompt: "Look twice" }, { enabled: false }, { enabled: true }]) expect((await call("PATCH", `/api/webhooks/${webhook.id}`, patch)).status).toBe(200);
+    expect(JSON.parse(readFileSync(file, "utf8")).webhooks[0]).not.toHaveProperty("maker");
+  });
+});
 
 describe("a webhook's address for the person", () => {
   it("is an admin route that reads the kept address without replacing it, so a setup the bot made keeps working", async () => {

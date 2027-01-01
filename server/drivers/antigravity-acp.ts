@@ -277,8 +277,8 @@ export async function prepareAntigravityProfile(input: {
   const directory = resolve(input.profileDirectory ?? antigravityProfileDirectory(input.instanceId, input.baseDir));
   const acpDirectory = join(directory, ANTIGRAVITY_APP_DATA_DIR);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  ensureAntigravitySkillsDirectory(directory, false);
-  ensureAntigravitySkillsDirectory(directory, true);
+  await ensureAntigravitySkillsDirectory(directory, false);
+  await ensureAntigravitySkillsDirectory(directory, true);
   if (process.platform !== "win32") {
     const { chmod } = await import("node:fs/promises");
     await chmod(directory, 0o700);
@@ -817,6 +817,12 @@ function antigravityCliVersionAtLeast(initialized: unknown, floor: readonly [num
   const match = typeof version === "string" ? /^v?(\d+)\.(\d+)\.(\d+)/u.exec(version.trim()) : null;
   if (!match) return false;
   return versionAtLeast([Number(match[1]), Number(match[2]), Number(match[3])], [...floor]);
+}
+
+/** Which of a session's MCP servers the native CLI lazy-loads: from 1.5.26, all but the `agents` one that
+ * `antigravitySessionSetup` marks eager. Undefined when it loads every server's tools up front. */
+export function antigravityLazyMcpServers(initialized: unknown): ((server: string) => boolean) | undefined {
+  return antigravityCliVersionAtLeast(initialized, ANTIGRAVITY_EAGER_MCP_RELEASE) ? (server) => server !== "agents" : undefined;
 }
 
 /** agy_acp_server 1.4.2 to 1.4.5 create or overwrite skills/system/run-workflow/SKILL.md in the session's folder unless

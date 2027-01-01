@@ -45,7 +45,7 @@ export {
   companionTunnelRetired,
 } from "./companion-account-documents.mjs";
 import { MANAGED_ENDPOINT_PHONES_UNUSED } from "./companion-endpoint-need.mjs";
-import { FRIENDLY_MESSAGES, friendlyCompanionAccountError } from "./companion-account-messages.mjs";
+import { FRIENDLY_MESSAGES, capWait, friendlyCompanionAccountError, phaseAt, refusalWait } from "./companion-account-messages.mjs";
 export { friendlyCompanionAccountError };
 
 export { managedEndpointNeed, PHONE_UNUSED_RELEASE_MS } from "./companion-endpoint-need.mjs";
@@ -55,6 +55,8 @@ export const DEFAULT_COMPANION_CONTROL_PLANE_URL = "https://accounts.openmausbot
 const DEFAULT_HEALTH_CACHE_MS = 30_000;
 const DEFAULT_AUTO_RETRY_BASE_MS = 10 * 60_000;
 const DEFAULT_AUTO_RETRY_MAX_MS = 6 * 60 * 60_000;
+/** The first retry after a request that timed out, as a share of the base; every later one waits the usual time. */
+const TIMED_OUT_FIRST_RETRY = 0.1;
 const DEFAULT_ENDPOINT_CHECK_INTERVAL_MS = 15 * 60_000;
 const DEFAULT_FIRST_ENDPOINT_CHECK_MS = 2 * 60_000;
 // The hour covers installing the phone app after the QR shows; the random spread keeps release waves inside Cloudflare's API budget.
@@ -184,7 +186,7 @@ export function createCompanionAccountService({
     cancelAutoRetry();
     const backoff = Math.min(
       autoRetryMaxMs,
-      autoRetryBaseMs * 2 ** Math.min(autoRetryAttempt, 20),
+      autoRetryBaseMs * (error.timedOut && autoRetryAttempt === 0 ? TIMED_OUT_FIRST_RETRY : 2 ** Math.min(autoRetryAttempt, 20)),
     );
     const jittered = Math.round(backoff * (0.8 + 0.4 * random()));
     const delay = Math.min(autoRetryMaxMs, Math.max(jittered, error.retryAfterMs ?? 0));
@@ -211,8 +213,8 @@ export function createCompanionAccountService({
       try {
         await client.health();
         healthy = true;
-      } catch {
-        healthy = false;
+      } catch (error) {
+        healthy = error.timedOut === true;
       }
       lastHealthCheck = now();
       return healthy;
@@ -262,7 +264,8 @@ export function createCompanionAccountService({
     ) {
       phase = null;
     }
-    if (phase) return publicState({ available, ...phase, paused, tunnelRetired });
+    phase = capWait(phase, now());
+    if (phase) return publicState({ available, ...phaseAt(phase, now()), paused, tunnelRetired });
     if (!account) return publicState({ available, status: "signed-out" });
     const access = persistedAccess;
     if (!access) {
@@ -521,15 +524,17 @@ export function createCompanionAccountService({
         ? `companion account: setup failed code=${error.code} status=${error.status || "none"} ref=${error.requestId || "none"}`
         : "companion account: setup failed on this computer (not a control-plane answer)",
     );
+    const status =
+      signedOut ||
+      (expiredSessionIsSignedOut && error instanceof ControlPlaneError && error.status === 401)
+        ? "signed-out"
+        : "error";
     phase = {
-      status:
-        signedOut ||
-        (expiredSessionIsSignedOut && error instanceof ControlPlaneError && error.status === 401)
-          ? "signed-out"
-          : "error",
+      status,
       email,
       message,
       problem: accountProblem(error instanceof ControlPlaneError ? error.code : ""),
+      ...refusalWait(error, status, now()),
     };
     return message;
   };
@@ -543,7 +548,7 @@ export function createCompanionAccountService({
       requested = await client.requestOTP(email);
     } catch (error) {
       const message = failAction(error, { email, signedOut: true });
-      throw new Error(message);
+      throw new Error(message, { cause: error });
     }
     phase = {
       status: "signed-out",

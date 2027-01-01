@@ -150,7 +150,7 @@ async function withTeam({ session, dir, own }: ServerTurn, test: (f: any) => Pro
     const save = () => writeFileSync(planPath, JSON.stringify(plan));
     save();
     const thread = chief.activeTaskId;
-    const send = async (text: string, threadId = thread) => { save(); return api(`/api/bots/${chief.id}/messages`, { text, threadId }); };
+    const send = async (text: string, threadId = thread, followUp?: "steer") => { save(); return api(`/api/bots/${chief.id}/messages`, { text, threadId, followUp }); };
     const wait = async (threadId = thread) =>
       expect((await cli("wait", "--bot", chief.id, "--task", threadId, "--timeout", "40")).status).toBe("settled");
     const turns = (botId = chief.id) => jsonLines(`${planPath}.evidence.jsonl`).filter((turn: any) => turn.botId === botId);
@@ -284,14 +284,16 @@ it("keeps an ACP teammate's session through two hand-offs", () => fixtureOnOwnSe
 it("gives the return turn a result that landed while a newer message was running, exactly once", () => fixture(async (f) => {
   await warmUp(f);
   f.plan[f.lead.id] = { reply: "LEAD_RESULT_TOKEN", gateFile: f.gate("lead") };
-  f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "4", gateFile: f.gate("steer") }, { reply: "Done" }] };
+  f.plan[f.chief.id] = { turns: [{}, f.delegate("build", [f.lead], "Build the export"), { reply: "4", readyFile: f.gate("question-ready"), gateFile: f.gate("steer") }, { reply: "Done" }] };
   await f.send("Please have Engineering build the export.");
   await expect.poll(() => f.nodes().find((node: any) => node.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
-  expect((await f.send("Meanwhile, what is 2+2?")).queued).toBeUndefined();
+  expect((await f.send("Meanwhile, what is 2+2?")).ok).toBe(true);
+  await expect.poll(() => existsSync(f.gate("question-ready")), { timeout: 15_000 }).toBe(true);
   f.open(f.gate("lead"));
   await expect.poll(async () => (await f.messages()).some((m: any) => m.tool?.name === "Engineering lead replied"), { timeout: 20_000 }).toBe(true);
   f.open(f.gate("steer"));
   await f.wait();
+  expect((await f.messages()).filter((m: any) => m.role === "bot" && m.kind === "text" && m.text === "4")).toHaveLength(1);
 
   const returned = f.turns().at(-1);
   expect(returned.resumed).toBe(true);
@@ -322,7 +324,7 @@ it("offers a message steered into a running turn to the next turn once, marked a
   f.plan[f.chief.id] = { reply: "Working", readyFile: f.gate("turn-ready"), gateFile: f.gate("turn") };
   await f.send("Start on the report.");
   await expect.poll(() => existsSync(f.gate("turn-ready")), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("STEERED_MID_TURN also cover costs")).steered).toBe(true);
+  expect((await f.send("STEERED_MID_TURN also cover costs", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("turn"));
   await f.wait();
 
@@ -1019,7 +1021,7 @@ it("does not offer a message or steer the person stopped before any reply again"
   await f.wait();
   await f.send("STOPPED_ASK please drop the staging database");
   await expect.poll(() => existsSync(f.gate("slow-ready")), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("STOPPED_STEER and the backups")).steered).toBe(true);
+  expect((await f.send("STOPPED_STEER and the backups", undefined, "steer")).steered).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   await f.idle();
   f.open(f.gate("slow"));
@@ -1054,7 +1056,7 @@ it("offers a steered message again when the turn fails before the provider used 
   await f.wait();
   await f.send("Start on the report.");
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Looking into it"), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("UNUSED_STEER also cover costs")).steered).toBe(true);
+  expect((await f.send("UNUSED_STEER also cover costs", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("turn"));
   await f.idle();
   await f.send("Is it done?");
@@ -1070,7 +1072,7 @@ it("does not offer a steered message again after the person stops the turn it we
   await f.wait();
   await f.send("Start on the report.");
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Looking into it"), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("STOPPED_TURN_STEER also cover costs")).steered).toBe(true);
+  expect((await f.send("STOPPED_TURN_STEER also cover costs", undefined, "steer")).steered).toBe(true);
   await f.api(`/api/bots/${f.chief.id}/interrupt`, { threadId: f.thread });
   await f.idle();
   f.open(f.gate("turn"));
@@ -1224,7 +1226,7 @@ it("offers a steer written into a resume the provider then rejected on the next 
   f.plan[f.chief.id] = { reply: "Four." };
   await f.send("QUESTION_ONE what is 2+2?");
   await expect.poll(() => f.launches().length, { timeout: 15_000 }).toBe(2);
-  expect((await f.send("LOST_STEER_MARK and also mention the backups")).steered).toBe(true);
+  expect((await f.send("LOST_STEER_MARK and also mention the backups", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("resume-hold"));
   await f.wait();
   await f.setMode();
@@ -1247,7 +1249,7 @@ it("offers a steered message again when only output of the model call already ru
   await f.wait();
   await f.send("Start on the report.");
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Looking into it"), { timeout: 15_000 }).toBe(true);
-  expect((await f.send("BUFFERED_STEER also cover costs")).steered).toBe(true);
+  expect((await f.send("BUFFERED_STEER also cover costs", undefined, "steer")).steered).toBe(true);
   f.open(f.gate("turn"));
   await expect.poll(async () => (await f.messages()).some((m: any) => m.role === "bot" && m.text === "Still answering the first question"), { timeout: 15_000 }).toBe(true);
   await f.idle();

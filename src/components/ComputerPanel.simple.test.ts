@@ -277,11 +277,12 @@ describe("Computer panel tabs", () => {
     expect(render(makeBot()).nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
   });
 
-  it("links the Screen view in Simple to the browser, the files this chat changed, and a phone while one is connected", () => {
+  it("links the Screen view in Simple to the browser, data, the files this chat changed, and a phone while one is connected", () => {
     const links = (rendered: ReturnType<typeof render>) => rendered.nodes.find((node) => node.type === SimplePanelLinks)?.props.views;
     const opened = render(makeBot());
-    expect(links(opened)).toEqual(["browser", "files"]);
+    expect(links(opened)).toEqual(["browser", "data", "files"]);
     expect(opened.html).toContain('data-computer-panel-link="browser"');
+    expect(opened.html).toContain('data-computer-panel-link="data"');
     expect(opened.html).toContain('data-computer-panel-link="files"');
     (panelLinks(opened).find((node) => node.props["data-computer-panel-link"] === "files")!.props.onClick as () => void)();
     expect(render(makeBot()).nodes.some((node) => node.type === ComputerFilesPane)).toBe(true);
@@ -291,7 +292,7 @@ describe("Computer panel tabs", () => {
     fixture.values = [];
     fixture.own = 0;
     fixture.android = true;
-    expect(links(render(makeBot()))).toEqual(["android", "browser", "files"]);
+    expect(links(render(makeBot()))).toEqual(["android", "browser", "data", "files"]);
     fixture.advanced = true;
     expect(links(render(makeBot()))).toBeUndefined();
   });

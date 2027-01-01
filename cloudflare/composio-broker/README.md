@@ -95,8 +95,9 @@ Composio --signed POST--> /v1/composio/webhook --> D1 queue per installation <--
 | `POST /v1/composio/webhook` | Composio signature (`COMPOSIO_WEBHOOK_SECRET`) | Verifies the Standard Webhooks signature (300 s tolerance), routes `metadata.trigger_id` through `trigger_bindings`, requires `metadata.user_id` to be that installation's Composio user, and queues the event. A bad, missing or stale signature gets 401; an event no installation can take gets 200 and is only counted. |
 | `GET /v1/trigger-types[?toolkits=a,b]` | installation token | Event types of the given toolkits (at most 10), or of the installation's active connected accounts. Types that need their own webhook endpoint are left out. Cached per isolate for an hour. |
 | `GET /v1/trigger-types/:slug` | installation token | One event type with its config and payload schemas. |
-| `POST /v1/triggers` `{slug, connectedAccountId, config}` | installation token | Checks that the account is this installation's, then `POST /trigger_instances/{slug}/upsert` and saves the binding. An identical config returns the same `triggerId`, so local triggers can share one. |
+| `POST /v1/triggers` `{slug, connectedAccountId, config, conversations?}` | installation token | Checks that the account is this installation's, then `POST /trigger_instances/{slug}/upsert` and saves the binding. An identical config returns the same `triggerId`, so local triggers can share one. With `conversations` (at most 200 ids, see the follow route) a new or disabled binding is follow-only from the start. A create never narrows an enabled binding: an unfiltered one stays so, a filtered one gains the ids, and it answers 409, adding none, when the list would pass 200. Without `conversations` the binding takes everything. The answer's `followOnly` says which it is. |
 | `PATCH /v1/triggers/:triggerId` `{enabled}` | installation token | Enables or disables the instance at Composio (only disabled once no other binding wants it). A config change is a new `POST` plus a `DELETE` of the old instance. |
+| `PUT /v1/triggers/:triggerId/follow` `{conversations}` | installation token | Replaces the followed conversations: a follow-only binding queues trigger messages of those conversations and drops every other one without a log line or count; `null` takes everything again. Only keyed hashes are stored (`FOLLOW_HASH_KEY`; 501 until it is set). |
 | `DELETE /v1/triggers/:triggerId` | installation token | Removes the binding, its queued events and drop counts, and the Composio instance once nothing else binds it. Also deletes an unbound instance of this installation's Composio user. |
 | `GET /v1/triggers` | installation token | Bindings beside Composio's view (`remote.state`: `enabled`, `disabled` or `missing`), `unbound` instances, drop counts per trigger, limits and today's usage: everything the server's reconciliation needs. |
 | `GET /v1/events?after=<seq>&wait=<0-25>&limit=<1-50>` + header `x-omb-poller` | installation token | Acks every event at or below `after`, then returns the next events in arrival order, holding up to `wait` seconds. One poller at a time per installation: another `x-omb-poller` gets 409 until the 90 s lease runs out. |
@@ -133,7 +134,7 @@ and sharing answers 503 until it is applied.
 | --- | --- | --- |
 | Events queued per UTC day | 500 | 2,000 |
 | Waiting in the queue | 1,000 events or 20 MB | same |
-| Event `data` stored | 64 KB, then a truncation marker with a preview | same |
+| Event `data` stored | 64 KB; above that, the short top-level fields, a truncation marker and a preview | same |
 | Kept when not collected | 7 days | same |
 
 An event over a limit is answered 200 to Composio, not queued, and counted on
@@ -209,6 +210,11 @@ changes nothing.
    Admin, which mints the grants) and `STATS_TOKEN` (given to Admin for the
    fleet counter). Without them, `PUT /v1/installation/cloud` answers 503 and
    the stats route 404.
+   `FOLLOW_HASH_KEY` (the same way) keys the hashes of followed conversations;
+   without it, following answers 501. Apply `0008_follow_only.sql` (step 1)
+   before the code that uses it reaches `main`: a manual deploy without it
+   stops all app events (creating triggers and delivering mail), not only
+   following.
 6. Waking sleeping Clouds (at launch of a plan that sleeps): apply migration
    `0003_cloud_wake.sql` (step 1) before deploying the code that uses it, then
    set `CLOUD_ADMIN_URL` to the Cloud Admin's origin
@@ -298,7 +304,7 @@ and `wrangler dev --local --port 8787` with `COMPOSIO_API_KEY=dummy` in
 
 It removes share codes the installation minted or was named in, then at
 Composio its triggers and connected accounts (`revoke_on_delete=true`), then in
-one D1 transaction its rows in `trigger_bindings`, `events`, `event_drops`,
+one D1 transaction its rows in `trigger_bindings` (its `followed_conversations` rows go with it), `events`, `event_drops`,
 `app_event_days`, `user_shares` and last `installations`. It needs migrations
 through `0004`; before that it answers 503 and changes nothing.
 

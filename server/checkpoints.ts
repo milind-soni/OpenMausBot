@@ -19,7 +19,7 @@ import { changedExclusions, checkpointExcludes, excludedFromMessage, excludedMes
 import { convertedLines, hasCurrentRule, storesExactBytes, writeAttributes } from "./checkpoints-attributes.ts";
 import { DATA_DIR } from "./config.ts";
 import type { DigestFiles } from "../shared/digest.ts";
-import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropYielded, forgetLeftCollection, isQuiescing, leaveCollection, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
+import { STALE_PACK_TEMP_MS, beginQuiescing, clearYielded, deferYielded, dropNewPackTemps, dropYielded, forgetLeftCollection, isQuiescing, leaveCollection, packTemps, serializeWorktree, sweepStalePackTemps, takeYielded, trackCollection, untrackCollection, yieldSiblings } from "./checkpoints-worktree.ts";
 export { STALE_PACK_TEMP_MS, serializeWorktree } from "./checkpoints-worktree.ts";
 import { execFileInGroup } from "./group-exec.ts";
 import { checkpointGitSlots } from "./job-slots.ts";
@@ -874,7 +874,8 @@ export async function snapshot(botId: string, cwd: string, label: string, signal
 }
 
 /** Ahead of a turn: reads the folder into the shadow's index, so the turn's own snapshot finds its files already read.
- * Moves no ref, so the last snapshot stays the newest. Never throws; only a timeout changes anything for later snapshots. */
+ * Moves no ref, so the last snapshot stays the newest. It never holds the folder's own queue (serializeWorktree), so another
+ * bot's turn in the same folder does not wait for it. Never throws; only a timeout changes anything for later snapshots. */
 export async function prime(botId: string, cwd: string, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted || !(await gitAvailable())) return false;
   const folder = usableFolder(botId, cwd);
@@ -882,14 +883,14 @@ export async function prime(botId: string, cwd: string, signal?: AbortSignal): P
   const { worktree, shadow } = folder;
   const env = gitEnv(shadow, worktree);
   return serialize(shadow, async () => {
+    const before = packTemps(shadow);
     try {
-      await serializeWorktree(worktree, signal, async () => {
-        await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
-        await runGit(["write-tree"], worktree, env, signal);
-      });
+      await stageWorkTree(worktree, env, await prepare(worktree, env, shadow, signal), signal);
+      await runGit(["write-tree"], worktree, env, signal);
       return true;
     } catch (e) {
       dropIndexLock(env);
+      dropNewPackTemps(shadow, before);
       // Too big to read in the time a turn would give it: the turn must not wait that long again.
       if (e instanceof GitTimeoutError && !signal?.aborted) disableFolder(shadow, botId, worktree, e.message);
       return false;

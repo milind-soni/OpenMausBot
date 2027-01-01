@@ -427,7 +427,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
 
       const saved = await api("PUT", "/api/config?secretStorage=external", { decider: { provider: "openrouter", openrouterModel: MODEL, openrouterKey: OR_KEY } });
       expect(saved.status).toBe(200);
-      expect(saved.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, meetings: { enabled: false }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+      expect(saved.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", reasoning: "default", configured: true, keySource: "own", enabled: true, jobs: { roomRouting: true }, meetings: { enabled: false }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
       expect(saved.text).not.toContain(OR_KEY);
       const check = openrouterRequests.at(-1)!;
       expect(check.auth).toBe(`Bearer ${OR_KEY}`);
@@ -487,7 +487,7 @@ describe("Auto rooms ask the decision model who answers", { timeout: 90_000 }, (
       const keyed = await api("PUT", "/api/config", { openrouter: { key: SHARED } });
       expect(keyed.status).toBe(200);
       // OpenRouter stays the chosen provider in Settings, still with no key of its own.
-      expect(keyed.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", configured: false, enabled: false, jobs: { roomRouting: true }, meetings: { enabled: false }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
+      expect(keyed.body.decider).toEqual({ provider: "openrouter", model: MODEL, api: "chat", reasoning: "default", configured: false, enabled: false, jobs: { roomRouting: true }, meetings: { enabled: false }, timeouts: { roomRoutingMs: 1_500, turnEffortMs: 1_500 } });
       expect((await api("PUT", "/api/config", { decider: { enabled: true } })).status).toBe(400);
       expect(await api("POST", "/api/decider/test", {})).toMatchObject({ body: { ok: false, reason: "no_key" } });
 

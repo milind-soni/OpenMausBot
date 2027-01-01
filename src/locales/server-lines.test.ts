@@ -351,7 +351,7 @@ const PENDING: Readonly<Record<string, ReadonlyArray<readonly [file: string, sni
   "runs and routines": [
     ["server/app-trigger-requests.ts", "When an email arrives in Gmail …"],
     ["server/app-trigger-requests.ts", "When “ … ” happens in  …  …"],
-    ["server/app-trigger-requests.ts", "(it checks every 15 minutes)"],
+    ["server/app-trigger-requests.ts", "(it can take up to 15 minutes)"],
     ["server/app-trigger-requests.ts", "reviews the event"],
     ["server/routine-requests.ts", "about  …  times a day"],
     ["server/routine-requests.ts", " …  days a week"],

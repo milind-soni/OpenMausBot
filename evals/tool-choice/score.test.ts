@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { CLAUDE_CHIEF_ALWAYS_LOADED_TOOL_NAMES } from "../../server/drivers/agents-claude-defer.ts";
+import { agentsToolList } from "../../server/drivers/agents-mcp.ts";
 import { contextSizes } from "./context.ts";
 import { bareToolName, scoreCase, summarize, type ToolChoiceCase } from "./score.ts";
 
@@ -42,6 +43,22 @@ describe("tool-choice scoring", () => {
     for (const item of cases) {
       expect(item.tools.length + (item.never?.length ?? 0) + (item.publishSays ? 1 : 0), item.id).toBeGreaterThan(0);
       expect(item.why.length, item.id).toBeGreaterThan(0);
+    }
+  });
+
+  it("knows who watches email: watch_app while Watch apps for me is on, and an automation for what a watch cannot do, for another app, or with it off", () => {
+    const cases = (JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8")) as ToolChoiceCase[]).filter((item) => item.appWatch);
+    const passing = (tool: string, on: string) => cases.filter((item) => item.appWatch === on && scoreCase(item, ["ToolSearch", `mcp__agents__${tool}`]).pass).map((item) => item.id);
+    expect(passing("watch_app", "on")).toEqual(["track-my-email", "watch-my-inbox", "someone-important-writes", "email-and-replies"]);
+    // No app is connected in the eval, so a right choice may end at the lookup.
+    for (const tool of ["trigger", "trigger_info"]) {
+      expect(passing(tool, "on"), tool).toEqual(["label-invoices", "post-email-in-slack", "new-pull-requests", "app-approval", "every-single-email"]);
+      expect(passing(tool, "off"), tool).toEqual(["track-my-email-setting-off"]);
+    }
+    expect(passing("watch_app", "off")).toEqual([]);
+    for (const { id, text, appWatch, tools } of cases) {
+      const listed = agentsToolList({ OMB_BOT_ID: "bot", OMB_APP_WATCH: appWatch === "on" ? "1" : "0" }).listed.map((tool) => tool.name);
+      expect([listed.includes("watch_app"), tools.every((tool) => listed.includes(tool)), text.length > 0], id).toEqual([appWatch === "on", true, true]);
     }
   });
 

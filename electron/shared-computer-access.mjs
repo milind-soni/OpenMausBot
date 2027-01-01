@@ -265,8 +265,16 @@ export async function sharedCommand(command, cwd, signal, seconds = COMMAND_SECO
   });
 }
 
+// CUA 0.88.1 on Windows dropped get_screen_size. The earlier result used physical pixels, as clicks do.
+const primarySizeTool = {
+  name: "get_screen_size",
+  description: "Read the primary display size in physical pixels and its scale factor.",
+  inputSchema: { type: "object", properties: { session: { type: "string" } }, additionalProperties: false },
+};
+const primaryDisplay = async () => (await import("electron")).screen.getPrimaryDisplay();
+
 /** Persistent transport: Cua observation references survive to the next call. Ending sharing closes this, not the app's daemon. */
-export function createSharedCua(connection, { platform = process.platform, t } = {}) {
+export function createSharedCua(connection, { platform = process.platform, t, display = primaryDisplay } = {}) {
   const child = spawn(connection.mcpCommand, connection.mcpArgs, {
     stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
     env: { ...hostEnvironment(), ...connection.mcpEnv },
@@ -303,6 +311,7 @@ export function createSharedCua(connection, { platform = process.platform, t } =
     child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
   });
   let driver;
+  let supplyPrimarySize = false;
   const ready = request("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "omb-shared-desktop", version: "1" } }).then(answer => {
     driver = answer?.serverInfo;
     child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
@@ -313,12 +322,26 @@ export function createSharedCua(connection, { platform = process.platform, t } =
       await ready; signal.throwIfAborted();
       if (operation.action === "computer_tools") {
         const listed = await request("tools/list", {}, signal);
-        return text({ ...listed, tools: lentScreenToolListing(listed?.tools) });
+        const tools = lentScreenToolListing(listed?.tools);
+        supplyPrimarySize = platform === "win32" && tools.length > 0 && !listed.nextCursor &&
+          !tools.some(tool => tool.name === primarySizeTool.name);
+        if (supplyPrimarySize) tools.push(primarySizeTool);
+        return text({ ...listed, tools });
       }
       if (typeof operation.tool_name !== "string" || !operation.tool_name) throw new Error("Choose a tool from computer_tools first");
       // Every tool and argument is checked here: nothing the server sends reaches the driver unless a lent screen accepts it.
       const lent = lentScreenArguments(operation.tool_name, operation.arguments);
       if (lent.error) throw new Error(lent.error);
+      if (supplyPrimarySize && operation.tool_name === primarySizeTool.name) {
+        const { size, scaleFactor } = await display();
+        signal.throwIfAborted();
+        if (closed) throw new Error("Computer sharing stopped");
+        const width = Math.round(size.width * scaleFactor), height = Math.round(size.height * scaleFactor);
+        return {
+          ...text(`✅ Main display: ${width}x${height} pixels @ ${scaleFactor}x`),
+          structuredContent: { width, height, scale_factor: scaleFactor },
+        };
+      }
       if (typesInOneBurst(platform, driver?.version, operation.tool_name, lent.arguments)) {
         return typeOneCharacterAtATime((name, args) => request("tools/call", { name, arguments: args }, signal), lent.arguments);
       }

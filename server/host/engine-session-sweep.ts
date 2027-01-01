@@ -23,6 +23,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { setImmediate as yieldNow, setTimeout as sleep } from "node:timers/promises";
 
+import { fileIdentity } from "../file-identity.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
 import { plainlyUnder, type EngineSessionFolders } from "./delete-leftovers.ts";
@@ -146,7 +147,7 @@ async function measure(path: string): Promise<{ bytes: number; newest: number; w
  * rewritten (a new inode, or shorter) is read again from its start.
  */
 export function createLoggedSessions(eventsDir: string) {
-  const read = new Map<string, { ino: number; size: number; ids: Set<string> }>();
+  const read = new Map<string, { identity: string; size: number; ids: Set<string> }>();
   /** Reads [from, size) and returns where the last whole line ended: a line still being written is read whole next time. */
   async function scan(file: string, from: number, size: number, ids: Set<string>): Promise<number> {
     let handle: FileHandle;
@@ -196,11 +197,12 @@ export function createLoggedSessions(eventsDir: string) {
     for (const name of read.keys()) if (!names.includes(name)) read.delete(name);
     for (const name of names) {
       const file = join(eventsDir, name);
-      const stats = await stat(file);
+      const stats = await lstat(file, { bigint: true }).catch(() => null);
       if (!stats?.isFile()) continue;
+      const identity = fileIdentity(stats), size = Number(stats.size);
       let known = read.get(name);
-      if (!known || known.ino !== stats.ino || stats.size < known.size) known = { ino: stats.ino, size: 0, ids: new Set() };
-      if (stats.size > known.size) known.size = await scan(file, known.size, stats.size, known.ids);
+      if (!known || known.identity !== identity || size < known.size) known = { identity, size: 0, ids: new Set() };
+      if (size > known.size) known.size = await scan(file, known.size, size, known.ids);
       read.set(name, known);
       for (const id of known.ids) all.add(id);
       await yieldNow();

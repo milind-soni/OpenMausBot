@@ -34,10 +34,11 @@ export async function openBlankTerminal(platform = process.platform, run = execF
   }
   if (platform === "win32") {
     // Launched directly from the windowless app, PowerShell gets piped stdio and no visible window;
-    // a hidden PowerShell hands the real one to Start-Process, which gets its own console.
+    // a hidden PowerShell hands the real one to Start-Process, which gets its own console. The new window
+    // inherits this app's PATH, which Windows leaves as it was at launch, so the folders added since are appended to it.
     return launch(
       "powershell.exe",
-      ["-NoProfile", "-NonInteractive", "-Command", "Start-Process powershell.exe"],
+      ["-NoProfile", "-NonInteractive", "-Command", "$env:Path = ($env:Path, [Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';'; Start-Process powershell.exe"],
       { windowsHide: true },
       run,
     );

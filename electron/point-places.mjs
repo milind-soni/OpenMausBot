@@ -201,6 +201,7 @@ export function createPointPlaces({ here, remote, away, origin, pickerOptions, r
       if (current?.target.local && live(current)) current.point.refresh();
       else void sync();
     },
+    syncPermissionPrompts: () => current?.point?.syncPermissionPrompts?.(),
     cancel: () => current?.point?.cancel(),
     menuAction() {
       const run = current;

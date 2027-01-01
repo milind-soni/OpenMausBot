@@ -255,7 +255,7 @@ class Drafter {
     const copyPath = (path: string) => path.replace(/(^|\/)(?:\.\/)+/g, "$1");
     let bindsTarget = false;
     const render = (parts: FileTargetBindings[string]): string => `"${parts.map((part) => typeof part === "string" ? part.replace(/["\\$`]/g, "\\$&") : `$OMB_ARG_${part.$arg.toUpperCase()}`).join("")}"`;
-    const operand = (word: string): string | null => {
+    const operand = (word: string, role: "source" | "destination"): string | null => {
       const raw = word.startsWith("'") ? word.slice(1, -1) : word.startsWith('"') ? word.slice(1, -1).replace(/\\(["\\$`])/g, "$1") : word;
       const quoted = word.startsWith("'") || word.startsWith('"');
       const target = (quoted || !/[*?[\]{}~]/.test(word)) && (!cwd || cwd === "." || cwd === "./")
@@ -267,6 +267,8 @@ class Drafter {
         bindsTarget = true;
         return render(parts);
       }
+      if (role === "destination" && !this.typed.some(({ value }) => value === raw)
+        && this.fileValues.some(({ value }) => raw.endsWith(`/${value}`))) return word;
       if (!quoted) return null;
       if (!this.fileValues.some(({ value }) => !this.literalFiles.has(value) && fileTargetPattern(value).test(raw))) return null;
       const inputs = Object.fromEntries(this.typed.map(({ value }, index) => [`input_${index}`, { default: value }]));
@@ -274,8 +276,8 @@ class Drafter {
       if (typeof parts === "string") return null;
       return render(parts.map((part) => typeof part === "string" ? part : this.askArg(inputs[part.$arg]!.default, undefined)));
     };
-    const source = operand(copy[2]!);
-    const destination = operand(copy[4]!);
+    const source = operand(copy[2]!, "source");
+    const destination = operand(copy[4]!, "destination");
     if (source === null && destination === null) return this.shellWords(run);
     const prefix = bindsTarget && !copy[1]!.trimEnd().endsWith("--") ? `${copy[1]}-- ` : copy[1];
     return `${prefix}${source ?? this.shellWords(`cp ${copy[2]}`).slice(3)}${copy[3]}${destination ?? this.shellWords(`cp ${copy[4]}`).slice(3)}${copy[5]}`;

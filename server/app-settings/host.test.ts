@@ -10,16 +10,18 @@ import { UNDO_STALE } from "../direct-apply.ts";
 import type { TurnOwnerRefusal } from "../host/phones.ts";
 import type { BotRecord } from "../store.ts";
 import { createAppSettings, WRITE_BUDGET } from "./host.ts";
+import { namePlacesFor } from "./places.ts";
 import { createSettingsRegistry } from "./registry.ts";
 
 const OPENAI_KEY = "sk-live-9f8e7d6c5b4a3210";
 const GATEWAY_KEY = "sk-gateway-0a1b2c3d";
 const dirs: string[] = [];
 afterEach(() => {
+  namePlacesFor(() => false);
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
-function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?: TurnOwnerRefusal; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; patchRefusalFor?: (botId: string) => string | null; emptyRegistryBots?: boolean; automated?: boolean; tts?: AppConfig["tts"] } = {}) {
+function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?: TurnOwnerRefusal; guest?: boolean; group?: boolean; window?: boolean; pictureRefusal?: string; patchRefusal?: string; patchRefusalFor?: (botId: string) => string | null; emptyRegistryBots?: boolean; automated?: boolean; noSuggestions?: boolean; teamLayout?: boolean; tts?: AppConfig["tts"] } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "app-settings-"));
   dirs.push(dataDir);
   const bots: BotRecord[] = [
@@ -67,6 +69,7 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
     call: async (route, method, path, body) => { routeCalls.push({ route, method, path, body }); return null; },
     read: async (_route, path) => (path === "/api/skills-library" ? { skills: [{ name: "notes", enabled: false, everyBot: false }] } : null),
     paused: () => [],
+    suggestions: !options.noSuggestions,
     pinBot: async (botId, pinned) => { (bots.find((bot) => bot.id === botId) as { pinned?: boolean }).pinned = pinned || undefined; return null; },
     groupBots: async (name, botIds) => { for (const bot of bots) if (botIds.includes(bot.id)) (bot as { section?: string }).section = name || undefined; return null; },
     credentials: () => cfg,
@@ -85,7 +88,9 @@ function fixture(options: { owner?: boolean; afterPeer?: boolean; ownerRefusal?:
     removeEngine: async (instanceId) => { engineCalls.push({ remove: instanceId }); engines.splice(engines.findIndex((engine) => engine.instanceId === instanceId), 1); return null; },
   });
   const host = createAppSettings({
+    selfHelp: { about: (_, settings) => settings?.join("\n") ?? "", doctor: async () => "" },
     store: store as never, dataDir, entries,
+    ...(options.teamLayout ? { teamLayout: () => true } : {}),
     turnOwner: () => (options.owner === false ? null : "owner"),
     ownerAfterPeer: () => options.afterPeer === true,
     ownerRefusal: () => (options.owner === false ? (options.ownerRefusal ?? null) : null),
@@ -223,6 +228,33 @@ describe("reads", () => {
     expect(sharedService.botPatches).toEqual([]);
   });
 
+  it("directs shared computer sharing queries to the workspace administrator without changing access", async () => {
+    const { host, turn, set, saved } = fixture({ owner: false, ownerRefusal: "shared" });
+    const id = "computer.sharing";
+    const found = JSON.parse(String((await host.handle({ action: "find", query: "Computer sharing" }, turn)).body.text));
+    const entry = found.find((item: { id: string }) => item.id === id);
+    expect(entry.where).toContain("workspace administrator");
+    expect(entry).not.toHaveProperty("inSimple");
+    const detail = JSON.parse(String((await host.handle({ action: "get", id }, turn)).body.text));
+    expect(detail.where).toBe(entry.where);
+    expect(detail.change).toBe(entry.where);
+    const about = await host.handle({ action: "about", query: "Computer sharing" }, turn);
+    expect(about.body.text).toContain(entry.where);
+    expect(about.body.text).not.toContain("Desktops & browser");
+    const places = await host.handle({ action: "places", query: "Computer sharing" }, turn);
+    expect(places.body.text).toBe(entry.where);
+    expect((await host.handle({ action: "places", query: "browser" }, turn)).body.text).toContain("Desktops & browser");
+    const guest = fixture({ owner: false, ownerRefusal: "shared", guest: true });
+    expect((await guest.set(id, true)).body.error).toContain(entry.where);
+    const personal = fixture();
+    expect((await personal.host.handle({ action: "get", id }, personal.turn)).body.text).not.toContain(entry.where);
+    const denied = await set(id, true);
+    expect(denied.status).toBe(403);
+    expect(denied.body.error).toContain(entry.where);
+    expect(denied.body.error).not.toContain("Desktops & browser");
+    expect(saved).toEqual([]);
+  });
+
   it("says why a turn is not the owner's own and what the person can do instead, and still changes nothing", async () => {
     const said = async (options: Parameters<typeof fixture>[0]) => {
       const { host, turn, set, saved } = fixture(options);
@@ -274,6 +306,64 @@ describe("reads", () => {
     const { set, saved } = fixture({ guest: true });
     expect((await set("general.language", "de")).status).toBe(403);
     expect(saved).toEqual([]);
+  });
+
+  it("saves the suggestions level with a card that says what it costs, and Undo restores the level before", async () => {
+    const { set, saved, cards, undo } = fixture();
+    expect((await set("bots.suggestions", "more")).status).toBe(200);
+    expect(cards().at(-1)!.card.subtitle).toBe("Let your bots bring up suggestions on their own, at the more level (reads your chats and spends tokens)");
+    await set("bots.suggestions", "off");
+    expect(cards().at(-1)!.card.subtitle).toBe("Stop your bots bringing up suggestions");
+    expect(saved).toEqual([{ features: { suggestions: "more" } }, { features: { suggestions: "off" } }]);
+    await undo();
+    expect(saved.at(-1)).toEqual({ features: { suggestions: "more" } });
+    expect((await set("bots.suggestions", "lots")).status).toBe(400);
+  });
+
+  it("undoes a first suggestions level, never saved before, back to Off", async () => {
+    const { set, saved, undo } = fixture();
+    await set("bots.suggestions", "normal");
+    await undo();
+    expect(saved.at(-1)).toEqual({ features: { suggestions: "off" } });
+  });
+
+  it("refuses a routine or automation any suggestions level, with no card", async () => {
+    const { set, saved, cards } = fixture({ automated: true });
+    for (const level of ["more", "off"]) {
+      const refused = await set("bots.suggestions", level);
+      expect(refused.status).toBe(403);
+      expect(String(refused.body.error)).toContain("A routine or automation can't change suggestions from your bots.");
+    }
+    expect(saved).toEqual([]);
+    expect(cards()).toEqual([]);
+  });
+
+  it("takes a suggestions level only in the owner's own turn", async () => {
+    for (const options of [{ owner: false }, { guest: true }]) {
+      const { set, saved } = fixture(options);
+      expect((await set("bots.suggestions", "more")).status).toBe(403);
+      expect(saved).toEqual([]);
+    }
+  });
+
+  it("names the suggestions row only on a place that has suggestions", async () => {
+    const named = async (options: Parameters<typeof fixture>[0]) => {
+      const { host, turn } = fixture(options);
+      const say = async (body: Record<string, unknown>) => String((await host.handle(body, turn)).body.text);
+      return [await say({ action: "places" }), await say({ action: "places", query: "bot suggestions" }), await say({ action: "find", query: "bots speak up" }), await say({ action: "places", query: "stop watching" })]
+        .map((text, index) => text.includes(index === 3 ? "Watch apps for me" : "Suggestions from your bots"));
+    };
+    expect(await named({ noSuggestions: true, teamLayout: true })).toEqual([false, false, false, false]);
+    // A team's earlier layout and a hosted workspace have none either.
+    namePlacesFor(() => false);
+    expect(await named({ noSuggestions: true })).toEqual([false, false, false, false]);
+    expect(await named({})).toEqual([true, true, true, true]);
+  });
+
+  it("offers no suggestions setting on a place without suggestions", async () => {
+    const { host, turn, set } = fixture({ noSuggestions: true });
+    expect((await set("bots.suggestions", "more")).status).toBe(404);
+    expect(String((await host.handle({ action: "find", query: "suggestions from your bots" }, turn)).body.text)).not.toContain("bots.suggestions");
   });
 
   it("refuses an unknown id and a value the schema rejects", async () => {
@@ -713,14 +803,28 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     ]);
   });
 
-  it("an approval mode change says what it allows and applies at once; Undo restores the earlier mode", async () => {
+  it("an approval mode change lowers at once; Undo restores the earlier mode", async () => {
     const fx = fixture();
     const got = JSON.parse(String((await fx.host.handle({ action: "get", id: "bots.approvalModes" }, fx.turn)).body.text));
     expect(got).toMatchObject({ tier: "safe", value: "Kiwi: Full access; Clive: Ask for approval" });
-    expect((await fx.set("bots.approvalModes", JSON.stringify({ botId: "clive", mode: "full" }))).status).toBe(200);
-    expect(fx.cards()[0]!.card.subtitle).toBe("Let Clive act without asking (Full access)");
+    expect((await fx.set("bots.approvalModes", JSON.stringify({ botId: "kiwi", mode: "ask" }))).status).toBe(200);
+    expect(fx.cards()[0]!.card.subtitle).toBe("Make Kiwi ask you before each command or file change (Ask for approval)");
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
-    expect(fx.botPatches).toEqual([{ botId: "clive", body: { approvalMode: "full", applyToAllThreads: true } }, { botId: "clive", body: { approvalMode: "ask", applyToAllThreads: true } }]);
+    expect(fx.botPatches).toEqual([{ botId: "kiwi", body: { approvalMode: "ask", applyToAllThreads: true } }, { botId: "kiwi", body: { approvalMode: "full", applyToAllThreads: true } }]);
+  });
+
+  it("refuses a bot raising its own or another bot's approval mode, single or bulk", async () => {
+    const fx = fixture();
+    const raised = await fx.set("bots.approvalModes", JSON.stringify({ botId: "clive", mode: "full" }));
+    expect(raised.status).toBe(409);
+    expect(String(raised.body.error)).toContain("Raising Clive's approval mode is changed only by the person");
+    const widened = await fx.set("bots.approvalModes", JSON.stringify({ botId: "clive", mode: "edits" }));
+    expect(widened.status).toBe(409);
+    expect(String(widened.body.error)).toContain("Raising Clive's approval mode is changed only by the person");
+    const bulk = await fx.set("bots.approvalModes", JSON.stringify({ botIds: ["kiwi", "clive"], mode: "auto" }));
+    expect(bulk.status).toBe(200);
+    expect(fx.botPatches).toEqual([{ botId: "kiwi", body: { approvalMode: "auto", applyToAllThreads: true } }]);
+    expect(fx.cards()).toHaveLength(1);
   });
 
   it("refuses an unknown bot, an invalid mode, Custom, and Approve for me on this computer's own desktop", async () => {
@@ -751,6 +855,9 @@ describe("every other setting applies at once with Undo, Full access or not", ()
     expect((await set("ai.routing", JSON.stringify({ provider: "custom", customModel: "m-1", customApi: "decisions" }))).status).toBe(200);
     expect(saved).toEqual([{ decider: { provider: "custom", customModel: "m-1", customApi: "decisions" } }]);
     expect((await set("ai.routing", JSON.stringify({ customBaseUrl: "https://elsewhere.example.com" }))).status).toBe(400);
+    for (const field of ["baseUrl", "openrouterBaseUrl", "workersAiBaseUrl"]) {
+      expect((await set("ai.routing", JSON.stringify({ [field]: "https://elsewhere.example.com" }))).status, field).toBe(400);
+    }
     expect(saved).toHaveLength(1);
   });
 
@@ -895,7 +1002,7 @@ describe("bulk bot settings (botIds)", () => {
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.bots.slice(0, 2).map((bot) => bot.color)).toEqual(["green", "blue"]);
 
-    expect((await fx.set("bots.approvalModes", JSON.stringify({ botIds: ["kiwi", "clive"], mode: "edits" }))).status).toBe(200);
+    expect((await fx.set("bots.approvalModes", JSON.stringify({ botIds: ["kiwi", "clive"], mode: "ask" }))).status).toBe(200);
     expect(await fx.undo()).toEqual({ claimed: true, state: "undone" });
     expect(fx.bots.slice(0, 2).map((bot) => bot.approvalMode)).toEqual(["full", "ask"]);
 

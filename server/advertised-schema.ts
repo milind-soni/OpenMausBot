@@ -1,7 +1,7 @@
 // A tool's input schema as a model is shown it, with the JSON that says nothing to the model left out. Calls are still
 // checked against the tool's own full schema, so every rule here either keeps what the schema accepts or only leaves out
 // a form the handler still takes:
-//   - `additionalProperties: true` is the default;
+//   - `additionalProperties: true` is the default, and `false` tells a model nothing where no property is offered;
 //   - a `minimum`/`maximum` at JavaScript's safe-integer limit bounds nothing a model would send;
 //   - an `anyOf` whose only key is `anyOf`, inside another, is the same choice flattened;
 //   - a string branch marked `contentMediaType: application/json` beside other branches is the same value written as JSON
@@ -65,9 +65,10 @@ function compact(node: unknown, optional: boolean): unknown {
   if (Array.isArray(node)) return node.map((item) => compact(item, false));
   if (!isObject(node)) return node;
   const required = new Set(Array.isArray(node.required) ? node.required : []);
+  const offersNothing = isObject(node.properties) && Object.keys(node.properties).length === 0;
   let result: Json = {};
   for (const [key, value] of Object.entries(node)) {
-    if (key === "additionalProperties" && value === true) continue;
+    if (key === "additionalProperties" && (value === true || (value === false && offersNothing))) continue;
     if (SAFE_BOUNDS[key] === value) continue;
     // Gemini rejects a function declaration whose enum holds anything but strings; the handler still checks the value.
     if (key === "enum" && Array.isArray(value) && value.some((item) => typeof item !== "string")) continue;

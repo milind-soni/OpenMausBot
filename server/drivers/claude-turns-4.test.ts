@@ -1,7 +1,7 @@
 // Claude turns on the fake CLI, part 4; the fixture is server/testing/claude-driver-turns.ts.
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { NATIVE_DIR } from "../config.ts";
 import { flushNativeLog } from "./native.ts";
 import { STEERED_CONTINUATION_GRACE_MS } from "./claude.ts";
@@ -682,6 +682,64 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8")).toContain('"hold"');
   });
 
+  it("does not end the turn before the continuation of a steered message that the CLI announces late", async () => {
+    process.env.FAKE_CLAUDE_STEER_GRACE_SCALE = "0.05"; // the 2 s grace as 100 ms
+    const finishGate = join(fx.scratch, "late-init-first.gate");
+    const continuationGate = join(fx.scratch, "late-init-continuation.gate");
+    const initGate = join(fx.scratch, "late-init-init.gate");
+    const received = join(fx.scratch, "late-init-received");
+    await fx.create("slow", {
+      FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate,
+      FAKE_CLAUDE_LATE_STEER_GATE: continuationGate,
+      FAKE_CLAUDE_LATE_STEER_INIT_GATE: initGate,
+      FAKE_CLAUDE_STEER_RECEIVED: received,
+      FAKE_CLAUDE_VERSION: "2.1.282",
+      FAKE_CLAUDE_QUEUED_TURN_COUNT: "zero",
+    });
+    const threadId = "t-late-init";
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId, text: "first" });
+    await fx.recorder.until((e) => e.type === "item.completed" && e.itemType === "tool");
+    await expect(fx.instance.adapter.steer!(threadId, "and also this")).resolves.toBe("steered");
+    await expect.poll(() => existsSync(received)).toBe(true);
+    writeFileSync(finishGate, "finish");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(fx.recorder.events.some((event) => event.type === "turn.completed")).toBe(false);
+    writeFileSync(initGate, "go");
+    writeFileSync(continuationGate, "finish");
+    const done = await fx.recorder.until((event) => event.type === "turn.completed");
+    expect(done).toMatchObject({ turnId, ok: true });
+    expect(fx.recorder.events.some((event) => event.type === "item.completed" && event.itemType === "assistant_text" && event.text === "reply to: and also this")).toBe(true);
+  });
+
+  it("closes a session whose pending steer never starts", async () => {
+    process.env.FAKE_CLAUDE_STEER_SILENCE_SCALE = "0.01";
+    const finishGate = join(fx.scratch, "missing-steer-first.gate");
+    const initGate = join(fx.scratch, "missing-steer-init.gate");
+    const continuationGate = join(fx.scratch, "missing-steer-continuation.gate");
+    const received = join(fx.scratch, "missing-steer-received");
+    await fx.create("slow", {
+      FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate,
+      FAKE_CLAUDE_LATE_STEER_INIT_GATE: initGate,
+      FAKE_CLAUDE_LATE_STEER_GATE: continuationGate,
+      FAKE_CLAUDE_STEER_RECEIVED: received,
+      FAKE_CLAUDE_VERSION: "2.1.282",
+      FAKE_CLAUDE_QUEUED_TURN_COUNT: "zero",
+    });
+    const threadId = "t-missing-steer";
+    const { turnId } = await fx.instance.adapter.sendTurn({ threadId, text: "first" });
+    await fx.recorder.until((event) => event.type === "item.completed" && event.itemType === "tool");
+    expect(await fx.instance.adapter.steer!(threadId, "and also this")).toBe("steered");
+    await expect.poll(() => existsSync(received)).toBe(true);
+    writeFileSync(finishGate, "finish");
+    const done = await fx.recorder.until((event) => event.type === "turn.completed");
+    expect(done).toMatchObject({ turnId, ok: false, stopReason: "steer_timeout" });
+    const ended = fx.recorder.events.length;
+    writeFileSync(initGate, "go");
+    writeFileSync(continuationGate, "finish");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(fx.recorder.events.slice(ended).filter((event) => "turnId" in event && event.turnId === turnId)).toEqual([]);
+  });
+
   it("Stop during the held window, before the continuation's init, settles the one turn as interrupted", async () => {
     // a long grace so the hold cannot lapse on its own while the test looks
     process.env.FAKE_CLAUDE_STEER_GRACE_SCALE = "5";
@@ -871,6 +929,24 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     const second = await fx.instance.adapter.sendTurn({ threadId: "t-custom-reconnect", text: "two", integrations: { custom } });
     await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === second.turnId);
     expect(dumpedPid(dump)).not.toBe(failedLaunch);
+  });
+
+  it("lets the app's own try of an address count once a first turn waited for it in vain, unless a proxy is set", async () => {
+    await fx.create(undefined, { FAKE_CLAUDE_MCP_FAILED: "office" });
+    const office = { type: "http" as const, url: "https://tools.office.example/mcp", headers: {} };
+    for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) vi.stubEnv(name, "");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => { vi.useRealTimers(); });
+    const countsAfter = async (threadId: string, waitedMs: number) => {
+      const { turnId } = await fx.instance.adapter.sendTurn({ threadId, text: "one", integrations: { custom: { office } } });
+      vi.setSystemTime(Date.now() + waitedMs);
+      await fx.recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      return fx.instance.adapter.connectsUrlMcp?.("office", office);
+    };
+    expect(await countsAfter("t-office-refused", 0)).toBe(false);
+    expect(await countsAfter("t-office-silent", 30_000)).toBe(true);
+    vi.stubEnv("HTTPS_PROXY", "http://proxy.example.test:3128");
+    expect(fx.instance.adapter.connectsUrlMcp?.("office", office)).toBe(false);
   });
 
   it("books each turn of a retained process at its own cost, not the process's running total", async () => {

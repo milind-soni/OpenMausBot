@@ -25,6 +25,8 @@
 //
 // While this computer's page lists two or more places and every circle of the window's rail is one of them, the rail
 // stands aside (`railCovered`): each place's header in the list then offers what its circle did (`placeOnRail`).
+import { AVATAR_PICTURE_MAX_BYTES, botAvatarSource, rasterMime, readBoundedBytes } from "./place-avatar.mjs";
+export { AVATAR_PICTURE_MAX_BYTES, botAvatarSource };
 import nodeFs from "node:fs";
 
 import { createOwnPlaces, placesSeenFile } from "./own-places.mjs";
@@ -63,12 +65,69 @@ const SECTION_MAX = 60;
 const MAX_LAID = 2_000;
 const ID = /^[\w-]{1,128}$/;
 const COLOR = /^[\w#(),.% -]{1,64}$/;
+const AVATAR_PICTURE_SIDE = 288;
+const AVATAR_ACCEPT = "image/webp,image/png,image/jpeg,image/gif";
+const AVATAR_CONCURRENCY = 4;
 const CLOUD_KEY = "cloud";
 const SERVER_KEY = /^s[0-9a-f]{8}$/;
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value, limit) => (typeof value === "string" ? value.trim().slice(0, limit) : "");
 const look = (value) => (typeof value === "string" && COLOR.test(value) ? value : null);
+function rowsWithCachedAvatars(body, home, priorAvatars) {
+  const rawBots = record(body) && Array.isArray(body.bots) ? body.bots : [];
+  const bots = [];
+  const avatarSources = new Map();
+  const pending = [];
+  for (const bot of rawBots) {
+    const row = botRow(bot, home);
+    if (!row) continue;
+    const index = bots.length;
+    const source = botAvatarSource(bot);
+    const prior = source && priorAvatars instanceof Map ? priorAvatars.get(row.id) : null;
+    if (source && prior?.avatarUrl === source.avatarUrl) {
+      avatarSources.set(row.id, prior);
+      bots.push({ ...row, avatarPicture: prior.avatarPicture, avatarCrop: source.avatarCrop, avatarZoom: source.avatarZoom, avatarFocusX: source.avatarFocusX, avatarFocusY: source.avatarFocusY });
+    } else {
+      bots.push(row);
+      if (source) pending.push({ index, id: row.id, source });
+    }
+    if (bots.length >= MAX_BOTS) break;
+  }
+  return { bots, avatarSources, pending };
+}
+
+function applyLoadedAvatars(bots, avatarSources, loaded) {
+  const nextBots = bots.slice();
+  const nextSources = new Map(avatarSources);
+  for (const { index, id, source, picture } of loaded) {
+    nextSources.set(id, { avatarUrl: source.avatarUrl, avatarPicture: picture });
+    nextBots[index] = { ...nextBots[index], avatarPicture: picture, avatarCrop: source.avatarCrop, avatarZoom: source.avatarZoom, avatarFocusX: source.avatarFocusX, avatarFocusY: source.avatarFocusY };
+  }
+  return { bots: nextBots, avatarSources: nextSources };
+}
+
+async function fetchAvatarPictures(pending, fetchImage, { alive = () => true, isCloud = false } = {}) {
+  const loaded = [];
+  let stopped = null;
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(AVATAR_CONCURRENCY, pending.length) }, async () => {
+    while (next < pending.length) {
+      if (stopped || !alive()) break;
+      const item = pending[next++];
+      try {
+        const response = await fetchImage(`${item.source.avatarUrl}?side=${AVATAR_PICTURE_SIDE}`);
+        if (isCloud && asleepAnswer(response)) { stopped ??= "asleep"; break; }
+        if (isCloud && needsSignIn(response)) { await response.body?.cancel?.(); stopped ??= "signin"; break; }
+        if (!response?.ok) { await response?.body?.cancel?.(); continue; }
+        const bytes = await readBoundedBytes(response, AVATAR_PICTURE_MAX_BYTES);
+        const mime = bytes ? rasterMime(bytes) : null;
+        if (mime && !stopped && alive()) loaded.push({ ...item, picture: `data:${mime};base64,${bytes.toString("base64")}` });
+      } catch { continue; }
+    }
+  }));
+  return { loaded, stopped };
+}
 
 /** The other side of a page: This computer's page lists My Cloud's bots, My Cloud's page this computer's. */
 export const otherHome = (asking) => (asking === "cloud" ? "computer" : "cloud");
@@ -338,7 +397,21 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     return Boolean(own.row(key, botId));
   }
   const own = ownDeps ? createOwnPlaces({ ...ownNeeds, seen: ownNeeds.seen ?? placesSeenFile(seenFile), local, account, switchedOn: () => !untouchable() && isOn(), placeOff, focused, changed: () => { reconcile(); tell(); }, now, startQuietMs,
-    rows: (body, key) => ({ bots: botRows(body, key), sections: placeSections(body), newBot: makesNewBots(body) }) }) : null;
+    rows: (body, key, fetchImage, priorAvatars) => {
+      const prepared = rowsWithCachedAvatars(body, key, priorAvatars);
+      return {
+        bots: prepared.bots,
+        avatarSources: prepared.avatarSources,
+        sections: placeSections(body),
+        newBot: makesNewBots(body),
+        ...(prepared.pending.length && fetchImage ? {
+          loadAvatars: async (alive) => {
+            const { loaded } = await fetchAvatarPictures(prepared.pending, fetchImage, { alive });
+            return loaded.length && alive() ? applyLoadedAvatars(prepared.bots, prepared.avatarSources, loaded) : null;
+          },
+        } : {}),
+      };
+    } }) : null;
 
   function forget() {
     // Before the places are forgotten: a session is signed out at once only at a server still listed.
@@ -377,11 +450,12 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
   }
 
   // A bot's newest few messages, for its preview (previewOf); nothing more of them is kept.
-  async function ask(home, route = `/api/bots?messages=${PREVIEW_LOOK}`) {
+  async function ask(home, route = `/api/bots?messages=${PREVIEW_LOOK}`, accept = "application/json", origin = null) {
     const signal = AbortSignal.timeout(TIMEOUT_MS);
-    if (home === "computer") return local(route, { signal, headers: { accept: "application/json" } });
-    const { origin } = cloud();
-    return cloudFetch(`${origin}${route}`, { credentials: "include", cache: "no-store", redirect: "error", signal, headers: { accept: "application/json", ...BACKGROUND_HEADERS } });
+    if (home === "computer") return local(route, { signal, headers: { accept } });
+    const base = origin ?? cloud().origin;
+    if (!base) throw new Error("Cloud origin missing.");
+    return cloudFetch(`${base}${route}`, { credentials: "include", cache: "no-store", redirect: "error", signal, headers: { accept, ...BACKGROUND_HEADERS } });
   }
 
   /** Whether My Cloud may be asked now, and what its list says when it may not. */
@@ -396,11 +470,11 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
   const aisFresh = (entry) => entry?.aisAt !== undefined && now() - entry.aisAt < CLOUD_EVERY_MS;
 
   /** The AIs ready in `home`, read with its bots once the ＋ asked, at most once a minute; what it said last otherwise. */
-  async function aisOf(home, last) {
+  async function aisOf(home, last, origin = null) {
     if (!aisWanted.has(home) || aisFresh(last)) return last?.aisAt === undefined ? {} : { ais: last.ais, aisAt: last.aisAt };
     aisWanted.delete(home);
     try {
-      const response = await ask(home, "/api/instances");
+      const response = await ask(home, "/api/instances", undefined, origin);
       if (home === "cloud" && needsSignIn(response)) { await response.body?.cancel?.(); return "signin"; }
       if (!response?.ok) { await response?.body?.cancel?.(); return { ais: last?.ais ?? null, aisAt: now() }; }
       return { ais: readyAis(await response.json()), aisAt: now() };
@@ -411,25 +485,58 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     const mine = epoch, last = kept.get(home), said = (entry) => JSON.stringify([entry?.state, entry?.bots, entry?.sections, entry?.newBot, entry?.ais]);
     const held = (state) => ({ ...last, bots: last?.bots ?? [], sections: last?.sections ?? [], state });
     const signedOut = () => { signIn = true; return { bots: [], state: "signin" }; };
+    let cloudOrigin = null, published = null, pendingAvatars = [];
+    const alive = () => mine === epoch && active() && (home !== "cloud" || cloud().origin === cloudOrigin) && (!published || kept.get(home) === published);
     let next;
     try {
       const may = home === "cloud" ? await cloudMayBeAsked(mine) : "ask";
       if (may === null) return;
       if (may !== "ask") next = held(may);
       else {
-        const response = await ask(home);
+        cloudOrigin = home === "cloud" ? cloud().origin : null;
+        const response = await ask(home, undefined, undefined, cloudOrigin);
         if (home === "cloud" && asleepAnswer(response)) { napped(); next = held("asleep"); }
         else if (home === "cloud" && needsSignIn(response)) { await response.body?.cancel?.(); next = signedOut(); }
         else if (!response?.ok) { await response?.body?.cancel?.(); next = held("offline"); }
         else {
-          const body = await response.json(), ais = await aisOf(home, last);
-          next = ais === "signin" ? signedOut() : { bots: botRows(body, home), sections: placeSections(body), state: "ready", newBot: makesNewBots(body), ...ais };
+          const body = await response.json();
+          if (!alive()) return;
+          const ais = await aisOf(home, last, cloudOrigin);
+          if (!alive()) return;
+          if (ais === "signin") next = signedOut();
+          else {
+            const prepared = rowsWithCachedAvatars(body, home, kept.get(home)?.avatarSources);
+            pendingAvatars = prepared.pending;
+            next = { bots: prepared.bots, avatarSources: prepared.avatarSources, sections: placeSections(body), state: "ready", newBot: makesNewBots(body), ...ais };
+          }
         }
       }
     } catch { next = held("offline"); }
-    if (mine !== epoch || !active()) return;
-    kept.set(home, { ...next, at: now(), ...(next.state === "ready" ? { seenAt: now() } : {}) });
+    if (mine !== epoch || !active() || (home === "cloud" && cloudOrigin !== null && cloud().origin !== cloudOrigin)) return;
+    published = { ...next, at: now(), ...(next.state === "ready" ? { seenAt: now() } : {}) };
+    kept.set(home, published);
     if (said(next) !== said(last)) tell();
+    if (!pendingAvatars.length || next.state !== "ready") return;
+    const fetchImage = (route) => ask(home, route, AVATAR_ACCEPT, cloudOrigin);
+    void fetchAvatarPictures(pendingAvatars, fetchImage, { alive, isCloud: home === "cloud" }).then(({ loaded, stopped }) => {
+      if (!alive()) return;
+      if (stopped === "asleep") {
+        napped();
+        const sleepState = { ...published, state: "asleep" };
+        kept.set(home, { ...sleepState, at: published.at });
+        if (said(sleepState) !== said(published)) tell();
+        return;
+      }
+      if (stopped === "signin") {
+        const out = signedOut();
+        kept.set(home, { ...out, at: published.at });
+        if (said(out) !== said(published)) tell();
+        return;
+      }
+      if (!loaded.length) return;
+      kept.set(home, { ...published, ...applyLoadedAvatars(published.bots, published.avatarSources, loaded) });
+      tell();
+    }).catch(() => {});
   }
 
   /** Reads `home`'s bots again when it is due. My Cloud is due at most once a minute, never while the person is not

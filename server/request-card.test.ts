@@ -13,6 +13,13 @@ const event = (fields: Partial<RequestOpened> = {}): RequestOpened => ({
 const context = { permission: true, guestDriven: false };
 
 describe("runtime request-card projection", () => {
+  it("keeps MCP question context without offering a grant", () => {
+    const request = event({ requestType: "question", tool: "mcp__gmail", summary: "Read thread A?", allowSession: true });
+    const card = runtimeRequestCardFields(request, { permission: false, guestDriven: false });
+    expect(card).toMatchObject({ tool: "mcp__gmail", subtitle: "Read thread A?", requestType: "question" });
+    expect(card.allowSession).toBeUndefined();
+  });
+
   it("keeps the native command, grant and held note without turning the display summary into a command", () => {
     const command = { command: "ls memory", cwd: "/workspace", providerInstanceId: "fixture" };
     expect(runtimeRequestCardFields(event({ approvalScope: "local-computer", allowSession: true }), {

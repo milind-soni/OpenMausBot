@@ -841,6 +841,15 @@ describe("an install's progress", () => {
     expect(antigravity.headers.get("cache-control")).toBe("no-store");
     expect(await antigravity.json()).toEqual({ installing: false });
   });
+
+  it("answers for an engine the app installs as its own build", async () => {
+    const { base, fake } = await serve();
+    Object.assign(fake.driver, { install: { standalone: { name: "Fake", engine: "fake-progress", version: "1.0.0", hosts: [], assets: {} } } });
+    const response = await fetch(`${base}/api/instances/a/install`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ installing: false });
+  });
 });
 
 describe("Claude's own Update button", () => {

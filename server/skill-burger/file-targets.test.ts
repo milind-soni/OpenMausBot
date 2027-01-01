@@ -168,6 +168,20 @@ it.skipIf(process.platform === "win32").each([
   expect(existsSync(join(root, path))).toBe(false);
 });
 
+it.skipIf(process.platform === "win32").each(["'", '"'])("keeps an unrelated %s-quoted archive path fixed when the input changes", async (quote) => {
+  const root = mkdtempSync(join(tmpdir(), "burger-fixed-archive-"));
+  roots.push(root);
+  mkdirSync(join(root, "archive"));
+  const messages = recorded("report.txt");
+  const command = `cp 'report.txt' ${quote}archive/report.txt${quote}`;
+  messages[2] = { id: "copy", role: "bot", kind: "activity", tool: { name: "Bash", ok: true, input: JSON.stringify({ command }) } };
+  const { workflow, fileTargets } = draftWorkflow(messages)!;
+  expect(await startRun({ name: "fixed-archive", botId: "lead", threadId: "current", sha256: "test", workflow, fileTargets,
+    args: { file: "selected source.txt" } }, depsIn(root))).toMatchObject({ ok: true, status: "ok" });
+  expect(readFileSync(join(root, "archive", "report.txt"), "utf8")).toBe(content);
+  expect(existsSync(join(root, "archive", "selected source.txt"))).toBe(false);
+});
+
 it.skipIf(process.platform === "win32")("keeps a longer quoted destination as an independent input", async () => {
   const root = mkdtempSync(join(tmpdir(), "burger-quoted-file-inputs-"));
   roots.push(root);

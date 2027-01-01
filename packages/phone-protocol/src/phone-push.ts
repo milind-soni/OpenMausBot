@@ -2,9 +2,10 @@
  * relay in the hosted control plane (cloudflare/control-plane), and what the phone receives from Apple or Google.
  *
  * A push carries the alert's kind, a title built from the bot's and room's names, opaque ids and the phone's own tag for
- * the computer. It never carries message text, a reply, a file path or a secret the server holds. The one free text is the
+ * the computer. It never carries message text, a reply, a file path or a secret the server holds. The free texts are the
  * line a person may write on a routine for this, made one line of at most 100 characters and otherwise sent as written,
- * a path or secret included. The phone fetches the content from its computer when it opens. */
+ * a path or secret included, and, to a phone that registered `watch: true`, the title of what a bot watches, cut the same
+ * way. The phone fetches the content from its computer when it opens. */
 
 export const PHONE_PUSH_WIRE_VERSION = 1 as const;
 
@@ -50,7 +51,7 @@ export const PUSH_MUTED_BOTS_MAX = 200;
 export const PUSH_TITLE_MAX = 200;
 
 /** The kinds a closed app is woken for: a bot waits on the person (approval, question, sign-in), or a reply is ready.
- * Everything else reaches the phone only while it is connected. */
+ * A bot's suggestion, what it watches and the brief are sent as `done`. Everything else reaches the phone only while it is connected. */
 export const PUSH_KINDS = ["approval", "question", "sign-in", "done"] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 /** What a registration's `kinds` may list: the alert kinds, and `call`, the phone's Let bots call me (see `PhoneRing`). */
@@ -64,7 +65,7 @@ export interface PhonePushRegistration {
   /** APNs only: `sandbox` for a development build. */
   environment?: ApnsEnvironment;
   pairing?: string;
-  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: none,
+  /** The kinds this phone wants pushed, from its own notification switches. Absent: all of `PUSH_KINDS`. Empty: no listed kinds,
    * the registration is kept. `call`: bots may ring this phone (never part of the default). */
   kinds?: PushRegistrationKind[];
   /** APNs only: the app's PushKit VoIP token (hex), sent only while Let bots call me is on and `call` is in `kinds`. The
@@ -79,6 +80,17 @@ export interface PhonePushRegistration {
   /** `false`: no push for a scheduled routine run's report (a `done` the server marks `routine`), while replies in a
    * chat still follow `kinds`. Absent: true. Send it only to a computer whose readback lists `routineReports`. */
   routineReports?: boolean;
+  /** `false`: no push for a bot's suggestion, urgent or not. `true`: an urgent one is pushed even without `done` in
+   * `kinds`. Absent: suggestions follow `done`. Send it only to a computer whose readback lists `suggestions`. */
+  suggestions?: boolean;
+  /** The same for what a bot watches in an app (`watch`), apart from `suggestions`: `false`: no push, urgent or not.
+   * `true`: an urgent one is pushed even without `done` in `kinds`. Absent: it follows `done`, and a connected phone
+   * gets a `watch` frame as `done`, so an app that knows the kind always sends this. Send it only to a computer whose
+   * readback lists `watch`. */
+  watch?: boolean;
+  /** Explicit opt-in to scheduled reports even without `done` in kinds. Only send to a computer whose device
+   * readback lists this field. Never infer consent from routineReports. A false routineReports still wins. */
+  reportsWithoutChat?: boolean;
 }
 
 /** Whether pushes can leave this server at all: `off` until the owner switches phone push on, `no-account` while it
@@ -103,6 +115,14 @@ export interface PublicPushDevice {
   /** Whether scheduled routine run reports are pushed. A computer that takes `routineReports` always lists it, so a phone
    * sends it only to one that answers with it. */
   routineReports?: boolean;
+  /** Whether bots' suggestions are pushed (absent from the registration reads as true). A computer that takes
+   * `suggestions` always lists it, so a phone sends it only to one that answers with it. */
+  suggestions?: boolean;
+  /** Whether what bots watch is pushed (absent from the registration reads as true). A computer that takes `watch` always
+   * lists it, so a phone sends it only to one that answers with it. */
+  watch?: boolean;
+  /** Present when this computer supports a separate opt-in for reports while chat replies are muted. */
+  reportsWithoutChat?: boolean;
   updatedAt: number;
 }
 
@@ -186,6 +206,25 @@ export interface ActivityStatuses {
 }
 export type ActivityEvent = "start" | "update" | "end";
 
+/** The most choices a pushed activity carries, and the longest: the island draws short pills, and an APNs payload is 4 KB. */
+export const ACTIVITY_ANSWERS_MAX = 3;
+export const ACTIVITY_ANSWER_MAX = 60;
+
+/** The card a pushed activity's choices answer. */
+export interface ActivityRequest {
+  threadId: string;
+  requestId: string;
+  /** A tool permission: a choice allows or denies it. Otherwise the choice's own words are the answer. */
+  permission: boolean;
+}
+
+/** One of the waiting card's own options, as a button on the pushed activity. */
+export interface ActivityAnswer {
+  label: string;
+  /** It turns the ask down: the phone draws it quiet. */
+  refusal: boolean;
+}
+
 /** How the phone draws a bot: its colour, body gradient and mascot body, as its own widgets do. */
 export interface ActivityVisual {
   color: string;
@@ -213,6 +252,9 @@ export interface PhoneActivityRegistration {
   /** The status words for content state version 1. A phone that registers them draws version 1, and a pushed
    * activity is sent in it; without them the earlier shape (`headline`) is sent. */
   statuses?: ActivityStatuses;
+  /** The phone answers a card from the buttons of a pushed activity: with `statuses`, a pushed ask carries its
+   * `request` and `answers`. */
+  answers?: boolean;
 }
 
 /** What the server sends the relay for one activity change. */
@@ -235,6 +277,10 @@ export interface PushRelayActivityRequest {
     ask?: ActivityAsk;
     status?: string;
     waiting?: number;
+    /** Version 1 `needsYou` only, for a phone that registered `answers`: the waiting card and its choices, both or
+     * neither. The choices are the card's own option labels, never the question or any other message text. */
+    request?: ActivityRequest;
+    answers?: ActivityAnswer[];
   } & ActivityVisual;
 }
 

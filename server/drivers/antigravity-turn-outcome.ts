@@ -25,13 +25,19 @@
 //     line such as "502 Bad Gateway" where a gRPC status name stood.
 // The failure is a plain error for the shared ACP runtime to throw, worded as every engine's usage limit is. A reset
 // time is taken only inside the coming eight days, and a log or step too large to read quickly is not read.
-import type { Stats } from "node:fs";
-import { lstat, realpath } from "node:fs/promises";
-import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 
 import { antigravityAllowanceLabel, antigravityQuotaFamily } from "../../shared/antigravity-quota.ts";
 import { AcpReportedFailure } from "./acp/failure-words.ts";
+import {
+  ANTIGRAVITY_MAX_LOG_BYTES,
+  ANTIGRAVITY_MAX_STEP_BYTES,
+  antigravityManagedPath,
+  antigravityTableColumns,
+  locateAntigravityConversationDb,
+  openAntigravityDbReadOnly,
+  sameAntigravityFile,
+} from "./antigravity-sqlite.ts";
 import { engineFailure, limitQuietMs } from "./engine-errors.ts";
 
 export { antigravityAllowanceLabel, antigravityQuotaFamily };
@@ -73,13 +79,8 @@ const GO_DURATION_UNIT_MS: Record<string, number> = {
   m: 60_000,
   h: 3_600_000,
 };
-const NATIVE_SESSION_ID = /^[\w-]+$/;
-// A log or an error step past these sizes is not read: the turn then ends as the runtime reported it.
-const MAX_LOG_BYTES = 256 * 1024 * 1024;
-const MAX_STEP_BYTES = 1024 * 1024;
 // Google's longest window is a week; a reset further off, or not in the future, is not a reset time.
 const MAX_RESET_AHEAD_MS = 8 * 24 * 3_600_000;
-const CONVERSATION_SEGMENTS = ["antigravity-acp", "conversations"];
 
 interface LastStep {
   type: number;
@@ -90,34 +91,10 @@ interface LastStep {
 
 export type AntigravityPromptCheck = (result: unknown) => Promise<AcpReportedFailure | undefined>;
 
-/** Proves a native runtime entry is at its literal path below the canonical profile: every component exists with the
- * expected type and none is a link. A link could point at another session's database under the same profile. */
-async function managedPath(
-  profileRoot: string,
-  segments: readonly string[],
-  kind: "file" | "directory",
-): Promise<{ path: string; info: Stats } | undefined> {
-  let current = profileRoot;
-  let info: Stats | undefined;
-  for (const [index, segment] of segments.entries()) {
-    current = join(current, segment);
-    info = await lstat(current).catch(() => undefined);
-    const expectFile = kind === "file" && index === segments.length - 1;
-    if (info === undefined || info.isSymbolicLink() || (expectFile ? !info.isFile() : !info.isDirectory())) return undefined;
-  }
-  if (info === undefined) return undefined;
-  return (await realpath(current).catch(() => undefined)) === current ? { path: current, info } : undefined;
-}
-
 function readSteps<A>(file: string, read: (database: DatabaseSync) => A): A | undefined {
-  const database = new DatabaseSync(file, { readOnly: true });
-  try {
-    database.exec("PRAGMA busy_timeout = 100");
-    const hasSteps = database.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'").get() !== undefined;
-    return hasSteps ? read(database) : undefined;
-  } finally {
-    database.close();
-  }
+  return openAntigravityDbReadOnly(file, (database) =>
+    antigravityTableColumns(database, "steps").size > 0 ? read(database) : undefined,
+  );
 }
 
 function lastStepIndex(database: DatabaseSync): number {
@@ -130,7 +107,7 @@ function lastStepIndex(database: DatabaseSync): number {
 const lastStepAfter = (index: number) => (database: DatabaseSync): LastStep | undefined => {
   const row = database.prepare("SELECT idx, step_type AS type, length(step_payload) AS bytes FROM steps WHERE idx > ? ORDER BY idx DESC LIMIT 1").get(index);
   if (typeof row?.type !== "number") return undefined;
-  if (row.type !== ERROR_STEP_TYPE || typeof row.bytes !== "number" || row.bytes > MAX_STEP_BYTES) return { type: row.type, payload: null };
+  if (row.type !== ERROR_STEP_TYPE || typeof row.bytes !== "number" || row.bytes > ANTIGRAVITY_MAX_STEP_BYTES) return { type: row.type, payload: null };
   const payload = database.prepare("SELECT substr(step_payload, 1, ?) AS payload FROM steps WHERE idx = ?").get(MAX_ERROR_PAYLOAD_BYTES, row.idx)?.payload;
   const reachedModel = database.prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type = ? LIMIT 1").get(index, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
   return { type: row.type, payload: payload instanceof Uint8Array ? payload : null, reachedModel };
@@ -237,38 +214,24 @@ export async function watchAntigravityPromptOutcome(
 ): Promise<AntigravityPromptCheck> {
   const stopReasonOf = (result: unknown) => (result as { stopReason?: unknown } | null)?.stopReason;
   const typedOnly: AntigravityPromptCheck = async (result) => antigravityTurnFailure(provider, stopReasonOf(result), undefined, now(), undefined, model);
-  if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
-  const segments = [...CONVERSATION_SEGMENTS, `${sessionId}.db`];
-  const before = await (async () => {
-    const root = await realpath(profileDirectory).catch(() => undefined);
-    if (root === undefined) return undefined;
-    if ((await managedPath(root, CONVERSATION_SEGMENTS, "directory")) === undefined) return undefined;
-    const database = await managedPath(root, segments, "file");
-    // A path that exists but fails the proof is a link or other foreign entry.
-    if (database === undefined) {
-      const present = await lstat(join(root, ...segments)).then(() => true, () => false);
-      return present ? undefined : { root, identity: undefined, startIndex: -1 };
-    }
-    return { root, identity: database.info, startIndex: undefined };
-  })().catch(() => undefined);
-  if (before === undefined) return typedOnly;
-  let startIndex = before.startIndex;
-  if (startIndex === undefined) {
-    if ((before.identity?.size ?? 0) > MAX_LOG_BYTES) return typedOnly;
+  const located = await locateAntigravityConversationDb(profileDirectory, sessionId).catch(() => undefined);
+  if (located === undefined) return typedOnly;
+  let startIndex = -1;
+  if (located.file !== undefined) {
+    if (located.file.info.size > ANTIGRAVITY_MAX_LOG_BYTES) return typedOnly;
     try {
-      startIndex = readSteps(join(before.root, ...segments), lastStepIndex) ?? -1;
+      startIndex = readSteps(located.file.path, lastStepIndex) ?? -1;
     } catch {
       return typedOnly;
     }
   }
   const from = startIndex;
+  const identity = located.file?.info;
   return async (result) => {
     // The same file as before the prompt, or one this prompt created, still unlinked.
-    const after = await managedPath(before.root, segments, "file").catch(() => undefined);
-    const sameFile = after !== undefined
-      && (before.identity === undefined || (after.info.dev === before.identity.dev && after.info.ino === before.identity.ino));
+    const after = await antigravityManagedPath(located.root, located.segments, "file").catch(() => undefined);
     let step: LastStep | undefined;
-    if (sameFile && after.info.size <= MAX_LOG_BYTES) {
+    if (after !== undefined && sameAntigravityFile(identity, after.info) && after.info.size <= ANTIGRAVITY_MAX_LOG_BYTES) {
       try {
         step = readSteps(after.path, lastStepAfter(from));
       } catch {

@@ -6,6 +6,7 @@
 // Only an unrecorded call: a recorded step waits for the page to settle and pictures it, which stay separate requests.
 import { answerOf, lostStep, stepOutcome, type RemoteEngine } from "./browser-remote.ts";
 import type { RelayAnswer } from "./browser-relay.ts";
+import { targetCheck, targetRefusal } from "./browser/agent-selector.ts";
 import { OBSERVE_PAGE_SCRIPT } from "./browser-tool-shape.ts";
 import { RUNNER_MAX_DEADLINE_MS, type RunnerResult, type RunnerStep } from "./cloud-browser/runner.ts";
 
@@ -41,18 +42,27 @@ export async function planAction(options: {
     add({ kind: "command", body, timeoutMs: READ_MS, ...(status === null ? {} : { if: { step: status, path: "data.connected" } }), ...(group ? { group } : {}) });
   const statusBefore = read(STATUS, null);
   const before = reads.before.map((one) => ({ body: one.body, at: read(one.body, statusBefore, one.health ? "health-before" : undefined) }));
-  const observeBefore = add({ kind: "command", body: OBSERVE, timeoutMs: OBSERVE_MS });
-  const action = add({ kind: "tool", name: tool, arguments: args, timeoutMs: options.actionMs });
+  const check = targetCheck(tool, args);
+  const count = check?.action === "evaluate" ? read(check, statusBefore) : null;
+  const unique = count === null ? {} : { if: { step: count, path: "data.result", equals: 1 } };
+  const observeBefore = add({ kind: "command", body: OBSERVE, timeoutMs: OBSERVE_MS, ...unique });
+  const hover = check?.action === "hover" ? read(check, statusBefore) : null;
+  const action = add({ kind: "tool", name: tool, arguments: args, timeoutMs: options.actionMs,
+    ...(hover === null ? unique : { if: { step: hover, path: "success" } }) });
   const observeAfter = add({ kind: "command", body: OBSERVE, timeoutMs: OBSERVE_MS, if: { step: action, path: "isError", equals: true, not: true } });
   const statusAfter = read(STATUS, null);
   const after = reads.after.map((one) => ({ body: one.body, at: read(one.body, statusAfter, one.health ? "health-after" : undefined) }));
   options.start();
   const results = await remote.plan(steps, Math.min(RUNNER_MAX_DEADLINE_MS, options.actionMs + AROUND_MS));
-  const value = stepOutcome(results[action]!);
   const answer = (at: number): RelayAnswer | null => {
     const result: RunnerResult | undefined = results[at];
     return result && "ok" in result && !lostStep(result) && result.value !== undefined ? answerOf(result.value) : null;
   };
+  const outcome = results[action]!;
+  const checked = count ?? hover;
+  const value = checked !== null && "skipped" in outcome && outcome.skipped === "if"
+    ? targetRefusal(answer(checked)?.data?.result, answer(checked)?.error, args.selector)
+    : stepOutcome(outcome);
   options.tape(
     [{ body: STATUS, answer: answer(statusBefore) }, ...before.map((one) => ({ body: one.body, answer: answer(one.at) }))],
     [{ body: STATUS, answer: answer(statusAfter) }, ...after.map((one) => ({ body: one.body, answer: answer(one.at) }))],

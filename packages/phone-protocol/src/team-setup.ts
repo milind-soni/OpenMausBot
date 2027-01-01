@@ -64,8 +64,11 @@ export interface TeamSetupRequest {
  * the Chief its earlier teams; `revisions` pin every bot it touched as it applied, so a later change refuses Undo. */
 export interface TeamSetupUndo {
   created: string[];
-  before: Array<{ botId: string; fields: TeamSetupFields; managedSections?: string[] | null }>;
+  /** `mcpOptIns`: the selected-only servers the bot was picked for before a setup changed its `mcpServers`. Undo gives back those it is still picked for. Absent on older records: the bot keeps the picks it has. */
+  before: Array<{ botId: string; fields: TeamSetupFields; managedSections?: string[] | null; mcpOptIns?: string[] | null }>;
   revisions: Record<string, string>;
+  /** What each bot the setup made, or changed the servers of, could use of the MCP servers as it applied: an Undo made after that moved is refused. Absent on older records. */
+  selections?: Record<string, string>;
   renamedTeams?: TeamSetupRename[];
   deletedTeams?: string[];
   previousSections?: string[];

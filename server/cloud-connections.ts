@@ -5,9 +5,10 @@
 // My Cloud has it, this computer forgets its copy, so the two never spend one refresh token.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { canonicalJson } from "../shared/package-format.ts";
+import { launcherOf } from "../shared/package-runner.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
 import { isPersonalKey } from "./composio-project.ts";
 import type { ComposioIdentity } from "./composio-share.ts";
@@ -31,6 +32,8 @@ export interface ConnectionListing {
   runsHere?: true;
   /** A command-line MCP server: the program it starts, which My Cloud needs too. */
   launcher?: string;
+  /** An MCP server chosen for specific bots: a move must keep it so, or refuse. */
+  selectedOnly?: true;
   /** A key: the engines (instance ids) it runs. */
   for?: string[];
   /** A sign-in that refreshes itself (an MCP server's own account): it moves, and this computer then forgets it. */
@@ -100,10 +103,6 @@ function pathHere(value: string): boolean {
     || piece.startsWith("file:") || (isAbsolute(piece) && piece.length > 1 && existsSync(piece)));
 }
 
-export function launcherOf(command: string): string {
-  return basename(command.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
-}
-
 const MAIL_PROGRAM = /(?:^|[^a-z])(?:imap|smtp|e-?mail|himalaya)(?:[^a-z]|$)/iu;
 
 /** A command-line connector that talks to a mail server itself. It keeps its accounts on the computer it was set up on,
@@ -165,6 +164,7 @@ export function listConnections(sources: ConnectionSources): ConnectionListing[]
     items.push({ id: `mcp:${name}`, kind: "mcp", label: name, detail,
       ...(runsHere(server) ? { runsHere: true as const } : {}),
       ...(remote ? {} : { launcher: launcherOf(server.command) }),
+      ...(server.optIn && !server.bot ? { selectedOnly: true as const } : {}),
       ...(remote && sources.mcpAuth(name, server.url) === "signed-in" ? { signIn: true as const } : {}) });
   }
   for (const { provider } of movingKeys(cfg)) items.push({ id: `key:${provider.id}`, kind: "key", label: provider.label, for: [...provider.for] });

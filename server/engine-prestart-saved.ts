@@ -4,6 +4,7 @@
 // after that is not kept at all.
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { deflateRawSync, inflateRawSync } from "node:zlib";
 
 import { writeFileAtomic } from "./atomic.ts";
 
@@ -54,12 +55,28 @@ export function redactLaunch(launch: SavedLaunch): SavedLaunch | null {
   return { ...launch, input, bearers };
 }
 
+const PACKED = "deflate:";
+const MAX_INPUT_BYTES = 1024 * 1024;
+
+function packInput(input: string): string {
+  if (input.length < 4096 || Buffer.byteLength(input) > MAX_INPUT_BYTES) return input;
+  const packed = PACKED + deflateRawSync(input, { level: 1 }).toString("base64");
+  return packed.length < input.length ? packed : input;
+}
+
 function parseLaunch(value: unknown): SavedLaunch | null {
   const raw = value as Partial<SavedLaunch> | null;
   if (!raw || typeof raw.instanceId !== "string" || typeof raw.threadId !== "string" || typeof raw.shape !== "string" || typeof raw.input !== "string"
     || !Array.isArray(raw.bearers) || !raw.bearers.every((bearer) => bearer && typeof bearer.slot === "string" && typeof bearer.grants === "string" && PLACEHOLDER.test(bearer.token))) return null;
-  try { JSON.parse(raw.input); } catch { return null; }
-  return { instanceId: raw.instanceId, threadId: raw.threadId, shape: raw.shape, input: raw.input, bearers: raw.bearers };
+  let input = raw.input;
+  try {
+    if (input.startsWith(PACKED)) {
+      const data = Buffer.from(input.slice(PACKED.length), "base64");
+      input = inflateRawSync(data, { maxOutputLength: MAX_INPUT_BYTES }).toString("utf8");
+    }
+    JSON.parse(input);
+  } catch { return null; }
+  return { instanceId: raw.instanceId, threadId: raw.threadId, shape: raw.shape, input, bearers: raw.bearers };
 }
 
 /** Reads and writes the kept launches; writes are coalesced and never throw. */
@@ -94,7 +111,7 @@ export function savedLaunches(file: string | undefined, saveDelayMs = 1_000) {
         const kept: Record<string, SavedLaunch> = {};
         for (const [botId, launch] of launches()) {
           const redacted = redactLaunch(launch);
-          if (redacted) kept[botId] = redacted;
+          if (redacted) kept[botId] = { ...redacted, input: packInput(redacted.input) };
         }
         try { writeFileAtomic(file, JSON.stringify(kept), { mode: 0o600, durable: false }); } catch {}
       }, saveDelayMs);

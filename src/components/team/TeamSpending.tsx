@@ -1,3 +1,4 @@
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import { useEffect, useRef, useState } from "react";
 
 import { t } from "@/lib/i18n";
@@ -21,6 +22,7 @@ export function TeamSpending({ usage, failed, reload, setCaps }: TeamUsage) {
     : caps?.caps.length ? t(all ? "teamHome.limit.stops" : "teamHome.limit.stopsAutomations") : undefined;
   return (
     <PageGroup label={t("teamHome.spending")} data-team-part="spending">
+      <WeeklyResults departments/>
       <PageRow name={t("teamHome.spending.month")} end={usage ? spentText(usage) : undefined} data-team-spent="" />
       {(caps || (!usage && !failed)) && <PageRow name={t("teamHome.limit")} line={line} warn={reached !== undefined} end={caps ? limitText(caps) : undefined} data-team-limit=""
         onPress={!caps || fixed ? undefined : () => setEditing(true)} />}

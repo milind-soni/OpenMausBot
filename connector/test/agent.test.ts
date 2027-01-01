@@ -117,6 +117,18 @@ describe("the connector's connection to MausBot", () => {
       "This code isn't valid anymore: a code works once, for one hour. Make a new one in MausBot and run the install command again.");
   });
 
+  it("refuses a redirect answer to enrolment instead of replaying the one-time code to another server", async () => {
+    const admin = await fakeAdmin();
+    const seen: Array<RequestInit["redirect"]> = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push(init?.redirect);
+      if (String(url).includes("/enroll")) throw new TypeError("fetch failed: redirect");
+      return new Response(null, { status: 500 });
+    }) as typeof fetch;
+    await expect(enroll({ admin: admin.origin, code: admin.mintCode(), host, connector, fetch: fetchImpl })).rejects.toThrow(/can't reach MausBot/);
+    expect(seen).toEqual(["error"]);
+  });
+
   it("drops a connection whose hello no key it pinned signed, and never takes a job on it", async () => {
     const admin = await fakeAdmin();
     const record = await enroll({ admin: admin.origin, code: admin.mintCode(), host, connector });
@@ -323,6 +335,13 @@ describe("the connector's connection to MausBot", () => {
     const { admin, agent } = await connected({ accepted: true });
     expect(agent.connected).toBe(true);
     admin.sendBinary(new Uint8Array([0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    await until(() => admin.connections.length === 2 && agent.connected);
+  });
+
+  it("refuses a binary message larger than one frame after the handshake, and connects again", async () => {
+    const { admin, agent, lines } = await connected({ accepted: true });
+    admin.sendBinary(new Uint8Array(2 * 1024 * 1024));
+    await until(() => lines.includes("dropping the connection to MausBot: a message too large"));
     await until(() => admin.connections.length === 2 && agent.connected);
   });
 });

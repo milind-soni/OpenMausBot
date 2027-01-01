@@ -23,6 +23,8 @@ describe("why an MCP step failed", () => {
     ["MCP error -32000: Connection closed", "cant-connect"],
     ["MCP error -32603: This MCP server refused its credentials (HTTP 401). If it uses a sign-in", "refused"],
     ["This MCP server's address was not found (HTTP 404). Check its URL.", "not-found"],
+    ["MCP error -32603: This MCP server closed the session (HTTP 404) and then refused the new session's credentials (HTTP 401).", "refused"],
+    ["This MCP server closed the session (HTTP 404), and a new session could not be opened.", "cant-connect"],
     ["Could not reach this MCP server. Check its URL and that it is online.", "cant-connect"],
     ["MCP request timed out; execution outcome may be uncertain", "timeout"],
     ["MCP server exited before the session closed", "cant-connect"],

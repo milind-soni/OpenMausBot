@@ -46,7 +46,7 @@ function ModelRow({ bot, reach, onOpen }: RowProps) {
 function AppsRow({ bot, onOpen }: RowProps) {
   const apps = useBotApps(bot);
   const { servers } = useMcpServers(true);
-  const on = apps.apps.filter((app) => app.scope !== null).length + (servers ? mcpServersForBot(servers, bot.mcpServers, bot.id).length : 0);
+  const on = apps.apps.filter((app) => app.scope !== null).length + (servers ? mcpServersForBot(servers, bot).length : 0);
   return <PanelRow data-bot-page="apps" label={t("botPanel.page.apps")} value={apps.phase === "loading" || !servers ? undefined : on || t("botPanel.none")} onClick={onOpen} />;
 }
 

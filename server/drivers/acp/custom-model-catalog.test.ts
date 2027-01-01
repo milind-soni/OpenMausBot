@@ -37,7 +37,7 @@ function result(){if(mode==='hostile'||mode==='hostile-default'||mode==='hostile
  ?[{value:'../../.openmausbot',name:'Traversal'},{value:'bad'+String.fromCharCode(0)+'id',name:'Control'},{value:'x'.repeat(500),name:'Long'}]
  :[{value:'../../.openmausbot',name:'Traversal'},{value:'bad'+String.fromCharCode(0)+'id',name:'Control'},{value:'x'.repeat(500),name:'Long'},{value:'ok-model',name:'Fine'+String.fromCharCode(7)+'Name'},{value:'good-model',name:'Good Model'}];
  return {sessionId:'fake-session',configOptions:[{id:'model',type:'select',category:'model',currentValue:mode==='hostile-default'?String.fromCharCode(46,46,92)+String.fromCharCode(46,46,92)+'private':mode==='hostile-all'?'../../.openmausbot':'good-model',options}]};}
- return {sessionId:'fake-session',configOptions:[{id:'model',type:'select',category:'model',currentValue:current,options:modelOptions},...(current==='silent'?[]:[{id:current==='flash'?'thought_level':'reasoning_effort',type:'select',category:'thought_level',currentValue:current==='flash'?'low':'max',options:[{value:current==='flash'?'low':'max',name:current==='flash'?'Low':'Max'}]}])]};}
+ return {sessionId:'fake-session',configOptions:[{id:'model',type:'select',category:'model',currentValue:current,options:modelOptions},...(current==='silent'?[]:[{id:current==='flash'?'thought_level':'reasoning_effort',type:'select',category:'thought_level',currentValue:current==='flash'?'low':'deep~1',options:[{value:current==='flash'?'low':'deep~1',name:current==='flash'?'Low':'Max'}]}])]};}
 function emit(value){process.stdout.write(JSON.stringify(value)+'\\n');}
 function legacyResult(){const r=result();return {...r,models:{currentModelId:current,availableModels:modelOptions.map(x=>({modelId:x.value,name:x.name}))},configOptions:r.configOptions.filter(x=>x.id!=='model')}}
 appendFileSync(process.env.CATALOG_DUMP,JSON.stringify({cwd:process.cwd(),pid:process.pid})+'\\n');
@@ -82,7 +82,7 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
     const catalog = await resolveCustomAcpModels(fixture.env, fixture.config);
     expect(catalog).toEqual({ default: "agent-default", options: [
       { id: "agent-default", label: "Agent default", custom: true },
-      { id: "deep", label: "Deep", custom: true, variants: [{ id: "max", label: "Max" }] },
+      { id: "deep", label: "Deep", custom: true, variants: [{ id: "deep~1", label: "Max" }] },
       { id: "flash", label: "Flash", custom: true, variants: [{ id: "low", label: "Low" }] },
       { id: "silent", label: "Silent", custom: true, variants: [] }, { id: "rejected", label: "Rejected", custom: true },
     ] });
@@ -220,6 +220,37 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
       { id: "plain-model", label: "plain-model" },
       { id: "good-model", label: "Good Model", variants: [] },
     ]);
+  });
+
+  it("reads inline per-model variants via optionVariants without switching models and sanitizes hostile values", async () => {
+    const fixture = await fake();
+    const catalog = await discoverAcpModels(fixture.env, fixture.config.cli, [], {
+      variants: false,
+      optionVariants: (option) => option.value === "flash"
+        ? [{ id: "low", label: "Low" }, { id: "xhigh", label: "Extra\u202ehigh" }, { id: "bad\u0000id", label: "Bad" }]
+        : option.value === "silent"
+          ? []
+          : undefined,
+    });
+    expect(catalog.options.find((option) => option.id === "flash")?.variants).toEqual([
+      { id: "low", label: "Low" },
+      { id: "xhigh", label: "xhigh" },
+    ]);
+    expect(catalog.options.find((option) => option.id === "silent")?.variants).toEqual([]);
+    const requests = await fixture.requests();
+    expect(requests.some((request) => request.method === "session/set_config_option")).toBe(false);
+  });
+
+  it("normalizes sanitized variants via normalizeVariants after stripping invalid ids", async () => {
+    const fixture = await fake();
+    const catalog = await discoverAcpModels(fixture.env, fixture.config.cli, [], {
+      variants: false,
+      optionVariants: (option) => option.value === "flash"
+        ? [{ id: "none", label: "None" }, { id: "bad\nvalue", label: "Bad" }]
+        : undefined,
+      normalizeVariants: (variants) => (variants.length === 1 && variants[0].id === "none" ? [] : variants),
+    });
+    expect(catalog.options.find((option) => option.id === "flash")?.variants).toEqual([]);
   });
 });
 

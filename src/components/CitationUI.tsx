@@ -18,10 +18,12 @@ import { intlLocale, t } from "@/lib/i18n";
 
 type Point = { left: number; top: number };
 
-function place(element: HTMLElement, point: Point): void {
+function place(element: HTMLElement, point: Point, viewport?: VisualViewport | null): void {
+  const top = viewport?.offsetTop ?? 0;
+  const height = viewport?.height ?? window.innerHeight;
   const rect = element.getBoundingClientRect();
   element.style.left = `${Math.max(8, Math.min(point.left, window.innerWidth - rect.width - 8))}px`;
-  element.style.top = `${Math.max(8, Math.min(point.top, window.innerHeight - rect.height - 8))}px`;
+  element.style.top = `${Math.max(top + 8, Math.min(point.top, top + height - rect.height - 8))}px`;
 }
 
 function focusComposer(): void {
@@ -61,19 +63,27 @@ function CitationEditor({
   const sendKey = useSendKey();
   const tooLong = comment.length > CITATION_MAX_COMMENT_LENGTH;
   useLayoutEffect(() => {
+    const viewport = window.visualViewport;
     const update = () => {
       const editor = ref.current;
       if (!editor) return;
+      editor.style.maxHeight = `${Math.max(0, (viewport?.height ?? window.innerHeight) - 16)}px`;
       const input = point ? null : document.querySelector<HTMLTextAreaElement>('[data-tour="composer"] textarea');
       const rect = input?.getBoundingClientRect();
       place(editor, point ?? {
         left: rect ? rect.left + (rect.width - editor.offsetWidth) / 2 : 8,
         top: rect ? rect.top - editor.offsetHeight - 8 : 8,
-      });
+      }, viewport);
     };
     update();
     window.addEventListener("resize", update);
-    return () => window.removeEventListener("resize", update);
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+    };
   }, [point]);
   useEffect(() => { inputRef.current?.focus(); }, []);
   return createPortal(
@@ -81,7 +91,7 @@ function CitationEditor({
       ref={ref}
       role="dialog"
       aria-label={t("chat.citation.commentDialog")}
-      className={cn(CITATION_POPOVER, "w-[min(28rem,calc(100vw-1rem))]")}
+      className={cn(CITATION_POPOVER, "w-[min(28rem,calc(100vw-1rem))] overflow-y-auto")}
       style={point}
       onKeyDown={(event) => {
         event.stopPropagation();

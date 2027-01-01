@@ -126,3 +126,9 @@ export function createRoomSpeakers(deps: RoomSpeakersDeps) {
   }).length;
   return { active, working, forgetStale };
 }
+
+export function canDispatchRoomSpeaker(
+  group: { memberIds: readonly string[] } | null | undefined, claimed: RoomSpeaker, current: RoomSpeaker | undefined,
+): boolean {
+  return current === claimed && Boolean(group?.memberIds.includes(claimed.botId));
+}

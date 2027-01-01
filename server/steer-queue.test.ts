@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { deliverDirect } from "./direct-send.ts";
 import { chatFollowups, saveChatFollowup } from "./message-db.ts";
 import { ownersLine, ownWindowLine, ownWindowSendStarting } from "./own-window-sends.ts";
 import { killCliTree } from "./procs.ts";
@@ -76,6 +77,20 @@ function fakeStore(bots: BotRecord[]): SteerStore & { messages: Message[] } {
 }
 
 describe("steer-queue module", () => {
+  it.each([true, false])("does not combine an app and a 20-message Chief batch (app first: %s)", (appFirst) => {
+    const bot = fakeBot(`chief-${appFirst}`, `chief-queue-${appFirst}`, false);
+    const store = fakeStore([bot]), trigger = { kind: "user" as const }, run = vi.fn();
+    const app = () => queueSteeredMessage(bot.id, bot.threadId, "app message", { trigger, fromApp: { slug: "app" } as never });
+    if (appFirst) app();
+    for (let i = 1; i <= 21; i += 1) queueSteeredMessage(bot.id, bot.threadId, `plain ${i}`, { trigger });
+    if (!appFirst) app();
+    for (let i = 0; i < 3; i += 1) drainSteeredMessages(store, run, undefined, () => true);
+    const prompts = run.mock.calls.map(call => call[2]);
+    expect(prompts[appFirst ? 0 : 2]).toBe("app message");
+    expect(prompts[appFirst ? 2 : 1]).toBe("plain 21");
+    expect(prompts[appFirst ? 1 : 0]).toContain("Message 20 of 20:\n\nplain 20");
+  });
+
   it("keeps tagged answers separate from discretionary mentions", () => {
     const bot = fakeBot("mode-bot", "mode-thread", true);
     const store = fakeStore([bot]);
@@ -240,6 +255,19 @@ describe("steer-queue module", () => {
     expect(run.mock.calls[0][3].sender).toBeUndefined();
   });
 
+  it("keeps when a line was typed, also after a restart: it lands later, when more is in the chat", () => {
+    const bot = fakeBot("bot-typed-drain", "thread-typed-drain", true), store = fakeStore([bot]);
+    const { queuedAt } = queueSteeredMessage(bot.id, bot.threadId, "and send it");
+    void deliverDirect({ state: { atCapacity: true, threadBusy: false, groupTurn: false, parksBehindCoordination: false }, prompt: () => "and to Eve", why: () => undefined, start: vi.fn() }, { botId: bot.id, threadId: bot.threadId, text: "and to Eve", typedAt: 5 });
+    const rows = chatFollowups("bot").filter((each) => each.threadId === bot.threadId);
+    expect(rows.map((row) => queuedPointed(row.payload)), "when a restart cut its dispatch short").toEqual([{ typedAt: queuedAt }, { typedAt: 5 }]);
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, vi.fn());
+    drainSteeredMessages(store, vi.fn());
+    expect(store.messages.map((message) => message.typedAt)).toEqual([queuedAt, 5]);
+  });
+
   it("keeps a call's via on the message it drains", () => {
     const bot = fakeBot("bot-via-drain", "thread-via-drain", true);
     const store = fakeStore([bot]);
@@ -259,6 +287,19 @@ describe("steer-queue module", () => {
     expect(run.mock.calls[1][3].via).toBe("call");
   });
 
+  it("keeps whose words a line sent again carries, after a restart and when a restart cut its dispatch short", () => {
+    const bot = fakeBot("bot-words-drain", "thread-words-drain", true);
+    const store = fakeStore([bot]);
+    const wordsFrom = { id: "p_guest", name: "Guest" };
+    void deliverDirect({ state: { atCapacity: true, threadBusy: false, groupTurn: false, parksBehindCoordination: false }, prompt: () => "call the baker", why: () => undefined, start: vi.fn() }, { botId: bot.id, threadId: bot.threadId, text: "call the baker", app: { wordsFrom } });
+    const [row] = chatFollowups("bot").filter((each) => each.threadId === bot.threadId);
+    expect(queuedPointed(row!.payload)).toMatchObject({ wordsFrom });
+    restoreSteeredMessages();
+    bot.busy = false;
+    drainSteeredMessages(store, vi.fn());
+    expect(store.messages.find((message) => message.text === "call the baker")).toMatchObject({ wordsFrom });
+  });
+
   it("keeps what the person pointed at on the line it drains, after a restart and when a restart cut its dispatch short", () => {
     const bot = fakeBot("bot-pointed-drain", "thread-pointed-drain", true);
     const store = fakeStore([bot]);
@@ -266,7 +307,7 @@ describe("steer-queue module", () => {
     const pointed = [{ appId: "", label: "an area on example.com", picture: "example.com-area-0a1b2c3d.png" }];
     queueSteeredMessage(bot.id, bot.threadId, "make this green", { pointedRefs: pointed });
     const [row] = chatFollowups("bot").filter((each) => each.threadId === bot.threadId);
-    expect(queuedPointed(row!.payload)).toEqual({ pointed });
+    expect(queuedPointed(row!.payload)).toMatchObject({ pointed });
     restoreSteeredMessages();
     bot.busy = false;
     drainSteeredMessages(store, run);

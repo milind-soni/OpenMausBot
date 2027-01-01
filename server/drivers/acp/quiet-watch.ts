@@ -27,6 +27,7 @@ export function startAcpQuietWatch(input: {
   let context: { tokens: number; threshold: number } | null = null;
   let previous: ProcessSample | null = null;
   let previousAt = 0;
+  let looked = false;
   let shownKey: string | null = null;
   let noSignsSince: number | null = null;
   let notices = 0;
@@ -34,10 +35,18 @@ export function startAcpQuietWatch(input: {
   let state: QuietState | null = null;
   const promptStartedAt = Date.now();
   let readAt = promptStartedAt, tickedAt = promptStartedAt, wokeAt = 0;
+  const sample = async (at: number): Promise<ProcessSample> => {
+    probing = true;
+    const taken = session.child.pid ? await sampleProcessTree(session.child.pid) : { cpuMs: null, connections: null };
+    probing = false;
+    previous = taken;
+    previousAt = at;
+    return taken;
+  };
   const tick = async () => {
     const now = Date.now();
     // A tick this late means the computer slept: that time is not the agent's silence (pingdotgg/t3code@990f31cac25).
-    if (now - tickedAt > tickMs + HOST_SLEEP_TOLERANCE_MS) { wokeAt = now; previous = null; noSignsSince = null; }
+    if (now - tickedAt > tickMs + HOST_SLEEP_TOLERANCE_MS) { wokeAt = now; previous = null; looked = false; noSignsSince = null; }
     tickedAt = now;
     if (probing || current.state.settled || session.current !== current) return;
     for (const line of tail?.read() ?? []) {
@@ -49,27 +58,30 @@ export function startAcpQuietWatch(input: {
     }
     readAt = now;
     const quietMs = now - Math.max(promptStartedAt, session.acp.lastInboundAt, wokeAt);
-    if (quietMs < noticeAfterMs || current.asks.size || current.runningTools.size) {
+    const waitsOnTurn = current.asks.size > 0 || current.runningTools.size > 0;
+    if (quietMs < noticeAfterMs || waitsOnTurn) {
       if (quietMs < noticeAfterMs && (!support.statusLog?.shared || session.acp.lastInboundAt > (logged?.at ?? 0))) logged = null;
       previous = null;
+      looked = false;
       shownKey = null;
       noSignsSince = null;
       state = null;
+      const firstNoticeNextTick = !waitsOnTurn && quietMs >= noticeAfterMs - tickMs;
+      if (firstNoticeNextTick) await sample(now);
       return;
     }
     // Qwen's SDK retries on its own for about a minute before the next logged attempt.
     if (logged?.signal.kind === "retry"
         && now - logged.at > (logged.signal.delayMs ?? 60_000) + 120_000) logged = null;
-    probing = true;
-    const sample = session.child.pid ? await sampleProcessTree(session.child.pid) : { cpuMs: null, connections: null };
-    probing = false;
+    const before = previous, beforeAt = previousAt;
+    const taken = await sample(now);
     if (current.state.settled || session.current !== current) return;
     let next = classifyQuiet({
-      logged: logged?.signal ?? null, context, sample, previous, sinceMs: previous ? now - previousAt : 0,
+      logged: logged?.signal ?? null, context, sample: taken, previous: before, sinceMs: before ? now - beforeAt : 0,
+      wasBusy: state?.kind === "busy",
     });
-    const first = previous === null;
-    previous = sample;
-    previousAt = now;
+    const first = !looked;
+    looked = true;
     if (first && next.kind === "unknown") return;
     // An SDK sleeping between retries holds no socket and burns no CPU (Qwen against a 429ing endpoint); waiting out a
     // usage limit, or no sign of life for minutes, ends the turn now rather than after the full silence guard.
@@ -77,7 +89,9 @@ export function startAcpQuietWatch(input: {
     next = verdict.next; noSignsSince = verdict.noSignsSince;
     if (verdict.stop) return void session.acp.failAll(verdict.stop);
     state = next;
-    const key = quietKey(next);
+    const key = support.quietConnection === "unknown" && (next.kind === "between-requests" || (next.kind === "waiting-model" && !next.nearFullContext))
+      ? "quiet-connection"
+      : quietKey(next);
     if (key === shownKey || notices >= 12) return;
     shownKey = key;
     notices += 1;

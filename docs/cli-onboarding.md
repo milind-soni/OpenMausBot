@@ -20,8 +20,8 @@ Use the same command next time. The first launch guides you through setup; later
 
 Use ↑/↓ and Enter to choose. Plain terminals show numbered choices instead.
 
-1. Choose ChatGPT/Codex, Claude Code, or an API service. Existing supported connections are also listed.
-2. Sign in with the provider, or paste an API key into the hidden prompt. Setup asks before installing a missing Codex or Claude CLI. Codex also offers device-code sign-in for a remote terminal. API choices include OpenAI, OpenRouter, Groq, and other OpenAI-compatible endpoints.
+1. Choose ChatGPT/Codex, Claude Code, another listed AI, or an API service. With no account and no key, choose **OpenCode**: free models, no account needed. Existing supported connections are also listed.
+2. Sign in with the provider, or paste an API key into the hidden prompt. Setup asks before installing a missing Codex or Claude CLI. OpenCode has no sign-in: setup asks before downloading it (about 120 MB, into the data directory) and then reads its current model list. Codex also offers device-code sign-in for a remote terminal. API choices include OpenAI, OpenRouter, Groq, and other OpenAI-compatible endpoints. If the provider's answer can mean a wrong key, setup asks for the key again; if the key is right, press Enter to move on.
 3. Choose a model and save. An API connection asks permission to send a short test message, which the provider may charge for. Native CLI setup confirms sign-in; it does not test the chosen model with a message. Model access is checked when you send one.
 4. Optionally connect a phone, or choose **Skip for now**. Your AI setup is already saved before this step.
 
@@ -41,7 +41,7 @@ The workspace then starts, opens its local address in a browser on this computer
       Keep this window open. Ctrl+C stops MausBot; your work stays saved.
 ```
 
-The code signs one browser in with full access. Every start makes a new one, and `openmausbot pair` makes another. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address, without the code; `--no-open` disables it.
+The code signs one browser in with full access. Every start makes a new one, and `openmausbot pair` makes another. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address, without the code, so a new browser asks for it once; `--no-open` disables it.
 
 Keep the terminal open while using your bots. This runs a foreground server, not an installed background service. Ctrl-C or closing the terminal window stops the server without deleting saved work; closing the browser alone does not stop it. Bots keep working only while the computer and server are running.
 
@@ -86,6 +86,8 @@ The examples below assume a global install; prefix them with `npx` otherwise.
 | `openmausbot completion` | How to finish commands and names with Tab in your shell. |
 
 Once it runs, give bots work from another terminal with `openmausbot run`, and see them all with `openmausbot status --watch`: [the command line](headless-cli.md).
+
+When another program uses port 8799, a start from a terminal takes 18799 or 28799 instead and says so. A port you name with `--port` or `OMB_PORT` is never swapped for another, and neither is a service's.
 
 `start` accepts the same server options as `serve`, including `--port`, `--data-dir`, `--tailscale`, `--tunnel`, and `--public-url`. Keep using your custom data directory and port when starting or pairing:
 
