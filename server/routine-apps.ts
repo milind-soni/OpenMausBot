@@ -41,9 +41,13 @@ export function clearSignedOut(routines: readonly Routine[], routineId: string, 
   return [routine];
 }
 
+/** The routines set up to read this account of an app. */
+export const readingAs = (routines: readonly Routine[], app: string, account: string): Routine[] =>
+  routines.filter((routine) => routine.accounts?.[app as keyof RoutineCheckAccounts] === account);
+
 /** The routines set up to read account `from` of an app read `to` in its place. Gives back those this changed. */
 export function replaceAccount(routines: readonly Routine[], app: string, from: string, to: string): Routine[] {
-  const changed = routines.filter((routine) => routine.accounts?.[app as keyof RoutineCheckAccounts] === from);
+  const changed = readingAs(routines, app, from);
   for (const routine of changed) routine.accounts = { ...routine.accounts, [app]: to };
   return changed;
 }
