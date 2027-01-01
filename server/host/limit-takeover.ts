@@ -26,6 +26,7 @@ import type { ModelSelection } from "../../shared/wire.ts";
 export type LimitScope = "engine" | "model" | "credits";
 /** Why another AI carries on: one of those limits, or the AI's sign-in expired. */
 export type TakeoverScope = LimitScope | "signed-out";
+export type BackupRefusal = { selection: ModelSelection; scope: TakeoverScope };
 
 /** A model's own limit holds that model at most this long before it is tried again, in case its window ended early. */
 export const MODEL_HOLD_MS = 6 * 60 * 60_000;
@@ -401,6 +402,34 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return { scope, ...(resetsAt && resetsAt > now() ? { resetsAt } : {}) };
   }
 
+  function refusalCheck(history: readonly BackupRefusal[]) {
+    const engines = deps.engines(), configs = deps.configs();
+    let policy: ReturnType<typeof recoveryPolicy> | undefined;
+    for (const refusal of history) {
+      const source = engines.find((engine) => engine.instanceId === refusal.selection.instanceId);
+      if (!source) return () => ({ scope: "engine" as const });
+      policy = recoveryPolicy(policy?.limits, source, refusal.scope, configs);
+    }
+    return (selection: ModelSelection) => {
+      const exact = history.find((r) => modelKey(r.selection) === modelKey(selection));
+      if (exact) return { scope: exact.scope };
+      if (policy?.allows(engines.find((engine) => engine.instanceId === selection.instanceId) ?? null)) return null;
+      const signedOut = history.some((r) => r.scope === "signed-out" && r.selection.instanceId === selection.instanceId);
+      return { scope: signedOut ? "signed-out" as const : "engine" as const };
+    };
+  }
+
+  function refusalFor(selection: ModelSelection, history?: readonly BackupRefusal[]): { scope: TakeoverScope; resetsAt?: number } | null {
+    if (history?.length) return refusalCheck(history)(selection);
+    return null;
+  }
+
+  function afterRefusals(candidates: ModelSelection[], history?: readonly BackupRefusal[]) {
+    if (!history?.length) return candidates;
+    const refused = refusalCheck(history);
+    return candidates.filter((pick) => !refused(pick));
+  }
+
   function heldAtStart(bot: ThreadBot, selection: ModelSelection, recovering = false, chosen?: readonly ModelSelection[]): { scope: TakeoverScope; resetsAt?: number } | null {
     const held = holdOn(selection);
     if (!held) return null;
@@ -438,13 +467,15 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
      * with no refused turn first. Null when nothing holds it, or when nothing could carry on and the AI is tried as
      * usual. `recovering`: Automatic recovery has backups of its own for a limit. */
     heldAtStart,
-    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }) {
+    refusalFor,
+    afterRefusals,
+    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }, history?: readonly BackupRefusal[]) {
       if (scope !== "signed-out" && options.ownSubscription) return null;
       const held = scope === "signed-out" ? { scope } as const : holdOn(bot.modelSelection);
       if (!held || (scope !== "signed-out" && held.scope === "signed-out")) return null;
       if (!(deps.enabled?.() ?? true)) return options.startupRecovery;
-      const next = backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot))[0];
-      return next ? { failed: modelKey(bot.modelSelection), target: modelKey(next) } : null;
+      const next = afterRefusals(backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot)), history)[0];
+      return next ? { failed: bot.modelSelection, scope: held.scope, target: next } : null;
     },
     routineBackup(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): boolean {
       if (scope === "signed-out") return (deps.enabled?.() ?? true)
@@ -482,24 +513,13 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     /** Before a turn on `selection`: when what holds that AI is already known and one of `chosen` can take the turn, that
      * backup and what held it; the backups passed over are logged. Null when the turn goes to `selection` as usual. */
     takeoverAtStart(bot: ThreadBot, selection: ModelSelection, chosen: readonly ModelSelection[],
-      refusals: readonly { selection: ModelSelection; scope: TakeoverScope }[] = []): { to: ModelSelection; scope: TakeoverScope; resetsAt?: number } | null {
+      refusals: readonly BackupRefusal[] = []): { to: ModelSelection; scope: TakeoverScope; resetsAt?: number } | null {
       const primary = refusals.find((r) => modelKey(r.selection) === modelKey(selection));
       const held = holdOn(selection) ?? (refusals.length ? { scope: primary?.scope ?? "engine" as const } : null);
       if (!held || !(deps.enabled?.() ?? true)) return null;
       const { backups: usable, skipped } = weighBackups(bot.id, selection, held.scope, approvalModeFor(bot), chosen);
       passedOver(bot, selection, held.scope, skipped);
-      if (!refusals.length) return usable[0] ? { to: usable[0], ...held } : null;
-      const engines = deps.engines(), configs = deps.configs();
-      let policy: ReturnType<typeof recoveryPolicy> | undefined;
-      const refused = new Set<string>();
-      for (const failure of refusals) {
-        const engine = engines.find((e) => e.instanceId === failure.selection.instanceId);
-        if (!engine) return null;
-        refused.add(modelKey(failure.selection));
-        policy = recoveryPolicy(policy?.limits, engine, failure.scope, configs);
-      }
-      const to = usable.find((pick) => !refused.has(modelKey(pick)) &&
-        policy?.allows(engines.find((e) => e.instanceId === pick.instanceId) ?? null));
+      const to = afterRefusals(usable, refusals)[0];
       return to ? { to, ...held } : null;
     },
     /** A turn of a room that runs on `to` while `from` is held: the person hears it once, and these are the rows the room

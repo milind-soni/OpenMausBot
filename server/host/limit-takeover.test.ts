@@ -79,6 +79,41 @@ it("keeps every refused subscription out of a room resend after the primary hold
   expect(instance.takeoverAtStart(KAI, primary, [first, second], [start, { selection: first, scope: "engine" }])).toBeNull();
 });
 
+describe("routine backup history", () => {
+  const primary = on("codex", "gpt-6"), first = on("claude", "claude-opus-5-5");
+  const current = on("opencode", "go-default"), second = on("claude-2", "claude-opus-5-5");
+  const last = on("opencode", "go-next");
+  const options = { ownSubscription: false, startupRecovery: false };
+  function setup(chosen: ModelSelection[]) {
+    const other = engine("claude-2", "claudeAgent", ["claude-opus-5-5"]);
+    const go = engine("opencode", "opencode", ["go-default", "go-next"]);
+    const { instance } = takeover({ engines: () => [CODEX, CLAUDE, other, go], chosen: () => chosen });
+    instance.holdModel(current, "model");
+    return instance;
+  }
+
+  it("skips an expired model hold both when queueing and dispatching the next backup", () => {
+    const chosen = [first, current, last], instance = setup(chosen);
+    const history = [{ selection: primary, scope: "engine" }, { selection: first, scope: "model" }] as const;
+    const next = instance.routineBackupTarget({ ...KAI, modelSelection: current }, "model", options, history);
+    expect(next).toMatchObject({ failed: current, scope: "model", target: last });
+    const dispatch = [...history, { selection: current, scope: "model" } as const];
+    expect(instance.refusalFor(first, dispatch)).toEqual({ scope: "model" });
+    expect(instance.afterRefusals(chosen, dispatch)).toEqual([last]);
+  });
+
+  it.each(["engine", "signed-out"] as const)("retains a prior %s refusal across an unrelated engine", (scope) => {
+    const chosen = [first, current, second, last], instance = setup(chosen);
+    const history = [{ selection: primary, scope: "engine" }, { selection: first, scope }] as const;
+    const expected = scope === "engine" ? last : second;
+    expect(instance.routineBackupTarget({ ...KAI, modelSelection: current }, "model", options, history))
+      .toMatchObject({ target: expected });
+    const dispatch = [...history, { selection: current, scope: "model" } as const];
+    expect(instance.afterRefusals(chosen, dispatch)[0]).toEqual(expected);
+    expect(instance.refusalFor(second, dispatch) !== null).toBe(scope === "engine");
+  });
+});
+
 const REASONING = { ...TOOLS, effortLevels: ["low", "medium", "high"], modelVariants: true } as TakeoverEngine["capabilities"];
 const REASONING_ENGINES = () => [CLAUDE, CODEX, GO].map((one) => ({ ...one, capabilities: REASONING }));
 
@@ -1033,7 +1068,7 @@ describe("Antigravity separate allowances", () => {
     expect(instance.modelHeld(agyGemini)).toEqual({ until: NOW + MODEL_HOLD_MS, resetsAt: geminiWeekly, scope: "model" });
     expect(instance.modelHeld(agyClaude), "Claude & GPT allowance is not held by a Gemini refusal").toBeNull();
     expect(instance.routineBackupTarget({ ...KAI, modelSelection: agyGemini }, "model", { ownSubscription: false, startupRecovery: false }))
-      .toEqual({ failed: "antigravity\u0000gemini-4-argon", target: "antigravity\u0000claude-sonnet-5-5" });
+      .toEqual({ failed: agyGemini, scope: "model", target: agyClaude });
 
     instance.tell(KAI, agyGemini, { scope: "model", resetsAt: geminiWeekly, backup: agyClaude });
     expect(told[0]?.text).toContain("antigravity (Gemini Argon models)");
@@ -1042,7 +1077,7 @@ describe("Antigravity separate allowances", () => {
     expect(instance.modelHeld(agyClaude), "uses the 3-hour Claude & GPT reset rather than the 1-hour guess")
       .toEqual({ until: sharedFiveHour, resetsAt: sharedFiveHour, scope: "model" });
     expect(instance.routineBackupTarget({ ...KAI, modelSelection: agyClaude }, "model", { ownSubscription: false, startupRecovery: false }))
-      .toEqual({ failed: "antigravity\u0000claude-sonnet-5-5", target: "claude\u0000claude-sonnet-5-5" });
+      .toEqual({ failed: agyClaude, scope: "model", target: ownClaude });
     expect(instance.takeoverAtStart(KAI, codex, [agyGemini, agyClaude, ownClaude])?.to).toEqual(ownClaude);
   });
 });

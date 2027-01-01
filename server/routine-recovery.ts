@@ -5,6 +5,8 @@
 // once per bot and cause, then about once a day while runs keep failing on it, until one of that bot's runs gets through.
 // A teammate's failed thread takes the same verdict (host/chief-notices.ts).
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
+import type { ModelSelection } from "../shared/wire.ts";
+import type { BackupRefusal } from "./host/limit-takeover.ts";
 import type { ServerText } from "../shared/server-text.ts";
 import { trialCreditKind } from "../shared/trial-credit.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
@@ -35,8 +37,8 @@ export interface RoutineFailureFacts {
   limit?: "engine" | "model" | "credits";
   /** A backup engine takes over from one whose usage limit refused the run, or that is signed out. */
   backupReady?: boolean;
-  backupAttempt?: { failed: string; target: string };
-  refusedModels?: Set<string>;
+  backupAttempt?: { failed: ModelSelection; target: ModelSelection; scope: BackupRefusal["scope"] };
+  refusals?: BackupRefusal[];
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
   text?: ServerText;
@@ -187,15 +189,17 @@ const MAX_BACKUP_RETRIES = 4;
  * distinct untried backup targets while the run has produced no output yet. */
 function requeueBackup(run: RoutineRun, cause: "usage_limit" | "failed", failure: string, now: number, facts: RoutineFailureFacts): boolean {
   if (run.target !== "bot") return false;
-  const { backupAttempt: attempt, refusedModels: refused } = facts;
-  if (attempt && (attempt.failed === attempt.target || refused?.has(attempt.failed) || refused?.has(attempt.target))) return false;
+  const { backupAttempt: attempt, refusals } = facts;
+  const same = (a: ModelSelection, b: ModelSelection) => a.instanceId === b.instanceId && a.model === b.model;
+  if (attempt && (same(attempt.failed, attempt.target) ||
+    refusals?.some(({ selection }) => same(selection, attempt.failed) || same(selection, attempt.target)))) return false;
   if (run.retried === undefined) {
     const queued = requeueOnce(run, cause, failure, now, now + ROUTINE_RETRY_MS);
-    if (queued && attempt) refused?.add(attempt.failed);
+    if (queued && attempt) refusals?.push({ selection: attempt.failed, scope: attempt.scope });
     return queued;
   }
-  if (!attempt || !refused?.size || refused.size >= MAX_BACKUP_RETRIES || run.output) return false;
-  refused.add(attempt.failed);
+  if (!attempt || !refusals?.length || refusals.length >= MAX_BACKUP_RETRIES || run.output) return false;
+  refusals.push({ selection: attempt.failed, scope: attempt.scope });
   run.status = "queued";
   run.retried = cause;
   run.retryAt = now + ROUTINE_RETRY_MS;

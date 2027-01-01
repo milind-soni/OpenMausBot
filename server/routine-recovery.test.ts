@@ -34,6 +34,9 @@ const DENIED = "One or more tool operations failed or were denied. See the tool 
 const NO_HOURS = "This month's cloud desktop hours are used up. See your plan on the Plan page.";
 type EventBody = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "eventId" | "provider" | "threadId" | "createdAt"> : never : never;
 
+const model = (name: string) => ({ instanceId: name, model: "default" });
+const attempt = (failed: string, target: string) => ({ failed: model(failed), target: model(target), scope: "model" as const });
+
 function harness(extra: Partial<RoutineManagerOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-recovery-"));
   dirs.push(dir);
@@ -481,9 +484,33 @@ describe("an unattended run only its owner can fix", () => {
     expect(h.run(next.id).status).toBe("failed");
   });
 
+  it("passes actual refusal scopes to both the selector and the next dispatch, isolated by run", async () => {
+    const selections: unknown[] = [], starts: unknown[] = [];
+    const h = harness({
+      limitBackup: (_botId, scope, _thread, history) => {
+        selections.push(history?.slice());
+        return { ...attempt(selections.length === 1 ? "primary" : "a", selections.length === 1 ? "a" : "b"), scope };
+      },
+      startTurn: async (...args) => { starts.push(args[7]); },
+    });
+    const routine = h.routine(), run = await h.start(routine.id);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "engine" });
+    await h.advance(20 * SECOND);
+    h.fail(run.threadId!, SIGNED_OUT, { stopReason: "auth_required" });
+    await h.advance(20 * SECOND);
+    const primary = { selection: model("primary"), scope: "engine" };
+    expect(selections).toEqual([[], [primary]]);
+    expect(starts).toEqual([undefined, [primary], [primary, { selection: model("a"), scope: "signed-out" }]]);
+    h.complete(run.threadId!);
+    await h.start(routine.id);
+    expect(starts).toHaveLength(4);
+    expect(starts.at(-1)).toBeUndefined();
+  });
+
   it("steps past multiple exhausted backups and stops after partial output", async () => {
-    const gemini = "antigravity\u0000gemini-4-argon", sonnet = "antigravity\u0000claude-sonnet-5-5", claude = "claude\u0000claude-sonnet-5-5";
-    const targets = [{ failed: gemini, target: sonnet }, { failed: sonnet, target: claude }];
+    const gemini = { instanceId: "antigravity", model: "gemini-4-argon" }, sonnet = { ...gemini, model: "claude-sonnet-5-5" }, claude = { ...sonnet, instanceId: "claude" };
+    const targets = [{ failed: gemini, target: sonnet, scope: "model" as const }, { failed: sonnet, target: claude, scope: "model" as const }];
+    const partialTargets = [...targets];
     const h = harness({ limitBackup: () => targets.shift() ?? null });
     const routine = h.routine();
     const run = await h.start(routine.id);
@@ -500,7 +527,6 @@ describe("an unattended run only its owner can fix", () => {
     h.complete(run.threadId!);
     expect(h.run(run.id).status).toBe("completed");
 
-    const partialTargets = [{ failed: gemini, target: sonnet }, { failed: sonnet, target: claude }];
     const partial = harness({ limitBackup: () => partialTargets.shift() ?? null });
     const partialRun = await partial.start(partial.routine().id);
     partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
@@ -511,7 +537,7 @@ describe("an unattended run only its owner can fix", () => {
   });
 
   it("keeps the backup chain when the first backup has to wait for a busy thread", async () => {
-    const targets = [{ failed: "primary", target: "a" }, { failed: "a", target: "b" }];
+    const targets = [attempt("primary", "a"), attempt("a", "b")];
     const h = harness({ limitBackup: () => targets.shift() ?? null });
     const run = await h.start(h.routine().id);
     h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
@@ -529,7 +555,7 @@ describe("an unattended run only its owner can fix", () => {
   });
 
   it("can try a predicted backup when a different backup actually ran and refused", async () => {
-    const targets = [{ failed: "primary", target: "a" }, { failed: "b", target: "a" }];
+    const targets = [attempt("primary", "a"), attempt("b", "a")];
     const h = harness({ limitBackup: () => targets.shift() ?? null });
     const run = await h.start(h.routine().id);
     h.fail(run.threadId!, "Primary limit reached", { stopReason: "quota", limit: "model" });
@@ -546,7 +572,7 @@ describe("an unattended run only its owner can fix", () => {
     { failed: "a", target: "a" },
     { failed: "primary", target: "b" },
   ])("stops a backup loop after $failed fails with $target proposed next", async (next) => {
-    const targets = [{ failed: "primary", target: "a" }, next];
+    const targets = [attempt("primary", "a"), attempt(next.failed, next.target)];
     const h = harness({ limitBackup: () => targets.shift() ?? null });
     const run = await h.start(h.routine().id);
     h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
@@ -558,7 +584,7 @@ describe("an unattended run only its owner can fix", () => {
 
   it("stops after four backup retries even when every new target is distinct", async () => {
     let index = 0;
-    const h = harness({ limitBackup: () => ({ failed: String(index), target: String(++index) }) });
+    const h = harness({ limitBackup: () => attempt(String(index), String(++index)) });
     const run = await h.start(h.routine().id);
     for (let retry = 0; retry < 4; retry++) {
       h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
