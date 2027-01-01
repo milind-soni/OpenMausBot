@@ -560,13 +560,27 @@ export class BrowserRuntime {
           };
           return indexTargets(command, indexLifetime.signal).catch(() => undefined);
         };
-        let anchors = toolName === "agent_browser_snapshot" && stepState?.aliveBefore ? pointerIndex() : undefined;
+        const beginSnapshot = async () => {
+          let index: ReturnType<typeof pointerIndex>;
+          // agent-browser 0.45 can queue small setup reads behind a snapshot on another relay socket.
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 8);
+            const ready = () => { clearTimeout(timer); resolve(); };
+            index = pointerIndex(ready);
+            if (!index) ready();
+          });
+          return { index };
+        };
+        let anchors: ReturnType<typeof pointerIndex>;
         const capture = (view: unknown, index: ReturnType<typeof pointerIndex>) =>
           call && index ? this.steps?.captureRefs?.(call, view, index) : undefined;
         let captured: Awaited<ReturnType<typeof capture>>;
         let before: PageState | null = null;
         let prepared: unknown;
         let engineStarted = performance.now();
+        if (toolName === "agent_browser_snapshot" && stepState?.aliveBefore) {
+          anchors = (await beginSnapshot()).index;
+        }
         if (pageAction) {
           before = canObserveEarly ? observed : await observePage();
           engineStarted = performance.now();
@@ -650,14 +664,7 @@ export class BrowserRuntime {
             if (followUpMs() <= 0) observation = { isError: true, content: [] };
             else if (page && pageRelay) {
               const snapshot = async () => {
-                let index: ReturnType<typeof pointerIndex>;
-                // agent-browser 0.45 can queue small setup reads behind a snapshot on another relay socket.
-                await new Promise<void>(resolve => {
-                  const timer = setTimeout(resolve, 8);
-                  const ready = () => { clearTimeout(timer); resolve(); };
-                  index = pointerIndex(ready);
-                  if (!index) ready();
-                });
+                const { index } = await beginSnapshot();
                 beforeDispatch?.();
                 if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
                 if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);

@@ -605,7 +605,8 @@ export class BrowserSteps {
       if ((aliveAfter === true && state.aliveBefore === false) || engineStarted || startedElsewhere) {
         await this.started(call, steps, state.wasRunning || startedElsewhere, out);
       }
-      if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) {
+      const snapshot = ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open");
+      if (snapshot) {
         if (captured) steps.refs = captured;
         else steps.refs.replace(textsOf(result), engineData(result)?.refs);
       }
@@ -634,7 +635,7 @@ export class BrowserSteps {
       }
       const typing = ok && (tool === "agent_browser_fill" || tool === "agent_browser_type") && typeof call.args.text === "string" && call.args.text !== "";
       const pageRead = geometry ? null : read({ action: "evaluate", script: typing ? TYPED_PAGE_SCRIPT : PAGE_SCRIPT });
-      const sample = !probe.remote && !state.recorded && ok && tool === "agent_browser_open" ? sampleHealth(read, "local") : undefined;
+      const sample = snapshot && !probe.remote && !state.recorded ? sampleHealth(read, "local") : undefined;
       const raw = pageRead ? (await pageRead)?.data?.result : null;
       const page = geometry ?? parseGeometry(raw);
       const selector = typeof call.args.selector === "string" ? call.args.selector : "";

@@ -49,7 +49,8 @@ On a connected local browser, time the two setup replies (`tab_list` and
 the replies. Give either command a chance to answer first, with an 8 ms
 timer if both are blocked. Test each order, a blocked pair and a cancelled
 turn. Cancellation before the snapshot must prevent it from being sent.
-Measure from the start of the open so the setup wait counts in the result.
+Repeat for an explicit snapshot. Measure the full tool call so the setup
+wait counts in the result.
 
 The integration tests cover pages that finish loading while the first snapshot
 is in flight. They check the controls returned by the open call, the number of
@@ -168,6 +169,15 @@ Include delayed, stepped and slow-start transitions. Also animate a container
 around a stationary button. Compare the extra wait on that button separately
 from time spent following a moving target.
 
+Move the requested control after the browser measures it and before the
+driver looks up the node. Try a 0.72 pixel shift, a new line above a link
+and an exchange of positions between two identical buttons. Repeat in a
+frame from the same site and one from another site. Check the recipient of
+each trusted event. The original should get exactly one press and click.
+Remove it, change its label or redirect its form in a separate trial. Even
+when the other button takes its place, neither should receive a press.
+Count extra position reads separately from input events.
+
 Also check open and closed shadow roots. Repeat the same action after a
 fresh snapshot to confirm that a valid control still works. The fixtures
 include a changed destination, a new form or panel, a replacement button,
@@ -210,6 +220,12 @@ Run those checks on a page and in embedded documents. Include text fields,
 image and SVG labels, nearby dropdowns, a long list before the target and an
 unrelated field renamed at the same time. Reload a frame while keeping its
 owner. Check which form actually receives each press or edit.
+
+Put 600 buttons before a form. Change its button's name and destination before
+the engine reads the page. The new name should work on the first attempt.
+Repeat with just a destination change after the read. Require a fresh
+snapshot before accepting the new action. Compare the number of document
+scans on unchanged lists of 125, 550 and 1,100 controls.
 
 Nest the control two to four levels deep. Include same-origin documents,
 cross-site documents, alternating origins, identical frame titles and many
@@ -378,8 +394,9 @@ browser start both clears together. Check that the next message appears
 exactly once. In the remote path verify that the console clear finishes
 before the request clear starts.
 
-For a successful unrecorded local open, hold the page details reply and
-check that the diagnostic reads have started. Release the reply with a new
+For a successful unrecorded local open or snapshot, hold the page details
+reply and check that the diagnostic reads have started. Establish the
+diagnostic cursor with an earlier read. Release the reply with a new
 site and verify that first-party failures are attributed to that site.
 Use both a missing script and a missing image. The error summary should
 include the script and suppress the image. Check console errors and uncaught
