@@ -786,7 +786,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             return json(res, 409, { error: error instanceof Error ? error.message : "the late answer could not be queued" });
           }
         }
-        return behavior === "answer" && outcome === "rejected" ? json(res, 409, { error: "The provider did not accept that answer. Try an offered option." }) : json(res, 200, { ok: true, outcome });
+        return outcome === "ambiguous" ? json(res, 409, { error: "That redacted option is ambiguous. Pick an unambiguous option or enter custom text." }) : json(res, 200, { ok: true, outcome });
       });
     }
     m = path.match(/^\/api\/threads\/([\w-]+)\/respond$/);
@@ -919,7 +919,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
             return json(res, 409, { error: error instanceof Error ? error.message : "the late answer could not be queued" });
           }
         }
-        return behavior === "answer" && outcome === "rejected" ? json(res, 409, { error: "The provider did not accept that answer. Try an offered option." }) : json(res, 200, { ok: true, outcome });
+        return outcome === "ambiguous" ? json(res, 409, { error: "That redacted option is ambiguous. Pick an unambiguous option or enter custom text." }) : json(res, 200, { ok: true, outcome });
       });
     }
     m = path.match(/^\/api\/bots\/([\w-]+)\/interrupt$/);

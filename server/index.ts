@@ -90,7 +90,7 @@ import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { discardParkedFiles, landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import { createChiefReviews, decideReviewVisibility, isPrivateChiefResult, parkChiefFile, unclaimedReviewCards, visibleFinishedReply, type ChiefReview } from "./host/chief-review.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
-import { liveDenialMessage, oneAnswerPerRequest, runtimeRequestCardFields } from "./request-card.ts";
+import { liveDenialMessage, oneAnswerPerRequest, runtimeRequestCardFields, type AnswerRequestOutcome } from "./request-card.ts";
 import { createCardAnswering } from "./card-answering.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { atLeast } from "../shared/bot-access.ts";
@@ -4635,23 +4635,22 @@ async function answerRequestNow(
   threadId: string, instanceId: string, requestId: string, behavior: "allow" | "deny" | "answer",
   message?: string, decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean,
   notificationMessageId?: string,
-): Promise<RequestOutcome> {
+): Promise<AnswerRequestOutcome> {
   // Snapshot the card BEFORE delivering: delivery synchronously consumes the askMessageByRequest entry.
   const thread = store.messagesFor(threadId); const cardMessageId = askMessageByRequest.get(`${threadId}:${requestId}`);
   const cardMessage = notificationMessageId !== undefined
     ? liveDenialMessage(thread, cardMessageId, requestId, notificationMessageId, behavior)
     : cardMessageId ? thread.find((m) => m.id === cardMessageId) : thread.find((m) => m.card?.requestId === requestId);
   if (notificationMessageId !== undefined && !cardMessage) return "unavailable";
+  const translated = behavior === "answer" && message !== undefined ? pendingQuestionAnswers.translate(threadId, requestId, message) : message;
+  if (translated === null) return "ambiguous";
   const card = cardMessage?.card;
   const pendingTurnAllow = turnAllows.consumePending(threadId, requestId);
   const remembered = rememberCommand ? pendingCommandRules.get(`${threadId}:${requestId}`) : undefined;
   // The live turn owns this question, as it owns Stop and steer.
   const instance = runningTurnEngines.get(threadId) ?? registry.get(instanceId);
   let outcome: RequestOutcome = "unavailable";
-  const translated = behavior === "answer" && message !== undefined ? pendingQuestionAnswers.translate(threadId, requestId, message) : message;
-  if (translated === null) {
-    outcome = "rejected";
-  } else if (instance) {
+  if (instance) {
     // Only a card that offered "Allow for this session" can keep one: never a guest's turn, a sandbox widening or the person's own computer.
     try { outcome = await instance.adapter.respondToRequest(threadId, requestId, { behavior, message: translated, always: always && behavior === "allow" && card?.allowSession === true }); }
     catch { outcome = "unavailable"; }

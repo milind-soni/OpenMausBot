@@ -489,8 +489,9 @@ describe("POST /api/threads/:id/respond skill batches", () => {
     }));
   });
 
-  it("returns 409 when a question answer is rejected while keeping 200 for denied requests", async () => {
-    const answerRequest = vi.fn(async () => "rejected" as const);
+  it("returns 409 for an ambiguous redacted answer while keeping 200 for provider-rejected answers", async () => {
+    const answerRequest = vi.fn(async (_t: string, _i: string, _r: string, behavior: string, message?: string) =>
+      behavior === "answer" && message === "«redacted 35 chars»" ? "ambiguous" as const : "rejected" as const);
     const f = await fixture({
       requestBehavior: (value: unknown) => value === "allow" || value === "deny" || value === "answer" ? value : null,
       answeredIn: (thread: string) => thread,
@@ -507,7 +508,11 @@ describe("POST /api/threads/:id/respond skill batches", () => {
     });
     expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "«redacted 35 chars»" })).toEqual({
       status: 409,
-      body: { error: "The provider did not accept that answer. Try an offered option." },
+      body: { error: "That redacted option is ambiguous. Pick an unambiguous option or enter custom text." },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "Plans" })).toEqual({
+      status: 200,
+      body: { ok: true, outcome: "rejected" },
     });
     expect(await f.respond({ requestId: "req-ambig", behavior: "deny" })).toEqual({
       status: 200,

@@ -53,18 +53,20 @@ export function liveDenialMessage(
     && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.moveAsk && !card.quotaSwitch ? message : undefined;
 }
 
+export type AnswerRequestOutcome = RequestOutcome | "ambiguous";
+
 export interface RequestAnswers {
   liveRequestMessage(threadId: string, requestId: string): string | undefined;
   answerRequest(
     threadId: string, instanceId: string, requestId: string, behavior: "allow" | "deny" | "answer", message?: string,
     decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean, notificationMessageId?: string,
-  ): Promise<RequestOutcome>;
+  ): Promise<AnswerRequestOutcome>;
 }
 
 export async function denyNotification(
   deps: RequestAnswers & { store: Pick<Store, "messagesFor" | "bot" | "botByThread">; botForThread(botId: string, threadId: string): BotRecord | null },
   threadId: string, requestId: string, behavior: string, messageId: string,
-): Promise<RequestOutcome> {
+): Promise<AnswerRequestOutcome> {
   const consentId = yourComputerAskMessage(threadId, requestId);
   const liveId = consentId ?? deps.liveRequestMessage(threadId, requestId);
   const message = liveDenialMessage(deps.store.messagesFor(threadId), liveId, requestId, messageId, behavior);
