@@ -1,6 +1,6 @@
 // The relocation guard's scan is the only VPS call this route makes; the mocked scan stands in for SSH
 // and lets each test mutate the store mid-scan deterministically.
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +11,7 @@ import { VPS_BOT_ALIAS_CHANGE_ERROR, VPS_BOT_ALIAS_LIFECYCLE_ERROR, VPS_BOT_ALIA
 import { DATA_DIR, type AppConfig } from "../config.ts";
 import type { ModelSelection, ProviderInstance } from "../contracts.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import { BOTS_FILE } from "../registry-store.ts";
 import { Store, type BotRecord } from "../store.ts";
 import * as vps from "../vps-computer.ts";
 import type { ManagedVpsInventory } from "../vps-computer.ts";
@@ -128,6 +129,37 @@ describe("PATCH /api/bots/:id memory model", () => {
     expect(new Store(() => sonnet).bot(bot.id)?.memoryModel).toEqual(memoryModel);
     expect((await patch(bot.id, { memoryModel: null })).status).toBe(200);
     expect(new Store(() => sonnet).bot(bot.id)?.memoryModel).toBeUndefined();
+  });
+});
+
+describe("PATCH /api/bots/:id starter cards", () => {
+  const cards = [{ title: " What's pending? ", hint: "  ", start: "What's pending?" }, { title: "Show the list", hint: "Open tasks", start: "Show the list " }];
+  const tidied = [{ title: "What's pending?", start: "What's pending?" }, { title: "Show the list", start: "Show the list", hint: "Open tasks" }];
+
+  it("saves a bot's own cards tidied, and they are still there after a restart; an empty list and null take them away", async () => {
+    const { bot, patch } = fixture();
+    expect(await patch(bot.id, { starters: cards })).toMatchObject({ status: 200, body: { bot: { starters: tidied } } });
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toEqual(tidied);
+    expect(readFileSync(BOTS_FILE, "utf8")).toContain('"starters"');
+
+    expect(await patch(bot.id, { starters: [] })).toMatchObject({ status: 200, body: { bot: {} } });
+    expect((await patch(bot.id, { starters: [] })).body.bot.starters).toBeUndefined();
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toBeUndefined();
+
+    expect((await patch(bot.id, { starters: cards })).status).toBe(200);
+    expect((await patch(bot.id, { starters: null })).body.bot.starters).toBeUndefined();
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toBeUndefined();
+    expect(readFileSync(BOTS_FILE, "utf8")).not.toContain("starters");
+  });
+
+  it("refuses what a card cannot hold, and the bot keeps the cards it had", async () => {
+    const { bot, patch } = fixture();
+    expect((await patch(bot.id, { starters: cards })).status).toBe(200);
+    const five = Array.from({ length: 5 }, (_, index) => ({ title: `Card ${index}`, start: "Go" }));
+    expect(await patch(bot.id, { starters: five })).toMatchObject({ status: 400, body: { error: "a bot brings at most 4 cards" } });
+    expect(await patch(bot.id, { starters: [{ title: "Two\nlines", start: "Go" }] })).toMatchObject({ status: 400, body: { error: "a starter's title must fit on one line" } });
+    expect(await patch(bot.id, { starters: [{ title: "One", start: "Go", text: "old key" }] })).toMatchObject({ status: 400, body: { error: 'Unrecognized key: "text"' } });
+    expect(new Store(() => sonnet).bot(bot.id)?.starters).toEqual(tidied);
   });
 });
 
