@@ -44,7 +44,7 @@ export interface QuotaSwitchDeps {
   registry: { instances(): QuotaSwitchEngine[] };
   turnStops: Pick<TurnStops, "failureCause"> & Partial<Pick<TurnStops, "read">>;
   /** Which AIs carry on while one is limited or signed out, and the one notice for each stretch of either. */
-  takeover?: Pick<LimitTakeover, "weighBackups" | "passedOver" | "tell" | "moved">;
+  takeover?: Pick<LimitTakeover, "weighBackups" | "passedOver" | "tell" | "moved"> & Partial<Pick<LimitTakeover, "modelHeld">>;
   /** A custom endpoint brings its own credential, so its sign-in state does not count. */
   access?: (instanceId: string) => EngineAccess | undefined;
   refusal?: (engine: QuotaSwitchEngine) => string | undefined;
@@ -235,7 +235,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       if (scope === "engine") limited.add(from.instanceId);
       // OMB_QUOTA_SWITCH=0: nothing carries on by itself; the person still hears once that the bot waits.
       const { backups, skipped } = enabled() ? deps.takeover?.weighBackups(bot.id, from, scope, approvalModeFor(thread)) ?? { backups: [], skipped: [] } : { backups: [], skipped: [] };
-      const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt;
+      const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt ?? deps.takeover?.modelHeld?.(from)?.resetsAt;
       // A sign-out is told once, first and without a backup's name: what the person must do is sign in again.
       const told = scope === "signed-out" ? deps.takeover?.tell(thread, from, { scope }) : undefined;
       if (told) {

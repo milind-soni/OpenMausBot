@@ -17,3 +17,14 @@ export function antigravityQuotaFamily(model: string): AntigravityQuotaFamily {
 export function antigravityAllowanceLabel(model: string | undefined): string | undefined {
   return model ? ANTIGRAVITY_ALLOWANCE_NAMES[antigravityQuotaFamily(model)] : undefined;
 }
+
+/** Whether an Antigravity usage-meter group name belongs to `family`. */
+export function antigravityMeterMatchesFamily(meter: string, family: AntigravityQuotaFamily): boolean {
+  const lower = meter.trim().toLowerCase();
+  if (!lower) return false;
+  if (lower === ANTIGRAVITY_ALLOWANCE_NAMES[family].toLowerCase()) return true;
+  if (family === "gemini-argon") return /\bgemini\b/.test(lower) && /\bargon\b/.test(lower);
+  if (family === "gemini-carbon") return /\bgemini\b/.test(lower) && /\bcarbon\b/.test(lower);
+  if (family === "gemini") return /\bgemini\b/.test(lower) && !/\b(?:argon|carbon)\b/.test(lower);
+  return /\b(?:claude|gpt|other)\b/.test(lower) && !/\bgemini\b/.test(lower);
+}

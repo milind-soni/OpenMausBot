@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
+import { antigravityAllowanceLabel } from "../../shared/antigravity-quota.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError, withOfferedReasoning } from "../automatic-recovery.ts";
 import { noticeTool } from "../chat-notices.ts";
@@ -71,6 +72,8 @@ export interface LimitTakeoverDeps {
   holdScope?(instanceId: string, model?: string): "engine" | "model" | null;
   /** When this engine's limit resets, when that is known. */
   resetAt?(instanceId: string, model?: string): number | null;
+  /** When `model`'s own separately metered allowance resets from usage readings (e.g. Antigravity model groups) when a refusal omits `limitResetsAt`. */
+  allowanceResetAt?(instanceId: string, model?: string): number | null;
   /** Only the usage meter holds this engine, with no refusal of its own. */
   meterOnly?(instanceId: string, model?: string): boolean;
   /** The backups the person chose for this bot, or for every bot. */
@@ -314,9 +317,13 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   const label = (selection: ModelSelection, from: ModelSelection) => (selection.instanceId === from.instanceId
     ? `${deps.engineName(selection.instanceId)} ${selection.model}` : deps.engineName(selection.instanceId));
-  /** What refused, as the person knows it: the AI, or for one model's own limit that AI's model. */
-  const refusedName = (from: ModelSelection, scope: TakeoverScope) => (scope === "model" || scope === "credits"
-    ? `${deps.engineName(from.instanceId)} ${from.model}` : deps.engineName(from.instanceId));
+  /** What refused, as the person knows it: the AI, or for one model's own limit that AI's allowance or model. */
+  const refusedName = (from: ModelSelection, scope: TakeoverScope) => {
+    if (scope !== "model" && scope !== "credits") return deps.engineName(from.instanceId);
+    const engine = deps.engines().find((candidate) => candidate.instanceId === from.instanceId);
+    const allowance = engine?.driverKind === "antigravityAgent" ? antigravityAllowanceLabel(from.model) : undefined;
+    return allowance ? `${deps.engineName(from.instanceId)} (${allowance})` : `${deps.engineName(from.instanceId)} ${from.model}`;
+  };
 
   /** Once for this stretch of `from`'s limit or sign-out, and for a sign-out again every SIGNED_OUT_REPEAT_MS: which AI carries
    * on for `bot` meanwhile, or that it waits. The words told, or null when there is nothing to say now, or when they are
@@ -431,6 +438,21 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
      * with no refused turn first. Null when nothing holds it, or when nothing could carry on and the AI is tried as
      * usual. `recovering`: Automatic recovery has backups of its own for a limit. */
     heldAtStart,
+    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): string | null {
+      if (scope === "signed-out") {
+        if (!(deps.enabled?.() ?? true)) return options.startupRecovery ? "startup-recovery" : null;
+        const next = backups(bot.id, bot.modelSelection, scope, approvalModeFor(bot))[0];
+        return next ? modelKey(next) : null;
+      }
+      if (options.ownSubscription) return null;
+      const held = holdOn(bot.modelSelection);
+      if (!held || held.scope === "signed-out") return null;
+      if (deps.enabled?.() ?? true) {
+        const next = backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot))[0];
+        return next ? modelKey(next) : null;
+      }
+      return options.startupRecovery ? "startup-recovery" : null;
+    },
     routineBackup(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): boolean {
       if (scope === "signed-out") return (deps.enabled?.() ?? true)
         ? backups(bot.id, bot.modelSelection, scope, approvalModeFor(bot)).length > 0
@@ -448,7 +470,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       if (!selection) return;
       if (event.type === "runtime.error" && (event.limit === "model" || event.limit === "credits")) {
         const held = event.limitModels?.length ? event.limitModels : [selection.model];
-        holdModels(held.map((model) => ({ ...selection, model })), event.limit, event.limitResetsAt);
+        const resetsAt = event.limitResetsAt ?? deps.allowanceResetAt?.(selection.instanceId, selection.model) ?? undefined;
+        holdModels(held.map((model) => ({ ...selection, model })), event.limit, resetsAt);
       }
       // ACP answers a stopped prompt as a completed turn, so only a turn that was not stopped says the model works.
       else if (event.type === "turn.completed" && event.ok && event.stopReason !== "cancelled") worked(botId, selection);

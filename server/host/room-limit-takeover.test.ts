@@ -54,6 +54,37 @@ describe("a room member at its usage limit", () => {
     expect(await limits.resendOnce("room", ANA, "full", ended(), 0, inner), "a later turn may be resent again").toBe(true);
   });
 
+  it("steps past multiple exhausted backups in one turn until an untried backup succeeds", async () => {
+    const agyGemini: ModelSelection = { instanceId: "antigravity", model: "gemini-4-argon" };
+    const agyClaude: ModelSelection = { instanceId: "antigravity", model: "claude-sonnet-5-5" };
+    const ownClaude: ModelSelection = { instanceId: "claude", model: "claude-sonnet-5-5" };
+    const member = { id: "ana", name: "Ana", modelSelection: CODEX, fallback: [agyGemini, agyClaude, ownClaude] };
+    const queue = [agyGemini, agyClaude, ownClaude];
+    const attempted: ModelSelection[] = [];
+    const takeover = {
+      takeoverAtStart: vi.fn(() => (queue.length ? { to: queue[0]!, scope: "engine" as const } : null)),
+      heldAtStart: vi.fn(() => (queue.length ? { scope: "engine" as const } : null)),
+      noteRuntimeEvent: vi.fn(),
+    };
+    const limits = createRoomLimitTakeover({
+      store: { activePath: () => [] },
+      turnStops: { read: () => undefined, failureCause: () => LIMIT },
+      takeover: () => takeover,
+    });
+
+    const runAttempt = async (): Promise<string> => {
+      const next = limits.atStart(member, "full")?.to ?? member.modelSelection;
+      queue.shift();
+      attempted.push(next);
+      limits.dispatched("room", next);
+      if (next.instanceId === "claude") return "answered-on-claude";
+      return (await limits.resendOnce("room", member, "full", ended(), 0, runAttempt)) ?? "stopped";
+    };
+
+    expect(await runAttempt()).toBe("answered-on-claude");
+    expect(attempted).toEqual([agyGemini, agyClaude, ownClaude]);
+  });
+
   it.each<[string, Parameters<typeof room>[0], ReturnType<typeof ended> | undefined]>([
     ["a turn that worked", {}, ended({ ok: true })],
     ["a turn with no end seen", {}, undefined],

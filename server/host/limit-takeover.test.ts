@@ -975,3 +975,62 @@ it("keeps another OpenCode provider available after a weekly/monthly limit refus
   expect(instance.weighBackups("kai", from, facts?.limit).backups).toEqual([backup]);
   expect(facts?.limitModels).toEqual([from.model]);
 });
+
+describe("Antigravity separate allowances", () => {
+  it("uses the allowance's meter reset time on unnamed refusals, names the allowance, and steps through backups", () => {
+    const geminiWeekly = NOW + 96 * HOUR;
+    const sharedFiveHour = NOW + 3 * HOUR;
+    const agyGemini = on("antigravity", "gemini-4-argon");
+    const agyClaude = on("antigravity", "claude-sonnet-5-5");
+    const ownClaude = on("claude", "claude-sonnet-5-5");
+    const codex = on("codex", "gpt-6");
+    const clock = new LimitResetClock({
+      accounts: () => [{ id: "antigravity", name: "Antigravity", driver: "antigravity", environment: {} }],
+      now: () => NOW,
+    });
+    clock.noteUsage({
+      fetchedAt: new Date(NOW).toISOString(),
+      providers: [{
+        id: "antigravity", name: "Antigravity", driver: "antigravity", ok: true, error: null, plan: null,
+        fiveHour: { available: true, usedPercent: 100, remainingPercent: 0, resetsAt: new Date(sharedFiveHour).toISOString(), meter: "Claude and GPT models" },
+        weekly: { available: true, usedPercent: 100, remainingPercent: 0, resetsAt: new Date(geminiWeekly).toISOString(), meter: "Gemini Models" },
+        extra: [],
+        models: [
+          { name: "Gemini Models", windows: [{ label: "Weekly", usedPercent: 100, remainingPercent: 0, resetsAt: new Date(geminiWeekly).toISOString() }] },
+          { name: "Claude and GPT models", windows: [{ label: "5-hour", usedPercent: 100, remainingPercent: 0, resetsAt: new Date(sharedFiveHour).toISOString() }] },
+        ],
+      }],
+    });
+    const { instance, told } = takeover({
+      engines: () => [
+        engine("codex", "codex", ["gpt-6"]),
+        engine("antigravity", "antigravityAgent", ["gemini-4-argon", "claude-sonnet-5-5"]),
+        engine("claude", "claudeAgent", ["claude-sonnet-5-5"]),
+      ],
+      chosen: () => [agyGemini, agyClaude, ownClaude],
+      blockedUntil: (id) => (id === "codex" ? NOW + 24 * HOUR : null),
+      allowanceResetAt: (id, model) => clock.allowanceResetAt(id, model),
+    });
+
+    const refusal = (limitModels: string[]): RuntimeEvent => ({
+      eventId: "e1", provider: "antigravityAgent", createdAt: new Date(NOW).toISOString(),
+      threadId: "t1", type: "runtime.error", message: "limit reached", limit: "model", limitModels,
+    } as RuntimeEvent);
+
+    instance.noteRuntimeEvent("kai", agyGemini, refusal(["gemini-4-argon"]));
+    expect(instance.modelHeld(agyGemini)).toEqual({ until: NOW + MODEL_HOLD_MS, resetsAt: geminiWeekly, scope: "model" });
+    expect(instance.modelHeld(agyClaude), "Claude & GPT allowance is not held by a Gemini refusal").toBeNull();
+    expect(instance.routineBackupTarget({ ...KAI, modelSelection: agyGemini }, "model", { ownSubscription: false, startupRecovery: false }))
+      .toBe("antigravity\u0000claude-sonnet-5-5");
+
+    instance.tell(KAI, agyGemini, { scope: "model", resetsAt: geminiWeekly, backup: agyClaude });
+    expect(told[0]?.text).toContain("antigravity (Gemini Argon models)");
+
+    instance.noteRuntimeEvent("kai", agyClaude, refusal(["claude-sonnet-5-5"]));
+    expect(instance.modelHeld(agyClaude), "uses the 3-hour Claude & GPT reset rather than the 1-hour guess")
+      .toEqual({ until: sharedFiveHour, resetsAt: sharedFiveHour, scope: "model" });
+    expect(instance.routineBackupTarget({ ...KAI, modelSelection: agyClaude }, "model", { ownSubscription: false, startupRecovery: false }))
+      .toBe("claude\u0000claude-sonnet-5-5");
+    expect(instance.takeoverAtStart(KAI, codex, [agyGemini, agyClaude, ownClaude])?.to).toEqual(ownClaude);
+  });
+});

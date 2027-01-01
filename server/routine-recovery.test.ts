@@ -481,6 +481,42 @@ describe("an unattended run only its owner can fix", () => {
     expect(h.run(next.id).status).toBe("failed");
   });
 
+  it("steps past multiple exhausted backups when each failure names a distinct next backup, and stops on repeats or partial output", async () => {
+    const targets = ["antigravity\u0000claude-sonnet-5-5", "claude\u0000claude-sonnet-5-5", null];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const routine = h.routine();
+    const run = await h.start(routine.id);
+    h.fail(run.threadId!, "Gemini limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId]);
+
+    h.fail(run.threadId!, "Claude & GPT limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId, run.threadId]);
+
+    h.complete(run.threadId!);
+    expect(h.run(run.id).status).toBe("completed");
+
+    const repeated = harness({ limitBackup: () => "antigravity\u0000claude-sonnet-5-5" });
+    const repeatRun = await repeated.start(repeated.routine().id);
+    repeated.fail(repeatRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(repeated.run(repeatRun.id).status).toBe("queued");
+    await repeated.advance(20 * SECOND);
+    repeated.fail(repeatRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(repeated.run(repeatRun.id).status, "never retries the same backup target twice").toBe("failed");
+
+    const partialTargets = ["antigravity\u0000claude-sonnet-5-5", "claude\u0000claude-sonnet-5-5"];
+    const partial = harness({ limitBackup: () => partialTargets.shift() ?? null });
+    const partialRun = await partial.start(partial.routine().id);
+    partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    await partial.advance(20 * SECOND);
+    partial.event(partialRun.threadId!, { type: "item.completed", itemType: "assistant_text", text: "Already started replying" });
+    partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(partial.run(partialRun.id).status, "does not retry a second backup after partial output landed").toBe("failed");
+  });
+
   it("starts a signed-out run once more on the backup the person chose, and fails it as before when there is none", async () => {
     const scopes: unknown[] = [];
     const h = harness({ limitBackup: (botId, scope) => { scopes.push(scope); return botId === "maus-1"; } });

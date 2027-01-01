@@ -15,9 +15,12 @@ export interface RoomLimitTakeoverDeps {
   takeover(): Pick<LimitTakeover, "takeoverAtStart" | "heldAtStart" | "noteRuntimeEvent">;
 }
 
+const MAX_ROOM_LIMIT_RESENDS = 6;
+const selectionKey = (selection: ModelSelection) => `${selection.instanceId}\u0000${selection.model}`;
+
 export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
   const selections = new Map<string, ModelSelection>();
-  const resending = new Set<string>();
+  const resending = new Map<string, Set<string>>();
   const backupReady = (member: Member, approvalMode: ApprovalMode): boolean =>
     deps.takeover().heldAtStart({ id: member.id, name: member.name, approvalMode }, member.modelSelection, false, member.fallback ?? []) !== null;
 
@@ -33,21 +36,28 @@ export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
     noteEvent(speakerId: string, event: RuntimeEvent): void {
       deps.takeover().noteRuntimeEvent(speakerId, selections.get(event.threadId), event);
     },
-    /** Runs `again` once when this member's turn ended refused at a usage limit or a sign-out before it said or did
-     * anything, and a backup now takes its next turn: a turn that ran anything would run it twice. */
+    /** Runs `again` when this member's turn ended refused at a usage limit or a sign-out before it said or did
+     * anything, and an untried backup now takes its next turn: a turn that ran anything would run it twice, and a
+     * selection already refused in this chain is never retried. */
     async resendOnce<T>(threadId: string, member: Member, approvalMode: ApprovalMode, ended: TurnEnded | undefined, since: number,
       again: () => Promise<T>): Promise<T | undefined> {
       const key = `${threadId}\u0000${member.id}`;
-      if (!ended || ended.ok || resending.has(key)) return undefined;
+      if (!ended || ended.ok) return undefined;
+      const failed = selectionKey(selections.get(threadId) ?? member.modelSelection);
+      const tried = resending.get(key);
+      if (tried && (tried.has(failed) || tried.size >= MAX_ROOM_LIMIT_RESENDS)) return undefined;
       const said = deps.turnStops.failureCause(ended);
       if (!turnLimitScope(ended, deps.turnStops.read(threadId, ended.turnId)?.flags, said)) return undefined;
       if (!nothingRan(deps.store.activePath(threadId), since, ended.turnId, said)) return undefined;
       if (!backupReady(member, approvalMode)) return undefined;
-      resending.add(key);
+      const chain = tried ?? new Set<string>();
+      const outer = tried === undefined;
+      if (outer) resending.set(key, chain);
+      chain.add(failed);
       try {
         return await again();
       } finally {
-        resending.delete(key);
+        if (outer) resending.delete(key);
       }
     },
   };
