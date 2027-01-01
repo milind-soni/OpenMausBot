@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { brokerClient, BrokerError, type AppTriggerBroker } from "./app-trigger-broker.ts";
+import { WorkingAccounts } from "./app-trigger-accounts.ts";
 import { createAppTriggerHost, type AppTriggerHostDeps } from "./app-trigger-host.ts";
 import { AppTriggerRequestService, type AppTriggerRequestCard } from "./app-trigger-requests.ts";
 import { AppTriggerManager, type AppEventWatches, type AppTriggerInput, type AppTriggerManagerOptions } from "./app-triggers.ts";
@@ -326,6 +327,34 @@ describe("choosing another account for an automation", () => {
     expect(vi.mocked(client.create)).toHaveBeenCalledTimes(1);
   });
 
+  describe("while the accounts are still being looked up", () => {
+    /** Chooses `support`, with `meanwhile` happening before the list of accounts is there. */
+    const choosing = async (meanwhile: (triggers: AppTriggerManager, id: string) => Promise<unknown>) => {
+      let asked: (() => void) | undefined;
+      let answer!: () => void;
+      const answered = new Promise<void>((resolve) => { answer = resolve; });
+      const triggers = manager({ connectedApps: async () => { if (asked) { asked(); await answered; } return connected!; } });
+      const saved = await automation(triggers, { account: "sales" });
+      const waiting = new Promise<void>((resolve) => { asked = resolve; });
+      const update = triggers.update(saved.id, { account: "support" });
+      await waiting;
+      try { await meanwhile(triggers, saved.id); } finally { answer(); }
+      return { triggers, updated: await update };
+    };
+
+    it("loses nothing of another edit that is saved meanwhile", async () => {
+      const { triggers, updated } = await choosing((all, id) => all.update(id, { name: "Globex", filter: { from: "globex.com" } }));
+      expect(updated).toMatchObject({ name: "Globex", filter: { from: "globex.com" }, accountId: support, accountLabel: "support" });
+      expect(triggers.list()).toEqual([updated]);
+      expect(watched()).toEqual([{ account: support, on: true, config: { query: "from:globex.com" } }]);
+    });
+
+    it("leaves an automation deleted that is deleted meanwhile", async () => {
+      const { triggers, updated } = await choosing((all, id) => all.remove(id));
+      expect([updated, triggers.list(), watched()]).toEqual([null, [], []]);
+    });
+  });
+
   describe("by a bot, from chat", () => {
     const cards: Array<{ id: string; card?: AppTriggerRequestCard }> = [];
     beforeEach(() => { cards.length = 0; });
@@ -516,6 +545,14 @@ describe("the service says an account expired", () => {
     await drain(restarted);
     expect(restarted.get(saved.id)?.problem).toBeUndefined();
     expect(accountExpired).not.toHaveBeenCalled();
+  });
+
+  it("goes by the latest time an account was seen working, whichever read of the accounts ends last", () => {
+    const working = new WorkingAccounts();
+    const apps = { gmail: { connected: true, accounts: [{ id: sales, status: "ACTIVE" }] } };
+    working.note(apps, 20);
+    working.note(apps, 10);
+    expect([working.workedAfter(sales, 15), working.workedAfter(sales, 20)]).toEqual([true, false]);
   });
 
   it("goes on with the next events when telling of it fails", async () => {

@@ -68,7 +68,7 @@ export class WorkingAccounts {
 
   note(apps: ConnectedApps, readAt: number): void {
     for (const { accounts } of Object.values(apps)) {
-      for (const { id, status } of accounts) if (accountWorks(status)) this.seenAt.set(id, readAt);
+      for (const { id, status } of accounts) if (accountWorks(status)) this.seenAt.set(id, Math.max(readAt, this.seenAt.get(id) ?? 0));
     }
   }
 

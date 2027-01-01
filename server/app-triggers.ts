@@ -318,22 +318,29 @@ export class AppTriggerManager {
     this.assertWritable();
     const trigger = this.triggers.find((candidate) => candidate.id === id);
     if (!trigger) return null;
-    const name = patch.name === undefined ? trigger.name : patch.name.trim().slice(0, NAME_MAX);
-    if (!name) throw new AppTriggerError("An automation needs a name.");
+    const newName = patch.name?.trim().slice(0, NAME_MAX);
+    if (newName === "") throw new AppTriggerError("An automation needs a name.");
     if (patch.prompt !== undefined && patch.prompt.trim().length > PROMPT_MAX) throw new AppTriggerError(`Instructions can be at most ${PROMPT_MAX} characters.`);
-    const filter = patch.filter === undefined ? trigger.filter : cleanFilter(patch.filter);
+    const newFilter = cleanFilter(patch.filter);
     const reconfigure = patch.filter !== undefined || patch.config !== undefined || patch.restoreConfig !== undefined;
-    let config = patch.restoreConfig ?? trigger.config;
+    let type: BrokerTriggerType | null = null;
     if (reconfigure && !patch.restoreConfig) {
       this.assertAvailable();
-      const type = await this.remote(() => this.options.broker.triggerType(trigger.event));
+      type = await this.remote(() => this.options.broker.triggerType(trigger.event));
       if (!type) throw new AppTriggerError(`${trigger.eventName} can no longer be watched; delete this automation.`, 410);
-      const base = patch.config ?? (trigger.app === GMAIL_APP ? { ...trigger.config, query: undefined } : trigger.config);
-      config = triggerConfig(type, Object.fromEntries(Object.entries(base).filter(([, value]) => value !== undefined)), filter);
     }
     const wanted = patch.account?.trim();
     const account = patch.restoreAccount ?? (wanted && wanted !== trigger.accountId ? await this.resolveAccount(trigger.botId, trigger.app, wanted) : undefined);
-    await this.exclusive(async () => {
+    const found = await this.exclusive(async () => {
+      // What the patch leaves as it is, is read only here: while the service was asked, another edit can have been saved,
+      // or the automation deleted.
+      if (!this.triggers.includes(trigger)) return false;
+      const filter = patch.filter === undefined ? trigger.filter : newFilter;
+      let config = patch.restoreConfig ?? trigger.config;
+      if (type) {
+        const base = patch.config ?? (trigger.app === GMAIL_APP ? { ...trigger.config, query: undefined } : trigger.config);
+        config = triggerConfig(type, Object.fromEntries(Object.entries(base).filter(([, value]) => value !== undefined)), filter);
+      }
       if (trigger.verificationPending && patch.enabled === true) {
         throw new AppTriggerError("Run Test in Automations and wait for the test event before turning this automation on.", 409);
       }
@@ -349,7 +356,7 @@ export class AppTriggerManager {
       const previousSource = source();
       if (account && account.id !== trigger.accountId) switchAccount(trigger, account);
       Object.assign(trigger, {
-        name,
+        name: newName ?? trigger.name,
         prompt: patch.prompt === undefined ? trigger.prompt : patch.prompt.trim(),
         runOn: patch.runOn ?? trigger.runOn,
         enabled: patch.enabled ?? trigger.enabled,
@@ -372,7 +379,9 @@ export class AppTriggerManager {
         this.markRemoteFailure(trigger, error);
       }
       this.save();
+      return true;
     });
+    if (!found) return null;
     this.emitTrigger(trigger);
     this.wake();
     return publicTrigger(trigger);
