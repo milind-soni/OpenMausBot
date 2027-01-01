@@ -571,9 +571,9 @@ export function createAutomationReports(deps: AutomationReportDeps) {
     runSettled(run: RoutineRun, turnId?: string): void {
       if (run.status !== "completed" && run.status !== "running" && run.status !== "waiting") clearMarks(run.id);
       if (run.target !== "bot" || run.status !== "completed" || !run.threadId) return;
-      if (deps.allowReport?.(run)===false) {
-        marks.delete(run.id);
-        deps.routines()?.noteReport(run.id,{state:"quiet"});
+      if (deps.allowReport?.(run) === false) {
+        clearMarks(run.id);
+        deps.routines()?.noteReport(run.id, { state: "quiet" });
         return;
       }
       if (run.deliver === "brief") {

@@ -83,7 +83,7 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "credential": 895,
   // +308 on purpose: a schedule whose check usually finds nothing gets a script, so its quiet ticks cost no AI tokens.
   // +544 on purpose, on the desktop app only: a scheduled automation needs the computer awake and the app open, and the bot says so.
-  "routine": 3476,
+  "routine": 3384,
   "profile": 931,
   "team-memory": 286,
   // Both sandbox kinds carry +130 bytes on purpose: the person's own files (C:\Users\…, /Users/…, Desktop) are reached only on This computer.

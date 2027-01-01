@@ -575,6 +575,16 @@ describe("PiDriver turns (fake CLI)", () => {
       expect(shown.slice(0, 2)).toEqual([3, 0]);
     });
 
+    it("evicts in host publication order so an empty list can clear a retained thread", () => {
+      const cache = createPiCommandCache(2);
+      expect(cache.shouldEmit("old", listed)).toBe(true);
+      expect(cache.shouldEmit("kept", listed)).toBe(true);
+      expect(cache.shouldEmit("old", listed)).toBe(false);
+      expect(cache.shouldEmit("new", listed)).toBe(true);
+      expect(cache.shouldEmit("kept", [])).toBe(true);
+      expect(cache.shouldEmit("kept", [])).toBe(false);
+    });
+
     it("republishes unchanged commands when the shared store evicted them or the host asks for them again", async () => {
       const cache = createPiCommandCache(2);
       expect(cache.shouldEmit("t1", listed)).toBe(true);

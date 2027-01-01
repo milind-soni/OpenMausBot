@@ -52,7 +52,7 @@ describe("listTriggers", () => {
 
   it("tells the bot what to ask for when the account of an app-event trigger can't be used", () => {
     const needs = (problem: AppTrigger["problem"]) => (listTriggers({
-      botId: "bot-a", routines: [], webhooks: [], runs: [], timeZone: "UTC", now,
+      botId: "bot-a", routines: [], webhooks: [], runs: [], timeZone: "UTC", webhookBase, now,
       appTriggers: [{ id: "a1", botId: "bot-a", prompt: "Draft a reply.", name: "Mail", app: "gmail", appName: "Gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", delivery: "poll", problem } as AppTrigger],
     }).triggers![0] as { problem?: string }).problem;
     expect(needs({ kind: "reconnect", at: now })).toContain("ask the person to reconnect it");

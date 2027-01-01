@@ -281,6 +281,8 @@ describe("Droid ACP v1 parity", () => {
     expect(instance.startAuthentication).toBeTypeOf("function");
     const started = await instance.startAuthentication!();
     expect(started.phase).toBe("waiting");
+    const waiting = await instance.getAuthentication!(started.flowId!);
+    expect(waiting).toMatchObject({ phase: "waiting", flowId: started.flowId });
     await expect.poll(async () => (await instance.getAuthentication!(started.flowId!)).authorizationUrl, { timeout: 8_000, interval: 50 })
       .toBe("https://app.factory.ai/pair?code=TEST");
     writeFileSync(join(scratch, ".factory", "auth.v2.file"), "{}");

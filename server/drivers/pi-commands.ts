@@ -17,6 +17,7 @@ export function createPiCommandCache(maxThreads = MAX_SHOWN_COMMAND_THREADS) {
     shouldEmit(threadId: string, commands: SessionSlashCommand[], force = false): boolean {
       if (commands.length === 0) return shown.delete(threadId);
       const prev = shown.get(threadId);
+      if (!force && prev && sameSessionCommands(prev, commands)) return false;
       shown.delete(threadId);
       shown.set(threadId, commands);
       while (shown.size > maxThreads) {
@@ -24,7 +25,7 @@ export function createPiCommandCache(maxThreads = MAX_SHOWN_COMMAND_THREADS) {
         if (oldest === undefined) break;
         shown.delete(oldest);
       }
-      return force || !prev || !sameSessionCommands(prev, commands);
+      return true;
     },
   };
 }

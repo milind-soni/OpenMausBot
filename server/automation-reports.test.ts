@@ -102,7 +102,7 @@ describe("what the chat's own session reads", () => {
 });
 
 /** A real Store; the routine runs live in a stand-in for the RoutineManager, which keeps their report states. */
-function fixture(options: { threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string> } = {}) {
+function fixture(options: { allowReport?: () => boolean; threadLanguage?: (threadId: string) => string | undefined; notes?: Map<string, string> } = {}) {
   const store = new Store(selection);
   const bot = store.createBot({ name: "Pepper" });
   const main = bot.threadId;
@@ -128,7 +128,7 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
   };
   let manager: typeof routines | null = routines;
   const create = (from: Store = store) => createAutomationReports({
-    store: from, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
+    store: from, allowReport: options.allowReport, routines: () => manager, busy: (_botId, threadId) => busy.has(threadId),
     wrote: (_bot: BotRecord, threadId) => wrote.push(threadId),
     notify: (kind, _bot, threadId, detail, run) => { notified.push({ kind, threadId, detail }); notifiedRuns.push(run.id); notifiedLines.push(run.pushLine); },
     ...(options.threadLanguage ? { threadLanguage: options.threadLanguage } : {}),
@@ -163,6 +163,20 @@ function fixture(options: { threadLanguage?: (threadId: string) => string | unde
 describe("automation reports", () => {
   beforeEach(() => {
     rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("settles a blocked report quietly without carrying its delivery flags forward", () => {
+    let allowed = false;
+    const f = fixture({ allowReport: () => allowed });
+    const run = f.finished("Result");
+    f.reports.postedElsewhere(run);
+    f.reports.runSettled(run, `turn-${run.id}`);
+    expect(f.runs.get(run.id)?.report).toEqual({ state: "quiet" });
+    expect(f.lines()).toHaveLength(0);
+    allowed = true;
+    const next = f.finished("Next result");
+    f.reports.runSettled(next, `turn-${next.id}`);
+    expect(f.lines().map(line => line.text)).toEqual(["Next result"]);
   });
 
   it("writes a run's reply into the chat it reports to as one bot line named after the automation", () => {
