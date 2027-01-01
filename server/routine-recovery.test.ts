@@ -481,8 +481,9 @@ describe("an unattended run only its owner can fix", () => {
     expect(h.run(next.id).status).toBe("failed");
   });
 
-  it("steps past multiple exhausted backups when each failure names a distinct next backup, and stops on repeats or partial output", async () => {
-    const targets = ["antigravity\u0000claude-sonnet-5-5", "claude\u0000claude-sonnet-5-5", null];
+  it("steps past multiple exhausted backups and stops after partial output", async () => {
+    const gemini = "antigravity\u0000gemini-4-argon", sonnet = "antigravity\u0000claude-sonnet-5-5", claude = "claude\u0000claude-sonnet-5-5";
+    const targets = [{ failed: gemini, target: sonnet }, { failed: sonnet, target: claude }];
     const h = harness({ limitBackup: () => targets.shift() ?? null });
     const routine = h.routine();
     const run = await h.start(routine.id);
@@ -499,15 +500,7 @@ describe("an unattended run only its owner can fix", () => {
     h.complete(run.threadId!);
     expect(h.run(run.id).status).toBe("completed");
 
-    const repeated = harness({ limitBackup: () => "antigravity\u0000claude-sonnet-5-5" });
-    const repeatRun = await repeated.start(repeated.routine().id);
-    repeated.fail(repeatRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
-    expect(repeated.run(repeatRun.id).status).toBe("queued");
-    await repeated.advance(20 * SECOND);
-    repeated.fail(repeatRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
-    expect(repeated.run(repeatRun.id).status, "never retries the same backup target twice").toBe("failed");
-
-    const partialTargets = ["antigravity\u0000claude-sonnet-5-5", "claude\u0000claude-sonnet-5-5"];
+    const partialTargets = [{ failed: gemini, target: sonnet }, { failed: sonnet, target: claude }];
     const partial = harness({ limitBackup: () => partialTargets.shift() ?? null });
     const partialRun = await partial.start(partial.routine().id);
     partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
@@ -515,6 +508,66 @@ describe("an unattended run only its owner can fix", () => {
     partial.event(partialRun.threadId!, { type: "item.completed", itemType: "assistant_text", text: "Already started replying" });
     partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
     expect(partial.run(partialRun.id).status, "does not retry a second backup after partial output landed").toBe("failed");
+  });
+
+  it("keeps the backup chain when the first backup has to wait for a busy thread", async () => {
+    const targets = [{ failed: "primary", target: "a" }, { failed: "a", target: "b" }];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    h.refuse(Object.assign(new Error(BUSY), { status: 409, code: "thread_busy" }));
+    await h.advance(20 * SECOND);
+    expect(h.run(run.id).attentionCode).toBe("routines.server.waitingToStart");
+    h.refuse(null);
+    await h.advance(ROUTINE_BUSY_RECHECK_MS);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    h.complete(run.threadId!);
+    expect(h.run(run.id).status).toBe("completed");
+    expect(h.started).toHaveLength(3);
+  });
+
+  it("can try a predicted backup when a different backup actually ran and refused", async () => {
+    const targets = [{ failed: "primary", target: "a" }, { failed: "b", target: "a" }];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Primary limit reached", { stopReason: "quota", limit: "model" });
+    await h.advance(20 * SECOND);
+    h.fail(run.threadId!, "Backup B limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("queued");
+    await h.advance(20 * SECOND);
+    h.complete(run.threadId!);
+    expect(h.run(run.id).status).toBe("completed");
+  });
+
+  it.each([
+    { failed: "a", target: "primary" },
+    { failed: "a", target: "a" },
+    { failed: "primary", target: "b" },
+  ])("stops a backup loop after $failed fails with $target proposed next", async (next) => {
+    const targets = [{ failed: "primary", target: "a" }, next];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("queued");
+    await h.advance(20 * SECOND);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("failed");
+  });
+
+  it("stops after four backup retries even when every new target is distinct", async () => {
+    let index = 0;
+    const h = harness({ limitBackup: () => ({ failed: String(index), target: String(++index) }) });
+    const run = await h.start(h.routine().id);
+    for (let retry = 0; retry < 4; retry++) {
+      h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+      expect(h.run(run.id).status).toBe("queued");
+      await h.advance(20 * SECOND);
+    }
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("failed");
+    expect(h.started).toHaveLength(5);
   });
 
   it("starts a signed-out run once more on the backup the person chose, and fails it as before when there is none", async () => {

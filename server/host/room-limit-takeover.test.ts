@@ -13,7 +13,7 @@ const ended = (extra: Partial<Extract<RuntimeEvent, { type: "turn.completed" }>>
 
 function room(overrides: { rows?: Message[]; cause?: string; held?: boolean } = {}) {
   const takeover = {
-    takeoverAtStart: vi.fn(() => ({ to: CODEX, scope: "engine" as const })),
+    takeoverAtStart: vi.fn(() => overrides.held === false ? null : { to: CODEX, scope: "engine" as const }),
     heldAtStart: vi.fn(() => (overrides.held === false ? null : { scope: "engine" as const })),
     noteRuntimeEvent: vi.fn(),
   };
@@ -73,7 +73,7 @@ describe("a room member at its usage limit", () => {
     });
 
     const runAttempt = async (): Promise<string> => {
-      const next = limits.atStart(member, "full")?.to ?? member.modelSelection;
+      const next = limits.atStart(member, "full", "room")?.to ?? member.modelSelection;
       queue.shift();
       attempted.push(next);
       limits.dispatched("room", next);
@@ -83,6 +83,10 @@ describe("a room member at its usage limit", () => {
 
     expect(await runAttempt()).toBe("answered-on-claude");
     expect(attempted).toEqual([agyGemini, agyClaude, ownClaude]);
+    expect(takeover.takeoverAtStart).toHaveBeenCalledTimes(3);
+    expect(takeover.takeoverAtStart).toHaveBeenLastCalledWith(expect.anything(), CODEX, member.fallback, [
+      { selection: agyGemini, scope: "engine" }, { selection: agyClaude, scope: "engine" },
+    ]);
   });
 
   it.each<[string, Parameters<typeof room>[0], ReturnType<typeof ended> | undefined]>([

@@ -67,6 +67,18 @@ function takeover(overrides: Partial<LimitTakeoverDeps> = {}, dir = freshDir()) 
   return { instance, told, record, now };
 }
 
+it("keeps every refused subscription out of a room resend after the primary hold expires", () => {
+  const other = engine("claude-2", "claudeAgent", ["claude-opus-5-5"]);
+  const { instance } = takeover({ engines: () => [CODEX, CLAUDE, other, GO] });
+  const primary = on("codex", "gpt-6"), first = on("claude", "claude-opus-5-5");
+  const second = on("claude-2", "claude-opus-5-5"), last = on("opencode", "go-default");
+  const chosen = [first, second, last];
+  const start = { selection: primary, scope: "engine" as const };
+  expect(instance.takeoverAtStart(KAI, primary, chosen, [start, { selection: first, scope: "engine" }])?.to).toEqual(last);
+  expect(instance.takeoverAtStart(KAI, primary, chosen, [start, { selection: first, scope: "signed-out" }])?.to).toEqual(second);
+  expect(instance.takeoverAtStart(KAI, primary, [first, second], [start, { selection: first, scope: "engine" }])).toBeNull();
+});
+
 const REASONING = { ...TOOLS, effortLevels: ["low", "medium", "high"], modelVariants: true } as TakeoverEngine["capabilities"];
 const REASONING_ENGINES = () => [CLAUDE, CODEX, GO].map((one) => ({ ...one, capabilities: REASONING }));
 
@@ -1021,7 +1033,7 @@ describe("Antigravity separate allowances", () => {
     expect(instance.modelHeld(agyGemini)).toEqual({ until: NOW + MODEL_HOLD_MS, resetsAt: geminiWeekly, scope: "model" });
     expect(instance.modelHeld(agyClaude), "Claude & GPT allowance is not held by a Gemini refusal").toBeNull();
     expect(instance.routineBackupTarget({ ...KAI, modelSelection: agyGemini }, "model", { ownSubscription: false, startupRecovery: false }))
-      .toBe("antigravity\u0000claude-sonnet-5-5");
+      .toEqual({ failed: "antigravity\u0000gemini-4-argon", target: "antigravity\u0000claude-sonnet-5-5" });
 
     instance.tell(KAI, agyGemini, { scope: "model", resetsAt: geminiWeekly, backup: agyClaude });
     expect(told[0]?.text).toContain("antigravity (Gemini Argon models)");
@@ -1030,7 +1042,7 @@ describe("Antigravity separate allowances", () => {
     expect(instance.modelHeld(agyClaude), "uses the 3-hour Claude & GPT reset rather than the 1-hour guess")
       .toEqual({ until: sharedFiveHour, resetsAt: sharedFiveHour, scope: "model" });
     expect(instance.routineBackupTarget({ ...KAI, modelSelection: agyClaude }, "model", { ownSubscription: false, startupRecovery: false }))
-      .toBe("claude\u0000claude-sonnet-5-5");
+      .toEqual({ failed: "antigravity\u0000claude-sonnet-5-5", target: "claude\u0000claude-sonnet-5-5" });
     expect(instance.takeoverAtStart(KAI, codex, [agyGemini, agyClaude, ownClaude])?.to).toEqual(ownClaude);
   });
 });

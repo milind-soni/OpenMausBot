@@ -15,7 +15,7 @@ import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contra
 import { readyToRun, signedOut as statusSignedOut, type DefaultSelectionContext, type SelectableInstance } from "../default-model-selection.ts";
 import { engineFailureKind } from "../drivers/engine-errors.ts";
 import { classifyError } from "../drivers/retry.ts";
-import { failoverLine, limitBackupAllowed, signedOutLine, type LimitFailover } from "../limit-failover.ts";
+import { failoverLine, limitBackupAllowed, recoveryPolicy, signedOutLine, type LimitFailover } from "../limit-failover.ts";
 import { LimitNotices, limitNoticeText, signedOutNoticeText } from "../limit-notices.ts";
 import { UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -438,20 +438,13 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
      * with no refused turn first. Null when nothing holds it, or when nothing could carry on and the AI is tried as
      * usual. `recovering`: Automatic recovery has backups of its own for a limit. */
     heldAtStart,
-    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): string | null {
-      if (scope === "signed-out") {
-        if (!(deps.enabled?.() ?? true)) return options.startupRecovery ? "startup-recovery" : null;
-        const next = backups(bot.id, bot.modelSelection, scope, approvalModeFor(bot))[0];
-        return next ? modelKey(next) : null;
-      }
-      if (options.ownSubscription) return null;
-      const held = holdOn(bot.modelSelection);
-      if (!held || held.scope === "signed-out") return null;
-      if (deps.enabled?.() ?? true) {
-        const next = backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot))[0];
-        return next ? modelKey(next) : null;
-      }
-      return options.startupRecovery ? "startup-recovery" : null;
+    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }) {
+      if (scope !== "signed-out" && options.ownSubscription) return null;
+      const held = scope === "signed-out" ? { scope } as const : holdOn(bot.modelSelection);
+      if (!held || (scope !== "signed-out" && held.scope === "signed-out")) return null;
+      if (!(deps.enabled?.() ?? true)) return options.startupRecovery;
+      const next = backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot))[0];
+      return next ? { failed: modelKey(bot.modelSelection), target: modelKey(next) } : null;
     },
     routineBackup(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): boolean {
       if (scope === "signed-out") return (deps.enabled?.() ?? true)
@@ -488,12 +481,26 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     },
     /** Before a turn on `selection`: when what holds that AI is already known and one of `chosen` can take the turn, that
      * backup and what held it; the backups passed over are logged. Null when the turn goes to `selection` as usual. */
-    takeoverAtStart(bot: ThreadBot, selection: ModelSelection, chosen: readonly ModelSelection[]): { to: ModelSelection; scope: TakeoverScope; resetsAt?: number } | null {
-      const held = holdOn(selection);
+    takeoverAtStart(bot: ThreadBot, selection: ModelSelection, chosen: readonly ModelSelection[],
+      refusals: readonly { selection: ModelSelection; scope: TakeoverScope }[] = []): { to: ModelSelection; scope: TakeoverScope; resetsAt?: number } | null {
+      const primary = refusals.find((r) => modelKey(r.selection) === modelKey(selection));
+      const held = holdOn(selection) ?? (refusals.length ? { scope: primary?.scope ?? "engine" as const } : null);
       if (!held || !(deps.enabled?.() ?? true)) return null;
       const { backups: usable, skipped } = weighBackups(bot.id, selection, held.scope, approvalModeFor(bot), chosen);
       passedOver(bot, selection, held.scope, skipped);
-      return usable[0] ? { to: usable[0], ...held } : null;
+      if (!refusals.length) return usable[0] ? { to: usable[0], ...held } : null;
+      const engines = deps.engines(), configs = deps.configs();
+      let policy: ReturnType<typeof recoveryPolicy> | undefined;
+      const refused = new Set<string>();
+      for (const failure of refusals) {
+        const engine = engines.find((e) => e.instanceId === failure.selection.instanceId);
+        if (!engine) return null;
+        refused.add(modelKey(failure.selection));
+        policy = recoveryPolicy(policy?.limits, engine, failure.scope, configs);
+      }
+      const to = usable.find((pick) => !refused.has(modelKey(pick)) &&
+        policy?.allows(engines.find((e) => e.instanceId === pick.instanceId) ?? null));
+      return to ? { to, ...held } : null;
     },
     /** A turn of a room that runs on `to` while `from` is held: the person hears it once, and these are the rows the room
      * shows. Nothing is recorded to go back, since the member's own AI is tried again on its next turn. */

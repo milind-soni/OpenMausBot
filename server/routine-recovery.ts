@@ -35,10 +35,8 @@ export interface RoutineFailureFacts {
   limit?: "engine" | "model" | "credits";
   /** A backup engine takes over from one whose usage limit refused the run, or that is signed out. */
   backupReady?: boolean;
-  /** The distinct backup selection taking over next, when known, so a run can step past more than one exhausted backup. */
-  backupTarget?: string;
-  /** Backup targets this run already tried during its current failover chain. */
-  triedBackups?: Set<string>;
+  backupAttempt?: { failed: string; target: string };
+  refusedModels?: Set<string>;
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
   text?: ServerText;
@@ -187,15 +185,17 @@ const MAX_BACKUP_RETRIES = 4;
 
 /** Queues a retry on a backup AI: once when only a boolean readiness is known, or across up to MAX_BACKUP_RETRIES
  * distinct untried backup targets while the run has produced no output yet. */
-function requeueBackup(run: RoutineRun, cause: "usage_limit" | "failed", failure: string, now: number, target?: string, tried?: Set<string>): boolean {
+function requeueBackup(run: RoutineRun, cause: "usage_limit" | "failed", failure: string, now: number, facts: RoutineFailureFacts): boolean {
   if (run.target !== "bot") return false;
+  const { backupAttempt: attempt, refusedModels: refused } = facts;
+  if (attempt && (attempt.failed === attempt.target || refused?.has(attempt.failed) || refused?.has(attempt.target))) return false;
   if (run.retried === undefined) {
-    if (target && tried) tried.add(target);
-    return requeueOnce(run, cause, failure, now, now + ROUTINE_RETRY_MS);
+    const queued = requeueOnce(run, cause, failure, now, now + ROUTINE_RETRY_MS);
+    if (queued && attempt) refused?.add(attempt.failed);
+    return queued;
   }
-  if (!target || !tried || tried.has(target) || tried.size >= MAX_BACKUP_RETRIES || run.output) return false;
-  if (run.attentionCode !== "routines.server.backupAi" && run.attentionCode !== "routines.server.backupSignedOut") return false;
-  tried.add(target);
+  if (!attempt || !refused?.size || refused.size >= MAX_BACKUP_RETRIES || run.output) return false;
+  refused.add(attempt.failed);
   run.status = "queued";
   run.retried = cause;
   run.retryAt = now + ROUTINE_RETRY_MS;
@@ -309,12 +309,12 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   }
   if (verdict.kind === "retry") return requeueOnce(run, verdict.cause, failure, now) ? { queued: true } : failed(again);
   if (verdict.kind === "final") return failed(again);
-  if (verdict.cause === "usage_limit" && facts.backupReady && requeueBackup(run, "usage_limit", failure, now, facts.backupTarget, facts.triedBackups)) {
+  if (verdict.cause === "usage_limit" && facts.backupReady && requeueBackup(run, "usage_limit", failure, now, facts)) {
     attend(run, codedLine("attention", "routines.server.backupAi"));
     return { queued: true };
   }
   // A signed-out AI's run starts again on the backup the person chose; its start there says once that it needs signing in.
-  if (verdict.cause === "signed_out" && facts.backupReady && requeueBackup(run, "failed", failure, now, facts.backupTarget, facts.triedBackups)) {
+  if (verdict.cause === "signed_out" && facts.backupReady && requeueBackup(run, "failed", failure, now, facts)) {
     attend(run, codedLine("attention", "routines.server.backupSignedOut"));
     return { queued: true };
   }

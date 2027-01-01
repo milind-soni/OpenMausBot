@@ -240,7 +240,7 @@ export interface RoutineManagerOptions {
   /** When an engine's usage limit resets (epoch ms), or null while that is not known. */
   limitResetAt?: (engine: string) => number | null; limitResetWarning?: (engine: string) => string | undefined;
   /** The bot has a backup engine to continue on when its own engine's usage limit refuses a run, or it is signed out. */
-  limitBackup?: (botId: string, scope: "engine" | "model" | "credits" | "signed-out", threadId?: string) => boolean | string | null; roomBots?: RoomRunBots;
+  limitBackup?: (botId: string, scope: "engine" | "model" | "credits" | "signed-out", threadId?: string) => boolean | { failed: string; target: string } | null; roomBots?: RoomRunBots;
   /** Work this thread handed to another bot is still open, so its wait is not only on the person. */
   handedOffWorkLive?: (threadId: string) => boolean;
   launchId?: string;
@@ -1328,11 +1328,12 @@ export class RoutineManager {
   private settleFailure(run: RoutineRun, failure: string, facts: RoutineFailureFacts) {
     this.failureFacts.delete(run.id);
     if (this.closing) return;
-    const held = facts.limit !== undefined || facts.limitResetsAt !== undefined ? facts.limit ?? "engine" : facts.stopReason === "auth_required" ? "signed-out" : undefined, backup = run.target === "bot" && held !== undefined ? this.options.limitBackup?.(run.botId, held, run.threadId) : false, backupReady = Boolean(backup), backupTarget = typeof backup === "string" ? backup : undefined;
-    const triedBackups = backupTarget ? (this.backupTries.get(run.id) ?? (() => { const set = new Set<string>(); this.backupTries.set(run.id, set); return set; })()) : undefined;
-    const recovery = recoverRun(run, failure, { ...facts, ...(backupReady ? { backupReady, ...(backupTarget ? { backupTarget, triedBackups } : {}) } : {}), nextScheduled: nextScheduledRun(run, this.routines) }, this.now(), this.ownerNotices);
+    const held = facts.limit !== undefined || facts.limitResetsAt !== undefined ? facts.limit ?? "engine" : facts.stopReason === "auth_required" ? "signed-out" : undefined;
+    const backup = run.target === "bot" && held ? this.options.limitBackup?.(run.botId, held, run.threadId) : false;
+    const refusedModels = this.backupTries.get(run.id) ?? new Set<string>(), backupAttempt = backup && typeof backup === "object" ? backup : undefined;
+    const recovery = recoverRun(run, failure, { ...facts, backupReady: Boolean(backup), backupAttempt, refusedModels, nextScheduled: nextScheduledRun(run, this.routines) }, this.now(), this.ownerNotices);
     if (!recovery.queued) { this.backupTries.delete(run.id); this.failRun(Object.assign(run, { partial: (facts.partial && Boolean(run.output)) || undefined }), recovery.error, "failed", recovery.alert); }
-    else {
+    else { if (refusedModels.size) this.backupTries.set(run.id, refusedModels);
       this.saveLater();
       this.emitRun(run);
       if (recovery.alert) this.options.onRunDeferred?.(cloneRun(run), recovery.alert);

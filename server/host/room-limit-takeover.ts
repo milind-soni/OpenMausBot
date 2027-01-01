@@ -3,7 +3,7 @@ import type { ModelSelection, RuntimeEvent } from "../contracts.ts";
 import { turnLimitScope } from "../quota-switch.ts";
 import type { Store } from "../store.ts";
 import { nothingRan, type TurnStops } from "../turn-outcome.ts";
-import type { LimitTakeover } from "./limit-takeover.ts";
+import type { LimitTakeover, TakeoverScope } from "./limit-takeover.ts";
 
 /** A room member: only the backups the bot has of its own carry it on, since Automatic recovery leaves channels out. */
 type Member = { id: string; name: string; modelSelection: ModelSelection; fallback?: ModelSelection[] };
@@ -20,14 +20,17 @@ const selectionKey = (selection: ModelSelection) => `${selection.instanceId}\u00
 
 export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
   const selections = new Map<string, ModelSelection>();
-  const resending = new Map<string, Set<string>>();
+  type Refusal = { selection: ModelSelection; scope: TakeoverScope };
+  type Backup = NonNullable<ReturnType<LimitTakeover["takeoverAtStart"]>>;
+  const resending = new Map<string, { refusals: Refusal[]; next: Backup }>();
   const backupReady = (member: Member, approvalMode: ApprovalMode): boolean =>
     deps.takeover().heldAtStart({ id: member.id, name: member.name, approvalMode }, member.modelSelection, false, member.fallback ?? []) !== null;
 
   return {
     /** A limit or a sign-out holds this member's own AI, and one of its backups takes its next turn. */
     backupReady,
-    atStart: (member: Member, approvalMode: ApprovalMode) =>
+    atStart: (member: Member, approvalMode: ApprovalMode, threadId?: string) =>
+      (threadId ? resending.get(`${threadId}\u0000${member.id}`)?.next : undefined) ??
       deps.takeover().takeoverAtStart({ id: member.id, name: member.name, approvalMode }, member.modelSelection, member.fallback ?? []),
     dispatched(threadId: string, selection: ModelSelection): void {
       selections.set(threadId, selection);
@@ -43,21 +46,22 @@ export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
       again: () => Promise<T>): Promise<T | undefined> {
       const key = `${threadId}\u0000${member.id}`;
       if (!ended || ended.ok) return undefined;
-      const failed = selectionKey(selections.get(threadId) ?? member.modelSelection);
-      const tried = resending.get(key);
-      if (tried && (tried.has(failed) || tried.size >= MAX_ROOM_LIMIT_RESENDS)) return undefined;
+      const selection = selections.get(threadId) ?? member.modelSelection;
+      const previous = resending.get(key)?.refusals ?? [];
+      if (previous.length >= MAX_ROOM_LIMIT_RESENDS || previous.some((r) => selectionKey(r.selection) === selectionKey(selection))) return undefined;
       const said = deps.turnStops.failureCause(ended);
-      if (!turnLimitScope(ended, deps.turnStops.read(threadId, ended.turnId)?.flags, said)) return undefined;
+      const scope = turnLimitScope(ended, deps.turnStops.read(threadId, ended.turnId)?.flags, said);
+      if (!scope) return undefined;
       if (!nothingRan(deps.store.activePath(threadId), since, ended.turnId, said)) return undefined;
-      if (!backupReady(member, approvalMode)) return undefined;
-      const chain = tried ?? new Set<string>();
-      const outer = tried === undefined;
-      if (outer) resending.set(key, chain);
-      chain.add(failed);
+      const refusals = [...previous, { selection, scope }];
+      const next = deps.takeover().takeoverAtStart({ id: member.id, name: member.name, approvalMode },
+        member.modelSelection, member.fallback ?? [], refusals);
+      if (!next) return undefined;
+      resending.set(key, { refusals, next });
       try {
         return await again();
       } finally {
-        if (outer) resending.delete(key);
+        if (!previous.length) resending.delete(key);
       }
     },
   };
