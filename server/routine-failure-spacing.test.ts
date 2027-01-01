@@ -1,7 +1,7 @@
 // A routine whose runs keep failing stays on, and stops spending its bot's AI on a start every few minutes: the audit's
 // scenario is a routine every 5 minutes whose tool server is dead, counted in turns started (each is at least one
 // request to the AI) over a day.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AtomicWriteOptions } from "./atomic.ts";
 import { FAILURE_FIRST_SPACING_MS, FAILURE_SPACING_MS, failedRuns, failureSpacing, failureSpacingAlert, failureSpacingLimits, runSpacing } from "./routine-failure-spacing.ts";
 import { sessionHolds, startPrompt } from "./routine-recovery.ts";
-import { checkFoundNothing, pauseForFailures } from "./routine-failure-pause.ts";
+import { checkFoundNothing, clearFailureStreak, pauseForFailures } from "./routine-failure-pause.ts";
 import { RoutineManager, type Routine, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 
 // Each scheduled occurrence syncs routines.json and the run ledger to disk, a few ms apiece and longer on a busy disk; a
@@ -286,6 +286,49 @@ describe("a routine whose runs keep failing for many runs in a row", () => {
     await off.passTo(START + 3 * HOUR, off.fail(DEAD_TOOL));
     expect(off.started.length).toBeGreaterThan(10);
     expect(off.routine()).toMatchObject({ enabled: true });
+  });
+
+  it("keeps a completed run's reset even after that completed row is evicted, while ignoring pre-update completions and still counting rejected completions", async () => {
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MS", String(MINUTE));
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MAX_MS", String(MINUTE));
+    const h = harness();
+    let turns = 0;
+    await h.passTo(START + 2 * HOUR, (run) => {
+      turns += 1;
+      if (turns <= 9) h.fail(DEAD_TOOL)(run);
+      else if (turns === 10) h.complete(run);
+    });
+    expect(h.routine()).toMatchObject({ enabled: true });
+    expect(h.routine().failedInRow).toBeUndefined();
+
+    // Evict all completed/ended run rows from disk (simulating 2,000-row history pruning) and restart.
+    h.manager.close();
+    const saved = JSON.parse(readFileSync(h.options.file!, "utf8")) as { runs: RoutineRun[] };
+    saved.runs = saved.runs.filter((run) => run.status !== "completed");
+    writeFileSync(h.options.file!, JSON.stringify(saved));
+    h.restart();
+
+    const afterEvict = h.manager.runNow(h.routine().id)!;
+    await h.manager.tick();
+    h.fail(DEAD_TOOL)(h.manager.listRuns().find((run) => run.id === afterEvict.id)!);
+    expect(h.routine()).toMatchObject({ enabled: true, failedInRow: { runs: 1 } });
+
+    // A completion from before the routine last changed must not clear a post-update failure streak.
+    const updated = routineRow({ updatedAt: 250, failedInRow: { runs: 9, at: 400 } });
+    clearFailureStreak([updated], { id: "old", routineId: "r", createdAt: 200 });
+    expect(updated.failedInRow).toEqual({ runs: 9, at: 400 });
+
+    // A 10th run that completes and is immediately rejected by rejectResult still switches the routine off.
+    const rejected = harness();
+    let rejectedTurns = 0;
+    await rejected.passTo(START + HOUR, (run) => {
+      if (++rejectedTurns <= 9) rejected.fail(DEAD_TOOL)(run);
+      else if (rejectedTurns === 10) {
+        rejected.complete(run);
+        rejected.manager.rejectResult(run.id, "Empty briefing");
+      }
+    });
+    expect(rejected.routine()).toMatchObject({ enabled: false, pausedForFailures: { runs: 10, error: "Empty briefing" } });
   });
 });
 
