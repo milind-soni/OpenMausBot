@@ -90,7 +90,7 @@ describe("mcpStartupTracker", () => {
     await expect(tracker.settled([], live(), 60_000)).resolves.toBe(false);
   });
 
-  it("stops waiting at the time limit and lets the turn start", async () => {
+  it("ends a wait at the time limit without certifying readiness", async () => {
     vi.useFakeTimers();
     const tracker = mcpStartupTracker(new EventEmitter());
     const timed = tracking(tracker.settled(["openmausbot_connectors"], live(), 30_000));
@@ -98,6 +98,66 @@ describe("mcpStartupTracker", () => {
     expect(timed.result).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
     expect(timed.result).toBe(true);
+  });
+
+  it("requires a named receipt from this thread for every enabled mount", async () => {
+    vi.useFakeTimers();
+    const tracker = mcpStartupTracker(new EventEmitter(), () => "current");
+    const names = ["agents", "openmausbot_connectors"];
+    tracker.record({ threadId: null, name: "agents", status: "ready" });
+    tracker.record({ threadId: "other", name: names[1], status: "ready" });
+    tracker.record({ threadId: "current", name: "connectors", status: "ready" });
+    const pending = tracker.readiness(names, live());
+    vi.advanceTimersByTime(30_000);
+    tracker.record({ threadId: "current", name: names[1], status: "ready" });
+    await expect(pending).resolves.toEqual({ status: "timeout", name: names[1] });
+    await expect(tracker.readiness(names, live())).resolves.toEqual({ status: "ready", names });
+  });
+
+  it.each(["failed", "cancelled"] as const)("returns %s before another mount is ready while settled keeps waiting", async (status) => {
+    const tracker = mcpStartupTracker(new EventEmitter());
+    const names = ["waiting", "agents"];
+    const wait = tracking(tracker.settled(names, live()));
+    const receipt = tracker.readiness(names, live());
+    tracker.record({ name: "agents", status });
+    await expect(receipt).resolves.toEqual({ status, name: "agents" });
+    expect(wait.result).toBeUndefined();
+    tracker.record({ name: "waiting", status: "ready" });
+    await flush();
+    expect(wait.result).toBe(true);
+  });
+
+  it.each(["failed", "cancelled"] as const)("keeps the %s receipt when a late ready follows in the same batch", async status => {
+    const tracker = mcpStartupTracker(new EventEmitter());
+    const receipt = tracker.readiness(["agents"], live());
+    tracker.record({ name: "agents", status });
+    tracker.record({ name: "agents", status: "ready" });
+    await expect(receipt).resolves.toEqual({ status, name: "agents" });
+  });
+
+  it("waits through an immediate restart without inventing a timeout", async () => {
+    const tracker = mcpStartupTracker(new EventEmitter());
+    const receipt = tracker.readiness(["agents"], live());
+    tracker.record({ name: "agents", status: "ready" });
+    tracker.record({ name: "agents", status: "starting" });
+    await flush();
+    tracker.record({ name: "agents", status: "failed" });
+    await expect(receipt).resolves.toEqual({ status: "failed", name: "agents" });
+  });
+
+  it("revokes readiness on restart, abort or process exit", async () => {
+    const child = new EventEmitter();
+    const tracker = mcpStartupTracker(child);
+    const stop = new AbortController();
+    tracker.record({ name: "agents", status: "ready" });
+    await expect(tracker.readiness(["agents"], live())).resolves.toMatchObject({ status: "ready" });
+    tracker.record({ name: "agents", status: "starting" });
+    const pending = tracker.readiness(["agents"], stop.signal);
+    stop.abort();
+    await expect(pending).resolves.toEqual({ status: "aborted" });
+    tracker.record({ name: "agents", status: "ready" });
+    child.emit("exit");
+    await expect(tracker.readiness(["agents"], live())).resolves.toEqual({ status: "aborted" });
   });
 
   it("ignores malformed updates", async () => {

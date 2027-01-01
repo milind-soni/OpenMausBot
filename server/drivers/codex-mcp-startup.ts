@@ -18,9 +18,22 @@ export function enabledMcpMounts(names: readonly string[], config: unknown, scop
   return names.filter((name) => servers?.[name]?.enabled !== false);
 }
 
+type McpStartupFailure = { status: "failed" | "cancelled" | "timeout" | "unsupported"; name: string };
+type McpStartupReceipt = { status: "ready"; names: readonly string[] } | { status: "aborted" } | McpStartupFailure;
+
+export function mcpStartupError({ status, name }: McpStartupFailure, submitted: boolean) {
+  const failure = (reason: string) => submitted ? { message: reason } : { message: `${reason} No prompt was sent.`, unsent: true as const };
+  switch (status) {
+    case "unsupported": return failure("This version of Codex cannot confirm that its tools are ready. Update Codex and try again.");
+    case "timeout": return failure(`Codex timed out waiting for the MCP server "${name}" to start.`);
+    case "failed": return failure(`Codex could not start the MCP server "${name}".`);
+    case "cancelled": return failure(`Codex cancelled startup of the MCP server "${name}".`);
+  }
+}
+
 export type McpStartupTracker = {
   /** Records one `mcpServer/startupStatus/updated` params object. */
-  record(update: unknown): void;
+  record(update: unknown): boolean;
   /** The servers whose startup failed so far, by mount name. */
   failed(): string[];
   /**
@@ -28,6 +41,7 @@ export type McpStartupTracker = {
    * the wait was aborted or the app-server exited first, so the turn must not start.
    */
   settled(names: readonly string[], signal: AbortSignal, timeoutMs?: number): Promise<boolean>;
+  readiness(names: readonly string[], signal: AbortSignal, userAgent?: unknown): Promise<McpStartupReceipt>;
 };
 
 /**
@@ -36,40 +50,69 @@ export type McpStartupTracker = {
  * none of its tools, and the model reports them as unavailable. Codex reports every configured
  * server's startup since codex-cli 0.117.0, after its reply to the thread request.
  */
-export function mcpStartupTracker(appServer: { once(event: "exit", listener: () => void): unknown }): McpStartupTracker {
+export function mcpStartupTracker(appServer: { once(event: "exit", listener: () => void): unknown }, owner?: () => string | null): McpStartupTracker {
   const states = new Map<string, string>();
   const waiters = new Set<() => void>();
   const exited = new AbortController();
   appServer.once("exit", () => exited.abort());
+  const wait = (names: readonly string[], signal: AbortSignal, timeoutMs: number, until: "settled" | "ready"): Promise<McpStartupReceipt> => {
+    const stop = AbortSignal.any([signal, exited.signal]);
+    const missing = () => names.find(name => states.get(name) !== "ready");
+    const result = (): McpStartupReceipt | undefined => {
+      if (stop.aborted) return { status: "aborted" };
+      if (until === "settled" && names.some(name => !SETTLED_STATES.has(states.get(name) ?? ""))) return;
+      for (const name of names) {
+        const status = states.get(name);
+        if (status === "failed" || status === "cancelled") return { name, status };
+      }
+      if (missing() === undefined) return { status: "ready", names };
+    };
+    const known = result();
+    if (known) return Promise.resolve(known);
+    return new Promise(resolve => {
+      const finish = (receipt: McpStartupReceipt) => {
+        clearTimeout(timer);
+        waiters.delete(check);
+        stop.removeEventListener("abort", check);
+        resolve(receipt);
+      };
+      const check = () => {
+        const receipt = result();
+        if (!receipt) return;
+        if (until === "settled" || receipt.status !== "ready") return finish(receipt);
+        // One app-server stdout chunk can also carry a restart of the same mount.
+        queueMicrotask(() => {
+          if (missing() === undefined) finish(receipt);
+        });
+      };
+      const timer = setTimeout(() => finish(result() ?? { status: "timeout", name: missing()! }), timeoutMs);
+      timer.unref?.();
+      waiters.add(check);
+      stop.addEventListener("abort", check, { once: true });
+    });
+  };
   return {
     record(update) {
-      const record = update && typeof update === "object" ? update as { name?: unknown; status?: unknown } : null;
-      if (typeof record?.name !== "string" || typeof record.status !== "string") return;
+      const record = update && typeof update === "object" ? update as { threadId?: unknown; name?: unknown; status?: unknown } : null;
+      if (typeof record?.name !== "string" || typeof record.status !== "string") return false;
+      // Codex 0.166.0 can report a null threadId. Only the acknowledged thread can supply readiness.
+      const threadId = owner?.();
+      if (threadId === null && record.status === "ready") return false;
+      if (threadId !== undefined && record.threadId !== null && record.threadId !== threadId) return false;
       states.set(record.name, record.status);
       for (const wake of waiters) wake();
+      return true;
     },
     failed: () => [...states].flatMap(([name, state]) => (state === "failed" ? [name] : [])),
     async settled(names, signal, timeoutMs = MCP_STARTUP_WAIT_MS) {
-      const stop = AbortSignal.any([signal, exited.signal]);
-      const done = () => names.every((name) => SETTLED_STATES.has(states.get(name) ?? ""));
-      if (!stop.aborted && !done()) {
-        await new Promise<void>((resolve) => {
-          const finish = () => {
-            clearTimeout(timer);
-            waiters.delete(check);
-            stop.removeEventListener("abort", finish);
-            resolve();
-          };
-          const check = () => {
-            if (done()) finish();
-          };
-          const timer = setTimeout(finish, timeoutMs);
-          timer.unref?.();
-          waiters.add(check);
-          stop.addEventListener("abort", finish, { once: true });
-        });
+      await wait(names, signal, timeoutMs, "settled");
+      return !signal.aborted && !exited.signal.aborted;
+    },
+    readiness(names, signal, userAgent) {
+      if (names.length && !supportsMcpStartup(userAgent) && !signal.aborted && !exited.signal.aborted) {
+        return Promise.resolve({ status: "unsupported", name: names[0]! });
       }
-      return !stop.aborted;
+      return wait(names, signal, MCP_STARTUP_WAIT_MS, "ready");
     },
   };
 }
