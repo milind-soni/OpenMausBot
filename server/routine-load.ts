@@ -3,7 +3,7 @@
 import { z } from "zod";
 
 import type { RoutineRequestOperation } from "../shared/routine-request.ts";
-import { ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineCheckAccounts, type RoutineCheckApp, type RoutineScript, type RoutineScriptRun } from "../shared/routines.ts";
+import { canPauseAfterFiring, ROUTINE_CHECK_APPS, ROUTINE_CHECKS, type RoutineCheck, type RoutineCheckAccounts, type RoutineCheckApp, type RoutineScript, type RoutineScriptRun } from "../shared/routines.ts";
 import { isEffortLevel, type ModelSelection } from "../shared/wire.ts";
 import { isModelVariant } from "./contracts.ts";
 import { ROUTINE_PARTS, type PartPair, type RoutinePart } from "./package-parts.ts";
@@ -147,6 +147,8 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     misfire: routine.misfire === "skip" || routine.misfire === "catch_up" ? routine.misfire : undefined,
     catchUpMaxMinutes: routine.misfire !== "skip" && Number.isSafeInteger(routine.catchUpMaxMinutes) && routine.catchUpMaxMinutes! >= 5 && routine.catchUpMaxMinutes! <= 10_080 ? routine.catchUpMaxMinutes : undefined,
     runOnStartup: routine.runOnStartup === true ? true : undefined,
+    pauseAfterFiring: routine.pauseAfterFiring === true && canPauseAfterFiring({ target, schedule, deliver: routine.deliver === "brief" ? "brief" : undefined }) ? true : undefined,
+    pausedAfterFiringAt: routine.enabled ? undefined : instant(routine.pausedAfterFiringAt),
     pushLine: routinePushLine(routine.pushLine),
     modelSelection: target === "bot" ? loadModelSelection(routine.modelSelection) : undefined,
     skippedRuns: Number.isSafeInteger(routine.skippedRuns) && routine.skippedRuns! > 0 ? routine.skippedRuns : undefined,
@@ -170,7 +172,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "quietAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "pausedForFailures", "failedInRow", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pauseAfterFiring", "pausedAfterFiringAt", "pushLine", "modelSelection", "installedPackage", "checkedAt", "quietAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "pausedForFailures", "failedInRow", "computer", "useLentComputer", "script", "scriptRun"]));
 }
 
 function loadFailurePause(raw: unknown): Routine["pausedForFailures"] {
@@ -237,12 +239,13 @@ export function loadRun(run: RoutineRun, spent: RoutineRun[] = []): RoutineRun {
     skipped: loadSkips(run.skipped),
     wakeRetries: loadWakeRetries(run.wakeRetries),
     wakeRetryUntil: instant(run.wakeRetryUntil),
+    pauseAfterFiringHandled: run.pauseAfterFiringHandled === true ? true : undefined,
   };
   if (loaded.event && loaded.eventStarted && loaded.status === "queued" && !loaded.checkKey) Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: "Event script was interrupted; its side effects may have happened. Inspect before sending a new event id." });
   const args = loadScriptArgs(run);
   if (args.scriptArgsProvided && loaded.status === "queued") { Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: spentScriptArgsLine(args.scriptArgsStarted === true) }); spent.push(loaded); }
   clearScriptArgs(loaded);
-  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer"]);
+  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer", "pauseAfterFiringHandled"]);
 }
 
 const REQUEST_ACTIONS = new Set<RoutineRequestOperation["action"]>(["create", "update", "pause", "resume", "run_now", "delete"]);

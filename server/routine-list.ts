@@ -20,7 +20,7 @@ export function heldRun(run: RoutineRun): RoutineRun {
 }
 
 export function cloneRun(run: RoutineRun): RoutineRun {
-  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, waitTenant: _tenant, ...shown } = heldRun(run);
+  const { scriptArgsProvided: _provided, scriptArgs: _args, scriptArgsStarted: _started, scriptArgsDefinition: _definition, waitTenant: _tenant, pauseAfterFiringHandled: _handled, ...shown } = heldRun(run);
   return shown;
 }
 

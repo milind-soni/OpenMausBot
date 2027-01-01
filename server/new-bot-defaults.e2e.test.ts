@@ -21,7 +21,7 @@ it("applies independent creation templates through the real isolated HTTP routes
       profile: { name: "", title: "Template", description: "Description", soul: "Standing instructions",
         notifications: false, computer: "off", approvalMode: "ask", mascotExpression: null },
       memory: { "MEMORY.md": "Synthetic default memory" }, skills: [skill],
-      routines: [{ name: "Review", prompt: "Review status", enabled: false,
+      routines: [{ name: "Review", prompt: "Review status", enabled: false, pauseAfterFiring: true,
         schedule: { type: "daily", time: "09:00", weekdays: [1] } }],
     };
     await api("PATCH", "/api/config", { newBotDefaults: defaults });
@@ -39,6 +39,7 @@ it("applies independent creation templates through the real isolated HTTP routes
     const routines = (await api("GET", "/api/routines")).routines;
     expect(routines.filter((routine: any) => [first.id, second.id].includes(routine.botId))).toHaveLength(2);
     expect(routines.every((routine: any) => !routine.enabled)).toBe(true);
+    expect(routines.filter((routine: any) => [first.id, second.id].includes(routine.botId)).every((routine: any) => routine.pauseAfterFiring === true)).toBe(true);
     const explicit = (await api("POST", "/api/bots", { title: "", settings: { description: "", computer: null, notifications: true } }, 201)).bot;
     expect(explicit).toMatchObject({ title: "", description: "", notifications: true });
     expect(explicit.computer ?? null).toBe(null);

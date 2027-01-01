@@ -16828,4 +16828,7 @@
   "watch.card.sendFromChosen": "I send from {account} in this chat.",
   "watch.card.sendFromGone": "I can't send from {account} any more.",
   "watch.card.offerUnchecked": "Your apps could not be checked. Try again in a minute."
+  "routines.pauseAfterFiringLabel": "Pause after firing once",
+  "routines.pauseAfterFiringHelp": "When a scheduled run posts its report, this automation pauses until you turn it back on. Runs with nothing new do not pause it.",
+  "routines.pausedAfterFiring": "Paused after firing on {date}"
 }

@@ -67,7 +67,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
           <button type="button" className="cursor-pointer text-accent hover:underline" onClick={() => showBotLimit("paused")}>{t("routines.botPausedSwap")}</button>
         </p>}
         {routine.enabled && heldBots?.includes(routine.botId) && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-bot-held="">{t("routines.botHeld")}</p>}
-        {routine.heldFor && <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{routineHeldNote(routine)}</p>}
+        {routineHeldNote(routine) && <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary" data-routine-paused-note="">{routineHeldNote(routine)}</p>}
         {routine.pausedForFailures && <p className="mt-2 text-[12px] leading-relaxed text-danger" data-routine-failure-pause="">{t("routines.pausedForFailures", { count: routine.pausedForFailures.runs })}</p>}
         {!!routine.skippedRuns && <p className="mt-2 text-[12px] text-ink-secondary">
           {t("routines.skippedRuns", { count: routine.skippedRuns })}
