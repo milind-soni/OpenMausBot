@@ -417,4 +417,26 @@ describe("container images", () => {
       expect(proxied, caddyfile).toEqual([`unix/${hooks}`, `unix/${api}`]);
     }
   });
+
+  it.skipIf(process.platform === "win32").each([
+    { name: "no HTTPS hostname", host: "", bind: "127.0.0.1", cidrs: "", starts: true, sees: "unset" },
+    { name: "no HTTPS hostname on a reachable bind", host: "", bind: "0.0.0.0", cidrs: "", starts: true, sees: "unset" },
+    { name: "an HTTPS hostname on loopback", host: "omb.example.com", bind: "127.0.0.1", cidrs: "", starts: true, sees: "omb.example.com" },
+    { name: "an HTTPS hostname on a reachable bind with its terminator", host: "omb.example.com", bind: "0.0.0.0", cidrs: "192.168.1.50/32", starts: true, sees: "omb.example.com" },
+    { name: "an HTTPS hostname on a reachable bind without one", host: "omb.example.com", bind: "0.0.0.0", cidrs: "", starts: false, sees: "" },
+  ])("unsets only an empty HTTPS hostname before the local stack's Caddy starts: $name", ({ host, bind, cidrs, starts, sees }) => {
+    const root = mkdtempSync(join(tmpdir(), "omb-compose-caddy-"));
+    try {
+      writeFileSync(join(root, "caddy"), '#!/bin/sh\nprintf %s "${OMB_HTTPS_HOST-unset}"\n', { mode: 0o755 });
+      const [shell, flags, script] = parse(readFileSync(new URL("../compose.yaml", import.meta.url), "utf8")).services.caddy.command as string[];
+      const run = spawnSync(shell!, [flags!, script!.replaceAll("$$", "$")], {
+        encoding: "utf8",
+        env: { PATH: `${root}:${process.env.PATH}`, OMB_HTTPS_HOST: host, OMB_BIND_ADDRESS: bind, OMB_TRUSTED_PROXY_CIDRS: cidrs },
+      });
+      expect(run.status === 0, run.stderr).toBe(starts);
+      expect(run.stdout).toBe(sees);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
