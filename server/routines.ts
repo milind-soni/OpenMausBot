@@ -16,7 +16,7 @@ import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccur
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
   isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineCheckAccounts, type RoutineScript, type RoutineScriptRun, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
-  type RoutineComputer, type RoutineHoldCause, type RoutineRunReport, type RoutineRunStatus, type RoutineRunTrigger, type RoutineScriptJson, type RoutineSignedOutApp,
+  type RoutineComputer, type RoutineFailurePause, type RoutineHoldCause, type RoutineRunReport, type RoutineRunStatus, type RoutineRunTrigger, type RoutineScriptJson, type RoutineSignedOutApp,
 } from "../shared/routines.ts";
 import type { PartPair, RoutinePart } from "./package-parts.ts";
 import {
@@ -30,7 +30,7 @@ import {
 import { beginWait, holdingRuns, openAsk, openWork, settleAsk, UNANSWERED, endedWaits, unansweredRuns, waitingFor, waitsOnOpenWork, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { type RoutineFile, keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
-import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
+import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { pauseForFailures } from "./routine-failure-pause.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { planOccurrence, runsDueOccurrence, settleRestored, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { eventReceipt, EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
@@ -88,7 +88,7 @@ export interface Routine extends RoutineTroubleCode {
   noStartStreak?: number;
   weekRuns?: { ok: number; total: number };
   warning?: string; resetWarning?: string;
-  heldFor?: RoutineHoldCause;
+  heldFor?: RoutineHoldCause; pausedForFailures?: RoutineFailurePause;
   sourceThreadId?: string; computer?: RoutineComputer;
   resultsThreadId?: string;
   lastReportedThreadId?: string;
@@ -598,7 +598,7 @@ export class RoutineManager {
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
       }); routine.editedAt = routine.updatedAt; if (request && patch.script) routine.scriptFromChat = true; else if (!request && !undo && patch.prompt !== undefined) delete routine.scriptFromChat;
-      if (patch.enabled !== undefined) delete routine.heldFor;
+      delete routine.pausedForFailures; if (patch.enabled !== undefined) delete routine.heldFor;
       for (const key of ["botIds", "maxAiRunsPerDay", "mentions", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer", "misfire", "catchUpMaxMinutes"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (!clean.checks) delete routine.checks;
@@ -1388,8 +1388,8 @@ export class RoutineManager {
 
   private failRun(run: RoutineRun, message: string, status: "failed" | "missed" = "failed", alert?: RoutineAlert | null) {
     Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message, run.botId).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>); clearScriptArgs(run);
-    const routine = this.routines.find((candidate) => candidate.id === run.routineId), spaced = status === "failed" ? noStartAlert(routine, this.runs, run) ?? failureSpacingAlert(routine, this.runs, run) : undefined;
-    this.saveLater(); this.emitRun(run);
+    const routine = this.routines.find((candidate) => candidate.id === run.routineId), paused = status === "failed" && routine ? pauseForFailures(routine, this.runs, run, this.now()) : undefined, spaced = paused?.alert ?? (status === "failed" ? noStartAlert(routine, this.runs, run) ?? failureSpacingAlert(routine, this.runs, run) : undefined);
+    this.saveLater(); this.emitRun(run); if (paused && routine) { for (const stopped of paused.cancelled) this.emitRun(stopped); interruptRunTurns(paused.waited, this.options); this.emitRoutine(routine); }
     const repeat = !run.lendingRefused && (failsLikeLastOutcome(this.runs, run) || (run.checkKey !== undefined && outcomesNewestFirst(this.runs, run.routineId, run.id)[0]?.status === "failed"));
     this.options.onRunFailed?.(cloneRun(run), spaced ?? (alert === undefined && repeat ? null : alert));
   }

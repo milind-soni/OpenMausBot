@@ -31,6 +31,13 @@ describe("routine list", () => {
     expect(list()).not.toContain("Swap awake bots");
   });
 
+  it("says a routine switched off for failing runs why, and how to bring it back", () => {
+    const markup = list({ routines: [{ ...routine, enabled: false, nextRunAt: null, pausedForFailures: { runs: 10, at: 5, error: "MCP server could not start" } }] });
+    expect(markup).toContain("data-routine-failure-pause");
+    expect(markup).toContain("Switched off after 10 runs in a row failed. Fix the cause, then turn it back on.");
+    expect(list()).not.toContain("data-routine-failure-pause");
+  });
+
   it("says a routine whose cloud desktop keeps failing to start stays on, in the person's language", () => {
     const markup = list({ routines: [{ ...routine, failureStreak: 3, noStartStreak: 3 }] });
     expect(markup).toContain("Its cloud desktop did not start 3 runs in a row. This routine stays on and tries again less often until the cloud desktop starts.");

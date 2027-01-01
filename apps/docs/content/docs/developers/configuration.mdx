@@ -423,6 +423,7 @@ Times are in milliseconds unless the name says otherwise.
 | `OMB_ROUTINE_RUN_LIMIT_HOURS` | How long one automation may run | `3` |
 | `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | The same when it works toward a goal | `12` |
 | `OMB_ROUTINE_FAILURES_BEFORE_SPACING` | Failed runs in a row before the next ones are spaced out | `3` |
+| `OMB_ROUTINE_FAILURES_BEFORE_PAUSE` | Failed runs in a row before a routine is switched off (`0` never) | `10` |
 | `OMB_ROUTINE_FAILURE_SPACING_MS`, `OMB_ROUTINE_FAILURE_SPACING_MAX_MS` | The first gap, and the longest | 1 hour, 4 hours |
 | `OMB_STARTUP_ROUTINE_GAP_MS` | On a server, the least time between two “when MausBot starts” runs | 30 minutes |
 | `OMB_ROUTINE_RESTART_STAGGER_MS` | The gap between automations that go on after a restart | 30 seconds |

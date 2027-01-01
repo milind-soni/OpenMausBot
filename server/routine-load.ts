@@ -161,13 +161,21 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     editedAt: instant(routine.editedAt) ?? routine.updatedAt,
     scriptFromChat: routine.scriptFromChat === true || (routine.editedAt === undefined && routine.script && routine.updatedAt !== routine.createdAt) ? true : undefined,
     heldFor: isRoutineHoldCause(routine.heldFor) ? routine.heldFor : undefined,
+    pausedForFailures: routine.enabled ? undefined : loadFailurePause(routine.pausedForFailures),
     computer: routineComputer(routine.computer, { target, runOn: routine.runOn }),
     script: target === "bot" ? loadScript(routine.script) : undefined,
     scriptRun: target === "bot" && routine.script ? loadScriptRun(routine.scriptRun) : undefined,
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "pausedForFailures", "computer", "useLentComputer", "script", "scriptRun"]));
+}
+
+function loadFailurePause(raw: unknown): Routine["pausedForFailures"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const { runs, at, error } = raw as Record<string, unknown>;
+  if (!Number.isSafeInteger(runs) || (runs as number) < 1 || instant(at) === undefined || typeof error !== "string") return undefined;
+  return { runs: runs as number, at: at as number, error: error.slice(0, 500) };
 }
 
 const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);

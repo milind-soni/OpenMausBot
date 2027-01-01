@@ -106,6 +106,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     lastSkippedAt: timestamp(routine.lastSkippedAt),
     failureStreak: routine.failureStreak ?? 0,
     enabled: routine.enabled,
+    ...(routine.pausedForFailures ? { pausedForFailures: { runs: routine.pausedForFailures.runs, at: timestamp(routine.pausedForFailures.at), lastError: redactSecretsInText(routine.pausedForFailures.error, botId) } } : {}),
     runOn: routine.runOn,
     durationMinutes: routine.durationMinutes,
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
