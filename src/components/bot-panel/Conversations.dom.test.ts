@@ -656,8 +656,8 @@ it("requires a kept version and a second click before redoing a failed job", () 
    render(research());
    const button = () => row("who").parentElement!.querySelector<HTMLButtonElement>("[data-thread-open-beside]");
    expect(button()).toBeNull();
-   click(row("pricing").parentElement!.querySelector("[data-thread-open-beside]"));
-   expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "openForkPanel", kind: "bot", ownerId: "research", threadId: "pricing", beside: true, focusComposer: true }]);
+   click(row("launch").parentElement!.querySelector("[data-thread-open-beside]"));
+   expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "openForkPanel", kind: "bot", ownerId: "research", threadId: "launch", beside: true, focusComposer: true }]);
    fixture.newChat = { botId: "research", session: 1, held: [] };
    render(research());
    expect(button()).not.toBeNull();
