@@ -30,7 +30,7 @@ import {
 import { beginWait, holdingRuns, openAsk, openWork, settleAsk, UNANSWERED, endedWaits, unansweredRuns, waitingFor, waitsOnOpenWork, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { type RoutineFile, keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
-import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { checkFoundNothing, pauseForFailures, pauseRestartedFailures } from "./routine-failure-pause.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
+import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { checkFoundNothing, clearFailureStreak, pauseForFailures, pauseRestartedFailures, restoreRejectedStreak, type ClearedFailureStreaks } from "./routine-failure-pause.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { planOccurrence, runsDueOccurrence, settleRestored, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { eventReceipt, EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
@@ -283,7 +283,7 @@ export class RoutineManager {
   private ownerNotices: RoutineOwnerNotice[] = [];
   /** Why routines are held now (routine-holds.ts): a change between two of these pauses or frees routines. */
   private holds: RoutineHoldCause[] = [];
-  private readonly failureFacts = new Map<string, RoutineFailureFacts>(); readonly roomFailures = new RoomRunFailures(() => this.options.roomBots);
+  private readonly failureFacts = new Map<string, RoutineFailureFacts>(); private readonly clearedStreaks: ClearedFailureStreaks = new Map(); readonly roomFailures = new RoomRunFailures(() => this.options.roomBots);
   /** Saves are refused while unreadable, so an empty state never overwrites the file; malformedAttachments: a saved list failed to load, so no clear may trust attachmentPaths(). */
   private unreadable = false; private malformedAttachments = false; private noStartOffsChecked = false; private oneConversationDefaulted = false; private turnedBackOn: Routine[] = [];
   private readonly clock = new RunClock(); private readonly slowStops = new SlowStops(() => this.now(), (threadId, state) => this.stopChanged(threadId, state));
@@ -600,7 +600,7 @@ export class RoutineManager {
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
       }); routine.editedAt = routine.updatedAt; if (request && patch.script) routine.scriptFromChat = true; else if (!request && !undo && patch.prompt !== undefined) delete routine.scriptFromChat;
-      delete routine.pausedForFailures; delete routine.failedInRow; if (patch.enabled !== undefined) delete routine.heldFor;
+      delete routine.pausedForFailures; delete routine.failedInRow; this.clearedStreaks.delete(id); if (patch.enabled !== undefined) delete routine.heldFor;
       for (const key of ["botIds", "maxAiRunsPerDay", "mentions", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer", "misfire", "catchUpMaxMinutes"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (!clean.checks) delete routine.checks;
@@ -1005,7 +1005,7 @@ export class RoutineManager {
         const stale = this.runs.filter((run) => run.routineId === routine.id && supersededBy(routine.nextRunAt!, run, this.options.handedOffWorkLive));
         for (const run of stale) await this.cancelRun(run.id, ROUTINE_SUPERSEDED);
       }
-      for (const run of endedWaits(this.runs, this.options)) { Object.assign(run, { status: "completed", attention: undefined, finishedAt: now } satisfies Partial<RoutineRun>); this.saveLater(); this.emitRun(run); }
+      for (const run of endedWaits(this.runs, this.options)) { Object.assign(run, { status: "completed", attention: undefined, finishedAt: now } satisfies Partial<RoutineRun>); clearFailureStreak(this.routines, run); this.clearedStreaks.delete(run.routineId); this.saveLater(); this.emitRun(run); }
       for (const run of unansweredRuns(this.runs, this.routines, now, this.options)) { this.failRun(Object.assign(run, UNANSWERED.codes), UNANSWERED.text); interruptRunTurns([run], this.options); }
       const holdOf = (routine: Routine, except?: string) => checkHold(holdingRuns(this.runs, now, this.options), routine, now, except);
       const heldForArgs = heldArgsRoutines(this.runs), dueRoutines = this.routines.filter((routine) => isDue(routine) && !heldForArgs.has(routine.id));
@@ -1269,7 +1269,7 @@ export class RoutineManager {
     if (run.target === "room-message" && event.type === "turn.completed") {
       if (event.cost != null) run.cost = (run.cost ?? 0) + event.cost;
       if (event.denials?.length) run.denials = [...new Set([...(run.denials ?? []), ...event.denials])];
-      const open = openWork(run.threadId, this.options); if (waitsOnOpenWork(run)) { if (open) this.wait(run, open); else if (run.error) return this.settleRoomFailure(run); else Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>); }
+      const open = openWork(run.threadId, this.options); if (waitsOnOpenWork(run)) { if (open) this.wait(run, open); else if (run.error) return this.settleRoomFailure(run); else { Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>); clearFailureStreak(this.routines, run); this.clearedStreaks.delete(run.routineId); } }
       this.saveLater(); this.emitRun(run); return cloneRun(run);
     }
     // A room goal's orchestrator owns its result (finishGoalRun); a member's completion is intermediate.
@@ -1305,7 +1305,7 @@ export class RoutineManager {
       const open = openWork(event.threadId, this.options), handoffRefused = open ? null : this.options.refusedHandoff?.(event.threadId);
       if (handoffRefused) { const said = typeof handoffRefused === "string" ? { text: handoffRefused } : handoffRefused; this.failRun(Object.assign(run, { partial: (said.partial !== false && Boolean(run.output)) || undefined }, said.lendingRefused ? { lendingRefused: true as const } : {}), said.text); queueMicrotask(() => this.tickInBackground()); return cloneRun(run); }
       if (open) this.wait(run, open);
-      else Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>, delivered ? { partial: true } : {});
+      else { Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>, delivered ? { partial: true } : {}); clearFailureStreak(this.routines, run, this.clearedStreaks); }
       this.forgetNotices(run.botId); if (!delivered) run.error = undefined;
     } else {
       return null;
@@ -1319,7 +1319,7 @@ export class RoutineManager {
   /** A completed run whose answer its consumer could not use: it fails like any run, so its items go back. */
   rejectResult(id: string, why: string): void {
     const run = this.runs.find((candidate) => candidate.id === id && candidate.status === "completed");
-    if (run) this.failRun(run, why);
+    if (run) { restoreRejectedStreak(this.routines, run, this.clearedStreaks); this.failRun(run, why); }
   }
 
   failThread(threadId: string, message: string, facts: RoutineFailureFacts = {}) {
@@ -1361,7 +1361,7 @@ export class RoutineManager {
       run.attention = undefined;
       run.finishedAt = this.now();
       run.error = undefined;
-      if (status !== "stopped") run.output = safeDetail.slice(0, 2_000) || undefined;
+      if (status !== "stopped") { run.output = safeDetail.slice(0, 2_000) || undefined; clearFailureStreak(this.routines, run); this.clearedStreaks.delete(run.routineId); }
       this.saveLater();
       this.emitRun(run);
     }
@@ -1371,7 +1371,7 @@ export class RoutineManager {
 
   finishRoomMessageRun(runId: string, cancelled = false, failure?: string, failedBotId?: string): RoutineRun | null {
     const run = this.runs.find((candidate) => candidate.id === runId && candidate.target === "room-message" && ["running", "waiting"].includes(candidate.status)); if (!run || cancelled) this.roomFailures.forget(runId); if (!run) return null; const open = openWork(run.threadId, this.options); if (failure) { Object.assign(run, runLineFields("error", failure, undefined, run.botId)); this.roomFailures.failed(runId, { failure, facts: { botId: failedBotId } }); }
-    if (cancelled) Object.assign(run, { status: "cancelled", attention: undefined, finishedAt: this.now(), error: "The scheduled room message was stopped" } satisfies Partial<RoutineRun>); else if (run.error) return this.settleRoomFailure(run); else if (open) this.wait(run, open); else Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
+    if (cancelled) Object.assign(run, { status: "cancelled", attention: undefined, finishedAt: this.now(), error: "The scheduled room message was stopped" } satisfies Partial<RoutineRun>); else if (run.error) return this.settleRoomFailure(run); else if (open) this.wait(run, open); else { Object.assign(run, { status: "completed", attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>); clearFailureStreak(this.routines, run); this.clearedStreaks.delete(run.routineId); }
     this.saveLater(); this.emitRun(run); queueMicrotask(() => this.tickInBackground()); return cloneRun(run);
   }
   private settleRoomFailure(run: RoutineRun): RoutineRun { const { failure, facts } = this.roomFailures.answersFor(run) ?? { failure: run.error!, facts: { ...this.failureFacts.get(run.id) } }; this.roomFailures.forget(run.id); this.settleFailure(run, failure, facts); return cloneRun(run); }
@@ -1389,7 +1389,7 @@ export class RoutineManager {
   }
 
   private failRun(run: RoutineRun, message: string, status: "failed" | "missed" = "failed", alert?: RoutineAlert | null) {
-    Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message, run.botId).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>); clearScriptArgs(run);
+    Object.assign(run, { status, attention: undefined, error: redactSecretsInText(message, run.botId).slice(0, 500), finishedAt: this.now() } satisfies Partial<RoutineRun>); clearScriptArgs(run); this.clearedStreaks.delete(run.routineId);
     const routine = this.routines.find((candidate) => candidate.id === run.routineId), paused = status === "failed" && routine ? pauseForFailures(routine, this.runs, run, this.now()) : undefined, spaced = paused?.alert ?? (status === "failed" ? noStartAlert(routine, this.runs, run) ?? failureSpacingAlert(routine, this.runs, run) : undefined);
     this.saveLater(); this.emitRun(run); if (paused && routine) { for (const stopped of paused.cancelled) this.emitRun(stopped); interruptRunTurns(paused.waited, this.options); this.emitRoutine(routine); }
     const repeat = !run.lendingRefused && (failsLikeLastOutcome(this.runs, run) || (run.checkKey !== undefined && outcomesNewestFirst(this.runs, run.routineId, run.id)[0]?.status === "failed"));

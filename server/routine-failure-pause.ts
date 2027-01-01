@@ -57,3 +57,33 @@ export function pauseRestartedFailures(routines: readonly Routine[], runs: reado
   }
   return { alerts, cancelled, waited };
 }
+
+export type ClearedFailureStreaks = Map<string, { runId: string; failedInRow: NonNullable<Routine["failedInRow"]> }>;
+
+/** Clears a routine's active failure streak when a current-revision run completes, so evicting that completed row from
+ * run history can never resurrect the old streak. When `stash` is given, remembers the cleared streak by routine so
+ * `rejectResult` can restore it if the consumer immediately rejects that completed run. */
+export function clearFailureStreak(
+  routines: readonly Routine[],
+  run: Pick<RoutineRun, "id" | "routineId" | "createdAt">,
+  stash?: ClearedFailureStreaks,
+): void {
+  const routine = routines.find((candidate) => candidate.id === run.routineId);
+  if (!routine?.failedInRow || run.createdAt < routine.updatedAt) { stash?.delete(run.routineId); return; }
+  const previous = routine.failedInRow;
+  delete routine.failedInRow;
+  if (stash) stash.set(run.routineId, { runId: run.id, failedInRow: previous });
+}
+
+/** Restores a streak cleared on `run`'s completion if `rejectResult` turns that run into a failure. */
+export function restoreRejectedStreak(
+  routines: readonly Routine[],
+  run: Pick<RoutineRun, "id" | "routineId" | "createdAt">,
+  stash: ClearedFailureStreaks,
+): void {
+  const saved = stash.get(run.routineId);
+  stash.delete(run.routineId);
+  if (!saved || saved.runId !== run.id) return;
+  const routine = routines.find((candidate) => candidate.id === run.routineId);
+  if (routine && !routine.failedInRow && run.createdAt >= routine.updatedAt) routine.failedInRow = saved.failedInRow;
+}
