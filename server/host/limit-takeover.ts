@@ -15,7 +15,7 @@ import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contra
 import { readyToRun, signedOut as statusSignedOut, type DefaultSelectionContext, type SelectableInstance } from "../default-model-selection.ts";
 import { engineFailureKind } from "../drivers/engine-errors.ts";
 import { classifyError } from "../drivers/retry.ts";
-import { failoverLine, limitBackupAllowed, recoveryPolicy, signedOutLine, type LimitFailover } from "../limit-failover.ts";
+import { billsEachUse, failoverLine, limitBackupAllowed, recoveryPolicy, signedOutLine, type LimitFailover } from "../limit-failover.ts";
 import { LimitNotices, limitNoticeText, signedOutNoticeText } from "../limit-notices.ts";
 import { UNNAMED_LIMIT_MS } from "../limit-resets.ts";
 import { redactSecretsInText } from "../redact.ts";
@@ -26,7 +26,15 @@ import type { ModelSelection } from "../../shared/wire.ts";
 export type LimitScope = "engine" | "model" | "credits";
 /** Why another AI carries on: one of those limits, or the AI's sign-in expired. */
 export type TakeoverScope = LimitScope | "signed-out";
-export type BackupRefusal = { selection: ModelSelection; scope: TakeoverScope };
+export type BackupRefusal = {
+  selection: ModelSelection;
+  scope: TakeoverScope;
+  /** Provider facts kept so removing the refused provider from config never disqualifies unrelated backups. */
+  driverKind?: string;
+  payPerUse?: true;
+  /** All model IDs sharing the refused allowance, so sibling models stay excluded if the hold expires while queued. */
+  models?: string[];
+};
 
 /** A model's own limit holds that model at most this long before it is tried again, in case its window ended early. */
 export const MODEL_HOLD_MS = 6 * 60 * 60_000;
@@ -402,16 +410,36 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return { scope, ...(resetsAt && resetsAt > now() ? { resetsAt } : {}) };
   }
 
+  const heldGroupModels = (selection: ModelSelection): string[] | undefined => {
+    const held = heldEntry(selection);
+    if (!held) return undefined;
+    const models: string[] = [];
+    for (const [id, entry] of heldModels) {
+      if (entry.refusal !== held.refusal) continue;
+      const member = selectionOfKey(id);
+      if (member.instanceId === selection.instanceId) models.push(member.model);
+    }
+    return models.length > 1 ? models : undefined;
+  };
+
   function refusalCheck(history: readonly BackupRefusal[]) {
     const engines = deps.engines(), configs = deps.configs();
+    const resolvedConfigs: InstanceConfigMap = { ...configs };
     let policy: ReturnType<typeof recoveryPolicy> | undefined;
     for (const refusal of history) {
-      const source = engines.find((engine) => engine.instanceId === refusal.selection.instanceId);
+      const live = engines.find((engine) => engine.instanceId === refusal.selection.instanceId);
+      const source = live ?? (refusal.driverKind || refusal.scope === "signed-out"
+        ? { instanceId: refusal.selection.instanceId, driverKind: refusal.driverKind ?? "" }
+        : undefined);
       if (!source) return () => ({ scope: "engine" as const });
-      policy = recoveryPolicy(policy?.limits, source, refusal.scope, configs);
+      if (!live && refusal.payPerUse && !resolvedConfigs[source.instanceId]) {
+        resolvedConfigs[source.instanceId] = { access: "api" } as InstanceConfigMap[string];
+      }
+      policy = recoveryPolicy(policy?.limits, source, refusal.scope, resolvedConfigs);
     }
     return (selection: ModelSelection) => {
-      const exact = history.find((r) => modelKey(r.selection) === modelKey(selection));
+      const exact = history.find((r) => modelKey(r.selection) === modelKey(selection)
+        || (r.selection.instanceId === selection.instanceId && r.models?.includes(selection.model)));
       if (exact) return { scope: exact.scope };
       if (policy?.allows(engines.find((engine) => engine.instanceId === selection.instanceId) ?? null)) return null;
       const signedOut = history.some((r) => r.scope === "signed-out" && r.selection.instanceId === selection.instanceId);
@@ -469,13 +497,29 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     heldAtStart,
     refusalFor,
     afterRefusals,
-    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }, history?: readonly BackupRefusal[]) {
+    routineBackupTarget(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }, history?: readonly BackupRefusal[], limitModels?: readonly string[]) {
       if (scope !== "signed-out" && options.ownSubscription) return null;
       const held = scope === "signed-out" ? { scope } as const : holdOn(bot.modelSelection);
       if (!held || (scope !== "signed-out" && held.scope === "signed-out")) return null;
       if (!(deps.enabled?.() ?? true)) return options.startupRecovery;
-      const next = afterRefusals(backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot)), history)[0];
-      return next ? { failed: bot.modelSelection, scope: held.scope, target: next } : null;
+      const source = deps.engines().find((engine) => engine.instanceId === bot.modelSelection.instanceId);
+      const payPerUse = billsEachUse(deps.configs()[bot.modelSelection.instanceId]) ? true as const : undefined;
+      const models = held.scope === "model" || held.scope === "credits"
+        ? [...new Set([...(limitModels ?? []), ...(heldGroupModels(bot.modelSelection) ?? [])])]
+        : [];
+      const currentRefusal: BackupRefusal = {
+        selection: bot.modelSelection, scope: held.scope,
+        ...(source ? { driverKind: source.driverKind } : {}),
+        ...(payPerUse ? { payPerUse } : {}),
+        ...(models.length ? { models } : {}),
+      };
+      const next = afterRefusals(backups(bot.id, bot.modelSelection, held.scope, approvalModeFor(bot)), [...(history ?? []), currentRefusal])[0];
+      return next ? {
+        failed: bot.modelSelection, scope: held.scope, target: next,
+        ...(source ? { driverKind: source.driverKind } : {}),
+        ...(payPerUse ? { payPerUse } : {}),
+        ...(models.length ? { models } : {}),
+      } : null;
     },
     routineBackup(bot: ThreadBot & { modelSelection: ModelSelection }, scope: TakeoverScope, options: { ownSubscription: boolean; startupRecovery: boolean }): boolean {
       if (scope === "signed-out") return (deps.enabled?.() ?? true)

@@ -507,6 +507,54 @@ describe("an unattended run only its owner can fix", () => {
     expect(starts.at(-1)).toBeUndefined();
   });
 
+  it("persists backup refusal history (with provider facts and allowance models) across a restart while queued", async () => {
+    const seenHistory: unknown[] = [], seenLimitModels: unknown[] = [], starts: unknown[] = [];
+    const sonnet = { instanceId: "antigravity", model: "claude-sonnet-5-5" };
+    const opus = { instanceId: "antigravity", model: "claude-opus-5-5" };
+    const gemini = { instanceId: "antigravity", model: "gemini-4-argon" };
+    const codex = { instanceId: "codex", model: "gpt-6" };
+    const h = harness({
+      limitBackup: (_botId, scope, _thread, history, limitModels) => {
+        seenHistory.push(history?.slice());
+        seenLimitModels.push(limitModels);
+        if (seenHistory.length === 1) {
+          return { failed: sonnet, target: gemini, scope, driverKind: "antigravityAgent", models: [...(limitModels ?? [])] };
+        }
+        return { failed: gemini, target: codex, scope, driverKind: "antigravityAgent" };
+      },
+      startTurn: async (...args) => { starts.push(args[7]); },
+    });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Claude & GPT limit reached", {
+      stopReason: "quota", limit: "model", limitModels: [sonnet.model, opus.model],
+    });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit" });
+    // Restart while the backup retry is queued; the refusal history must survive and allow another backup hop.
+    h.manager.close();
+    h.restart();
+    await h.advance(20 * SECOND);
+    const firstRefusal = { selection: sonnet, scope: "model", driverKind: "antigravityAgent", models: [sonnet.model, opus.model] };
+    expect(starts.at(-1)).toEqual([firstRefusal]);
+
+    h.fail(run.threadId!, "Gemini limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    expect(seenHistory).toEqual([[], [firstRefusal]]);
+    expect(seenLimitModels).toEqual([[sonnet.model, opus.model], undefined]);
+    expect(starts.at(-1)).toEqual([firstRefusal, { selection: gemini, scope: "model", driverKind: "antigravityAgent" }]);
+
+    // A sibling model in the persisted allowance group cannot be selected as a new target.
+    const rejected = harness({
+      limitBackup: (_botId, scope, _thread, history) =>
+        history?.length ? { failed: gemini, target: opus, scope } : { failed: sonnet, target: gemini, scope, models: [sonnet.model, opus.model] },
+    });
+    const r2 = await rejected.start(rejected.routine().id);
+    rejected.fail(r2.threadId!, "Claude & GPT limit reached", { stopReason: "quota", limit: "model", limitModels: [sonnet.model, opus.model] });
+    await rejected.advance(20 * SECOND);
+    rejected.fail(r2.threadId!, "Gemini limit reached", { stopReason: "quota", limit: "model" });
+    expect(rejected.run(r2.id).status).toBe("failed");
+  });
+
   it("steps past multiple exhausted backups and stops after partial output", async () => {
     const gemini = { instanceId: "antigravity", model: "gemini-4-argon" }, sonnet = { ...gemini, model: "claude-sonnet-5-5" }, claude = { ...sonnet, instanceId: "claude" };
     const targets = [{ failed: gemini, target: sonnet, scope: "model" as const }, { failed: sonnet, target: claude, scope: "model" as const }];

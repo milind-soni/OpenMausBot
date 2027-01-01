@@ -35,9 +35,11 @@ export interface RoutineFailureFacts {
   limitResetsAt?: number;
   /** A usage limit refused it (the runtime error's `limit`). */
   limit?: "engine" | "model" | "credits";
+  /** Sibling model IDs sharing the refused allowance, when the engine reported them. */
+  limitModels?: string[];
   /** A backup engine takes over from one whose usage limit refused the run, or that is signed out. */
   backupReady?: boolean;
-  backupAttempt?: { failed: ModelSelection; target: ModelSelection; scope: BackupRefusal["scope"] };
+  backupAttempt?: { failed: ModelSelection; target: ModelSelection; scope: BackupRefusal["scope"]; driverKind?: string; payPerUse?: true; models?: string[] };
   refusals?: BackupRefusal[];
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
@@ -157,8 +159,8 @@ export function retriesTeammateThread(failure: string, facts: RoutineFailureFact
   return classifyRoutineFailure(failure, facts).kind === "retry";
 }
 
-export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
-  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text };
+export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, limitModels, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
+  return { setup, stalled, trialCredit, limitResetsAt, limit, ...(limitModels?.length ? { limitModels: [...limitModels] } : {}), partial, refusedAfterReply, text };
 }
 
 /** Host-local, with its zone: on a Cloud home the host's zone need not be the reader's. */
@@ -191,15 +193,24 @@ function requeueBackup(run: RoutineRun, cause: "usage_limit" | "failed", failure
   if (run.target !== "bot") return false;
   const { backupAttempt: attempt, refusals } = facts;
   const same = (a: ModelSelection, b: ModelSelection) => a.instanceId === b.instanceId && a.model === b.model;
-  if (attempt && (same(attempt.failed, attempt.target) ||
-    refusals?.some(({ selection }) => same(selection, attempt.failed) || same(selection, attempt.target)))) return false;
+  const matches = (refusal: BackupRefusal, pick: ModelSelection) => same(refusal.selection, pick)
+    || (refusal.selection.instanceId === pick.instanceId && refusal.models?.includes(pick.model) === true);
+  const entry: BackupRefusal | undefined = attempt ? {
+    selection: attempt.failed, scope: attempt.scope,
+    ...(attempt.driverKind ? { driverKind: attempt.driverKind } : {}),
+    ...(attempt.payPerUse ? { payPerUse: true as const } : {}),
+    ...(attempt.models?.length ? { models: [...attempt.models] } : {}),
+  } : undefined;
+  if (attempt && (same(attempt.failed, attempt.target)
+    || (attempt.failed.instanceId === attempt.target.instanceId && attempt.models?.includes(attempt.target.model) === true)
+    || refusals?.some((refusal) => matches(refusal, attempt.failed) || matches(refusal, attempt.target)))) return false;
   if (run.retried === undefined) {
     const queued = requeueOnce(run, cause, failure, now, now + ROUTINE_RETRY_MS);
-    if (queued && attempt) refusals?.push({ selection: attempt.failed, scope: attempt.scope });
+    if (queued && entry) refusals?.push(entry);
     return queued;
   }
-  if (!attempt || !refusals?.length || refusals.length >= MAX_BACKUP_RETRIES || run.output) return false;
-  refusals.push({ selection: attempt.failed, scope: attempt.scope });
+  if (!entry || !refusals?.length || refusals.length >= MAX_BACKUP_RETRIES || run.output) return false;
+  refusals.push(entry);
   run.status = "queued";
   run.retried = cause;
   run.retryAt = now + ROUTINE_RETRY_MS;
