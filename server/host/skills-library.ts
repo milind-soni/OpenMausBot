@@ -19,7 +19,7 @@ import { redactSecretsInText } from "../redact.ts";
 import { readSectionContext } from "../section-context.ts";
 import { LEARN_SOURCE_PREFIX } from "../skill-learn.ts";
 import { readDepartmentSkills } from "../department-skills.ts";
-import { assignmentsChanged, endChiefOverrides } from "../library-chief-choices.ts";
+import { assignmentsChanged, endChiefOverrides, libraryChiefChoices } from "../library-chief-choices.ts";
 import { libraryGrantFor, librarySkillFilePath, listLibrarySkills, readLibrarySkillFile, readSkillLibraryIndex, renameLibrarySkill, skillsLibraryEnabled, skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, skillBurgerEnabled, workflowSkillsPrompt } from "../skill-burger/store.ts";
 import { librarySkillFiles, ownSkillFiles, type StoredSkillFiles } from "../skill-side-files.ts";
@@ -122,11 +122,17 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     const live = store.bot(bot.id) ?? bot;
     return [live.name, live.description, live.soul, live.section, readSectionContext(live.section)?.text].filter(Boolean).join("\n");
   };
+  const mutedAssignments = (bot: BotRecord, assigned: readonly string[] | undefined) => {
+    if (!assigned?.length) return [];
+    const choices = libraryChiefChoices(bot.id);
+    return assigned.filter(name => choices.get(name) === "off");
+  };
   const listBotSkills = (bot: BotRecord, threadId = bot.threadId, includeVm = true): SkillListing[] => {
     const own = ownSkills(bot);
     const ownNames = new Set(own.map((skill) => skill.name));
     const workspace = workspaceSkillListingsForBot(wsBot(bot), ownNames);
-    const wsNames = new Set([...ownNames, ...workspace.map((skill) => skill.name)]);
+    const wsNames = new Set([...ownNames, ...workspace.map((skill) => skill.name),
+      ...mutedAssignments(bot, skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined)]);
     const listed = [...own, ...workspace, ...importedSkillListings(bot.id, wsNames, aboutBot(bot))];
     const names = new Set(listed.map((skill) => skill.name));
     const natives = nativesFor(bot, threadId).filter((skill) => !names.has(skill.name));
@@ -146,6 +152,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
     if (skillsLibraryEnabled(cfg) && hasLibrarySkill(bot, name)) return readLibrarySkillFile(name);
     const workspaceText = readWorkspaceSkillForBot(wsBot(bot), name);
     if (workspaceText !== null) return workspaceText;
+    if (skillsLibraryEnabled(cfg) && mutedAssignments(bot, liveAssigned(bot)).includes(name)) return null;
     if (readImportedSkills()[name]) return readImportedSkillFile(name);
     const native = nativesFor(bot).find((skill) => skill.name === name) ?? projectForListing(bot, bot.threadId).find((skill) => skill.name === name);
     return native ? readNativeSkillFile(native) : null;
@@ -215,7 +222,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
   /** This computer's skills for one turn: after the bot's own and library skills (`assigned`), less what the turn's
    * engine already loads from the same folder. */
   const importsFor = (bot: BotRecord, assigned: readonly string[] | undefined, instance: TurnInstance | undefined): ImportedSkillView[] =>
-    importedSkillsFor(bot.id, new Set(resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name)),
+    importedSkillsFor(bot.id, new Set([...resolveBotSkills(liveBot(bot), assigned).map((skill) => skill.name), ...mutedAssignments(bot, assigned)]),
       nativeSkillFolders(engineOf(instance), {
         claudeUserSkills: claudeUserSkillsEnabled(cfg),
         codexUserSkills: codexUserSkillsEnabled(cfg),
@@ -504,7 +511,7 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       try {
         const note = prepareShareNote(bot.id, threadId, liveAssigned(bot), conversationStartedAt(threadId), listSkills(bot.id).map((skill) => skill.name));
         if (!note.text) return NO_TURN_NOTE;
-        return { text: note.text, after: (dispatch) => dispatch.then((value) => { commitNote(note.commit); return value; }) };
+        return { text: note.text, after: (dispatch) => dispatch.then((value) => { if (!(value as { slashCommand?: boolean } | null)?.slashCommand) commitNote(note.commit); return value; }) };
       } catch (error) {
         console.warn(`[skills-library] could not prepare the shared-skill note: ${errorText(error)}`);
         return NO_TURN_NOTE;

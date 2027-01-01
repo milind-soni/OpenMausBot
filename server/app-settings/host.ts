@@ -126,8 +126,11 @@ export function createAppSettings(deps: AppSettingsDeps) {
     else writes.set(turn.generation, spent - 1);
   };
 
-  const isBatchValue = (value: unknown): value is { botIds: unknown } =>
-    Boolean(value && typeof value === "object" && "botIds" in value && (value as { botIds?: unknown }).botIds !== undefined);
+  const isBatchValue = (value: unknown): boolean =>
+    Boolean(value && typeof value === "object" && (
+      ("botIds" in value && (value as { botIds?: unknown }).botIds !== undefined)
+      || ("assignments" in value && (value as { assignments?: unknown }).assignments !== undefined)
+    ));
 
   /** Applies the change, posts its applied card with Undo, and logs it in the decision log. */
   async function apply(turn: Turn, bot: BotRecord, entry: WritableEntry, value: unknown, change?: string) {

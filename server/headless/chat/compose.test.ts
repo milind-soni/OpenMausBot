@@ -125,11 +125,11 @@ describe("a bot that is working", () => {
     expect(bodies(chat).map(({ text, followUp }) => [text, followUp])).toEqual([["in", "steer"], ["after", "queue"], ["after too", "queue"]]);
   });
 
-  it("has every line wait when its engine takes none while it works", async () => {
+  it("changes the running task when its engine takes none while it works", async () => {
     const chat = await sit({ at: at("plain", "p1") });
-    expect(box(chat.see())).toBe("Plain is working. Sends when this turn finishes");
+    expect(box(chat.see())).toBe("Plain is working. Enter changes the running task");
     await chat.press("one", KEYS.enter, "two", KEYS.tab);
-    expect(bodies(chat).map(({ followUp }) => followUp)).toEqual(["queue", "queue"]);
+    expect(bodies(chat).map(({ followUp }) => followUp)).toEqual(["steer", "queue"]);
   });
 
   it("lists the lines that wait, gives one back to change, and sends one now", async () => {

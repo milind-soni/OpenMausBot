@@ -6,7 +6,7 @@ import { DATA_DIR } from "./config.ts";
 import type { ModelSelection, ProviderSnapshot } from "./contracts.ts";
 import { Store, toWireTask, type BotRecord, type TaskRecord } from "./store.ts";
 import { approvalModeFor } from "../shared/approval-mode.ts";
-import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
+import { threadModelFallback, threadModelUnavailable, type ThreadEngine } from "./thread-model.ts";
 import type { TeamSetupRequest } from "../shared/team-setup.ts";
 import { readRegistry, writeRegistry } from "./testing/registry.ts";
 
@@ -108,13 +108,14 @@ describe("threads follow their bot's model", () => {
 
   it("the one-time cleanup clears the copies older builds made and keeps a different model", () => {
     mkdirSync(DATA_DIR, { recursive: true });
-    const task = (threadId: string, modelSelection?: ModelSelection): TaskRecord => ({
-      threadId, title: threadId, createdAt: 1, updatedAt: 1, resumeCursors: {}, ...(modelSelection ? { modelSelection } : {}),
+    const task = (threadId: string, modelSelection?: ModelSelection, openedBy?: TaskRecord["openedBy"]): TaskRecord => ({
+      threadId, title: threadId, createdAt: 1, updatedAt: 1, resumeCursors: {}, ...(modelSelection ? { modelSelection } : {}), ...(openedBy ? { openedBy } : {}),
     });
     const bot = {
       id: "legacy", threadId: "copy", name: "Legacy", title: "", description: "", soul: "", notifications: true, color: "#000",
       unread: false, modelSelection: sonnet, resumeCursors: {}, createdAt: 1,
-      tasks: [task("copy", { ...sonnet }), task("different", codex), task("other-effort", { ...sonnet, effort: "high" })],
+      tasks: [task("copy", { ...sonnet }), task("different", codex), task("other-effort", { ...sonnet, effort: "high" }),
+        task("picked", { ...sonnet }, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: { ...sonnet } })],
     } as unknown as BotRecord;
     writeRegistry(DATA_DIR, { bots: [bot] });
 
@@ -122,15 +123,31 @@ describe("threads follow their bot's model", () => {
     expect(ownModel(store, "legacy", "copy")).toBeUndefined();
     expect(ownModel(store, "legacy", "different")).toEqual(codex);
     expect(ownModel(store, "legacy", "other-effort")).toEqual({ ...sonnet, effort: "high" });
+    expect(ownModel(store, "legacy", "picked")).toEqual(sonnet);
     const saved = readRegistry(DATA_DIR).bots[0].tasks as TaskRecord[];
-    expect(saved.map((entry) => entry.modelSelection)).toEqual([undefined, codex, { ...sonnet, effort: "high" }]);
+    expect(saved.map((entry) => entry.modelSelection)).toEqual([undefined, codex, { ...sonnet, effort: "high" }, sonnet]);
 
     store.patchBot("legacy", { modelSelection: codex });
     const again = open();
     expect(ownModel(again, "legacy", "different")).toEqual(codex);
+    expect(ownModel(again, "legacy", "picked")).toEqual(sonnet);
     again.patchBot("legacy", { modelSelection: opus });
     expect(runsOn(again, "legacy", "different")).toEqual(codex);
+    expect(runsOn(again, "legacy", "picked")).toEqual(sonnet);
     expect(runsOn(again, "legacy", "copy")).toEqual(opus);
+  });
+
+  it("keeps a picked thread on its own model when it equals the bot default, across default changes and reload", () => {
+    const store = open();
+    const bot = store.createBot();
+    const picked = store.createTask(bot.id, "Picked equal", false, undefined,
+      { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: { ...sonnet } }, undefined, sonnet)!;
+    expect(picked.modelSelection).toEqual(sonnet);
+    store.patchBot(bot.id, { modelSelection: opus });
+    expect(runsOn(store, bot.id, picked.threadId)).toEqual(sonnet);
+    const reloaded = open();
+    expect(reloaded.taskByThread(bot.id, picked.threadId)?.modelSelection).toEqual(sonnet);
+    expect(runsOn(reloaded, bot.id, picked.threadId)).toEqual(sonnet);
   });
 
   it("the cleanup waits for a bot list it can read", () => {
@@ -298,6 +315,14 @@ describe("threadModelFallback", () => {
 
   it("never gives way to the same model", () => {
     expect(threadModelFallback(sonnet, sonnet, engines({ claude: undefined }))).toBeNull();
+  });
+
+  it("checks an explicitly chosen model's own engine directly even when it equals the bot's model", () => {
+    expect(threadModelUnavailable(sonnet, engines({ claude: engine("claude", { enabled: false }) }))).toBe("unavailable");
+    expect(threadModelUnavailable(sonnet, engines({ claude: engine("claude", { snapshot: snapshot({ authenticated: false }) }) }))).toBe("signed-out");
+    expect(threadModelUnavailable(sonnet, engines({ claude: undefined }))).toBe("unavailable");
+    expect(threadModelUnavailable(sonnet, engines({}), { allows: () => false })).toBe("unavailable");
+    expect(threadModelUnavailable(sonnet, engines({}))).toBeNull();
   });
 });
 

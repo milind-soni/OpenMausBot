@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { claudeUserMcpEnabled, DATA_DIR, type AppConfig } from "../config.ts";
+import { disabledEngineSet } from "../disabled-engines.ts";
 import { importGrokAssets, type GrokAssetsHost } from "../grok-assets.ts";
 import { importGrokHistory, type GrokHistoryStore } from "../grok-history.ts";
 import { lookForGrokBot, removeOldCursorSignIn } from "../grok-local.ts";
@@ -18,7 +19,7 @@ export interface SetupImportRouteDeps {
    * among them, is the owner's loopback; nor on a Cloud home or a hosted organization server, whose files are not the
    * person's own. */
   local: boolean;
-  cfg: Pick<AppConfig, "mcpServers" | "features">;
+  cfg: Pick<AppConfig, "mcpServers" | "features" | "disabledEngines">;
   store: GrokHistoryStore & GrokAssetsHost["store"];
   grokAssets: Omit<GrokAssetsHost, "store">;
   mcpConfigBusy: BusyFlag;
@@ -75,6 +76,7 @@ export function createSetupImportRoutes(deps: SetupImportRouteDeps): RouteHandle
     persistMcpServers: deps.persistMcpServers,
     mcpConfigBusy: deps.mcpConfigBusy,
     claudeUserMcp: () => claudeUserMcpEnabled(deps.cfg),
+    disabledEngines: () => disabledEngineSet(deps.cfg),
   };
   return async ({ req, res, url, path, method, auth, json, readBody }) => {
     if (path === GROK_LOOK_PATH) {

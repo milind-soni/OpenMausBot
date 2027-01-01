@@ -18,8 +18,8 @@ export type TalkUpdate =
 export interface TalkBot { id: string; defaultBot?: { person?: string }; chiefOfStaff?: boolean; hidden?: boolean }
 /** This computer's own MausBot (not a Team Cloud member's), else the Chief of Staff. */
 export declare function findMausBot<T extends TalkBot>(bots: readonly T[]): T | null;
-/** Server-sent events whose data is JSON; `signal` cancels the stream. */
-export declare function readFrames(body: ReadableStream<Uint8Array>, onFrame: (frame: object) => void, signal?: AbortSignal): Promise<void>;
+/** Server-sent events whose data is JSON, each with the last event id sent; `signal` cancels the stream. */
+export declare function readFrames(body: ReadableStream<Uint8Array>, onFrame: (frame: object, id?: string) => void, signal?: AbortSignal): Promise<void>;
 /** Follows the frames of one ask: from its own echoed message, through the turn that answers it. That turn is the
  * running one when the ask was steered into it, else the first turn not already under way before the echo; frames of
  * any other turn are ignored, so a box never shows another ask's reply. */

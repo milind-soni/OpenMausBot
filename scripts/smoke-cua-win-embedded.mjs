@@ -50,6 +50,27 @@ const watchdog = setTimeout(() => {
   process.exit(1); // Closing the host also closes the daemon's parent-liveness pipe.
 }, 90_000);
 
+const QUNS_BUSY = 2;
+
+async function notificationState() {
+  const { stdout } = await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+$ErrorActionPreference = 'Stop'
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class ShellProbe {
+  [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
+}
+'@
+$state = 0
+$hr = [ShellProbe]::SHQueryUserNotificationState([ref]$state)
+if ($hr -ne 0) { throw "SHQueryUserNotificationState failed: $hr" }
+$state
+`], { windowsHide: true, timeout: 30_000 });
+  const state = Number(stdout.trim());
+  if (!Number.isInteger(state) || state < 1) throw new Error("Invalid Windows notification state: " + stdout);
+  return state;
+}
+
 async function checkNoConsole(pid) {
   // Probe only this smoke's daemon from a separate, hidden process. An existing
   // process with no console makes AttachConsole fail with ERROR_INVALID_HANDLE.
@@ -128,6 +149,7 @@ async function checkProxy(socketPath) {
 
 const host = new sdk.EmbeddedCuaDriverHost(background, "com.openmausbot.app");
 try {
+  const before = await notificationState();
   const conn = await host.start({ signal: AbortSignal.timeout(15_000) });
   if (!conn?.socketPath) throw new Error("embedded host reported no socketPath");
   console.log("embedded host started:", {
@@ -139,6 +161,14 @@ try {
   if (!Number.isInteger(conn.pid) || conn.pid <= 0) throw new Error("missing daemon PID");
   await checkNoConsole(conn.pid);
   await checkProxy(conn.socketPath);
+  // A full-screen cursor overlay can suppress notifications even when idle (trycua/cua#9509).
+  const idle = await notificationState();
+  console.log("Windows notification state before startup and while idle:", before, idle);
+  if (before === QUNS_BUSY) {
+    console.warn("Skipping idle notification check: Windows was already busy before daemon startup");
+  } else if (idle === QUNS_BUSY) {
+    throw new Error("Windows entered QUNS_BUSY while the CUA daemon was idle");
+  }
   await host.stop();
   host.uniffiDestroy?.();
   if (!Number.isInteger(conn.pid) || conn.pid <= 0) throw new Error("missing daemon PID");

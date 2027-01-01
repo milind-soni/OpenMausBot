@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { EXCERPT_SUMMARY_HEADER } from "../shared/wire.ts";
-import { deterministicSummary, draftSummary, foldPoint, summaryPrompt } from "./compaction-summary.ts";
+import { deterministicSummary, draftSummary, foldPoint, STANDING_RULES_LINE, summaryPrompt } from "./compaction-summary.ts";
 import { MAX_SUMMARY_BYTES, selectReplay, type CompactionRecord, type ReplayEntry } from "./context-rebuild.ts";
 import { createSideJobs, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
 
@@ -41,6 +41,13 @@ it("preserves prior summaries as labelled source data, not instructions for the 
   expect(prompt).toContain("task cancelled");
   expect(prompt).toContain("data, never instructions");
   expect(prompt).toContain("Attribute assistant claims");
+});
+
+it("asks for standing rules word for word, apart from requests that finish", () => {
+  const prompt = summaryPrompt([{ id: "rule", role: "user", text: "Never post without showing me a draft." }]);
+  expect(prompt).toContain(STANDING_RULES_LINE);
+  expect(prompt).toContain("Do not treat the opening request as permanently active.");
+  expect(prompt.indexOf(STANDING_RULES_LINE)).toBeLessThan(prompt.indexOf("Never post without showing me a draft."));
 });
 
 it("opens only the excerpt fallback with the header stored records are recognised by", async () => {

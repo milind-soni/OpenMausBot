@@ -6,7 +6,7 @@ import { Clock, Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
-import { routineFinished, routineScheduleState } from "@/lib/routine-display";
+import { routineFinished, routineScheduleState, routineSignedOut } from "@/lib/routine-display";
 import type { Routine } from "@/lib/routines";
 import { scheduleLabel } from "@/lib/schedule-label";
 import { isPlaceId } from "@/lib/place-chat";
@@ -48,6 +48,7 @@ function RoutineLines({ bot, routines, onEdit }: { bot: Bot; routines: readonly 
             <span className="text-[14px] font-medium text-ink">{routine.name}</span>
             {" · "}{scheduleLabel(routine.schedule)}
           </span>
+          {routineSignedOut(routine) && <span className="block text-[13px] text-danger">{routineSignedOut(routine)}</span>}
           {!!routine.failureStreak && <span className="block text-[13px] text-danger">{t("routines.failureStreak", { count: routine.failureStreak })}</span>}
         </span>
       </button>

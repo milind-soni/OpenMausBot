@@ -321,14 +321,15 @@ function appFilter(raw: unknown): { filter?: Json; error?: string } {
   return { filter };
 }
 
-/** Schedule fields plus the webhook's event types and the app event's filter and settings, normalized once; which apply
- *  is checked against the trigger's kind. */
+/** Schedule fields plus the webhook's event types and the app event's account, filter and settings, normalized once;
+ *  which apply is checked against the trigger's kind. */
 function triggerFields(args: Json): { fields: Json; error?: string } {
   const { fields, error } = routineFields(args);
   if (error) return { fields, error };
   const { filter, error: filterError } = appFilter(args.filter);
   if (filterError) return { fields, error: filterError };
   if (filter) fields.filter = filter;
+  if (typeof args.account === "string" && args.account.trim()) fields.account = args.account.trim();
   if (args.event_config !== undefined && args.event_config !== null) {
     if (!jsonRecord(args.event_config)) return { fields, error: 'event_config must be an object of the event\'s settings from trigger_info action=events, e.g. {"channel_id":"C0123"}.' };
     fields.config = args.event_config;
@@ -413,7 +414,7 @@ async function request(body: Json, context: ToolCallContext, done: string): Prom
 const CALL_KEYS = new Set(["action", "trigger_id", "for_bot_id"]);
 /** Some engines send a boolean as text. */
 const watchAppCannot = (args: Json) => (String(args.watch_app_cannot) === "true" ? { watchAppCannot: true } : {});
-const CREATE_ONLY = ["when", "app", "event", "account", "engine", "repeat"] as const;
+const CREATE_ONLY = ["when", "app", "event", "engine", "repeat"] as const;
 
 export async function callTriggerTool(name: string, args: Json, context: ToolCallContext): Promise<ToolCallResult> {
   const forBotId = typeof args.for_bot_id === "string" && args.for_bot_id.trim() ? args.for_bot_id.trim() : undefined;
@@ -517,7 +518,7 @@ async function createTrigger(args: Json, forBotId: string | undefined, context: 
     if (!app || !event) return { text: "An app_event trigger needs app and event from trigger_info action=events. Call trigger_info action=events first.", isError: true };
     const trigger = {
       ...route, name: fields.name, instructions: fields.instructions, app, event,
-      ...(typeof args.account === "string" && args.account.trim() ? { account: args.account.trim() } : {}),
+      ...(fields.account ? { account: fields.account } : {}),
       ...(fields.filter ? { filter: fields.filter } : {}), ...(fields.config ? { config: fields.config } : {}), ...(fields.runOn ? { runOn: fields.runOn } : {}),
       ...(fields.sameConversation !== undefined ? { sameConversation: fields.sameConversation } : {}),
     };

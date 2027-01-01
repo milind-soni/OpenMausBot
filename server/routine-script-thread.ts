@@ -6,6 +6,9 @@ export const scriptThreadId = (routineId: string): string => `${PREFIX}${routine
 
 export const isScriptThread = (threadId: string): boolean => threadId.startsWith(PREFIX);
 
+/** The routine whose script runs its tools there. */
+export const scriptRoutineId = (threadId: string): string | undefined => (isScriptThread(threadId) ? threadId.slice(PREFIX.length) : undefined);
+
 /** What a script is told when a call would fetch a file, which hands back a link the person approves each time. */
 export const SCRIPT_CANNOT_FETCH = "A routine's script runs with nobody watching, so it cannot fetch this file: the app hands back a link to it that opens for anyone, and that needs the person's OK in a chat each time. Say in the routine's result which file is needed, so the person can ask for it in a chat.";
 

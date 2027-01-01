@@ -31,6 +31,7 @@ export type AntigravityPromptTokensCheck = (result: unknown) => Promise<Antigrav
 export interface AntigravityTokenWait {
   readonly times: number;
   readonly ms: number;
+  readonly sleep?: (ms: number, attempt: number) => Promise<void> | void;
 }
 
 export interface AntigravityUsageCandidate {
@@ -46,6 +47,7 @@ export interface AntigravityUsageCandidate {
 }
 
 const DEFAULT_WAIT: AntigravityTokenWait = { times: 2, ms: 25 };
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const MAX_ROWS_PER_TABLE = 2048;
 const MAX_TURN_DECODE_BYTES = 16 * 1024 * 1024;
 
@@ -345,7 +347,7 @@ export async function watchAntigravityPromptTokens(
     if (located === undefined) return none;
     let watermarks: SnapshotWatermarks = { genMaxRowId: -1, stepsMaxRowId: -1 };
     if (located.file !== undefined) {
-      if (located.file.info.size > ANTIGRAVITY_MAX_LOG_BYTES) return none;
+      if (located.file.info.size > BigInt(ANTIGRAVITY_MAX_LOG_BYTES)) return none;
       try {
         watermarks = readWatermarks(located.file.path);
       } catch {
@@ -358,15 +360,16 @@ export async function watchAntigravityPromptTokens(
       try {
         if (promptTokenUsage(result) !== null) return null;
         const attempts = Math.max(0, wait.times);
+        const sleep = wait.sleep ?? defaultSleep;
         for (let attempt = 0; attempt <= attempts; attempt++) {
-          if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, wait.ms));
+          if (attempt > 0) await sleep(wait.ms, attempt);
           const probed = await probeAntigravityManagedFile(located.root, located.segments);
           if (probed.kind === "unsafe") return null;
           if (probed.kind === "missing") {
             if (identity !== undefined) return null;
             continue;
           }
-          if (!sameAntigravityFile(identity, probed.entry.info) || probed.entry.info.size > ANTIGRAVITY_MAX_LOG_BYTES) {
+          if (!sameAntigravityFile(identity, probed.entry.info) || probed.entry.info.size > BigInt(ANTIGRAVITY_MAX_LOG_BYTES)) {
             return null;
           }
           identity ??= probed.entry.info;

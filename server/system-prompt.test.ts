@@ -180,9 +180,12 @@ describe("buildSystemPrompt", () => {
       { id: "setup", label: "Setup", text: " Set yourself up." },
       { id: "skill-instructions", label: "Skill instructions", text: " Use the deploy skill." },
       { id: "routine-execution", label: "Routine execution", text: ROUTINE_EXECUTION_PROMPT },
+      { id: "routine-thread-rule", label: "Rules for this automation", text: " This conversation holds the runs." },
       { id: "automation-reply", label: "Automation reply", text: AUTOMATION_REPLY_PROMPT },
       { id: "webhook", label: "Webhook provenance", text: WEBHOOK_PROMPT },
     ]);
+    // a person's reply between two runs of a routine must not change the prefix those runs share
+    expect(built.volatile).toContain("This conversation holds the runs.");
     expect(built.volatile).toContain("Use the deploy skill.");
     expect(built.volatile).toContain(ROUTINE_EXECUTION_PROMPT);
     // a routine run that reports elsewhere reads the bot's own cached prefix
@@ -734,6 +737,18 @@ describe("how every bot replies", () => {
     expect(WIDGET_PROMPT).not.toContain("go in a markdown table");
     expect(TRIGGER_PROMPT).toContain("weekdays at 9:00 AM India time\", never a zone id such as Asia/Kolkata");
     expect(TRIGGER_PROMPT).toContain("where its results will appear, what each run covers, and when the first run is");
+  });
+
+  it("says a scheduled automation needs the computer awake and the app open, only on the person's own computer", () => {
+    const own = triggerPrompt(false, true);
+    expect(own).toContain("An automation at set times starts on time here only while the person's own computer is awake and OpenMausBot is open");
+    expect(own).toContain("say so in one plain sentence");
+    expect(own).toContain("Always-on home, which opens OpenMausBot at login and keeps the computer awake while plugged in, lid open");
+    expect(own).toContain("if they have My Cloud, a bot there, which runs with this computer off");
+    expect(own).toContain("Open at login (Settings) alone only reopens the app");
+    const alwaysOn = triggerPrompt(false);
+    expect(alwaysOn).toContain("when the first run is");
+    expect(alwaysOn).not.toMatch(/awake|Open at login|Always-on home/);
   });
 
   it("at Full access still asks first when the person says to, all at once", () => {

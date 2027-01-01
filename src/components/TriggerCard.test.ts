@@ -158,6 +158,13 @@ describe("the chat card a bot-made automation leaves", () => {
     expect(html).not.toMatch(/whsec_|wh_abc|webhook/i);
   });
 
+  it("says beside Copy address when no outside service can reach the address", () => {
+    fixture.state = { ...fixture.state, webhookIngress: { available: true, baseUrl: "https://bots.example.test", reach: "internet" } };
+    expect(render(webhookCard)).not.toContain("can&#x27;t reach it");
+    fixture.state = { ...fixture.state, webhookIngress: { available: true, baseUrl: "http://127.0.0.1:8800", reach: "computer" } };
+    expect(render(webhookCard)).toContain("An outside service such as GitHub or Stripe can&#x27;t reach it.");
+  });
+
   it("pauses one another app sends to through its own API", async () => {
     fixture.api.mockResolvedValue({ webhook: { ...webhook, enabled: false } });
     click(webhookCard, "Pause");

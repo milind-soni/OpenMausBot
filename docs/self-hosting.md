@@ -299,7 +299,7 @@ the warning above). Options, given after `sh -s --`:
 | `--port N` | Another port, when 8799 is taken (webhooks use the next one). |
 | `--public-url URL` | The HTTPS address a tunnel or proxy in front of it serves, for pairing links. |
 | `--dir PATH` | Another folder for the data and settings (not a Docker install's folder). |
-| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). See [Local VM desktops](#local-vm-desktops-on-the-podman-service). |
+| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). Read the [base image warning](#local-vm-desktops-on-the-podman-service) before enabling it. |
 | `--no-local-vm` | No Local VM desktops again (the default). |
 | `--uninstall` | Stops and removes the service. Keeps the data. |
 
@@ -361,6 +361,14 @@ copy of the data the last update kept is a Podman volume:
 
 #### Local VM desktops on the Podman service
 
+> **Local VM uses a deprecated base image.** Cua [stopped maintaining
+> `docker.io/trycua/xfce-cua`](https://github.com/trycua/cua/blob/7d85fa85b3219fbdc1e2537a1a08f0c1e6767b86/libs/xfce-cua/README.md)
+> and no longer publishes security fixes for it. OpenMausBot pins this
+> image by digest, so preparing the desktop again uses the same base.
+> If you require a maintained base image, leave `--local-vm` off on a new
+> installation. To disable it on an existing installation, rerun the installer
+> with `--no-local-vm`. Desktops already running stay up until you stop them.
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/podman/install.sh | sh -s -- --local-vm
 ```
@@ -371,16 +379,16 @@ podman.socket`), places the Podman client the server uses
 and mounts both into the service. Each bot's desktop is then a container of
 your user's Podman, beside the server's, and its folder stays in the data
 folder. It needs a MausBot version that has `--local-vm` (update first), and
-does not work on SELinux hosts yet. Later runs keep it on; `--no-local-vm`
-takes it out and prints how to remove desktops still running. On a machine
+does not work on SELinux hosts yet. Later runs keep it on unless you pass
+`--no-local-vm`, which also prints how to remove existing desktops. On a machine
 without outbound HTTPS to GitHub, name a copy of that client with
 `OMB_INSTALL_PODMAN_REMOTE=/path/to/podman-remote`.
 
 The socket controls every container of your user, so run the service as a
 user that runs nothing else. Then, in **Settings → Local VM**, prepare the
-desktop image. Its base is pinned by digest
-(`docker.io/trycua/xfce-cua`); another image, such as
-`ghcr.io/trycua/linux`, cannot be swapped in. When Podman answers
+desktop image. The build relies on the `cua` user and the Python environment
+at `/opt/venv` in the pinned base. You cannot substitute another image such as
+`ghcr.io/trycua/linux` in Settings. When Podman answers
 `rejected by policy` while preparing it, the machine's
 `/etc/containers/policy.json` (or `~/.config/containers/policy.json`) refuses
 images from `docker.io`: allow that registry there, then prepare again.
@@ -2239,15 +2247,18 @@ settings do not change it.
 
 Work that nobody is watching (a routine, an event, work one bot hands to
 another) backs off when it keeps failing, and has an upper bound when it keeps
-going. Nothing here turns a routine off or asks you anything. Each limit that
-stops something leaves one line saying so, on the routine's run row or in the
+going. Nothing here asks you anything, and only a long streak of failures turns
+a routine off (`OMB_ROUTINE_FAILURES_BEFORE_PAUSE`). Each limit that stops
+something leaves one line saying so, on the routine's run row or in the
 thread. A failure that is this server's own (it could not start another
 process, its disk is full, a tool server is down, an AI is signed out) is told
 apart from the AI's errors, because starting the same work again cannot fix it.
 
 ### Routines and incidents
 
-A routine stays on however often it fails.
+A routine stays on while its runs fail, until 10 have failed in a row: then it
+is switched off, and its owner is told once, with the last error. Automations
+says so beside it, and turning it back on or changing it starts a new count.
 
 A failed run starts once more by itself only when a second start can plausibly
 pass: a rate limit, a provider that is overloaded or answered with a temporary
@@ -2265,6 +2276,7 @@ routine's run row, or in the Chief's "Problems to look at" chat.
 | Setting | Default | What it bounds |
 | --- | --- | --- |
 | `OMB_ROUTINE_FAILURES_BEFORE_SPACING` | `3` | The runs of one routine that may fail in a row before its next scheduled runs are spaced out. A run that completes, a change to the routine, turning it on again, or a run that failed only because the bot's AI is signed out, out of credit or at its usage limit ends the streak and the spacing. The skipped runs share one row: "Skipped 12 scheduled runs because its last runs failed, so its next tries are spaced out". From `1`. |
+| `OMB_ROUTINE_FAILURES_BEFORE_PAUSE` | `10` | The runs of one routine that may fail in a row before OpenMausBot switches it off and tells the owner once, with the last error. The same things end this streak as the spacing streak. Automations then shows "Switched off after 10 runs in a row failed", and turning the routine back on or changing it starts a new count. `0` never switches a routine off for failing. |
 | `OMB_ROUTINE_FAILURE_SPACING_MS` | `3600000` (1 hour) | How long after the failure that starts the spacing the next run waits. From `60000`. |
 | `OMB_ROUTINE_FAILURE_SPACING_MAX_MS` | `14400000` (4 hours) | How long after each later failure the next run waits. Never below `OMB_ROUTINE_FAILURE_SPACING_MS`. |
 | `OMB_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |

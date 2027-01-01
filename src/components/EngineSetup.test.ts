@@ -471,4 +471,24 @@ describe("a Team Cloud member's own Claude sign-in", () => {
     const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine })));
     expect(markup).toContain("not available on this machine");
   });
+
+  it("tells a pairing sign-in to open the displayed link, and keeps browser-opened copy for a local browser flow", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux" } });
+    const pairing: InstanceInfo = {
+      ...instance({ state: "available", authenticated: false }),
+      instanceId: "droid", driverKind: "droid", displayName: "Droid",
+      authentication: { method: "browser-url" }, install: { signInCommand: "droid" },
+    };
+    const browser: InstanceInfo = {
+      ...instance({ state: "available", authenticated: false }),
+      instanceId: "vibe", driverKind: "mistral", displayName: "Mistral",
+      authentication: { method: "browser" }, install: { signInCommand: "vibe" },
+    };
+    const pairingMarkup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: pairing })));
+    const browserMarkup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: browser })));
+    expect(pairingMarkup).toContain("Open the Droid pairing link to sign in");
+    expect(pairingMarkup).not.toContain("browser that just opened");
+    expect(browserMarkup).toContain("Sign in to Mistral in the browser that just opened");
+    expect(browserMarkup).not.toContain("pairing link");
+  });
 });

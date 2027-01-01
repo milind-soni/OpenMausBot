@@ -131,6 +131,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     return context.problem ? context.problem
       : deps.outside(context.address.threadId) ?? (call.groupId || context.address.groupId ? "Teammates on other servers are in no room here: hand it to them from your own conversation"
         : call.answers || call.post || call.ownThread ? "That does not reach another server: send the bot plain work or a question instead"
+          : call.modelSelection ? "That does not reach another server: model_selection works only on teammates on this server; leave it out for a teammate on another server"
           : call.consult && call.reply === "none" ? "consult asks a question whose answer comes back to you; leave reply out" : null);
   }
 
@@ -141,6 +142,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     for (const raw of call.botIds) { const teammate = resolve(raw); if (teammate) away.set(raw, teammate); }
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
+    if (call.modelSelection && here.length > 0) return { status: 409, body: { error: "That does not reach another server: model_selection works only on teammates on this server; leave it out for a teammate on another server" } };
     const receipts: PeerDeliveryReceipt[] = [], refused: string[] = [];
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;
     const coordinator = deps.coordinator();

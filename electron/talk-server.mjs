@@ -20,13 +20,13 @@ export async function readFrames(body, onFrame, signal) {
   if (signal?.aborted) cancel();
   else signal?.addEventListener("abort", cancel, { once: true });
   const decoder = new TextDecoder();
-  let partial = "", data = [];
+  let partial = "", data = [], id;
   const dispatch = () => {
     if (!data.length) return;
     let frame = null;
     try { frame = JSON.parse(data.join("\n")); } catch {}
     data = [];
-    if (frame && typeof frame === "object") onFrame(frame);
+    if (frame && typeof frame === "object") onFrame(frame, id);
   };
   try {
     while (!signal?.aborted) {
@@ -38,6 +38,7 @@ export async function readFrames(body, onFrame, signal) {
         if (signal?.aborted) return;
         const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
         if (line === "") dispatch();
+        else if (line.startsWith("id:")) id = line.slice(line.startsWith("id: ") ? 4 : 3);
         else if (line.startsWith("data:")) data.push(line.slice(line.startsWith("data: ") ? 6 : 5));
       }
     }

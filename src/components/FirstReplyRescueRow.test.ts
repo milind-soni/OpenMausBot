@@ -3,6 +3,11 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const api = vi.hoisted(() => vi.fn());
+const session = vi.hoisted(() => ({ ownerOrAdmin: true as boolean | null }));
+vi.mock("@/state/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/state/api")>()), api }));
+vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => session.ownerOrAdmin }));
+
 import { resetAiSwitch, useAiSwitch } from "@/lib/ai-switch";
 import { setAdvancedMode } from "@/lib/interface-mode";
 import { forgetStops } from "@/lib/stop-turn";
@@ -26,7 +31,9 @@ const bot = (busy: boolean, turnStartedAt = AT - 20_000): Bot => ({
   messages: [{ id: "ask-1", at: 1, role: "user", kind: "text", text: "Plan my week" }],
   modelSelection: { instanceId: "opencodeGo", model: "free" }, tasks: [{ threadId: "thread-1", title: "Chat", createdAt: 1, busy, ...(busy ? { turnStartedAt } : {}) }],
 } as unknown as Bot);
-const engine = { instanceId: "opencodeGo", displayName: "OpenCode", driverKind: "opencodeGo", models: { default: "free", options: [] } } as unknown as InstanceInfo;
+const available = { state: "available", authenticated: true };
+const engine = { instanceId: "opencodeGo", displayName: "OpenCode", driverKind: "opencodeGo", snapshot: available, models: { default: "free", options: [] } } as unknown as InstanceInfo;
+const codex = { instanceId: "codex", displayName: "Codex", driverKind: "codex", access: "subscription", snapshot: available, models: { default: "gpt-5.6", options: [{ id: "gpt-5.6", label: "GPT-5.6" }] } } as unknown as InstanceInfo;
 const frame = (type: string, turnId: string) => ({ eventId: `e-${turnId}`, provider: "fake", threadId: "thread-1", turnId, createdAt: "", type, ok: true }) as unknown as RuntimeEvent;
 
 let host: HTMLDivElement;
@@ -41,14 +48,17 @@ function Pickers() {
   useAiSwitch({ bot: bot(true), threadId: "thread-1", contained: true, dispatch: vi.fn(), setOpen: opened.panel });
   return null;
 }
-function render(message: Message, options: { busy?: boolean; turnStartedAt?: number; groups?: unknown[] } = {}) {
-  const value = { state: { bots: [bot(options.busy ?? true, options.turnStartedAt)], instances: [engine], groups: options.groups ?? [] }, dispatch } as never;
+function render(message: Message, options: { busy?: boolean; turnStartedAt?: number; groups?: unknown[]; instances?: InstanceInfo[]; bot?: Partial<Bot>; queued?: boolean } = {}) {
+  const value = { state: { bots: [{ ...bot(options.busy ?? true, options.turnStartedAt), ...options.bot }], instances: options.instances ?? [engine], groups: options.groups ?? [], forkPanel: null, pendingQueued: options.queued ? { "thread-1": [{ queueId: "q-1", text: "Wait" }] } : {} }, dispatch,
+    refreshInstances: () => Promise.resolve(), refreshModels: () => Promise.resolve() } as never;
   act(() => root.render(createElement(StoreContext.Provider, { value }, createElement(Pickers), createElement(StatusActivityRow, { message }))));
 }
 const button = (label: string) => Array.from(host.querySelectorAll("button")).find((candidate) => candidate.textContent === label);
 
 beforeEach(() => {
   dispatch = vi.fn();
+  api.mockReset().mockResolvedValue({ ok: true });
+  session.ownerOrAdmin = true;
   opened.header.mockReset();
   opened.panel.mockReset();
   forgetStops();
@@ -129,17 +139,60 @@ describe("first-reply rescue row", () => {
     expect(headerBot!.busy).toBe(true);
   });
 
-  it.each([
-    ["a remote client in Advanced mode, whose header has no model chip", () => {
-      setAdvancedMode(true);
-      (window as { ogb?: unknown }).ogb = { remoteClient: { active: true } };
-      render(row());
-    }],
-    ["a room, whose header has no model chip", () => render(row({ ...rescue, groupId: "room-1" }), { groups: [{ id: "room-1", busyBotId: "bot-1", turnStartedAt: AT - 1 }] })],
-  ])("offers no Switch AI for %s", (_label, show) => {
-    show();
+  it("offers no Switch AI for a remote client in Advanced mode, whose header has no model chip", () => {
+    setAdvancedMode(true);
+    (window as { ogb?: unknown }).ogb = { remoteClient: { active: true } };
+    render(row());
     expect(button("Switch AI")).toBeUndefined();
     expect(button("Connect your subscription")).toBeDefined();
+  });
+
+  describe("in a room", () => {
+    const inRoom = { ...rescue, groupId: "room-1" };
+    const queue = [
+      { botId: "bot-1", threadId: "thread-1", state: "running" }, { botId: "bot-2", threadId: "thread-1", state: "queued" },
+      { botId: "bot-3", threadId: "thread-1", state: "queued", assignmentId: "job-1" }, { botId: "bot-4", threadId: "thread-2", state: "queued" },
+    ];
+    const groups = [{ id: "room-1", threadId: "thread-1", busyBotId: "bot-1", working: true, turnStartedAt: AT - 1, queue, messages: bot(false).messages }];
+    const claude = { ...codex, instanceId: "claude", displayName: "Claude", driverKind: "claudeAgent" } as unknown as InstanceInfo;
+
+    it.each([["Simple", false], ["Advanced", true]])("in %s mode, picks the quiet bot's new AI on the row, without leaving the room", async (_mode, advanced) => {
+      setAdvancedMode(advanced);
+      render(row(inRoom), { groups, instances: [engine, codex] });
+      expect(button("Switch AI")!.title).toBe("Stop waiting and pick another AI for Maus");
+      await act(async () => button("Switch AI")!.click());
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(api).not.toHaveBeenCalled();
+      await act(async () => Array.from(document.querySelectorAll<HTMLButtonElement>("[data-backup-menu] button")).find((candidate) => candidate.textContent?.includes("GPT-5.6"))!.click());
+      expect(api.mock.calls).toEqual([
+        ["/api/bots/bot-1/tasks/thread-1", { method: "PATCH", body: JSON.stringify({ modelSelection: { instanceId: "codex", model: "gpt-5.6" }, updateBotDefault: true, checkBeforeStopping: "thread-1" }) }],
+        ["/api/groups/room-1/interrupt", { method: "POST", body: JSON.stringify({ threadId: "thread-1", turnId: "turn-1" }) }],
+      ]);
+    });
+
+    it("leaves out an AI that needs the bot moved to Ask permissions first", async () => {
+      render(row(inRoom), { groups, instances: [engine, codex, claude], bot: { approvalMode: "edits" } });
+      await act(async () => button("Switch AI")!.click());
+      const menu = document.querySelector("[data-backup-menu]")!.textContent;
+      expect(menu).toContain("Claude");
+      expect(menu).not.toContain("Codex");
+    });
+
+    it.each([
+      ["no other AI is connected", () => render(row(inRoom), { groups })],
+      ["the only other AI is signed out", () => render(row(inRoom), { groups, instances: [engine, { ...codex, snapshot: { ...available, authenticated: false } } as unknown as InstanceInfo] })],
+      ["the turn answers no message of the person's", () => render(row({ ...inRoom, requestMessageId: undefined }), { groups, instances: [engine, codex] })],
+      ["the person may not change the bot's model", () => { session.ownerOrAdmin = false; render(row(inRoom), { groups, instances: [engine, codex] }); }],
+      ["the bot is on Custom approval, which every other AI needs moved to Ask", () => render(row(inRoom), { groups, instances: [engine, codex, claude], bot: { approvalMode: "custom" } })],
+      ["the bot auto-accepts edits, which the only other AI cannot do", () => render(row(inRoom), { groups, instances: [engine, codex], bot: { approvalMode: "edits" } })],
+      ["the person has said something since", () => render(row(inRoom), { groups: [{ ...groups[0], messages: [...bot(false).messages, { id: "ask-2", at: 2, role: "user", kind: "text", text: "Wait" }] }], instances: [engine, codex] })],
+      ["another message of the person's is queued behind the turn", () => render(row(inRoom), { groups, instances: [engine, codex], queued: true })],
+      ["part of the message would not go again", () => render(row(inRoom), { groups: [{ ...groups[0], messages: [{ ...bot(false).messages[0]!, attachments: [{ id: "a", name: "a.png" }] }] }], instances: [engine, codex] })],
+    ])("offers only Connect your subscription when %s", (_label, show) => {
+      show();
+      expect(button("Switch AI")).toBeUndefined();
+      expect(button("Connect your subscription")).toBeDefined();
+    });
   });
 });
 

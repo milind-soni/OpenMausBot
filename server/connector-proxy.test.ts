@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import readline from "node:readline";
+import { Ajv } from "ajv";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createPageSchema } from "./testing/oversized-tool-schema.ts";
@@ -245,6 +246,39 @@ describe("connector MCP bridge", () => {
     expect((await nextJson(lines)).result.content[0].text).toBe(
       `OpenMausBot showed the user a card that gmail is already connected; no sign-in started. ${note} Do not end this turn: carry on now.`,
     );
+  });
+
+  it("lists the named account form the card asks for and keeps plain toolkit slugs working", async () => {
+    const name = "COMPOSIO_MANAGE_CONNECTIONS";
+    const cards: unknown[] = [];
+    const url = await listen((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => { body += chunk; });
+      request.on("end", () => {
+        response.writeHead(200, { "content-type": "application/json" });
+        if (request.url === "/api/internal/connectors/request") {
+          cards.push(JSON.parse(body).items);
+          response.end("{}");
+          return;
+        }
+        const toolkits = { type: "array", items: { type: "string", enum: ["googledrive", "gmail"] } };
+        const tool = { name, inputSchema: { type: "object", properties: { toolkits }, required: ["toolkits"] } };
+        response.end(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { tools: [tool] } }));
+      });
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: url, OMB_HARNESS_URL: url, OMB_CONNECTOR_TOKEN: "token", OMB_BOT_ID: "b1", OMB_THREAD_ID: "t1" });
+    child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) + "\n");
+    const [tool] = (await nextJson(lines)).result.tools;
+    const accepts = new Ajv().compile(tool.inputSchema);
+    const named = { name: "googledrive", alias: "work" };
+    expect(accepts({ toolkits: [named, "gmail"] })).toBe(true);
+    expect(accepts({ toolkits: [{ alias: "work" }] })).toBe(false);
+    expect(accepts({ toolkits: [{ ...named, name: "unknown" }] })).toBe(false);
+    for (const toolkits of [[named, "gmail"], "gmail"]) {
+      child!.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: { toolkits } } }) + "\n");
+      expect((await nextJson(lines)).result.isError).toBeUndefined();
+    }
+    expect(cards).toEqual([[{ slug: "googledrive", alias: "work" }, { slug: "gmail" }], [{ slug: "gmail" }]]);
   });
 
   it("offers auth_config_id on COMPOSIO_MANAGE_CONNECTIONS, whose Composio schema has none", async () => {
@@ -554,6 +588,35 @@ describe("connector MCP bridge", () => {
     expect(fine.result.content).toHaveLength(1);
   });
 
+  it("tells the bot that an app is still connected and when to call again after too many requests, and sends each call once", async () => {
+    const answers: Array<[retryAfter: string | undefined, when: RegExp]> = [
+      ["12", /again after 12 seconds\.$/],
+      ["0.2", /again after 1 second\.$/],
+      [new Date(Date.now() + 90_000).toUTCString(), /again after (8\d|90) seconds\.$/],
+      ["86400", /again after 300 seconds\.$/],
+      [undefined, /again after a short wait\.$/],
+    ];
+    const filedAsSignedOut = /reconnect/i;
+    let sent = 0;
+    const upstream = await listen((request, response) => {
+      request.resume();
+      const retryAfter = answers[sent]?.[0];
+      sent += 1;
+      response.writeHead(429, { "content-type": "application/json", ...(retryAfter ? { "retry-after": retryAfter } : {}) });
+      response.end(JSON.stringify({ error: "rate_limited" }));
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    for (const [id, [, when]] of answers.entries()) {
+      child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: {} }] } } })}\n`);
+      const { result } = await nextJson(lines);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/too many requests.*app is still connected/i);
+      expect(result.content[0].text).not.toMatch(filedAsSignedOut);
+      expect(result.content[0].text).toMatch(when);
+      expect(sent).toBe(id + 1);
+    }
+  });
+
   it("asks for tools/list once more before giving up, so one failed listing does not empty the session", async () => {
     let listings = 0;
     const upstream = await listen((request, response) => {
@@ -716,7 +779,9 @@ describe("connector MCP bridge", () => {
     });
     const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream, OMB_CONNECTOR_ALLOWED_TOOLS: "{}" });
     child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/list" })}\n`);
-    expect((await nextJson(lines)).result.tools.map((tool: { name: string }) => tool.name)).toEqual(["COMPOSIO_MANAGE_CONNECTIONS"]);
+    const tools = (await nextJson(lines)).result.tools;
+    expect(tools.map((tool: { name: string }) => tool.name)).toEqual(["COMPOSIO_MANAGE_CONNECTIONS"]);
+    expect(new Ajv().validate(tools[0].inputSchema, { toolkits: [{ name: "googledrive", alias: "work" }] })).toBe(true);
   });
 
   it("keeps locally defined app tools available during a discovery outage", async () => {

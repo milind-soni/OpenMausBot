@@ -137,15 +137,15 @@ export function LiveDefaultVoiceSetting() {
   const [error, setError] = useState<string | null>(null);
   const live: LiveSettings | undefined = config?.live;
   if (!live || !livePicksVoice(live.provider)) return null;
-  const { voice, gemini, options } = liveDefaultVoice(live);
-  const own = botsWithOwnLiveVoice(bots, gemini).map((bot) => bot.name);
+  const { voice, gemini, codex, options } = liveDefaultVoice(live);
+  const own = botsWithOwnLiveVoice(bots, gemini ? true : codex ? "codex" : false).map((bot) => bot.name);
   const service = t(LIVE_SERVICE[live.provider ?? "openai"]);
 
   const save = async (next: string) => {
     setSaving(true);
     setError(null);
     try {
-      const body = await api<{ live: LiveSettings }>("/api/live/settings", { method: "PATCH", body: JSON.stringify(gemini ? { geminiVoice: next } : { voice: next }) });
+      const body = await api<{ live: LiveSettings }>("/api/live/settings", { method: "PATCH", body: JSON.stringify(gemini ? { geminiVoice: next } : codex ? { codexVoice: next } : { voice: next }) });
       if (config) dispatch({ type: "configStatus", config: { ...config, live: body.live } });
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));

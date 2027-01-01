@@ -374,7 +374,7 @@ describe("the / menu in the composer", () => {
     flushSync(() => root.render(createElement(Composer, { bot: started })));
     const input = fill("/new ship the notes");
     press(input, "Enter");
-    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "newTask", botId: bot.id });
+    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "newTask", botId: bot.id, left: { held: [] } });
     expect(dispatch).toHaveBeenNthCalledWith(2, expect.objectContaining({
       type: "send", botId: bot.id, threadId: newChatThreadId(bot.id), text: "ship the notes", mode: "chat",
     }));

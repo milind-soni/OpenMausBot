@@ -37,6 +37,7 @@ describe("what a summary keeps", () => {
       card("Old question", "", { expired: true }), card("Stopped", "", { stopped: true }), line("user", "hi")];
     const instructions = summaryInstructions(messages);
     expect(instructions).toContain("every question still waiting for an answer");
+    expect(instructions).toContain("quote each one they did not withdraw, word for word");
     expect(instructions).toContain('Questions waiting for the person: "Which port?: 9000 or 9001".');
     expect(instructions).not.toContain("Deploy now?");
     expect(instructions).not.toContain("Old question");

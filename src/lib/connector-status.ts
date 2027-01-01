@@ -1,5 +1,6 @@
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+import type { NamedAccount } from "../../shared/connector-account-link";
 
 export interface ConnectorStatus {
   connected: boolean;
@@ -10,9 +11,7 @@ export interface ConnectorStatus {
   own?: boolean;
 }
 
-export interface ConnectorAccount {
-  id: string;
-  alias?: string;
+export interface ConnectorAccount extends NamedAccount {
   status: string;
 }
 

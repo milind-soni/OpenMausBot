@@ -77,7 +77,7 @@ beforeAll(async () => {
     for await (const chunk of req) raw += chunk;
     const body = raw ? JSON.parse(raw) : {};
     res.setHeader("content-type", "application/json");
-    if (req.url === "/v1/connectors/connected") return res.end(JSON.stringify({ services: { gmail: { connected: true } } }));
+    if (req.url?.split("?")[0] === "/v1/connectors/connected") return res.end(JSON.stringify({ services: { gmail: { connected: true } } }));
     if (req.url === "/api/tool_router/session/fixture-session") {
       if (holdSession) { sessionEntered?.(); await holdSession; }
       return res.end(JSON.stringify({ session_id: "fixture-session", mcp: { type: "http", url: brokerOrigin + "/mcp" },
