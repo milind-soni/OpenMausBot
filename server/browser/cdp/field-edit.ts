@@ -1,8 +1,9 @@
 // The editable-field rule follows T3 Code's apps/server/src/preview/ServerBrowserPage.ts,
 // Copyright 2026 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
 
+import { HARNESS_CALL_BUDGET_MS } from "../../harness-budget.ts";
 import { FIELD_BINDING, SNAPSHOT_FOR } from "./controls.ts";
-import { DriverError, isGone } from "./errors.ts";
+import { DriverError, isGone, isUnanswered, UnconfirmedInput } from "./errors.ts";
 import { callOnNode, valueInWorld } from "./evaluate.ts";
 import type { FrameTree } from "./frames.ts";
 import type { Keyboard } from "./keyboard.ts";
@@ -25,7 +26,7 @@ const EDIT_GUARD = "Symbol.for('omb.edit.guard')";
 // Chrome 151 can redirect Input.insertText during beforeinput. A blurred editor can even
 // receive text at its last selection without another beforeinput event. For a closed
 // shadow root, focusout identifies only its host, which need not be editable.
-const GUARD_EDIT = `(field, active) => {
+const GUARD_EDIT = `(field, active, selectContents) => {
   const key = ${EDIT_GUARD};
   globalThis[key]?.();
   const controller = new AbortController();
@@ -79,7 +80,8 @@ const GUARD_EDIT = `(field, active) => {
     window.addEventListener("beforeinput", event => {
       if (event !== pending || event.defaultPrevented || blocked) return;
       if (!active()) return refuse();
-      if (field.selectionStart != null && (field.selectionStart !== 0 || field.selectionEnd !== field.value.length)) {
+      if (selectContents) selectContents();
+      else if (field.selectionStart != null && (field.selectionStart !== 0 || field.selectionEnd !== field.value.length)) {
         field.setSelectionRange(0, field.value.length);
       }
     }, { signal: controller.signal });
@@ -91,7 +93,7 @@ const GUARD_EDIT = `(field, active) => {
     const cancelled = pending && (pending.defaultPrevented || field?.readOnly || field?.disabled);
     return blocked || blurred || !!(cancelled && previous !== pending.data && value() === previous);
   };
-  const timer = setTimeout(clean, 1500);
+  const timer = setTimeout(clean, ${HARNESS_CALL_BUDGET_MS});
   globalThis[key] = clean;
 }`;
 
@@ -104,16 +106,12 @@ const REPLACE = `function (binding) {
   if (binding && !same()) return "changed";
   this.focus();
   if (!this.isConnected || this.matches(":disabled") || this.readOnly) return false;
-  if (this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement) this.select();
-  else {
-    const range = document.createRange();
-    range.selectNodeContents(this);
-    const selection = getSelection();
-    selection.removeAllRanges();
-    selection.addRange(range);
-  }
+  const control = this instanceof HTMLInputElement || this instanceof HTMLTextAreaElement;
+  const selectContents = control ? null : () => getSelection().selectAllChildren(this);
+  if (control) this.select();
+  else selectContents();
   if (!active()) return false;
-  (${GUARD_EDIT})(this, active);
+  (${GUARD_EDIT})(this, active, selectContents);
   return "ready";
 }`;
 
@@ -143,13 +141,20 @@ export async function replaceSelection(frames: FrameTree, handle: NodeHandle, ke
     if (!ready) throw notEditable();
     watched.add(handle.frameId);
     options.beforeInput?.();
-    if (text) await keyboard.insertText(text);
-    else await keyboard.press("Backspace");
+    try {
+      if (text) await keyboard.insertText(text);
+      else await keyboard.press("Backspace");
+    } catch (error) {
+      if (isUnanswered(error) || isGone(error)) throw new UnconfirmedInput("field edit");
+      throw error;
+    }
   } finally {
     blocked = await Promise.all([...watched].map(id =>
-      valueInWorld<boolean>(frames, id, `globalThis[${EDIT_GUARD}]?.()`, { readOnly: false }).catch(() => false)));
+      valueInWorld<boolean | undefined>(frames, id, `globalThis[${EDIT_GUARD}]?.()`, { readOnly: false })
+        .catch(() => id === handle.frameId ? undefined : false)));
   }
   if (blocked.some(Boolean)) throw notEditable();
+  if (blocked.includes(undefined)) throw new UnconfirmedInput("field edit");
 }
 
 const changedField = () => new DriverError("stale-ref", "The field changed. Take a fresh snapshot before filling it.");

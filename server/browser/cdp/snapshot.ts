@@ -389,7 +389,7 @@ function render(item: Item, depth: number, refs: RefTable, options: SnapshotOpti
   const role = outputRole(item.role);
   const interactive = INTERACTIVE.has(role) || item.pointer || item.customControl;
   if (FLATTENED.has(item.role) && !item.name && !interactive) {
-    for (const child of item.children) render(child, depth, refs, options, lines, rowName);
+    for (const child of item.children) render(child, depth, refs, options, lines, child.frameId === item.frameId ? rowName : undefined);
     return;
   }
   const indent = "  ".repeat(depth);
@@ -444,7 +444,7 @@ function render(item: Item, depth: number, refs: RefTable, options: SnapshotOpti
   }
   for (const child of item.children) {
     if (child.role === "StaticText" && clean(child.name, TEXT_CHARS) === item.name) continue;
-    render(child, depth + 1, refs, options, lines, row);
+    render(child, depth + 1, refs, options, lines, child.frameId === item.frameId ? row : undefined);
   }
   if (lines.length > at + 1) lines[at] = `${header}:`;
 }

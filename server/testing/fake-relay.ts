@@ -88,6 +88,10 @@ export class FakeRelay {
           }) });
         }
         case "url": return reply({ url: this.geometry.url });
+        case "navigate":
+          this.geometry.url = String(command.url);
+          return reply({ url: this.geometry.url, title: this.geometry.title });
+        case "snapshot": return reply({ origin: this.geometry.url, snapshot: this.geometry.title, refs: {} });
         case "evaluate": {
           const script = String(command.script);
           if (script.includes("const found = document.querySelectorAll(")) return reply({ result: this.matches });

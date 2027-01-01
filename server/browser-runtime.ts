@@ -1,7 +1,7 @@
 import { BrowserClient, type BrowserSpawnSpec } from "./browser-client.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
 import { pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
-import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
+import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, resolveRemoteRole, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
 import { checkOpening, pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
@@ -339,6 +339,12 @@ export class BrowserRuntime {
         const stripped = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
         const request = pageAction ? actionTarget(stripped) : stripped;
         const args = (request as { arguments?: unknown } | null)?.arguments;
+        if (remote && pageAction && args && typeof args === "object") {
+          const engine = remote;
+          const refused = await resolveRemoteRole(toolName, args as Record<string, unknown>,
+            body => engine.command(body, Math.max(1, Math.min(followUpMs(), 5_000))), this.steps?.refs?.(session));
+          if (refused) return refused;
+        }
         const call: StepCall | null = this.steps && method === "tools/call" && toolName !== undefined ? {
           session, spec, tool: toolName, args: args && typeof args === "object" ? args as Record<string, unknown> : {}, ctx,
           stopped: () => gate.owner !== null || gate.uncertain || gate.closing,
@@ -462,18 +468,45 @@ export class BrowserRuntime {
             result = { ...action, content: [...(Array.isArray(action.content) ? action.content : []), change] };
           }
         }
+        const snapshot = page && pageRelay ? async () => {
+          const { index } = await beginSnapshot();
+          beforeDispatch?.();
+          if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+          const view = await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
+          const targets = await capture(view, index);
+          return { view, targets };
+        } : undefined;
         let incompleteUrl: string | undefined;
+        let recoveredView: unknown;
         if (call?.tool === "agent_browser_open" && relay && !remote && ownsBrowserViewport(spec.env)) {
           const timeout = timedOutNavigation(args, result, performance.timeOrigin + engineStarted);
           const current = () => !call.stopped() && gate.restarts === restarts && followUpMs() > 0 && call.alive();
           if (timeout && current()) {
             const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(timeout.stalled ? 5_000 : 2_000, followUpMs())));
             try {
-              if (await recoverDocument(command, timeout, current, followUpMs)) incompleteUrl = timeout.url;
+              let recoveredRefs: typeof captured;
+              const recovered = await recoverDocument(command, timeout, current, followUpMs, async () => {
+                const started = performance.now();
+                if (snapshot) {
+                  const first = await snapshot();
+                  recoveredView = first.view;
+                  recoveredRefs = first.targets;
+                } else {
+                  const index = pointerIndex();
+                  recoveredView = await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+                  recoveredRefs = await capture(recoveredView, index);
+                }
+                phases.observeMs = performance.now() - started;
+              });
+              if (recovered) {
+                incompleteUrl = timeout.url;
+                captured = recoveredRefs;
+              }
             } catch (error) {
-              if (error instanceof TransportError) throw error;
+              if (error instanceof TransportError || (error instanceof Error && [BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED].includes(error.message))) throw error;
             }
-            phases.engineMs = performance.now() - engineStarted;
+            phases.engineMs = performance.now() - engineStarted - (phases.observeMs ?? 0);
           }
         }
         if (toolName === "agent_browser_open" && result && typeof result === "object" &&
@@ -483,20 +516,12 @@ export class BrowserRuntime {
           let observation: unknown;
           const observeStarted = performance.now();
           try {
-            if (followUpMs() <= 0) observation = { isError: true, content: [] };
-            else if (page && pageRelay) {
-              const snapshot = async () => {
-                const { index } = await beginSnapshot();
-                beforeDispatch?.();
-                if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
-                if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
-                const view = await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
-                const targets = await capture(view, index);
-                return { view, targets };
-              };
+            if (incompleteUrl) observation = recoveredView;
+            else if (followUpMs() <= 0) observation = { isError: true, content: [] };
+            else if (snapshot) {
               const first = await snapshot();
               const remaining = () => call?.alive() && !call.stopped() ? followUpMs() : 0;
-              const review = !incompleteUrl && await first.targets?.review(checkOpening(first.view, remaining)).catch(() => undefined);
+              const review = await first.targets?.review(checkOpening(first.view, remaining)).catch(() => undefined);
               if (review === "loading") {
                 observation = { isError: true, content: [{ type: "text", text: "The page is still loading. Wait for it to finish and take a new snapshot." }] };
               } else if (review === "refresh") {

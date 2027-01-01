@@ -85,7 +85,10 @@ const partialScriptQueue = `() => {
   return delivered && pending.size > 0;
 }`;
 
-export async function recoverDocument(command: AgentCommand, { url, timeoutMs, stalled }: NavigationTimeout, current: () => boolean, remainingMs?: () => number) {
+export async function recoverDocument(
+  command: AgentCommand, { url, timeoutMs, stalled }: NavigationTimeout, current: () => boolean,
+  remainingMs?: () => number, snapshot?: () => Promise<void>,
+) {
   if (stalled && !await waitForCommit(command, stalled.tab, url, current, remainingMs)) return false;
   if (!current()) return false;
   const page = await connect(command, url);
@@ -99,6 +102,12 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs, s
     if (frames.main?.url !== url || !tree.frame.loaderId) return false;
     // A retry in a replacement document could modify the wrong page. Bind recovery to a single isolated execution context.
     const contextId = await frames.world(tree.frame.id);
+    const sameDocument = async () => {
+      const { frameTree } = await session.send<{ frameTree: FrameTreeNode }>("Page.getFrameTree", {}, { readOnly: true });
+      return frameTree.frame.id === tree.frame.id && frameTree.frame.loaderId === tree.frame.loaderId;
+    };
+    if (!current() || !await sameDocument()) return false;
+    const confirmed = async () => current() && await activeTab(command, url) === tab && await sameDocument() && current();
     let deadline = Date.now() + 15_000;
     let extended = false;
     // Chrome 151 can block both parsing and pointer input on a pending stylesheet.
@@ -149,7 +158,11 @@ export async function recoverDocument(command: AgentCommand, { url, timeoutMs, s
         deadline += 15_000;
         continue;
       }
-      if (result.value !== "pending") return result.value === true && current() && await activeTab(command, url) === tab && current();
+      if (result.value === "pending") continue;
+      if (result.value !== true || !await confirmed()) return false;
+      if (!snapshot) return true;
+      await snapshot();
+      return await confirmed();
     }
     return false;
   } finally {

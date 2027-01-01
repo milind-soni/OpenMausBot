@@ -1588,6 +1588,36 @@ describe("around each bot call (browser-steps.ts)", () => {
     expect(relayCommand).not.toHaveBeenCalled();
   });
 
+  it("resolves a unique role and name before sending a remote click plan", async () => {
+    const { steps } = hook();
+    const refs = {
+      e1: { role: "link", name: "Save" },
+      e2: { role: "button", name: "Save as" },
+      e3: { role: "button", name: "Save" },
+    };
+    const remote = {
+      tool: async () => ({ content: [] }),
+      command: vi.fn(async () => ({ success: true, data: { refs }, launched: false })),
+      callCommand: async () => ({ success: true, data: null, launched: false }),
+      screenshot: async () => Buffer.from(""), loginEngine: async () => null, plan: async () => [],
+    };
+    const sent: unknown[] = [];
+    const planned = { ...steps, planned: () => true, plan: async (call: StepCall, engine: typeof remote, start: () => void) => {
+      start();
+      sent.push(call.args.selector);
+      return engine;
+    } };
+    const value = runtime({ steps: planned, remote: () => remote });
+    const click = (selector: string) => value.agentRpc("s", spec(), "tools/call", { name: "agent_browser_click", arguments: { selector } }, undefined, ctx);
+    await click('role=button[name="Save"]');
+    expect(sent).toEqual(["@e3"]);
+    expect(await click('role=button[name*="save"]')).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/Multiple/u) }] });
+    expect(await click('role=button[name="Missing"]')).toMatchObject({ isError: true });
+    await click("#submit");
+    expect(sent).toEqual(["@e3", "#submit"]);
+    expect(remote.command).toHaveBeenCalledTimes(3);
+  });
+
   it("counts a planned action as dispatched from the moment its plan goes out: a person taking over waits for it", async () => {
     const { steps, log } = hook();
     const going = deferred();

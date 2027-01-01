@@ -9,6 +9,18 @@ export const CONTROL_SELECTOR = [
   ...Array.from(INTERACTIVE, (role) => `[role~="${role}" i]`),
 ].join(",");
 
+export const CHECK_STATE = `function () {
+  const role = (this.getAttribute && this.getAttribute("role")) || "";
+  if (this instanceof HTMLInputElement && (this.type === "checkbox" || this.type === "radio")) return { kind: this.type, checked: this.indeterminate ? "mixed" : this.checked };
+  if (["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].includes(role)) {
+    const value = this.getAttribute("aria-checked");
+    return { kind: role.includes("radio") ? "radio" : "checkbox", checked: value === "mixed" ? "mixed" : value === "true" };
+  }
+  return null;
+}`;
+
+export type CheckState = { kind: "checkbox" | "radio"; checked: boolean | "mixed" } | null;
+
 export const CONTENT_RECTS = `element => {
   if (!element.firstChild) return [];
   const style = getComputedStyle(element);
@@ -46,7 +58,7 @@ const RECORD_LABEL = `element => {
   const row = parent.closest('${ROW}');
   const header = row?.querySelector(':scope > th:not([scope="col"]), :scope > [role="rowheader"]')
     ?? row?.querySelector(':scope > :is(td,[role="cell"],[role="gridcell"]):first-child');
-  if (header) return (header.getAttribute("aria-label") || header.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200);
+  if (header) return ((${LABELLED_BY})(header) || header.getAttribute("aria-label") || header.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 200);
   const group = parent.closest('${GROUP}');
   if (group) {
     const name = (${LABELLED_BY})(group) || group.getAttribute("aria-label") || group.querySelector(":scope > legend")?.innerText;

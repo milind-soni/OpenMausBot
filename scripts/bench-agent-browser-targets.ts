@@ -1,7 +1,7 @@
 import type { BrowserTiming } from "../server/browser-runtime.ts";
 import { documentHead } from "../server/browser/cdp/testing/target-cases.ts";
 import { startAgentBrowserFixture, textOf } from "./testing/agent-browser-fixture.ts";
-import { agentTargetCases, button, replacement, type AgentCase } from "./testing/agent-target-cases.ts";
+import { agentTargetCases, button, matchesRefusal, replacement, type AgentCase } from "./testing/agent-target-cases.ts";
 
 console.info = console.error;
 const rounds = Number(process.argv[2] ?? 3);
@@ -28,7 +28,6 @@ const readEvents = `Promise.all([...document.querySelectorAll("iframe")].map(fra
   addEventListener("message", read);
   frame.contentWindow.postMessage("read", "*");
 }))).then(events => (document.documentElement.dataset.events || "") + events.join(""))`;
-const refusal = /multiple elements match|strict mode violation|cannot be clicked safely|not visible|not found|disabled|covered|stale|element is (?:gone|still moving)|target (?:is moving|changed)|action changed|not interactable|outside the viewport/iu;
 
 const timings: BrowserTiming[] = [];
 const fixture = await startAgentBrowserFixture(timing => timings.push(timing));
@@ -65,9 +64,9 @@ async function exercise(scenario: AgentCase, index: number) {
   if (typeof log !== "string") throw new Error("The event log is missing.");
   const events = log.trim().split(" ").filter(event => scenario.hover ? event.startsWith("pointerover:") : event && !event.startsWith("pointerover:"));
   const error = !result ? "missing-ref" : result.isError ? textOf(result).slice(0, 250) : null;
-  const expected = scenario.refuse ? "refuse" : "target";
+  const expected = scenario.refuse ?? "target";
   const success = scenario.hover ? "pointerover:target" : "aim:target pointerdown:target click:target" + (scenario.label ? " click:target" : "");
-  const passed = scenario.refuse ? !!error && refusal.test(error) && !events.length : error === null && events.join(" ") === success;
+  const passed = scenario.refuse ? !!error && matchesRefusal(scenario.refuse, error) && !events.length : error === null && events.join(" ") === success;
   const wrong = events.some(event => !event.endsWith(":target"));
   return { name: scenario.name, expected, passed, wrong, events, error, openMs, actionMs, engineMs: timing?.engineMs,
     stepsMs: timing?.stepsMs, observeMs: timing?.observeMs, treeBytes: Buffer.byteLength(tree) };

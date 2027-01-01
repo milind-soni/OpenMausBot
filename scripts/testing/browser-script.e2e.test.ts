@@ -10,6 +10,7 @@ import { BROWSER_CONTROL_REFUSAL } from "../../server/browser-runtime.ts";
 import { BrowserSteps } from "../../server/browser-steps.ts";
 import { recoverDocument, type AgentCommand } from "../../server/browser/agent-tab.ts";
 import { CdpSession } from "../../server/browser/cdp/connection.ts";
+import { DriverError } from "../../server/browser/cdp/errors.ts";
 import { SCRIPT_TOOL } from "../../server/browser/script-tool.ts";
 import { formScript, pagingScript, scriptFixtures, SINGLE_CALLS } from "../../server/browser/testing/script-pages.ts";
 import { startAgentBrowserFixture, textOf } from "./agent-browser-fixture.ts";
@@ -302,6 +303,33 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(await recoverDocument(interrupted, pending, () => active)).toBe(false);
   }, 30_000);
 
+  run.each(["before the recovery context", "after the recovery read", "during the snapshot"])("rejects a same-URL reload %s", async phase => {
+    const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
+    const url = fx.page("/recover-reload", "<title>Loaded</title><button>Details</button>");
+    await call("agent_browser_open", { url });
+    const send = CdpSession.prototype.send;
+    let reloaded = false;
+    const reload = async () => {
+      reloaded = true;
+      expect((await command({ action: "navigate", url, waitUntil: "load" })).success).toBe(true);
+    };
+    const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, method, params, options) {
+      if (!reloaded && method === "Page.createIsolatedWorld" && phase === "before the recovery context") await reload();
+      const answer = await send.call(this, method, params, options);
+      if (!reloaded && method === "Runtime.evaluate" && phase === "after the recovery read") await reload();
+      return answer;
+    });
+    try {
+      const recovered = await recoverDocument(command, { url, timeoutMs: 0 }, () => true, undefined, async () => {
+        if (phase === "during the snapshot") await reload();
+      });
+      expect(reloaded).toBe(true);
+      expect(recovered).toBe(false);
+    } finally {
+      intercept.mockRestore();
+    }
+  }, 30_000);
+
   run("waits for a script blocking a painted page before trusting controls", async () => {
     const command: AgentCommand = body => relayCommand(fixture.spec, fixture.session, body, 5_000);
     fx.route("/late.js", { type: "text/javascript", body: 'document.title="Ready"', delayMs: 1_500 });
@@ -447,6 +475,17 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(second.isError, textOf(second)).not.toBe(true);
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("Log11");
   }, 60_000);
+
+  run("opens the requested summary among thirteen identical names", async () => {
+    const html = Array.from({ length: 13 }, (_, index) =>
+      '<details><summary id="item' + index + '" onclick="document.title=this.id">Details</summary></details>').join("");
+    const tree = textOf(await call("agent_browser_open", { url: fx.page("/disclosures", html) }));
+    const refs = Array.from(tree.matchAll(/(?:summary|disclosuretriangle) "Details".*?ref=(e\d+)/giu), match => "@" + match[1]);
+    expect(refs, tree).toHaveLength(13);
+    const result = await call("agent_browser_click", { selector: refs.at(-1) });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"item12"');
+  }, 30_000);
 
   run("presses the visible menu in a responsive navigation bar with a hidden attribute", async () => {
     const url = fx.page("/responsive-nav", `<!doctype html><title>Ready</title>
@@ -1061,6 +1100,76 @@ describe("a browser script on agent-browser and its Chrome", () => {
     await expect.poll(async () => textOf(await call("agent_browser_eval", { script: 'document.title + "/" + next.value' }))).toBe('"Ready-done/keep"');
   }, 30_000);
 
+  run.each([
+    { method: "Input.insertText", text: "First" },
+    { method: "Input.dispatchKeyEvent", text: "" },
+  ])("stops further input after a fill loses the $method reply", async ({ method, text }) => {
+    const url = fx.page("/fill-no-reply", '<input id="topic" value="old">');
+    await call("agent_browser_open", { url });
+    const send = CdpSession.prototype.send;
+    let dropped = false;
+    const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, name, params, options) {
+      const answer = await send.call(this, name, params, options);
+      if (!dropped && name === method) {
+        dropped = true;
+        throw new DriverError("timeout", "No input reply.", { method, unanswered: true });
+      }
+      return answer;
+    });
+    try {
+      const result = await call("agent_browser_fill", { selector: "#topic", text });
+      const interrupted = fixture.runtime.interrupted(fixture.session);
+      const second = await call("agent_browser_fill", { selector: "#topic", text: "Second" });
+      expect(dropped).toBe(true);
+      expect(textOf(result)).toContain("may already have taken effect");
+      expect(interrupted).toBe(true);
+      expect(textOf(second)).toContain("This call did not run");
+      expect(textOf(await call("agent_browser_eval", { script: "topic.value" }))).toBe(JSON.stringify(text));
+    } finally {
+      intercept.mockRestore();
+    }
+  }, 30_000);
+
+  run("allows another fill after a read times out before dispatch", async () => {
+    const url = fx.page("/fill-read-timeout", '<input id="topic" value="old">');
+    await call("agent_browser_open", { url });
+    const send = CdpSession.prototype.send;
+    let dropped = false;
+    const intercept = vi.spyOn(CdpSession.prototype, "send").mockImplementation(async function (this: CdpSession, method, params, options) {
+      if (!dropped && method === "DOM.resolveNode") {
+        dropped = true;
+        throw new DriverError("timeout", "No read reply.", { method, unanswered: true });
+      }
+      return send.call(this, method, params, options);
+    });
+    try {
+      const first = await call("agent_browser_fill", { selector: "#topic", text: "Wrong" });
+      expect(textOf(first)).toContain("No read reply.");
+      expect(fixture.runtime.interrupted(fixture.session)).toBe(false);
+      expect(textOf(await call("agent_browser_eval", { script: "topic.value" }))).toBe('"old"');
+      const second = await call("agent_browser_fill", { selector: "#topic", text: "Right" });
+      expect(second.isError, textOf(second)).not.toBe(true);
+    } finally {
+      intercept.mockRestore();
+    }
+  }, 30_000);
+
+  run("refuses an indexed fill when the current page cannot be confirmed", async () => {
+    const url = fx.page("/fill-no-page", '<input id="topic" aria-label="Topic" value="keep">');
+    const tree = textOf(await call("agent_browser_open", { url }));
+    const ref = /textbox "Topic".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const read = vi.spyOn(BrowserSteps.prototype, "observePage").mockRejectedValueOnce(new Error("Page unavailable"));
+    try {
+      const result = await call("agent_browser_fill", { selector: "@" + ref, text: "Wrong" });
+      expect(result.isError, textOf(result)).toBe(true);
+      expect(textOf(result)).toMatch(/fresh snapshot/iu);
+      expect(textOf(await call("agent_browser_eval", { script: "topic.value" }))).toBe('"keep"');
+    } finally {
+      read.mockRestore();
+    }
+  }, 30_000);
+
   run("keeps a full selection through input handlers and reports a field limit without echoing the text", async () => {
     const url = fx.page("/selected-fill", `<!doctype html>
       <input id="topic" value="old" onbeforeinput="this.setSelectionRange(1,1)">
@@ -1255,6 +1364,20 @@ describe("a browser script on agent-browser and its Chrome", () => {
       expect(await read("verify")).toEqual([["pointerdown", true], ["click", true]]);
     }, 30_000);
   }
+
+  run("finds a closed shadow frame beside an empty sibling frame", async () => {
+    const src = fx.page("/closed-child", '<button id="review" onclick="parent.document.title=1">Review</button>');
+    const html = '<iframe title="Empty"></iframe><div id="box"></div><script>' +
+      'const frame = document.createElement("iframe");frame.title="Invoices";frame.src=' + JSON.stringify(src) + ';' +
+      'box.attachShadow({mode:"closed"}).append(frame)</script>';
+    await call("agent_browser_open", { url: fx.page("/closed-parent", html) });
+    const tree = textOf(await call("agent_browser_snapshot", { compact: true }));
+    const ref = /button "Review".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(ref, tree).toBeTruthy();
+    const result = await call("agent_browser_click", { selector: "@" + ref });
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"1"');
+  }, 30_000);
 
   run("distinguishes matching controls in frames with the same title after they move", async () => {
     const source = (name: string) => fx.page("/frame-" + name, `<button onpointerdown="if(event.isTrusted)parent.document.title+='${name}'">Edit</button>`);

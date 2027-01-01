@@ -244,6 +244,29 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(result, JSON.stringify(result)).toMatchObject({ passed: true, wrong: false });
   });
 
+  it.each(["aria-label", "aria-labelledby"])("identifies the original row by its %s header", async attribute => {
+    const label = attribute === "aria-label" ? 'aria-label="Birch"' : 'aria-labelledby="account" aria-label="Fallback"';
+    const html = '<span id="account">Birch</span><table><tr><th scope="row" ' + label + '>Account 23</th>' +
+      '<td><button onclick="document.title+=1">Open</button></td></tr></table>';
+    await page.navigate(fx.page("/row-" + attribute, html));
+    const ref = /button "Open".*?ref=(e\d+)/u.exec((await page.snapshot()).tree)?.[1];
+    expect(ref).toBeTruthy();
+    await page.click({ ref: ref! });
+    await page.evaluate(attribute === "aria-label" ? 'document.querySelector("th").ariaLabel="Maple"' : 'account.textContent="Maple"');
+    await expect(page.click({ ref: ref! })).rejects.toMatchObject({ code: "stale-ref" });
+    expect(await page.evaluate("document.title")).toBe("1");
+  });
+
+  it("does not inherit the outer row label inside a frame", async () => {
+    const child = fx.page("/row-child", '<button onclick="parent.document.title=1">Open</button>');
+    const html = '<table><tr><th scope="row">Birch</th><td><iframe src="' + child + '"></iframe></td></tr></table>';
+    await page.navigate(fx.page("/row-parent", html));
+    const ref = /button "Open".*?ref=(e\d+)/u.exec((await page.snapshot()).tree)?.[1];
+    expect(ref).toBeTruthy();
+    await page.click({ ref: ref! });
+    expect(await page.evaluate("document.title")).toBe("1");
+  });
+
   it("leaves a checkbox alone when entry has already checked it", async () => {
     const html = '<!doctype html><title>Log</title><input id="box" type="checkbox" onmouseenter="this.checked=true" onpointerdown="document.title+=1">';
     await page.navigate(fx.page("/toggle", html));
@@ -251,6 +274,44 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.check({ selector: "#box" })).toEqual({ checked: true, changed: true });
     expect(await page.evaluate("document.title")).toBe("Log");
     expect(await page.evaluate("box.checked")).toBe(true);
+  });
+
+  it("does not toggle a checkbox back if it changed while the press was in flight", async () => {
+    await page.navigate(fx.page("/late-check", '<input type="checkbox" id="box" onpointerdown="document.title=1">'));
+    const click = page.mouse.clickHere.bind(page.mouse);
+    const send = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
+      await page.evaluate("box.checked = true");
+      await click(button, count);
+    });
+    try {
+      await expect(page.check({ selector: "#box" })).rejects.toThrow(/click was blocked/u);
+    } finally {
+      send.mockRestore();
+    }
+    expect(await page.evaluate("[box.checked, document.title]")).toEqual([true, ""]);
+  });
+
+  it.each(["new", ""])("replaces a rich text selection collapsed during beforeinput with %j", async (text) => {
+    const html = '<div id="topic" contenteditable onbeforeinput="getSelection().collapseToEnd()"><b>old</b> text</div>';
+    await page.navigate(fx.page("/edit-rich", html));
+    await page.fill({ selector: "#topic" }, text);
+    expect(await page.evaluate("topic.textContent")).toBe(text);
+  });
+
+  it("refuses a delayed edit after another field takes focus", async () => {
+    await page.navigate(fx.page("/delayed-edit", '<input id="topic" value="old"><input id="other" value="keep">'));
+    const insert = page.keyboard.insertText.bind(page.keyboard);
+    const send = vi.spyOn(page.keyboard, "insertText").mockImplementationOnce(async text => {
+      await new Promise(resolve => setTimeout(resolve, 1_700));
+      await page.evaluate("other.focus()");
+      await insert(text);
+    });
+    try {
+      await expect(page.fill({ selector: "#topic" }, "wrong")).rejects.toMatchObject({ code: "not-editable" });
+    } finally {
+      send.mockRestore();
+    }
+    expect(await page.evaluate("[topic.value, other.value]")).toEqual(["old", "keep"]);
   });
 
   it("fills the date and time controls by their own refs", async () => {
@@ -517,7 +578,7 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
       '<button style="position:fixed;inset:0" onpointerdown="document.title=this.textContent">Delete</button>')`, { frameId });
     const send = vi.spyOn(page.mouse, "clickHere").mockImplementationOnce(async (button, count) => {
       if (phase === "cancelled") throw new Error("dispatch cancelled");
-      await new Promise(resolve => setTimeout(resolve, 380));
+      await new Promise(resolve => setTimeout(resolve, framed ? 380 : 1_700));
       if (phase === "covered") await cover();
       await click(button, count);
     });

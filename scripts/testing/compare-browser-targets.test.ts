@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compareTargets } from "../compare-browser-targets.ts";
+import { matchesRefusal } from "./agent-target-cases.ts";
 
 function sample(name: string, passed: boolean, actionMs = 10, wrong = false, expected = "target") {
   return { name, round: 0, expected, passed, wrong, actionMs, openMs: 7 };
@@ -12,6 +13,16 @@ function report(...samples: ReturnType<typeof sample>[]) {
 }
 
 describe("matched browser trials", () => {
+  it("requires the expected refusal even when no press was recorded", () => {
+    expect(matchesRefusal("stale-ref", "The action changed. Take a fresh snapshot.")).toBe(true);
+    expect(matchesRefusal("stale-ref", "The element is gone.")).toBe(true);
+    expect(matchesRefusal("stale-ref", "Element not found: #stale")).toBe(false);
+    expect(matchesRefusal("stale-ref", "The element is covered by another control.")).toBe(false);
+    expect(matchesRefusal("covered", "The element is disabled.")).toBe(false);
+    expect(matchesRefusal("ambiguous", "The script stopped at line 1: Step 1 (click) failed: Multiple elements match.")).toBe(true);
+    expect(matchesRefusal("ambiguous", "Timed out waiting for multiple elements match")).toBe(false);
+  });
+
   it("counts a loss even when a gain offsets it, and excludes those cases and refusals from the action clock", () => {
     const before = report(sample("gain", false, 999), sample("loss", true), sample("blocked", true, 750, false, "covered"), sample("slow", true, 20));
     const after = report(sample("gain", true), sample("loss", false, 1, true), sample("blocked", true, 250, false, "covered"), sample("slow", true, 30));

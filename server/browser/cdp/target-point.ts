@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { actionCaption, ACTION_DETAILS, ACTION_LABEL, ACTION_SELECTOR, CONTENT_RECTS, CONTROL_SELECTOR, type AXName } from "./controls.ts";
-import { DriverError, isGone } from "./errors.ts";
+import { HARNESS_CALL_BUDGET_MS } from "../../harness-budget.ts";
+import { actionCaption, ACTION_DETAILS, ACTION_LABEL, ACTION_SELECTOR, CHECK_STATE, CONTENT_RECTS, CONTROL_SELECTOR, type AXName } from "./controls.ts";
+import { DriverError, isGone, UnconfirmedInput } from "./errors.ts";
 import { callInWorld, callOnNode, valueInWorld } from "./evaluate.ts";
 import { covered, type FramePoint, parentPoint, throughFrame } from "./frame-point.ts";
 import type { FrameTree } from "./frames.ts";
@@ -11,9 +12,10 @@ type Probe =
   | { problem: "gone" | "hidden" | "disabled" }
   | { problem: "moving"; remainingMs?: number }
   | { problem: "covered"; covering: string }
-  | { points: Point[]; moved?: Point; width: number; height: number; frameTime?: number; armed?: boolean; linkedButton?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
+  | { points: Point[]; moved?: Point; width: number; height: number; frameTime?: number; armed?: boolean; satisfied?: boolean; linkedButton?: boolean; hovered?: boolean; identity?: string; name?: string; role?: string; caption?: string; row?: string; url?: string; actionBinding?: string };
 
 export interface PointerGuard {
+  toggle?: { checked: boolean; satisfied?: boolean };
   retryMove?: boolean;
   frameTime?: number;
   identity?: string | null;
@@ -40,7 +42,10 @@ const WATCH_PRESS = `(token, point, permitted) => {
     delete globalThis[slot];
     return blocked;
   };
-  let timer = setTimeout(finish, 1_500);
+  const timer = setTimeout(() => {
+    finish();
+    globalThis[slot] = { token, finish: () => "expired" };
+  }, ${HARNESS_CALL_BUDGET_MS});
   globalThis[slot] = { token, finish };
   const atPoint = event => {
     const x = event.clientX - point.x, y = event.clientY - point.y;
@@ -63,8 +68,6 @@ const WATCH_PRESS = `(token, point, permitted) => {
         return;
       }
       pointerId = event.pointerId;
-      clearTimeout(timer);
-      timer = setTimeout(finish, 15_000);
       if (!permitted(event, true)) blocked = "press";
     } else if (pointerId === undefined || (event.pointerId !== undefined && event.pointerId !== pointerId)) return;
     else if (!blocked && (event.type === "pointerup" || event.type === "click") && !permitted(event, false)) {
@@ -84,7 +87,7 @@ export async function checkPress(frames: FrameTree, guard: PointerGuard): Promis
   if (!guard.token) return;
   const token = guard.token;
   delete guard.token;
-  const finish = (frameId: string) => valueInWorld<false | "press" | "release">(frames, frameId, `(() => {
+  const finish = (frameId: string) => valueInWorld<false | "press" | "release" | "expired">(frames, frameId, `(() => {
     const press = globalThis[${WATCH}];
     return press?.token === ${JSON.stringify(token)} && press.finish();
   })()`, { readOnly: false }).catch((error: unknown) => {
@@ -92,6 +95,7 @@ export async function checkPress(frames: FrameTree, guard: PointerGuard): Promis
     throw error;
   });
   const results = await Promise.all([frames.mainFrameId, ...(guard.childFrames ?? [])].map(finish));
+  if (results.includes("expired")) throw new UnconfirmedInput("pointer press");
   if (results.includes("release")) throw new DriverError("stale-ref", "The target changed after pointerdown. The press may have taken effect. Check the page before retrying.");
   if (results.includes("press")) throw new DriverError("stale-ref", "The target changed at pointerdown. The click was blocked. Take a fresh snapshot.");
 }
@@ -132,7 +136,7 @@ export async function hoverDelivered(frames: FrameTree, handle: NodeHandle, guar
   })()`, { readOnly: false });
 }
 
-const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, preferred, token, frameTime, identity, scanFrame, moveToken) {
+const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, preferred, token, frameTime, identity, scanFrame, moveToken, checked) {
   if (!this.isConnected) return { problem: "gone" };
   const control = '${CONTROL_SELECTOR}';
   const labelable = this.matches("input[type=checkbox], input[type=radio]");
@@ -251,6 +255,12 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
   };
   let covering, lastMiss;
   const result = { points: [], width: innerWidth, height: innerHeight, frameTime: document.timeline.currentTime };
+  const state = () => (${CHECK_STATE}).call(this);
+  if (checked != null) {
+    const current = state();
+    if (!current || (!checked && current.kind === "radio" && current.checked !== checked)) return { problem: "disabled" };
+    result.satisfied = current.checked === checked;
+  }
   const actionDetails = pressed => {
     if (!hitTest || !wantEnabled) return {};
     const action = this.closest('${ACTION_SELECTOR}');
@@ -302,6 +312,10 @@ const PROBE = `async function (wantEnabled, hitTest, inFrame, waitForStable, pre
         const button = linkedButton;
         (${WATCH_PRESS})(token, { ...preferred, moved: result.moved }, (event, initial) => {
           if (!this.isConnected || !received(event) || linkedButton !== button) return false;
+          if (initial && checked != null) {
+            const current = state();
+            if (!current || current.checked === checked || (!checked && current.kind === "radio")) return false;
+          }
           const current = actionDetails(initial ? undefined : result);
           if (initial) return !disabled() && current.identity === result.identity;
           return current.url === result.url && current.actionBinding === result.actionBinding;
@@ -389,7 +403,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
   const token = guard && hitTest && (watchPress || watchHover) ? randomUUID() : null;
   const moveToken = inFrame && guard && hitTest && wantEnabled && guard.intercept !== false
     ? guard.moveToken ??= randomUUID() : null;
-  const probe = await callOnNode<Probe>(frames, handle, PROBE, [wantEnabled && hitTest, hitTest, inFrame, waitForStable, local ?? null, token, guard?.frameTime ?? null, guard?.identity ?? null, guard?.scanFrame === true, moveToken], { readOnly: !token && !moveToken, awaitPromise: true });
+  const probe = await callOnNode<Probe>(frames, handle, PROBE, [wantEnabled && hitTest, hitTest, inFrame, waitForStable, local ?? null, token, guard?.frameTime ?? null, guard?.identity ?? null, guard?.scanFrame === true, moveToken, preferred ? guard?.toggle?.checked ?? null : null], { readOnly: !token && !moveToken, awaitPromise: true });
   if ("problem" in probe) {
     switch (probe.problem) {
       case "gone": throw new DriverError("not-found", "The element is gone.");
@@ -426,6 +440,7 @@ export async function targetPoint(frames: FrameTree, handle: NodeHandle, { hitTe
       if (handle.actionName && String(current.name?.value ?? "").replace(/\s+/gu, " ").trim() !== handle.actionName) throw changed();
       if (differentCaption && actionCaption(current.name) !== handle.actionCaption) throw changed();
     }
+    if (guard.toggle) guard.toggle.satisfied = probe.satisfied;
     guard.identity = identity;
     guard.frameTime = probe.frameTime;
     // Chrome 159 can route the first move to a new iframe's owner before the child renderer can receive input.

@@ -4,6 +4,7 @@
 // (third_party/t3-code/LICENSE).
 
 import type { CdpSession } from "./connection.ts";
+import { CHECK_STATE, type CheckState } from "./controls.ts";
 import type { Dialogs } from "./dialogs.ts";
 import { DriverError, isGone } from "./errors.ts";
 import { callOnNode, valueInWorld } from "./evaluate.ts";
@@ -158,6 +159,7 @@ export async function clickAt(context: PointerContext, target: () => Promise<Poi
   const at = await target();
   const deadline = Date.now() + timeoutMs;
   return withPressGuard(context.frames, context.dialogs, button === "left", async guard => {
+    if (checked !== undefined) guard.toggle = { checked };
     let point = await pointAfterShowing(context, at, deadline, "click", pointer, { guard });
     for (;;) {
       if (await untilDialog(context, context.mouse.move(point.x, point.y))) return { ...point, dialog: true };
@@ -167,10 +169,7 @@ export async function clickAt(context: PointerContext, target: () => Promise<Poi
       if (Date.now() >= deadline) throw new DriverError("not-visible", "The element keeps moving under the pointer.");
       point = confirmed;
     }
-    if (checked !== undefined && !("x" in at) && !await needsToggle(context.frames, at, checked)) {
-      await checkPress(context.frames, guard);
-      return { ...point, dialog: false };
-    }
+    if (guard.toggle?.satisfied) return { ...point, dialog: false };
     for (let count = 1; count <= clickCount; count++) {
       if (count > 1 && !("x" in at)) {
         const same = await targetPoint(context.frames, at, { waitForStable: false, preferred: point, guard }).catch(() => null);
@@ -324,18 +323,6 @@ export async function select(context: ActionContext, target: Exclude<Target, Poi
   // Several choices, or a label typing cannot reach: set from the isolated world (the input and change events are untrusted).
   return { selected: await callOnNode<string[]>(context.frames, handle, SELECT_VALUES, [chosen.map((option) => option.value)]) };
 }
-
-const CHECK_STATE = `function () {
-  const role = (this.getAttribute && this.getAttribute("role")) || "";
-  if (this instanceof HTMLInputElement && (this.type === "checkbox" || this.type === "radio")) return { kind: this.type, checked: this.indeterminate ? "mixed" : this.checked };
-  if (["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].includes(role)) {
-    const value = this.getAttribute("aria-checked");
-    return { kind: role.includes("radio") ? "radio" : "checkbox", checked: value === "mixed" ? "mixed" : value === "true" };
-  }
-  return null;
-}`;
-
-type CheckState = { kind: "checkbox" | "radio"; checked: boolean | "mixed" } | null;
 
 export async function needsToggle(frames: FrameTree, handle: NodeHandle, checked: boolean): Promise<boolean> {
   const state = await callOnNode<CheckState>(frames, handle, CHECK_STATE, [], { readOnly: true });

@@ -117,7 +117,12 @@ async function indexFrames(
     }
   }
   boxes ??= await indexFrameOwners(frames, parentId, anchor.token, includePage, firstToken).catch(() => []);
-  const known = boxes.length >= groups.size;
+  const known = boxes.length >= groups.size && [...groups].every(([id, refs]) =>
+    boxes.some(box => (box.name && box.name === names.get(id)) ||
+      (refs.length && refs.every(ref => {
+        const label = controlName(ref);
+        return label && box.actions?.includes(label);
+      }))));
   const owners = known ? boxes.map(b => b.owner) : await frameOwners(frames, parentId);
   if (!owners.length || signal.aborted) return;
   const byName = new Map(boxes.map(box => [box.name, box.owner]));
@@ -215,14 +220,12 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
         else parent?.children.set(id, group);
       }
       if (!ACTION_ROLES.has(role) && !FIELD_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
-      if (ACTION_ROLES.has(role) || FIELD_ROLES.has(role)) {
-        const key = (ref.frameRef ?? "") + controlKey(role, ref.name);
-        const first = named.get(key);
-        if (first) {
-          first.repeated = true;
-          ref.repeated = true;
-        } else named.set(key, ref);
-      }
+      const key = (ref.frameRef ?? "") + controlKey(role, ref.name);
+      const first = named.get(key);
+      if (first) {
+        first.repeated = true;
+        ref.repeated = true;
+      } else named.set(key, ref);
       bindAnchor(ref, anchor);
       if (!ref.inFrame) {
         local.push(ref);

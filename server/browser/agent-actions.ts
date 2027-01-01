@@ -1,7 +1,8 @@
 import { BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, TransportError } from "../browser-lost-call.ts";
 import type { RefIndex } from "../browser-steps.ts";
-import { DriverError } from "./cdp/errors.ts";
-import { nestedHover, shadowFieldRef, UnconfirmedPointer, verifiedAction, type PointerAction } from "./agent-pointer.ts";
+import { DriverError, UnconfirmedInput } from "./cdp/errors.ts";
+import { parseSelector } from "./cdp/selectors.ts";
+import { nestedHover, shadowFieldRef, verifiedAction, type PointerAction } from "./agent-pointer.ts";
 import type { AgentCommand } from "./agent-tab.ts";
 import { agentBrowserSelector, type agentBrowserText, targetCheck, targetRefusal } from "./agent-selector.ts";
 
@@ -58,6 +59,25 @@ export function actionTarget(request: unknown): unknown {
   return { ...request as object, arguments: { ...args, selector } };
 }
 
+export async function resolveRemoteRole(tool: string, args: Record<string, unknown>, command: AgentCommand, refs?: RefIndex) {
+  const selector = args.selector;
+  if (!POINTER_ACTIONS.has(tool) || typeof selector !== "string" || !selector.trim().startsWith("role=")) return;
+  const role = parseSelector(selector);
+  if (role.engine !== "role") return;
+  const answer = await command({ action: "snapshot", compact: true, interactive: true }).catch(() => null);
+  const entries = answer?.success && answer.data?.refs;
+  if (!entries || typeof entries !== "object") return targetRefusal(null);
+  refs?.replace([String(answer.data?.snapshot ?? "")], entries);
+  const matches = Object.entries(entries).filter(([key, ref]) => {
+    if (!/^e\d+$/u.test(key) || typeof ref?.role !== "string" || ref.role.toLowerCase() !== role.role) return false;
+    if (role.name === undefined) return true;
+    const name = String(ref.name ?? "");
+    return role.partial ? name.toLowerCase().includes(role.name.toLowerCase()) : name === role.name;
+  });
+  if (matches.length !== 1) return targetRefusal(matches.length, undefined, selector);
+  args.selector = "@" + matches[0]![0];
+}
+
 export async function prepareTarget(tool: string, args: Record<string, unknown>, command: AgentCommand, url: string | undefined, refs: RefIndex | undefined, label: ReturnType<typeof agentBrowserText>, beforeInput: () => void) {
   const selector = args.selector;
   const field = !!(url && refs && ["agent_browser_fill", "agent_browser_type", "agent_browser_select"].includes(tool));
@@ -67,6 +87,7 @@ export async function prepareTarget(tool: string, args: Record<string, unknown>,
   const fill = tool === "agent_browser_fill" && typeof args.text === "string" &&
     Object.keys(args).every(key => key === "selector" || key === "text") ? { text: args.text } : null;
   const input = fill ?? (action && defaultPointerOptions(action, args) ? action : null);
+  if (fill && ref && !url) return targetRefusal(null, "Could not confirm the current page. Take a fresh snapshot before filling the field.");
   if (url && input && typeof selector === "string" && (ref || check?.action === "evaluate")) {
     try {
       const outcome = await verifiedAction(command, url, selector, ref, label, input, beforeInput);
@@ -76,7 +97,7 @@ export async function prepareTarget(tool: string, args: Record<string, unknown>,
         return { content: [{ type: "text", text: JSON.stringify({ success: true, data, error: null, warning }) }] };
       }
     } catch (error) {
-      if (error instanceof UnconfirmedPointer) throw new TransportError(error.message);
+      if (error instanceof UnconfirmedInput) throw new TransportError(error.message);
       if (error instanceof DriverError) return targetRefusal(error.code === "ambiguous" ? error.detail?.count : null, error.message);
       if (error instanceof TransportError || (error instanceof Error && [BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED].includes(error.message))) throw error;
       return targetRefusal(null, "The target could not be verified. Take a fresh snapshot before acting.");

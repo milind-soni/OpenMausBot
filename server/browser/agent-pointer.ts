@@ -9,7 +9,7 @@ import {
   ACTION_ROLE, ACTION_ROLES, ACTION_SELECTOR, BUTTON_SELECTOR, CHOICE_SELECTOR, CONTROL_SELECTOR, FIELD_ROLES, SNAPSHOT_FOR,
 } from "./cdp/controls.ts";
 import { Dialogs } from "./cdp/dialogs.ts";
-import { DriverError } from "./cdp/errors.ts";
+import { DriverError, UnconfirmedInput } from "./cdp/errors.ts";
 import { callInWorld, callOnNode } from "./cdp/evaluate.ts";
 import { replaceSelection, textEntry } from "./cdp/field-edit.ts";
 import { FrameTree } from "./cdp/frames.ts";
@@ -87,8 +87,9 @@ async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box:
     const field = await fieldByBox(frames, targets[0]!.frameId, id, box, ref);
     if (field) return field;
   }
-  if (ref.anchor && targets.length === 1 && ACTION_ROLES.has(ref.role)) {
-    const quick = await identifiedControl(frames, targets[0]!.frameId, id, box, ref.role, ref.anchor.token, ref.name);
+  const disclosure = /^(summary|disclosuretriangle)$/iu.test(ref.role);
+  if (ref.anchor && targets.length === 1 && (ACTION_ROLES.has(ref.role) || disclosure)) {
+    const quick = await identifiedControl(frames, targets[0]!.frameId, id, box, disclosure ? "DisclosureTriangle" : ref.role, ref.anchor.token, ref.name);
     if (quick) return quick;
   }
   const choices = (await Promise.all(targets.map(async ({ session, frameId }) => {
@@ -130,7 +131,7 @@ async function nodeAtRef(
 async function identifiedControl(frames: FrameTree, frameId: string, id: unknown, box: Record<string, unknown>, role: string, token: string, name: string): Promise<NodeHandle | null> {
   const { session, result } = await callInWorld(frames, frameId, `function (id, box, role, token, name) {
     const matches = ${SAME_TARGET};
-    const selector = role === "button" ? "${BUTTON_SELECTOR},[role=button i]" : role === "link" ? "a[href],[role=link i]" :
+    const selector = role === "DisclosureTriangle" ? "summary" : role === "button" ? "${BUTTON_SELECTOR},[role=button i]" : role === "link" ? "a[href],[role=link i]" :
       role === "checkbox" || role === "radio" ? "${CHOICE_SELECTOR},[role]" : "[role]";
     let target;
     for (const node of document.querySelectorAll(id ? "#" + CSS.escape(id) : selector)) {
@@ -218,8 +219,6 @@ async function whenReady<T>(check: () => Promise<T>, deadline: number, retry: (e
   }
 }
 
-export class UnconfirmedPointer extends Error {}
-
 export type PointerAction = "click" | "hover" | "check" | "uncheck";
 
 // Only the owning daemon's active tab may receive input. Neither a page-supplied point nor a name alone identifies the target.
@@ -299,6 +298,7 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
     await handle.session.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: handle.backendNodeId }).catch(() => {});
     const mouse = new Mouse(session, new Keyboard(session, { mac: process.platform === "darwin" }));
     return await withPressGuard<"done" | "dialog">(frames, dialogs, click, async guard => {
+      if (checked !== undefined) guard.toggle = { checked };
       const locate = () => targetPoint(frames, handle, { wantEnabled: click, waitForStable: !click, guard });
       const pending = (error: DriverError) => error.code === "covered" || error.code === "not-editable" || error.code === "not-visible";
       let centered = false;
@@ -333,17 +333,14 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
         if (moves === 2) throw new DriverError("not-visible", "The target is moving. Wait for it to settle.");
         point = hit;
       }
-      if (checked !== undefined && !await needsToggle(frames, handle, checked)) {
-        await checkPress(frames, guard);
-        return "done";
-      }
+      if (guard.toggle?.satisfied) return "done";
       beforeInput();
       const mark = navigations.mark();
       try {
         if (await untilDialog({ dialogs }, mouse.clickHere("left", 1))) return "dialog";
       } catch {
         await mouse.releaseAll();
-        throw new UnconfirmedPointer("The browser did not confirm the pointer press.");
+        throw new UnconfirmedInput("pointer press");
       }
       const confirmed = Promise.all([checkPress(frames, guard), navigations.follow(mark, 2_000)]).then(() => {});
       if (await untilDialog({ dialogs }, confirmed)) return "dialog";
