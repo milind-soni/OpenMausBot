@@ -69,6 +69,27 @@ export const botAvatarUrlSchema = z
     "must be a stored PNG, JPEG, GIF, or WebP attachment",
   );
 
+export const AVATAR_PICTURE_MAX_BYTES = 256 * 1024;
+const AVATAR_PICTURE_MAX_DATA_URL_LENGTH = 23 + Math.ceil(AVATAR_PICTURE_MAX_BYTES / 3) * 4;
+
+/**
+ * Display-only bounded raster data URL copied by the desktop shell from a bot's owning place.
+ * Never accepted as a stored profile `avatarUrl`.
+ */
+export const botAvatarPictureSchema = z
+  .string()
+  .max(AVATAR_PICTURE_MAX_DATA_URL_LENGTH)
+  .regex(
+    /^data:image\/(?:png|jpeg|gif|webp);base64,[A-Za-z0-9+/]+={0,2}$/,
+    "must be a bounded PNG, JPEG, GIF, or WebP data URL",
+  )
+  .refine((value) => {
+    const data = value.slice(value.indexOf(",") + 1);
+    if (data.length % 4 !== 0) return false;
+    const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;
+    return (data.length * 3) / 4 - padding <= AVATAR_PICTURE_MAX_BYTES;
+  }, "avatar picture exceeds size limit");
+
 export function botAvatarUrlFromStoredPath(path: string): string | null {
   const name = path.replaceAll("\\", "/").split("/").pop();
   if (!name) return null;

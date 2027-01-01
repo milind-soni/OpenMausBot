@@ -37,7 +37,12 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   const spawnHome = input.env.HOME && isAbsolute(input.env.HOME) ? input.env.HOME : input.home;
   const lexical = (path: string) => under(resolve(path), resolve(input.home)) ? join(home, relative(resolve(input.home), resolve(path))) : resolve(path);
   const inHome = (path: string) => under(path, home) && !under(path, dataDir);
-  const defaults = ENGINE_FOLDERS.flatMap((folder) => folder.shared.map((name) => join(home, folder.home, name)));
+  const candidates = new Set<string>();
+  for (const folder of ENGINE_FOLDERS) {
+    const named = folder.env ? input.env[folder.env] : undefined;
+    const bases = named && isAbsolute(named) ? [join(home, folder.home), lexical(named)] : [join(home, folder.home)];
+    for (const base of bases) for (const name of folder.shared) candidates.add(join(base, name));
+  }
   const ownFiles = new Set<string>(), aliases = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
     if (!input.engine || !folder.drivers.includes(input.engine)) continue;
@@ -47,7 +52,7 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
       const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
       // Security: the folders are a bot's to write, so a link is followed only to this same file in HOME (MausBot's own
       // engine folder linking the person's login) or through a linked folder, never to another engine's sign-in.
-      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path)) && inHome(real) && !defaults.includes(real);
+      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path)) && inHome(real) && !candidates.has(real);
       if (real && (real === lexical(path) || real === fallback || throughFolder)) { ownFiles.add(real); aliases.add(lexical(path)); }
       // The driver's own sign-in check also takes the HOME default where the folder is a shared XDG one.
       if (folder.env?.startsWith("XDG_") && fs.realpath(fallback) === fallback) ownFiles.add(fallback);
@@ -55,7 +60,7 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   }
   const own = [...ownFiles].filter((path) => inHome(path) && fs.isFile(path));
   const masked: string[] = [];
-  for (const alias of defaults) {
+  for (const alias of candidates) {
     const real = fs.realpath(alias);
     if (!real || !inHome(real) || !fs.isFile(real)) continue;
     aliases.add(alias);

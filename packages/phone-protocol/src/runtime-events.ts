@@ -258,6 +258,7 @@ export type RuntimeEvent = RuntimeEventBase &
         reasoning?: number;
       }
     // `setup`: fixed by installing or configuring something, not by retrying.
+    // `accountRefused` (with `setup`): the AI is signed in, and refused the account: its plan, its credits or a policy.
     // `terminal`: the complete turn failed, not a transient error.
     // `claudeUpdate`: this Claude Code is too old for the model.
     // `trialCredit`: the Cloud's Claude credit, a trial's or a plan's, refused the call.
@@ -270,12 +271,15 @@ export type RuntimeEvent = RuntimeEventBase &
     // `refusedAfterReply` (with `partial`): every failed call was refused by the turn's own gate (the safety floor, or
     // the person's no on a card) and the reply was sent beside it, so none ran; such a run completes, partly done,
     // and keeps the failed step in its error line.
-    | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
+    | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; accountRefused?: true; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
         /** the model never received this turn's prompt */
         unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
-        text?: ServerText }
+        text?: ServerText;
+        /** What notifications and a Cloud's rows say in place of `message`, when that is the vendor's own words: they
+         * can name the account. */
+        shared?: { message: string; text: ServerText } }
     /** Something the person should know that did not fail the turn — for
      * example, a saved model the engine no longer offers was replaced. */
     | { type: "runtime.notice"; message: string; text?: ServerText }

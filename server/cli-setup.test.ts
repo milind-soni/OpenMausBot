@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, instanceConfigs, loadConfig, PROVIDER_CREDENTIAL_ENV, WORKSPACE_CREDENTIAL_ENV, type AppConfig } from "./config.ts";
 import { acquireDataDirLease } from "./data-dir-lease.ts";
+import { fetchSetupModels, verifySetupCompletion } from "./cli-api-setup.ts";
 import { SetupCancelled, type SetupIo } from "./cli-prompts.ts";
 import { isSetupComplete, readCliStartup, runSetup, runSetupCli, saveCliStartup } from "./cli-setup.ts";
 import { hasDeepSeekKey } from "./drivers/acp/deepseek.ts";
@@ -546,10 +547,10 @@ describe("API onboarding", () => {
   it("keeps existing settings after a failed completion check", async () => {
     const original = persist({ profile: { name: "Keep" }, defaultModelSelection: { instanceId: "codex", model: "original" } });
     const deps = dependencies();
-    deps.verify.mockRejectedValue(new Error("API returned HTTP 401. Check the API key."));
+    deps.verify.mockRejectedValue(new Error("API returned HTTP 402. Check credits."));
     const ui = prompts({ choices: [6, 2, 0, 2], secrets: ["fixture-key"], confirms: [true] });
     expect(await runSetup(options, ui.io, deps)).toBe(false);
-    expect(ui.lines.join("\n")).toContain("HTTP 401");
+    expect(ui.lines.join("\n")).toContain("HTTP 402");
     expect(readFileSync(configPath, "utf8")).toBe(original);
     expectLeaseReleased();
   });
@@ -730,7 +731,7 @@ describe("connection recovery", () => {
     const deps = dependencies();
     deps.verify.mockImplementationOnce(async () => {
       expect(readFileSync(configPath, "utf8")).toBe(original);
-      throw new Error("API returned HTTP 401. Check the API key.");
+      throw new Error("API returned HTTP 402. Check credits.");
     });
     const ui = prompts({
       choices: [6, 2, 0, 0, 2, 0],
@@ -774,6 +775,140 @@ describe("connection recovery", () => {
     expect(deps.models).toHaveBeenCalledTimes(2);
     expect(deps.verify).toHaveBeenCalledTimes(1);
     expect(ui.io.ask).not.toHaveBeenCalled();
+    ui.assertConsumed();
+  });
+});
+
+describe("an API key the provider refuses", () => {
+  const RETYPE = "Paste the API key again, or press Enter to skip (hidden): ";
+  const MAYBE_RIGHT = "The key may still be right. Press Enter to move on, or paste the key again (hidden): ";
+  const refusal = (status: number) => new Response(JSON.stringify({ error: "Incorrect API key provided: fixture-wrong-key" }), { status });
+  /** The real checks against a provider that knows one key; `publicModels` lists its models to anyone, like OpenRouter. */
+  function provider({ status = 401, publicModels = false } = {}) {
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
+      const path = String(url).split("/v1")[1]!;
+      const key = new Headers(init?.headers).get("authorization")!.replace("Bearer ", "");
+      requests.push(`${path} ${key}`);
+      if (key !== "fixture-right-key" && !(publicModels && path === "/models")) return refusal(status);
+      return Response.json(path === "/models"
+        ? { data: [{ id: "fixture-chat" }] }
+        : { choices: [{ message: { role: "assistant", content: "OK" } }] });
+    }));
+    return { requests, deps: { ...dependencies(), models: fetchSetupModels, verify: verifySetupCompletion } };
+  }
+  const saved = () => {
+    const cfg = loadConfig();
+    return cfg.instances![cfg.defaultModelSelection!.instanceId]!;
+  };
+
+  it.each([
+    { status: 401, says: "The provider did not accept this API key (HTTP 401). Check the key and its access permissions.", asks: RETYPE },
+    { status: 403, says: "API returned HTTP 403. Check the API key and its access permissions.", asks: MAYBE_RIGHT },
+    { status: 400, says: "API returned HTTP 400. Check the API URL and provider settings, then try again.", asks: MAYBE_RIGHT },
+  ])("is asked for again in place after HTTP $status, and only the accepted key is saved", async ({ status, says, asks }) => {
+    const { requests, deps } = provider({ status });
+    const ui = prompts({
+      choices: [6, 0, 0], confirms: [true, true],
+      secrets: ["fixture-wrong-key", "fixture wrong key", "fixture-wrong-key", " fixture-right-key "],
+    });
+    expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(requests).toEqual([
+      "/models fixture-wrong-key", "/models fixture-wrong-key", "/models fixture-right-key", "/chat/completions fixture-right-key",
+    ]);
+    expect(ui.lines.filter((line) => line === says)).toHaveLength(2);
+    expect(ui.lines.filter((line) => line === RETYPE || line === MAYBE_RIGHT)).toEqual([asks, RETYPE, asks]);
+    expect(ui.lines.join("\n")).not.toMatch(/fixture-(?:wrong|right)-key/);
+    expect(saved().config).toMatchObject({ key: "fixture-right-key", model: "fixture-chat" });
+    expect(readFileSync(configPath, "utf8")).not.toContain("fixture-wrong-key");
+    ui.assertConsumed();
+  });
+
+  it("keeps the chosen model when only the test message shows the key is wrong, and asks before each message", async () => {
+    const { requests, deps } = provider({ publicModels: true });
+    const ui = prompts({ choices: [6, 1, 0], secrets: ["fixture-wrong-key", "fixture-right-key"], confirms: [true, true, true] });
+    expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(requests).toEqual(["/models fixture-wrong-key", "/chat/completions fixture-wrong-key", "/chat/completions fixture-right-key"]);
+    expect(ui.lines.filter((line) => /may charge/.test(line))).toHaveLength(2);
+    expect(saved().config).toMatchObject({ key: "fixture-right-key", model: "fixture-chat" });
+    ui.assertConsumed();
+  });
+
+  it("is not called wrong when a good key has no access to the model, and Enter leads on", async () => {
+    const { deps } = provider();
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url) => String(url).endsWith("/models")
+      ? Response.json({ data: [{ id: "fixture-chat" }] })
+      : Response.json({ error: { message: "Project does not have access to model fixture-chat" } }, { status: 403 })));
+    const ui = prompts({ choices: [6, 0, 0, 2], secrets: ["fixture-right-key", "fixture-right-key", ""], confirms: [true, true] });
+    expect(await runSetup(options, ui.io, deps)).toBe(false);
+    expect(ui.lines.filter((line) => /HTTP 403/.test(line))).toEqual(Array(2).fill("API returned HTTP 403. Check the API key and its access permissions."));
+    expect(ui.lines.filter((line) => line === MAYBE_RIGHT)).toHaveLength(2);
+    expect(ui.lines).not.toContain(RETYPE);
+    expect(ui.lines).toContain("What next?");
+    ui.assertConsumed();
+  });
+
+  it.each([
+    ["a gateway's page", "<h1>Blocked by gateway</h1><p>Header x-api-key is not allowed through this proxy.</p>"],
+    ["a missing api-version", JSON.stringify({ error: "Missing query parameter api-version. Manage your API keys at https://example.test" })],
+  ])("is not called wrong when HTTP 400 is about %s, and Enter keeps it", async (_label, body) => {
+    const { deps } = provider();
+    const answer = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => String(url).endsWith("/models") ? new Response(body, { status: 400 }) : answer(url, init)));
+    const ui = prompts({ choices: [6, 0, 0], secrets: ["fixture-right-key", ""], confirms: [true, true, true], answers: ["fixture-chat"] });
+    expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(ui.lines.filter((line) => /HTTP 400/.test(line))).toEqual(["API returned HTTP 400. Check the API URL and provider settings, then try again."]);
+    expect(ui.lines).toContain(MAYBE_RIGHT);
+    expect(ui.lines).not.toContain(RETYPE);
+    expect(saved().config).toMatchObject({ key: "fixture-right-key", model: "fixture-chat" });
+    ui.assertConsumed();
+  });
+
+  it("can be skipped, back to the choice of AI, with nothing of it saved", async () => {
+    const { deps } = provider();
+    const ui = prompts({ choices: [6, 0, 1, 1, 0], secrets: ["fixture-wrong-key", ""], confirms: [false, true] });
+    expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(ui.lines.filter((line) => /did not accept/.test(line))).toHaveLength(1);
+    expect(loadConfig().defaultModelSelection?.instanceId).toBe("claude");
+    expect(readFileSync(configPath, "utf8")).not.toContain("fixture-wrong-key");
+    ui.assertConsumed();
+  });
+
+  it("changes nothing when setup is cancelled at the second question", async () => {
+    const original = persist({ profile: { name: "Keep" } });
+    const { deps } = provider();
+    const ui = prompts({ choices: [6, 0], secrets: ["fixture-wrong-key", new SetupCancelled()] });
+    expect(await runSetup(options, ui.io, deps)).toBe(false);
+    expect(readFileSync(configPath, "utf8")).toBe(original);
+    ui.assertConsumed();
+    expectLeaseReleased();
+  });
+
+  it("leaves a saved connection its own key and saves the new one beside it", async () => {
+    const original = { driver: "openai-compat", config: { url: "https://api.example.test/v1", key: "fixture-wrong-key" } };
+    persist({ instances: { existing: original } });
+    const { deps } = provider();
+    const ui = prompts({ choices: [7, 0], secrets: ["fixture-right-key"], confirms: [true, true] });
+    expect(await runSetup(options, ui.io, deps)).toBe(true);
+    expect(ui.lines.join("\n")).toContain("Bots on this one keep the old key.");
+    expect(loadConfig().instances?.existing).toEqual(original);
+    expect(loadConfig().defaultModelSelection?.instanceId).not.toBe("existing");
+    expect(saved().config).toMatchObject({ url: "https://api.example.test/v1", key: "fixture-right-key" });
+    ui.assertConsumed();
+  });
+
+  it.each([
+    ["the network is down", () => { throw new TypeError("fetch failed"); }],
+    ["HTTP 429", () => new Response("", { status: 429 })],
+    ["HTTP 503", () => new Response("", { status: 503 })],
+    ["HTTP 400 about something else", () => new Response("bad path", { status: 400 })],
+  ])("is not blamed when %s", async (_label, answer) => {
+    const { deps } = provider();
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(async () => answer()));
+    const ui = prompts({ choices: [6, 0, 2], secrets: ["fixture-right-key"], confirms: [false] });
+    expect(await runSetup(options, ui.io, deps)).toBe(false);
+    expect(ui.lines).toContain("Type the ID of a chat model instead?");
+    expect(ui.lines).not.toContain(RETYPE);
     ui.assertConsumed();
   });
 });

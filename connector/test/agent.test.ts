@@ -337,5 +337,12 @@ describe("the connector's connection to MausBot", () => {
     admin.sendBinary(new Uint8Array([0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
     await until(() => admin.connections.length === 2 && agent.connected);
   });
+
+  it("refuses a binary message larger than one frame after the handshake, and connects again", async () => {
+    const { admin, agent, lines } = await connected({ accepted: true });
+    admin.sendBinary(new Uint8Array(2 * 1024 * 1024));
+    await until(() => lines.includes("dropping the connection to MausBot: a message too large"));
+    await until(() => admin.connections.length === 2 && agent.connected);
+  });
 });
 

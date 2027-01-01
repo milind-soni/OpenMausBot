@@ -6,6 +6,8 @@ export declare class ControlPlaneError extends Error {
   readonly requestId: string;
   /** Server-requested delay from a Retry-After header, or 0. */
   readonly retryAfterMs: number;
+  /** This computer stopped waiting: the service may be up, and may have done what was asked. */
+  readonly timedOut: boolean;
   constructor(code: string, status?: number, requestId?: string, retryAfterMs?: number);
 }
 

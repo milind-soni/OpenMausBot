@@ -504,3 +504,23 @@ describe("working folder note", () => {
     expect(folderCard(inFolder("/projects/site", "/projects/site"))).not.toContain("This task is pinned");
   });
 });
+
+describe("working folder: Open folder", () => {
+  const folderCard = (bot: Bot) => renderToStaticMarkup(createElement(StoreProvider, null, createElement(AccessSection, { bot, derived: makeDerived(), parts: ["folder"] })));
+  const desktop = (ogb: object) => vi.stubGlobal("window", { ogb });
+
+  it("is offered beside Choose on the desktop app on this computer, for a bot with a folder of its own", () => {
+    desktop({ pickFolder: () => {}, openFolder: () => {} });
+    expect(folderCard(makeBot({ cwd: "/projects/site" }))).toContain("Open folder");
+    expect(folderCard(makeBot())).not.toContain("Open folder");
+  });
+
+  it("is left out where the folder can't be opened here", () => {
+    desktop({ pickFolder: () => {} });
+    expect(folderCard(makeBot({ cwd: "/projects/site" }))).not.toContain("Open folder");
+    desktop({ pickFolder: () => {}, openFolder: () => {}, remoteClient: { active: true } });
+    expect(folderCard(makeBot({ cwd: "/projects/site" }))).not.toContain("Open folder");
+    desktop({ pickFolder: () => {}, openFolder: () => {} });
+    expect(folderCard(makeBot({ id: "cloud:bot-1", cwd: "/projects/site" }))).not.toContain("Open folder");
+  });
+});

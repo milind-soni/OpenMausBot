@@ -158,21 +158,14 @@ export async function resolveInWorld(session: CdpSession, backendNodeId: number,
 /** Runs a function in a frame's isolated world and keeps the result as a remote object (for nodes). */
 export async function callInWorld(frames: FrameTree, frameId: string, fn: string, args: readonly unknown[] = []): Promise<{ session: CdpSession; result: RemoteObject }> {
   return frames.inWorld(frameId, async (session, contextId) => {
-    const found = await session.send<EvaluationResult>("Runtime.evaluate", { expression: "document", contextId, returnByValue: false }, { readOnly: true });
-    const documentId = found.result.objectId;
-    if (!documentId) throw new DriverError("not-found", "The frame has no document.");
-    try {
-      const result = await session.send<EvaluationResult>("Runtime.callFunctionOn", {
-        objectId: documentId,
-        functionDeclaration: fn,
-        arguments: args.map((value) => ({ value })),
-        returnByValue: false,
-      }, { readOnly: true });
-      if (result.exceptionDetails) throw new DriverError("execution", exceptionText(result.exceptionDetails));
-      return { session, result: result.result };
-    } finally {
-      void session.send("Runtime.releaseObject", { objectId: documentId }).catch(() => {});
-    }
+    const result = await session.send<EvaluationResult>("Runtime.callFunctionOn", {
+      executionContextId: contextId,
+      functionDeclaration: fn,
+      arguments: args.map((value) => ({ value })),
+      returnByValue: false,
+    }, { readOnly: true });
+    if (result.exceptionDetails) throw new DriverError("execution", exceptionText(result.exceptionDetails));
+    return { session, result: result.result };
   });
 }
 

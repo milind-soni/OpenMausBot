@@ -15,8 +15,11 @@ import {
 } from "./protocol.ts";
 import { b64u, seal, signText, unseal } from "./signed.ts";
 import type { AgentRecord, ConfigRecord, StatusRecord } from "./state.ts";
+import { HEADER_BYTES, MAX_DATA_PAYLOAD } from "./yamux.ts";
 
 const MAX_MESSAGE_BYTES = 1024 * 1024;
+/** One yamux frame: the header and the largest data payload a sender can put in one WebSocket message. */
+const MAX_FRAME_BYTES = HEADER_BYTES + MAX_DATA_PAYLOAD;
 const KEPT_REPLIES = 200;
 const UNACKED_MAX_AGE_MS = 24 * 60 * 60_000;
 const STABLE_MS = 60_000;
@@ -292,6 +295,7 @@ export class Agent {
     const bytes = bytesOf(data);
     if (bytes) {
       if (connection.phase !== "open" || !connection.mux) return this.drop(CLOSE_PROTOCOL, "a binary message before the handshake");
+      if (bytes.length > MAX_FRAME_BYTES) return this.drop(CLOSE_PROTOCOL, "a message too large");
       connection.mux.receive(bytes);
       return;
     }

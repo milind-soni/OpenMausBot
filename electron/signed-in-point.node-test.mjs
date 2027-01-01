@@ -530,3 +530,63 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.equal(reads, 7);
   owner.abort();
 });
+
+test("picker remembers Always allow for this server until the audience changes", async () => {
+  const { options, owner } = fixture();
+  const { page, botId, threadId } = options;
+  const send = page.session.fetch;
+  let onlyYou = true;
+  page.session.fetch = async (url, init) => {
+    if (init.method === "GET") return Response.json({ bots: [{ id: botId, name: "Ada", tasks: [{ threadId }] }] });
+    if (url.endsWith("/point-destination") && !JSON.parse(init.body).attachments) {
+      return Response.json({ botId, threadId, people: [], ...(onlyYou ? { onlyYou: true } : {}), name: "Ada", audience: (onlyYou ? "a" : "b").repeat(64) });
+    }
+    return send(url, init);
+  };
+  let prompts = 0;
+  const picker = await signedInPicker({ ...options, parent: {}, t: key => key, dialog: {
+    async showMessageBox() {
+      prompts++;
+      return { response: prompts === 1 ? 2 : 1 };
+    },
+  } });
+  await picker.list();
+  assert.equal(await picker.send({ botId, threadId, deliveryId: "d1", text: "first", pictures: [] }, owner.signal), true);
+  assert.equal(await picker.send({ botId, threadId, deliveryId: "d2", text: "second", pictures: [] }, owner.signal), true);
+  assert.equal(prompts, 1);
+  onlyYou = false;
+  assert.equal(await picker.send({ botId, threadId, deliveryId: "d3", text: "third", pictures: [] }, owner.signal), true);
+  assert.equal(prompts, 2);
+});
+
+test("signed-in picker exposes main chat and quiet thread metadata without leaking private fields", async () => {
+  const { options, owner } = fixture();
+  options.page.session.fetch = async () => Response.json({
+    bots: [{
+      id: "ada", name: "Ada", mainThreadId: "main-1", threadId: "selected-1", secret: true,
+      tasks: [
+        { threadId: "quiet-open", quiet: true, title: "Show and tell", messages: ["private"] },
+        { threadId: "quiet-closed", quiet: true, closedBy: { kind: "user" } },
+        { threadId: "quiet-archived", quiet: true, archivedAt: 123 },
+        { threadId: "shared-1", sharedChat: true },
+      ],
+    }],
+  });
+  const picker = await signedInPicker({ ...options, title: "Show and tell" });
+  assert.deepEqual(await picker.list(), [{
+    id: "ada", name: "Ada", mainThreadId: "main-1", threadId: "selected-1",
+    tasks: [
+      { threadId: "quiet-open", quiet: true },
+      { threadId: "quiet-closed", quiet: true, closed: true },
+      { threadId: "quiet-archived", quiet: true, archived: true },
+      { threadId: "shared-1", sharedChat: true },
+    ],
+  }]);
+  const delivery = new AbortController();
+  const mainTarget = await picker.target("ada", "main-1", delivery.signal);
+  const quietTarget = await picker.target("ada", "quiet-open", delivery.signal);
+  assert.ok(mainTarget && !mainTarget.signal.aborted);
+  assert.ok(quietTarget && !quietTarget.signal.aborted);
+  assert.equal(await picker.target("ada", "unlisted", delivery.signal), null);
+  owner.abort();
+});

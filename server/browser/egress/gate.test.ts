@@ -7,7 +7,7 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { LinkOpened } from "../../../electron/device-link-protocol.mjs";
-import { familiesInTurn, gateChromeFlags, openGate, resolveTarget, type EgressGate, type GateTarget } from "./gate.ts";
+import { connectChecked, familiesInTurn, gateChromeFlags, openGate, resolveTarget, type EgressGate, type GateTarget } from "./gate.ts";
 import { ownAddresses, refusalFor, type EgressRules, type Refusal } from "./policy.ts";
 
 // A public IPv4 address this machine holds, which no private range covers.
@@ -88,6 +88,58 @@ const domainTarget = (host: string, port: number) => {
   target.writeUInt16BE(port, 2 + name.length);
   return target;
 };
+
+describe("browser connection deadlines", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  function pending() {
+    vi.useFakeTimers();
+    vi.spyOn(NodeNet.Socket.prototype, "connect").mockImplementation(function (this: NodeNet.Socket) { return this; });
+    const client = new NodeNet.Socket();
+    const attempts: NodeNet.Socket[] = [];
+    const result = connectChecked(443, [
+      { family: 6, address: "2001:db8::1" }, { family: 4, address: "192.0.2.1" },
+    ], socket => { attempts.push(socket); return socket; }, client);
+    const status = vi.fn();
+    void result.then(() => status("connected"), () => status("failed"));
+    return { client, attempts, result, status };
+  }
+
+  it("ends unanswered connection attempts before a frame exhausts the page load budget", async () => {
+    const { client, attempts, result, status } = pending();
+    try {
+      await vi.advanceTimersByTimeAsync(24_000);
+      expect(attempts).toHaveLength(2);
+      expect(status).toHaveBeenCalledWith("failed");
+      await expect(result).rejects.toThrow("connect timed out");
+      expect(attempts.every(socket => socket.destroyed)).toBe(true);
+      expect(client.listenerCount("close")).toBe(0);
+    } finally {
+      client.destroy();
+    }
+  });
+
+  it("keeps a successful connection open through a long response", async () => {
+    const { client, attempts, result, status } = pending();
+    try {
+      await vi.advanceTimersByTimeAsync(7_000);
+      expect(status).not.toHaveBeenCalled();
+      const winner = attempts[1]!;
+      winner.emit("connect");
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(await result).toBe(winner);
+      expect(attempts[0]!.destroyed).toBe(true);
+      expect(winner.destroyed).toBe(false);
+      expect(client.listenerCount("close")).toBe(0);
+    } finally {
+      for (const socket of attempts) socket.destroy();
+      client.destroy();
+    }
+  });
+});
 
 describe("egress gate", () => {
   it("refuses loopback and private targets, by address or by name, and reports each", async () => {

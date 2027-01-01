@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { SettingsLook } from "./SettingsPrimitives";
 
 const fixture = vi.hoisted(() => ({
   localComputer: { available: false, message: "Accessibility required; grant access in System Settings" } as DesktopCapabilities["localComputer"],
@@ -24,6 +25,7 @@ describe("Mac local computer status", () => {
     expect(markup).not.toContain("Open Screen Recording Settings");
     expect(markup).toContain("Driver detail");
     expect(markup).toContain(">Not now</button>");
+    expect(markup).toContain(">Don&#x27;t ask again</button>");
   });
 
   it("does not turn a missing reason into a claimed permission diagnosis", () => {
@@ -66,5 +68,21 @@ describe("Mac local computer status", () => {
     const openAll = vi.fn(async () => {});
     await fresh.openMacControlSettings(openAll);
     expect(openAll.mock.calls).toEqual([["accessibility"], ["screen"]]);
+  });
+
+  it("hides the card outside Settings and offers re-enabling inside Settings when prompts are turned off", () => {
+    fixture.localComputer = {
+      available: false,
+      status: "unavailable",
+      reasonCode: "permission-prompts-disabled",
+      message: "macOS Accessibility and Screen Recording permission prompts are turned off in Settings.",
+    } as DesktopCapabilities["localComputer"];
+    expect(renderToStaticMarkup(createElement(MacLocalControl))).toBe("");
+    const inSettings = renderToStaticMarkup(
+      createElement(SettingsLook.Provider, { value: true }, createElement(MacLocalControl)),
+    );
+    expect(inSettings).toContain("macOS permission prompts are off");
+    expect(inSettings).toContain("Turn back on");
+    expect(inSettings).not.toContain("Allow control of this computer");
   });
 });

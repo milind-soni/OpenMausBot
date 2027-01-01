@@ -83,13 +83,9 @@ export class Mouse {
     });
   }
 
-  /** Moves, then presses and releases `clickCount` times (a double click is two clicks counted 1 and 2). */
-  async click(x: number, y: number, { button = "left", clickCount = 1 }: { button?: MouseButton; clickCount?: number } = {}): Promise<void> {
-    await this.move(x, y);
-    for (let count = 1; count <= clickCount; count++) {
-      await this.down({ button, clickCount: count });
-      await this.up({ button, clickCount: count });
-    }
+  async clickHere(button: MouseButton, clickCount: number): Promise<void> {
+    await this.down({ button, clickCount });
+    await this.up({ button, clickCount });
   }
 
   async wheel(deltaX: number, deltaY: number): Promise<void> {

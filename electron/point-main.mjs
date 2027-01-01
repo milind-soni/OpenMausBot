@@ -97,9 +97,13 @@ export function pointerHelperPath({ packaged, resourcesPath, build }) {
  * reply, in the person's browser.
  */
 export function createPointAndAsk({ BrowserWindow, screen, request, origin, available, cloudPage = null, paired = null, helperPath, isTrusted, openAccessibility, openScreenRecording = () => false, openExternal = () => {}, openLink = () => {}, spawn = spawnProcess, ownerPid = process.pid,
-  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {} }) {
-  let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
+  t = nativeText.englishText.t, log = () => {}, setTimer = setTimeout, clearTimer = clearTimeout, now = Date.now, env = process.env, packaged = true, tmpdir = os.tmpdir(), localVoice = null, speech = null, voiceInUse = () => false, changed = () => {}, permissionPromptsDisabled = () => false }) {
+  let flag = false, known = false, runs = false, accessibility = false, screenRecording = false, askedScreen = false, sentAsked = null, flagTimer = null, flagTries = 0, accessWatch = null, closed = false;
   let look = { accent: "#1084fe", dark: false, bot: "" }, pictures = null, swept = false, captures = 0, cardWindow = null;
+  function sendAccess(asked = askedScreen || permissionPromptsDisabled()) {
+    sentAsked = asked;
+    card.send("point-card:access", { screenRecording, asked });
+  }
   /** This side's own number for each capture: the helper counts again from 1 each time it starts. */
   const numbers = new Map();
   const devArgs = pointerDevArgs(env, packaged);
@@ -128,6 +132,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         };
         helper.send("look", look);
       } else if (channel === "point-card:allow-screen") {
+        if (permissionPromptsDisabled()) return;
         askedScreen = true;
         helper.send("ask-screen-access");
       } else if (channel === "point-card:voice-cancel") {
@@ -155,7 +160,11 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     helper: { send: (type, fields) => helper.send(type, fields) }, speech, voice: localVoice, voiceInUse, tmpdir, ownerPid, log, setTimer, clearTimer,
     stop: () => t("native.point.stopRecording"),
     // Asked as a picture's Allow asks: macOS's own dialog once, then its pane; a grant starts a fresh helper.
-    noScreenAccess: () => { askedScreen = true; helper.send("ask-screen-access"); },
+    noScreenAccess: () => {
+      if (permissionPromptsDisabled()) return;
+      askedScreen = true;
+      helper.send("ask-screen-access");
+    },
     deliver: (made) => {
       if (!active()) return;
       const id = ++captures;
@@ -192,7 +201,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
         case "ready":
           accessibility = event.accessibility;
           screenRecording = event.screenRecording;
-          card.send("point-card:access", { screenRecording, asked: askedScreen });
+          sendAccess();
           break;
         case "access":
           accessibility = event.accessibility;
@@ -200,13 +209,14 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           break;
         case "screen-access":
           screenRecording = event.screenRecording;
-          card.send("point-card:access", { screenRecording, asked: true });
+          sendAccess(true);
           // macOS asks only once: after a no, its pane in System Settings is the only way to grant it.
-          if (!screenRecording) openScreenRecording();
+          if (!screenRecording && !permissionPromptsDisabled()) openScreenRecording();
           // A running helper may not see a new grant: a fresh one does.
           if (screenRecording) helper.restart();
           break;
         case "capture": {
+          if (sentAsked !== null && (askedScreen || permissionPromptsDisabled()) !== sentAsked) sendAccess();
           const id = ++captures;
           numbers.set(event.id, id);
           voice?.captured(event, id);
@@ -218,7 +228,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           numbers.delete(event.id);
           const bytes = event.file && pictures ? takePicture(event.file, pictures) : null;
           if (id === undefined) break;
-          route.picture(bytes ? { id, bytes, width: event.width, height: event.height } : { id, error: event.error ?? "failed", asked: askedScreen });
+          route.picture(bytes ? { id, bytes, width: event.width, height: event.height } : { id, error: event.error ?? "failed", asked: askedScreen || permissionPromptsDisabled() });
           break;
         }
         case "escape":
@@ -231,6 +241,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
           recording.toggle();
           break;
         case "allow":
+          if (permissionPromptsDisabled()) break;
           openAccessibility();
           watchAccess();
           break;
@@ -255,7 +266,7 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
   }
 
   function apply() {
-    const on = !closed && known && flag && available();
+    const on = !closed && known && flag && available() && !(permissionPromptsDisabled() && !isTrusted());
     // The app's menu offers "Point at something" only while Show and tell runs.
     if (on !== runs) { runs = on; changed(); }
     if (on) {
@@ -342,6 +353,11 @@ export function createPointAndAsk({ BrowserWindow, screen, request, origin, avai
     },
     /** Re-read the local flag when this Mac becomes home again. */
     refresh: reread,
+    /** Sync helper lifecycle and popup Screen Recording prompt visibility after the macOS opt-out changes. */
+    syncPermissionPrompts() {
+      apply();
+      if (runs && sentAsked !== null && (askedScreen || permissionPromptsDisabled()) !== sentAsked) sendAccess();
+    },
     /** Another shortcut took the keys (the talk shortcut): a hold going on ends without opening anything. */
     cancel: () => void helper.send("cancel"),
     /** Whether the app's menu offers "Point at something". */

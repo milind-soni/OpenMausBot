@@ -11,13 +11,15 @@ function label(value) {
 
 function snapshot(server, id, threadId, data, direct) {
   if (data.paired !== undefined && data.paired !== true) throw new Error("Invalid pairing");
+  if (data.onlyYou !== undefined && data.onlyYou !== true) throw new Error("Invalid audience");
   const connection = data.paired ? { paired: true } : {};
+  const sole = data.onlyYou === true ? { onlyYou: true } : {};
   if (direct) {
     if (data.botId !== id || data.threadId !== threadId || !Array.isArray(data.people) ||
         typeof data.audience !== "string" || !/^[a-f0-9]{64}$/.test(data.audience)) throw new Error("Missing speech audience");
     const people = data.people.map(person => person.name
       ? label(person.name) + " (" + label(person.email) + ")" : label(person.email));
-    const detail = { ...connection, direct: true, server, room: label(data.name), threadId: data.title
+    const detail = { ...connection, ...sole, direct: true, server, room: label(data.name), threadId: data.title
       ? label(data.title) + " (" + label(threadId) + ")" : label(threadId), members: [], people };
     return { detail, audience: data.audience, key: JSON.stringify([detail, data.audience]) };
   }
@@ -40,13 +42,24 @@ export function createRoomSpeechConsent(options) {
   return createConsent(options, false);
 }
 
-export function createPointConsent({ paired, signedIn, parent, dialog, t, stop, attempts = {} }) {
+/** Stable key for remembered Show and tell consent: changes if server, origin, pairing or readers change. */
+function pointRememberKey(origin, detail) {
+  return JSON.stringify([Boolean(detail.paired), origin, detail.server, detail.onlyYou === true, detail.members, detail.people]);
+}
+
+export function createPointConsent({ paired, signedIn, parent, dialog, t, stop, attempts = {}, remember }) {
   if (Boolean(paired) === Boolean(signedIn)) throw new Error("Expected one capture destination");
   const transport = paired ?? signedIn;
+  const canRemember = (detail) => Boolean(remember) && (detail.onlyYou === true || detail.people.length > 0);
   const gate = createConsent({
     paired, signedIn, stop,
     fetch: (url, init) => transport.fetch(url, init),
-    confirm: (detail, signal) => confirmDestination(dialog, parent, t, detail, signal, true),
+    confirm: (detail, signal) => {
+      const key = canRemember(detail) ? pointRememberKey(transport.origin, detail) : null;
+      if (key && remember.has(key)) return true;
+      return confirmDestination(dialog, parent, t, detail, signal, true, { allowServer: canRemember(detail) });
+    },
+    onAlways: remember ? (detail) => { if (canRemember(detail)) remember.add(pointRememberKey(transport.origin, detail)); } : undefined,
   }, true);
 
   // Main owns the draft and transport. No bytes or callbacks cross into the paired page.
@@ -81,7 +94,7 @@ export function createPointConsent({ paired, signedIn, parent, dialog, t, stop, 
   return { ...gate, send };
 }
 
-function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
+function createConsent({ fetch, paired, signedIn, confirm, onAlways, stop }, point) {
   let cancel;
   async function begin(page, id, threadId, callId, meetingId) {
     cancel?.();
@@ -134,7 +147,8 @@ function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
         close();
         return false;
       }
-      if (!current() || await confirm(original.detail, signal) !== true || !await check()) {
+      const decision = current() ? await confirm(original.detail, signal) : false;
+      if ((decision !== true && decision !== "always") || !await check()) {
         close();
         return null;
       }
@@ -142,6 +156,7 @@ function createConsent({ fetch, paired, signedIn, confirm, stop }, point) {
         close();
         return null;
       }
+      if (decision === "always") onAlways?.(original.detail);
       approved = true;
       if (point) {
         let taken = false;
@@ -168,12 +183,13 @@ export function confirmRoomSpeech(dialog, parent, t, destination, signal) {
   return confirmDestination(dialog, parent, t, destination, signal, false);
 }
 
-function readerLines(t, { members, people }) {
+function readerLines(t, { members, people, onlyYou }) {
   const names = [...members, ...people];
-  return names.length ? names.map(name => "• " + name) : [t("native.directSpeech.readersUnknown")];
+  if (names.length) return names.map(name => "• " + name);
+  return [onlyYou === true ? "• " + t("native.directSpeech.onlyYou") : t("native.directSpeech.readersUnknown")];
 }
 
-async function confirmDestination(dialog, parent, t, destination, signal, point) {
+async function confirmDestination(dialog, parent, t, destination, signal, point, { allowServer = false } = {}) {
   if (signal.aborted || !parent || parent.isDestroyed?.()) return false;
   const { server, room, threadId } = destination;
   const ask = point ? "native.pointConsent.ask" : destination.direct ? "native.directSpeech.ask" : "native.roomSpeech.ask";
@@ -185,12 +201,19 @@ async function confirmDestination(dialog, parent, t, destination, signal, point)
     t(where, { server, room, threadId }),
     ...readerLines(t, destination),
   ].join("\n");
+  const buttons = [
+    t("native.common.cancel"),
+    t(point ? "native.pointConsent.allow" : "native.roomSpeech.allow"),
+    ...(point && allowServer ? [t("native.pointConsent.allowServer")] : []),
+  ];
   const { response } = await dialog.showMessageBox(parent, {
     type: "question", message: t(ask), detail, signal,
-    buttons: [t("native.common.cancel"), t(point ? "native.pointConsent.allow" : "native.roomSpeech.allow")],
+    buttons,
     defaultId: 0, cancelId: 0,
   });
-  return response === 1 && !signal.aborted;
+  if (signal.aborted) return false;
+  if (point && allowServer && response === 2) return "always";
+  return response === 1;
 }
 
 export function createQuickAskConsent({ page, paired, signedIn, fetch, approve, dialog, parent, t }) {

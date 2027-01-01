@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { approvalModeFor, modelSwitchNeedsAsk, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { writeFileAtomic } from "../atomic.ts";
 import { recoveryCapabilityError, withOfferedReasoning } from "../automatic-recovery.ts";
+import { noticeTool } from "../chat-notices.ts";
 import type { InstanceConfigMap, ProviderAdapter, RuntimeEvent } from "../contracts.ts";
 import { readyToRun, signedOut as statusSignedOut, type DefaultSelectionContext, type SelectableInstance } from "../default-model-selection.ts";
 import { engineFailureKind } from "../drivers/engine-errors.ts";
@@ -102,7 +103,7 @@ export interface LimitTakeoverDeps {
   now?(): number;
 }
 
-interface SavedHolds { models?: Record<string, HeldModel>; signedOut?: Record<string, number> }
+interface SavedHolds { models?: Record<string, HeldModel>; signedOut?: Record<string, number>; refusals?: Record<string, string> }
 
 /** A turn its AI stopped for want of a sign-in. ACP engines stop an account out of credit or with no active plan as
  * "auth_required" too; signing in again fixes neither, so those words are no sign-out. */
@@ -118,8 +119,10 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   const heldModels = new Map<string, HeldModel>();
   /** Each signed-out AI and when it last refused a turn for that. */
   const signedOut = new Map<string, number>();
-  /** What each thread's turn said in its last setup error, until that turn ends. */
-  const setupSaid = new Map<string, string>();
+  /** Of those, each that is signed in and refused the account, with the refusal's words: signing in again does not fix it. */
+  const refusals = new Map<string, string>();
+  /** Each thread's last setup error, until that turn ends. */
+  const setupSaid = new Map<string, Extract<RuntimeEvent, { type: "runtime.error" }>>();
   const modelKey = (selection: ModelSelection) => `${selection.instanceId}\u0000${selection.model}`;
   /** The AI and model one of those ids names. */
   const selectionOfKey = (key: string): ModelSelection => {
@@ -145,6 +148,9 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     for (const [instanceId, at] of Object.entries(saved?.signedOut ?? {})) {
       if (Number.isFinite(at) && at > now() - SIGNED_OUT_STRETCH_MS) signedOut.set(instanceId, at);
     }
+    for (const [instanceId, words] of Object.entries(saved?.refusals ?? {})) {
+      if (signedOut.has(instanceId) && typeof words === "string") refusals.set(instanceId, words);
+    }
     prune();
   };
 
@@ -165,7 +171,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
   const save = (): void => {
     prune();
     if (!deps.holdsFile) return;
-    const holds: SavedHolds = { models: Object.fromEntries(heldModels), signedOut: Object.fromEntries(signedOut) };
+    const holds: SavedHolds = { models: Object.fromEntries(heldModels), signedOut: Object.fromEntries(signedOut), refusals: Object.fromEntries(refusals) };
     try {
       writeFileAtomic(deps.holdsFile, JSON.stringify(holds), { mode: 0o600 });
     } catch (error) {
@@ -221,9 +227,12 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     return at !== undefined && (now() - at < SIGNED_OUT_RECHECK_MS || deps.signedOutNow?.(instanceId) === true);
   };
 
-  const noteSignedOut = (instanceId: string): void => {
+  const noteSignedOut = (instanceId: string, refusal?: string): void => {
     const first = !signedOut.has(instanceId);
     signedOut.set(instanceId, now());
+    if (refusal) refusals.set(instanceId, redactSecretsInText(refusal));
+    // The account was refused and now the AI is signed out: that is news, not the same stretch.
+    else if (refusals.delete(instanceId)) notices.endedEverywhere(signedOutKey(instanceId));
     save();
     if (first) deps.signedOutNoticed?.(instanceId);
   };
@@ -233,6 +242,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     const heldAt = signedOut.get(instanceId);
     if (checkedSince !== undefined && heldAt !== undefined && heldAt >= checkedSince) return false;
     if (!signedOut.delete(instanceId)) return true;
+    refusals.delete(instanceId);
     save();
     notices.endedEverywhere(signedOutKey(instanceId));
     return true;
@@ -309,7 +319,8 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     ? `${deps.engineName(from.instanceId)} ${from.model}` : deps.engineName(from.instanceId));
 
   /** Once for this stretch of `from`'s limit or sign-out, and for a sign-out again every SIGNED_OUT_REPEAT_MS: which AI carries
-   * on for `bot` meanwhile, or that it waits. The words told, or null when there is nothing to say now.
+   * on for `bot` meanwhile, or that it waits. The words told, or null when there is nothing to say now, or when they are
+   * a refused account's own, which its failed turn shows already.
    * Security invariant: on a team it never names the other bots that wait, which its reader may not know of; the stopped
    * turn's own line says what a person there can do. */
   const tell = (bot: Bot, from: ModelSelection, facts: { resetsAt?: number; scope?: TakeoverScope; backup?: ModelSelection }): string | null => {
@@ -319,6 +330,11 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     const first = notices.first(bot.id, limitedKey(from, scope), signOut ? now() + SIGNED_OUT_STRETCH_MS : facts.resetsAt);
     const scheduled = signOut && notices.due(EVERY_BOT, limitedKey(from, scope), SIGNED_OUT_REPEAT_MS);
     if (!first && !scheduled) return null;
+    const refusal = signOut ? refusals.get(from.instanceId) : undefined;
+    if (refusal) {
+      deps.tell(bot, refusal);
+      return null;
+    }
     const backup = facts.backup ? { backup: label(facts.backup, from) } : {};
     const stuck = signOut && !facts.backup ? (deps.botsOn?.(from.instanceId) ?? []).filter((one) => backups(one.id, one.modelSelection, "signed-out", approvalModeFor(one)).length === 0).map((one) => one.name) : [];
     const text = signOut ? signedOutNoticeText({ engine: refusedName(from, scope), bot: bot.name, where: deps.where ?? "on this computer", cloud: deps.cloud === true, ...(deps.team ? { team: deps.team } : {}), ...backup, ...(stuck.length ? { stuck } : {}) })
@@ -387,6 +403,10 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
 
   function carryOnRows(bot: Bot, from: ModelSelection, to: ModelSelection, facts: { scope: TakeoverScope; resetsAt?: number }): CarriedOnRow[] {
     const told = tell(bot, from, { ...facts, backup: to });
+    if (facts.scope === "signed-out" && refusals.has(from.instanceId)) {
+      const row = noticeTool("chat.notice.backupAccountRefused", { from: refusedName(from, facts.scope), to: label(to, from) }, { ok: true });
+      return [{ ...row, name: `recovery: ${row.name}` }];
+    }
     const line = facts.scope === "signed-out" ? signedOutLine(refusedName(from, facts.scope), label(to, from))
       : failoverLine(refusedName(from, facts.scope), label(to, from), facts.resetsAt);
     return [{ name: `recovery: ${line}`, ok: true, ...(facts.scope === "signed-out" ? { nameCode: "chat.notice.failoverSignedOut", nameParams: { from: refusedName(from, facts.scope), to: label(to, from) } } : {}) }, ...(told && facts.scope === "signed-out" ? [{ name: `notice: ${told}`, ok: true, setup: true }] : [])];
@@ -422,7 +442,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
     /** Every runtime event of a bot's thread, with the model its turn ran on: a model's own limit holds that model, a
      * refused sign-in holds the AI, and a turn that works ends what held it. */
     noteRuntimeEvent(botId: string, selection: ModelSelection | undefined, event: RuntimeEvent): void {
-      if (event.type === "runtime.error" && event.setup) setupSaid.set(event.threadId, event.message);
+      if (event.type === "runtime.error" && event.setup) setupSaid.set(event.threadId, event);
       const said = event.type === "turn.completed" || event.type === "session.exited" ? setupSaid.get(event.threadId) : undefined;
       if (said !== undefined) setupSaid.delete(event.threadId);
       if (!selection) return;
@@ -432,7 +452,7 @@ export function createLimitTakeover(deps: LimitTakeoverDeps) {
       }
       // ACP answers a stopped prompt as a completed turn, so only a turn that was not stopped says the model works.
       else if (event.type === "turn.completed" && event.ok && event.stopReason !== "cancelled") worked(botId, selection);
-      else if (event.type === "turn.completed" && signedOutStop(event.stopReason, said)) noteSignedOut(selection.instanceId);
+      else if (event.type === "turn.completed" && signedOutStop(event.stopReason, said?.message)) noteSignedOut(selection.instanceId, said?.accountRefused ? (said.shared ?? said).message : undefined);
     },
     tell,
     moved,

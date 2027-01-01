@@ -2,6 +2,7 @@ export interface PromptTokenUsage {
   input: number;
   output: number;
   cachedInput?: number;
+  reasoning?: number;
 }
 
 /** The token usage a prompt reply reports: opencode 1.18.18 at the result root, grok and gemini under `_meta`. */

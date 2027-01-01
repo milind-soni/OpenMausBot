@@ -24,7 +24,7 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
     options: event.choices?.length ? event.choices : permission ? ["Allow", "Deny"] : [],
     requestId: event.requestId,
     requestType: permission ? "permission" : "question",
-    tool: permission ? event.tool : undefined,
+    tool: permission || event.tool === "mcp" || event.tool?.startsWith("mcp__") ? event.tool : undefined,
     questionRequest: questions
       ? { version: 1, questions, ...(event.origin === "output" ? { origin: "output" as const } : {}), ...(event.declinable ? { declinable: true as const } : {}) }
       : undefined,

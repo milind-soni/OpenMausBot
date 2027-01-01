@@ -62,12 +62,12 @@ describe("a move's check of a big workspace", () => {
   // Building the large workspace took 154 s on a loaded Windows runner.
   beforeAll(() => { ({ store: base, threads } = bigWorkspace()); }, hostTimeout(120_000));
 
-  it("lists the attachments only from rows that name one, as reading every row does", () => {
+  it("lists the attachments only from rows that name one, as reading every row does", async () => {
     const full = new Set<string>();
     for (const threadId of threads) for (const row of base.messagesFor(threadId)) for (const name of attachmentNames(row, DATA_DIR)) full.add(name);
     expect(full.size).toBe(BOTS * TASKS * (ROWS / 4));
-    expect(attachmentNamesOf(new Set(threads), DATA_DIR)).toEqual(full);
-    expect(attachmentNamesOf(new Set(threads.slice(0, 1)), DATA_DIR).size).toBe(ROWS / 4);
+    expect(await attachmentNamesOf(new Set(threads), DATA_DIR)).toEqual(full);
+    expect((await attachmentNamesOf(new Set(threads.slice(0, 1)), DATA_DIR)).size).toBe(ROWS / 4);
   });
 
   it("reads a conversation's ids and path as the store does, rows stored without a parent included", () => {

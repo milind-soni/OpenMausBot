@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import { capToolListResult } from "../tool-count-limit.ts";
+import { agentBrowserSelector } from "./agent-selector.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 import { CHROME_BROWSER_SYSTEM_PROMPT } from "./prompt.ts";
 import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "../browser-engine.ts";
@@ -413,7 +414,7 @@ describe("a script's answer", () => {
 });
 
 describe("text selectors", () => {
-  it("reads text= and tag:has-text() on agent-browser as the XPath they name, which it takes as a selector", async () => {
+  it("preserves pointer labels until the runtime selects a driver and keeps the agent-browser XPath translation", async () => {
     const { run, calls } = engine(false);
     const { result, text } = await run(`
       await page.click("text=Next");
@@ -423,7 +424,9 @@ describe("text selectors", () => {
       await page.wait({ target: "text=Done", timeoutMs: 1000 });
       await page.click("css=#go");`, { view: false });
     expect(result.isError, text).toBeUndefined();
-    const selectors = calls.map(([, args]) => args.selector ?? args.text);
+    const raw = calls.map(([, args]) => args.selector ?? args.text);
+    expect(raw.slice(0, 3)).toEqual(["text=Next", 'text="Save it"', "a.pager:has-text('Next')"]);
+    const selectors = raw.map(value => typeof value === "string" ? agentBrowserSelector(value) : value);
     const shown = `[not(ancestor-or-self::*[@hidden or @aria-hidden="true" or contains(translate(@style, " ", ""), "display:none")])]`;
     const lower = (needle: string) => `contains(translate(normalize-space(.), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"), ${needle})`;
     // The innermost shown element whose text holds it, in any case; quoted, exactly.

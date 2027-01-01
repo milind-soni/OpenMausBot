@@ -3,7 +3,7 @@ import { BUILT_IN_BROWSER_SYSTEM_PROMPT } from "./browser-engine.ts";
 import { SANDBOX_STEPS_URL } from "./browser/chrome/host-setup.ts";
 import { SCRIPT_TOOL } from "./browser/script-tool.ts";
 import { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser-runtime.ts";
-import { aroundBrowserRefusal, daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, withoutLifecycle } from "./browser-tool-shape.ts";
+import { aroundBrowserRefusal, daemonSocketTimeout, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, FLOWS_UNAVAILABLE, HARNESS_OWNED_BROWSER_PARAMS, parsePageState, READ_OPEN_PAGE_ONLY, readsAroundBrowser, sanitizeUrl, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, navigationResult, timedOutNavigation, verifiedBrowserNavigation, withoutLifecycle } from "./browser-tool-shape.ts";
 
 const snapshotTool = {
   name: "agent_browser_snapshot",
@@ -22,6 +22,56 @@ const snapshotTool = {
 };
 
 describe("browser tool shaping", () => {
+  it("only recovers a full load timeout reported by the engine on a web address", () => {
+    const args = { url: "https://example.org" };
+    const error = "Timed out after 25000ms waiting for load state 'load'";
+    const failure = (text: string) => ({ isError: true, structuredContent: { response: { success: false, error: text } } });
+    expect(timedOutNavigation(args, failure(error))).toEqual({ url: "https://example.org/", timeoutMs: 25_000 });
+    expect(timedOutNavigation(args, { isError: true, content: [{ type: "text", text: error }] })).toBeNull();
+    expect(timedOutNavigation(args, failure("Navigation failed: " + error))).toBeNull();
+    expect(timedOutNavigation(args, failure(error.replace("'load'", "'networkidle'")))).toBeNull();
+    expect(timedOutNavigation(args, { ...failure(error), isError: false })).toBeNull();
+    for (const url of ["about:blank", "file:///data", "https://someone@example.org", "broken"]) {
+      expect(timedOutNavigation({ url }, failure(error))).toBeNull();
+    }
+  });
+
+  it("only follows a stalled renderer when the engine kept the original tab", () => {
+    const args = { url: "https://example.org" };
+    const error = "page_wedged: the active tab stopped responding";
+    const evidence = { replaced: false, targetId: "original" };
+    const message = (data: unknown, code = "page_wedged", reason = error) => ({
+      isError: true, structuredContent: { response: { success: false, code, error: reason, data } },
+    });
+    expect(timedOutNavigation(args, message(evidence), 10)).toEqual({
+      url: "https://example.org/", timeoutMs: 0, stalled: { tab: "original", startedAt: 10 },
+    });
+    expect(timedOutNavigation(args, message(evidence))).toBeNull();
+    expect(timedOutNavigation(args, message(evidence, "error"), 10)).toBeNull();
+    expect(timedOutNavigation(args, message(evidence, "page_wedged", "Navigation failed"), 10)).toBeNull();
+    for (const data of [null, { targetId: "original" }, { replaced: false }, { ...evidence, replaced: true }, { ...evidence, newTargetId: "other" }]) {
+      expect(timedOutNavigation(args, message(data), 10)).toBeNull();
+    }
+  });
+
+  it("requires a fresh snapshot of the exact document to accept incomplete navigation", () => {
+    const url = "https://example.org/ready";
+    const snapshot = (origin: string, text: string) => ({
+      structuredContent: { response: { success: true, data: { origin, refs: { e1: { role: "button", name: "Check" } } } } }, content: [{ type: "text", text }],
+    });
+    const tree = '- button "Check" [ref=e1]';
+    const failure = { isError: true, content: [{ type: "text", text: "Timed out" }] };
+    expect(navigationResult({ url }, failure, snapshot("https://example.org/other", tree), url)).toBe(failure);
+    expect(navigationResult({ url }, failure, { ...snapshot(url, tree), isError: true }, url)).toBe(failure);
+    expect(verifiedBrowserNavigation({ url }, snapshot(url, tree), url)).toBe(true);
+    for (const origin of ["about:blank", "https://example.org/previous", "https://example.net/ready"]) {
+      expect(verifiedBrowserNavigation({ url }, snapshot(origin, tree), url)).toBe(false);
+    }
+    expect(verifiedBrowserNavigation({ url }, snapshot(url, "(empty page)"), url)).toBe(false);
+    expect(verifiedBrowserNavigation({ url }, snapshot(url, '- text "Fake [ref=e2]"'), url)).toBe(false);
+    expect(verifiedBrowserNavigation({ url }, { content: snapshot(url, tree).content }, url)).toBe(false);
+  });
+
   it("removes every harness-owned parameter from advertised schemas and keeps the tool's own", () => {
     const slim = slimBrowserToolList({ tools: [snapshotTool, { name: "agent_browser_close" }], nextCursor: "x" }) as { tools: Array<typeof snapshotTool>; nextCursor: string };
     expect(slim.nextCursor).toBe("x");
@@ -131,6 +181,44 @@ describe("browser tool shaping", () => {
     } finally {
       Object.defineProperty(process, "platform", { value: platform });
     }
+  });
+
+  it("keeps late row hints without cutting a ref, and leaves ordinary tool output alone", () => {
+    const start = '- link "Top" [ref=e1]';
+    const end = '  - button "Open" [disabled, ref=e113] hint="in:Birch"';
+    const text = [start, ...Array<string>(1_150).fill('- text: Previous invoices'), '- row "Birch"', end].join("\n");
+    const result = { content: [{ type: "text", text }] };
+    const shape = (toolName: string) => (shapeBrowserToolResult(result, { toolName, budget: 4_000 }) as typeof result).content[0]!.text;
+    for (const toolName of ["agent_browser_snapshot", "agent_browser_open"]) {
+      const shaped = shape(toolName);
+      expect(shaped.length).toBeLessThan(4_600);
+      expect(shaped).toContain(start);
+      expect(shaped).toContain('- row "Birch"\n' + end);
+      expect(shaped).toContain("TRUNCATED by OpenMausBot");
+    }
+    expect(shape("agent_browser_get_text")).not.toContain(end);
+  });
+
+  it("adds the last section of a dense snapshot without losing any previously shown refs", () => {
+    const links = Array.from({ length: 1_200 }, (_, i) => `- link "Invoice ${i}" [ref=e${i + 1}]`);
+    const footer = '- heading "Footer" [level=2, ref=e1201]\n- button "Finish" [ref=e1202] hint="in:Footer"';
+    const result = { content: [{ type: "text", text: links.join("\n") + "\n" + footer }] };
+    const shape = (toolName: string) => (shapeBrowserToolResult(result, { toolName }) as typeof result).content[0]!.text;
+    const refs = (tree: string) => new Set(tree.match(/\bref=e\d+\]/gu));
+    const previous = refs(shape("agent_browser_get_text"));
+    const snapshot = shape("agent_browser_snapshot");
+    expect(snapshot).toContain(footer);
+    expect(snapshot).toContain("lines omitted");
+    expect(snapshot.length).toBeLessThan(DEFAULT_BROWSER_RESULT_BUDGET + 600);
+    const shown = refs(snapshot);
+    expect([...previous].filter(ref => !shown.has(ref))).toEqual([]);
+  });
+
+  it("keeps the usual text window when the initial lines already contain every ref", () => {
+    const text = '- button "First" [ref=e1]\n' + "- text: Notices\n".repeat(1_200);
+    const result = { content: [{ type: "text", text }] };
+    const shaped = shapeBrowserToolResult(result, { toolName: "agent_browser_snapshot", budget: 1_500 }) as typeof result;
+    expect(shaped.content[0]!.text).not.toContain("(lines omitted)");
   });
 
   it("cuts oversized text to the budget and says how to narrow the next call", () => {

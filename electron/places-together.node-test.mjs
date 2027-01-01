@@ -5,7 +5,7 @@ import test from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
-import { botRow, botRows, PREVIEW_MAX, previewOf, CLOUD_EVERY_MS, createPlacesTogether, FRESH_MS, installPlacesTogether, LOOK_EVERY_MS, OPEN_WAIT_MS, makesNewBots, NEW_BOT_ACK_MS, NEW_BOT_WAIT_MS, otherHome, readyAis } from "./places-together.mjs";
+import { AVATAR_PICTURE_MAX_BYTES, botRow, botRows, PREVIEW_MAX, previewOf, CLOUD_EVERY_MS, createPlacesTogether, FRESH_MS, installPlacesTogether, LOOK_EVERY_MS, OPEN_WAIT_MS, makesNewBots, NEW_BOT_ACK_MS, NEW_BOT_WAIT_MS, otherHome, readyAis } from "./places-together.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CLOUD = "https://mine.cloud.test";
@@ -741,5 +741,137 @@ test("the preload forgets a new bot nobody listened for: when main says so, and 
   late.api.placesTogether.onNewBot(() => { made += 1; });
   assert.equal(made, 0, "a page that starts listening later, such as after a sign-in, makes no bot");
   assert.deepEqual(late.invoked, []);
+});
+
+test("both directions carry bounded raster avatar pictures and framing without leaking attachment paths", async () => {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const jpegBytes = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const bytesResponse = (bytes, status = 200, headers = {}) => ({
+    ok: status < 400, status,
+    headers: { get: (name) => headers[name.toLowerCase()] ?? String(bytes.byteLength) },
+    arrayBuffer: async () => bytes,
+    body: { cancel: async () => {} },
+  });
+  let cloudImgHits = 0;
+  let computerImgHits = 0;
+  const f = setup({
+    deps: {
+      local: async (route, init) => {
+        f.asked.push(["computer", route, init]);
+        if (route === "/api/attachments/local-1.png?side=288") { computerImgHits += 1; return bytesResponse(pngBytes); }
+        return answer(200, { bots: f.bots.computer });
+      },
+      cloudFetch: async (url, init) => {
+        f.asked.push(["cloud", url, init]);
+        if (url.endsWith("/api/attachments/cloud-1.png?side=288")) { cloudImgHits += 1; return bytesResponse(jpegBytes); }
+        if (url.endsWith("/api/attachments/cloud-2.png?side=288")) return bytesResponse(jpegBytes);
+        if (url.endsWith("/api/attachments/bad.png?side=288")) return bytesResponse(Buffer.from("<svg/>"));
+        if (url.endsWith("/api/attachments/huge.png?side=288")) return bytesResponse(Buffer.alloc(AVATAR_PICTURE_MAX_BYTES + 1, 0xff));
+        return answer(200, { bots: f.bots.cloud });
+      },
+    },
+  });
+  f.bots.computer = [bot("here", "Here", { avatarUrl: "/api/attachments/local-1.png", avatarCrop: "rounded", avatarZoom: 1.5, avatarFocusX: 0.25, avatarFocusY: 0.75 })];
+  f.bots.cloud = [
+    bot("there", "There", { avatarUrl: "/api/attachments/cloud-1.png", avatarCrop: "circle", avatarZoom: 5, avatarFocusX: -1, avatarFocusY: 2 }),
+    bot("bad", "Bad", { avatarUrl: "/api/attachments/bad.png", avatarCrop: "circle" }),
+    bot("huge", "Huge", { avatarUrl: "/api/attachments/huge.png", avatarCrop: "square" }),
+    bot("mascot", "Mascot", { avatarUrl: "/api/attachments/cloud-1.png", avatarCrop: "mascot" }),
+  ];
+
+  // Cloud bots on this computer's page.
+  await f.together.refresh("cloud");
+  await settle();
+  const cloudRows = f.together.state("computer").other.bots;
+  assert.deepEqual(cloudRows[0], {
+    home: "cloud", id: "there", threadId: "t-there", name: "There", color: "blue", mascotBody: "classic",
+    avatarPicture: `data:image/jpeg;base64,${jpegBytes.toString("base64")}`,
+    avatarCrop: "circle", avatarZoom: 3, avatarFocusX: 0, avatarFocusY: 1,
+  });
+  assert.equal(JSON.stringify(cloudRows).includes("/api/attachments/"), false);
+  for (const id of ["bad", "huge", "mascot"]) {
+    const row = cloudRows.find((entry) => entry.id === id);
+    assert.equal("avatarPicture" in row, false, id);
+    assert.equal("avatarCrop" in row, false, id);
+  }
+  const imgCall = f.asked.find(([side, url]) => side === "cloud" && url.endsWith("/api/attachments/cloud-1.png?side=288"));
+  assert.deepEqual([imgCall[2].headers["x-omb-background"], imgCall[2].credentials, imgCall[2].redirect], ["1", "include", "error"]);
+
+  // Cache reuse when avatarUrl is unchanged, even if framing changes.
+  f.bots.cloud[0].avatarCrop = "square";
+  f.later();
+  await f.together.refresh("cloud");
+  await settle();
+  assert.equal(cloudImgHits, 1);
+  assert.equal(f.together.state("computer").other.bots[0].avatarCrop, "square");
+
+  // Re-fetch when avatarUrl changes.
+  f.bots.cloud[0].avatarUrl = "/api/attachments/cloud-2.png";
+  f.later();
+  await f.together.refresh("cloud");
+  await settle();
+  assert.equal(f.together.state("computer").other.bots[0].avatarPicture, `data:image/jpeg;base64,${jpegBytes.toString("base64")}`);
+
+  // This computer's bots on My Cloud's page.
+  await f.together.refresh("computer");
+  await settle();
+  const localRows = f.together.state("cloud").other.bots;
+  assert.deepEqual(localRows[0], {
+    home: "computer", id: "here", threadId: "t-here", name: "Here", color: "blue", mascotBody: "classic",
+    avatarPicture: `data:image/png;base64,${pngBytes.toString("base64")}`,
+    avatarCrop: "rounded", avatarZoom: 1.5, avatarFocusX: 0.25, avatarFocusY: 0.75,
+  });
+  assert.equal(computerImgHits, 1);
+  assert.equal(JSON.stringify(localRows).includes("/api/attachments/"), false);
+});
+
+test("My Cloud going to sleep while fetching an avatar keeps the last list and reports asleep", async () => {
+  const f = setup({
+    deps: {
+      cloudFetch: async (url) => (url.includes("/api/attachments/")
+        ? answer(503, { error: "asleep" }, { "x-omb-cloud-power": "asleep" })
+        : answer(200, { bots: f.bots.cloud })),
+    },
+  });
+  await f.together.refresh("cloud");
+  f.bots.cloud = [bot("nova", "Nova", { avatarUrl: "/api/attachments/cloud-1.png", avatarCrop: "circle" })];
+  f.later();
+  await f.together.refresh("cloud");
+  await settle();
+  assert.equal(f.napped, 1);
+  assert.equal(f.together.state("computer").other.state, "asleep");
+  assert.deepEqual(f.together.state("computer").other.bots.map(row => row.id), ["nova"]);
+});
+
+test("cloud bot rows publish before slow uncached avatars finish, and scope change stops queued fetches without contacting the new origin", async () => {
+  const pngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const release = [];
+  const imgUrls = [];
+  const f = setup({
+    deps: {
+      cloudFetch: async (url) => {
+        if (url.includes("/api/attachments/")) {
+          imgUrls.push(url);
+          await new Promise((done) => release.push(done));
+          return { ok: true, status: 200, headers: { get: () => String(pngBytes.byteLength) }, arrayBuffer: async () => pngBytes, body: { cancel: async () => {} } };
+        }
+        return answer(200, { bots: f.bots.cloud });
+      },
+    },
+  });
+  f.bots.cloud = Array.from({ length: 6 }, (_, i) => bot(`c${i}`, `C${i}`, { avatarUrl: `/api/attachments/c${i}.png`, avatarCrop: "circle" }));
+  await f.together.refresh("cloud");
+  assert.equal(f.together.state("computer").other.state, "ready");
+  assert.equal(f.together.state("computer").other.bots.length, 6);
+  assert.equal(imgUrls.length, 4);
+
+  // Switch Cloud A -> Cloud B before the first four complete; queued items must never hit Cloud B.
+  f.cloud = { origin: "https://other.cloud.test", account: "acct-b", asleep: false };
+  f.together.scopeChanged();
+  while (release.length) release.shift()();
+  await settle();
+  await settle();
+  assert.equal(imgUrls.length, 4);
+  assert.equal(imgUrls.every((url) => url.startsWith(CLOUD)), true);
 });
 

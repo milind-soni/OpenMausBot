@@ -51,6 +51,35 @@ describe("a rule for how to do one kind of task", () => {
     expect(heldBySkill(["recaps"], [SKILL])).toBe(false);
   });
 
+  it("keeps opposing instructions and broader rules distinct", () => {
+    expect(heldBySkill(["会議の要約に名前を書かない"], ["会議の要約に名前を書く"])).toBe(false);
+    expect(heldBySkill(["总结邮件时不要列出客户姓名"], ["总结邮件时列出客户姓名"])).toBe(false);
+    expect(heldBySkill(["항상 한국어로 해 주세요"], ["회의 요약은 항상 한국어로 해 주세요"])).toBe(false);
+  });
+
+  it("recognizes a CJK task rule a skill already holds", () => {
+    const skill = ["# 邮件总结", "", "## Rules (the person's own words)", "1. 每次总结邮件先写结论再列待办", ""].join("\n");
+    expect(heldBySkill(["每次总结邮件先写结论再列待办"], [skill])).toBe(true);
+    expect(heldBySkill(["总结邮件的时候，先写结论再列待办事项"], [skill])).toBe(true);
+    expect(heldBySkill(["会議の要約では決定事項を最初に書くこと"], ["# 会議の要約\n1. 会議の要約は決定事項を最初に書く"])).toBe(true);
+    expect(heldBySkill(["회의 요약은 결정 사항을 먼저 써 주세요"], ["# 회의 요약\n1. 회의 요약은 결정 사항을 먼저 쓴다"])).toBe(true);
+  });
+
+  it("does not treat an unrelated CJK rule, or a short CJK fragment, as held", () => {
+    const skill = ["# 邮件总结", "", "## Rules (the person's own words)", "1. 每次总结邮件先写结论再列待办", ""].join("\n");
+    expect(heldBySkill(["每周一早上提醒我给团队发周报"], [skill])).toBe(false);
+    expect(heldBySkill(["邮件"], [skill])).toBe(false);
+    expect(heldBySkill(["总结邮件"], [skill])).toBe(false);
+    expect(heldBySkill(["会議の資料は印刷して配る"], ["1. 会議の要約は決定事項を最初に書く"])).toBe(false);
+    expect(heldBySkill(["회의 자료는 인쇄해서 나눠 준다"], ["1. 회의 요약은 결정 사항을 먼저 쓴다"])).toBe(false);
+  });
+
+  it("keeps Latin terms typed inside a CJK clause and ignores Japanese particles", () => {
+    expect(heldBySkill(["使用JSON格式，保存YAML配置，生成HTML报告"], ["1. 使用XML格式，保存TOML配置，生成PDF报告"])).toBe(false);
+    expect(heldBySkill(["使用JSON格式，保存YAML配置，生成HTML报告"], ["1. 使用JSON格式，保存YAML配置，生成HTML报告"])).toBe(true);
+    expect(heldBySkill(["すべての回答を日本語で書く"], ["# 会議の要約\n1. 会議の要約を日本語で書く"])).toBe(false);
+  });
+
   it("never swallows a preference for every task beside a long skill", () => {
     const long = `${SKILL}\n## Procedure\n${Array.from({ length: 40 }, (_, index) => `${index + 1}. Ask the person which replies, answers, drafts and summaries they want, then write them in plain words and send them.`).join("\n")}\n`;
     expect(heldBySkill(["The person wants replies in English", "please always answer in English"], [long])).toBe(false);

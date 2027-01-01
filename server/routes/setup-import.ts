@@ -30,10 +30,10 @@ export interface SetupImportRouteDeps {
   grokMove?: GrokMove;
   /** Where the Grok Bot connector hands tasks. Absent, the connector only moves Bots. */
   grokHost?: GrokMoveHost;
-  /** This server keeps an MCP link of its own: the desktop app's server, and a personal Cloud home, whose owner reaches it
-   * with a session, never over loopback. `owner` is who may read and change it; `brokerUrl`, where its address lives when
-   * not the desktop app's; `hold`, a frozen server's lifecycle (grok-link.ts). Absent, the link route refuses
-   * (mcp-link-place.ts says which servers keep one). */
+  /** This server keeps an MCP link of its own: the desktop app's server, a personal Cloud home, and a self-hosted server
+   * (`openmausbot serve`), where an admin reaches it with a session, never over loopback. `owner` is who may read and
+   * change it; `brokerUrl`, where its address lives when not the desktop app's; `hold`, a frozen server's lifecycle
+   * (grok-link.ts). Absent, the link route refuses (mcp-link-place.ts says which servers keep one). */
   link?: { owner(auth: RequestAuth): boolean; brokerUrl?(): string; hold?(start: () => void, stop: () => void): void };
 }
 

@@ -1276,8 +1276,9 @@ Until someone connects an AI, a bot has nothing to answer with. A Send from a Us
 them to send again. The owner gets one line in their inbox, naming who tried and never their words, at most once a day
 for each person (`server/host/no-ai-notice.ts`). The machine learns who the owner is only when they first open the team, so
 until then the User reads that the owner will be told, and the line goes when the owner first opens it
-(`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told; a run nobody
-started by hand reads *"No AI is connected yet, so nothing can run."*
+(`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told, or, while the
+AI saved for new bots is signed out or not ready, its name and what to do about it; a run nobody started by hand reads
+*"No AI is connected yet, so nothing can run."*
 
 In the app an Admin sees *Connect an AI to the Cloud* in place of a bot's chat until one is connected. When a bot's own
 AI isn't connected, a member who writes to it reads *"Payroll's AI isn't connected. An admin can connect it."*

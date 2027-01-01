@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RelayPorts, RelayTimeout, captureFrame, relay, relayTarget, typeText } from "./browser-relay.ts";
+import { RelayPorts, RelayTimeout, captureFrame, relay, relayTarget, runCommand, typeText } from "./browser-relay.ts";
 import { FakeRelay } from "./testing/fake-relay.ts";
 
 const relays: FakeRelay[] = [];
@@ -33,12 +33,61 @@ describe("the engine's loopback command relay", () => {
     } finally { await new Promise((resolve) => redirecting.close(resolve)); }
   });
 
+  it("accepts large snapshot trees without raising the limit for other commands", async () => {
+    const daemon = await fake();
+    const snapshot = '- button "Product" [ref=e1]\\n'.repeat(3_000);
+    const server = createServer((_req, res) => res.end(JSON.stringify({ success: true, data: { snapshot } })));
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const ports = new RelayPorts();
+    ports.port = async () => (server.address() as { port: number }).port;
+    try {
+      await expect(runCommand(ports, daemon.target, { action: "snapshot" }, 1_000)).resolves.toMatchObject({ data: { snapshot } });
+      await expect(runCommand(ports, daemon.target, { action: "console" }, 1_000)).rejects.toThrow(/too large/);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+
   it("caps an answer's size and times out a daemon that does not answer", async () => {
     const daemon = await fake();
     daemon.console = Array.from({ length: 2_000 }, (_, index) => ({ type: "log", text: `line ${index} ${"x".repeat(100)}` }));
     await expect(relay(daemon.port, { action: "console" }, { timeoutMs: 1_000, maxBytes: 10_000 })).rejects.toThrow(/too large/);
     daemon.hang.add("errors");
     await expect(relay(daemon.port, { action: "errors" }, { timeoutMs: 100 })).rejects.toBeInstanceOf(RelayTimeout);
+  });
+
+  it("refuses an oversized declared answer before waiting for its body", async () => {
+    const server = createServer((_request, response) => {
+      response.writeHead(200, { "Content-Length": 1_000_000 });
+      response.flushHeaders();
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as { port: number }).port;
+      await expect(relay(port, { action: "console" }, { timeoutMs: 500, maxBytes: 1_024 })).rejects.toThrow(/too large/u);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
+  it("bounds the full response time and reads UTF-8 split between chunks", async () => {
+    const message = Buffer.from(JSON.stringify({ success: true, data: { text: "初めて 🎉" } }));
+    const server = createServer((request, response) => {
+      request.resume();
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.write(message.subarray(0, message.length - 5));
+      if (++calls === 1) setImmediate(() => response.end(message.subarray(-5)));
+    });
+    let calls = 0;
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as { port: number }).port;
+      await expect(relay(port, { action: "errors" }, { timeoutMs: 1_000, maxBytes: message.length })).resolves.toMatchObject({ success: true, data: { text: "初めて 🎉" } });
+      await expect(relay(port, { action: "errors" }, { timeoutMs: 150 })).rejects.toBeInstanceOf(RelayTimeout);
+      expect(calls).toBe(2);
+    } finally {
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   });
 
   it("finds the port in the daemon's .stream file, and trusts it only for a daemon that names this session", async () => {
