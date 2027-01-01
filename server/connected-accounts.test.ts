@@ -105,7 +105,7 @@ describe("an account that is signed out", () => {
     const again = open();
     expect(again.saw(read({ gmail: [expired("ca_1")] })).signedOut).toEqual([]);
     expect(again.toTell()).toEqual([]);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   });
 
   it("starts over with the accounts of another owner, and with a file that cannot be read", () => {
@@ -199,11 +199,29 @@ describe("an account the person signed in to again", () => {
   });
 
   it("may have got another name when the person signed in again right after removing the old one here", () => {
-    const { accounts, read, clock } = signedOut();
+    const { accounts, read, clock } = setup();
+    accounts.saw(read({ gmail: [active("ca_old"), active("ca_2", "Private")] }));
+    accounts.saw(read({ gmail: [expired("ca_old"), active("ca_2", "Private")] }));
     expect(accounts.removed("gmail", "ca_old")).toBe(true);
     clock.at += 5 * MINUTE;
     accounts.saw(read({ gmail: [active("ca_2", "Private"), active("ca_new", "Work")] }));
-    expect(accounts.successions().map((one) => one.from)).toEqual(["ca_old"]);
+    expect(accounts.successions()).toEqual([{ app: "gmail", from: "ca_old", to: { id: "ca_new", alias: "Work" } }]);
+  });
+
+  it("is not guessed when two new ones could be it, in whatever order they are listed, but is the one of its name", () => {
+    const after = (old: string | undefined, ...arrived: Listed[]) => {
+      const { accounts, read, clock } = signedOut(old);
+      accounts.removed("gmail", "ca_old");
+      clock.at += 5 * MINUTE;
+      accounts.saw(read({ gmail: arrived }));
+      return accounts.successions().map((one) => one.to.id);
+    };
+    const work = active("ca_work", "Work"), home = active("ca_home", "Private"), nameless = active("ca_none");
+    for (const both of [[work, home], [home, work]]) expect(after(undefined, ...both)).toEqual([]);
+    for (const both of [[work, nameless], [nameless, work]]) {
+      expect(after(undefined, ...both)).toEqual(["ca_none"]);
+      expect(after("Work", ...both)).toEqual(["ca_work"]);
+    }
   });
 
   it("is another account when both have a name that the person gave", () => {

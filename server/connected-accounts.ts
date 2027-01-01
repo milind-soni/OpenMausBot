@@ -139,7 +139,13 @@ export function createConnectedAccounts(file: string, now: () => number = Date.n
         }
       }
       const arrived = (id: string) => !known.get(id)?.worked && known.get(id)?.signedOutAt === undefined;
-      if (!begins) for (const id of working.filter(arrived)) for (const old of replacedBy(next.get(id)!, [...next.values()])) next.set(old.id, { ...old, successor: id });
+      const claims = new Map<string, KnownAccount[]>();
+      if (!begins) for (const id of working.filter(arrived)) for (const old of replacedBy(next.get(id)!, [...next.values()])) claims.set(old.id, [...(claims.get(old.id) ?? []), next.get(id)!]);
+      for (const [id, claimed] of claims) {
+        // Two that arrived at once can both be it: then the one of its name is, and without one nobody can tell.
+        const old = next.get(id)!, alike = claimed.filter((one) => sameLabel(one.alias, old.alias)), [successor, another] = alike.length ? alike : claimed;
+        if (successor && !another) next.set(id, { ...old, successor: successor.id });
+      }
       owner = read.owner;
       keep(next);
       const found = (ids: readonly string[]) => ids.flatMap((id) => known.get(id) ?? []);
