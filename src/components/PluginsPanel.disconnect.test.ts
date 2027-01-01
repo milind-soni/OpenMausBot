@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({
   services: {} as Record<string, unknown>,
+  memory: null as { services: Record<string, unknown>; authoritative: boolean } | null,
 }));
 
 vi.mock("@/state/store", () => ({
@@ -24,7 +25,7 @@ vi.mock("@/state/store", () => ({
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => true }));
 vi.mock("@/lib/connected-apps", () => ({
   preloadConnectedApps: vi.fn(async () => ({ services: fixture.services, authoritative: true })),
-  connectorStatusMemory: () => null,
+  connectorStatusMemory: () => fixture.memory,
   rememberConnectorStatus: () => {},
 }));
 vi.mock("@/lib/connected-apps-cache", () => ({ readCachedInventory: () => null, writeCachedInventory: () => {} }));
@@ -42,6 +43,7 @@ vi.mock("./EmailCard", () => ({ EmailCard: () => null }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
 import { api } from "@/state/store";
+import { preloadConnectedApps } from "@/lib/connected-apps";
 const { PluginsPanel } = await import("./PluginsPanel");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -63,6 +65,7 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
   fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_old", alias: "work", status: "ACTIVE" }] } };
+  fixture.memory = null;
   vi.mocked(api).mockClear();
 });
 afterEach(async () => {
@@ -70,6 +73,31 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   document.body.querySelector("[role=alertdialog]")?.closest(".fixed")?.remove();
+});
+
+it("calls an account without a label by its name in the app and its id, for the eye and for a screen reader, and sends no label when it is connected again", async () => {
+  fixture.services = { apollo: { connected: true, accounts: [
+    { id: "ca_1", name: "ada@example.com", status: "ACTIVE" }, { id: "ca_2", name: "grace@example.com", status: "EXPIRED" }, { id: "ca_3", alias: "work", name: "ada@acme.com", status: "ACTIVE" },
+  ] } };
+  await open();
+  const rows = [...tile().querySelectorAll<HTMLElement>("span[title*=ca_]")];
+  expect(rows.map((row) => [row.textContent, row.title])).toEqual([
+    ["ada@example.com (ca_1) · active", "ada@example.com · ca_1 · active"], ["work · active", "work · ada@acme.com · ca_3 · active"], ["grace@example.com (ca_2) · expired", "grace@example.com · ca_2 · expired"],
+  ]);
+  // Two of them can differ only at the end, so a narrow tile shows them whole.
+  for (const row of rows) for (let box: HTMLElement | null = row; box && box !== tile(); box = box.parentElement) expect(box.className).not.toMatch(/truncate|line-clamp|overflow-hidden|nowrap/);
+  expect(byLabel(tile(), "Disconnect ada@example.com (ca_1) from Apollo")).toBeTruthy();
+  await act(async () => { byLabel(tile(), "Reconnect grace@example.com (ca_2) to Apollo")!.click(); });
+  await flush();
+  expect(vi.mocked(api).mock.calls.slice(-2)).toEqual([["/api/connectors/apollo/accounts/ca_2", { method: "DELETE" }], ["/api/connectors/apollo/authorize", { method: "POST" }]]);
+});
+
+it("calls an app's only account by its name alone", async () => {
+  fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_1", name: "ada@example.com", status: "ACTIVE" }] } };
+  await open();
+  const row = tile().querySelector<HTMLElement>("span[title*=ca_]")!;
+  expect([row.textContent, row.title]).toEqual(["ada@example.com · active", "ada@example.com · ca_1 · active"]);
+  expect(byLabel(tile(), "Disconnect ada@example.com from Apollo")).toBeTruthy();
 });
 
 describe("disconnecting an app account", () => {
@@ -82,11 +110,27 @@ describe("disconnecting an app account", () => {
     expect(deletes()).toEqual([]);
     const dialog = document.body.querySelector("[role=alertdialog]");
     expect(dialog?.textContent).toContain("“work” (ca_old)");
-    expect(dialog?.textContent).toContain("Only this Apollo account will be revoked");
+    expect(dialog?.textContent).toContain("Only this Apollo account will be disconnected");
     await act(async () => { byLabel(dialog!, "Disconnect")!.click(); });
     await flush();
     expect(deletes()).toEqual([["/api/connectors/apollo/accounts/ca_old", { method: "DELETE" }]]);
     expect(document.body.querySelector("[role=alertdialog]")).toBeNull();
+  });
+
+  it("keeps the account gone when a list asked for before arrives after", async () => {
+    let arrive = () => {};
+    const before = fixture.services;
+    vi.mocked(preloadConnectedApps).mockImplementationOnce(() => new Promise((resolve) => { arrive = () => resolve({ services: before as never, authoritative: true }); }));
+    fixture.memory = { services: before, authoritative: true };
+    await open();
+    await act(async () => { byLabel(tile(), "Disconnect work from Apollo")!.click(); });
+    fixture.services = { apollo: { connected: false, accounts: [] } };
+    await act(async () => { byLabel(document.body.querySelector("[role=alertdialog]")!, "Disconnect")!.click(); });
+    await flush();
+    expect(byLabel(tile(), "Disconnect work from Apollo")).toBeUndefined();
+    await act(async () => { arrive(); });
+    await flush();
+    expect(byLabel(tile(), "Disconnect work from Apollo")).toBeUndefined();
   });
 
   it("leaves the account connected when the confirm is cancelled", async () => {

@@ -168,10 +168,12 @@ export function DecisionModelSettings() {
   const sharedOpenRouter = openrouter && usingShared;
   const sharedKey = openrouter && decider?.sharedKey === true;
   const borrowedGemini = configured && decider?.provider === "gemini";
-  const ownKey = configured && !included && !usingShared && !borrowedGemini;
+  const keyConfigured = configured && decider?.provider !== "workersai";
+  const ownKey = keyConfigured && !included && !usingShared && !borrowedGemini;
   const enabled = decider?.enabled ?? false;
   const roomRouting = decider?.jobs.roomRouting ?? true;
   const turnEffort = decider?.jobs.turnEffort === true;
+  const turnModel = decider?.jobs.turnModel === true;
   const timeouts = decider?.timeouts;
   const [value, setValue] = useState("");
   const [saving, setSaving] = useState(false);
@@ -243,7 +245,7 @@ export function DecisionModelSettings() {
   };
 
   const test = async () => {
-    if (testing || saving || (!draft && !configured)) return;
+    if (testing || saving || (!draft && !keyConfigured)) return;
     setTesting(true);
     setVerdict(null);
     setError(null);
@@ -252,7 +254,8 @@ export function DecisionModelSettings() {
     // The saved Gemini key answers a test with no draft; its verdict must not name Jev or OpenRouter.
     const testingGemini = !draft && borrowedGemini;
     try {
-      const result = await api<TestResult>("/api/decider/test", { method: "POST", body: JSON.stringify(draft ? { key: draft } : {}) });
+      const key = decider?.provider === "workersai" ? { key: draft, provider } : { key: draft };
+      const result = await api<TestResult>("/api/decider/test", { method: "POST", body: JSON.stringify(draft ? key : {}) });
       setVerdict(result.ok
         ? {
           ok: true,
@@ -294,7 +297,7 @@ export function DecisionModelSettings() {
     ? t("keys.includedWithCloudPro")
     : usingShared
       ? t("decider.openrouter.status.shared")
-      : configured
+      : keyConfigured
         ? t(sharedKey ? "decider.openrouter.status.own" : "decider.status.connected")
         : t("decider.status.notConnected");
   return (
@@ -418,7 +421,7 @@ export function DecisionModelSettings() {
             </p>
           </div>
           <SettingsFormFoot status={<span className="flex flex-col gap-1">
-            <span role="status" className="flex items-center"><StatusDot tone={configured ? "success" : null} />{!configured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
+            <span role="status" className="flex items-center"><StatusDot tone={keyConfigured ? "success" : null} />{!keyConfigured && <span aria-hidden="true" className="mr-1.5 inline-block size-1.5 rounded-full bg-ink/20" />}{keyStatus}</span>
             {error && <span role="alert" className="text-danger">{error}</span>}
             {verdict && <span role="status" className={verdict.ok ? "text-ink-secondary" : "text-danger"}>{verdict.text}{routingWarning && ` ${routingWarning}`}</span>}
           </span>}>
@@ -426,7 +429,7 @@ export function DecisionModelSettings() {
               type="button"
               data-testid="decider-test"
               onClick={() => void test()}
-              disabled={testing || saving || (!draft && !configured)}
+              disabled={testing || saving || (!draft && !keyConfigured)}
               className="ui-button ui-button-md cursor-pointer rounded-full"
             >
               {testing ? t("keys.testing") : t("keys.test")}
@@ -466,6 +469,16 @@ export function DecisionModelSettings() {
               checked={enabled && !included && turnEffort}
               disabled={!enabled || included || switching}
               onClick={() => void patch({ jobs: { turnEffort: !turnEffort } })}
+              className="cursor-pointer"
+            />
+          </SettingRow>
+          <SettingRow title={t("decider.jobs.turnModel")} subtitle={t("decider.jobs.turnModelWait")}>
+            <Switch
+              data-testid="decider-job-turnModel"
+              aria-label={t("decider.jobs.turnModel")}
+              checked={enabled && !included && turnModel}
+              disabled={!enabled || included || switching}
+              onClick={() => void patch({ jobs: { turnModel: !turnModel } })}
               className="cursor-pointer"
             />
           </SettingRow>

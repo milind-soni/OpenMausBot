@@ -3,6 +3,7 @@ import { openChatLink } from "@/components/ThreadRefs";
 import { personOfNotice } from "@/lib/notify";
 import { useShowThreads } from "@/lib/thread-preferences";
 import { parseThreadRefUrl, takeThreadLinkFromLocation } from "@/lib/thread-refs";
+import { noteAskedChat } from "@/state/launch-chat";
 import { onceLoaded } from "@/state/left-out-runs";
 import { openThread, type Action, type AppState, type ThreadTarget } from "@/state/store";
 
@@ -39,7 +40,9 @@ export function useExternalChatLinks(source: ExternalLinkSource, dispatch: (acti
     if (state.appSettingsOpen) dispatch({ type: "toggleAppSettings", open: false });
     if (state.shortcutsOpen) dispatch({ type: "toggleShortcuts", open: false });
     // The link may name a run the first list left out.
-    onceLoaded(dispatch, state, parseThreadRefUrl(link) ?? undefined, () => openChatLink(dispatch, link, readState(source), showThreads));
+    onceLoaded(dispatch, state, parseThreadRefUrl(link) ?? undefined, () => {
+      if (openChatLink(dispatch, link, readState(source), showThreads)) noteAskedChat();
+    });
   }, [link, hydrated, source, showThreads, dispatch, dismissFinder]);
 }
 
@@ -59,6 +62,6 @@ export function useDesktopNotificationOpens(source: ExternalLinkSource, dispatch
     if (!wayClear(state, target)) return;
     setTarget(null);
     if (person) dispatch({ type: "showDirect", peer: person });
-    else openThread(dispatch, target, state, showThreads);
+    if (person || openThread(dispatch, target, state, showThreads) || state.bots.some((bot) => bot.id === target.botId)) noteAskedChat();
   }, [target, hydrated, source, showThreads, dispatch, dismissFinder]);
 }

@@ -208,6 +208,10 @@ export function formatDesktopCrashRecord(event = {}) {
       const type = known(event.type, CHILD_PROCESS_TYPES);
       return `event=child-process-gone type=${type} reason=${reason} exitCode=${exitCode(event.exitCode)}`;
     }
+    if (event.kind === "recovery") {
+      const action = Number.isSafeInteger(event.attempt) ? `reload attempt=${event.attempt}` : "gave-up";
+      return `event=page-recovery surface=main-window action=${action}`;
+    }
     if (event.kind === "main") {
       const origin = known(event.origin, MAIN_FAILURE_ORIGINS, "uncaughtException");
       return `event=main-process-failure origin=${origin} error=${safeErrorName(event.error)}`;

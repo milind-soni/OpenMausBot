@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppTrigger } from "@/lib/app-triggers";
 import type { Bot } from "@/state/store";
+import type { AppTriggerService } from "../../../shared/app-triggers";
 
 const fixture = vi.hoisted(() => ({
   state: {} as Record<string, unknown>,
@@ -59,6 +60,10 @@ const type = (input: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   setter.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
 };
+const choose = (select: HTMLSelectElement, value: string) => flushSync(() => {
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+});
 beforeEach(() => {
   fixture.dispatch.mockReset();
   fixture.api.mockReset();
@@ -122,6 +127,99 @@ describe("app events, set up by the person", () => {
   });
 });
 
+describe("the account of an automation that is being edited", () => {
+  const sales = { id: "ca_1", alias: "sales" }, support = { id: "ca_2", name: "help@acme.com" };
+  const onSales = { ...acme, accountLabel: "sales" };
+  const picker = (container: HTMLElement) => container.querySelector<HTMLSelectElement>('select[aria-label="Account"]');
+  const choices = (container: HTMLElement) => [...picker(container)!.options].map((option) => option.textContent);
+  const asked = () => fixture.api.mock.calls.map(([path]) => String(path)).filter((path) => path.startsWith("/api/app-triggers/events"));
+  const sent = () => {
+    const call = fixture.api.mock.calls.find(([path, init]) => path === "/api/app-triggers/acme" && (init as RequestInit | undefined)?.method === "PATCH");
+    return call && JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
+  };
+  const accountsRead = (accounts: Array<typeof sales | typeof support> | Error) => fixture.api.mockImplementation(async (path: unknown) => {
+    if (!String(path).startsWith("/api/app-triggers/events")) return { trigger: onSales };
+    if (accounts instanceof Error) throw accounts;
+    return { apps: accounts.length ? [{ ...catalog.apps[0], accounts }] : [], notConnected: [] };
+  });
+  function edit(accounts: Array<typeof sales | typeof support> | Error, service: AppTriggerService = { available: true, changesAccount: true }, trigger: AppTrigger = onSales) {
+    applyAppTriggerSnapshot({ triggers: [trigger], attempts: [], service });
+    accountsRead(accounts);
+    return mount(createElement(AppEventEditor, { trigger, bots: [scout], onClose: vi.fn() }));
+  }
+
+  it("shows the one it is on and moves it to the one chosen", async () => {
+    const container = edit([sales, support]);
+    await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_1"));
+    expect(choices(container)).toEqual(["sales", "help@acme.com (ca_2)"]);
+    expect(asked()).toEqual(["/api/app-triggers/events?botId=bot-a&app=gmail"]);
+    choose(picker(container)!, "ca_2");
+    flushSync(() => button(container, "Save").click());
+    await vi.waitFor(() => expect(sent()).toMatchObject({ account: "ca_2", prompt: "Draft a reply." }));
+  });
+
+  it("stays as it is when only other things are changed", async () => {
+    const container = edit([sales, support]);
+    await vi.waitFor(() => expect(picker(container)).not.toBeNull());
+    type(container.querySelector("textarea") as HTMLTextAreaElement, "Draft a short reply.");
+    flushSync(() => button(container, "Save").click());
+    await vi.waitFor(() => expect(sent()).toMatchObject({ prompt: "Draft a short reply." }));
+    expect(sent()).not.toHaveProperty("account");
+  });
+
+  it("is marked when it can't be used any more, next to the one that can", async () => {
+    const container = edit([support]);
+    await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_1"));
+    expect(choices(container)).toEqual(["sales (not available)", "help@acme.com (ca_2)"]);
+  });
+
+  it("is told from another sign-in of the same address by its id", async () => {
+    const container = edit([support, { ...support, id: "ca_3" }], undefined, { ...acme, accountId: "ca_2" });
+    await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_2"));
+    expect(choices(container)).toEqual(["help@acme.com (ca_2)", "help@acme.com (ca_3)"]);
+  });
+
+  it("is not asked for when there is no other one", async () => {
+    for (const accounts of [[sales], []]) {
+      const container = edit(accounts);
+      await vi.waitFor(() => expect(asked()).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(picker(container)).toBeNull();
+      root!.unmount();
+      fixture.api.mockClear();
+    }
+  });
+
+  it("is not offered by a server that can't change it", async () => {
+    const container = edit([sales, support], { available: true });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(asked()).toEqual([]);
+    expect(picker(container)).toBeNull();
+  });
+
+  it("leaves the rest of the form to use when the accounts can't be read", async () => {
+    const container = edit(new Error("Not all of your connected apps could be read just now."));
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    flushSync(() => button(container, "Save").click());
+    await vi.waitFor(() => expect(sent()).toMatchObject({ name: "Acme replies" }));
+  });
+
+  it("says that the accounts can't be read when another one must be chosen, and reads them again", async () => {
+    const mustMove: AppTrigger = { ...onSales, problem: { kind: "reconnect", at: now, chooseAccount: true } };
+    const container = edit(new Error("Failed to fetch"), undefined, mustMove);
+    const alert = () => container.querySelector('[role="alert"]');
+    await vi.waitFor(() => expect(alert()?.textContent).toBe("Couldn't read your Gmail accounts. Try again"));
+    expect(picker(container)).toBeNull();
+    accountsRead([support]);
+    flushSync(() => button(container, "Try again").click());
+    await vi.waitFor(() => expect(choices(container)).toEqual(["sales (not available)", "help@acme.com (ca_2)"]));
+    expect(alert()).toBeNull();
+    expect(asked()).toHaveLength(2);
+  });
+});
+
 describe("the panel of an app-event automation", () => {
   it("shows recent events, what was skipped today, the day's limit, and Reconnect when the connection expired", () => {
     applyAppTriggerSnapshot({
@@ -140,6 +238,17 @@ describe("the panel of an app-event automation", () => {
     flushSync(() => button(container, "Reconnect").click());
     expect(fixture.dispatch).toHaveBeenCalledWith({ type: "togglePlugins", open: true, surface: "apps" });
     expect(text).not.toMatch(/webhook|endpoint|payload|composio|trigger/i);
+  });
+
+  it("opens the editor when its account is not connected any more and there is another one", () => {
+    const onEdit = vi.fn();
+    const [automation] = automationsFrom({ routines: [], webhooks: [], appTriggers: [{ ...acme, problem: { kind: "reconnect", at: now, chooseAccount: true } }], runs: [] });
+    const container = mount(createElement(AutomationPanel, { automation: automation!, sentence: "s", onClose: vi.fn(), onEdit, onDeleted: vi.fn() }));
+    const status = container.querySelector<HTMLElement>('[data-automation-status="needs-you"]')!;
+    expect(status.textContent).toContain("The Gmail account it used isn't connected any more. Choose another one.");
+    flushSync(() => button(status, "Edit").click());
+    expect(onEdit).toHaveBeenCalledOnce();
+    expect(fixture.dispatch).not.toHaveBeenCalled();
   });
 
   it("pauses, tests and deletes through the app-event routes", async () => {

@@ -167,7 +167,7 @@ describe("DecisionModelSettings", () => {
   it("lists only the jobs that work: no coming-soon rows", () => {
     const view = render();
     for (const label of ["Browser clicks", "Tool selection", "Where work runs", "Coming soon"]) expect(view.html).not.toContain(label);
-    expect(view.switches).toHaveLength(3);
+    expect(view.switches).toHaveLength(4);
   });
 
   it("offers the per-message reasoning effort job, off until switched on, and saves only that job", async () => {
@@ -236,6 +236,25 @@ describe("DecisionModelSettings", () => {
     expect(view.save.props.disabled).toBe(true);
     expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
     expect(view.test.props.disabled).toBe(false);
+  });
+
+  it("keeps Cloudflare routing active without offering to clear or test a missing Jev key", async () => {
+    fixture.config = status({ provider: "workersai", configured: true, enabled: true, jobs: { roomRouting: true } });
+    const view = render();
+    expect(view.master.props.disabled).toBe(false);
+    expect(view.master.props.checked).toBe(true);
+    expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
+    expect(view.save.props.disabled).toBe(true);
+    expect(view.test.props.disabled).toBe(true);
+    expect(view.html).not.toContain("Clear");
+    type(view.input, "draft-jev");
+    expect(render().save.props.disabled).toBe(false);
+    fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 42 });
+    click(render().test);
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", {
+      method: "POST", body: JSON.stringify({ key: "draft-jev", provider: "jev" }),
+    });
   });
 
   it("a Gemini key saved for speech or images is switchable here, but has no key to clear", () => {

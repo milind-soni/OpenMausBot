@@ -37,7 +37,7 @@ function owned(access:PortfolioAccess,id:string) {
 function definition(source:PortfolioSource) {
   const {id:_id,updatedAt:_at,createdAt:_created,editedAt:_edited,enabled:_on,nextRunAt:_next,
     weekRuns:_week,warning:_warning,failureStreak:_fails,noStartStreak:_starts,lastReportedThreadId:_last,
-    skippedRuns:_skips,lastSkippedAt:_skip,...settings}=source.routine;
+    skippedRuns:_skips,lastSkippedAt:_skip,signedOut:_out,...settings}=source.routine;
   return decisionKey(canonical([source.scope,source.binding.owner,source.departmentKey,source.material,source.sources,settings]));
 }
 
@@ -86,12 +86,12 @@ function assess(access:Reader,source:PortfolioSource,start:number) {
   const inUse=busy(access,source);
   if (inUse) blockers.push("Run in progress");
   if (source.pending) blockers.push("Pending Work");
-  if (source.blocked) blockers.push("Check sources or access");
+  if (source.blocked || r.signedOut) blockers.push("Check sources or access");
   const writing=changeInProgress(access,source);
   if (writing) blockers.push("Change in progress");
   if (failures || r.checkTrouble || r.failureStreak) blockers.push("Check failed runs");
   const canEdit=source.canEdit && scope.actor===binding.owner && !inUse && !source.pending && !source.blocked && !writing;
-  const checked=(r.checks?.length || r.script) && r.checkedAt && r.checkedAt>=start && r.checkedAt<end && !r.checkTrouble;
+  const checked=(r.checks?.length || r.script) && r.checkedAt && r.checkedAt>=start && r.checkedAt<end && !r.checkTrouble && !r.signedOut;
   const schedule=r.schedule;
   const seasonal=schedule.type==="once" || schedule.type==="event" || schedule.type==="limit_reset" ||
     (schedule.type==="daily" && schedule.weekdays.length<4) ||

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import type { LocaleKey } from "@/locales";
+import type { TaskRouteReceipt } from "../../shared/model-routing";
 import { splitConversationalReplyParts, type ReplyPart } from "../../shared/reply-style";
 import { joinedCorners, SIMPLE_BOT_BUBBLE, type BubbleJoin } from "./chat-bubble";
 import { streamedReply } from "@/state/live-reply";
@@ -59,6 +61,21 @@ export function ConversationalReply({ segments, firstNew, citation, renderSegmen
   );
 }
 
-export function QuickModelNote({ model }: { model: string }) {
-  return <div data-quick-model className="mt-1 text-[11px] text-ink-tertiary">{t("chat.quickModel", { model })}</div>;
+const TASK_ROUTE_REASON: Record<string, LocaleKey> = {
+  free: "chat.taskRoute.free", "free-limit": "chat.taskRoute.freeLimit", "daily-limit": "chat.taskRoute.dailyLimit",
+  "task-advanced": "chat.taskRoute.taskAdvanced", failure: "chat.taskRoute.failure", capability: "chat.taskRoute.capability", pin: "chat.taskRoute.pin",
+};
+const TASK_ROUTE_TIER: Record<string, LocaleKey> = {
+  free: "botPanel.model.taskRouting.free", daily: "botPanel.model.taskRouting.daily", advanced: "botPanel.model.taskRouting.advanced", pin: "chat.taskRoute.pin",
+};
+
+export function QuickModelNote({ model, route }: { model?: string; route?: TaskRouteReceipt }) {
+  if (route) {
+    const reason = t(TASK_ROUTE_REASON[route.reason] ?? "chat.taskRoute.free");
+    const tier = route.tier ? t(TASK_ROUTE_TIER[route.tier] ?? "botPanel.model.taskRouting.free") : "";
+    const effort = route.effort ? ` · ${t(`model.effort.${route.effort}` as LocaleKey)}` : "";
+    const sure = route.probability !== undefined ? ` · ${Math.round(route.probability * 100)}%` : "";
+    return <div data-task-route className="mt-1 text-[11px] text-ink-tertiary">{t("chat.taskRoute", { model: route.model, tier, effort, reason })}{sure}</div>;
+  }
+  return model ? <div data-quick-model className="mt-1 text-[11px] text-ink-tertiary">{t("chat.quickModel", { model })}</div> : null;
 }

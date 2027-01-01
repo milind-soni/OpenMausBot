@@ -13,6 +13,8 @@ import {
 } from "./imported-skills.ts";
 import { skillCommandTurnText } from "../shared/skill-command.ts";
 import { ensureTaskWorkspaceWithSkills } from "./skill-task-links.ts";
+import { installLibrarySkill } from "./skill-library.ts";
+import { turnTeammateLibrarySkill } from "./teammate-library-skill.ts";
 import { installSkill, setSkillEnabled } from "./skills.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { noteTypedSend } from "./typed-sends.ts";
@@ -182,6 +184,24 @@ describe("skills brought in from this computer", () => {
     symlinkSync(join(DATA_DIR, "decoy"), join(folder, ".agents"), process.platform === "win32" ? "junction" : "dir");
     syncImportedSkillLinks(bot, folder, importedSkillsFor(bot, new Set(["pdf"])));
     expect(existsSync(join(DATA_DIR, "decoy", "skills"))).toBe(false);
+  });
+
+  it("does not substitute an imported copy when a Chief mutes a learned assignment", () => {
+    store([input("brief")]);
+    installLibrarySkill({ name: "brief", instructions: skillMd("brief", "Learned."), source: "learn:thread", reviewState: "approved" });
+    const bot = { id: newBot(), assignedSkills: ["brief"] } as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    expect(host.readBotSkillFile(bot, "brief")).toContain("Learned.");
+    turnTeammateLibrarySkill(bot, "brief", false);
+    expect(names(host.listBotSkills(bot))).not.toContain("brief");
+    expect(host.readBotSkillFile(bot, "brief")).toBeNull();
+    expect(host.skillsIndex(bot, undefined, { instanceId: "claude", driverKind: "claudeAgent" })).not.toContain("brief");
+    turnTeammateLibrarySkill(bot, "brief", true);
+    expect(host.readBotSkillFile(bot, "brief")).toContain("Learned.");
   });
 
   it("lists after the bot's own skills with a budget of its own, so many brought in never push the bot's own out", () => {

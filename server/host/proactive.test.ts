@@ -7,6 +7,7 @@ import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
 import { EMAIL_FROM, WATCH_SEND } from "../app-watch/card.ts";
 import type { AppConfig } from "../config.ts";
 import type { RequestAuth } from "../request-auth.ts";
+import type { AccountsRead } from "../connected-accounts.ts";
 import { CHECK_WAKE_MS, UNSEEN_CHECK_WAKE_MS } from "../routine-due.ts";
 import { RoutineManager } from "../routines.ts";
 import { Store } from "../store.ts";
@@ -20,7 +21,7 @@ afterEach(() => {
 
 type Services = Record<string, { connected: boolean; pending?: boolean; accounts?: Array<{ id: string; status: string }> }>;
 
-function setup(options: { appWatch?: ProactiveDeps["appWatch"]; suggestions?: ProactiveDeps["suggestions"]; frozen?: () => boolean; maintenance?: () => boolean; team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
+function setup(options: { appWatch?: ProactiveDeps["appWatch"]; suggestions?: ProactiveDeps["suggestions"]; signedOut?: ProactiveDeps["signedOut"]; onInventoryRead?: ProactiveDeps["composio"]["onInventoryRead"]; frozen?: () => boolean; maintenance?: () => boolean; team?: boolean; driver?: string; configured?: () => boolean; cloud?: boolean; services?: Services; connectedServices?: () => Promise<Services>; connectionChanges?: () => number; connectionStartedAt?: () => number | null } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-proactive-"));
   dirs.push(dir);
   const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" }));
@@ -37,12 +38,12 @@ function setup(options: { appWatch?: ProactiveDeps["appWatch"]; suggestions?: Pr
   let routines: RoutineManager | null = null;
   const make = () => createProactive({
     store, cfg: {} as AppConfig, dataDir: dir, team: options.team ?? false, routines: () => routines,
-    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay, ...(options.connectionChanges ? { connectionChanges: options.connectionChanges } : {}), ...(options.connectionStartedAt ? { connectionStartedAt: options.connectionStartedAt } : {}) },
+    composio: { configured: options.configured ?? (() => true), connectedServices: options.connectedServices ?? (async () => options.services ?? { gmail: { connected: true }, googlecalendar: { connected: true } }), relayMcp: relay, ...(options.connectionChanges ? { connectionChanges: options.connectionChanges } : {}), ...(options.connectionStartedAt ? { connectionStartedAt: options.connectionStartedAt } : {}), ...(options.onInventoryRead ? { onInventoryRead: options.onInventoryRead } : {}) },
     registry: { get: () => ({ driverKind: options.driver ?? "claudeAgent", adapter: {} as never }) },
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => false, notify: () => {}, engineName: () => "Claude", needsYou: () => [],
     hostTimeZone: () => "UTC", decide: () => {}, stale: () => false, release: () => {}, owned: () => {},
     ...(options.cloud !== undefined ? { cloud: options.cloud } : {}),
-    ...(options.appWatch ? { appWatch: options.appWatch } : {}), ...(options.suggestions ? { suggestions: options.suggestions } : {}), ...(options.frozen ? { frozen: options.frozen } : {}), ...(options.maintenance ? { maintenance: options.maintenance } : {}),
+    ...(options.appWatch ? { appWatch: options.appWatch } : {}), ...(options.suggestions ? { suggestions: options.suggestions } : {}), ...(options.signedOut ? { signedOut: options.signedOut } : {}), ...(options.frozen ? { frozen: options.frozen } : {}), ...(options.maintenance ? { maintenance: options.maintenance } : {}),
   });
   const proactive = make();
   routines = new RoutineManager({ file: join(dir, "routines.json"), botState: () => "ready", createTask: () => ({ threadId: "t" }), startTurn: async () => {}, checks: proactive.checks });
@@ -478,5 +479,90 @@ describe("the apps bots watch", () => {
     vi.advanceTimersByTime(60_000);
     s.proactive.stop();
     expect(s.changed).toHaveBeenCalledTimes(ticks);
+  });
+});
+
+describe("an app its provider signed out", () => {
+  const MINUTE = 60_000;
+  const cards = (s: ReturnType<typeof setup>) => s.store.messagesFor(s.chief.threadId).filter((message) => message.connector);
+  function world(more: { team?: boolean; maintenance?: () => boolean } = {}) {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"], now: Date.parse("2027-01-04T12:00:00Z") });
+    const readers = new Set<(read: AccountsRead) => void>();
+    const s = setup({ ...more, configured: () => false, onInventoryRead: (reader) => { readers.add(reader); return () => void readers.delete(reader); }, signedOut: {
+      appName: async () => "Gmail", read: async () => {}, remove: async () => {}, calls: () => [], cards: { since: () => [], settle: () => {} }, ownChat: () => true, wrote: () => {}, gone: () => {},
+      automations: () => ({ list: () => [{ id: "t1", name: "New email", botId: s.chief.id, enabled: true, app: "gmail", accountId: "ca_1" } as never], accountReplaced: async () => [] }),
+    } });
+    const listed = (status: string) => { for (const reader of readers) reader({ owner: "me", services: { gmail: { accounts: [{ id: "ca_1", status }] } }, complete: true, all: true }); };
+    return { ...s, readers, listed };
+  }
+
+  it("is told once, in the chat of the bot that needs it, from a read anything made", async () => {
+    const s = world();
+    s.proactive.start();
+    s.listed("ACTIVE");
+    s.listed("EXPIRED");
+    vi.advanceTimersByTime(MINUTE);
+    await vi.waitFor(() => expect(cards(s)).toHaveLength(1));
+    expect(cards(s)[0]!.connector).toMatchObject({ slug: "gmail", label: "Gmail", status: "required", signedOut: true });
+    s.listed("EXPIRED");
+    vi.advanceTimersByTime(MINUTE);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    s.proactive.stop();
+    expect(cards(s)).toHaveLength(1);
+  });
+
+  it("is listened for from start until stop", () => {
+    const s = world();
+    expect(s.readers.size).toBe(0);
+    s.proactive.start();
+    expect(s.readers.size).toBe(1);
+    s.proactive.stop();
+    expect(s.readers.size).toBe(0);
+  });
+
+  it("is not told while the workspace is backed up or restored", async () => {
+    let paused = false;
+    const s = world({ maintenance: () => paused });
+    s.proactive.start();
+    s.listed("ACTIVE");
+    s.listed("EXPIRED");
+    paused = true;
+    vi.advanceTimersByTime(MINUTE);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(cards(s)).toEqual([]);
+    paused = false;
+    vi.advanceTimersByTime(MINUTE);
+    await vi.waitFor(() => expect(cards(s)).toHaveLength(1));
+    s.proactive.stop();
+  });
+
+  it.each([
+    ["an account that worked", ["ACTIVE"], "Couldn't read Google Calendar. Reconnect it in Connected apps."],
+    ["a sign-in nobody finished", ["INITIATED"], undefined],
+    ["an account nobody here ever saw work", [], undefined],
+  ])("is what the checks of an automation say of %s", async (_which, before, trouble) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const readers = new Set<(read: AccountsRead) => void>();
+    let status = "EXPIRED";
+    const connectedServices = async (): Promise<Services> => {
+      const services = { googlecalendar: { connected: status === "ACTIVE", accounts: [{ id: "ca_cal", status }] } };
+      for (const reader of readers) reader({ owner: "me", services, complete: true, all: true });
+      return services;
+    };
+    const s = setup({ connectedServices, onInventoryRead: (reader) => { readers.add(reader); return () => void readers.delete(reader); }, signedOut: {
+      appName: async () => "Google Calendar", read: async () => {}, remove: async () => {}, calls: () => [], cards: { since: () => [], settle: () => {} }, ownChat: () => true, wrote: () => {}, gone: () => {}, automations: () => null,
+    } });
+    s.proactive.start();
+    const watch = s.proactive.ensureWatch()!;
+    for (status of [...before, "EXPIRED"]) await connectedServices();
+    expect((await s.proactive.checks.check(watch, { manual: true })).trouble).toBe(trouble);
+    s.proactive.stop();
+  });
+
+  it("is nobody's to hear of on a team's place", () => {
+    const s = world({ team: true });
+    s.proactive.start();
+    expect(s.proactive.signedOut).toBeNull();
+    expect(s.readers.size).toBe(0);
   });
 });

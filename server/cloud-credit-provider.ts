@@ -61,7 +61,7 @@ export function cloudCreditInstanceConfig(credential: ServiceCredential, models:
   };
 }
 
-interface Saved { token: string; models: CreditModel[]; refused?: TrialCreditEnd; ranOut?: boolean }
+interface Saved { token: string; models: CreditModel[]; refused?: TrialCreditEnd; ranOut?: boolean; over?: string }
 
 export interface CloudCreditOptions {
   registry: ProviderRegistry;
@@ -80,6 +80,9 @@ export class CloudCreditProvider {
   private comesBack = false;
   /** Why it was refused, as a person reads it. */
   private words = "";
+  /** The relay's words that the plan includes no credit now (its first month is over, say), until a turn is answered.
+   * Unlike `refused` it stops no turn: it only keeps the list of AIs from offering a credit that may never come back. */
+  private noCredit = "";
   /** The credit was refused once, whether or not it came back since. */
   private ranOut = false;
   private models: CreditModel[] = [];
@@ -97,8 +100,10 @@ export class CloudCreditProvider {
   /** The credit's engine id, on this Cloud home: also a selection left on it after the token went. */
   owns(instanceId: string): boolean { return instanceId === CLOUD_CREDIT_INSTANCE; }
   status(): CloudCreditStatus { return this.refused ?? "active"; }
-  /** Refused now, but the same token pays again later. */
-  returns(): boolean { return this.refused !== null && this.comesBack; }
+  /** Refused, but the same token may pay again later. */
+  returns(): boolean { return (this.refused !== null && this.comesBack) || this.noCredit !== ""; }
+  /** Why the plan includes no credit now, as the relay last said it; empty when it may. */
+  over(): string { return this.noCredit; }
   /** A credit is there and has not run out, not even once: keys held for it are never taken back from the bots using them. */
   lasts(): boolean { return this.options.credential !== null && this.refused === null && !this.ranOut; }
 
@@ -109,6 +114,7 @@ export class CloudCreditProvider {
       this.refused = saved.refused ?? null;
       if (this.refused) this.words = TRIAL_CREDIT_REFUSED[this.refused];
       this.ranOut = saved.ranOut === true;
+      this.noCredit = saved.over ?? "";
       this.models = saved.models.length ? saved.models : [...PLACEHOLDER];
       await this.load();
       if (!this.refused) this.schedule(0);
@@ -163,6 +169,7 @@ export class CloudCreditProvider {
     this.comesBack = comesBack;
     this.words = creditRefusalWords(reason, failure);
     this.ranOut = true;
+    this.noCredit = comesBack && reason === "ended" ? this.words : "";
     clearTimeout(this.timer);
     if (comesBack) this.schedule(PLAN_REFUSAL_MS, () => {
       this.refused = null;
@@ -192,6 +199,12 @@ export class CloudCreditProvider {
 
   private decorate(instance: ProviderInstance, models: ModelCatalog): ProviderInstance {
     instance.adapter.onEvent(event => {
+      // An answer within the minute after a refusal is a turn the relay let in before it: it shows nothing come back.
+      if (event.type === "turn.completed" && event.ok && this.noCredit && !this.refused) {
+        this.noCredit = "";
+        this.save();
+        this.options.onChange?.([CLOUD_CREDIT_INSTANCE]);
+      }
       if (event.type !== "runtime.error") return;
       const refused = trialCreditFailure(event.message);
       if (refused && trialCreditEnds(refused)) void this.refuse(refused, event.message);
@@ -272,7 +285,7 @@ export class CloudCreditProvider {
       if (raw?.token !== this.tokenKey()) return null;
       const models = parseCreditModels({ data: (raw.models ?? []).map(model => ({ id: model?.id, display_name: model?.label })) });
       const refused = raw.refused === "used_up" || raw.refused === "ended" ? raw.refused : undefined;
-      return models.length || refused ? { token: raw.token, models, ...(refused ? { refused } : {}), ranOut: raw.ranOut === true } : null;
+      return models.length || refused ? { token: raw.token, models, ...(refused ? { refused } : {}), ranOut: raw.ranOut === true, ...(typeof raw.over === "string" ? { over: raw.over } : {}) } : null;
     } catch {
       return null;
     }
@@ -280,7 +293,7 @@ export class CloudCreditProvider {
 
   private save(): void {
     try {
-      writeFileAtomic(join(this.storage(), "state.json"), JSON.stringify({ token: this.tokenKey(), models: this.models, ...(this.refused && !this.comesBack ? { refused: this.refused } : {}), ...(this.ranOut ? { ranOut: true } : {}) }), { mode: 0o600 });
+      writeFileAtomic(join(this.storage(), "state.json"), JSON.stringify({ token: this.tokenKey(), models: this.models, ...(this.refused && !this.comesBack ? { refused: this.refused } : {}), ...(this.ranOut ? { ranOut: true } : {}), ...(this.noCredit ? { over: this.noCredit } : {}) }), { mode: 0o600 });
     } catch (error) {
       this.options.log?.(`[trial credit] could not save its state (${error instanceof Error ? error.name : "error"})`);
     }

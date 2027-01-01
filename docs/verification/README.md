@@ -187,7 +187,8 @@ and the relay.
 
 The [Connected Apps OAuth fixture](connected-apps-oauth.md) checks blocked-popup
 recovery, safe authorization links and abandoned-account retries through real
-renderer components and isolated HTTP routes.
+renderer components and isolated HTTP routes, and what happens when a provider
+signs an app out, on a real server against the broker's own code.
 
 The [desktop server connection smoke](desktop-server-connection.md) mounts the
 real Settings connection component in disposable Electron windows.

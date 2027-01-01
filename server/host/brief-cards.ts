@@ -140,7 +140,7 @@ export interface BriefEmail { messageId: string; threadId: string; from: string;
 /** `page`: the live page a routine's run published; its row's Open page opens it, while Open opens the run's chat. */
 export interface BriefRow { text: string; note: string; open?: OpenTarget; page?: string; said?: { text?: WidgetText; note?: WidgetText } }
 /** A row that needs the person. `key` names what it is about in no particular language, so a new language is not news. */
-export type NeedRow = BriefRow & { key: string };
+export type NeedRow = BriefRow & { key: string; told?: true };
 export interface BriefMeeting { title: string; start: number; joinUrl?: string }
 export interface BriefFacts {
   now: number;

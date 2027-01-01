@@ -162,6 +162,8 @@ export const ROUTINE_RUN_LIMIT_MIN_MINUTES = 5;
 
 /** A run's `attention` while it waits only on work it handed to teammates: nothing is asked of the person. */
 export const ROUTINE_HANDOFF_WAIT = "Waiting for work it handed on to finish";
+/** A run's `attention` while a card in its chat waits for the person: an app to connect, a sign-in, a password. */
+export const ROUTINE_PERSON_WAIT = "Waiting for your answer in its chat";
 
 export function isRoutineProblemRun(run: { status: RoutineRunStatus }): boolean {
   return ROUTINE_PROBLEM_STATUSES.includes(run.status);
@@ -180,6 +182,16 @@ export type RoutineRunStatusFilter = "all" | "problems" | RoutineRunStatus;
 /** A computer a routine's runs can be kept on: the person's own, the Local VM, the cloud computer, or the built-in browser only. */
 export type RoutineComputer = "local" | "vm" | "cloud" | "browser";
 export const ROUTINE_COMPUTERS: readonly RoutineComputer[] = ["local", "vm", "cloud", "browser"];
+
+/** A connected app that is signed out, in an automation that needs it. */
+export interface RoutineSignedOutApp {
+  app: string;
+  /** The app's own name, as the person knows it. */
+  name: string;
+  /** The account it needs, when its bot has another account of the app that works. */
+  account?: string;
+  at: number;
+}
 
 export interface Routine {
   id: string;
@@ -239,6 +251,8 @@ export interface Routine {
   checkTrouble?: string;
   /** Catalog key for `checkTrouble` when it is one of the server's fixed lines; `checkTrouble` keeps the English. */
   checkTroubleCode?: string;
+  /** Connected apps it needs that are signed out: it can't do its work until the person reconnects them. */
+  signedOut?: RoutineSignedOutApp[];
   /** The next time its checks have something to do on time (a reminder, meeting prep): only this may keep the
    * computer awake or wake a sleeping Cloud. */
   wakeAt?: number;

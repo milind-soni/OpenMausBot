@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AppConfig } from "./config.ts";
-import { forgetInventories } from "./composio-inventory-cache.ts";
+import { forgetInventories, onInventoryRead } from "./composio-inventory-cache.ts";
 import { adoptComposioShare } from "./composio-share.ts";
-import { authorizeService, connectionChanges, connectionsOwner, connectionsSaving, ownerChanges, connectionStartedAt, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
+import type { AccountsRead } from "./connected-accounts.ts";
+import { authorizeService, connectionChanges, connectionsOwner, connectionsSaving, ownerChanges, connectionStartedAt, connectedServices, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory, verifiedConnectedServices } from "./composio.ts";
 import { startFakeCatalogService, waitedOnService, type FakeCatalogService } from "./testing/fake-catalog-service.ts";
 
 let fake: FakeCatalogService;
@@ -172,10 +173,57 @@ describe("the connected-apps inventory the Apps page reads", () => {
     expect(reads()).toBe(6);
   });
 
+  it("is not read again because a status check came up short", async () => {
+    await sharedConnectedInventory({});
+    fake.inventoryComplete = false;
+    fake.connected = { gmail: { connected: false, status: "not_connected" } };
+    await connectionStatus({}, ["gmail"]);
+    expect((await sharedConnectedInventory({})).services).toHaveProperty("gmail.connected", true);
+    expect(reads()).toBe(1);
+  });
+
+  it("is refused to who acts on a missing account, when the read came up short", async () => {
+    await expect(verifiedConnectedServices({})).resolves.toHaveProperty("gmail.connected", true);
+    fake.inventoryComplete = false;
+    await expect(verifiedConnectedServices({})).rejects.toThrow(/incomplete/);
+  });
+
   it("keeps one installation's inventory from another's", async () => {
     await sharedConnectedInventory({});
     setManagedBrokerAccess({ url: fake.url, token: "b".repeat(64) });
     await sharedConnectedInventory({});
     expect(reads()).toBe(2);
+  });
+});
+
+describe("who keeps track of this installation's accounts", () => {
+  const gmail = { connected: true, status: "ACTIVE", accounts: [{ id: "ca_1", alias: "Work", status: "ACTIVE" }] };
+  const heard = async (read: () => Promise<unknown>): Promise<AccountsRead[]> => {
+    const all: AccountsRead[] = [], stop = onInventoryRead((one) => { all.push(one); });
+    await read().catch(() => undefined);
+    stop();
+    return all;
+  };
+
+  it("hears of every full read, and whether it came up short", async () => {
+    fake.connected = { gmail };
+    expect(await heard(() => sharedConnectedInventory({}))).toEqual([{ owner: connectionsOwner({}), all: true, complete: true, services: { gmail: { ...gmail, pending: false } } }]);
+    fake.inventoryComplete = false;
+    expect(await heard(() => connectedServices({}))).toEqual([expect.objectContaining({ all: true, complete: false })]);
+  });
+
+  it("hears of a status check as one of these apps only, under the names the accounts have", async () => {
+    fake.connected = { twitter: gmail };
+    expect(await heard(() => connectionStatus({}, ["x", "slack"]))).toEqual([
+      { owner: connectionsOwner({}), all: false, complete: true, services: { twitter: gmail, slack: { connected: false, status: "not_connected" } } },
+    ]);
+    fake.inventoryComplete = false;
+    expect(await heard(() => connectionStatus({}, ["twitter"]))).toEqual([expect.objectContaining({ all: false, complete: false })]);
+  });
+
+  it("hears nothing of a failed read or of another person's accounts", async () => {
+    expect(await heard(() => connectedServicesInventory({}, { url: fake.url, token: "b".repeat(64) }))).toEqual([]);
+    fake.down = true;
+    expect(await heard(() => connectedServicesInventory({}))).toEqual([]);
   });
 });

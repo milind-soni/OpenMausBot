@@ -23,7 +23,7 @@ export function slotColors(color: Bot["color"] | undefined, room: boolean): { fi
   return { fill: tone.fill, ink: tone.ink, button: { className: BOT_BUTTON, style: botButtonStyle(own) } };
 }
 
-export function composerPlaceholder({ simple, approval, attaching, listening, replying, busy, canSteer, queued, busyName, sendLabel, group, members, jevOn, goal, botName, setupHint, startsThread = false, welcome = false, short = false }: {
+export function composerPlaceholder({ simple, approval, attaching, listening, replying, busy, canSteer, landsMidTurn = canSteer, queued, busyName, sendLabel, group, members, jevOn, goal, botName, setupHint, startsThread = false, welcome = false, short = false }: {
   simple: boolean;
   approval: boolean;
   attaching: boolean;
@@ -31,6 +31,7 @@ export function composerPlaceholder({ simple, approval, attaching, listening, re
   replying: boolean;
   busy: boolean;
   canSteer: boolean;
+  landsMidTurn?: boolean;
   queued: boolean;
   busyName: string;
   sendLabel: string;
@@ -67,10 +68,13 @@ export function composerPlaceholder({ simple, approval, attaching, listening, re
     if (welcome && !group) return t("composer.placeholder.ask", { name: botName });
     return t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : botName });
   }
-  if (busy && canSteer) {
+  if (busy && canSteer && landsMidTurn) {
     return queued
       ? t("composer.placeholder.steerQueued", { name: busyName, key: sendLabel })
       : t("composer.placeholder.steer", { name: busyName, key: sendLabel });
+  }
+  if (busy && canSteer) {
+    return t("composer.placeholder.modify", { name: busyName, key: sendLabel });
   }
   if (busy) {
     return group
@@ -86,10 +90,14 @@ export function composerPlaceholder({ simple, approval, attaching, listening, re
 }
 
 /** The round Send button's name: what pressing it does now. Simple mode says it in the bot's terms. */
-export function sendLabels({ simple, busy, canSteer, name, sendLabel }: { simple: boolean; busy: boolean; canSteer: boolean; name: string; sendLabel: string }): { label: string; title: string } {
-  if (busy && canSteer) {
+export function sendLabels({ simple, busy, canSteer, landsMidTurn = canSteer, name, sendLabel }: { simple: boolean; busy: boolean; canSteer: boolean; landsMidTurn?: boolean; name: string; sendLabel: string }): { label: string; title: string } {
+  if (busy && canSteer && landsMidTurn) {
     const steer = simple ? t("composer.send.steerSimple", { name }) : t("composer.send.steer");
     return { label: steer, title: steer };
+  }
+  if (busy && canSteer) {
+    const modify = simple ? t("composer.send.modifySimple", { name }) : t("composer.send.modify");
+    return { label: modify, title: modify };
   }
   if (busy) {
     return simple
