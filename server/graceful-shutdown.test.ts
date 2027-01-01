@@ -49,4 +49,33 @@ describe("createGracefulShutdown", () => {
       vi.useRealTimers();
     }
   });
+
+  it("waits for drain before running cleanup and its 8 s deadline, and forces drain on a second call", async () => {
+    vi.useFakeTimers();
+    try {
+      let finishDrain!: () => void;
+      const force = vi.fn(() => finishDrain());
+      const cleanup = vi.fn(() => Promise.resolve());
+      const exit = vi.fn();
+      const shutdown = createGracefulShutdown({
+        drain: { wait: () => new Promise<void>((resolve) => { finishDrain = resolve; }), force },
+        cleanup: [cleanup],
+        exit,
+        timeoutMs: 50,
+      });
+
+      shutdown();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(cleanup).not.toHaveBeenCalled();
+      expect(exit).not.toHaveBeenCalled();
+
+      // Second call during draining forces drain to settle immediately, then runs cleanup and exits.
+      shutdown();
+      expect(force).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(cleanup).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

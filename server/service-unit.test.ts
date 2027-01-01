@@ -31,8 +31,12 @@ describe("service units", () => {
     expect(unit).toContain("ExecReload=/bin/kill -HUP $MAINPID");
     expect(unit).toContain("Restart=always");
     expect(unit).toContain("OOMPolicy=continue");
+    expect(unit).toContain("TimeoutStopSec=30");
     expect(unit).toContain("AmbientCapabilities=CAP_NET_BIND_SERVICE");
     expect(unit).toContain("WantedBy=multi-user.target");
+    const draining = systemdUnit({ ...spec, drainOnStop: true, serveArgs: [...spec.serveArgs, "--drain-on-stop"] });
+    expect(draining).toContain("TimeoutStopSec=infinity");
+    expect(draining).toContain("--drain-on-stop");
     const local = systemdUnit({ ...spec, bindsLowPorts: false, serveArgs: ["--port", "8799", "--data-dir", "/home/maus/.openmausbot"] });
     expect(local).not.toContain("CAP_NET_BIND_SERVICE");
     expect(local).toContain("OOMPolicy=continue");
@@ -46,6 +50,8 @@ describe("service units", () => {
     expect(plist).toContain("<string>serve</string>");
     expect(plist).toContain("<string>maus.example.com</string>");
     expect(plist).toContain("<key>KeepAlive</key>");
+    expect(plist).not.toContain("<key>ExitTimeOut</key>");
+    expect(launchdPlist({ ...spec, drainOnStop: true, home: "/Users/maus", dataDir: "/Users/maus/.openmausbot" })).toContain("<key>ExitTimeOut</key>\n\t<integer>0</integer>");
     expect(plist).toContain("/Users/maus/.openmausbot/logs/service.log");
     // ~/.local/bin is where the Claude Code native installer puts `claude` (and where `codex` and `tailscale` wrappers live)
     expect(plist).toContain("<string>/Users/maus/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin</string>");
