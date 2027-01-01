@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { checkDataFormat, stampDataFormat } from "./data-format.ts";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
 import { telegramApi, telegramChunks, telegramMarkdown } from "./telegram-api.ts";
 import { telegramFormat } from "./telegram-format.ts";
@@ -99,7 +100,8 @@ it("keeps pairing ephemeral, redacts secrets and expires the challenge after fiv
   expect(telegram.status()).toEqual({ state: "off", issue: "expired" });
 });
 
-it.each([["private", 20], ["group", 8]] as const)("bounds %s bursts and restores every accepted request", async (type, limit) => {
+it.each(["private", "group"])("keeps new %s queues readable by the previous release", async type => {
+  const limit = 8;
   const saved = account();
   saved.members[0]!.pending = [];
   const direct = type === "private";
@@ -113,7 +115,7 @@ it.each([["private", 20], ["group", 8]] as const)("bounds %s bursts and restores
   telegram.start();
   await expect.poll(() => sent.length, { timeout: 10000 }).toBe(2);
   expect(sent[0]).toContain("queue is full");
-  expect(sent[1]).toContain(direct ? "Pending: 20/20" : "MausBot is working");
+  expect(sent[1]).toContain(direct ? "Pending requests: 8." : "MausBot is working");
   const calls = vi.mocked(chat.submit).mock.calls;
   expect(calls.map(call => call[3])).toEqual(Array.from({ length: limit }, (_, i) => `task ${i}`));
   const ids = calls.map(call => call[2]);
@@ -126,6 +128,38 @@ it.each([["private", 20], ["group", 8]] as const)("bounds %s bursts and restores
   const route = direct ? restored.members[0]! : restored.groups[0]!;
   expect(route.pending.map(item => item.id)).toEqual(ids);
   expect(chat.submit).toHaveBeenCalledTimes(limit);
+});
+
+it("preserves the previous account if a longer queue would be written before format 4", () => {
+  const { dir, disk } = fixture(() => ({ state: "working" }), account());
+  stampDataFormat(dir, "reader");
+  const saved = account();
+  saved.members[0]!.pending = Array.from({ length: 9 }, (_, i) => ({ id: `dm-${i}`, person: "owner" }));
+  expect(() => disk.save(saved)).toThrow("require data format 4");
+  expect(disk.load()?.members[0]!.pending).toEqual([{ id: "first", person: "owner" }]);
+});
+
+it("drains a format 4 private queue across restarts without admitting more work or replaying requests", async () => {
+  const saved = account();
+  const pending = Array.from({ length: 20 }, (_, i) => ({ id: `dm-${i}`, person: "owner" }));
+  saved.members[0]!.pending = pending;
+  const { dir, disk, telegram, chat, updates, sent } = fixture((_bot, _thread, id) =>
+    id === "dm-0" ? { state: "ended", text: "first answer" } : { state: "working" });
+  stampDataFormat(dir, "next", { writes: 4, reads: 4 });
+  disk.save(saved);
+  checkDataFormat(dir, "reader");
+  updates.push({ update_id: 10, message: { date: 2, chat: { type: "private", id: 55 },
+    from: { id: 55, is_bot: false }, text: "more work" } });
+  telegram.start();
+  await expect.poll(() => sent).toContain("first answer");
+  await expect.poll(() => sent.some(text => text.includes("queue is full"))).toBe(true);
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual(pending.slice(1));
+  telegram.stop();
+  const result = vi.spyOn(chat, "result");
+  telegram.start();
+  await expect.poll(() => result.mock.calls[0]?.[3]).toEqual(pending.slice(1));
+  expect(chat.submit).not.toHaveBeenCalled();
+  expect(sent.filter(text => text === "first answer")).toHaveLength(1);
 });
 
 it("resumes waiting work after restart and sends the completed reply once", async () => {

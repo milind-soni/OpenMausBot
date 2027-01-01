@@ -4,7 +4,7 @@ import type { TelegramIssue, TelegramStatus } from "../shared/telegram.ts";
 import { telegramApi, TelegramError, telegramToken, type TelegramUpdate } from "./telegram-api.ts";
 import { telegramDelivery } from "./telegram-delivery.ts";
 import { help, owner, telegramMessage, type TelegramViewer } from "./telegram-messages.ts";
-import { TELEGRAM_DM_LIMIT, TELEGRAM_GROUP_LIMIT, type TelegramAccount, type TelegramMember, type TelegramRoute, type telegramStore } from "./telegram-store.ts";
+import type { TelegramAccount, TelegramMember, TelegramRoute, telegramStore } from "./telegram-store.ts";
 import { MAX_VOICE_BYTES, MAX_VOICE_SECONDS, type telegramVoice } from "./telegram-voice.ts";
 
 const lifetime = 10 * 60_000;
@@ -145,11 +145,10 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     const lane = s.delivery.lane(route);
     if (lane.issue === "blocked") { lane.issue = undefined; void s.delivery.flush(route); }
     if (!input && !photo && !voice) return send("Please send text, a photo or a voice note.");
-    const limit = direct ? TELEGRAM_DM_LIMIT : TELEGRAM_GROUP_LIMIT;
     if (input === "/status") {
       const status = route.pending[0]?.notified ? "Open the Telegram conversation in OpenMausBot to continue."
         : route.pending.length ? "MausBot is working on your messages." : "MausBot is ready.";
-      return send(direct && route.pending.length ? `${status} Pending: ${route.pending.length}/${limit}.` : status);
+      return send(direct && route.pending.length ? `${status} Pending requests: ${route.pending.length}.` : status);
     }
     if (input === "/new") {
       if (!direct && !chat.manager(actor)) return;
@@ -165,7 +164,8 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
       return send(actor.spoken ? "Spoken replies enabled for short answers in this chat." : "Spoken replies disabled.");
     }
     if (input.startsWith("/")) return send(help);
-    if (route.pending.length >= limit) return send("Your queue is full. Please send this again when the current work finishes.");
+    // Keep new queues readable by the previous release until the format 4 reader has shipped.
+    if (route.pending.length >= 8) return send("Your queue is full. Please send this again when the current work finishes.");
     let image: Buffer | undefined;
     if (voice) {
       if (!chat.voice.canHear()) return send("Set up speech recognition in OpenMausBot or send text instead.");

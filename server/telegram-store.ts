@@ -4,10 +4,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./atomic.ts";
 import { decryptBrowserState, encryptBrowserState } from "./browser-sites.ts";
+import { folderDataFormat } from "./data-format.ts";
 import { telegramToken, telegramUser } from "./telegram-api.ts";
-
-export const TELEGRAM_DM_LIMIT = 20;
-export const TELEGRAM_GROUP_LIMIT = 8;
 
 const pending = z.object({
   id: z.string(), person: z.string(), notified: z.boolean().optional(), sent: z.number().int().nonnegative().optional(),
@@ -15,10 +13,11 @@ const pending = z.object({
 });
 const route = z.object({
   chatId: z.number().int(), topic: z.number().int().positive().optional(), since: z.number().int(),
-  botId: z.string(), threadId: z.string().optional(), pending: z.array(pending).max(TELEGRAM_GROUP_LIMIT),
+  botId: z.string(), threadId: z.string().optional(), pending: z.array(pending).max(8),
 });
 const member = route.extend({
-  pending: z.array(pending).max(TELEGRAM_DM_LIMIT),
+  // A rollback from format 4 must be able to drain a longer DM queue and save its remaining requests.
+  pending: z.array(pending).max(20),
   chatId: z.number().int().positive(), account: z.string(), person: z.string(), session: z.string().optional(),
   spoken: z.boolean().optional(),
 });
@@ -61,7 +60,11 @@ export function telegramStore(dir: string) {
       return restore(JSON.parse(decryptBrowserState(readFileSync(file), secret(false))));
     },
     save(value: TelegramAccount) {
-      writeFileAtomic(file, encryptBrowserState(JSON.stringify(account.parse(value)), secret(true)), { mode: 0o600 });
+      const state = account.parse(value);
+      if (state.members.some(m => m.pending.length > 8) && (folderDataFormat(dir) ?? 0) < 4) {
+        throw new Error("Telegram queues above eight requests require data format 4");
+      }
+      writeFileAtomic(file, encryptBrowserState(JSON.stringify(state), secret(true)), { mode: 0o600 });
     },
     clear() {
       rmSync(file, { force: true });
