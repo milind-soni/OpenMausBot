@@ -99,7 +99,7 @@ describe("the lists a paired phone is sent", () => {
     expect(isPhoneSettingsPatch({ tts: { everyReply: "yes" } })).toBe(false);
     expect(isPhoneSettingsPatch({ tts: { voice: "Kore" }, privacy: { usageData: false } })).toBe(false);
     const keys = phoneWriteLists(true).keyKinds;
-    for (const path of ["tts.key", "tts.fishKey", "tts.geminiKey", "tts.cartesiaKey", "live.key"]) expect(keys, path).toContain(path);
+    for (const path of ["tts.key", "tts.fishKey", "tts.geminiKey", "tts.cartesiaKey", "tts.murfKey", "live.key"]) expect(keys, path).toContain(path);
     expect(phoneKeyCredential({ tts: { key: "k", voice: "v" } })).toBeNull();
     expect(phoneKeyCredential({ tts: { key: "k", fishKey: "k" } })).toBeNull();
     expect(phoneKeyCredential({ live: { key: "k", customEndpoint: "https://live.example.test" } })).toBeNull();

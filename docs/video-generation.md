@@ -278,7 +278,7 @@ is a working file and is never attached; the bot shows it with `attach_file`.
 The answer names the saved path and its length, for example
 `Saved audio/b1.mp3 (2.84 s), spoken with your ElevenLabs voice.`
 
-ElevenLabs, Fish Audio, Cartesia and Grok voices return MP3. The built-in Mac
+ElevenLabs, Fish Audio, Cartesia, Murf AI and Grok voices return MP3. The built-in Mac
 voices, OpenAI, Gemini, DeepSeek and Chatterbox return WAV. A voice that
 answers with any other type is refused, and nothing is saved.
 

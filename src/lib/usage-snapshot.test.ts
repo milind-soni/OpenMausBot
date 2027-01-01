@@ -372,6 +372,11 @@ describe("what counts as a key, a computer source and an app", () => {
     expect(buildUsageSnapshot(minimal({ composio: { configured: true, mode: "self-hosted" } }))).toMatchObject({ key_providers: ["composio"], connectors_mode: "self_hosted" });
   });
 
+  it("counts a Murf AI key while Murf AI is the voice", () => {
+    expect(buildUsageSnapshot(minimal({ tts: { configured: true, ready: true, voice: "v", provider: "murf" } })))
+      .toMatchObject({ voice: "murf", key_providers: ["murf_tts"], key_count: 1 });
+  });
+
   it("leaves a Cloud plan's included voice and decisions out of the keys, and says they are included", () => {
     const sent = buildUsageSnapshot(minimal({
       tts: { configured: true, ready: true, voice: "v", provider: "elevenlabs", included: true },

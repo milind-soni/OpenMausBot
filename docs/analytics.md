@@ -166,7 +166,7 @@ Properties are counts, `true` or `false`, or words from fixed lists in the app's
 
 | List | Values |
 | --- | --- |
-| Key provider | `anthropic`, `openai`, `openrouter`, `openai_compat`, `xai`, `mistral`, `cerebras`, `groq`, `greenference`, `modelgo`, `meta`, `boat`, `composio`, `opencode_go`, `custom_endpoint`, `elevenlabs`, `fish_audio`, `jev`, `openrouter_decider`, `openai_image`, `custom_image`, `openai_live`, `onepassword`, `treg`, `postiz` |
+| Key provider | `anthropic`, `openai`, `openrouter`, `openai_compat`, `xai`, `mistral`, `cerebras`, `groq`, `greenference`, `modelgo`, `meta`, `boat`, `composio`, `opencode_go`, `custom_endpoint`, `elevenlabs`, `fish_audio`, `murf_tts`, `jev`, `openrouter_decider`, `openai_image`, `custom_image`, `openai_live`, `onepassword`, `treg`, `postiz` |
 | Engine | `claude`, `codex`, `gemini`, `opencode`, `qwen`, `hermes`, `cline`, `custom_acp`, `pi`, `openai_compat`, `grok`, `grok_build`, `grok_api`, `kimi`, `droid`, `antigravity`, `minimax`, `mistral`, `cerebras`, `groq`, `greenference`, `modelgo`, `meta`, `muse_code`, `deepseek`, `copilot`, `command_code`, `kiro`, `devin`, `omp`, `mistral_vibe`, `minimax_code`, `qoder`; `grok` is Grok (SuperGrok), the official Grok CLI; older versions also sent `cursor` (the Cursor engine, now Grok Build) |
 | App | The 24 apps Connected apps lists by default: `slack`, `github`, `gmail`, `googlecalendar`, `googlesheets`, `googledocs`, `googledrive`, `notion`, `linear`, `sentry`, `posthog`, `discord`, `twitter`, `reddit`, `zapier`, `hubspot`, `salesforce`, `jira`, `asana`, `trello`, `dropbox`, `airtable`, `figma`, `stripe`. Every other app is `other`. |
 | Starting role | `assistant`, `inbox`, `research`, `coder`, `community`, `ops` |
@@ -193,7 +193,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 
 | Property | Type | Meaning |
 | --- | --- | --- |
-| `key_providers` | list of key providers | Providers with your own key saved: the model providers and an OpenAI-compatible key when set; `boat` for your own Boat key (not one included with a plan); `composio` for a self-hosted Composio project; `opencode_go`; `elevenlabs` or `fish_audio` for your own voice key; `jev` or `openrouter_decider` for your own decision-model key; `openai_image` or `custom_image` for your own avatar-image key (an xAI key counts once, as `xai`); `openai_live` for a separate Live call key |
+| `key_providers` | list of key providers | Providers with your own key saved: the model providers and an OpenAI-compatible key when set; `boat` for your own Boat key (not one included with a plan); `composio` for a self-hosted Composio project; `opencode_go`; `elevenlabs`, `fish_audio` or `murf_tts` for your own voice key; `jev` or `openrouter_decider` for your own decision-model key; `openai_image` or `custom_image` for your own avatar-image key (an xAI key counts once, as `xai`); `openai_live` for a separate Live call key |
 | `key_count` | count | How many entries `key_providers` has |
 | `has_boat_key` | true/false | Your own Boat key is saved |
 | `cloud_computer_source` | `own_key`, `included`, `none` | Where cloud computers come from: your own Boat key (it wins when both exist), a Cloud plan, or nowhere |
@@ -218,7 +218,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `connectors_mode` | `managed`, `self_hosted`, `unavailable` | How connected apps are provided |
 | `local_vm_mode` | `shared`, `per_bot`, `pool` | Local VM isolation |
 | `vps_configured` | true/false | A VPS is set up |
-| `voice` | `elevenlabs`, `fish`, `system`, `chatterbox`, `xai`, `none` | The voice provider in use |
+| `voice` | `elevenlabs`, `fish`, `system`, `chatterbox`, `xai`, `murf`, `none` | The voice provider in use |
 | `voice_included` | true/false | The voice comes with a Cloud plan |
 | `decider` | `jev`, `openrouter`, `off` | The decision model |
 | `decider_included` | true/false | The decision model comes with a Cloud plan |
@@ -297,7 +297,7 @@ use their own Boat key, and how many bots run on cloud computers, without sendin
 | `two_places_card` | You act on the card that says your bots live in two places (this computer and a server of your own, or My Cloud) | `action`: `bring`, `not_now`; `kind`: `server`, `cloud`, the place it offered |
 
 `api_key_saved` reports `ok` for a key the server checks with its provider before saving it (Boat, Composio,
-ElevenLabs, Fish Audio), and for a model provider key whose test passed right after saving. A key nothing checks before
+ElevenLabs, Fish Audio, Murf AI), and for a model provider key whose test passed right after saving. A key nothing checks before
 it is used (OpenCode, OpenAI images, an added OpenAI-compatible server, an xAI key from a chat request) reports
 `unverified`.
 

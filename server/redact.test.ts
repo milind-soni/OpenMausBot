@@ -253,6 +253,18 @@ describe("redactSecretsInText", () => {
     }
   });
 
+  it("masks a Murf AI key and leaves names of the AP2 payments protocol alone", () => {
+    for (const body of ["3f0c2b1e".repeat(4), "3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c"]) {
+      const key = `ap2_${body}`;
+      expect(redactSecretsInText(`murf ${key} ok`)).toBe(`murf «redacted ${key.length} chars» ok`);
+      expect(holdsCredential(`murf ${key}`)).toBe(true);
+    }
+    for (const ordinary of ["ap2_payment_mandate_handler", "ap2_payment_v2_mandate_handler", "ap2_payment-mandate-handler-v2", "ap2_checkout_2027_01_02_final", "ctap2_1_authenticator_client_pin"]) {
+      expect(redactSecretsInText(ordinary)).toBe(ordinary);
+      expect(holdsCredential(ordinary)).toBe(false);
+    }
+  });
+
   it("masks JWTs, PEM private key blocks, and bearer tokens", () => {
     const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
     expect(redactSecretsInText(`token ${jwt} ok`)).toBe(`token «redacted ${jwt.length} chars» ok`);

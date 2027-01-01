@@ -65,7 +65,7 @@ describe("what a saved key's check said", () => {
   });
 
   it("is ok for keys the server checks before saving, and unverified for the rest", () => {
-    for (const provider of ["boat", "composio", "elevenlabs", "fish_audio"] as const) expect(savedKeyResult(provider)).toBe("ok");
+    for (const provider of ["boat", "composio", "elevenlabs", "fish_audio", "murf_tts"] as const) expect(savedKeyResult(provider)).toBe("ok");
     for (const provider of ["opencode_go", "openai_image", "custom_endpoint", "xai", "other"] as const) expect(savedKeyResult(provider)).toBe("unverified");
   });
 });

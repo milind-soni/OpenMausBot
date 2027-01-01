@@ -116,6 +116,7 @@ export const PHONE_KEYS = Object.freeze({
   "tts.fishKey": { credential: "fishAudioKey" },
   "tts.geminiKey": { credential: "geminiTtsKey" },
   "tts.cartesiaKey": { credential: "cartesiaTtsKey" },
+  "tts.murfKey": { credential: "murfTtsKey" },
   // The server binds a Live key to the endpoint the computer saved (keyFor); a phone never names one.
   "live.key": { credential: "openaiLiveKey" },
 });

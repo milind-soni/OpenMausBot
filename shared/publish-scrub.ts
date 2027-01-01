@@ -55,6 +55,7 @@ const SECRET_SHAPES: RegExp[] = [
   /\bwhsec_[A-Za-z0-9_-]{20,}/g,
   /\bom[dg]_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
   /\bbak_[A-Za-z0-9_-]{20,}/g,
+  /\bap2_(?:[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|(?=[A-Za-z]*\d)[A-Za-z0-9]{20,})/g,
   /\b(?:omp|oms|omw|ommon)_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])/g,
   /\bcsk-[A-Za-z0-9]{32,}/g,
   /\bLLM\|\d{6,}\|[A-Za-z0-9_-]{16,}/g,

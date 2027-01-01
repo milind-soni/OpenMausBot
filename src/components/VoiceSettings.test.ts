@@ -115,13 +115,13 @@ describe("VoiceSettings", () => {
     expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voicePlaybackRate: null });
   });
 
-  it("offers Cartesia beside the other voice providers", async () => {
+  it("offers Cartesia and Murf beside the other voice providers", async () => {
     fixture.api.mockResolvedValue({ voices: [] });
     await render(bot("pepper"), vi.fn());
     const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia", "Murf AI"]);
     expect(radios.map((radio) => radio.className.match(/col-span-\d/)?.[0])).toEqual([
-      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
+      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
     ]);
   });
 
@@ -206,27 +206,30 @@ it("keeps a new per-bot speed in Advanced mode, showing Simple mode one already 
 });
 
 
-describe("Cartesia voice settings", () => {
-  it("saves Cartesia's key in its own field and picks an owned voice", async () => {
-    fixture.config = { tts: { provider: "cartesia", configured: false, voice: "" } };
-    fixture.api.mockResolvedValue({ tts: { provider: "cartesia", configured: true } });
+describe.each([
+  { name: "Cartesia", provider: "cartesia", field: "cartesiaKey" },
+  { name: "Murf AI", provider: "murf", field: "murfKey" },
+] as const)("$name voice settings", ({ name, provider, field }) => {
+  it("saves the key in its own field and picks a voice", async () => {
+    fixture.config = { tts: { provider, configured: false, voice: "" } };
+    fixture.api.mockResolvedValue({ tts: { provider, configured: true } });
     const onPatch = vi.fn();
     await render(bot("pepper"), onPatch);
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="Cartesia key"]')!;
+    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${name} key"]`)!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "fixture-cartesia-key");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "fixture-provider-key");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => host.querySelector<HTMLButtonElement>('input[aria-label="Cartesia key"] + button')!.click());
-    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { cartesiaKey: "fixture-cartesia-key" } }) });
+    await act(async () => host.querySelector<HTMLButtonElement>(`input[aria-label="${name} key"] + button`)!.click());
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { [field]: "fixture-provider-key" } }) });
     expect(input.value).toBe("");
-    fixture.config = { tts: { provider: "cartesia", configured: true, voice: "" } };
-    fixture.api.mockResolvedValue({ voices: [{ id: "cartesia-voice", label: "My Cartesia clone" }] });
+    fixture.config = { tts: { provider, configured: true, voice: "" } };
+    fixture.api.mockResolvedValue({ voices: [{ id: "provider-voice", label: "My voice" }] });
     await render(bot("pepper"), onPatch);
     await act(async () => trigger().click());
-    const clone = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("My Cartesia clone"))!;
+    const clone = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent?.includes("My voice"))!;
     await act(async () => clone.click());
-    expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voice: "cartesia-voice" });
+    expect(onPatch).toHaveBeenCalledExactlyOnceWith({ voice: "provider-voice" });
     expect(fixture.api).not.toHaveBeenCalledWith("/api/tts/voices/add", expect.anything());
   });
 });

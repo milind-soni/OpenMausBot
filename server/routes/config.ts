@@ -630,6 +630,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         const check = await tts.verifyKey("cartesia", newTts.cartesiaKey);
         if (!check.ok) return json(res, 400, { error: check.message });
       }
+      if (newTts?.murfKey) {
+        const check = await tts.verifyKey("murf", newTts.murfKey);
+        if (!check.ok) return json(res, 400, { error: check.message });
+      }
       const deciderKey = patch.decider ? deciderPatchKey(patch.decider, cfg.decider) : null;
       if (deciderKey) {
         const check = await decider.testKey(deciderKey.check);
@@ -736,6 +740,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           if (persisted.tts?.fishKey !== undefined) persisted.tts.fishKey = "";
           if (persisted.tts?.geminiKey !== undefined) persisted.tts.geminiKey = "";
           if (persisted.tts?.cartesiaKey !== undefined) persisted.tts.cartesiaKey = "";
+          if (persisted.tts?.murfKey !== undefined) persisted.tts.murfKey = "";
           if (persisted.decider?.key !== undefined) persisted.decider.key = "";
           if (persisted.decider?.openrouterKey !== undefined) persisted.decider.openrouterKey = "";
           if (persisted.decider?.workersAiToken !== undefined) persisted.decider.workersAiToken = "";

@@ -4,7 +4,7 @@ import { FISH_TTS_MODELS, fishSynthesisSchema } from "../../shared/fish-voice.ts
 import { CALL_PAUSE_MS_MAX, CALL_PAUSE_MS_MIN } from "../../shared/live-call.ts";
 import { VOICE_PLAYBACK_RATES, type VoicePlaybackRate } from "../../shared/voice-playback.ts";
 
-export const voiceProviders = ["elevenlabs", "fish", "system", "chatterbox", "xai", "gemini", "openai", "deepseek", "cartesia"] as const;
+export const voiceProviders = ["elevenlabs", "fish", "system", "chatterbox", "xai", "gemini", "openai", "deepseek", "cartesia", "murf"] as const;
 export type VoiceProvider = (typeof voiceProviders)[number];
 const key = z.string().trim().optional();
 
@@ -13,6 +13,7 @@ export const ttsConfigSchema = z.object({
   fishKey: key,
   geminiKey: key,
   cartesiaKey: key,
+  murfKey: key,
   cartesiaModel: z.string().trim().max(100).optional(),
   cartesiaLanguage: z.string().trim().regex(/^(?:[a-z]{2,3}(?:-[A-Z]{2})?)?$/, "Use a Cartesia language code such as nl or en-GB").optional(),
   voice: z.string().optional(),

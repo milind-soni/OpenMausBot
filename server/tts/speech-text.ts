@@ -243,6 +243,46 @@ const BOUNDARY = /(?<!\b(?:e\.g|i\.e|etc|vs|Dr|Mr|Mrs|Ms|No|approx))(?<![.\d])([
 const WORD_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "word" });
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
+const sentences = (text: string): string[] => {
+  // A sentinel, not " ": the boundary match consumes the trailing space.
+  const MARK = "\u0000";
+  return text.replace(BOUNDARY, `$1$2${MARK}`).split(MARK).map((s) => s.trim()).filter(Boolean);
+};
+
+// Devanagari, Arabic, Armenian and CJK sentences end without the space BOUNDARY asks for. A line break followed by a
+// lower-case letter is a wrapped line.
+const SENTENCE_END = new RegExp(`${BOUNDARY.source}|[。！？｡।॥۔؟։]["')\\]”’」』）】]*|\\n(?![\\t ]*\\p{Ll})`, "gu");
+
+/** Where to end the first request: the last sentence end that fits, else a line break, a clause, a word, a character. */
+function requestCut(text: string, maxChars: number): number {
+  let cut = 0;
+  // One character past the limit, so a full stop on the limit is seen with the space after it.
+  for (const match of text.slice(0, maxChars + 1).matchAll(SENTENCE_END)) {
+    const end = match.index + match[0].trimEnd().length;
+    if (end <= maxChars) cut = end;
+  }
+  if (cut <= 0) cut = text.lastIndexOf("\n", maxChars);
+  if (cut > 0) return cut;
+  const piece = splitLong(text.slice(0, maxChars + SEGMENT_AHEAD), maxChars)[0]!;
+  if (piece.length <= maxChars) return piece.length;
+  for (const { index } of GRAPHEME_SEGMENTER.segment(text.slice(0, maxChars + 1))) if (index <= maxChars) cut = index;
+  if (cut > 0) return cut;
+  return /[\uD800-\uDBFF]/.test(text[maxChars - 1]!) ? maxChars - 1 : maxChars;
+}
+
+/** The text in order, in pieces of at most `maxChars`, for a provider that limits one request. */
+export function splitForRequests(text: string, maxChars: number): string[] {
+  const out: string[] = [];
+  let rest = text.length > maxChars ? text.trim() : text;
+  while (rest.length > maxChars) {
+    const cut = requestCut(rest, maxChars);
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 export function toUtterances(
   input: string,
   { minChars = 12, maxChars = 320, firstBlockMaxChars }: {
@@ -254,13 +294,7 @@ export function toUtterances(
   const text = speakable(input);
   if (!text) return [];
 
-  // A sentinel, not " ": the boundary match consumes the trailing space.
-  const MARK = "\u0000";
-  const rough = text
-    .replace(BOUNDARY, `$1$2${MARK}`)
-    .split(MARK)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const rough = sentences(text);
 
   const out: string[] = [];
   for (const piece of rough) {

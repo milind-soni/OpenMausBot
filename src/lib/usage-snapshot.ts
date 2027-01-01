@@ -63,6 +63,7 @@ function keyProviders(config: ConfigStatus): KeyProvider[] {
     [config.opencodeGo?.configured, "opencode_go"],
     [ownVoice && config.tts?.provider === "elevenlabs", "elevenlabs"],
     [ownVoice && config.tts?.provider === "fish", "fish_audio"],
+    [ownVoice && config.tts?.provider === "murf", "murf_tts"],
     [ownDecider && config.decider?.provider === "jev", "jev"],
     [ownDecider && config.decider?.provider === "openrouter", "openrouter_decider"],
     [config.imageGen?.openaiConfigured, "openai_image"],

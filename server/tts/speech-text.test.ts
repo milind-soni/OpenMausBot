@@ -1,6 +1,34 @@
 import { describe, expect, it } from "vitest";
 
-import { narrateTool, speakable, toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "./speech-text.ts";
+import { narrateTool, speakable, splitForRequests, toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "./speech-text.ts";
+
+describe("splitForRequests", () => {
+  it("cuts at sentence ends, packs each request and loses nothing", () => {
+    expect(splitForRequests("Short. Text.", 20)).toEqual(["Short. Text."]);
+    expect(splitForRequests("One here. Two here. Three here.", 20)).toEqual(["One here. Two here.", "Three here."]);
+  });
+
+  it.each([
+    ["Hindi", "यह पहला वाक्य है। यह दूसरा वाक्य है। यह तीसरा है।", ["यह पहला वाक्य है। यह दूसरा वाक्य है।", "यह तीसरा है।"]],
+    ["Chinese", "部署完成了。所有检查都通过了。我们明天见。", ["部署完成了。所有检查都通过了。", "我们明天见。"]],
+    ["Japanese quotes", "「終わりました。」次の作業に進みます。また明日。", ["「終わりました。」次の作業に進みます。", "また明日。"]],
+  ])("cuts %s at its own sentence ends", (_language, text, parts) => {
+    expect(splitForRequests(text, parts[0]!.length + 3)).toEqual(parts);
+  });
+
+  it("cuts a list at a line end, and a wrapped line only when nothing better fits", () => {
+    expect(splitForRequests("Open settings\nPick a voice\nPress try", 30)).toEqual(["Open settings\nPick a voice", "Press try"]);
+    expect(splitForRequests("It is done. Then we\nwaited for the build", 24)).toEqual(["It is done.", "Then we", "waited for the build"]);
+  });
+
+  it("keeps a sentence over the limit, spaced or not, within it", () => {
+    for (const text of ["word ".repeat(50).trim(), "\u6587".repeat(250), "a".repeat(250), "\u{1F469}\u200D\u{1F4BB}".repeat(50), `e${"\u0301".repeat(250)}`]) {
+      const parts = splitForRequests(text, 40);
+      expect(parts.every((part) => part.length > 0 && part.length <= 40 && !/\p{Surrogate}/u.test(part))).toBe(true);
+      expect(parts.join("").replaceAll(" ", "")).toBe(text.replaceAll(" ", ""));
+    }
+  });
+});
 
 describe("speakable", () => {
   it("names a code block instead of reading it", () => {
