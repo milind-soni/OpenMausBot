@@ -3,7 +3,7 @@
 const { setTimeout: start, clearTimeout: stop } = globalThis;
 const monotonic = performance.now.bind(performance);
 const wall = Date.now;
-let ahead = 0;
+let ahead = Number(process.env.OMB_TEST_CLOCK_AHEAD) || 0;
 // Together: the sidecar takes a wall clock that jumps alone for a computer that slept.
 performance.now = () => monotonic() + ahead;
 Date.now = () => wall() + ahead;

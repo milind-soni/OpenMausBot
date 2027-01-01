@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import type { NeedsYouItem } from "../../shared/today.ts";
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
+import { appWatchOn } from "../../shared/app-watch.ts";
 import { accountLimit, connectorAccessDecision } from "../../shared/connector-scopes.ts";
 import type { Notification } from "../../shared/notification.ts";
 import type { RequestAuth } from "../request-auth.ts";
@@ -27,6 +28,9 @@ import type { BotRecord, Store } from "../store.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { deciderEnabled, type Decider } from "../decider/index.ts";
 import type { Extractor } from "../extractor/index.ts";
+import { createAppWatchHost, type AppWatchHost, type AppWatchHostDeps } from "./app-watch-host.ts";
+import { watchPressed } from "../app-watch/press.ts";
+import { fromPressed } from "../app-watch/send-from.ts";
 import { createBrief, type BriefDeps, type MorningDeps } from "./brief.ts";
 import { WATCH_EVERY_MINUTES, WATCH_INSTRUCTIONS, WATCH_NAME } from "./default-watch.ts";
 import { createHelperSuggestion } from "./helper-suggestion.ts";
@@ -98,6 +102,8 @@ export interface ProactiveDeps {
   maintenance?(): boolean;
   /** What the bots bring up themselves, from the person's own chats. */
   suggestions?: Omit<BotSuggestionsDeps, "store" | "dataDir" | "owner" | "mainThread" | "threadBusy" | "timeZone" | "language">;
+  /** The apps the bots watch for the person. */
+  appWatch?: Omit<AppWatchHostDeps, "store" | "relay">;
 }
 
 export function createProactive(deps: ProactiveDeps) {
@@ -131,6 +137,8 @@ export function createProactive(deps: ProactiveDeps) {
   const look = async (): Promise<ConnectedLook | null> => {
     if (!composio.configured(cfg)) return null;
     const services = await composio.connectedServices(cfg);
+    // First what a bot watched goes on, so that the inbox check does not tell again what that bot told.
+    await appWatch?.goOn();
     return {
       apps: Object.fromEntries(READ_APPS.map((app) => [app, services[app]?.connected === true || (services[app]?.pending === true && "pending")])),
       accounts: (botId) => Object.fromEntries(READ_APPS.map((app) => {
@@ -180,6 +188,10 @@ export function createProactive(deps: ProactiveDeps) {
     addressOf: (key) => checks.addressOf(key),
     failRun: (runId, why) => deps.routines()?.rejectResult(runId, why),
     keep: (key) => checks.commit(key),
+    told: (email) => {
+      const app = email.app ?? "gmail", account = checks.readAs(briefRoutine()?.id ?? "", app);
+      if (account) appWatch?.told(app, account, email);
+    },
     items: (key) => checks.items(key),
     prepped: () => deps.counted?.("prepped", 1),
     ...(deps.morning ? { morning: deps.morning } : {}),
@@ -200,6 +212,8 @@ export function createProactive(deps: ProactiveDeps) {
     ...(composio.connectionChanges ? { connectionChanges: composio.connectionChanges } : {}),
     ...(composio.connectionStartedAt ? { connectionStartedAt: composio.connectionStartedAt } : {}),
     sleptUntil: () => cloudPowerNow()?.sleptUntil() ?? null,
+    watched: (app, accountId) => appWatch?.watched(app, accountId) ?? null, takenByWatch: (app, itemId) => appWatch?.state.seen({ app, itemId }) === true,
+    toFollower: (app, accountId, emails) => appWatch?.toFollower(app, accountId, emails),
     sorted: (routineId, count) => {
       if (heldRoutineOf(deps.routines(), routineId)?.botId === owner()?.id) deps.counted?.("sorted", count);
     },
@@ -232,9 +246,19 @@ export function createProactive(deps: ProactiveDeps) {
     level: () => (deps.frozen?.() ? "off" : deps.suggestions!.level()),
     mayRead: (botId, threadId) => !fence.confines(threadId) && deps.suggestions!.mayRead(botId, threadId),
   }) : null;
+  /** Security invariant: as the suggestions, never on a team's place. */
+  const appWatch = deps.appWatch && !deps.team ? createAppWatchHost({
+    ...deps.appWatch, store, relay: (payload, session, signal, beforeSend) => composio.relayMcp(cfg, payload as never, session, beforeSend, signal),
+  }, { dataDir: deps.dataDir, timeZone: brief.timeZone, language: brief.language, confines: fence.confines, mainThread: (botId) => deps.mainThread(botId),
+    toldElsewhere({ itemId }) {
+      const found = (deps.routines()?.listRoutines() ?? []).filter(isWatch).map((routine) => checks.has(routine.id, itemId));
+      return found.find((one) => one === "settled") ?? found.find(Boolean);
+    }, // With its bots unreadable every watch would look like a deleted bot's.
+    connectionChanges: composio.connectionChanges,
+    stopped: () => Boolean(deps.frozen?.() || deps.maintenance?.() || store.botsUnreadable) }) : null;
   store.onChange((change) => {
-    if (change.type === "bot.deleted") suggestions?.forgetBot(change.botId);
-    if (change.type === "thread.deleted") suggestions?.forgetThread(change.threadId);
+    if (change.type === "bot.deleted") for (const one of [suggestions, appWatch]) one?.forgetBot(change.botId);
+    if (change.type === "thread.deleted") for (const one of [suggestions, appWatch]) one?.forgetThread(change.threadId);
   });
 
   const watchFile = join(deps.dataDir, WATCH_FILE);
@@ -311,9 +335,12 @@ export function createProactive(deps: ProactiveDeps) {
 
   let timer: ReturnType<typeof setInterval> | null = null;
   return {
-    checks: routineChecks, fence, brief, suggestions,
+    checks: routineChecks, fence, brief, suggestions, appWatch,
+    /** A team's place watches nothing: a press on a message that came along from another place does nothing there. */
+    appWatchPress: ((bot, threadId, messageId, action, auth) => (appWatch ? appWatch.serverPress(bot, threadId, messageId, action, auth)
+      : watchPressed(store, threadId, messageId, action) || fromPressed(store, threadId, messageId, action) ? "handled" : null)) satisfies AppWatchHost["serverPress"],
     /** The status lists the level only where there are suggestions, so nothing offers it elsewhere. */
-    suggestionStatus: () => (suggestions ? { suggestions: deps.suggestions!.level() } : {}),
+    suggestionStatus: () => ({ ...(suggestions ? { suggestions: deps.suggestions!.level() } : {}), ...(appWatch ? { appWatch: appWatchOn(deps.appWatch!.features()) ? "on" as const : "off" as const } : {}) }),
     /** A call in a checked run's conversation to an app whose account its checks read, naming none or another: what the
      * run is told instead. Null when the call may go. */
     accountRefusal(threadId: string, calls: readonly ConnectorCall[]): string | null {
@@ -341,6 +368,7 @@ export function createProactive(deps: ProactiveDeps) {
       timer = setInterval(() => {
         brief.tick();
         if (!deps.maintenance?.()) void suggestions?.tick();
+        void appWatch?.tick().catch((error: unknown) => console.warn("app watch: not looked at", error));
         try { ensureWatch(); } catch (error) { console.warn("watch: not made yet", error); }
       }, 60_000);
       timer.unref?.();

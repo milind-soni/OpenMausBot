@@ -46,7 +46,7 @@ describe("the lists a paired phone is sent", () => {
       newBotDefaults: { profile: { approvalMode: "ask", computer: "vm" } },
       "rooms.turnTimeoutMinutes": 30, "mcp.callTimeoutMinutes": 10, "threads.maxConcurrentPerBot": 3,
       "cacheKeepWarm.enabled": true, "cacheKeepWarm.windowMinutes": 120, teammateSkills: "ask",
-      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true, "features.suggestions": "more",
+      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true, "features.suggestions": "more", "features.appWatch": "on",
       "tts.provider": "gemini", "tts.voice": "Kore", "tts.model": "gemini-2.5-flash-preview-tts", "tts.fishModel": "s1", "tts.playbackRate": 1.25,
       "tts.callPauseMs": 2500, "tts.everyReply": true, "tts.hearWith": "elevenlabs", "tts.hearLanguage": "nl",
       "automaticRecovery.enabled": true, "automaticRecovery.backup": { instanceId: "codex", model: "gpt-5.5" },
@@ -143,9 +143,11 @@ describe("the lists a paired phone is sent", () => {
     expect(isPhoneSettingsPatch({ features: { autoRecall: false } })).toBe(false);
   });
 
-  it("takes each suggestions level and no other value", () => {
+  it("takes each suggestions level, and Watch apps for me on or off, and no other value", () => {
     for (const suggestions of ["off", "fewer", "normal", "more"]) expect(isPhoneSettingsPatch({ features: { suggestions } })).toBe(true);
     for (const suggestions of ["lots", true, null]) expect(isPhoneSettingsPatch({ features: { suggestions } })).toBe(false);
+    for (const appWatch of ["off", "on"]) expect(isPhoneSettingsPatch({ features: { appWatch } })).toBe(true);
+    for (const appWatch of [true, "always", null]) expect(isPhoneSettingsPatch({ features: { appWatch } })).toBe(false);
   });
 });
 
@@ -183,6 +185,8 @@ describe("what a phone may save without an encrypted connection", () => {
       "mcp", "newBotDefaults", "newBots", "privacy", "profile", "rooms", "teammateSkills", "threads", "tts", "videoGen",
     ]);
     expect(isPlainPhoneSettings({ features: { threadTabs: true } })).toBe(true);
+    expect(isPlainPhoneSettings({ features: { appWatch: "on" } })).toBe(false);
+    expect(isPlainPhoneSettings({ features: { appWatch: "off", threadTabs: true } })).toBe(false);
     expect(isPlainPhoneSettings({ opencodeGo: { providerKeys: { A_API_KEY: "a" } } })).toBe(false);
   });
 

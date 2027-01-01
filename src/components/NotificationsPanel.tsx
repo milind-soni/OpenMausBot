@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, AtSign, Bell, CheckCircle2, CircleHelp, HandHelping, Info, KeyRound, Lightbulb, LogIn, Newspaper, Pin, RotateCcw, Trash2, Wallet, X, type LucideIcon } from "lucide-react";
+import { AlertTriangle, AtSign, Bell, CheckCircle2, CircleHelp, Eye, HandHelping, Info, KeyRound, Lightbulb, LogIn, Newspaper, Pin, RotateCcw, Trash2, Wallet, X, type LucideIcon } from "lucide-react";
 import { api, openThread, type Action } from "@/state/store";
 import { useLeftOutThreads } from "@/state/use-left-out-threads";
 import { useStoreRef } from "@/state/store-ref";
@@ -31,6 +31,7 @@ const KIND_LOOK: Record<NotifyKind, { Icon: LucideIcon; className: string; statu
   spend: { Icon: Wallet, className: "text-accent", status: "notifications.status.spend" },
   brief: { Icon: Newspaper, className: "text-accent", status: "notifications.status.brief" },
   suggestion: { Icon: Lightbulb, className: "text-accent", status: "notifications.status.suggestion" },
+  watch: { Icon: Eye, className: "text-accent", status: "notifications.status.notice" },
   wait: { Icon: CheckCircle2, className: "text-success", status: "notifications.status.done" },
   notice: { Icon: Info, className: "text-accent", status: "notifications.status.notice" },
 };

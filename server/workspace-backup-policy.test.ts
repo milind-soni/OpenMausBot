@@ -49,6 +49,13 @@ describe("workspace backup data boundary", () => {
     expect(restoredWorkspaceConfig({}, { threadTitles: { followUp: true } })).not.toHaveProperty("threadTitles");
   });
 
+  it("keeps the destination's own choice to let bots watch apps, and takes the backup's where there is none", () => {
+    const off = portableWorkspaceConfig({ features: { browser: true, appWatch: "off" } });
+    expect(restoredWorkspaceConfig(off, { features: { appWatch: "on" } }).features).toEqual({ browser: true, appWatch: "on" });
+    expect(restoredWorkspaceConfig(off, {}).features).toEqual({ browser: true, appWatch: "off" });
+    expect(restoredWorkspaceConfig({}, { features: { appWatch: "on" } }).features).toEqual({ appWatch: "on" });
+  });
+
   it("keeps the destination's own computer-sharing switch, whatever the backup says", () => {
     const portable = portableWorkspaceConfig({ features: { browser: true, sharedComputers: true } });
     expect(restoredWorkspaceConfig(portable, { features: { sharedComputers: false } }).features).toEqual({ browser: true, sharedComputers: false });

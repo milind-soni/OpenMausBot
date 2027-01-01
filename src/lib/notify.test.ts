@@ -132,6 +132,30 @@ describe("desktop notifications", () => {
     expect(behind.notices).toHaveLength(1);
   });
 
+  it("of what a bot watches, an urgent one has a sound on the desktop, a roundup does not", () => {
+    const { notices } = installNotification("granted");
+    const watch: NotifyFrame = { ...frame, kind: "watch", title: "Maus has news for you", body: "Dana answered" };
+    showNotification({ ...watch, urgent: true }, vi.fn());
+    showNotification(watch, vi.fn());
+    showNotification({ ...frame, kind: "suggestion" }, vi.fn());
+    expect(notices.map((notice) => notice.options?.silent ?? false)).toEqual([false, true, false]);
+    sounds.enabled = false;
+    showNotification({ ...watch, urgent: true }, vi.fn());
+    expect(notices[3]!.options?.silent).toBe(true);
+  });
+
+  it("keeps a roundup on the finished-replies switch, and an urgent watch off it, in a place of its own", () => {
+    const { notices } = installNotification("granted");
+    const watch: NotifyFrame = { ...frame, kind: "watch" };
+    sounds.finished = false;
+    showNotification(watch, vi.fn());
+    expect(notices).toHaveLength(0);
+    showNotification({ ...watch, urgent: true }, vi.fn());
+    showNotification({ ...frame, kind: "suggestion", urgent: "today" }, vi.fn());
+    showNotification({ ...frame, kind: "approval" }, vi.fn());
+    expect(new Set(notices.map((notice) => notice.options?.tag)).size).toBe(3);
+  });
+
   it("shows a notification after permission is granted", () => {
     const { notices } = installNotification("granted");
     showNotification(frame, vi.fn());
