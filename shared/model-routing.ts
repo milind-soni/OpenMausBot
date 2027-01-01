@@ -107,13 +107,28 @@ export function migrateTaskRoutingTiers(bot: {
 }): boolean {
   if (bot.taskRoutingVersion === TASK_ROUTING_VERSION) return false;
   if (bot.taskRouting !== true && bot.taskRouting !== false) bot.taskRouting = false;
-  if (bot.taskRouting === true && bot.taskRoutingTiers && TASK_TIER_ORDER.some((name) => customTier(bot.taskRoutingTiers?.[name]))) {
+  if (bot.taskRouting === true) {
+    bot.taskRoutingTiers ??= {};
     for (const name of TASK_TIER_ORDER) {
       if (bot.taskRoutingTiers[name] === undefined) bot.taskRoutingTiers[name] = false;
     }
   }
   bot.taskRoutingVersion = TASK_ROUTING_VERSION;
   return true;
+}
+
+export function mergeTaskRoutingTierPatch(
+  current: TaskRoutingTiers | undefined,
+  patch: { [K in TaskTierName]?: TaskRoutingTier | null },
+): TaskRoutingTiers | undefined {
+  const tiers: TaskRoutingTiers = { ...current };
+  for (const name of TASK_TIER_ORDER) {
+    if (!Object.hasOwn(patch, name)) continue;
+    const raw = patch[name];
+    if (raw == null) delete tiers[name];
+    else tiers[name] = raw;
+  }
+  return Object.keys(tiers).length ? tiers : undefined;
 }
 
 export function taskRoutingTurnUnchanged(

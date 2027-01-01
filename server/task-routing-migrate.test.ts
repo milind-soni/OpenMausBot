@@ -44,6 +44,20 @@ describe("task routing tier migration", () => {
     expect(new Store(selection).bot(routed.id)?.taskRoutingVersion).toBe(2);
   });
 
+  it("keeps a team-created bot following Auto defaults across restart", () => {
+    const store = new Store(selection);
+    const chief = store.createBot({ name: "Chief" });
+    store.patchBot(chief.id, { chiefOfStaff: true });
+    store.applyTeamSetup({
+      version: 1, requestId: "setup-routing", botId: chief.id, threadId: chief.threadId, reason: "Requested", createdAt: 1,
+      requesterRevision: "fixture", newTeams: [],
+      operations: [{ action: "create", botId: "specialist", threadId: "specialist-thread", fields: { name: "Specialist", modelSelection: selection() } }],
+    });
+    expect(store.bot("specialist")?.taskRouting).toBeUndefined();
+    expect(store.bot("specialist")?.taskRoutingVersion).toBe(2);
+    expect(new Store(selection).bot("specialist")?.taskRouting).toBeUndefined();
+  });
+
   it("lets a bot created after upgrade follow the app default", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Fresh" });

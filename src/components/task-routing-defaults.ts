@@ -3,34 +3,19 @@ import type { TaskRoutingDefaults, TaskRoutingTiers, TaskTierName } from "../../
 export type TaskRoutingDefaultChange = { auto: true } | { tier: TaskTierName };
 
 export function followPatchForDefaultChange(
-  bot: { taskRoutingTiers?: TaskRoutingTiers },
+  _bot: { taskRoutingTiers?: TaskRoutingTiers },
   change: TaskRoutingDefaultChange,
 ): { taskRouting: null } | { taskRoutingTiers: TaskRoutingTiers } {
   if ("auto" in change) return { taskRouting: null };
-  return { taskRoutingTiers: { ...bot.taskRoutingTiers, [change.tier]: null } };
+  return { taskRoutingTiers: { [change.tier]: null } };
 }
 
 export function createTaskRoutingDefaultsSaver(write: (next: TaskRoutingDefaults) => Promise<void>) {
-  let queued: TaskRoutingDefaults | null = null;
-  let inflight: Promise<boolean> | null = null;
-  const drain = async () => {
-    let ok = true;
-    while (queued) {
-      const body = queued;
-      queued = null;
-      try {
-        await write(body);
-      } catch {
-        ok = false;
-        break;
-      }
-    }
-    return ok;
-  };
+  let chain = Promise.resolve();
   return (next: TaskRoutingDefaults) => {
-    queued = next;
-    if (!inflight) inflight = drain().finally(() => { inflight = null; });
-    return inflight;
+    const result = chain.then(() => write(next)).then(() => true, () => false);
+    chain = result.then(() => undefined);
+    return result;
   };
 }
 

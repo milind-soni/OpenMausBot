@@ -190,6 +190,19 @@ describe("PATCH /api/bots/:id task routing", () => {
     expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);
     expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ daily: { instanceId: "claude", model: "sonnet" } });
   });
+
+  it("clears one tier when an unchanged tier uses a disabled engine", async () => {
+    const disabled = { instanceId: "gone", driverKind: "claudeAgent", enabled: false, adapter: { capabilities: { sessionModelSwitch: "in-session" } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "gone" ? disabled : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+      engineSwitchNeedsAsk: () => false,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { modelSelection: sonnet, taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "gone", model: "old" } } });
+    expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ daily: { instanceId: "gone", model: "old" } });
+  });
 });
 
 describe("PATCH /api/bots/:id image model", () => {

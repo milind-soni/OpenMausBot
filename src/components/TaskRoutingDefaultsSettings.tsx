@@ -8,6 +8,7 @@ import type { TaskRoutingDefaults, TaskTierName } from "../../shared/model-routi
 import { BackupChooser } from "./bot-panel/BackupAis";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
+import { placeKeyOf } from "../../shared/place-ids";
 import { applyTaskRoutingDefaultAfterSave, createTaskRoutingDefaultsSaver, type TaskRoutingDefaultChange } from "./task-routing-defaults";
 
 const TIERS = [
@@ -33,7 +34,8 @@ export function TaskRoutingDefaultsSettings() {
   const saver = useRef<ReturnType<typeof createTaskRoutingDefaultsSaver> | null>(null);
   saver.current ??= createTaskRoutingDefaultsSaver((next) => write.current(next));
   const value = draft ?? state.config?.taskRoutingDefaults ?? {};
-  const pickerBot = state.bots[0] ?? ({ name: "", color: "green", modelSelection: { instanceId: "", model: "" } } as Bot);
+  const ownBots = state.bots.filter((bot) => placeKeyOf(bot.id) === null);
+  const pickerBot = ownBots[0] ?? ({ name: "", color: "green", modelSelection: { instanceId: "", model: "" } } as Bot);
   const save = async (next: TaskRoutingDefaults) => {
     setDraft(next);
     setError("");
@@ -47,14 +49,14 @@ export function TaskRoutingDefaultsSettings() {
     }
   };
   const ask = (next: TaskRoutingDefaults, change: TaskRoutingDefaultChange) => {
-    if (!state.bots.length) { void save(next); return; }
+    if (!ownBots.length) { void save(next); return; }
     setPending({ next, change });
   };
   const finish = (apply: boolean) => {
     if (!pending) return;
     const { next, change } = pending;
     setPending(null);
-    void applyTaskRoutingDefaultAfterSave(save(next), state.bots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
+    void applyTaskRoutingDefaultAfterSave(save(next), ownBots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
   };
   const setTier = (tier: TaskTierName, selection: TaskRoutingDefaults[TaskTierName] | undefined) => {
     const next = { ...value };

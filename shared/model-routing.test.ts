@@ -46,6 +46,15 @@ describe("migrateTaskRoutingTiers", () => {
     expect(migrateTaskRoutingTiers(bot)).toBe(false);
   });
 
+  it("marks every missing tier off on a legacy Auto-on bot with no tiers or an empty tier object", () => {
+    const bare = { taskRouting: true as boolean | undefined, taskRoutingVersion: undefined as number | undefined, taskRoutingTiers: undefined as { free?: false; daily?: false; advanced?: false } | undefined };
+    expect(migrateTaskRoutingTiers(bare)).toBe(true);
+    expect(bare.taskRoutingTiers).toEqual({ free: false, daily: false, advanced: false });
+    const empty = { taskRouting: true as boolean | undefined, taskRoutingTiers: {}, taskRoutingVersion: undefined as number | undefined };
+    expect(migrateTaskRoutingTiers(empty)).toBe(true);
+    expect(empty.taskRoutingTiers).toEqual({ free: false, daily: false, advanced: false });
+  });
+
   it("writes Auto off on bots that had no Auto value, and skips a later follow choice", () => {
     const idle = { taskRoutingTiers: { free: haiku } } as { taskRouting?: boolean; taskRoutingTiers: { free: typeof haiku }; taskRoutingVersion?: number };
     expect(migrateTaskRoutingTiers(idle)).toBe(true);
