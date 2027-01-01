@@ -262,7 +262,11 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
         idleWaiters: [],
       };
       entries.set(botId, entry);
+      const pendingTiers = entry.pending.taskRoutingTiers, nextTiers = patch.taskRoutingTiers;
       entry.pending = { ...entry.pending, ...patch };
+      if (pendingTiers && nextTiers && typeof pendingTiers === "object" && typeof nextTiers === "object") {
+        entry.pending.taskRoutingTiers = { ...pendingTiers, ...nextTiers };
+      }
       if (hasOwn(patch, "approvalMode") && !hasOwn(patch, "applyToAllThreads")) delete entry.pending.applyToAllThreads;
       // A private Full/Custom grant cannot be cancelled once it crosses the Electron bridge.
       const inFlightMode = entry.inFlight.approvalMode;

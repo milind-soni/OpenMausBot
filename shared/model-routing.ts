@@ -97,16 +97,31 @@ export function resolveTaskRouting(
   return { enabled, tiers };
 }
 
-/** Auto-on bots that saved some tiers and left others empty keep those empty tiers skipped. */
-export function migrateTaskRoutingTiers(bot: { taskRouting?: boolean; taskRoutingTiers?: TaskRoutingTiers }): boolean {
-  if (bot.taskRouting !== true || !bot.taskRoutingTiers) return false;
-  if (!TASK_TIER_ORDER.some((name) => customTier(bot.taskRoutingTiers?.[name]))) return false;
-  let changed = false;
-  for (const name of TASK_TIER_ORDER) {
-    if (bot.taskRoutingTiers[name] === undefined) {
-      bot.taskRoutingTiers[name] = false;
-      changed = true;
+export const TASK_ROUTING_VERSION = 2;
+
+/** One-time upgrade: existing bots keep Auto off, and Auto-on bots keep empty tiers skipped. */
+export function migrateTaskRoutingTiers(bot: {
+  taskRouting?: boolean;
+  taskRoutingTiers?: TaskRoutingTiers;
+  taskRoutingVersion?: number;
+}): boolean {
+  if (bot.taskRoutingVersion === TASK_ROUTING_VERSION) return false;
+  if (bot.taskRouting !== true && bot.taskRouting !== false) bot.taskRouting = false;
+  if (bot.taskRouting === true && bot.taskRoutingTiers && TASK_TIER_ORDER.some((name) => customTier(bot.taskRoutingTiers?.[name]))) {
+    for (const name of TASK_TIER_ORDER) {
+      if (bot.taskRoutingTiers[name] === undefined) bot.taskRoutingTiers[name] = false;
     }
   }
-  return changed;
+  bot.taskRoutingVersion = TASK_ROUTING_VERSION;
+  return true;
+}
+
+export function taskRoutingTurnUnchanged(
+  started: { modelSelection: import("./wire.ts").ModelSelection },
+  current: { modelSelection: import("./wire.ts").ModelSelection; taskRouting?: boolean | null; taskRoutingTiers?: TaskRoutingTiers },
+  routing: { enabled: boolean; tiers: TaskRoutingModels },
+  defaults?: TaskRoutingDefaults | null,
+): boolean {
+  return JSON.stringify(started.modelSelection) === JSON.stringify(current.modelSelection)
+    && JSON.stringify(resolveTaskRouting(current, defaults)) === JSON.stringify(routing);
 }

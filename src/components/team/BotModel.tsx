@@ -124,7 +124,7 @@ function TaskRoutingRows({ bot, derived }: { bot: Bot; derived: BotPageContext["
     <>
       <div className="flex min-w-0 items-center">
         <SwitchRow data-bot-item="task-routing" label={t("botPanel.model.taskRouting")} line={t("botPanel.model.taskRoutingLine")} checked={resolved.enabled} onChange={() => derived.patch({ taskRouting: !resolved.enabled })} />
-        {!followsAuto && <button type="button" aria-label={t("botPanel.model.taskRoutingFollowAuto")} className={ROW_BUTTON} onClick={() => derived.patch({ taskRouting: null })}><X size={16} aria-hidden="true" /></button>}
+        {!followsAuto && <button type="button" aria-label={t("botPanel.model.taskRoutingFollowAuto")} className={ROW_BUTTON} onClick={() => derived.patch({ taskRouting: null })}>{t("botPanel.model.taskRoutingFollowAuto")}</button>}
       </div>
       {resolved.enabled && TASK_TIERS.map(([tier, key]) => <TaskRoutingTierRow key={tier} bot={bot} derived={derived} tier={tier} labelKey={key} defaults={defaults} />)}
     </>
@@ -142,7 +142,7 @@ function TaskRoutingTierRow({ bot, derived, tier, labelKey, defaults }: {
   const shown = custom ?? (following ? fallback : null);
   const name = useModelName(shown ?? { instanceId: "", model: "" });
   const value = off ? t("botPanel.model.taskRoutingOff") : following ? t("botPanel.model.taskRoutingAppDefault", { model: shown ? name : t("botPanel.model.taskRoutingEmpty") }) : name;
-  const setTier = (next: TaskRoutingTier | null) => derived.patch({ taskRoutingTiers: { [tier]: next } });
+  const setTier = (next: TaskRoutingTier | null) => derived.patch({ taskRoutingTiers: { ...bot.taskRoutingTiers, [tier]: next } });
   return (
     <div className="flex min-w-0 items-center">
       <BackupChooser bot={bot} current={shown} exclude={new Set()} label={t(labelKey)} className={cn(COLUMN_ROW, "min-w-0 flex-1")} onPick={(selection) => setTier(selection)}>
@@ -151,7 +151,7 @@ function TaskRoutingTierRow({ bot, derived, tier, labelKey, defaults }: {
         <End />
       </BackupChooser>
       {!off && <button type="button" aria-label={t("botPanel.model.taskRoutingTurnOff", { tier: t(labelKey) })} className={ROW_BUTTON} onClick={() => setTier(false)}>{t("botPanel.model.taskRoutingOff")}</button>}
-      {!following && <button type="button" aria-label={t("botPanel.model.taskRoutingFollow", { tier: t(labelKey) })} className={ROW_BUTTON} onClick={() => setTier(null)}><X size={16} aria-hidden="true" /></button>}
+      {!following && <button type="button" aria-label={t("botPanel.model.taskRoutingFollow", { tier: t(labelKey) })} className={ROW_BUTTON} onClick={() => setTier(null)}>{t("botPanel.model.taskRoutingUseDefault")}</button>}
     </div>
   );
 }

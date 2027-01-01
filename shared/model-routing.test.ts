@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { migrateTaskRoutingTiers, resolveTaskRouting } from "./model-routing.ts";
+import { migrateTaskRoutingTiers, resolveTaskRouting, taskRoutingTurnUnchanged } from "./model-routing.ts";
 
 const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
 const sonnet = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -39,18 +39,30 @@ describe("resolveTaskRouting", () => {
 
 describe("migrateTaskRoutingTiers", () => {
   it("marks empty tiers off when Auto is on and some tiers were set", () => {
-    const bot = { taskRouting: true, taskRoutingTiers: { free: haiku } };
+    const bot = { taskRouting: true as boolean | undefined, taskRoutingTiers: { free: haiku } as { free?: typeof haiku | false; daily?: false; advanced?: false }, taskRoutingVersion: undefined as number | undefined };
     expect(migrateTaskRoutingTiers(bot)).toBe(true);
     expect(bot.taskRoutingTiers).toEqual({ free: haiku, daily: false, advanced: false });
+    expect(bot.taskRoutingVersion).toBe(2);
     expect(migrateTaskRoutingTiers(bot)).toBe(false);
   });
 
-  it("leaves bots that never turned Auto on, or have no tiers, following defaults", () => {
-    const idle = { taskRoutingTiers: { free: haiku } };
-    expect(migrateTaskRoutingTiers(idle)).toBe(false);
+  it("writes Auto off on bots that had no Auto value, and skips a later follow choice", () => {
+    const idle = { taskRoutingTiers: { free: haiku } } as { taskRouting?: boolean; taskRoutingTiers: { free: typeof haiku }; taskRoutingVersion?: number };
+    expect(migrateTaskRoutingTiers(idle)).toBe(true);
+    expect(idle.taskRouting).toBe(false);
     expect(idle.taskRoutingTiers).toEqual({ free: haiku });
-    const bare = { taskRouting: true };
-    expect(migrateTaskRoutingTiers(bare)).toBe(false);
-    expect(bare).toEqual({ taskRouting: true });
+    idle.taskRouting = undefined;
+    idle.taskRoutingVersion = 2;
+    expect(migrateTaskRoutingTiers(idle)).toBe(false);
+    expect(idle.taskRouting).toBeUndefined();
+  });
+});
+
+describe("taskRoutingTurnUnchanged", () => {
+  it("detects an app default change during a retry", () => {
+    const bot = { modelSelection: sonnet, taskRoutingTiers: { free: haiku } };
+    const started = resolveTaskRouting(bot, defaults);
+    expect(taskRoutingTurnUnchanged(bot, bot, started, defaults)).toBe(true);
+    expect(taskRoutingTurnUnchanged(bot, bot, started, { ...defaults, daily: opus })).toBe(false);
   });
 });

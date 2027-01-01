@@ -1238,7 +1238,7 @@ export class Store {
       ...this.newBotSharing(profile.visibility, newBotOwner(profile)),
       ...(toolScope.scope ? { toolScope: toolScope.scope } : {}),
       unread: false,
-      modelSelection: this.newBotSelection(profile.modelSelection),
+      modelSelection: this.newBotSelection(profile.modelSelection), taskRoutingVersion: 2,
       resumeCursors: {},
       createdAt: Date.now(),
     };

@@ -392,10 +392,10 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       if (body.taskRouting !== undefined) {
         if (body.taskRouting !== null && typeof body.taskRouting !== "boolean") return json(res, 400, { error: "taskRouting must be true, false or null" });
-        patch.taskRouting = body.taskRouting ?? undefined;
+        patch.taskRouting = body.taskRouting ?? undefined; patch.taskRoutingVersion = 2;
       }
       if (body.taskRoutingTiers !== undefined) {
-        if (body.taskRoutingTiers === null) patch.taskRoutingTiers = undefined;
+        if (body.taskRoutingTiers === null) { patch.taskRoutingTiers = undefined; patch.taskRoutingVersion = 2; }
         else if (!body.taskRoutingTiers || typeof body.taskRoutingTiers !== "object" || Array.isArray(body.taskRoutingTiers)) return json(res, 400, { error: "taskRoutingTiers must be an object of free, daily and advanced models" });
         else {
           const tiers: { free?: ModelSelection | false; daily?: ModelSelection | false; advanced?: ModelSelection | false } = { ...existingBot?.taskRoutingTiers };
@@ -408,7 +408,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
             if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });
             tiers[name] = checked.selection;
           }
-          patch.taskRoutingTiers = Object.keys(tiers).length ? tiers : undefined;
+          patch.taskRoutingTiers = Object.keys(tiers).length ? tiers : undefined; patch.taskRoutingVersion = 2;
         }
       }
       // Lets the bot write the Team Cloud's shared folder from every chat, members' private ones too: an admin decision.
