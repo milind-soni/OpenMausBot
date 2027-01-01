@@ -59,6 +59,12 @@ export const threadRowsFile = (path: string): boolean => {
   return /^(?:registry\.db(?:-wal|-shm|-journal)?|registry\.generation|registry-history\.json|registry-stop\.json|bots\.before-rows\.json|groups\.before-rows\.json|registry-backups)$/i.test(top) || setAsideRegistryCopy(top);
 };
 
+/** Per-turn shadow git rewind history (server/checkpoints.ts): lives in top-level checkpoints/ and stays on the machine
+ * it was recorded on. A backup never carries it (EXCLUDED), and a restore keeps the destination's own checkpoints/ in
+ * place. An archive made before this exclusion is read, never installed, and never refused for it. Exact lowercase
+ * top-level match only, so a case-variant Checkpoints folder on a case-sensitive host is never silently dropped. */
+export const checkpointHistoryPath = (path: string): boolean => path === "checkpoints" || path.startsWith("checkpoints/");
+
 /** This place's links to the person's other places (server/bot-link/): its record of them, the links that ended before
  * their Cloud heard, the rooms they share, which may run commands here, and files waiting to cross. Each names this
  * place and its peers by their identities, so it is true only of the folder it was written in: a backup never carries
@@ -155,7 +161,7 @@ export function coreOnlyKeptDir(name: string): boolean {
 export function excludedSymlinkTargetPath(portableRel: string, coreOnly?: boolean): boolean {
   const folded = portableRel.toLowerCase();
   if (/(?:^|\/)(?:node_modules|__pycache__)(?:\/|$)/.test(folded)) return true;
-  return excludedWorkspaceAuthPath(portableRel) || excludedWorkspaceAuthPath(folded) ||
+  return checkpointHistoryPath(folded) || excludedWorkspaceAuthPath(portableRel) || excludedWorkspaceAuthPath(folded) ||
     excludedVmHomeRuntimePath(portableRel) || excludedVmHomeRuntimePath(folded) ||
     backupScopeExcluded(portableRel, coreOnly) || backupScopeExcluded(folded, coreOnly) ||
     ephemeralWorkspaceTokenPath(portableRel) || ephemeralWorkspaceTokenPath(folded) ||
