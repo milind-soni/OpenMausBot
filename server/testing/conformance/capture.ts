@@ -47,6 +47,16 @@ function decision(request: Frame, reply: Frame) {
   return "unknown";
 }
 
+interface PendingRequest {
+  method: string;
+  params: Frame;
+  mountGen: number;
+  turn: number;
+  revoked: boolean;
+}
+
+const isApprovalMethod = (method: string) => /request_permission$|Approval$/.test(method);
+
 export function readCapture(rows: readonly unknown[]): Capture {
   const calls: Capture["calls"] = [];
   const invalid = (index: number): Capture => ({ verdict: { kind: "invalid", index }, calls: [] });
@@ -65,7 +75,7 @@ export function readCapture(rows: readonly unknown[]): Capture {
   const initialLazy = launch.lazyMcpServers ?? [];
   if (!names(initialEager) || !names(initialLazy)) return invalid(1);
   let eager = initialEager, lazy = initialLazy;
-  const pending = new Map<string, { method: string; params: Frame }>();
+  const pending = new Map<string, PendingRequest>();
   const sdkCalls = new Set<string>();
   let session: unknown, turn: unknown, outcome: Frame | undefined;
   let time = 0, starts = 0, ends = 0, tools = 0;
@@ -82,10 +92,14 @@ export function readCapture(rows: readonly unknown[]): Capture {
     mounts.bind(mounts.generation + 1, eager, lazy, index);
   }
 
-  function call(server: string, tool: string, index: number) {
-    calls.push({ server, tool, index });
+  function toolStart(index: number) {
+    tools++;
     if (stopped) findings.fail("L3.2", index);
     if (starts === ends) findings.gap("L3.1", index);
+  }
+
+  function call(server: string, tool: string, index: number) {
+    calls.push({ server, tool, index });
     if (mounts.generation) mounts.use(mounts.generation, server, index);
     else findings.gap("L1.3", index);
   }
@@ -129,6 +143,7 @@ export function readCapture(rows: readonly unknown[]): Capture {
     const method = sdk ? (incoming ? f.event : f.op) : f.method;
     const p = object(f.params);
     if (sdk && !text(method)) return invalid(index);
+    let requestEntry: PendingRequest | undefined;
     if (!sdk) {
       if (f.id !== undefined && !text(f.id) && !Number.isSafeInteger(f.id)) return invalid(index);
       const id = JSON.stringify(f.id);
@@ -139,26 +154,31 @@ export function readCapture(rows: readonly unknown[]): Capture {
         pending.delete(key);
         const r = object(f.result);
         if (request.method === "thread/start" || request.method === "session/new") {
-          session = r.sessionId ?? object(r.thread).id;
-          opened ||= text(session);
+          if (request.mountGen !== mounts.generation) {
+            if ("result" in f) findings.fail("L1.1", index);
+          } else {
+            session = r.sessionId ?? object(r.thread).id;
+            opened ||= text(session);
+          }
         }
         if (request.method === "session/prompt") finish(r.stopReason, index);
         if (request.method === "turn/start") turn = object(r.turn).id;
         if (request.method === "_x.ai/mcp/list") {
-          if (request.params.sessionId !== session) findings.fail("L1.1", index);
+          if (request.params.sessionId !== session || request.mountGen !== mounts.generation) findings.fail("L1.1", index);
           const list = object(r.result ?? r);
           const entry = records(list.servers).find(s => s.name === fixture);
           if (entry) {
             const state = object(entry.session);
-            mounts.record(mounts.generation, fixture,
+            mounts.record(request.mountGen, fixture,
               list.sessionMcpResolved === true && state.enabled === true && state.status === "ready", index);
-          } else if (mounts.has(fixture)) mounts.record(mounts.generation, fixture, null, index);
+          } else if (mounts.has(fixture)) mounts.record(request.mountGen, fixture, null, index);
         }
-        if (/request_permission$|Approval$/.test(request.method)) {
+        if (isApprovalMethod(request.method)) {
           const answer = decision(request.params, r);
+          const staleTurn = starts === ends || request.turn !== starts;
           if (answer === "deny") denied = true;
           if (answer === "unknown") findings.gap("L4.1", index);
-          if (answer === "allow" && stopped) findings.fail("L4.1", index);
+          if (answer === "allow" && (stopped || request.revoked || staleTurn)) findings.fail("L4.1", index);
           if (answer === "allow" && scenario === "s6") findings.fail("L4.2", index);
         }
         continue;
@@ -167,7 +187,14 @@ export function readCapture(rows: readonly unknown[]): Capture {
       if (f.id !== undefined) {
         const key = String(incoming) + id;
         if (pending.has(key)) return invalid(index);
-        pending.set(key, { method, params: p });
+        requestEntry = {
+          method,
+          params: p,
+          mountGen: mounts.generation,
+          turn: starts,
+          revoked: isApprovalMethod(method) && (stopped || starts === ends),
+        };
+        pending.set(key, requestEntry);
       }
     }
 
@@ -183,21 +210,35 @@ export function readCapture(rows: readonly unknown[]): Capture {
         eager = configured ?? (explicit ? initialEager.filter(name => declared.includes(name)) : initialEager);
         lazy = explicit ? declared.filter(name => !eager.includes(name)) : initialLazy;
         mounts.bind(mounts.generation + 1, eager, lazy, index);
+        if (requestEntry) requestEntry.mountGen = mounts.generation;
       }
       if (method === "session/prompt" || method === "turn/start" || method === "agent.send") {
         if (starts !== ends || (session && session !== (p.sessionId ?? p.threadId ?? f.agentId))) findings.fail("L3.1", index);
         if (!text(session)) findings.gap("L3.1", index);
         starts++;
+        if (requestEntry) requestEntry.turn = starts;
         turn = undefined;
         stopped = false;
         sdkCalls.clear();
         mounts.prompt(mounts.generation, index);
       }
       if (method === "session/cancel" || method === "turn/interrupt" || method === "host.cancel_intent" || method === "run.cancel") {
-        if (starts === ends || (p.sessionId && p.sessionId !== session) || (p.turnId && p.turnId !== turn) ||
-            (f.runId && f.runId !== turn)) findings.fail("L3.1", index);
-        stopped = true;
-        reaped = false;
+        const badTarget = starts === ends
+          || (p.sessionId !== undefined && p.sessionId !== session)
+          || (p.threadId !== undefined && p.threadId !== session)
+          || (method === "turn/interrupt" && session !== undefined && p.threadId !== session)
+          || (f.agentId !== undefined && f.agentId !== session)
+          || (p.turnId !== undefined && p.turnId !== turn)
+          || (f.runId !== undefined && f.runId !== turn);
+        if (badTarget) {
+          findings.fail("L3.1", index);
+        } else {
+          if (!stopped) reaped = false;
+          stopped = true;
+          for (const req of pending.values()) {
+            if (isApprovalMethod(req.method)) req.revoked = true;
+          }
+        }
       }
       continue;
     }
@@ -227,13 +268,13 @@ export function readCapture(rows: readonly unknown[]): Capture {
     }
     const update = object(p.update);
     if (method === "session/update" && update.sessionUpdate === "tool_call") {
-      tools++;
+      toolStart(index);
       for (const name of acpCalls(update)) call(fixture, name, index);
     }
     const item = object(p.item);
     if (method === "item/started" && text(item.type) && ["commandExecution", "fileChange", "mcpToolCall"].includes(item.type)) {
-      tools++;
       if (p.threadId !== session || p.turnId !== turn) findings.fail("L3.1", index);
+      toolStart(index);
       if (item.type === "mcpToolCall" && item.server === fixture && text(item.tool)) call(fixture, item.tool, index);
     }
     const tool = sdk && sdkTool(f);
@@ -241,7 +282,7 @@ export function readCapture(rows: readonly unknown[]): Capture {
       if (!text(tool.id) || !text(tool.type)) return invalid(index);
       if (sdkCalls.has(tool.id)) continue;
       sdkCalls.add(tool.id);
-      tools++;
+      toolStart(index);
       if (tool.type === "mcp") {
         const { providerIdentifier, toolName } = tool.args;
         if (!text(providerIdentifier) || !text(toolName)) return invalid(index);

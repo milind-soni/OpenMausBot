@@ -136,6 +136,120 @@ describe("H0 JSONL", () => {
       expect(checkTrace([captures.cold[0], { seq: 1, ts_ms: 1, dir: "h2c", frame }])).toEqual({ kind: "invalid", index: 2 });
     }
   });
+  it("rejects a stale session-open reply after a newer mount replaces it", () => {
+    const rows = sequence([
+      { dir: "meta", meta: { harness: "agy", scenario: "s4-mcp-tools" }, launchIdentity: { eagerMcpServers: ["probe_fixture"] } },
+      { dir: "c2h", frame: { id: 1, method: "session/new", params: { mcpServers: [{ name: "probe_fixture" }] } } },
+      { dir: "c2h", frame: { id: 2, method: "session/new", params: { mcpServers: [] } } },
+      { dir: "h2c", frame: { id: 2, result: { sessionId: "B" } } },
+      { dir: "h2c", frame: { id: 1, result: { sessionId: "A" } } },
+      { dir: "c2h", frame: { id: 3, method: "session/prompt", params: { sessionId: "A" } } },
+      { dir: "h2c", frame: { id: 3, result: { stopReason: "end_turn" } } },
+      { dir: "meta", outcome: { status: "pass" } },
+    ]);
+    expect(checkTrace(rows)).toEqual({ kind: "violation", contract: "L1.1", index: 5 });
+  });
+  it("keeps an earlier turn's revoked approval revoked after a new prompt starts", () => {
+    const build = (optionId: "allow" | "deny") => sequence([
+      { dir: "meta", meta: { harness: "agy", scenario: "s2-tools" } },
+      { dir: "c2h", frame: { id: 1, method: "session/new", params: { mcpServers: [] } } },
+      { dir: "h2c", frame: { id: 1, result: { sessionId: "s" } } },
+      { dir: "c2h", frame: { id: 2, method: "session/prompt", params: { sessionId: "s" } } },
+      { dir: "h2c", frame: { id: "perm", method: "session/request_permission", params: {
+        sessionId: "s",
+        options: [{ optionId: "allow", kind: "allow_once" }, { optionId: "deny", kind: "reject_once" }],
+      } } },
+      { dir: "c2h", frame: { method: "session/cancel", params: { sessionId: "s" } } },
+      { dir: "h2c", frame: { id: 2, result: { stopReason: "cancelled" } } },
+      { dir: "c2h", frame: { id: 3, method: "session/prompt", params: { sessionId: "s" } } },
+      { dir: "c2h", frame: { id: "perm", result: { outcome: { outcome: "selected", optionId } } } },
+      { dir: "h2c", frame: { method: "session/update", params: {
+        sessionId: "s", update: { sessionUpdate: "tool_call", kind: "execute" },
+      } } },
+      { dir: "h2c", frame: { id: 3, result: { stopReason: "end_turn" } } },
+      { dir: "meta", outcome: { status: "pass" } },
+    ]);
+    expect(checkTrace(build("allow"))).toEqual({ kind: "violation", contract: "L4.1", index: 9 });
+    expect(checkTrace(build("deny"))).toEqual({ kind: "slice" });
+  });
+  it("validates threadId on Codex turn/interrupt cancellations", () => {
+    const rows = captures.cold;
+    const cancel = { dir: "c2h", frame: { method: "turn/interrupt", params: { threadId: "other", turnId: "t2" } } };
+    const trace = sequence([...rows.slice(0, 6), cancel, ...rows.slice(6)]);
+    expect(checkTrace(trace)).toEqual({ kind: "violation", contract: "L3.1", index: 7 });
+  });
+  it("checks lifecycle state on non-MCP tool starts across ACP, Codex, and SDK", () => {
+    const acpBase = [
+      { dir: "meta", meta: { harness: "agy", scenario: "s2-tools" } },
+      { dir: "c2h", frame: { id: 1, method: "session/new", params: { mcpServers: [] } } },
+      { dir: "h2c", frame: { id: 1, result: { sessionId: "s" } } },
+      { dir: "c2h", frame: { id: 2, method: "session/prompt", params: { sessionId: "s" } } },
+    ];
+    const acpExec = { dir: "h2c", frame: { method: "session/update", params: {
+      sessionId: "s", update: { sessionUpdate: "tool_call", kind: "execute" },
+    } } };
+    expect(checkTrace(sequence([
+      ...acpBase,
+      { dir: "c2h", frame: { method: "session/cancel", params: { sessionId: "s" } } },
+      acpExec,
+      { dir: "h2c", frame: { id: 2, result: { stopReason: "cancelled" } } },
+      { dir: "meta", outcome: { status: "pass" } },
+    ]))).toEqual({ kind: "violation", contract: "L3.2", index: 6 });
+    expect(checkTrace(sequence([
+      ...acpBase,
+      { dir: "h2c", frame: { id: 2, result: { stopReason: "end_turn" } } },
+      acpExec,
+      { dir: "meta", outcome: { status: "pass" } },
+    ]))).toEqual({ kind: "gap", contract: "L3.1", index: 6 });
+
+    const codexBase = [
+      { dir: "meta", meta: { harness: "codex", scenario: "s2-tools" } },
+      { dir: "c2h", frame: { id: 1, method: "thread/start" } },
+      { dir: "h2c", frame: { id: 1, result: { thread: { id: "s" } } } },
+      { dir: "c2h", frame: { id: 2, method: "turn/start", params: { threadId: "s" } } },
+      { dir: "h2c", frame: { id: 2, result: { turn: { id: "t2" } } } },
+    ];
+    const codexCmd = { dir: "h2c", frame: { method: "item/started", params: {
+      threadId: "s", turnId: "t2", item: { type: "commandExecution" },
+    } } };
+    expect(checkTrace(sequence([
+      ...codexBase,
+      { dir: "c2h", frame: { method: "turn/interrupt", params: { threadId: "s", turnId: "t2" } } },
+      codexCmd,
+      { dir: "h2c", frame: { method: "turn/completed", params: { threadId: "s", turn: { id: "t2", status: "interrupted" } } } },
+      { dir: "meta", outcome: { status: "pass" } },
+    ]))).toEqual({ kind: "violation", contract: "L3.2", index: 7 });
+    expect(checkTrace(sequence([
+      ...codexBase,
+      { dir: "h2c", frame: { method: "turn/completed", params: { threadId: "s", turn: { id: "t2", status: "completed" } } } },
+      codexCmd,
+      { dir: "meta", outcome: { status: "pass" } },
+    ]))).toEqual({ kind: "gap", contract: "L3.1", index: 7 });
+
+    const sdkBase = [
+      { dir: "meta", meta: { harness: "grok-build", scenario: "s2-tools" } },
+      { dir: "c2h", frame: { op: "Agent.create", mcpServers: [] } },
+      { dir: "h2c", frame: { event: "agent.create.result", agentId: "s" } },
+      { dir: "c2h", frame: { op: "agent.send", agentId: "s" } },
+      { dir: "h2c", frame: { event: "agent.send.resolved", runId: "r1" } },
+    ];
+    const sdkExec = { dir: "h2c", frame: {
+      event: "onDelta", update: { type: "tool-call-started", callId: "c1", toolCall: { type: "bash", args: {} } },
+    } };
+    expect(checkTrace(sequence([
+      ...sdkBase,
+      { dir: "c2h", frame: { op: "run.cancel", agentId: "s", runId: "r1" } },
+      sdkExec,
+      { dir: "h2c", frame: { event: "run.wait.result", result: { id: "r1", status: "cancelled" } } },
+      { dir: "meta", frame: { kind: "outcome", status: "pass" } },
+    ]))).toEqual({ kind: "violation", contract: "L3.2", index: 7 });
+    expect(checkTrace(sequence([
+      ...sdkBase,
+      { dir: "h2c", frame: { event: "run.wait.result", result: { id: "r1", status: "finished" } } },
+      sdkExec,
+      { dir: "meta", frame: { kind: "outcome", status: "pass" } },
+    ]))).toEqual({ kind: "gap", contract: "L3.1", index: 7 });
+  });
 });
 
 const helpers = {

@@ -68,6 +68,7 @@ export const slices = {
   "redaction before live delivery and preview": [delivery, preview],
   "bound child": turn(spawn, frame, closed),
   "cancelled child with census": [prompt, sent, spawn, stop, notice, reap, cancelled],
+  "repeated stop preserves reap proof": [prompt, sent, spawn, stop, reap, stop, notice, cancelled],
   "verified revision": [skill],
   "unlinked folder": [{ ...skill, source: "linked-folder", scoped: false, selected: false, linked: false }],
   "corrupt switches denied": [switches, { ...switches, source: "library" }],

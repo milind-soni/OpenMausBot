@@ -149,8 +149,10 @@ export function inspect(events: readonly Observation[]): Verdict {
         sent = true;
         break;
       case "stop":
-        stopped = true;
-        for (const c of children.values()) if (!c.closed) c.needsReap = true;
+        if (!stopped) {
+          stopped = true;
+          for (const c of children.values()) if (!c.closed) c.needsReap = true;
+        }
         break;
       case "call":
         if (stopped || !sent) findings.fail("L3.2", index);
