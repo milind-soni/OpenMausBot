@@ -7,9 +7,10 @@ driver directly. Compare each path with its own baseline.
 
 ## Run on a disposable profile
 
-Install the locked dependencies with `pnpm install --frozen-lockfile`. Use the
-same Chrome executable in both checkouts. On Linux, point to the browser binary
-itself if the distribution's wrapper depends on the usual login environment.
+In each checkout, follow the [development setup](../../CONTRIBUTING.md#dev-setup)
+and add `--frozen-lockfile` to the dependency installation command.
+Use the same Chrome executable in both checkouts. On Linux, point to the browser
+binary itself if the distribution's wrapper depends on the usual login environment.
 
 ```sh
 export OMB_CDP_CHROME=/opt/google/chrome/chrome

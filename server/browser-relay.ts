@@ -38,6 +38,7 @@ function record(value: unknown): Record<string, unknown> | null {
 /** Resolves with the daemon's answer, success or not; rejects on a timeout, a closed port or an oversized answer. */
 export async function relay(port: number, command: Record<string, unknown>, options: { timeoutMs: number; maxBytes?: number }): Promise<RelayAnswer> {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("Invalid browser relay port.");
+  const origin = `http://127.0.0.1:${port}`;
   const body = JSON.stringify(command);
   const maxBytes = options.maxBytes ?? MAX_ANSWER_BYTES;
   const signal = AbortSignal.timeout(Math.max(1, options.timeoutMs));
@@ -45,9 +46,9 @@ export async function relay(port: number, command: Record<string, unknown>, opti
   let status: number;
   try {
     status = await new Promise<number>((resolve, reject) => {
-      const req = request({
-        agent: loopback, hostname: "127.0.0.1", port, path: "/api/command", method: "POST", signal,
-        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), Origin: `http://127.0.0.1:${port}` },
+      const req = request(`${origin}/api/command`, {
+        agent: loopback, method: "POST", signal,
+        headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), Origin: origin },
       }, (res) => {
         const refuse = (reason: string) => {
           reject(new Error(reason));
