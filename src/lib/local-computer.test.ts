@@ -143,6 +143,17 @@ describe("local computer UI eligibility", () => {
     expect(localComputerSelectable({ capabilities, providerSupportsLocal: true })).toBe(false);
   });
 
+  it("explains when macOS permission prompts are turned off in Settings", () => {
+    const capabilities = {
+      host: { platform: "darwin" as const, label: "Mac" },
+      localComputer: { available: false, enabled: false, status: "unavailable", reasonCode: "permission-prompts-disabled" },
+    } as DesktopCapabilities;
+    expect(localComputerDisabledReason({ capabilities, providerSupportsLocal: true })).toBe(
+      en["computer.mac.promptsDisabledDetail"],
+    );
+    expect(localComputerSelectable({ capabilities, providerSupportsLocal: true })).toBe(false);
+  });
+
   it("reports an inherited team Boat without choosing a private Boat or local fallback", () => {
     for (const configured of [false, true]) {
       for (const boatState of [null, "idle", "archived", "provisioning"]) {

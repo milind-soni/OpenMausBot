@@ -401,6 +401,8 @@ const bridge = {
     enable: () => ipcRenderer.invoke("cua:linux-enable"),
     disable: () => ipcRenderer.invoke("cua:linux-disable"),
     retry: () => ipcRenderer.invoke("cua:linux-retry"),
+    permissionPrompts: () => ipcRenderer.invoke("cua:permission-prompts-get"),
+    setPermissionPromptsDisabled: (disabled) => ipcRenderer.invoke("cua:permission-prompts-set", disabled === true),
   },
   /** Arms exactly one display-media request from the current renderer frame. */
   beginScreenPreviewIntent: () => ipcRenderer.sendSync("screen:preview-intent"),
