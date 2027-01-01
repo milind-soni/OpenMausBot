@@ -2239,15 +2239,18 @@ settings do not change it.
 
 Work that nobody is watching (a routine, an event, work one bot hands to
 another) backs off when it keeps failing, and has an upper bound when it keeps
-going. Nothing here turns a routine off or asks you anything. Each limit that
-stops something leaves one line saying so, on the routine's run row or in the
+going. Nothing here asks you anything, and only a long streak of failures turns
+a routine off (`OMB_ROUTINE_FAILURES_BEFORE_PAUSE`). Each limit that stops
+something leaves one line saying so, on the routine's run row or in the
 thread. A failure that is this server's own (it could not start another
 process, its disk is full, a tool server is down, an AI is signed out) is told
 apart from the AI's errors, because starting the same work again cannot fix it.
 
 ### Routines and incidents
 
-A routine stays on however often it fails.
+A routine stays on while its runs fail, until 10 have failed in a row: then it
+is switched off, and its owner is told once, with the last error. Automations
+says so beside it, and turning it back on or changing it starts a new count.
 
 A failed run starts once more by itself only when a second start can plausibly
 pass: a rate limit, a provider that is overloaded or answered with a temporary

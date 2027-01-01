@@ -9,7 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AtomicWriteOptions } from "./atomic.ts";
 import { FAILURE_FIRST_SPACING_MS, FAILURE_SPACING_MS, failedRuns, failureSpacing, failureSpacingAlert, failureSpacingLimits, runSpacing } from "./routine-failure-spacing.ts";
 import { sessionHolds, startPrompt } from "./routine-recovery.ts";
-import { RoutineManager, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
+import { pauseForFailures } from "./routine-failure-pause.ts";
+import { RoutineManager, type Routine, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 
 // Each scheduled occurrence syncs routines.json and the run ledger to disk, a few ms apiece and longer on a busy disk; a
 // simulated day makes about 600 of them. These tests count scheduling decisions, not durability.
@@ -169,6 +170,15 @@ describe("a routine every 5 minutes whose tool server is dead", () => {
 });
 
 describe("a routine whose runs keep failing for many runs in a row", () => {
+  it("counts its failures again from a check that found nothing new", () => {
+    const routineRow = (more: Record<string, unknown> = {}) => ({ id: "r", enabled: true, updatedAt: 0, nextRunAt: 1, schedule: { type: "interval" }, ...more }) as unknown as Routine;
+    const rows = [failed("a", 100), failed("b", 200), failed("c", 300)] as unknown as RoutineRun[];
+    expect(pauseForFailures(routineRow(), rows, rows[2]!, 400, 3)).toMatchObject({ alert: { switchedOff: true } });
+    const quiet = routineRow({ checkedAt: 250 });
+    expect(pauseForFailures(quiet, rows, rows[2]!, 400, 3)).toBeUndefined();
+    expect(quiet).toMatchObject({ enabled: true });
+  });
+
   it("is switched off at the tenth failure, tells the owner once, and starts nothing more until it is turned back on", async () => {
     vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MS", String(MINUTE));
     vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MAX_MS", String(MINUTE));
@@ -177,7 +187,7 @@ describe("a routine whose runs keep failing for many runs in a row", () => {
     expect(h.started).toHaveLength(10);
     expect(h.routine()).toMatchObject({ enabled: false, nextRunAt: null, pausedForFailures: { runs: 10, error: DEAD_TOOL } });
     const told = h.alerts.filter((alert) => alert !== null && alert !== undefined);
-    expect(told).toEqual([{ detail: expect.stringContaining("3 runs in a row failed. It stays on") }, { detail: `${DEAD_TOOL} 10 runs in a row failed, so it is switched off. Fix the cause, then turn it back on.` }]);
+    expect(told).toEqual([{ detail: expect.stringContaining("3 runs in a row failed. It stays on") }, { detail: `${DEAD_TOOL} 10 runs in a row failed, so it is switched off. Fix the cause, then turn it back on.`, switchedOff: true }]);
     await h.passTo(START + 6 * HOUR, h.fail(DEAD_TOOL));
     expect(h.started).toHaveLength(10);
 
