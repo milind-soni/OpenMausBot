@@ -14215,6 +14215,7 @@
   "settings.threadCleanup.cap.title": "Limit each event log",
   "settings.threadCleanup.cap.short": "Keep each thread's event log at or under this size. Threads stay.",
   "settings.import.appsShort": "Skills and tools from other AI apps on this computer. Tools arrive switched off.",
+  "settings.import.skillsOnce": "These choices apply only to this import. Clearing Skills keeps existing copies and leaves skill discovery unchanged.",
   "settings.import.moveAction": "Start",
   "settings.profiles.add": "Add",
   "settings.desktops.kinds": "Desktops",

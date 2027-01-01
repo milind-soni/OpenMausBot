@@ -12341,6 +12341,7 @@
   "settings.threadCleanup.cap.title": "限制每个事件日志",
   "settings.threadCleanup.cap.short": "让每个线程的事件日志不超过这个大小。线程会保留。",
   "settings.import.appsShort": "这台电脑上其他 AI 应用的技能和工具。工具导入后默认关闭。",
+  "settings.import.skillsOnce": "这些选择仅适用于本次导入。取消勾选“技能”不会删除已导入的副本，也不会改变自动发现技能的设置。",
   "settings.import.moveAction": "开始",
   "settings.profiles.add": "添加",
   "settings.desktops.kinds": "桌面",
