@@ -9460,6 +9460,7 @@ async function runClaimedGroupMemberTurn(
   }
   // An interrupt during connected-app setup must still stop the queued room operation before it starts a process.
   if (isCancelled?.()) return false;
+  const drainRefusal = drainOnStop.refusal(); if (drainRefusal) { reportDispatchError(drainRefusal); return false; }
   // Re-check right before the synchronous claim, so one bot can never own two provider processes.
   const readyBot = store.bot(bot.id);
   if (!readyBot) return false;
@@ -11629,7 +11630,7 @@ const workspaceBackupAccess = {
   }, {
     idle: () => !workspaceBusyNow().length, reasons: workspaceBusyNow,
     pause: () => { routines?.stop(); calendarCalls?.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); watchdog.stop(); memoryUpkeep.pause(); },
-    resume: () => { if (!moveFreeze.frozen()) { routines?.start(); calendarCalls?.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); } watchdog.start(); memoryUpkeep.resume(); },
+    resume: () => { if (!moveFreeze.frozen() && !drainOnStop.draining()) { routines?.start(); calendarCalls?.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); } watchdog.start(); memoryUpkeep.resume(); },
     flush: async () => {
       await Promise.all([chatApps.settleLive(), flushAllProfileHistory(), flushAllMemoryJournals(), flushUsageLedger(DATA_DIR), flushDecisionLog(DATA_DIR), flushAdminActivity(DATA_DIR), bus.flushWithin(5_000), releaseDataForBackup(dataEngine, (id) => store.bot(id)?.name)]);
       // Writers gated and work idle: release the WAL connection for a consistent snapshot; Store reopens it lazily.
@@ -14080,7 +14081,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
 const server = createServer(IDLE_HTTP_SERVER, handleRequest); if (!CLOUD_TEAM) paceUploads(server);
 upgrades.attach(server, handleRequest);
 
-moveFreeze.hold(() => calendarCalls.start(), () => calendarCalls.stop());
+moveFreeze.hold(() => { if (!drainOnStop.draining()) calendarCalls.start(); }, () => calendarCalls.stop());
 
 // Resolve the edition before accepting requests so /api/edition is never a guess. A desktop, a Cloud home and a hosted workspace (licensed by its operator's environment) read OMB_LICENSE_KEY alone, as before: no licence files, no timers.
 const LICENSE_PLACE = licensePlace({ desktopManaged: DESKTOP_MANAGED, cloudHome: Boolean(CLOUD_HOME), hostedWorkspace: HOSTED_WORKSPACE }); console.log(describeEdition(await loadEnterpriseLayer(LICENSE_PLACE === "none" ? {} : { dataDir: DATA_DIR, serverInstall: LICENSE_PLACE === "server" }))); if (licenseRefreshWanted()) startLicenseRefresh({ dataDir: DATA_DIR, refresh: () => refreshLicense() });
@@ -14174,7 +14175,7 @@ const listenAddress = listenHost(server); server.listen(PORT, listenAddress, asy
     if (companyShutdown) return;
   }
   // Only once every registry is initialized and the endpoint listens: earlier dispatch can hit uninitialized bindings.
-  moveFreeze.hold(() => { routines!.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); proactive.start(); scheduleFailoverRestore(0); }, () => { routines!.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); });
+  moveFreeze.hold(() => { if (drainOnStop.draining()) return; routines!.start(); botWaits.start(); checkBacks.start(); teamBoard.start(); proactive.start(); scheduleFailoverRestore(0); }, () => { routines!.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop(); });
   limitClock.start(); burst.recover(); handoffStatus.changed();
   moveFreeze.hold(telegram.start, telegram.stop); moveFreeze.hold(() => memoryUpkeep.start(), () => memoryUpkeep.stop());
 });

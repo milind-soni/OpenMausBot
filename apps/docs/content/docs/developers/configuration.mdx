@@ -381,7 +381,7 @@ MausBot reads these when it starts, and they win over the file. On a server made
 | `OMB_ENTERPRISE_DIR`, `OMB_SKILLS_DIR`, `OMB_STATIC_DIR` | Other folders for the licensed parts, bundled skills and web app | in the package |
 | `OMB_CADDY_PATH`, `OMB_CLOUDFLARED_PATH` | Your own copies of these programs | found or downloaded |
 | `OMB_SERVE_READY_TIMEOUT_MS` | How long `serve` waits for the server to answer | `60000` (`10m` with `OMB_DRAIN_ON_STOP=1`) |
-| `OMB_DRAIN_ON_STOP` | `1` stops intake on `SIGTERM`/`SIGINT` and waits for active turns to finish instead of cutting them after 8 s (a second signal forces stop; `serve --drain-on-stop` sets this too, and `service install --drain-on-stop` sets `TimeoutStopSec=infinity` on systemd / `ExitTimeOut=0` on launchd) | off |
+| `OMB_DRAIN_ON_STOP` | `1` or `serve --drain-on-stop` pauses intake on the first `SIGTERM` or `SIGINT` and waits for active turns. A second signal forces a stop. For managed services, `service install --drain-on-stop` also removes the manager's stop deadline (`TimeoutStopSec=infinity` on systemd or `ExitTimeOut=0` on launchd). A stuck turn can then delay shutdown indefinitely. | off |
 
 ### Signing in
 
