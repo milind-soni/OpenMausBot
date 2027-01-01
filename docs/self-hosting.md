@@ -983,6 +983,12 @@ OMB_DATA_DIR="$HOME/.openmausbot" OMB_PORT=8799 \
   node --experimental-strip-types server/index.ts
 ```
 
+When running directly from source, set `OMB_COMPOSIO_BROKER_URL` to the
+connected-apps service URL if you want the **MausBot MCP** link to appear under
+**Settings → Import & export**; source installs deliberately require an
+explicitly named service (see [docs/composio.md](composio.md)), whereas built
+installs and Docker images use the default service automatically.
+
 For something durable, let the CLI write the service for you:
 
 ```sh
