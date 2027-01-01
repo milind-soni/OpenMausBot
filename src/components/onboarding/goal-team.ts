@@ -2,6 +2,7 @@ import { goalTeam, type Goal } from "@/lib/goal-roles";
 import { t } from "@/lib/i18n";
 import { randomUuid } from "@/lib/random-uuid";
 import { api, type Action, type Bot, type Group, type InstanceInfo } from "@/state/store";
+import { aiModel } from "./welcome-ai";
 
 export function newTeamAttempt() {
   return { ids: [randomUuid(), randomUuid()], sendId: randomUuid(), attempted: false, paused: new Set<string>() };
@@ -11,7 +12,7 @@ type Attempt = ReturnType<typeof newTeamAttempt>;
 type Roster = { bots: Bot[]; groups: Group[] };
 
 export async function startGoal(goal: Goal, instance: InstanceInfo, attempt: Attempt, dispatch: (action: Action) => void) {
-  const model = instance.models.default.trim() || instance.models.options.find((option) => option.id.trim())?.id;
+  const model = aiModel(instance);
   if (!model) throw new Error(t("onboarding.goals.connect"));
   const post = <T,>(path: string, body: unknown) =>
     api<T>(path, { method: "POST", body: JSON.stringify(body), timeoutMs: 30_000 });
