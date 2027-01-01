@@ -301,6 +301,31 @@ describe("an account the Session cannot use", () => {
     expect(t.sent()).toEqual([ACCOUNTS]);
   });
 
+  it.each([
+    { named: OWN, accounts: [MANAGED], told: "ACTIVE", why: "it works as soon as the Session is moved" },
+    { named: MANAGED, accounts: [MANAGED, OWN], told: "INACTIVE", why: "the next sign-in would be made under the one it still names" },
+  ])("is not deleted while the Session can't be moved to the sign-in app it should name: $why", async ({ named, accounts, told }) => {
+    const t = await fixture();
+    t.ownApp();
+    t.ownApp("zoho_crm", "ac_zoho");
+    t.sessionFromBefore({ gmail: named, zoho_crm: "ac_zoho" });
+    const [work, ...others] = accounts.map((under, n) => t.signedIn(under, { alias: ["work", "home"][n] }));
+    let busy = true;
+    // Only the list that decides what the Session names is refused, not the one of all the person's accounts.
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => busy && input.includes("toolkit_slugs=gmail%2Czoho_crm")
+      ? Response.json({}, { status: 429 })
+      : t.h.composio.fetchImpl(input, init));
+    expect((await t.says()).accounts[work!]).toBe(told);
+    t.sent();
+    expect((await t.ask("/v1/connectors/gmail/authorize?usable=1", { method: "POST", body: { alias: "work" } })).status).toBe(409);
+    expect(t.sent().filter((request) => request.startsWith("DELETE") || request.endsWith("/link"))).toEqual([]);
+
+    busy = false;
+    t.later(HOUR);
+    const again = others.length ? await t.signIn("gmail", "work") : work!;
+    expect(await t.reached()).toEqual([...others, again]);
+  });
+
   it.each([OWN, MANAGED])("is never guessed from an answer that leaves the sign-in app out, and the Session stays (%s)", async (named) => {
     const t = await fixture();
     t.ownApp();
