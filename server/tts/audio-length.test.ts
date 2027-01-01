@@ -41,7 +41,16 @@ describe("joining MP3 clips", () => {
     info.write("Info", 4 + 32, "latin1");
     const clip = Buffer.concat([tag, info, mp3Bytes(10)]);
     expect(Buffer.from(joinMp3([clip, clip]))).toEqual(mp3Bytes(20));
-    expect(joinMp3([clip])).toBe(clip);
+    expect(Buffer.from(joinMp3([Buffer.concat([clip, clip, clip])]))).toEqual(mp3Bytes(30));
+    expect(mp3Seconds(joinMp3([Buffer.concat([clip, clip])]))).toBeCloseTo((20 * 1152) / 44_100, 6);
+  });
+
+  it("keeps bytes it cannot read as frames", () => {
+    const cut = Buffer.concat([mp3Bytes(2), mp3Bytes(1).subarray(0, 200)]);
+    expect(Buffer.from(joinMp3([cut]))).toEqual(cut);
+    for (const unread of [Buffer.from("ID3"), Buffer.concat([Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, 0x7f, 0x7f, 0x7f, 0x7f]), mp3Bytes(2)])]) {
+      expect(Buffer.from(joinMp3([unread]))).toEqual(unread);
+    }
   });
 });
 

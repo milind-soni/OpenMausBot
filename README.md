@@ -458,7 +458,7 @@ in the sidebar footer) when you want to enable its integration:
 | Boat API key | Give bots an isolated remote Linux computer with a desktop and terminal | [Boat API key guide](https://docs.boat.dev/api-keys) |
 | ElevenLabs key | Read replies aloud, and call your bots | [ElevenLabs API keys](https://elevenlabs.io/app/settings/api-keys) |
 | Fish Audio key | Read replies aloud with Fish Audio voices, and call your bots | [Fish Audio API keys](https://fish.audio/app/api-keys/) |
-| Murf AI key | Read replies aloud with Murf AI voices, and call your bots | [Murf AI dashboard](https://murf.ai/api/dashboard) |
+| Murf AI key | Read replies aloud and speak on calls with Murf AI voices (on Linux, calls also need a Fish Audio or ElevenLabs key to hear you) | [Murf AI dashboard](https://murf.ai/api/dashboard) |
 
 Composio and Boat are third-party services with their own accounts and terms. Boat is a paid service after
 its trial, and using a cloud computer may incur charges.

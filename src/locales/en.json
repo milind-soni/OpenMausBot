@@ -1693,7 +1693,7 @@
   "voice.cartesia.keyPlaceholder": "Paste your Cartesia API key",
   "keys.label.cartesiaTts": "Cartesia API key",
   "keys.purpose.cartesiaTts": "Cartesia voices for spoken replies, voice notes and Take turns calls",
-  "voice.murf.keyPlaceholder": "Paste your Murf AI key",
+  "voice.murf.keyPlaceholder": "Paste your Murf AI key (ap2_…)",
   "keys.label.murfTts": "Murf AI key",
   "keys.purpose.murfTts": "Murf AI voices for spoken replies, voice notes and Take turns calls",
   "voice.gemini.model": "Gemini speech model",

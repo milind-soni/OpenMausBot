@@ -30,6 +30,7 @@ const SHAPES: ReadonlyArray<[name: string, sample: string]> = [
   ["platform worker", "omw_" + PLATFORM_BODY],
   ["platform session", "oms_" + PLATFORM_BODY],
   ["bot api", "bak_AbCdEfGhIjKlMnOpQrSt"],
+  ["murf", "ap2_AbCdEfGhIjKlMnOp1234"],
   ["cerebras", "csk-" + "A".repeat(32)],
   ["meta model api", "LLM|123456|AbCdEfGhIjKlMnOp"],
   ["pypi", "pypi-AgE" + "A".repeat(82)],

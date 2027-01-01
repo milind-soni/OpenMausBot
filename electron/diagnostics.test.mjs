@@ -139,6 +139,11 @@ describe("buildDiagnosticsReport", () => {
     expect(report).toContain("Groq HTTP 401");
   });
 
+  it("masks a bare Murf AI key", () => {
+    const key = `ap2_${"a1".repeat(4)}-${"b2".repeat(6)}`;
+    expect(redactSecretsInLine(`murf ${key} done`)).not.toContain(key);
+  });
+
   it("masks long-term and temporary AWS access key ids", () => {
     const longTerm = `AKIA${"ABCDEFGHIJKLMNOP"}`;
     const temporary = `ASIA${"QRSTUVWXYZ234567"}`;

@@ -23,6 +23,8 @@ describe("reading an audio body", () => {
 
   it("stops at the cap instead of holding a runaway body", async () => {
     await expect(readAudioBody(ofSize(MAX_AUDIO_BYTES + 1))).rejects.toBeInstanceOf(AudioTooLargeError);
+    await expect(readAudioBody(ofSize(MAX_AUDIO_BYTES + 1), "speech", undefined, 2 * MAX_AUDIO_BYTES)).resolves.toHaveLength(MAX_AUDIO_BYTES + 1);
+    await expect(readAudioBody(ofSize(MAX_AUDIO_BYTES + 1), "speech", undefined, 1024 * 1024)).rejects.toThrow("larger than 1 MB");
   });
 
   it("cancels the stream it gave up on", async () => {

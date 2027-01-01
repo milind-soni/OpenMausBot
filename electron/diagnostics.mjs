@@ -62,6 +62,7 @@ const CREDENTIAL_TOKEN_FORMATS = [
   /\bxai-[A-Za-z0-9]{16,}/g,
   /\bgsk_[A-Za-z0-9]{40,}/g,
   /\bak_[A-Za-z0-9_-]{16,}/g,
+  /\bap2_(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{20,}/g,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
   /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
   /\bxox[abposr]-[A-Za-z0-9-]{20,}/g,

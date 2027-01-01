@@ -249,26 +249,37 @@ const sentences = (text: string): string[] => {
   return text.replace(BOUNDARY, `$1$2${MARK}`).split(MARK).map((s) => s.trim()).filter(Boolean);
 };
 
-/** A run with no place to cut, such as one endless word, cut between characters. */
-function hardCut(text: string, maxChars: number): string[] {
-  if (text.length <= maxChars) return [text];
-  const out = [""];
-  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
-    if (out.at(-1)!.length + segment.length > maxChars) out.push(segment);
-    else out[out.length - 1] += segment;
+// Devanagari, Arabic, Armenian and CJK sentences end without the space BOUNDARY asks for. A line break followed by a
+// lower-case letter is a wrapped line.
+const SENTENCE_END = new RegExp(`${BOUNDARY.source}|[。！？｡।॥۔؟։]["')\\]”’」』）】]*|\\n(?![\\t ]*\\p{Ll})`, "gu");
+
+/** Where to end the first request: the last sentence end that fits, else a line break, a clause, a word, a character. */
+function requestCut(text: string, maxChars: number): number {
+  let cut = 0;
+  // One character past the limit, so a full stop on the limit is seen with the space after it.
+  for (const match of text.slice(0, maxChars + 1).matchAll(SENTENCE_END)) {
+    const end = match.index + match[0].trimEnd().length;
+    if (end <= maxChars) cut = end;
   }
-  return out;
+  if (cut <= 0) cut = text.lastIndexOf("\n", maxChars);
+  if (cut > 0) return cut;
+  const piece = splitLong(text.slice(0, maxChars + SEGMENT_AHEAD), maxChars)[0]!;
+  if (piece.length <= maxChars) return piece.length;
+  for (const { index } of GRAPHEME_SEGMENTER.segment(text.slice(0, maxChars + 1))) if (index <= maxChars) cut = index;
+  if (cut > 0) return cut;
+  return /[\uD800-\uDBFF]/.test(text[maxChars - 1]!) ? maxChars - 1 : maxChars;
 }
 
-/** Text for a provider that takes at most `maxChars` in one request: as few pieces as fit, cut at sentence ends where there are any. */
+/** The text in order, in pieces of at most `maxChars`, for a provider that limits one request. */
 export function splitForRequests(text: string, maxChars: number): string[] {
-  if (text.length <= maxChars) return [text];
   const out: string[] = [];
-  for (const piece of sentences(text).flatMap((sentence) => splitLong(sentence, maxChars)).flatMap((piece) => hardCut(piece, maxChars))) {
-    const prev = out.at(-1);
-    if (prev !== undefined && prev.length + piece.length + 1 <= maxChars) out[out.length - 1] = `${prev} ${piece}`;
-    else out.push(piece);
+  let rest = text.length > maxChars ? text.trim() : text;
+  while (rest.length > maxChars) {
+    const cut = requestCut(rest, maxChars);
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
   }
+  if (rest) out.push(rest);
   return out;
 }
 

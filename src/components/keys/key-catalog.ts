@@ -172,7 +172,7 @@ export const KEY_CATALOG: readonly KeyEntry[] = [
     words: ["murf", "falcon", "voice", "voices", "speech", "tts"], mark: { icon: AudioLines }, kind: "key",
     target: { patch: (value) => ({ tts: { murfKey: value } }), slot: "murfTtsKey", verifiedOnSave: true,
       saved: (config) => flag(config.savedKeys?.murfTtsKey), placeholder: "…", placeholderKey: "voice.murf.keyPlaceholder",
-      href: "https://murf.ai/api/dashboard", analytics: "murf_tts" } },
+      href: "https://murf.ai/api/dashboard", analytics: "murf_tts", shape: /^ap2_/ } },
   { id: "chatterbox", section: "voice", labelKey: "voice.chatterboxServer", purposeKey: "voice.chatterboxHelp", name: "Chatterbox", env: [],
     words: ["chatterbox", "voice", "tts", "speech", "base url", "server", "address", "local"], mark: { icon: AudioLines }, kind: "panel",
     status: (config) => ({ configured: Boolean(config.tts?.baseUrl?.trim()) }) },

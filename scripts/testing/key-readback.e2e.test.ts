@@ -26,7 +26,7 @@ const { setLocale } = await import("@/lib/i18n");
 
 const ROOT = new URL("../..", import.meta.url);
 const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
-const PREFIX: Record<string, string> = { box: "boat_", hindsight: "hsk_", composio: "ak_", elevenlabs: "sk_" };
+const PREFIX: Record<string, string> = { box: "boat_", hindsight: "hsk_", composio: "ak_", elevenlabs: "sk_", murfTts: "ap2_" };
 const EXTRA_PATCH: Record<string, (key: string) => Record<string, unknown>> = {
   workersAi: (key) => ({ decider: { workersAiToken: key, workersAiAccountId: ACCOUNT_ID } }),
   imageCustom: (key) => ({ imageGen: { customApiKey: key } }),
@@ -114,7 +114,7 @@ beforeAll(async () => {
       if (!req.headers.authorization?.startsWith("Bearer fx-cartesiaTts-") || !req.headers["cartesia-version"]) return reply(401, {});
       return reply(200, { data: [], has_more: false });
     }
-    if (url.startsWith("/murf/v1/speech/voices")) return String(req.headers["api-key"]).startsWith("fx-murfTts-") ? reply(200, []) : reply(403, {});
+    if (url.startsWith("/murf/v1/speech/voices")) return String(req.headers["api-key"]).startsWith("ap2_murfTts-") ? reply(200, []) : reply(401, {});
     if (url.startsWith("/eleven/voices")) return reply(200, { voices: [] });
     if (url.startsWith("/fish/model")) return reply(200, { items: [], total: 0 });
     return reply(404, { error: "not in the stand-in" });

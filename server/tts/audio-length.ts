@@ -11,8 +11,9 @@ const LAYER3_KBPS = {
 /** By the header's version bits: 0 is MPEG 2.5, 2 is MPEG 2, 3 is MPEG 1. */
 const SAMPLE_RATES: Readonly<Record<number, readonly number[]>> = { 0: [11025, 12000, 8000], 2: [22050, 24000, 16000], 3: [44100, 48000, 32000] };
 
-const afterId3 = (bytes: Uint8Array): number => bytes.length >= 10 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33
-  ? 10 + (((bytes[6]! & 0x7f) << 21) | ((bytes[7]! & 0x7f) << 14) | ((bytes[8]! & 0x7f) << 7) | (bytes[9]! & 0x7f)) + (bytes[5]! & 0x10 ? 10 : 0)
+/** Bytes of the ID3v2 tag at `at`, 0 when there is none. */
+const id3Size = (bytes: Uint8Array, at = 0): number => bytes.length >= at + 10 && bytes[at] === 0x49 && bytes[at + 1] === 0x44 && bytes[at + 2] === 0x33
+  ? 10 + (((bytes[at + 6]! & 0x7f) << 21) | ((bytes[at + 7]! & 0x7f) << 14) | ((bytes[at + 8]! & 0x7f) << 7) | (bytes[at + 9]! & 0x7f)) + (bytes[at + 5]! & 0x10 ? 10 : 0)
   : 0;
 
 function frameAt(bytes: Uint8Array, at: number): { size: number; seconds: number; info: boolean } | undefined {
@@ -35,7 +36,7 @@ function frameAt(bytes: Uint8Array, at: number): { size: number; seconds: number
  * shortcut: the encoder's delay and padding (tens of milliseconds) are counted, which ffprobe trims by the LAME tag;
  * read that tag if a caller ever needs the length without ffprobe to better than a frame or two. */
 export function mp3Seconds(bytes: Uint8Array): number | undefined {
-  let at = afterId3(bytes);
+  let at = id3Size(bytes);
   let seconds = 0;
   for (let first = true, frame = frameAt(bytes, at); frame; frame = frameAt(bytes, at), first = false) {
     if (!first || !frame.info) seconds += frame.seconds;
@@ -44,16 +45,29 @@ export function mp3Seconds(bytes: Uint8Array): number | undefined {
   return seconds > 0 ? seconds : undefined;
 }
 
-/** One MP3 from several. Each clip's ID3v2 tag and Xing or Info frame is left out: they describe that clip alone, so a
- * player would take the first clip's length for the whole. */
-export function joinMp3(clips: readonly Uint8Array[]): Uint8Array {
-  if (clips.length === 1) return clips[0]!;
-  return Buffer.concat(clips.map((clip) => {
-    const start = afterId3(clip);
-    const first = frameAt(clip, start);
-    return clip.subarray(first?.info ? start + first.size : start);
-  }));
+/** The clip without any ID3v2 tag or Xing or Info frame, wherever it stands. */
+function audioOnly(clip: Uint8Array): Uint8Array[] {
+  const kept: Uint8Array[] = [];
+  let from = 0;
+  let at = 0;
+  for (;;) {
+    const tag = id3Size(clip, at);
+    const frame = tag ? undefined : frameAt(clip, at);
+    if (!tag && !frame) break;
+    const end = at + (tag || frame!.size);
+    if (end > clip.length) break;
+    if (tag || frame!.info) {
+      if (at > from) kept.push(clip.subarray(from, at));
+      from = end;
+    }
+    at = end;
+  }
+  return [...kept, clip.subarray(from)];
 }
+
+/** One MP3 from several, or from one that is itself several glued together. Each part's own tag and Xing or Info frame
+ * is left out: it describes that part alone, and a reader that walks the frames stops at it. */
+export const joinMp3 = (clips: readonly Uint8Array[]): Uint8Array => Buffer.concat(clips.flatMap(audioOnly));
 
 export interface AudioFormat {
   extension: ".mp3" | ".wav";
