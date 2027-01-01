@@ -979,14 +979,17 @@ git clone https://github.com/milind-soni/OpenMausBot && cd OpenMausBot
 pnpm install
 
 # choose where data lives and start the server
+# (include OMB_COMPOSIO_BROKER_URL=https://mcp.mausbot.com to enable the MausBot MCP link)
 OMB_DATA_DIR="$HOME/.openmausbot" OMB_PORT=8799 \
+  OMB_COMPOSIO_BROKER_URL="https://mcp.mausbot.com" \
   node --experimental-strip-types server/index.ts
 ```
 
-When running directly from source, set `OMB_COMPOSIO_BROKER_URL` to the
-connected-apps service URL if you want the **MausBot MCP** link to appear under
-**Settings → Import & export**; source installs deliberately require an
-explicitly named service (see [docs/composio.md](composio.md)), whereas built
+When running directly from source, `OMB_COMPOSIO_BROKER_URL` must be a full
+`https://` (or loopback `http://`) URL such as `https://mcp.mausbot.com` for the
+**MausBot MCP** link to appear under **Settings → Import & export** (a bare
+hostname without the scheme is rejected). Source installs deliberately require
+an explicitly named service (see [docs/composio.md](composio.md)), whereas built
 installs and Docker images use the default service automatically.
 
 For something durable, let the CLI write the service for you:
