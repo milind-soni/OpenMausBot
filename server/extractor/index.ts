@@ -4,6 +4,7 @@
 // both helper models: decider.enabled.
 import type { AppConfig } from "../config.ts";
 import { helpersOn, includedAccount, openrouterAccount, sharedOpenRouterKey, workersAiAccount, type HelperAccount } from "../decider/accounts.ts";
+import { deciderReasoning } from "../decider/index.ts";
 import type { DeciderFailure } from "../decider/types.ts";
 import { EXTRACT_KEY_CHECK, extractRequestProblem, relayAcceptsExtract } from "./contract.ts";
 import { extractWithOpenRouter, extractWithRelay, OPENROUTER_EXTRACT_MODEL } from "./remote.ts";
@@ -80,7 +81,7 @@ export function createExtractor(deps: ExtractorDeps): Extractor {
     });
     const request: ExtractBackendRequest = {
       key: account.token, baseUrl: account.api, ...(account.accountId ? { accountId: account.accountId } : {}),
-      ...(provider === "openrouter" ? { model: openrouterModel(cfg) } : {}),
+      ...(provider === "openrouter" ? { model: openrouterModel(cfg), reasoning: deciderReasoning(cfg) } : {}),
       seam, fields, input, referenceDate: today(deps.timeZone?.()), signal: controller.signal, fetch: fetchImpl,
     };
     const backend = provider === "workersai" ? extractWithWorkersAi : provider === "openrouter" ? extractWithOpenRouter : extractWithRelay;

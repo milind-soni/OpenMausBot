@@ -1,11 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createInterface } from "node:readline";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeFileAtomic } from "./atomic.ts";
-import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_WAITED_HELD, controlRefusal, createControlClient } from "./control-client.ts";
+import { CONTROL_HANDED_BACK, CONTROL_REFUSAL_PLAIN, CONTROL_TURN_ENDED, CONTROL_WAITED_HELD, controlRefusal, createControlClient } from "./control-client.ts";
 import { computerPersonAwayText } from "./computer-wait.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
@@ -484,5 +487,67 @@ describe("lazy host claim and pin on use (issue #1650)", { timeout: hostTimeout(
     expect(cards).toHaveLength(0);
     writeFileSync(finishFile, "finish");
     await idle(bot.id, task.threadId);
+  });
+
+  itAutoHost("never performs a call that was still queued when its turn ended, though the next turn has this computer", async () => {
+    await start();
+    const { bot } = await apiOk("POST", "/api/bots", { name: "Host Queue Bot" });
+    await apiOk("PATCH", `/api/bots/${bot.id}`, { computer: "local", browser: false });
+    const { task } = await apiOk("POST", `/api/bots/${bot.id}/tasks`, {});
+    const say = async (text: string) => {
+      resetTurn();
+      await apiOk("POST", `/api/bots/${bot.id}/messages`, { text, threadId: task.threadId });
+      return mountedComputer(await dumpFor(bot.id));
+    };
+    const finish = async () => { writeFileSync(finishFile, "finish"); await idle(bot.id, task.threadId); };
+    await say("Warm up"); await finish();
+    const computer = await say("Look at the screen");
+
+    let answerFirst!: () => void;
+    const firstMayAnswer = new Promise<void>((settle) => { answerFirst = settle; });
+    let checks = 0;
+    const slowGate = createServer(async (request, response) => {
+      const first = ++checks === 1;
+      if (first) await firstMayAnswer;
+      const real = await fetch(new URL(request.url!, base), { headers: { authorization: request.headers.authorization! } });
+      response.writeHead(first ? 503 : real.status, { "content-type": "application/json" });
+      response.end(await real.text());
+    });
+    await new Promise<void>((settle) => slowGate.listen(0, "127.0.0.1", settle));
+    const gateUrl = new URL(computer.env.OMB_CONTROL_URL);
+    gateUrl.port = String((slowGate.address() as AddressInfo).port);
+    const performed = join(home, "performed");
+    writeFileSync(performed, "");
+    const driver = `require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+      const { id, method, params } = JSON.parse(line);
+      if (method === "tools/call") require("node:fs").appendFileSync(${JSON.stringify(performed)}, params.name + "\\n");
+      if (id != null) console.log(JSON.stringify({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "done" }] } }));
+    });`;
+    // The computer server as the engine runs it: one process for as long as the engine lives.
+    const bridge = spawn(computer.command, computer.args, { stdio: ["pipe", "pipe", "ignore"],
+      env: { ...process.env, ...computer.env, OMB_CONTROL_URL: gateUrl.href, OMB_CUA_COMMAND: process.execPath, OMB_CUA_ARGS: JSON.stringify(["-e", driver]) } });
+    try {
+      const answers: any[] = [];
+      createInterface({ input: bridge.stdout! }).on("line", (line) => answers.push(JSON.parse(line)));
+      const ask = (id: number, method: string, name?: string) => bridge.stdin!.write(JSON.stringify({ jsonrpc: "2.0", id, method, params: name ? { name, arguments: {} } : {} }) + "\n");
+      const answer = (id: number) => until<any>(() => answers.find((frame) => frame.id === id)?.result, Boolean);
+      ask(1, "initialize");
+      await answer(1);
+      ask(2, "tools/call", "look");
+      ask(3, "tools/call", "click");
+      ask(4, "ping");
+      await answer(4);
+      await finish();
+      expect(await say("Go on")).toEqual(computer);
+      answerFirst();
+      expect((await answer(3)).content[0].text).toBe(CONTROL_TURN_ENDED);
+      ask(5, "tools/call", "press");
+      expect((await answer(5)).content[0].text).toBe("done");
+      expect(readFileSync(performed, "utf8")).toBe("press\n");
+    } finally {
+      bridge.kill();
+      await new Promise<void>((settle) => slowGate.close(() => settle()));
+    }
+    await finish();
   });
 });

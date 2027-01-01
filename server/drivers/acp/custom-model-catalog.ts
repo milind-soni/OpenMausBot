@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 
-import { isModelVariant, type ModelCatalog, type ModelListProblem, type ProviderErrorCode } from "../../contracts.ts";
+import { isModelVariant, type ModelCatalog, type ModelListProblem, type ModelVariantOption, type ProviderErrorCode } from "../../contracts.ts";
 import type { AcpConfig } from "./core.ts";
 import { killCliTree, spawnCli } from "../../procs.ts";
-import { acpModelOption, acpVariantOption } from "./config-options.ts";
+import { acpModelOption, acpVariantOption, type AcpOptionVariants } from "./config-options.ts";
 import { deleteAcpSessions, deletesAcpSessions } from "./session-delete.ts";
 import type { AcpModelVariantRead } from "./targeted-model-variant-discovery.ts";
 
@@ -25,6 +25,10 @@ export interface AcpDiscoveryOptions {
   custom?: boolean;
   /** Switch to each model to read its own variants. False stops after session/new. */
   variants?: boolean;
+  /** Variants advertised directly on each model, available even when model switching is disabled. */
+  optionVariants?: AcpOptionVariants;
+  /** Post-sanitization normalization for discovered variants (e.g. collapsing singleton "none"). */
+  normalizeVariants?(variants: ModelVariantOption[]): ModelVariantOption[];
   /** Above this catalog size, read only the current model's variants and skip per-model switches. */
   variantLimit?: number;
   /** One additional model whose variants are read even when the catalog is above variantLimit. */
@@ -71,6 +75,13 @@ export class AcpDiscoveryRpcError extends Error {
 
 /** A discovery request, or the whole read, ran out of time. */
 export class AcpDiscoveryTimeoutError extends Error {}
+
+/** `session/new` succeeded without a `model` option or `models.availableModels` (older ACP CLI). */
+export class AcpDiscoveryUnsupportedError extends Error {
+  constructor() {
+    super("The ACP agent did not advertise any models. The previous catalog was kept.");
+  }
+}
 
 /** Catalogs whose per-model effort reads stopped early: every listed model is there, some without their efforts. */
 const cutShort = new WeakSet<ModelCatalog>();
@@ -334,8 +345,9 @@ async function runDiscovery<T>(
     const catalogSource = discovery.lateCatalogMs && listed <= 1
       ? await largerCatalog(listed, discovery.lateCatalogMs) ?? initial
       : initial;
-    const modelOption = acpModelOption(catalogSource);
-    if (!modelOption?.options.length) throw new Error("The ACP agent did not advertise any models. The previous catalog was kept.");
+    const modelOption = acpModelOption(catalogSource, "model", discovery.optionVariants);
+    if (!modelOption) throw new AcpDiscoveryUnsupportedError();
+    if (!modelOption.options.length) throw new Error("The ACP agent did not advertise any models. The previous catalog was kept.");
     if (modelOption.options.length > (discovery.maxModels ?? MAX_MODELS)) throw new Error("The ACP model catalog exceeded the discovery limit.");
     const mark = discovery.custom ? { custom: true } : {};
     const { passthrough } = discovery;
@@ -367,9 +379,12 @@ async function runDiscovery<T>(
           if (failure || error instanceof AcpDiscoveryTimeoutError) stoppedEarly = true;
         }
       }
-      const variants = Array.isArray(record(confirmed)?.configOptions) ? (acpVariantOption(confirmed)?.options ?? []).flatMap((variant) => isModelVariant(variant.id) && !Array.from(variant.id).some(char => BIDI_CONTROLS.has(char.codePointAt(0)!))
+      const advertised = model.variants ?? acpVariantOption(confirmed)?.options
+        ?? (!discovery.optionVariants && Array.isArray(record(confirmed)?.configOptions) ? [] : undefined);
+      const sanitized = advertised?.flatMap((variant) => isModelVariant(variant.id) && !Array.from(variant.id).some(char => BIDI_CONTROLS.has(char.codePointAt(0)!))
         ? [{ ...variant, label: usableDiscoveredLabel(variant.label) ? variant.label : variant.id }]
-        : []) : undefined;
+        : []);
+      const variants = sanitized && discovery.normalizeVariants ? discovery.normalizeVariants(sanitized) : sanitized;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
       const label = usableDiscoveredLabel(named) ? named : model.id;
       const provider = usableDiscoveredLabel(model.provider) ? model.provider : undefined;

@@ -211,3 +211,33 @@ it("undoes a removal after the server restarted, and still does after the name w
 
   expect((await after.api("/api/skill-burgers", send("POST", { name: "never-saved", workflow, botId: before.bot }))).body.error).toMatch(/can't be undone any more/);
 });
+
+it("undoes a step edit after the server restarted, including an Undo of a recorded fix", async () => {
+  const runCall = (id: string, output: string): RunMessage => ({
+    id, role: "bot", kind: "activity", tool: { name: "mcp__agents__run_workflow", input: "{}", output, ok: true, itemId: id },
+  });
+  const messages: RunMessage[] = [
+    { id: "ask", role: "user", kind: "text", text: "Add the invoice status" },
+    runCall("handed", "The Skill Burger stopped at s2, resume recorded-run"),
+    { id: "sent", role: "bot", kind: "activity", tool: { name: "Bash", itemId: "sent", ok: true, input: JSON.stringify({ command: "touch fixed.txt" }) } },
+    runCall("resumed", "The Skill Burger ran"),
+  ];
+  const original = { version: 1, summary: "Send reports", args: {}, steps: [
+    { id: "s1", kind: "file", label: "Write", path: "report.txt", content: "report" },
+    { id: "s2", kind: "file", label: "Finish", path: "done.txt", content: "done" },
+  ] };
+  const before = await serve({ messages: () => messages });
+  expect((await before.api("/api/skill-burgers", send("POST", { name: "reports", workflow: original, botId: before.bot }))).status).toBe(201);
+  const changed = await before.api("/api/skill-burgers/reports/fix", send("POST", { runBotId: before.bot, threadId: "t1", run: "recorded-run", step: "s2" }));
+  expect(changed.status, changed.body.error).toBe(200);
+  const undoId = changed.body.undo as string;
+  expect(undoId).toBeTruthy();
+  const edited = (await before.api("/api/skill-burgers/reports")).body.workflow;
+  expect(edited.steps.length).toBeGreaterThan(original.steps.length);
+
+  const after = await serve({ root: before.root, messages: () => messages });
+  const undone = await after.api("/api/skill-burgers/reports", send("PATCH", { undo: undoId }));
+  expect(undone.status).toBe(200);
+  expect((await after.api("/api/skill-burgers/reports")).body.workflow).toEqual(original);
+  expect((await after.api("/api/skill-burgers/reports", send("PATCH", { undo: undoId }))).status).toBe(404);
+});

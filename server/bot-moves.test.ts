@@ -165,7 +165,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
   const MINUTE = 60_000;
 
   /** One place's server: a stub of Scout (or Scout live), its routines, webhook and app event, the MCP servers it has. */
-  function place({ computer = true, scout = "stub" as "stub" | "live" | "arriving" | "none", createdAt = 0, busy = false } = {}) {
+  function place({ computer = true, scout = "stub" as "stub" | "live" | "arriving" | "none", createdAt = 0, busy = false, optIn = [] as string[] } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "omb-move-back-"));
     dirs.push(dir);
     let clock = 10 * MINUTE;
@@ -178,8 +178,10 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     const routines = [{ id: "brief", name: "Morning brief", botId: "scout", enabled: false }, { id: "weekly", name: "Weekly", botId: "scout", enabled: false }];
     const hooks = [{ id: "orders", name: "Orders", botId: "scout", enabled: false }];
     const events = [{ id: "mail", name: "New mail", botId: "scout", enabled: false }];
-    const removed: string[] = [];
+    const removed: string[] = [], watch: string[] = [];
+    const says = (what: string) => (botId: string) => { watch.push(`${what} ${botId}${(bots.get(botId)?.movedTo as { state?: string } | undefined)?.state ? "" : ", live"}`); return true; };
     const deps = {
+      appWatch: () => ({ switchOff: says("switchOff"), leave: says("leave"), arrive: says("arrive"), unpark: says("unpark"), passedOn: says("passedOn") }),
       store: { bot: (id: string) => (bots.get(id) as unknown as BotRecord) ?? null, patchBot: (id: string, patch: object) => Object.assign(bots.get(id)!, patch) as unknown as BotRecord,
         get bots() { return [...bots.values()] as unknown as BotRecord[]; } },
       routines: () => ({ listRoutines: () => routines as never, update: (id: string, patch: { enabled?: boolean }) => Object.assign(routines.find((routine) => routine.id === id)!, patch) as never,
@@ -187,15 +189,51 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       webhooks: () => ({ list: () => hooks as never, update: (id: string, patch: unknown) => Object.assign(hooks.find((hook) => hook.id === id)!, patch as object) as never }),
       appEvents: () => ({ list: () => events as never, update: async (id: string, patch: unknown) => Object.assign(events.find((event) => event.id === id)!, patch as object) as never }),
       waits: () => null, busy: () => busy, now: () => clock, selfKind: computer ? "computer" as const : "cloud" as const,
-      mcp: () => ({ all: ["notes", "shell", "docs"], command: ["notes", "shell"] }),
+      mcp: () => ({ all: ["notes", "shell", "docs"], command: ["notes", "shell"], optIn }),
       arrivals: arrivalsFile(dir),
       stays: () => ({ logins: 2, secrets: 1, onePassword: true, connections: ["linear"] }),
     };
     const moves = createBotMoves(deps);
-    return { moves, bots, routines, hooks, events, removed, dir, tick: (ms: number) => { clock += ms; }, again: () => createBotMoves(deps) };
+    return { moves, bots, routines, hooks, events, removed, watch, dir, tick: (ms: number) => { clock += ms; }, again: () => createBotMoves(deps) };
   }
   const scoutOf = (bots: Map<string, Record<string, unknown>>) => bots.get("scout") as Record<string, any>;
   const live = (bot: Record<string, any>) => !bot.movedTo && bot.hidden !== true && botMoveRefusal(bot as never) === null;
+
+  it("counts a selected-only server as new here only for a bot picked for it, and keeps its grants for the next try", async () => {
+    const grants = place({ optIn: ["shell"] });
+    delete scoutOf(grants.bots).mcpServers;
+    scoutOf(grants.bots).mcpOptIns = ["shell"];
+    expect((await grants.moves.hold("scout", MY_CLOUD, { back: true }) as { movedTo: object }).movedTo).toMatchObject({ had: { mcp: null, optIns: ["shell"] } });
+    expect((await grants.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers, "it used shell before and still does").toEqual([]);
+
+    const unpicked = place({ optIn: ["shell"] });
+    delete scoutOf(unpicked.bots).mcpServers;
+    await unpicked.moves.hold("scout", MY_CLOUD, { back: true });
+    scoutOf(unpicked.bots).mcpServers = ["notes", "shell", "docs"];
+    expect((await unpicked.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers, "a list that now names it: new here").toEqual(["shell"]);
+    expect(scoutOf(unpicked.bots).mcpServers).toEqual(["notes", "docs"]);
+  });
+
+  it("turns a bot on every server into a list of what it can use now when a new server is switched off for it", async () => {
+    const world = place({ optIn: ["shell"] });
+    delete scoutOf(world.bots).mcpServers;
+    scoutOf(world.bots).mcpOptIns = [];
+    await world.moves.hold("scout", MY_CLOUD, { back: true });
+    scoutOf(world.bots).mcpOptIns = ["shell"];
+    expect((await world.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers).toEqual(["shell"]);
+    expect(scoutOf(world.bots).mcpServers, "every server it can use now, minus the one switched off, with no grant left beside the list").toEqual(["notes", "docs"]);
+    expect(scoutOf(world.bots).mcpOptIns).toBeUndefined();
+  });
+
+  it("keeps a switched-off server the bot was picked for in that list, and adds none it was not picked for", async () => {
+    const world = place({ optIn: ["asleep", "never"] });
+    Object.assign(scoutOf(world.bots), { mcpServers: ["notes"], mcpOptIns: undefined });
+    await world.moves.hold("scout", MY_CLOUD, { back: true });
+    Object.assign(scoutOf(world.bots), { mcpServers: undefined, mcpOptIns: ["asleep"] });
+    expect((await world.moves.arrived("scout", MY_CLOUD, []) as { arrived: { offHere: { mcpServers: string[] } } }).arrived.offHere.mcpServers).toEqual(["shell"]);
+    expect(scoutOf(world.bots).mcpServers).toEqual(["notes", "docs", "asleep"]);
+    expect(scoutOf(world.bots).mcpOptIns).toBeUndefined();
+  });
 
   it("holds the stub as returning: hidden, no turns, keeps what it had; stopped, it is the stub it was, nothing switched on", async () => {
     const { moves, bots, routines } = place();
@@ -245,6 +283,24 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(await again().arrived("scout", MY_CLOUD, []), "after a restart, from what was kept").toEqual(answer);
     expect(moves.state("scout")).toEqual({ movedTo: null, holding: false, arrived: (answer as { arrived: unknown }).arrived });
     expect(await moves.arrived("pip", MY_CLOUD, []), "a bot that is not coming").toEqual({ refused: "This bot is not coming here." });
+  });
+
+  it("what the bot watches stops where it leaves once it lives elsewhere, and goes on here before it is live; a stopped move changes nothing", async () => {
+    const there = place({ computer: false, scout: "live" }), here = place();
+    await there.moves.hold("scout", LAPTOP);
+    await here.moves.hold("scout", MY_CLOUD, { back: true });
+    await here.moves.hold("scout", MY_CLOUD, { back: true });
+    await there.moves.release("scout");
+    await here.moves.release("scout");
+    expect([there.watch, here.watch], "what waits here is dropped only when the other place brings its own").toEqual([[], []]);
+    await there.moves.hold("scout", LAPTOP);
+    await here.moves.hold("scout", MY_CLOUD, { back: true });
+    there.moves.moved("scout", LAPTOP);
+    await here.moves.arrived("scout", MY_CLOUD, []);
+    expect([there.watch, here.watch]).toEqual([["unpark scout", "switchOff scout"], ["arrive scout"]]);
+    // The app asks again when an answer was lost, also after a stop between the line and what it switches off.
+    there.moves.moved("scout", LAPTOP);
+    expect(there.watch).toEqual(["unpark scout", "switchOff scout", "switchOff scout"]);
   });
 
   it("finishes an arrival a crash cut short, from what it kept first", async () => {
@@ -317,11 +373,11 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
 
   });
 
-  it("only My Cloud's hold of a bot leaving it lapses: a computer's hold and a returning hold never do, so a late switch never finds two copies or none", async () => {
+  it("a computer's own hold and a returning hold never lapse, so a late switch never finds two copies or none", async () => {
     // Second trip to My Cloud: the laptop holds its bot, My Cloud makes it live, then the lid closes for an hour.
     const laptop = place({ scout: "live" });
     laptop.routines[0]!.enabled = true;
-    expect((await laptop.moves.hold("scout", MY_CLOUD, { lapse: true }) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
+    expect((await laptop.moves.hold("scout", MY_CLOUD) as { movedTo: object }).movedTo).not.toHaveProperty("lapseAt");
     laptop.tick(60 * MINUTE);
     expect([await laptop.moves.sweep(), laptop.routines[0]!.enabled, live(scoutOf(laptop.bots))]).toEqual([[], false, false]);
     expect(laptop.moves.moved("scout", MY_CLOUD), "the late switch still lands").toMatchObject({ movedTo: { state: "moved" } });
@@ -332,6 +388,28 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
     expect(await back.moves.sweep()).toEqual([]);
     expect(await back.moves.arrived("scout", MY_CLOUD, []), "the arrival still lands").toMatchObject({ arrived: { place: "computer" } });
     expect(live(scoutOf(back.bots))).toBe(true);
+  });
+
+  it("a computer at home: another computer's hold lapses there as a server's does, and never mixes with the hold its own app keeps", async () => {
+    const home = place({ scout: "live" });
+    home.routines[0]!.enabled = true;
+    // Its own app is moving the bot to My Cloud: another computer neither shares that hold nor lets go of it.
+    await home.moves.hold("scout", MY_CLOUD);
+    expect(await home.moves.hold("scout", MY_CLOUD, { lapse: true })).toEqual({ refused: "Scout is moving to My Cloud. It's ready there in a moment." });
+    expect(await home.moves.release("scout", null, { elsewhere: true }), "nothing of that computer's is held").toEqual({ released: true });
+    expect(home.moves.state("scout")).toMatchObject({ holding: true, movedTo: { state: "moving", team: MY_CLOUD } });
+    await home.moves.release("scout");
+    expect([live(scoutOf(home.bots)), home.routines[0]!.enabled]).toEqual([true, true]);
+    // Another computer's hold: its own app does not take it over, and it lapses when that computer sleeps.
+    expect(await home.moves.hold("scout", MY_CLOUD, { lapse: true })).toMatchObject({ movedTo: { lapseAt: expect.any(Number) } });
+    expect(await home.moves.hold("scout", MY_CLOUD)).toEqual({ refused: "Scout is moving to My Cloud. It's ready there in a moment." });
+    home.tick(31 * MINUTE);
+    expect(await home.moves.sweep()).toEqual(["scout"]);
+    expect([live(scoutOf(home.bots)), home.routines[0]!.enabled]).toEqual([true, true]);
+    expect(home.moves.moved("scout", MY_CLOUD), "the late switch is refused").toHaveProperty("refused");
+    await home.moves.hold("scout", MY_CLOUD, { lapse: true });
+    expect(await home.moves.release("scout", null, { elsewhere: true })).toEqual({ released: true });
+    expect(live(scoutOf(home.bots)), "a cancelled move lets it go on").toBe(true);
   });
 
   it("when My Cloud ends after a stopped try to bring the bot back, the line comes back without command servers it did not use here", async () => {
@@ -383,7 +461,9 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
   // The invariant (bot-moves.ts, top): in any order of the steps a move runs, lapses, crashes and stopped tries, the bot is
   // never live in two places; it is live in none only while a move holds it (paused for the move, never between moves);
   // and a try after all of it ends with it live where it went. The move is played as slice B will run it, both ways.
-  it("the invariant: one live copy at every point of any sequence of steps, lapses, crashes and stopped tries, both ways", async () => {
+  // `carried`: another computer moves the bot between My Cloud and a computer at home, so whichever place it leaves holds
+  // it with a hold that lapses, and switches first.
+  it.each([["by this computer's own app", false], ["between My Cloud and a computer at home, by another computer", true]])("the invariant: one live copy at every point of any sequence of steps, lapses, crashes and stopped tries, both ways, moved %s", async (_who, carried) => {
     const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
     for (let seed = 1; seed <= 150; seed++) {
       const next = random(seed);
@@ -394,8 +474,10 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
       const sides = () => journal.toLaptop
         ? { from: onCloud, to: onLaptop, fromTeam: LAPTOP, toTeam: MY_CLOUD, fromBots: cloud.bots, toBots: laptop.bots }
         : { from: onLaptop, to: onCloud, fromTeam: MY_CLOUD, toTeam: LAPTOP, fromBots: laptop.bots, toBots: cloud.bots };
+      // To a computer My Cloud lets go first; to My Cloud, My Cloud takes it first; carried, the place it leaves lets go first.
+      const leavesFirst = () => journal.toLaptop || carried;
       const holdFrom = async () => {
-        const answer = await sides().from.hold("scout", sides().fromTeam, { lapse: true }) as { movedTo: { at: number; held?: string[] } };
+        const answer = await sides().from.hold("scout", sides().fromTeam, { lapse: leavesFirst() }) as { movedTo: { at: number; held?: string[] } };
         expect(answer.movedTo, `seed ${seed}`).toBeTruthy();
         const fresh = answer.movedTo.at !== journal.at;
         Object.assign(journal, { at: answer.movedTo.at, on: answer.movedTo.held ?? [] });
@@ -409,12 +491,11 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         // The renewal a move makes before it switches: a new `at` means the bot worked meanwhile, so it copies again.
         else if (journal.phase === "check") journal.phase = await holdFrom() ? "copy" : "switch1";
         else if (journal.phase === "switch1") {
-          // To a computer My Cloud lets go first; to My Cloud, My Cloud takes it first.
-          const first = journal.toLaptop ? from.moved("scout", fromTeam) : await to.arrived("scout", toTeam, journal.on);
-          if ("refused" in first) { expect(journal.toLaptop && !from.state("scout")!.holding, `seed ${seed}: ${first.refused}`).toBe(true); journal.phase = "freeze"; }
+          const first = leavesFirst() ? from.moved("scout", fromTeam) : await to.arrived("scout", toTeam, journal.on);
+          if ("refused" in first) { expect(leavesFirst() && !from.state("scout")!.holding, `seed ${seed}: ${first.refused}`).toBe(true); journal.phase = "freeze"; }
           else journal.phase = "switch2";
         } else {
-          const second = journal.toLaptop ? await to.arrived("scout", toTeam, journal.on) : from.moved("scout", fromTeam);
+          const second = leavesFirst() ? await to.arrived("scout", toTeam, journal.on) : from.moved("scout", fromTeam);
           expect(second, `seed ${seed}`).not.toHaveProperty("refused");
           Object.assign(journal, { toLaptop: !journal.toLaptop, phase: "begin", at: 0, on: [], trips: journal.trips + 1 });
         }
@@ -431,7 +512,7 @@ describe("a bot coming back from My Cloud to this computer, and going there agai
         else if (roll < 0.87) { onCloud = cloud.again(); onLaptop = laptop.again(); check("a crash"); }
         else if (!["switch1", "switch2"].includes(journal.phase)) {
           // A try that stops before the switch lets go of both holds and begins again.
-          await sides().from.release("scout"); await sides().to.release("scout");
+          await sides().from.release("scout", null, { elsewhere: carried }); await sides().to.release("scout", null, { elsewhere: carried });
           journal.phase = "begin"; check("a stopped try");
         }
       }

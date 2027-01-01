@@ -14,6 +14,7 @@ import {
   antigravityUpdateSteps,
   createAntigravityUpdateStepsFilter,
 } from "./antigravity-plan-updates.ts";
+import { antigravityTurnObserver } from "./antigravity-subagents.ts";
 import { antigravityUpdateFilter } from "./antigravity.ts";
 
 const scratchDirs: string[] = [];
@@ -710,6 +711,186 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       itemType: "tool",
       itemId: "m2",
     }));
+  }, 30_000);
+
+  it("keeps observer-suppressed child tool calls in runningTools across prompt idle timeout without emitting parent tool items or splitting parent text", async () => {
+    if (process.platform === "win32") return;
+    vi.stubEnv("OPENMAUS_ACP_PROMPT_IDLE_TIMEOUT_MS", "250");
+    ensureDirs();
+
+    const childSession = "11111111-2222-4333-8444-555555555555";
+    const dir = mkdtempSync(join(tmpdir(), "omb-agy-child-liveness-"));
+    scratchDirs.push(dir);
+    const script = join(dir, "fake-child-liveness.mjs");
+    writeFileSync(
+      script,
+      `
+import { createInterface } from "node:readline";
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\\n");
+const CHILD = ${JSON.stringify(childSession)};
+createInterface({ input: process.stdin }).on("line", (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") return send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (msg.method === "session/new") return send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" } });
+  if (msg.method === "session/prompt") {
+    const text = msg.params?.prompt?.[0]?.text ?? "";
+    const sessionId = msg.params?.sessionId ?? "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    if (text === "long-child") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "inv-live",
+            kind: "other",
+            title: "Running invoke_subagent",
+            status: "completed",
+            rawInput: { Role: "Researcher", Prompt: "Check repo" },
+            rawOutput: { conversationId: CHILD },
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Working " } } },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: CHILD + ":slow-child",
+            title: "Long child task",
+            status: "in_progress",
+          },
+        },
+      });
+      setTimeout(() => {
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId,
+            update: {
+              sessionUpdate: "tool_call_update",
+              toolCallId: CHILD + ":slow-child",
+              status: "completed",
+              rawOutput: { ok: true },
+            },
+          },
+        });
+        send({
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done." } } },
+        });
+        send({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
+      }, 450);
+    } else if (text === "hang-after-child") {
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "inv-done",
+            kind: "other",
+            title: "Running invoke_subagent",
+            status: "completed",
+            rawInput: { Role: "Worker", Prompt: "Run quick step" },
+            rawOutput: { conversationId: CHILD },
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: CHILD + ":quick-child",
+            title: "Quick child task",
+            status: "in_progress",
+          },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId,
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: CHILD + ":quick-child",
+            status: "completed",
+          },
+        },
+      });
+    }
+  }
+});
+`,
+    );
+    const exe = join(dir, "fake-child-liveness");
+    writeFileSync(exe, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`);
+    chmodSync(exe, 0o755);
+
+    const driver = createAcpDriver({
+      driverKind: "antigravityAgent",
+      displayName: "Fake Antigravity",
+      models: { default: "m", options: [{ id: "m", label: "m" }] },
+      defaultCli: exe,
+      nativeSource: "test.acp",
+      loginNote: "sign in",
+      spawnArgs: () => [],
+      pickAuthMethod: () => null,
+      authFailure: "continue",
+      isAuthenticated: () => true,
+      updateFilter: antigravityUpdateFilter,
+      trackFilteredTools: true,
+      turnObserver: antigravityTurnObserver,
+    });
+    const instance = await driver.create({
+      instanceId: "child-liveness-test",
+      displayName: "Fake Antigravity",
+      enabled: true,
+      config: { cli: exe, fullAuto: false },
+      environment: {},
+    });
+    instances.push(instance);
+
+    const recorder = recordEvents(instance.adapter);
+    const liveTurn = await instance.adapter.sendTurn({ threadId: "t-child-live", text: "long-child", cwd: dir });
+    const liveDone = await recorder.until((event) => event.type === "turn.completed" && event.turnId === liveTurn.turnId);
+    expect(liveDone).toMatchObject({ ok: true });
+
+    const liveEvents = recorder.events.filter((event) => event.turnId === liveTurn.turnId);
+    expect(liveEvents.some((event) =>
+      (event.type === "item.started" || event.type === "item.completed")
+      && event.itemType === "tool"
+      && event.itemId === `${childSession}:slow-child`,
+    )).toBe(false);
+    expect(liveEvents.some((event) =>
+      event.type === "subagent.updated"
+      && event.agentId === "inv-live"
+      && event.entries?.some((entry) => entry.kind === "tool" && entry.itemId === "slow-child" && entry.ok === true),
+    )).toBe(true);
+    const assistantTexts = liveEvents.filter((event) => event.type === "item.completed" && event.itemType === "assistant_text");
+    expect(assistantTexts).toHaveLength(1);
+    expect(assistantTexts[0]).toMatchObject({ text: "Working done." });
+
+    const hangTurn = await instance.adapter.sendTurn({ threadId: "t-child-hang", text: "hang-after-child", cwd: dir });
+    const hangDone = await recorder.until((event) => event.type === "turn.completed" && event.turnId === hangTurn.turnId, 5_000);
+    expect(hangDone).toMatchObject({ ok: false });
+    expect(recorder.events).toContainEqual(expect.objectContaining({ turnId: hangTurn.turnId, type: "runtime.error", stalled: true }));
   }, 30_000);
 });
 

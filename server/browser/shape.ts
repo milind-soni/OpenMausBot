@@ -5,6 +5,7 @@
 // refs instead of JSON, and parts shed in OpenMausBot's order.
 import { DEFAULT_BROWSER_RESULT_BUDGET, sanitizeUrl } from "../browser-tool-shape.ts";
 import { trimResultText } from "../mcp-trim.ts";
+import { fitSnapshotRefs } from "./snapshot-budget.ts";
 
 export type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
@@ -40,6 +41,8 @@ const utf8 = (text: string) => Buffer.byteLength(text, "utf8");
 /** Whole lines, as many as fit in `bytes`. */
 function cutLines(text: string, bytes: number): { text: string; cut: boolean } {
   if (utf8(text) <= bytes) return { text, cut: false };
+  const compact = fitSnapshotRefs(text, bytes, utf8);
+  if (compact) return { text: compact, cut: true };
   const lines = text.split("\n");
   const kept: string[] = [];
   let used = 0;

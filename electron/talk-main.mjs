@@ -7,6 +7,7 @@ import path from "node:path";
 import nativeText from "./native-text.cjs";
 import { developmentPointerHelper } from "./build-pointer-helper.mjs";
 import { createLocalVoice } from "./local-voice.mjs";
+import { createMacPermissionPrompts } from "./mac-permission-prompts.mjs";
 import { createPointerHelper } from "./point-helper.mjs";
 import { createPointPlaces } from "./point-places.mjs";
 import { createPointAndAsk, pointerHelperPath, pointerSupported, POINT_AND_ASK_UNAVAILABLE } from "./point-main.mjs";
@@ -96,6 +97,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
      * way up. `dataDir()`: the data folder this process runs. `origin()`: where the app's own page loads from.
      * `menuChanged()`: the app's menu is built again, as "Point at something" comes and goes. */
     start({ pointPlace = () => ({}), cloudFetch, cookies, unavailable, globalShortcut, screen, prefs, remote, away, starting, localRequest, dataDir, origin = () => new URL(devUrl).origin, menuChanged = () => {} }) {
+      const macPermissionPrompts = userData ? createMacPermissionPrompts({ file: path.join(userData, "mac-permission-prompts.json") }) : null;
       const request = (route, init) => (packaged ? localRequest(route, init) : fetch(new URL(route, devUrl), init));
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
@@ -114,12 +116,14 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
             pickerOptions: () => ({ parent: roomSpeech.parent(), dialog, t, title: t("point.thread.title") }),
             make: destination => {
               const target = destination.pairedTarget;
-              const gate = target && createPointConsent({ paired: target.paired, parent: roomSpeech.parent(), dialog, t });
+              const remembered = target && new Set();
+              const gate = target && createPointConsent({ paired: target.paired, parent: roomSpeech.parent(), dialog, t, remember: remembered });
               const paired = destination.paired ?? (gate && { scope: target.paired.pointScope, stop: gate.stop, send: draft => gate.send(target.page, draft) });
               return createPointAndAsk({ BrowserWindow, screen, ...destination, paired, t, log, packaged, helperPath,
                 isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
                 openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-                localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged) });
+                localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged),
+                permissionPromptsDisabled: () => macPermissionPrompts?.disabled() === true });
             },
           });
           pointMenu = () => point?.menuAction() ?? null;
@@ -202,6 +206,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
     navigating: logged("navigation", () => { checkDestination(); point?.navigating(); }),
     /** Home changed (My Cloud, or this computer again): the key is let go or taken again to match. */
     homeChanged: logged("home change", () => { checkDestination(); shortcut?.refresh(); point?.refresh(); }),
+    syncPermissionPrompts: () => point?.syncPermissionPrompts?.(),
     /** A page painted the app's skin (its id, resolved from the Theme setting): the box takes its light or dark. */
     skin(id) {
       if (!skins.isKnownSkin(id)) return;

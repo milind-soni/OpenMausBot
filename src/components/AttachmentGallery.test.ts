@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PREVIEW_MAX_BYTES } from "@/lib/composer-attachments";
-import { AttachmentGallery, collectMessageFiles, isAudioAttachment, isVideoAttachment, loadMessageAudio, loadMessageVideo, MessageAttachmentGallery, splitMessageAttachments } from "./AttachmentGallery";
+import { AttachmentGallery, collectMessageFiles, isAudioAttachment, isVideoAttachment, loadMessageAudio, loadMessageVideo, MessageAttachmentGallery, messageVideoLink, splitMessageAttachments } from "./AttachmentGallery";
 
 const message = { threadId: "thread/one", messageId: "message two" };
 const file = { path: "/workspace/demo.mp4", name: "demo.mp4", linked: true };
@@ -334,5 +334,45 @@ describe("explicit local video preview", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("in a desktop app paired with another computer", () => {
+  const route = "/api/threads/thread%2Fone/messages/message%20two/file";
+  const clip = { path: "/store/tone.wav", name: "tone.wav", private: true };
+  const pair = (active: boolean) => vi.stubGlobal("window", { ogb: { remoteClient: { active } } });
+  const bodies = (fetcher: { mock: { calls: unknown[][] } }) => fetcher.mock.calls.map(([url, init]) => [url, JSON.parse(String((init as RequestInit).body))]);
+
+  it.each([["video", loadMessageVideo, file, "video/mp4"], ["audio", loadMessageAudio, clip, "audio/wav"]] as const)("plays %s from the file itself, never from a link", async (_kind, load, media, mime) => {
+    pair(true);
+    const fetcher = vi.fn(async () => new Response("the bytes", { headers: { "content-type": mime } }));
+    vi.stubGlobal("fetch", fetcher);
+    const played = await load(media, message, new AbortController().signal) as Blob;
+    expect([played.type, await played.text()]).toEqual([mime, "the bytes"]);
+    expect(bodies(fetcher)).toEqual([[route, { path: media.path }]]);
+  });
+
+  it("stops at the size limit, whatever the answer says about its length", async () => {
+    pair(true);
+    let sent = 0;
+    const cancelled = vi.fn();
+    const endless = () => new ReadableStream<Uint8Array>({ pull(controller) { sent += 1024 * 1024; controller.enqueue(new Uint8Array(1024 * 1024)); }, cancel: cancelled });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(endless(), { headers: { "content-type": "video/mp4", "content-length": "5" } })));
+    await expect(loadMessageVideo(file, message, new AbortController().signal)).rejects.toMatchObject({ code: "file_too_large" });
+    expect(cancelled).toHaveBeenCalledOnce();
+    expect(sent).toBeLessThanOrEqual(PREVIEW_MAX_BYTES + 3 * 1024 * 1024);
+  });
+
+  it("asks for nothing before a clip is played, and for a link everywhere else", async () => {
+    const url = `${route}?media=${"a".repeat(43)}`;
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ url, mime: "video/mp4" }), { headers: { "content-type": "application/json", "x-openmausbot-media": "1" } }));
+    vi.stubGlobal("fetch", fetcher);
+    pair(true);
+    expect(await messageVideoLink(file, message, new AbortController().signal)).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+    pair(false);
+    expect(await messageVideoLink(file, message, new AbortController().signal)).toBe(url);
+    expect(await loadMessageVideo(file, message, new AbortController().signal)).toBe(url);
+    expect(bodies(fetcher)).toEqual([[route, { path: file.path, media: true }], [route, { path: file.path, media: true }]]);
   });
 });

@@ -346,4 +346,36 @@ describe("readRecentLines", () => {
       expect(readSync.at.some((position) => (log[position]! & 0xc0) === 0x80)).toBe(true);
     },
   );
+
+  it("accepts valid session.commands events and rejects malformed ones", () => {
+    const eventsDir = tmp();
+    const nativeDir = tmp();
+    writeFileSync(
+      join(eventsDir, "t1.ndjson"),
+      line(runtime({
+        eventId: "e-ok",
+        type: "session.commands",
+        createdAt: "2026-12-19T21:00:00.000Z",
+        commands: [
+          { name: "boost", description: "Deep mode", input: { hint: "task" } },
+          { name: "plan", description: "Plan steps" },
+        ],
+      })) +
+        line(runtime({
+          eventId: "e-bad-list",
+          type: "session.commands",
+          createdAt: "2026-12-19T21:00:01.000Z",
+          commands: "not-an-array",
+        })) +
+        line(runtime({
+          eventId: "e-bad-hint",
+          type: "session.commands",
+          createdAt: "2026-12-19T21:00:02.000Z",
+          commands: [{ name: "boost", description: "Deep", input: { hint: 42 } }],
+        })),
+    );
+    const page = readThreadEvents({ eventsDir, nativeDir, threadId: "t1" });
+    expect(page.entries).toHaveLength(1);
+    expect(page.entries[0]).toMatchObject({ kind: "runtime", data: { eventId: "e-ok", type: "session.commands" } });
+  });
 });

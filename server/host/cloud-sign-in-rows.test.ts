@@ -30,6 +30,13 @@ function world(cloud = true, team: string | null = null) {
 const signedOut = () => Object.assign(new TurnAuthenticationRefusedError("t", "Claude is signed out.", true), userErrorFields(userError("serverError.engine.signedOut", { name: "Claude" })));
 
 describe("a Cloud's failed turn that wants its AI signed in there", () => {
+  it("shows the engine's own sentence for the vendor's words, which only the person's own computer shows", () => {
+    const shared = { message: "GitHub Copilot refused this request.", text: { key: "chat.notice.copilotAccountRefused" } };
+    const failure = { type: "runtime.error", threadId: "t", message: "acme-example turned this off for octocat.", setup: true, shared } as Parameters<ReturnType<typeof world>["signIn"]["failureWords"]>[0];
+    expect(failedTurnTool(...world().signIn.failureWords(failure))).toEqual({ name: "error: GitHub Copilot refused this request.", ok: false, setup: true, nameCode: "chat.notice.copilotAccountRefused" });
+    expect(failedTurnTool(...world(false).signIn.failureWords(failure))).toEqual({ name: "error: acme-example turned this off for octocat.", ok: false, setup: true });
+  });
+
   it("is stored in the Cloud's words when the turn is refused before it starts, keeping the row's other facts", () => {
     const { signIn } = world();
     const stored = signIn.refusedAtStart(failedTurnTool("Claude is signed out.", { setup: true, unsent: true, text: { key: "chat.notice.engineSignedOut", params: { name: "Claude" } } }), signedOut(), "claude");

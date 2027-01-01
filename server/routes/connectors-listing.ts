@@ -11,6 +11,8 @@ export interface ConnectorListingDeps {
   composio: Pick<typeof Composio, "listToolkits" | "configured" | "connectionMode" | "connectorSetup" | "connectorAvailability" | "sharedConnectedInventory">;
   /** The desktop app or a Cloud home: a host the managed service comes with. */
   managedHost: boolean;
+  /** Someone opened the apps: a host still registering with the managed service tries again now. */
+  wanted(): void;
   /** On a Team Cloud, the asking person's own apps in place of the team's for the apps that are each person's. */
   own?(auth: RequestAuth, services: Record<string, ConnectorServiceState>): Promise<{ services: Record<string, unknown>; ownApps?: true }>;
 }
@@ -20,6 +22,7 @@ export function createConnectorListingRoutes(deps: ConnectorListingDeps): RouteH
   return async ({ req, res, path, method, auth, json }) => {
     if (method !== "GET") return PASS;
     if (path === "/api/connectors/catalog") {
+      deps.wanted();
       const cfg = deps.cfg();
       const { cards, source, pagination } = await composio.listToolkits(cfg);
       return json(res, 200, {

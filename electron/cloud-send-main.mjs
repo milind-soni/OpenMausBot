@@ -99,7 +99,9 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
   const moving = () => move()?.view() ?? null;
   /** The notice either page gets, with the one-time move's line when there is one. */
   const notice = (snapshot) => {
-    const line = moving(), team = pageOf() === "cloud" ? teamMove()?.view() ?? null : null, bots = pageOf() === "local" ? botMove()?.view() ?? null : null;
+    // Where a project lies on this computer is for its own page only.
+    const { code, ...rest } = moving() ?? {}, line = rest.phase ? { ...rest, ...(code && pageOf() === "local" ? { code } : {}) } : null;
+    const team = pageOf() === "cloud" ? teamMove()?.view() ?? null : null, bots = pageOf() === "local" ? botMove()?.view() ?? null : null;
     const copied = pageOf() === "local" ? copy()?.view() ?? null : null;
     return { ...sendNotice(snapshot), ...(line ? { move: line } : {}), ...(team ? { teamMove: team } : {}), ...(bots ? { botMove: bots } : {}), ...(copied ? { copy: copied } : {}) };
   };
@@ -166,14 +168,20 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     /** This computer's server's private port, asked as a send asks it: another move's sends share it. */
     handoff: (what) => handoff.request(server(), what),
     /** The one-time move to My Cloud (cloud-send.mjs): a pass that carries everything, `final` the one after this computer
-     * stops, and the check of what arrived. `files: false` leaves the bots' files. */
-    move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope } : {}), ...(options?.files === false ? { files: false } : {}) }),
+     * stops, and the check of what arrived. `files: false` leaves the bots' files, `repair` what My Cloud changed since. */
+    move: (options) => send.send({ reason: "move", final: options?.final === true, ...(options?.scope ? { scope: options.scope, chosen: true } : {}), ...(options?.files === false ? { files: false } : {}), ...(options?.repair === true ? { repair: true } : {}) }),
     check: (options) => send.check(options),
+    /** What a move of chosen bots made on My Cloud before it arrived there (cloud-send-halfway.mjs). */
+    halfway: () => send.halfway(),
+    settled: (ids) => send.settled(ids),
+    leaveLines: (ids, mine) => send.leaveLines(ids, mine),
     /** A copy of everything to My Cloud, which changes nothing on this computer (cloud-send.mjs), and its check. */
     copyPass: () => send.send({ reason: "copy" }),
     copyCheck: (options) => send.check({ ...options, copy: true }),
     /** Each automation the move carried, and whether it was on here when it went. */
     switches: () => send.switches(),
+    /** The same, and for each bot sent there what it began to watch there: what may come home. */
+    bringsHome: () => send.bringsHome(),
     /** What is switched off under "Also on My Cloud" or was removed there, by key: a copy leaves these. */
     forCopy: () => send.forCopy(),
     /** When a move last planned a pass to that Cloud (0: never): from then its record of both sides is a move's. */

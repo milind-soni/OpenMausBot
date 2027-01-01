@@ -179,11 +179,11 @@ describe("droid built-in catalog", () => {
       await instance.adapter.sendTurn({ threadId: "t-droid-effort", text: "go", model: "claude-sonnet-5", variant: "off" });
       await recorder.until((e) => e.type === "turn.completed");
       expect(JSON.parse(readFileSync(`${dump}.config.json`, "utf8"))).toEqual([
-        { method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "normal" } },
         {
           method: "session/set_config_option",
           params: { sessionId: "fake-acp-session", configId: "model", value: "claude-sonnet-5" },
         },
+        { method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "normal" } },
         {
           method: "session/set_config_option",
           params: { sessionId: "fake-acp-session", configId: "reasoning_effort", value: "off" },

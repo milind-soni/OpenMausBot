@@ -7,7 +7,7 @@
 // the choice is bound to that server's identity, so another server behind the same address takes nothing of this
 // computer's and is never lent it.
 import { createCloudSend } from "./cloud-send.mjs";
-import { freezeAnswer } from "./one-home-main.mjs";
+import { freezeAnswer, leaveAnswer } from "./one-home-main.mjs";
 import { awayIn, createOneHome, parseJournal } from "./one-home.mjs";
 import nativeText from "./native-text.cjs";
 
@@ -145,7 +145,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
       ended: !placeOf(picked) };
   };
   async function unfreeze(options) {
-    const got = await local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined);
+    const got = await local.call("DELETE", "/api/move/freeze", options);
     if (!got.ok) throw Object.assign(new Error(t("native.home.localResumeFailed")), { status: got.status });
   }
   const home = createOneHome({
@@ -163,6 +163,7 @@ export function installOwnHome({ localRequest, fetch: fetchImpl, environments, h
     local: {
       ...local,
       freeze: async (origin) => freezeAnswer(await local.call("POST", "/api/move/freeze", { cloud: origin, place: chosen()?.name })),
+      leave: async (on) => leaveAnswer(await local.call("POST", "/api/move/leaving", { who: "server", to: chosen()?.name.slice(0, 120) || "-", bots: on ? "all" : [] })),
       unfreeze,
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,
     },

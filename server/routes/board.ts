@@ -79,17 +79,17 @@ function deadline(value: unknown) {
 
 const actions = ["accept", "submit", "approve", "return", "assign", "cancel", "reopen"] as const;
 
-export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
-  /** Why this person may not write in the room: a bot of it they may only view. */
-  const writeRefusal = (visible: ReturnType<BoardRouteDeps["visible"]>, memberIds: readonly string[]): string | null => {
-    if (!visible.member) return null;
-    for (const botId of memberIds) {
-      const level = visible.level(botId);
-      if (level !== "none" && !atLeast(level, "chat")) return refusalFor(deps.botName(botId) ?? "this bot", "chat").error;
-    }
-    return null;
-  };
+export function boardWriteRefusal(visible: ReturnType<BoardRouteDeps["visible"]>, memberIds: readonly string[],
+  botName: BoardRouteDeps["botName"]): string | null {
+  if (!visible.member) return null;
+  for (const botId of memberIds) {
+    const level = visible.level(botId);
+    if (level !== "none" && !atLeast(level, "chat")) return refusalFor(botName(botId) ?? "this bot", "chat").error;
+  }
+  return null;
+}
 
+export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
   return async (ctx: RouteContext) => {
     const { req, res, url, path, method, auth, json, readBody } = ctx;
     if (path !== BOARD_PATH && !path.startsWith(`${BOARD_PATH}/`)) return PASS;
@@ -128,7 +128,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
         if (!room || room.dm || !visible.group(groupId)) return json(res, 404, { error: "No such room.", code: "board_not_found" });
         const threadId = body.threadId === undefined ? undefined : typeof body.threadId === "string" ? body.threadId : "";
         if (threadId !== undefined && !visible.thread(threadId)) return json(res, 404, { error: "No such thread in that room.", code: "board_not_found" });
-        const refused = writeRefusal(visible, room.memberIds) ?? (threadId ? null : deps.roomRefusal(groupId));
+        const refused = boardWriteRefusal(visible, room.memberIds, deps.botName) ?? (threadId ? null : deps.roomRefusal(groupId));
         if (refused) return json(res, 403, { error: refused, code: "forbidden" });
         const text = body.text;
         const textProblem = messageTextRefusal(text);
@@ -160,7 +160,7 @@ export function createBoardRoutes(deps: BoardRouteDeps): RouteHandler {
       const body = method === "PATCH" ? record(await readBody(req)) : null;
       const current = deps.board.get(m[1]!);
       if (!current || !seen(current.groupId, current.threadId)) { req.resume(); return json(res, 404, { error: "No board item on that thread.", code: "board_not_found" }); }
-      const refused = writeRefusal(visible, deps.room(current.groupId)?.memberIds ?? []);
+      const refused = boardWriteRefusal(visible, deps.room(current.groupId)?.memberIds ?? [], deps.botName);
       if (refused) { req.resume(); return json(res, 403, { error: refused, code: "forbidden" }); }
       if (method === "DELETE") {
         req.resume();

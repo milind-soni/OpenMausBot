@@ -10,7 +10,8 @@ export function acpVendorMessage(error: unknown): string | undefined {
 }
 
 /** Words around the id are case-insensitive. The captured id keeps the vendor's case. */
-const MISSING_SESSION_MESSAGE = /^\s*(?:invalid params:\s*)?session\s+"([^"]+)"\s+not found\b(?:\s*\(session\/(?:load|resume)\))?[\s.]*$/i;
+const MISSING_SESSION_MESSAGE = /^\s*(?:invalid params:\s*)?(?:session\s+(?:"([^"]+)"|([^\s".,;]+))\s+not found|session not found:\s*(?:"([^"]+)"|([^\s".,;]+)))(?:\s*\(session\/(?:load|resume)\))?[\s.]*$/i;
+const MISSING_SESSION_GENERIC = /^\s*(?:session|conversation)\s+not found(?:\s*\(session\/(?:load|resume)\))?[\s.]*$/i;
 
 /** ACP vendors put the actionable cause in error.data under a generic JSON-RPC message. Only known
  * text fields surface, redacted, never a response body or config dump. */
@@ -77,14 +78,19 @@ export function transientEntityNotFoundBackoff(error: unknown, message: string):
 
 /** The provider rejected this resume id. A bare invalidParams (a bad model or config) is not this. */
 export function acpMissingSession(error: unknown, cursor: string): boolean {
-  const record = error && typeof error === "object" ? error as { data?: unknown } : undefined;
+  const record = error && typeof error === "object" ? error as { code?: unknown; data?: unknown } : undefined;
+  if (record?.code === -32603) return false;
   const data = record?.data;
   if (data && typeof data === "object" && !Array.isArray(data)) {
     const fields = data as Record<string, unknown>;
-    if (fields.sessionId === cursor && Object.keys(fields).length === 1) return true;
+    if (fields.sessionId !== undefined && fields.sessionId !== cursor) return false;
+    if (fields.sessionId === cursor && Object.keys(fields).length === 1
+        && (record?.code === undefined || record?.code === -32602)) return true;
   }
   const refusal = record ? vendorFailures.get(record) : undefined;
   if (!refusal || (refusal.method !== "session/load" && refusal.method !== "session/resume")) return false;
+  if (record?.code === -32000 && MISSING_SESSION_GENERIC.test(refusal.message)) return true;
   const named = refusal.message.match(MISSING_SESSION_MESSAGE);
-  return named?.[1] === cursor;
+  const matched = named?.[1] ?? named?.[2] ?? named?.[3] ?? named?.[4];
+  return matched === cursor;
 }

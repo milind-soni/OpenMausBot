@@ -1,4 +1,7 @@
+import { personKey } from "../../shared/department-people";
 import type { DepartmentPerson } from "../../shared/departments";
+
+export { personKey };
 
 export interface OrganizationMember {
   email: string;
@@ -16,9 +19,6 @@ export function nameFromEmail(email: string): string {
   if (words.length === 0) return addressOf(email);
   return words.map((word) => word[0]!.toUpperCase() + word.slice(1)).join(" ");
 }
-
-/** What a saved person's row goes by: their address, else the id they were saved with. */
-export const personKey = (person: Pick<DepartmentPerson, "id" | "email">): string => addressOf(person.email) || person.id;
 
 /** The Organization's members not yet in the department whose name or address contains what was typed. */
 export function suggestPeople(members: readonly OrganizationMember[], people: readonly DepartmentPerson[], query: string, limit = 5): OrganizationMember[] {
@@ -43,24 +43,6 @@ export function personForEmail(members: readonly OrganizationMember[], typed: st
   if (!EMAIL_RE.test(email)) return null;
   const member = members.find((one) => addressOf(one.email) === email);
   return { id: email, name: member?.name?.trim() || nameFromEmail(email), email };
-}
-
-/** The list with this person at its end, unless they are on it already. */
-export const withPerson = (people: readonly DepartmentPerson[], person: DepartmentPerson): DepartmentPerson[] =>
-  people.some((one) => personKey(one) === personKey(person)) ? [...people] : [...people, person];
-
-export const withoutPerson = (people: readonly DepartmentPerson[], key: string): DepartmentPerson[] =>
-  people.filter((one) => personKey(one) !== key);
-
-/** The list with one person changed. A Lead mark is only ever `true`, and an empty title is no title. */
-export function withChange(people: readonly DepartmentPerson[], key: string, change: { lead?: boolean; role?: string }): DepartmentPerson[] {
-  return people.map((one) => {
-    if (personKey(one) !== key) return one;
-    const { lead: _lead, role: _role, ...rest } = one;
-    const lead = change.lead ?? one.lead === true;
-    const role = (change.role ?? one.role ?? "").trim();
-    return { ...rest, ...(role ? { role } : {}), ...(lead ? { lead: true } : {}) };
-  });
 }
 
 /** Whether this address is on a department's people list, a Lead or not. */

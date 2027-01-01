@@ -121,6 +121,28 @@ describe("where the person is", () => {
     expect(phones.promptParts(chief, { mounted: false, offered: false, turn: TURN, place: "phone" })).toEqual([{ id: "device", label: "Phone", text: "" }]);
   });
 
+  it("suggests native reports only on phone turns with widgets, independently of phone app access", () => {
+    const { phones, send } = world();
+    send(phones.sendIdFor(loopback));
+    const prompt = (place: "phone" | "computer" | "unattended", widgets: boolean, mounted = false) =>
+      buildSystemPrompt("You are Kiwi.", "", phones.promptParts(chief, {
+        mounted, offered: mounted, turn: TURN, place, widgets,
+      }));
+    const mobile = prompt("phone", true);
+    expect(mobile.volatile).toContain("show_widget");
+    expect(mobile.volatile).toContain("Caption then Title");
+    expect(mobile.volatile).toContain("Table.Row");
+    expect(mobile.volatile).toContain("show_html");
+    expect(mobile.volatile).not.toContain("PHONE tools");
+    expect(prompt("phone", true, true).volatile).toContain("show_widget");
+    expect(prompt("phone", false).text).not.toContain("show_widget");
+    for (const place of ["computer", "unattended"] as const) {
+      const other = prompt(place, true);
+      expect(other.stable).toBe(mobile.stable);
+      expect(other.text).not.toContain("show_widget");
+    }
+  });
+
   it("keeps the phone section's sender-dependent text out of the stable half, so alternating senders do not resend the prompt", () => {
     const { phones, send } = world();
     let hook = 0;

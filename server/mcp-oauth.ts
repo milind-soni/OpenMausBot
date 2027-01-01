@@ -512,7 +512,13 @@ export class McpOAuthManager {
     if (refused !== undefined && refused !== record.tokens.access) return "refreshed";
     const renewed = this.renewedAfterRefusal.get(entry);
     if (renewed !== undefined && Date.now() - renewed < REFUSED_RENEW_MS) return "again";
-    const { outcome } = await this.renew(name, record, true).done;
+    const result = await this.renew(name, record, true).done;
+    let outcome = result.outcome;
+    if (outcome === "unreachable" && result.token === record.tokens.access && record.tokens.refresh
+      && this.store.spentRefreshFor(name) === record.tokens.refresh && sameSignIn(this.store.get(name, url), record)) {
+      // A joined proactive refresh can offer the refused access token. Apply the spent-token policy before serving it again.
+      outcome = (await this.renew(name, record, true).done).outcome;
+    }
     if (outcome === "refreshed") this.renewedAfterRefusal.set(entry, Date.now());
     return outcome === "refreshed" ? "refreshed" : outcome === "rejected" || outcome === "expired" ? "ended" : "unknown";
   }

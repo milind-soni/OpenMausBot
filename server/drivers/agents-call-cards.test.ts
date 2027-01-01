@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { WIDGET_SAMPLES } from "../../shared/widget-samples.ts";
+import { INLINE_PAGE_CHECK_GUIDE } from "./agents-app-tools.ts";
 import { callTool, type ToolCallContext } from "./agents-call.ts";
 import { availableTools, type CatalogProfile } from "./agents-catalog.ts";
 import type { HarnessClient } from "./agents-client.ts";
@@ -249,5 +250,97 @@ describe("the chat-app tools", () => {
     const { apiResponse, context } = harness({ ok: true, status: 201, body: { messageId: "m1" } });
     expect(await callTool("update_html", { app_id: "m1", html: "<p>x</p>", title: "New", height: 400 }, context)).toEqual({ text: "Updated app m1." });
     expect(apiResponse).toHaveBeenCalledWith("/api/internal/options-card", { method: "POST", body: JSON.stringify({ tool: "update_html", app_id: "m1", html: "<p>x</p>", title: "New" }) });
+  });
+});
+
+describe("a page checked before it is shown", () => {
+  const PASSED = { ok: true, status: 200, body: { check: { width: 728, contentHeight: 240, console: [], png: "iVBOR", cut: false }, refusal: null } };
+  const GONE = { text: "check_id: no checked page with that id is kept for this conversation (they are kept half an hour at most); send the page again.", isError: true };
+  const PAGE = { html: "<p>chart</p>", title: "Signups" };
+  const posted = (body: Record<string, unknown>) => ["/api/internal/options-card", { method: "POST", body: JSON.stringify(body) }] as const;
+  afterEach(() => { vi.useRealTimers(); });
+
+  async function checked(input: Record<string, unknown> = PAGE) {
+    const { apiResponse, context } = harness(PASSED);
+    const { text } = await callTool("show_html", { ...input, check: true }, context);
+    const id = /check_id "(chk_[0-9a-f]{8})"/.exec(text)?.[1];
+    if (!id) throw new Error(`no check_id in: ${text}`);
+    apiResponse.mockResolvedValue({ ok: true, status: 201, body: { messageId: "m9" } });
+    return { apiResponse, context, text, id };
+  }
+
+  it("comes back as a picture, its size and an id that shows it without sending it again", async () => {
+    const { apiResponse, context } = harness(PASSED);
+    const result = await callTool("show_html", { ...PAGE, check: true, width: 390, appearance: "light" }, context);
+    expect(apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, ...PAGE, width: 390, appearance: "light" }));
+    expect(result).not.toHaveProperty("isError");
+    expect(result.passthrough).toEqual({ content: [{ type: "image", data: "iVBOR", mimeType: "image/png" }, { type: "text", text: result.text }] });
+    const shown = await checked();
+    expect(shown.text).toBe(`Ready to show: call show_html with check_id "${shown.id}", and leave the page out.\nwidth 728px, contentHeight 240px.\nConsole: nothing.`);
+    await callTool("show_html", { check_id: shown.id }, shown.context);
+    expect(shown.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", ...PAGE }));
+    const map = await checked({ ...PAGE, height: 400 });
+    expect(map.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, ...PAGE, height: 400 }));
+    await callTool("show_html", { check_id: map.id }, map.context);
+    expect(map.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", ...PAGE, height: 400 }));
+  });
+
+  it("is shown only by the bot, in the conversation and within the half hour it was checked for", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    const { apiResponse, context, id } = await checked();
+    apiResponse.mockClear();
+    expect(await callTool("show_html", { check_id: id }, { ...context, threadId: "thread-other" })).toEqual(GONE);
+    expect(await callTool("show_html", { check_id: id }, { ...context, botId: "bot-other" })).toEqual(GONE);
+    expect(await callTool("show_html", { check_id: "chk_00000000", title: "x" }, context)).toEqual(GONE);
+    vi.setSystemTime(1_000_000 + 30 * 60_000 + 1);
+    expect(await callTool("show_html", { check_id: id }, context)).toEqual(GONE);
+    expect(apiResponse).not.toHaveBeenCalled();
+    vi.setSystemTime(1_000_000 + 30 * 60_000);
+    expect(await callTool("show_html", { check_id: id }, context)).toMatchObject({ text: expect.stringMatching(/^Shown as app m9\./) });
+  });
+
+  it("is only looked at when it is to replace a page, and then replaces it by its id", async () => {
+    const { apiResponse, context, text, id } = await checked({ app_id: "m1", html: "<p>candidate</p>" });
+    expect(apiResponse).toHaveBeenCalledTimes(1);
+    expect(apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, html: "<p>candidate</p>", app_id: "m1" }));
+    expect(text).toContain(`call show_html with check_id "${id}" and app_id "m1", and leave the page out.`);
+    expect(await callTool("show_html", { app_id: "m1", check_id: id }, context)).toEqual({ text: "Updated app m9." });
+    expect(apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "update_html", app_id: "m1", html: "<p>candidate</p>" }));
+  });
+
+  it("needs its title when it was checked without one, and no page beside its id", async () => {
+    const { apiResponse, context, text, id } = await checked({ html: "<p>chart</p>" });
+    expect(text).toContain(`call show_html with check_id "${id}" and its title, and leave the page out.`);
+    expect(await callTool("show_html", { check_id: id }, context)).toMatchObject({ isError: true, text: expect.stringMatching(/^title:/) });
+    expect(await callTool("show_html", { check_id: id, html: "<p>another</p>", title: "Signups" }, context))
+      .toEqual({ text: "check_id: shows the page as it was checked, so leave html, jsx and path out. For another page, leave check_id out.", isError: true });
+    apiResponse.mockClear();
+    await callTool("show_html", { check_id: id, title: "Signups" }, context);
+    expect(apiResponse).toHaveBeenCalledExactlyOnceWith(...posted({ tool: "show_html", html: "<p>chart</p>", title: "Signups" }));
+  });
+
+  it("takes a field sent blank or null as left out, as engines that fill in every field send it", async () => {
+    const { apiResponse, text } = await checked({ html: "<p>chart</p>", jsx: null, path: null, title: "  ", uses: null });
+    expect(apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", check: true, html: "<p>chart</p>" }));
+    expect(text).toContain("and its title, and leave the page out.");
+    expect((await checked({ ...PAGE, title: null })).text).toContain("and its title, and leave the page out.");
+    const titled = await checked();
+    await callTool("show_html", { check_id: titled.id, html: "", title: " " }, titled.context);
+    expect(titled.apiResponse).toHaveBeenLastCalledWith(...posted({ tool: "show_html", ...PAGE }));
+  });
+
+  it("that is not ready is an error to the model and to the log, with what to change and no id", async () => {
+    const refusal = "It logged an error: draw is not defined. Fix it before you show it.";
+    const { context } = harness({ ...PASSED, body: { check: { ...PASSED.body.check, console: [{ level: "error", text: "draw is not defined" }] }, refusal } });
+    const result = await callTool("show_html", { ...PAGE, check: true }, context);
+    expect(result.text).toBe(`Not ready to show. ${refusal}\nwidth 728px, contentHeight 240px.\nConsole:\nerror: draw is not defined\n${INLINE_PAGE_CHECK_GUIDE}`);
+    expect(result.isError).toBe(true);
+    expect(result.passthrough).toMatchObject({ isError: true, content: [{ type: "image" }, { type: "text", text: result.text }] });
+    expect(result.text).not.toContain("check_id \"");
+  });
+
+  it("hands on why it could not be checked", async () => {
+    const { context } = harness({ ok: false, status: 503, body: { error: "check: this computer has no Chrome to draw the page in. Show it without check." } });
+    expect(await callTool("show_html", { ...PAGE, check: true }, context)).toEqual({ text: "check: this computer has no Chrome to draw the page in. Show it without check.", isError: true });
   });
 });

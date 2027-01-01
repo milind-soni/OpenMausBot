@@ -42,6 +42,11 @@ async function fixtureWorld() {
     for await (const chunk of req) raw += String(chunk);
     const reply = (data: unknown) => { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(data)); };
     try {
+      if (req.url === "/api/command" && req.headers.origin === `http://127.0.0.1:${port}`) {
+        const command = JSON.parse(raw);
+        if (command.action === "evaluate") return reply({ success: true, data: await page.engine(["eval", command.script]) });
+        return reply({ success: false, error: "Unsupported browser read" });
+      }
       if (req.url === "/mcp") {
         const call = JSON.parse(raw) as { name: string; arguments?: { script?: string; selector?: string; text?: string } };
         const { selector = "", text: typed = "", script = "" } = call.arguments ?? {};
@@ -62,6 +67,7 @@ async function fixtureWorld() {
         return reply({ isError: true, ...text(`unknown tool ${call.name}`) });
       }
       const { args } = JSON.parse(raw) as { args: string[] };
+      if (args[0] === "stream" && args[1] === "status") return reply({ success: true, data: { enabled: true, port } });
       return reply({ success: true, data: await page.engine(args) });
     } catch (error) {
       return reply({ success: false, error: error instanceof Error ? error.message : String(error) });
@@ -143,6 +149,7 @@ it.skipIf(process.platform === "win32")("a bot asked to sign in reads the emaile
     await expect.poll(() => evidence().length, { timeout: 30_000 }).toBe(1);
     const [turn] = evidence();
     const steps = turn.evidence.filter((entry: any) => entry.step);
+    expect(steps.filter((entry: any) => entry.response.result?.isError).map((entry: any) => entry.response.result.content)).toEqual([]);
     expect(steps.map((entry: any) => [entry.step.tool, Boolean(entry.response.result?.isError)])).toEqual([
       ["agent_browser_fill", false], ["agent_browser_click", false], ["read_inbox", false], ["agent_browser_fill", false], ["agent_browser_click", false],
     ]);

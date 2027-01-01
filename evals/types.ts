@@ -137,9 +137,11 @@ export const assertionSchema = z.discriminatedUnion("kind", [
     includes: z.array(z.string()).default([]), inOrder: z.boolean().optional(), omits: z.array(z.string()).default([]),
   }),
   /** The bot's last reply in each named chat has these section headings in this order, `last` as its final heading, and in
-   * `items.section` at least one list item, each matching every pattern. */
+   * `items.section` at least one list item, each matching every pattern. With `expect: "absent"` the reply must instead lack
+   * at least one of `sections` (a chat the format does not apply to). */
   z.object({
     kind: z.literal("replyFormat"), bot: z.string(), threads: z.array(z.string()).min(1), sections: z.array(z.string()).min(1),
+    expect: z.enum(["kept", "absent"]).optional(),
     last: z.string().optional(), items: z.object({ section: z.string(), patterns: z.array(z.string()).min(1) }).optional(),
   }),
 ]);

@@ -150,7 +150,7 @@ describe("New bot", () => {
     await newBot(open.request);
     expect(open.calls.map((call) => [call.method, call.path, call.body])).toEqual([
       ["POST", "/api/bots", { name: "Herald" }],
-      ["PUT", "/api/bots/created/access", { everyone: "chat", people: {} }],
+      ["PATCH", "/api/bots/created/access", { everyone: "chat" }],
     ]);
   });
 
@@ -202,11 +202,11 @@ describe("New bot", () => {
     setTeamChats({ teamId: "acme", member: true, opened: [], oneList: true });
     const retry = vi.fn(() => null);
     setNewBotNameAsker(async () => ({ name: "Quotes", audience: "everyone", dialog: { close: () => true, retry } }));
-    const last = async (on: "POST" | "PUT", error: string) => (await newBot(server({}, { on, error }).request)).at(-1);
+    const last = async (on: "POST" | "PATCH", error: string) => (await newBot(server({}, { on, error }).request)).at(-1);
     expect(await last("POST", "Failed to fetch")).toEqual({ type: "error", message: "That didn't work. Try again." });
     expect(retry).toHaveBeenLastCalledWith("That didn't work. Try again.");
     expect(await last("POST", "the bot limit is 200")).toEqual({ type: "error", message: "Couldn't make a new bot: the bot limit is 200" });
-    expect(await last("PUT", "Failed to fetch")).toEqual({ type: "error", message: "Quotes is made, but not shared yet. Open Share to try again." });
+    expect(await last("PATCH", "Failed to fetch")).toEqual({ type: "error", message: "Quotes is made, but not shared yet. Open Share to try again." });
   });
 
   it("in the team layout opens a shared bot on its maker's own conversation, never on a Team side", async () => {

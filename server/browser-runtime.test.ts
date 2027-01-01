@@ -7,9 +7,10 @@ import { BROWSER_VIEWPORT } from "./browser-page-size.ts";
 import { BROWSER_CALL_DEFAULTS, BROWSER_CONTROL_REFUSAL, BROWSER_HOVER_TOOL, BROWSER_RESTART_TOOL, BROWSER_UPLOAD_TOOL, BrowserRuntime, TransportError, browserRuntimeEnv, formatBrowserTiming, type BrowserSpawnSpec, type BrowserTiming } from "./browser-runtime.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { BrowserRoom } from "./browser-room.ts";
+import { missingDialogControls, runPageCommand } from "./browser/agent-page.ts";
 import { HARNESS_CALL_BUDGET_MS, HARNESS_PROXY_TIMEOUT_MS } from "./harness-budget.ts";
 import { RelayPorts } from "./browser-relay.ts";
-import { BrowserSteps, type StepCall, type StepContext } from "./browser-steps.ts";
+import { BrowserSteps, RefIndex, type StepCall, type StepContext } from "./browser-steps.ts";
 import { FakeRelay } from "./testing/fake-relay.ts";
 
 const runtimes: BrowserRuntime[] = [];
@@ -619,6 +620,7 @@ describe("server-owned browser MCP runtime", () => {
     const commands: Array<{ session: string; command: Record<string, unknown> }> = [];
     const value = runtime({ relayCommand: async (_spec, session, command) => {
       commands.push({ session, command });
+      if (command.action === "evaluate") return { success: true, data: { result: 1 } };
       return { success: true, data: { selector: "#cv", uploaded: 1, lifecycle: { launched: false, relaunchedBrowser: false } } };
     } });
     const result = await value.agentRpc("s", spec(), "tools/call", {
@@ -626,12 +628,25 @@ describe("server-owned browser MCP runtime", () => {
     }) as { isError?: boolean; content: Array<{ text: string }> };
     await value.agentRpc("s", spec(), "tools/call", { name: BROWSER_HOVER_TOOL, arguments: { selector: "@e4", files: ["/files/cv.pdf"] } });
     expect(commands).toEqual([
+      { session: "s", command: { action: "evaluate", script: expect.stringContaining('querySelectorAll("#cv")') } },
       { session: "s", command: { action: "upload", selector: "#cv", files: ["/files/cv.pdf"] } },
       { session: "s", command: { action: "hover", selector: "@e4" } },
     ]);
     expect(result.isError).toBeUndefined();
     expect(result.content[0].text).toContain('"uploaded":1');
     expect(result.content[0].text).not.toContain("lifecycle");
+  });
+
+  it("does not send input when a selector matches several elements", async () => {
+    const relayCommand = vi.fn(async () => ({ success: true, data: { result: 2 } }));
+    const value = runtime({ relayCommand });
+    const engine = spec();
+    for (const name of ["agent_browser_click", "agent_browser_fill", "agent_browser_type", "agent_browser_select", BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL]) {
+      const result = await value.agentRpc("ambiguous", engine, "tools/call", { name, arguments: { selector: ".open" } });
+      expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/Multiple.*@e/u) }] });
+    }
+    expect(relayCommand).toHaveBeenCalledTimes(6);
+    expect(value.interrupted("ambiguous")).toBe(false);
   });
 
   it("answers a refused relay command as a tool error, and a silent one as a lost call", async () => {
@@ -662,7 +677,7 @@ describe("server-owned browser MCP runtime", () => {
         return { content: [{ type: "text", text: `ran ${name}` }] };
       },
       command: async () => { throw new Error("no page read in this test"); },
-      callCommand: async (body: Record<string, unknown>) => { commands.push(body); return { success: true, data: { uploaded: 1 }, launched: false }; },
+      callCommand: async (body: Record<string, unknown>) => { commands.push(body); return { success: true, data: body.action === "evaluate" ? { result: 1 } : { uploaded: 1 }, launched: false }; },
       screenshot: async () => Buffer.from(""),
       loginEngine: async () => null,
       plan: async () => { throw new Error("no plan in this test"); },
@@ -677,7 +692,7 @@ describe("server-owned browser MCP runtime", () => {
     await value.agentRpc("far", daemon.spec, "tools/call", { name: "agent_browser_open", arguments: { url: "http://far.test/" } });
     expect(tools.slice(3).map(([name]) => name)).toEqual(["agent_browser_open", "agent_browser_snapshot"]);
     await value.agentRpc("far", daemon.spec, "tools/call", { name: BROWSER_UPLOAD_TOOL, arguments: { selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] } });
-    expect(commands).toEqual([{ action: "upload", selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] }]);
+    expect(commands).toEqual([{ action: "hover", selector: "@e1" }, { action: "evaluate", script: expect.stringContaining('querySelectorAll("#cv")') }, { action: "upload", selector: "#cv", files: ["/home/user/.omb-browser/.uploads/k/cv.pdf"] }]);
     expect(relayCommand).not.toHaveBeenCalled();
     // Lost there: latched as any lost call, and the check that it ended is asked there too.
     silent = true;
@@ -1377,6 +1392,235 @@ describe("around each bot call (browser-steps.ts)", () => {
     return { steps, log };
   }
   const ctx: StepContext = { botId: "b", botName: "Ava", threadId: "t", generation: "g-12345678", turnId: () => null, record: true };
+
+  function connectedPage() {
+    const { steps } = hook();
+    steps.before.mockResolvedValue({ aliveBefore: true } as never);
+    const engine = spec();
+    engine.env.AGENT_BROWSER_HEADLESS = "1";
+    engine.env.AGENT_BROWSER_NO_WEBMCP = "1";
+    return { steps, engine };
+  }
+
+  it("opens once on the connected daemon and verifies the redirect with current interactive refs", async () => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/a";
+    const destination = "https://example.com/b";
+    const snapshot = '- button "Continue" [ref=e7]';
+    const relayCommand = vi.fn(async (_spec, _session, command) => ({
+      success: true, data: command.action === "navigate" ? { title: "Redirected", url: destination } : { snapshot, origin: destination },
+    }));
+    const value = runtime({ steps, relayCommand });
+    const result = await value.agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+    expect(relayCommand.mock.calls.map(call => call[2])).toEqual([
+      { action: "navigate", url }, { action: "snapshot", compact: true, interactive: true },
+    ]);
+    expect(result).toMatchObject({ content: [{ text: "Redirected" }, { text: expect.stringContaining("refs are current") }, { text: snapshot }] });
+    expect(steps.after.mock.calls[0]![1]).toMatchObject({ structuredContent: { response: { data: { url: destination } } } });
+  });
+
+  it("rejects a blank verification from the connected daemon without replaying the open", async () => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com";
+    const relayCommand = vi.fn().mockResolvedValueOnce({ success: true, data: { url } })
+      .mockResolvedValueOnce({ success: true, data: { snapshot: "(empty page)", origin: "about:blank" } });
+    const result = await runtime({ steps, relayCommand }).agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+    expect(result).toMatchObject({ isError: true, content: [{ text: url }, { text: expect.stringContaining("verification failed") }, { text: "(empty page)" }] });
+    expect(relayCommand).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an unanswered navigation uncertain and never retries it via MCP", async () => {
+    const { steps, engine } = connectedPage();
+    const relayCommand = vi.fn().mockRejectedValue(new Error("socket closed"));
+    const result = await runtime({ steps, relayCommand }).agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url: "https://example.com/" } });
+    expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("did not answer this agent_browser_open call") }] });
+    expect(relayCommand).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts target indexing before a large snapshot can occupy the daemon and retains warnings", async () => {
+    const { steps, engine } = connectedPage();
+    const commands: unknown[] = [];
+    const snapshot = '- button "Continue" [ref=e9]';
+    const value = runtime({
+      steps: { ...steps, refs: () => new RefIndex() },
+      relayCommand: async (_spec, _session, command) => {
+        commands.push(command.action);
+        return { success: true, data: { snapshot }, warning: "Unexpected redirect" };
+      },
+    });
+    const result = await value.agentRpc("s", engine, "tools/call", { name: "agent_browser_snapshot", arguments: { compact: true } });
+    expect(commands).toEqual(["tab_list", "cdp_url", "snapshot"]);
+    expect(result).toMatchObject({ content: [{ text: snapshot + "\n\nwarning: Unexpected redirect" }] });
+  });
+
+  it("refuses a malformed snapshot even if the daemon claimed success", async () => {
+    const { steps, engine } = connectedPage();
+    const value = runtime({ steps, relayCommand: async () => ({ success: true, data: { snapshot: "" } }) });
+    const result = await value.agentRpc("s", engine, "tools/call", { name: "agent_browser_snapshot", arguments: {} });
+    expect(result).toMatchObject({ isError: true });
+  });
+
+  it("does not issue navigation after the person took control during readiness checks", async () => {
+    const { steps, engine } = connectedPage();
+    const relayCommand = vi.fn();
+    const value = runtime({ steps, relayCommand });
+    let taking!: Promise<unknown>;
+    steps.before.mockImplementationOnce(async () => {
+      taking = value.take("s", "person");
+      return { aliveBefore: true } as never;
+    });
+    await expect(value.agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url: "https://example.com" } }))
+      .rejects.toThrow(/paused/);
+    await taking;
+    expect(relayCommand).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["Later", "button", 1, "https://example.com/", true],
+    ["Ready", "button", 1, "https://example.com/", false],
+    ["Ready", "button", 2, "https://example.com/", true],
+    ["Ready", "link", 1, "https://example.com/", true],
+    ["Later", "button", 1, "https://elsewhere.example/", false],
+  ] as const)("checks the opening snapshot for %s %s with %i copies at %s", async (name, role, count, url, refresh) => {
+    const first = await runPageCommand(async () => ({
+      success: true, data: { origin: "https://example.com/", refs: { e1: { role: "button", name: "Ready" } }, snapshot: '- button "Ready" [ref=e1]' },
+    }), { action: "snapshot", compact: true, interactive: true }, 1_000);
+    expect(missingDialogControls(first, { url, controls: [{ name, role, count }] })).toBe(refresh);
+  });
+
+  describe.each(["open", "snapshot"])("%s index setup", tool => {
+    const url = "https://example.com/";
+    const request = { name: "agent_browser_" + tool, arguments: tool === "open" ? { url } : { compact: true } };
+    const navigation = tool === "open" ? ["navigate"] : [];
+    const intro = tool === "open" ? [{ text: url }, { text: expect.stringContaining("refs are current") }] : [];
+
+    it.each(["tab_list", "cdp_url", "neither"])("takes one snapshot when the responding setup command is %s", async quick => {
+      const { steps, engine } = connectedPage();
+      let unblock!: () => void;
+      const held = new Promise<void>(resolve => { unblock = resolve; });
+      const events: unknown[] = [];
+      const value = runtime({
+        steps: { ...steps, refs: () => new RefIndex() },
+        relayCommand: async (_spec, _session, command) => {
+          events.push(command.action);
+          if (command.action === "navigate") return { success: true, data: { url } };
+          if (command.action === "snapshot") {
+            unblock();
+            return { success: true, data: { origin: url, snapshot: '- button "Ready" [ref=e1]' } };
+          }
+          if (command.action !== quick) await held;
+          else {
+            await Promise.resolve();
+            events.push("reply");
+          }
+          return { success: false, data: null };
+        },
+      });
+      try {
+        const result = await value.agentRpc("s", engine, "tools/call", request);
+        expect(result).toMatchObject({ content: [...intro, { text: expect.stringContaining("Ready") }] });
+        expect(events).toEqual([...navigation, "tab_list", "cdp_url", ...(quick === "neither" ? [] : ["reply"]), "snapshot"]);
+      } finally {
+        unblock();
+      }
+    });
+
+    it("stops before requesting a snapshot if the turn ends during setup", async () => {
+      const { steps, engine } = connectedPage();
+      let stopped = false;
+      const commands: unknown[] = [];
+      const value = runtime({
+        steps: { ...steps, refs: () => new RefIndex() },
+        relayCommand: async (_spec, _session, command) => {
+          commands.push(command.action);
+          if (command.action === "navigate") return { success: true, data: { url } };
+          if (command.action === "tab_list") {
+            await Promise.resolve();
+            stopped = true;
+          }
+          return { success: false, data: null };
+        },
+      });
+      await expect(value.agentRpc("s", engine, "tools/call", request, () => {
+        if (stopped) throw new Error("Turn ended");
+      })).rejects.toThrow("Turn ended");
+      expect(commands).toEqual([...navigation, "tab_list", "cdp_url"]);
+    });
+  });
+
+  it("keeps a verified page when its optional dialog read is unavailable", async () => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/";
+    const snapshot = '- link "Home" [ref=e2]';
+    const relayCommand = vi.fn(async (_spec, _session, command) => {
+      if (command.action === "navigate") return { success: true, data: { url } };
+      if (command.action === "snapshot") return { success: true, data: { origin: url, snapshot, refs: { e2: { role: "link", name: "Home" } } } };
+      throw new Error("Page inspection unavailable");
+    });
+    const result = await runtime({ steps: { ...steps, refs: () => new RefIndex() }, relayCommand }).agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+    expect(result).toMatchObject({ content: [{ text: url }, { text: expect.stringContaining("refs are current") }, { text: snapshot }] });
+    expect(relayCommand.mock.calls.map(call => call[2].action)).toEqual(["navigate", "tab_list", "cdp_url", "snapshot"]);
+  });
+
+  it("does not risk losing a verified open to an optional page-world read", async () => {
+    const { steps, engine } = connectedPage();
+    const url = "https://example.com/";
+    const snapshot = '- button "Ready" [ref=e1]';
+    const relayCommand = vi.fn(async (_spec, _session, command) => {
+      if (command.action === "evaluate") throw new TransportError("The page did not answer.");
+      if (command.action === "navigate") return { success: true, data: { url } };
+      return { success: true, data: { snapshot, origin: url, refs: { e1: { role: "button", name: "Ready" } } } };
+    });
+    const result = await runtime({ steps, relayCommand }).agentRpc("s", engine, "tools/call", { name: "agent_browser_open", arguments: { url } });
+    expect(result).toMatchObject({ content: [{ text: url }, { text: expect.stringContaining("refs are current") }, { text: snapshot }] });
+    expect(relayCommand.mock.calls.map(call => call[2].action)).toEqual(["navigate", "snapshot"]);
+  });
+
+  it("leaves cold starts, custom snapshots and attached browsers on MCP", async () => {
+    const { steps, engine } = connectedPage();
+    const relayCommand = vi.fn();
+    const value = runtime({ steps, relayCommand });
+    const open = { name: "agent_browser_open", arguments: { url: "https://example.com" } };
+    steps.before.mockResolvedValueOnce({ aliveBefore: false } as never);
+    await value.agentRpc("s", engine, "tools/call", open);
+    await value.agentRpc("s", engine, "tools/call", { name: "agent_browser_snapshot", arguments: { selector: "#menu" } });
+    await value.agentRpc("attached", { ...engine, env: { ...engine.env, AGENT_BROWSER_AUTO_CONNECT: "1" } }, "tools/call", open);
+    expect(relayCommand).not.toHaveBeenCalled();
+  });
+
+  it("resolves a unique role and name before sending a remote click plan", async () => {
+    const { steps } = hook();
+    const refs = {
+      e1: { role: "link", name: "Save" },
+      e2: { role: "button", name: "Save as" },
+      e3: { role: "button", name: "Save" },
+    };
+    const remote = {
+      tool: async () => ({ content: [] }),
+      command: vi.fn(async () => ({ success: true, data: { refs }, launched: false })),
+      callCommand: async () => ({ success: true, data: null, launched: false }),
+      screenshot: async () => Buffer.from(""), loginEngine: async () => null, plan: async () => [],
+    };
+    const sent: unknown[] = [];
+    const planned = { ...steps, planned: () => true, plan: async (call: StepCall, engine: typeof remote, start: () => void) => {
+      start();
+      sent.push(call.args.selector);
+      return engine;
+    } };
+    const value = runtime({ steps: planned, remote: () => remote });
+    const click = (selector: string) => value.agentRpc("s", spec(), "tools/call", { name: "agent_browser_click", arguments: { selector } }, undefined, ctx);
+    await click('role=button[name="Save"]');
+    expect(sent).toEqual(["@e3"]);
+    const stale = { isError: true, content: [{ text: expect.stringMatching(/fresh snapshot/u) }] };
+    expect(await click("@e3")).toMatchObject(stale);
+    expect(await click('role=button[name*="save"]')).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/Multiple/u) }] });
+    expect(await click("aria-ref=e1")).toMatchObject(stale);
+    expect(await click("e1")).toMatchObject(stale);
+    expect(await click('role=button[name="Missing"]')).toMatchObject({ isError: true });
+    await click("#submit");
+    expect(sent).toEqual(["@e3", "#submit"]);
+    expect(remote.command).toHaveBeenCalledTimes(3);
+  });
 
   it("counts a planned action as dispatched from the moment its plan goes out: a person taking over waits for it", async () => {
     const { steps, log } = hook();

@@ -2381,7 +2381,19 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
 
     expect(done, "refused at session/new: the prompt never went out").toMatchObject({ ok: false, stopReason: "auth_required", unsent: true });
-    expect(recorder.events.find((e) => e.type === "runtime.error")).toMatchObject({ setup: true });
+    const error = recorder.events.find((e) => e.type === "runtime.error");
+    expect(error).toMatchObject({ setup: true });
+    expect(error, "a sign-out is no refused account").not.toHaveProperty("accountRefused");
+  });
+
+  it.each([["402 Payment Required", true], ["401 Unauthorized", undefined]])("takes a want of credit answered %s for a refused account only when no sign-in is refused", async (status, accountRefused) => {
+    const file = join(scratch, "failure.json");
+    writeFileSync(file, JSON.stringify({ code: -32603, message: "Internal error", data: { details: `API error (status ${status}): Insufficient balance.`, service: "session", errorName: "APIError" } }));
+    process.env.FAKE_ACP_RPC_FAILURE_FILE = file;
+    await create(AcmeDriver);
+    await instance.adapter.sendTurn({ threadId: "t-credit", text: "go" });
+    expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "auth_required" });
+    expect((recorder.events.find((e) => e.type === "runtime.error") as { accountRefused?: true }).accountRefused).toBe(accountRefused);
   });
 
   it("selectModel confirms the requested model before prompting", async () => {
@@ -2525,9 +2537,12 @@ describe("ACP turns (fake CLI)", () => {
     expect(methods).not.toContain("session/prompt");
   });
 
-  it.each(["null", "opencode-not-found", "cursor-message"])("rebuilds a missing native session from the canonical recovery text once (%s)", async (failure) => {
+  it.each(["null", "opencode-not-found", "cursor-message", "unsupported-load", "generic-not-found", "conversation-not-found"])("rebuilds a missing native session from the canonical recovery text once (%s)", async (failure) => {
     if (failure === "null") process.env.FAKE_ACP_LOAD_NULL = "1";
     else if (failure === "cursor-message") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32602, message: "Invalid params: Session \"missing-cursor\" not found" });
+    else if (failure === "unsupported-load") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32601, message: "Method not found" });
+    else if (failure === "generic-not-found") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32000, message: "Session not found" });
+    else if (failure === "conversation-not-found") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32000, message: "Conversation not found." });
     else process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32602, message: "Session not found", data: { sessionId: "missing-cursor" } });
     const dump = join(scratch, "recovery.json");
     process.env.FAKE_ACP_DUMP = dump;

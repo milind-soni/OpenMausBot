@@ -1,6 +1,7 @@
-import { closeSync, fstatSync, openSync, readSync, type Stats } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { RuntimeEvent } from "./contracts.ts";
+import { fileIdentity } from "./file-identity.ts";
 import type { InspectorEntry, InspectorPage, NativeRecord } from "../shared/inspector.ts";
 
 const DEFAULT_LIMIT = 300;
@@ -8,15 +9,8 @@ const MAX_LIMIT = 2000;
 const READ_CHUNK = 64 * 1024;
 export const MAX_TAIL_BYTES = 8 * 1024 * 1024;
 
-interface LineCount {
-  dev: number;
-  ino: number;
-  size: number;
-  mtimeMs: number;
-  complete: number;
-  trailing: boolean;
-}
-type FileStat = Pick<Stats, "dev" | "ino" | "size" | "mtimeMs">;
+interface FileStat { identity: string; size: number; mtimeNs: bigint }
+interface LineCount extends FileStat { complete: number; trailing: boolean }
 
 const lineCounts = new Map<string, LineCount>();
 const LINE_COUNT_CACHE_MAX = 256;
@@ -30,10 +24,9 @@ function countLines(fd: number, file: string, stat: FileStat): number {
   const previous = lineCounts.get(file);
   const appended =
     previous &&
-    previous.dev === stat.dev &&
-    previous.ino === stat.ino &&
+    previous.identity === stat.identity &&
     stat.size >= previous.size &&
-    (stat.size > previous.size || stat.mtimeMs === previous.mtimeMs);
+    (stat.size > previous.size || stat.mtimeNs === previous.mtimeNs);
   if (appended && stat.size === previous.size) return previous.complete + Number(previous.trailing);
 
   let offset = appended ? previous.size : 0;
@@ -54,7 +47,7 @@ function countLines(fd: number, file: string, stat: FileStat): number {
     }
     offset += read;
   }
-  const next = { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, complete, trailing };
+  const next = { ...stat, complete, trailing };
   lineCounts.delete(file);
   lineCounts.set(file, next);
   while (lineCounts.size > LINE_COUNT_CACHE_MAX) lineCounts.delete(lineCounts.keys().next().value!);
@@ -89,7 +82,8 @@ export function readRecentLines<T>(file: string, limit: number, valid: RecordGua
     return { lines: [], total: 0 };
   }
   try {
-    const stat = fstatSync(fd);
+    const exact = fstatSync(fd, { bigint: true });
+    const stat = { identity: fileIdentity(exact), size: Number(exact.size), mtimeNs: exact.mtimeNs };
     const total = options.total === false ? 0 : countLines(fd, file, stat);
     let position = stat.size;
     const chunks: Buffer[] = [];
@@ -151,6 +145,15 @@ const askQuestionsOrMissing = (value: unknown) =>
         Array.isArray(question.options) &&
         question.options.every((option) => isRecord(option) && typeof option.label === "string"),
     ));
+const sessionCommandsValid = (value: unknown) =>
+  Array.isArray(value) &&
+  value.every(
+    (command) =>
+      isRecord(command) &&
+      typeof command.name === "string" &&
+      typeof command.description === "string" &&
+      (command.input === undefined || (isRecord(command.input) && typeof command.input.hint === "string")),
+  );
 
 /** Validate persisted records, including legacy relative handoff paths normalized during replay. */
 export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
@@ -169,6 +172,8 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
   switch (value.type) {
     case "session.started":
       return (value.sessionId === null || typeof value.sessionId === "string") && stringOrNullOrMissing(value.model);
+    case "session.commands":
+      return sessionCommandsValid(value.commands);
     case "session.exited":
       return stringOrMissing(value.reason);
     case "turn.started":

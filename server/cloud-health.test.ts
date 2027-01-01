@@ -233,6 +233,13 @@ describe("the failure code a Cloud home reports", () => {
     expect(incidents(w)).toEqual([{ kind: "turn", code: "auth", engine: "claudeAgent", count: 1 }]);
   });
 
+  it("files a plan's empty Claude credit as a quota, though the row says it in the relay's words", () => {
+    const w = world();
+    w.fail("Your $20 of Claude credit for this month is used up. It renews on 21 Jan.", { setup: true, trialCredit: "used_up" });
+    w.advance(6_000);
+    expect(incidents(w)).toMatchObject([{ kind: "turn", code: "quota", count: 1 }]);
+  });
+
   it("names the failures the server writes itself, and a trial credit's refusal", () => {
     const w = world();
     w.fail("no activity for 20 minutes — the turn was stopped");

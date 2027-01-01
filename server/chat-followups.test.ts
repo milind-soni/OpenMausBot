@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as journal from "./message-db.ts";
-import { priorDirectSend, sendDirectSteer, type DirectSendInput } from "./direct-send.ts";
+import { priorDirectSend, recordDirectSteer, sendDirectSteer, type DirectSendInput } from "./direct-send.ts";
 import { cancelChannelMessage, drainChannelMessages, queuedChannelMessage, queueChannelMessage, restoreChannelMessages } from "./channel-queue.ts";
 import { cancelSteeredMessage, drainSteeredMessages, holdSteeredQueue, queuedSteerSnapshot, queueSteeredMessage, reorderSteeredMessages, restoreSteeredMessages, type SteerStore } from "./steer-queue.ts";
 import type { BotRecord, Message } from "./store.ts";
@@ -47,6 +47,17 @@ describe("durable accepted follow-ups", () => {
     expect(retry()).toEqual(recovered);
     expect(store.messages).toHaveLength(1);
     expect(journal.chatFollowups()).toEqual([]);
+  });
+
+  it("records when a steered line was typed, not when the engine took it", async () => {
+    const store = storeFor("bot", "thread"), before = Date.now();
+    let taken = 0;
+    const held = await sendDirectSteer(direct, async () => { await new Promise((done) => setTimeout(done, 20)); taken = Date.now(); return "steered"; });
+    const typedAt = recordDirectSteer(store, "thread", held!.payload, true).typedAt!;
+    expect(typedAt).toBeGreaterThanOrEqual(before);
+    expect(typedAt).toBeLessThan(taken);
+    const waited = await sendDirectSteer({ ...direct, sendId: "steer_retry_654321", typedAt: 5 }, async () => "steered");
+    expect(recordDirectSteer(store, "thread", waited!.payload, true).typedAt).toBe(5);
   });
 
   it("keeps an unconfirmed receipt when recovery cannot retire its claim and retries only the cleanup", async () => {

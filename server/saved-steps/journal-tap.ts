@@ -23,13 +23,16 @@ export function bridgeJournal(mode: string | undefined, control: { url?: string;
 }
 
 export function postJournal(url: string, token: string, fetchImpl: typeof fetch = fetch) {
-  return (entry: JournalEntry, signal: AbortSignal): Promise<unknown> =>
-    fetchImpl(url, {
+  return (entry: JournalEntry, signal: AbortSignal, arrivedAt: number): Promise<unknown> => {
+    const target = new URL(url);
+    target.searchParams.set("arrived", String(arrivedAt));
+    return fetchImpl(target.href, {
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(entry),
       signal,
     }).then((response) => response.body?.cancel());
+  };
 }
 
 function parse(line: string): Record<string, unknown> | null {
@@ -42,36 +45,37 @@ function parse(line: string): Record<string, unknown> | null {
 }
 
 export function createJournalTap(options: {
-  post: (entry: JournalEntry, signal: AbortSignal) => Promise<unknown>;
+  /** `arrivedAt`: when the agent sent the call. */
+  post: (entry: JournalEntry, signal: AbortSignal, arrivedAt: number) => Promise<unknown>;
   timeoutMs?: number;
-}): { request(line: string): void; leaveOut(id: unknown): void; response(line: string): Promise<void> } {
+}): { request(line: string, arrivedAt?: number): void; leaveOut(id: unknown): void; response(line: string): Promise<void> } {
   const timeoutMs = options.timeoutMs ?? 1000;
-  const pending = new Map<string | number, { tool: string; arguments: Record<string, unknown> }>();
+  const pending = new Map<string | number, { arrivedAt: number; call: { tool: string; arguments: Record<string, unknown> } }>();
   return {
     leaveOut(id) {
       if (typeof id === "string" || typeof id === "number") pending.delete(id);
     },
-    request(line) {
+    request(line, arrivedAt = Date.now()) {
       const frame = parse(line);
       if (!frame || frame.method !== "tools/call" || (typeof frame.id !== "string" && typeof frame.id !== "number")) return;
       const params = frame.params as { name?: unknown; arguments?: unknown } | undefined;
       if (typeof params?.name !== "string") return;
       const args = params.arguments;
-      pending.set(frame.id, {
+      pending.set(frame.id, { arrivedAt, call: {
         tool: params.name,
         arguments: typeof args === "object" && args !== null && !Array.isArray(args) ? (args as Record<string, unknown>) : {},
-      });
+      } });
     },
     async response(line) {
       const frame = parse(line);
       if (!frame || frame.method !== undefined || (typeof frame.id !== "string" && typeof frame.id !== "number")) return;
-      const call = pending.get(frame.id);
-      if (!call) return;
+      const asked = pending.get(frame.id);
+      if (!asked) return;
       pending.delete(frame.id);
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const posted = Promise.resolve(options.post({ ...call, result: slimResponse(frame) }, controller.signal));
+        const posted = Promise.resolve(options.post({ ...asked.call, result: slimResponse(frame) }, controller.signal, asked.arrivedAt));
         const expired = new Promise<void>((resolve) => {
           timer = setTimeout(() => { controller.abort(); resolve(); }, timeoutMs);
         });

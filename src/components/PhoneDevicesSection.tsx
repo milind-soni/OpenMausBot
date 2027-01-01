@@ -242,12 +242,13 @@ export function PairPhoneSteps({ c, state, ask = null, codeView }: { c: PhoneSet
   }, [start]);
   // Back from the sign-in: with it, Anywhere is chosen; cancelled, the same screen as before.
   const signingIn = useRef(false);
+  const checkingSignIn = c.phase === "verifying" && (c.accountBusy || c.account?.status === "connecting");
   useEffect(() => {
     if (step !== "sign-in") return;
     if (signedIn) { setPicked((now) => new Set([...now, "relay"])); setStep("consent"); return; }
     if (c.phase === "sign-in") signingIn.current = true;
-    else if (signingIn.current) { signingIn.current = false; setStep("consent"); }
-  }, [step, signedIn, c.phase]);
+    else if (signingIn.current && !checkingSignIn) { signingIn.current = false; setStep("consent"); }
+  }, [step, signedIn, c.phase, checkingSignIn]);
   const opened = useRef(false);
   opened.current = step !== "consent";
   const cancel = useRef(c.cancel);

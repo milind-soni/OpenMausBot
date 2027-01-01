@@ -205,3 +205,34 @@ export async function listConnectedAccounts(env: Env, userId: string, slugs: str
   }
   throw new Error("Connected-account inventory exceeded the pagination safety limit");
 }
+
+const HMAC_KEY_CACHE_MAX = 16;
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+export function hmacKey(secret: string, usage: "sign" | "verify" = "verify"): Promise<CryptoKey> {
+  const cacheKey = `${usage}:${secret}`;
+  const cached = hmacKeyCache.get(cacheKey);
+  if (cached) {
+    hmacKeyCache.delete(cacheKey);
+    hmacKeyCache.set(cacheKey, cached);
+    return cached;
+  }
+  const pending = crypto.subtle
+    .importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage])
+    .catch((error: unknown) => {
+      if (hmacKeyCache.get(cacheKey) === pending) hmacKeyCache.delete(cacheKey);
+      throw error;
+    });
+  hmacKeyCache.set(cacheKey, pending);
+  while (hmacKeyCache.size > HMAC_KEY_CACHE_MAX) hmacKeyCache.delete(hmacKeyCache.keys().next().value!);
+  return pending;
+}
+
+export function base64Url(bytes: ArrayBuffer) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+/** Security: keyed and per installation, so stored rows neither name a conversation nor match across installations. */
+export async function followHash(secret: string, installationId: string, conversationId: string) {
+  return base64Url(await crypto.subtle.sign("HMAC", await hmacKey(secret, "sign"), utf8(`${installationId}:${conversationId}`)));
+}
