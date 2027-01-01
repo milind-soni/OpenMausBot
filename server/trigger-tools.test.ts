@@ -26,6 +26,12 @@ describe("listTriggers", () => {
     expect(agentRoutine({ ...item, resetWarning: "Choose a time" }).schedule).toMatchObject({ at: "Choose a time" });
   });
 
+  it("tells a bot a routine was switched off for failing, with how many runs and the last error", () => {
+    const paused: Routine = { ...routine("r1", "bot-a"), enabled: false, nextRunAt: null, pausedForFailures: { runs: 10, at: Date.UTC(2027, 0, 1), error: "MCP server could not start" } };
+    expect(agentRoutine(paused)).toMatchObject({ enabled: false, pausedForFailures: { runs: 10, at: "2027-01-01T00:00:00.000Z", lastError: "MCP server could not start" } });
+    expect(agentRoutine(routine("r1", "bot-a"))).not.toHaveProperty("pausedForFailures");
+  });
+
   it.each(["schedule", "webhook", "app_event"])("reads complete %s instructions only for an owned trigger id", (kind) => {
     const prompt = "Review the queue.\n".repeat(250) + "Keep this final instruction.";
     const input = {

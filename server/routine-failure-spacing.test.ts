@@ -114,7 +114,7 @@ function harness(start?: RoutineManagerOptions["startTurn"], schedule: Parameter
   manager.create({ name: "Sync the CRM", prompt: "Read new leads from the CRM and file them", botId: "maus-1", schedule });
   const working = () => manager.listRuns().filter((run) => run.status === "running");
   return {
-    manager, started, alerts,
+    manager, started, alerts, options,
     /** A scheduler pass every minute up to `to`; `settle` ends each turn the pass before left working. */
     passTo: async (to: number, settle: (run: RoutineRun) => void) => {
       while (now < to) {
@@ -159,11 +159,52 @@ describe("a routine every 5 minutes whose tool server is dead", () => {
     // nothing waits; the cost is real work per pass and per run: each run saves routines.json about three times, the whole
     // growing list each time, so a day of 288 runs writes some 16 times the bytes of these six hours.
     vi.stubEnv("OMB_ROUTINE_FAILURES_BEFORE_SPACING", "100000");
+    vi.stubEnv("OMB_ROUTINE_FAILURES_BEFORE_PAUSE", "0");
     const h = harness();
     await h.passTo(START + 6 * HOUR, h.fail(DEAD_TOOL));
     console.log(`turns started in 6 hours with a dead tool server and no spacing: ${h.started.length}`);
     expect(h.started).toHaveLength(6 * 12);
     expect(h.rows().filter((run) => run.skipped)).toEqual([]);
+  });
+});
+
+describe("a routine whose runs keep failing for many runs in a row", () => {
+  it("is switched off at the tenth failure, tells the owner once, and starts nothing more until it is turned back on", async () => {
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MS", String(MINUTE));
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MAX_MS", String(MINUTE));
+    const h = harness();
+    await h.passTo(START + 3 * HOUR, h.fail(DEAD_TOOL));
+    expect(h.started).toHaveLength(10);
+    expect(h.routine()).toMatchObject({ enabled: false, nextRunAt: null, pausedForFailures: { runs: 10, error: DEAD_TOOL } });
+    const told = h.alerts.filter((alert) => alert !== null && alert !== undefined);
+    expect(told).toEqual([{ detail: expect.stringContaining("3 runs in a row failed. It stays on") }, { detail: `${DEAD_TOOL} 10 runs in a row failed, so it is switched off. Fix the cause, then turn it back on.` }]);
+    await h.passTo(START + 6 * HOUR, h.fail(DEAD_TOOL));
+    expect(h.started).toHaveLength(10);
+
+    const on = h.manager.update(h.routine().id, { enabled: true });
+    expect(on).toMatchObject({ enabled: true });
+    expect(on?.pausedForFailures).toBeUndefined();
+    await h.passTo(START + 6 * HOUR + 10 * MINUTE, h.fail(DEAD_TOOL));
+    expect(h.started.length).toBeGreaterThan(10);
+    expect(h.routine()).toMatchObject({ enabled: true });
+  });
+
+  it("counts again from a run that completes, and never switches off with OMB_ROUTINE_FAILURES_BEFORE_PAUSE=0", async () => {
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MS", String(MINUTE));
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MAX_MS", String(MINUTE));
+    const h = harness();
+    let turns = 0;
+    await h.passTo(START + 6 * HOUR, (run) => (++turns === 9 ? h.complete(run) : h.fail(DEAD_TOOL)(run)));
+    expect(h.started).toHaveLength(9 + 10);
+    expect(h.routine()).toMatchObject({ enabled: false, pausedForFailures: { runs: 10 } });
+    h.manager.close();
+    expect(new RoutineManager(h.options).listRoutines()[0]).toMatchObject({ enabled: false, pausedForFailures: { runs: 10, error: DEAD_TOOL } });
+
+    vi.stubEnv("OMB_ROUTINE_FAILURES_BEFORE_PAUSE", "0");
+    const off = harness();
+    await off.passTo(START + 3 * HOUR, off.fail(DEAD_TOOL));
+    expect(off.started.length).toBeGreaterThan(10);
+    expect(off.routine()).toMatchObject({ enabled: true });
   });
 });
 
