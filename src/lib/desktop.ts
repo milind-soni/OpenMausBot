@@ -34,10 +34,10 @@ export function initialDesktopCapabilities(): DesktopCapabilities {
   if (!platform) return browserCapabilities;
   const isMac = platform === "darwin";
   const isWindows = platform === "win32";
-  const fishListening = platform === "linux";
+  const isLinux = platform === "linux";
   const dictation: DesktopCapabilities["dictation"] = {
-    available: isMac || isWindows || fishListening,
-    engine: isMac ? "apple-speech" : isWindows ? "windows-speech" : fishListening ? "fish-audio" : "none",
+    available: isMac || isWindows || isLinux,
+    engine: isMac ? "apple-speech" : isWindows ? "windows-speech" : isLinux ? "fish-audio" : "none",
     onDevice: isMac || isWindows,
   };
   if (!dictation.available) dictation.reasonCode = "unsupported-platform";
@@ -45,10 +45,11 @@ export function initialDesktopCapabilities(): DesktopCapabilities {
     ...browserCapabilities,
     host: {
       ...browserCapabilities.host,
-      platform: platform === "darwin" || platform === "linux" || platform === "win32" ? platform : "other",
-      label: platform === "darwin" ? "macOS" : platform === "linux" ? "Linux" : platform === "win32" ? "Windows" : "Desktop",
+      platform: isMac || isLinux || isWindows ? platform : "other",
+      label: isMac ? "macOS" : isLinux ? "Linux" : isWindows ? "Windows" : "Desktop",
     },
-    windowChrome: isMac ? "mac-inset" : platform === "win32" ? "win-caption" : "native",
+    windowChrome: isMac ? "mac-inset" : isWindows ? "win-caption" : "native",
+    windowFrameSupported: isMac || isWindows,
     dictation,
   };
 }

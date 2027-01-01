@@ -8,6 +8,7 @@ import vm from "node:vm";
 import localOrigin from "./local-origin.cjs";
 import { EventEmitter } from "node:events";
 import { BLANK_PAGE_PREFERENCES, PAGE_UNLOAD_MS, PAGE_VIEW_SWITCH, fromPageOf, installPlacePage, isPlacePage, menuPage, pageInView, pageOf, pageSize, pageToWindow, pageViewWanted, placePage, placePageIn, placePageIsLocal, placeWindow, placeWindowPreferences, windowOf } from "./place-page.mjs";
+import { toggleMaximizeWindow } from "./window-chrome.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -260,7 +261,7 @@ test("main's window controls and skin act on the sender's own window, and on non
     chromeRail: { owns: () => false, wearSkin: (skin) => acts.push(["rail-skin", skin]) }, talk: { skin: () => {} }, chatBubble: { skin: () => {} }, skinChrome: () => ({ color: "#123456" }),
     mainWindow: main_ });
   installPlacePage({ window: () => main_, BrowserWindow: { fromWebContents: (contents) => (contents === page ? main_ : contents === otherPage ? other : null) } });
-  Object.assign(context, { windowOf, isPlacePage });
+  Object.assign(context, { windowOf, isPlacePage, toggleMaximizeWindow });
   vm.runInContext(main.slice(start, end), context);
   const call = (channel, sender, ...args) => handlers.get(channel)({ sender }, ...args);
   assert.equal(call("window:minimize", stray), false);

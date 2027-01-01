@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { glassPopupTopInset } from "./glass-popup";
+import { cacheDesktopCapabilities, initialDesktopCapabilities } from "./desktop";
+import { glassPopupFrameStyle, glassPopupTopInset, windowBarHeight } from "./glass-popup";
 import { SKIN_IDS } from "./skins";
 
 const src = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -91,12 +92,25 @@ describe("glass surface", () => {
     expect(pane).toContain("height: min(760px, 100%)");
     expect(glassPopupTopInset("mac-inset")).toBe(56);
     expect(glassPopupTopInset("win-caption")).toBe(56);
+    expect(glassPopupTopInset("linux-csd")).toBe(56);
     expect(glassPopupTopInset("native")).toBe(24);
+    // Default argument reads loaded capabilities rather than stale initial Linux "native" state.
+    const previous = initialDesktopCapabilities();
+    cacheDesktopCapabilities({ ...previous, windowChrome: "linux-csd" });
+    expect(glassPopupTopInset()).toBe(56);
+    expect(glassPopupFrameStyle()).toEqual({ "--glass-popup-top": "56px" });
+    expect(windowBarHeight()).toBe(60);
+    expect(windowBarHeight("mac-inset")).toBe(40);
+    expect(windowBarHeight("win-caption")).toBe(40);
+    cacheDesktopCapabilities({ ...previous, windowChrome: "native" });
+    expect(glassPopupTopInset()).toBe(24);
+    expect(glassPopupFrameStyle()).toEqual({ "--glass-popup-top": "24px" });
+    expect(windowBarHeight()).toBe(0);
     for (const file of ["settings/SettingsWindow.tsx", "PluginsPanel.tsx"]) {
       const source = readFileSync(join(src, "components", file), "utf8");
       // Settings on a narrow window is a full page of its own; in a window it still sits in the frame.
       expect(source, file).toMatch(/className=(\{paged \? "[^"]+" : )?"glass-popup-frame"/);
-      expect(source, file).toMatch(/style=\{(paged \? undefined : |\{ \.\.\.)?glassPopupFrameStyle\(\)/);
+      expect(source, file).toMatch(/style=\{(paged \? undefined : |\{ \.\.\.)?glassPopupFrameStyle\([^)]*\)/);
       expect(source, file).toMatch(/"glass-surface glass-popup /);
       expect(source, file).not.toMatch(/100dvh/);
     }

@@ -444,6 +444,12 @@ test("production wiring: main answers this computer's page, My Cloud's own page 
   assert.match(main, /const nativeText = createDesktopText\(app\), nativeT = nativeText\.t;/);
   assert.equal(options.localConfig(), "/home/.openmausbot/config.json", "This computer's own workspace, whichever server the window shows");
   assert.deepEqual([options.frame.made(), options.frame.restarts], [false, true], "Windows: the frame its window was made with, until a restart");
+  context.process = { platform: "linux" };
+  vm.runInContext(main.slice(start, end), context);
+  assert.deepEqual([options.frame.made(), options.frame.restarts], [false, true], "Linux: the frame its window was made with, until a restart");
+  context.process = { platform: "darwin" };
+  vm.runInContext(main.slice(start, end), context);
+  assert.deepEqual([options.frame.made(), options.frame.restarts], [false, false], "macOS: changes apply immediately without restart");
   options.frame.changed();
   assert.equal(broadcasts, 1, "the pages hear the frame change");
   assert.equal(options.page({ sender: { mainFrame: localFrame }, senderFrame: localFrame }), "local");

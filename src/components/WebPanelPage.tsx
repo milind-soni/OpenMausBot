@@ -16,6 +16,7 @@ import type { Bot } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useAppPagePatch } from "@/state/held-tails";
 import type { AppDocument } from "../../shared/app";
+import { useCaptionChrome } from "./DesktopCapabilities";
 import { AppDocumentError, fetchAppDocument } from "./app/app-api";
 import { AppFrame, type AppFrameHandle } from "./app/AppFrame";
 import { AppPlaceholder } from "./app/AppChrome";
@@ -23,6 +24,7 @@ import { AppPlaceholder } from "./app/AppChrome";
 const LOAD_TIMEOUT_MS = 10_000;
 
 export function WebPanelPage() {
+  const { dragProps } = useCaptionChrome();
   const webPanelId = useStoreSelector((s) => s.webPanelId);
   const dispatch = useStoreDispatch();
   const panels = useWebPanels();
@@ -59,7 +61,7 @@ export function WebPanelPage() {
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-app" aria-label={panel.name}>
-      <header className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
+      <header {...dragProps} className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
         <Globe size={16} className="shrink-0 text-ink-secondary" />
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink" title={panel.url}>{panel.name}</h1>
         <button
@@ -112,6 +114,7 @@ function storedPageVersion(bots: readonly Bot[] | undefined, page: PinnedChatPag
 }
 
 function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: PinnedChatPage; panels: readonly WebPanel[] }) {
+  const { dragProps } = useCaptionChrome();
   const bots = useStoreSelector((s) => s.bots);
   const dispatch = useStoreDispatch();
   // Only a new stored version means the page changed: while its chat is not loaded (switching threads) it stays put.
@@ -140,7 +143,7 @@ function PinnedChatPageView({ panel, page, panels }: { panel: WebPanel; page: Pi
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-app" aria-label={panel.name} data-pinned-page={page.messageId}>
-      <header className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
+      <header {...dragProps} className="flex items-center gap-2 border-b border-hairline/40 px-4 py-2.5">
         <AppWindow size={16} className="shrink-0 text-ink-secondary" />
         <h1 className="min-w-0 flex-1 truncate text-[14px] font-semibold text-ink">{panel.name}</h1>
         <button

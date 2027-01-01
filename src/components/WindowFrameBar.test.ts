@@ -9,8 +9,9 @@ import type { UpdaterState } from "@/types/ogb";
 
 type Place = { local: boolean; name: string; origin?: string; color?: string; home?: boolean; role?: string; localPath?: string };
 const fixture = vi.hoisted(() => ({
-  windowChrome: "mac-inset" as "mac-inset" | "win-caption" | "native",
+  windowChrome: "mac-inset" as "mac-inset" | "win-caption" | "linux-csd" | "native",
   windowFrame: undefined as boolean | undefined,
+  windowControlsLayout: undefined as WindowControlsLayout | undefined,
   update: null as UpdaterState | null,
   dispatch: vi.fn(),
   config: {} as { team?: { name: string } },
@@ -28,7 +29,7 @@ vi.mock("@/lib/place-look", () => ({ usePlaceLook: () => fixture.look }));
 vi.mock("@/state/store", () => ({ useStore: () => ({ state: { config: fixture.config, notifications: fixture.notifications, notificationsOpen: fixture.notificationsOpen }, dispatch: fixture.dispatch }) }));
 vi.mock("./DesktopCapabilities", async (importOriginal) => ({
   ...await importOriginal<typeof import("./DesktopCapabilities")>(),
-  useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame }, ready: true }),
+  useDesktopCapabilities: () => ({ capabilities: { windowChrome: fixture.windowChrome, windowFrame: fixture.windowFrame, windowControlsLayout: fixture.windowControlsLayout }, ready: true }),
 }));
 
 import { setLocale } from "@/lib/i18n";
@@ -50,6 +51,7 @@ beforeEach(() => {
   document.body.append(host);
   fixture.windowChrome = "mac-inset";
   fixture.windowFrame = undefined;
+  fixture.windowControlsLayout = undefined;
   fixture.update = null;
   fixture.config = {};
   fixture.look = null;
@@ -168,6 +170,14 @@ describe("the window frame's top bar", () => {
     fixture.windowChrome = "native";
     await mount(createElement(WindowFrameBar));
     expect(bar()).toBeNull();
+  });
+
+  it("draws nothing on Linux CSD so GNOME integrates window controls into the app's own top headerbar", async () => {
+    fixture.windowChrome = "linux-csd";
+    fixture.windowControlsLayout = { left: [], right: ["minimize", "maximize", "close"] };
+    await mount(createElement(WindowFrameBar));
+    expect(bar()).toBeNull();
+    expect(fixture.frameDrawn).not.toHaveBeenCalled();
   });
 
   it("tells main it draws the frame, so the traffic lights move into its bar; a window with its own title bar says nothing", async () => {

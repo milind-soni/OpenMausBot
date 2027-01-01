@@ -36,13 +36,13 @@ function viewMaker() {
   return { made, createView };
 }
 
-function world({ wanted = true, frame = true, openComputer = null } = {}) {
+function world({ wanted = true, frame = true, frameBar = true, openComputer = null } = {}) {
   const { win, page, children } = appWindow();
   const { made, createView } = viewMaker();
   const state = { wanted, changes: 0 };
   const prefs = { windowFrame: () => frame };
   const rail = createChromeRail({ createView, preload: "/app/preload.cjs", args: () => ["--omb-local-origin=http://127.0.0.1:8799", "--omb-company-desktop=1"], url: () => RAIL,
-    wanted: () => state.wanted, prefs: () => prefs, changed: () => { state.changes++; }, openComputer });
+    wanted: () => state.wanted, prefs: () => prefs, frameBar: () => frameBar, changed: () => { state.changes++; }, openComputer });
   const handlers = new Map(), listeners = new Map();
   rail.install({ handle: (channel, handler) => handlers.set(channel, handler), on: (channel, listener) => listeners.set(channel, listener) });
   /** The page beside the rail asks, from its main frame. */
@@ -297,6 +297,9 @@ test("a page with the frame turned off says it draws none: the traffic lights go
   off.attach();
   t.mock.timers.tick(RAIL_OFFER_GRACE_MS);
   assert.deepEqual([off.rail.framed(), off.win.lights], [false, []], "a window made with the frame off opened its lights where they stay (windowChromeOptions)");
+  const linuxCsd = world({ frame: true, frameBar: false });
+  linuxCsd.rail.attach(linuxCsd.win);
+  assert.deepEqual([linuxCsd.rail.framed(), linuxCsd.rail.tabs()], [false, null], "Linux CSD has no top frame bar: no framed bar or tabs room is claimed");
 });
 
 test("main attaches the tabs only when the bar and multiple workspaces are available", () => {
@@ -307,7 +310,7 @@ test("main attaches the tabs only when the bar and multiple workspaces are avail
   const signals = [], handlers = new Map();
   let listed = [{ id: "local" }, { id: "home" }];
   const context = vm.createContext({ createChromeRail, CHROME_RAIL_PATH, WebContentsView: function WebContentsView(options) { return createView(options); },
-    path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
+    process: { platform: "darwin" }, path: { join: (...parts) => parts.join("/") }, __dirname: "/app", slog: () => {}, desktopCompanionRendererArguments: () => [],
     app: { isPackaged: true, getVersion: () => "0.1.133" }, desktopRemoteAccess: null, rendererOrigin: () => "http://127.0.0.1:8799", serverReady: true,
     railList: () => listed, desktopPrefs: {},
     rail: { changed: () => signals.push("changed") }, ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), on: () => {} }, placesTogether: { railCovered: () => false } });
