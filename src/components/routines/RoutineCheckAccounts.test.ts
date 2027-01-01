@@ -14,7 +14,7 @@ const services: Record<string, ConnectorStatus> = {
 describe("choosing the account a routine's checks read", () => {
   it("offers a row only for an app the checks read where the bot may use more than one active account", () => {
     expect(checkAccountRows(["calendar", "mail", "runs"], services, undefined, {})).toEqual([
-      { app: "gmail", label: "routines.accounts.mail", options: [{ id: "ca_a", label: "Sales" }, { id: "ca_b", label: "ada@example.com" }] },
+      { app: "gmail", label: "routines.accounts.mail", options: [{ id: "ca_a", label: "Sales" }, { id: "ca_b", label: "ada@example.com (ca_b)" }] },
       { app: "outlook", label: "routines.accounts.outlook", options: [{ id: "out_a", label: "out_a" }, { id: "out_b", label: "out_b" }] },
     ]);
     expect(checkAccountRows(["calendar", "runs"], services, undefined, {})).toEqual([]);
@@ -30,7 +30,10 @@ describe("choosing the account a routine's checks read", () => {
 
   it("tells two sign-ins of one address apart", () => {
     const gmail = { connected: true, accounts: ["ca_1", "ca_2"].map((id) => ({ id, name: "ada@example.com", status: "ACTIVE" })) };
-    expect(checkAccountRows(["mail"], { gmail }, undefined, {})[0]!.options).toEqual([{ id: "ca_1", label: "ada@example.com (ca_1)" }, { id: "ca_2", label: "ada@example.com (ca_2)" }]);
+    const both = [{ id: "ca_1", label: "ada@example.com (ca_1)" }, { id: "ca_2", label: "ada@example.com (ca_2)" }];
+    expect(checkAccountRows(["mail"], { gmail }, undefined, {})[0]!.options).toEqual(both);
+    gmail.accounts.push({ id: "ca_3", name: "ada@example.com", status: "EXPIRED" });
+    expect(checkAccountRows(["mail"], { gmail }, undefined, { gmail: "ca_3" })[0]!.options).toEqual([...both, { id: "ca_3", label: "ada@example.com (ca_3) (not available)" }]);
   });
 
   it("shows nothing before the connected apps are known", () => {

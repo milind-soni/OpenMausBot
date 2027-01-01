@@ -18,7 +18,7 @@ const NAME_MAX = 200;
  *  One that is no single readable line counts as none. */
 export function nameInApp(displayName: string | undefined): string | undefined {
   const name = displayName?.trim();
-  return name && name.length <= NAME_MAX && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) ? name : undefined;
+  return name && name.length <= NAME_MAX && /[^\p{C}\p{Z}]/u.test(name) && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) ? name : undefined;
 }
 
 export interface RevocableAccount {

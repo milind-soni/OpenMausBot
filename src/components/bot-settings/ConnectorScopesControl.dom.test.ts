@@ -48,8 +48,8 @@ describe("ConnectorScopesControl accounts", () => {
     const changes: unknown[] = [];
     render({ apps: { gmail: "read" }, accounts: { gmail: ["ca_work"] } }, (next) => changes.push(next));
     expect(box("work").checked).toBe(true);
-    expect(box("home").checked).toBe(false);
-    flushSync(() => box("home").click());
+    expect(box("home (ca_home)").checked).toBe(false);
+    flushSync(() => box("home (ca_home)").click());
     expect(changes).toEqual([{ apps: { gmail: "read" }, accounts: { gmail: ["ca_work", "ca_home"] } }]);
   });
 

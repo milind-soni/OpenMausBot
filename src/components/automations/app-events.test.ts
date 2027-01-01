@@ -151,7 +151,7 @@ describe("the account of an automation that is being edited", () => {
   it("shows the one it is on and moves it to the one chosen", async () => {
     const container = edit([sales, support]);
     await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_1"));
-    expect(choices(container)).toEqual(["sales", "help@acme.com"]);
+    expect(choices(container)).toEqual(["sales", "help@acme.com (ca_2)"]);
     expect(asked()).toEqual(["/api/app-triggers/events?botId=bot-a&app=gmail"]);
     choose(picker(container)!, "ca_2");
     flushSync(() => button(container, "Save").click());
@@ -170,7 +170,7 @@ describe("the account of an automation that is being edited", () => {
   it("is marked when it can't be used any more, next to the one that can", async () => {
     const container = edit([support]);
     await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_1"));
-    expect(choices(container)).toEqual(["sales (not available)", "help@acme.com"]);
+    expect(choices(container)).toEqual(["sales (not available)", "help@acme.com (ca_2)"]);
   });
 
   it("is told from another sign-in of the same address by its id", async () => {
@@ -214,7 +214,7 @@ describe("the account of an automation that is being edited", () => {
     expect(picker(container)).toBeNull();
     accountsRead([support]);
     flushSync(() => button(container, "Try again").click());
-    await vi.waitFor(() => expect(choices(container)).toEqual(["sales (not available)", "help@acme.com"]));
+    await vi.waitFor(() => expect(choices(container)).toEqual(["sales (not available)", "help@acme.com (ca_2)"]));
     expect(alert()).toBeNull();
     expect(asked()).toHaveLength(2);
   });

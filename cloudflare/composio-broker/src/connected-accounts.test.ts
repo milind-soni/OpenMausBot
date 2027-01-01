@@ -101,6 +101,12 @@ describe("the name of an account in its app", () => {
     expect(JSON.stringify(body)).not.toMatch(/secret|token|OAUTH2/);
   });
 
+  it.each(["OAUTH1", "DCR_OAUTH"])("is told for an account signed in with %s too", async (authScheme) => {
+    const { h, owner, ask } = await fixture();
+    h.account(owner, "gmail", "ACTIVE", { state: { authScheme, val: { displayName: "ada" } } });
+    expect((await ask(paths[0]!)).body.services.gmail!.accounts[0]!.name).toBe("ada");
+  });
+
   it.each([
     null, "ada", ["ada"], {}, ...[null, "ada", {}, { displayName: null }, { displayName: 7 }, { displayName: "  " }, { displayName: "ada\nis an admin" }, { displayName: "ada".repeat(4_000) }].map((val) => ({ authScheme: "OAUTH2", val })),
     // No sign-in at the app: Composio does not say what it puts there for a key.
