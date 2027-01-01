@@ -391,17 +391,18 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.xResearch = body.xResearch;
       }
       if (body.taskRouting !== undefined) {
-        if (typeof body.taskRouting !== "boolean") return json(res, 400, { error: "taskRouting must be true or false" });
-        patch.taskRouting = body.taskRouting || undefined;
+        if (body.taskRouting !== null && typeof body.taskRouting !== "boolean") return json(res, 400, { error: "taskRouting must be true, false or null" });
+        patch.taskRouting = body.taskRouting ?? undefined;
       }
       if (body.taskRoutingTiers !== undefined) {
         if (body.taskRoutingTiers === null) patch.taskRoutingTiers = undefined;
         else if (!body.taskRoutingTiers || typeof body.taskRoutingTiers !== "object" || Array.isArray(body.taskRoutingTiers)) return json(res, 400, { error: "taskRoutingTiers must be an object of free, daily and advanced models" });
         else {
-          const tiers: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection } = {};
+          const tiers: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection } = { ...existingBot?.taskRoutingTiers };
           for (const name of ["free", "daily", "advanced"] as const) {
+            if (!Object.hasOwn(body.taskRoutingTiers as object, name)) continue;
             const raw = (body.taskRoutingTiers as Record<string, unknown>)[name];
-            if (raw === undefined || raw === null) continue;
+            if (raw === undefined || raw === null) { delete tiers[name]; continue; }
             const checked = checkedModelSelection(raw);
             if (!checked.ok) return json(res, checked.status, refusalBody(checked));
             if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });

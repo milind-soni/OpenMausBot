@@ -59,6 +59,13 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       says: ({ enabled, backup }) => (enabled && backup ? `Set ${backup.instanceId} / ${backup.model} as the default backup for bots without their own backup list` : "Turn off automatic recovery"),
     }),
     section({
+      id: "ai.taskRoutingDefaults", label: "Auto routing defaults", help: "The free, daily and advanced models, and whether Auto is on, for every bot that has not set its own. Ids come from list_models.", where: "routing",
+      synonyms: ["task routing", "auto routing", "free model", "daily model", "advanced model", "routing defaults"],
+      value: F.taskRoutingDefaults.unwrap(), allowed: '{"enabled"?:true|false,"free"?,"daily"?,"advanced"?:{"instanceId","model"}} from list_models; omit a tier to leave it empty',
+      current: () => cfg().taskRoutingDefaults ?? {}, patch: (taskRoutingDefaults) => ({ taskRoutingDefaults }),
+      says: (defaults) => `Set Auto routing defaults${defaults.enabled === true ? " with Auto on" : defaults.enabled === false ? " with Auto off" : ""}`,
+    }),
+    section({
       id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms and sorts the inbox (Jev, OpenRouter or the person's custom endpoint). Its keys, and a custom endpoint's address, are set only in Settings.", where: "routing",
       synonyms: ["decision", "extraction", "routing", "who answers", "jev", "openrouter", "workers ai", "cloudflare", "custom endpoint", "system one"],
       // Security: a decider endpoint's address is where its saved key goes, so only the person sets it.

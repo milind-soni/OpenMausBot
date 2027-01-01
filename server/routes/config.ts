@@ -245,6 +245,15 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         const checked = checkedModelSelection(patch.defaultModelSelection);
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));
       }
+      if (patch.taskRoutingDefaults) {
+        for (const name of ["free", "daily", "advanced"] as const) {
+          const raw = patch.taskRoutingDefaults[name];
+          if (!raw) continue;
+          const checked = checkedModelSelection(raw);
+          if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+          patch.taskRoutingDefaults[name] = checked.selection;
+        }
+      }
       if (patch.automaticRecovery?.enabled) {
         const checked = checkedModelSelection(patch.automaticRecovery.backup, undefined, true);
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));

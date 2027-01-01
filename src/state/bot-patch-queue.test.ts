@@ -161,6 +161,7 @@ describe("bot patch queue", () => {
         return bot({
           ...patch,
           imageModelSelection: patch.imageModelSelection ?? undefined,
+          taskRouting: patch.taskRouting ?? undefined,
           computer: patch.computer ?? undefined,
           connectorTools: patch.connectorTools ?? undefined,
           connectorScopes: patch.connectorScopes ?? undefined,
@@ -507,4 +508,6 @@ it("blocks a send if clearing the advanced tier did not save", () => {
   expect(taskRoutingSaved(previous, expected)).toBe(false);
   expect(taskRoutingSaved(bot({ taskRouting: true }), expected)).toBe(true);
   expect(taskRoutingSaved(bot(), expected)).toBe(false);
+  expect(taskRoutingSaved(bot({ taskRouting: false }), bot({ taskRouting: false }))).toBe(true);
+  expect(taskRoutingSaved(bot(), bot({ taskRouting: false }))).toBe(false);
 });

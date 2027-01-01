@@ -2,7 +2,7 @@ import type { Bot, BotAnnouncement } from "./store";
 import { relayLink } from "../lib/relay-server";
 
 export function taskRoutingSaved(saved: BotAnnouncement, expected: Bot): boolean {
-  return Boolean(saved.taskRouting) === Boolean(expected.taskRouting) &&
+  return (saved.taskRouting ?? null) === (expected.taskRouting ?? null) &&
     (["free", "daily", "advanced"] as const).every(name => {
       const a = saved.taskRoutingTiers?.[name], b = expected.taskRoutingTiers?.[name];
       return a?.instanceId === b?.instanceId && a?.model === b?.model && a?.effort === b?.effort && a?.variant === b?.variant;
@@ -42,7 +42,6 @@ export type BotUpdatePatch = Partial<
     | "mayCallPhone"
     | "voiceNoteEveryReply"
     | "xResearch"
-    | "taskRouting"
     | "taskRoutingTiers"
     | "teamFilesEdit"
     | "toolsOff"
@@ -67,6 +66,7 @@ export type BotUpdatePatch = Partial<
 > & {
   computer?: Bot["computer"] | null;
   imageModelSelection?: Bot["imageModelSelection"] | null;
+  taskRouting?: Bot["taskRouting"] | null;
   connectorTools?: Bot["connectorTools"] | null;
   connectorScopes?: Bot["connectorScopes"] | null;
   phoneApps?: Bot["phoneApps"] | null;
@@ -85,11 +85,12 @@ export type BotUpdatePatch = Partial<
 
 export type BotStatePatch = Omit<
   BotUpdatePatch,
-  "computer" | "imageModelSelection" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
+  "computer" | "imageModelSelection" | "taskRouting" | "connectorTools" | "connectorScopes" | "phoneApps" | "liveOverride" | "defaultBot" | "acknowledgeLocalAuto" | "applyToAllThreads" | "keepThreadModels" | "threadId" | "mainThreadChoice"
 > & {
   mainThreadId?: string;
   computer?: Bot["computer"];
   imageModelSelection?: Bot["imageModelSelection"];
+  taskRouting?: Bot["taskRouting"];
   connectorTools?: Bot["connectorTools"];
   connectorScopes?: Bot["connectorScopes"];
   phoneApps?: Bot["phoneApps"];
@@ -151,6 +152,7 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
     mainThreadChoice,
     computer,
     imageModelSelection,
+    taskRouting,
     connectorTools,
     connectorScopes,
     phoneApps,
@@ -163,6 +165,8 @@ const stateOverlay = (patch: BotUpdatePatch): BotStatePatch => {
   else if (computer !== undefined) normalized.computer = computer;
   if (imageModelSelection === null) normalized.imageModelSelection = undefined;
   else if (imageModelSelection !== undefined) normalized.imageModelSelection = imageModelSelection;
+  if (taskRouting === null) normalized.taskRouting = undefined;
+  else if (taskRouting !== undefined) normalized.taskRouting = taskRouting;
   if (defaultBot === null) normalized.defaultBot = undefined;
   else if (defaultBot !== undefined) normalized.defaultBot = defaultBot;
   if (connectorTools === null) normalized.connectorTools = undefined;

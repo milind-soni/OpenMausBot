@@ -26,6 +26,14 @@ export interface TaskRoutingTiers {
   advanced?: import("./wire.ts").ModelSelection;
 }
 
+/** App-wide Auto defaults. A bot follows each field until it sets its own. */
+export interface TaskRoutingDefaults {
+  enabled?: boolean;
+  free?: import("./wire.ts").ModelSelection;
+  daily?: import("./wire.ts").ModelSelection;
+  advanced?: import("./wire.ts").ModelSelection;
+}
+
 interface CatalogModel {
   vision: boolean;
   tools: boolean;
@@ -54,3 +62,20 @@ export function factsFor(
 }
 
 export const TASK_TIER_ORDER: readonly TaskTierName[] = ["free", "daily", "advanced"];
+
+const tierSelection = (value: import("./wire.ts").ModelSelection | null | undefined) =>
+  value && value.instanceId && value.model ? value : undefined;
+
+/** Bot override, then the app default, then empty. Auto is the bot's boolean when set, else the app default. */
+export function resolveTaskRouting(
+  bot: { taskRouting?: boolean | null; taskRoutingTiers?: { [K in TaskTierName]?: import("./wire.ts").ModelSelection | null } },
+  defaults?: TaskRoutingDefaults | null,
+): { enabled: boolean; tiers: TaskRoutingTiers } {
+  const enabled = typeof bot.taskRouting === "boolean" ? bot.taskRouting : defaults?.enabled === true;
+  const tiers: TaskRoutingTiers = {};
+  for (const name of TASK_TIER_ORDER) {
+    const selection = tierSelection(bot.taskRoutingTiers?.[name]) ?? tierSelection(defaults?.[name]);
+    if (selection) tiers[name] = selection;
+  }
+  return { enabled, tiers };
+}

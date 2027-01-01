@@ -93,6 +93,13 @@ describe("configuration boundaries", () => {
       expect(() => parseConfigPatch({ automaticRecovery: invalid })).toThrow("automaticRecovery");
     }
   });
+  it("saves Auto routing defaults that bots can follow", () => {
+    expect(parseStoredConfig({}).taskRoutingDefaults).toBeUndefined();
+    const taskRoutingDefaults = { enabled: true, free: { instanceId: "claude", model: "claude-haiku-4-5" }, daily: { instanceId: "claude", model: "claude-sonnet-5" } };
+    expect(parseConfigPatch({ taskRoutingDefaults }).taskRoutingDefaults).toEqual(taskRoutingDefaults);
+    expect(parseStoredConfig({ taskRoutingDefaults }).taskRoutingDefaults).toEqual(taskRoutingDefaults);
+    expect(() => parseConfigPatch({ taskRoutingDefaults: { enabled: "yes" } })).toThrow("taskRoutingDefaults");
+  });
   it("accepts shared user context, including clearing, without reloading providers", () => {
     const profile = { aboutMe: "I prefer short answers.\nMy time zone is Europe/Berlin." };
     expect(parseConfigPatch({ profile })).toEqual({ profile });
@@ -1053,6 +1060,7 @@ describe("saving the newer sections", () => {
       signIn: { admins: ["admin@example.com"] },
       defaultModelSelection: { instanceId: "codex", model: "fixture-model" },
       automaticRecovery: { enabled: false },
+      taskRoutingDefaults: { enabled: true, free: { instanceId: "claude", model: "claude-haiku-4-5" } },
       postTurnHook: { url: "https://hooks.example.test/usage" },
       cacheKeepWarm: { enabled: true, windowMinutes: 30 },
       newBotDefaults: { profile: { name: "Fixture Bot" } },
@@ -2073,6 +2081,18 @@ describe("credential env preference", () => {
     expect(cfg.xai?.key).toBe("file-xai");
     expect(cfg.tts?.key).toBe("file-tts");
     expect(cfg.imageGen?.key).toBe("file-image");
+  });
+
+  it("persists Auto routing defaults without changing unrelated settings", () => {
+    const path = join(DATA_DIR, "config.json");
+    writeFileSync(path, JSON.stringify({ profile: { name: "Ada" } }));
+    const taskRoutingDefaults = { enabled: true, free: { instanceId: "claude", model: "claude-haiku-4-5" }, advanced: { instanceId: "claude", model: "claude-opus-5" } };
+    saveConfig({ taskRoutingDefaults });
+    expect(loadConfig().taskRoutingDefaults).toEqual(taskRoutingDefaults);
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ profile: { name: "Ada" }, taskRoutingDefaults });
+    saveConfig({ taskRoutingDefaults: { enabled: false, daily: { instanceId: "claude", model: "claude-sonnet-5" } } });
+    expect(loadConfig().taskRoutingDefaults).toEqual({ enabled: false, daily: { instanceId: "claude", model: "claude-sonnet-5" } });
+    expect(loadConfig().profile).toEqual({ name: "Ada" });
   });
 
   it("persists a default selection without changing the fleet or unrelated settings", () => {

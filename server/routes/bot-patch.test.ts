@@ -163,6 +163,33 @@ describe("PATCH /api/bots/:id starter cards", () => {
   });
 });
 
+describe("PATCH /api/bots/:id task routing", () => {
+  const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { sessionModelSwitch: "in-session" } } } as unknown as ProviderInstance;
+  const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
+    const row = raw as ModelSelection;
+    return { ok: true, selection: { instanceId: row.instanceId, model: row.model } };
+  };
+
+  it("stores Auto off, follows again on null, and clears one tier without dropping the others", async () => {
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+      engineSwitchNeedsAsk: () => false,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { modelSelection: sonnet });
+
+    expect((await patch(bot.id, { taskRouting: false })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRouting).toBe(false);
+    expect((await patch(bot.id, { taskRouting: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRouting).toBeUndefined();
+
+    expect((await patch(bot.id, { taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "claude", model: "sonnet" } } })).status).toBe(200);
+    expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ daily: { instanceId: "claude", model: "sonnet" } });
+  });
+});
+
 describe("PATCH /api/bots/:id image model", () => {
   const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
     const row = raw as ModelSelection;
