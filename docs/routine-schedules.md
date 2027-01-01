@@ -326,6 +326,13 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
     first. A usage limit that says when it
     resets (Claude Code does) puts the run back for just after the reset, if
     that is within 12 hours.
+  - A run that posts in a room or works on a goal is never started again by
+    itself, because its message is already in the conversation. A room's bot with
+    a backup AI of its own answers on that one in the same run; a goal in a
+    bot's own chat does not move to a backup. When only you can fix the cause,
+    you get one notification in the same way. It is the routine's, so the
+    routine's bot decides whether you get it, and it names the bot that was
+    refused. The next scheduled run tries again.
   - The log says what happened ("Retried after the engine stalled ·
     Completed"), and each routine shows "N of M runs OK this week".
 - Existing one-time, daily/weekday and interval schedules are not migrated or

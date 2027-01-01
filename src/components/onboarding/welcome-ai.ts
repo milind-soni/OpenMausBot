@@ -10,9 +10,10 @@ type Answer = { ok?: boolean | null; error?: string; reason?: string } | undefin
 type Known = { state: AiTestState; error?: string; reason?: string };
 
 const keyOf = (instance: InstanceInfo) => `${instance.instanceId}\n${aiSignInKey(instance.snapshot)}`;
+/** The model a bot starts on with this AI. */
+export const aiModel = (instance: InstanceInfo) => instance.models.default.trim() || instance.models.options.find((option) => option.id.trim())?.id;
 /** As the new-bot default sees it: an AI that offers no model yet (OpenCode still listing them) can't run a bot. */
-export const aiRuns = (instance: InstanceInfo) =>
-  engineReady(instance) && Boolean(instance.models.default.trim() || instance.models.options.some((option) => option.id.trim()));
+export const aiRuns = (instance: InstanceInfo) => engineReady(instance) && Boolean(aiModel(instance));
 
 export type WelcomeAiNow = NonNullable<ReturnType<typeof welcomeAi<InstanceInfo>>> & {
   /** The plain reason its test failed, when it gave one (signed out, a used-up limit…). */

@@ -6,6 +6,7 @@ import { approvalModeFor, modelSwitchNeedsAsk } from "../shared/approval-mode.ts
 import { sameModelSelection } from "../shared/thread-model.ts";
 import type { QuotaSwitchCardData } from "../shared/wire.ts";
 import { recoveryCapabilityError } from "./automatic-recovery.ts";
+import { noticeFailure } from "./chat-notices.ts";
 import type { EngineAccess, ModelCatalog, ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import type { Coordinator } from "./coordinator.ts";
 import { readyToRun, selectDefaultModelSelection, type SelectableInstance } from "./default-model-selection.ts";
@@ -169,7 +170,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
   /** Moves the thread to `selection` and sends the person's message that hit the limit (or met a signed-out AI) again
    * there; the resend outcome once it switches, else why that AI cannot take it now. No await from the readiness check to the resend: the
    * gate, the switch and the resend see one state. */
-  const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean }, resetsAt?: number,
+  const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean; refused: boolean }, resetsAt?: number,
     scope: TakeoverScope = "engine"): Promise<Omit<SkippedBackup, "selection"> | { resent: Message | null }> => {
     const engines = deps.registry.instances();
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
@@ -204,7 +205,8 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
     } else if (!original) {
       notice(threadId, `switched to ${name}, but your message could not be found to send again. Send it again.`, false, false, { key: "chat.notice.backupMessageMissing", params: { name } });
     } else {
-      notice(threadId, `continuing on ${name} ${why}`, true, false, { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
+      const refused = build.refused ? noticeFailure("chat.notice.backupAccountRefused", { from: nameOf(current), to: name }) : null;
+      notice(threadId, refused?.message ?? `continuing on ${name} ${why}`, true, false, refused?.text ?? { key: scope === "signed-out" ? "chat.notice.backupContinuingSignedOut" : "chat.notice.backupContinuingLimit", params: { name, engine: nameOf(current) } });
       try {
         const receipt = await deps.resend(botId, threadId, original, original.replyToId ? store.messagesFor(threadId).find((message) => message.id === original.replyToId) : undefined, spokenLineFields(original.via, original.callId));
         return { resent: await receipt.dispatched ? original : null };
@@ -250,7 +252,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         tell(backups[0]);
         return null;
       }
-      const build = { threadId, stale: false, from, ran: false };
+      const build = { threadId, stale: false, from, ran: false, refused: scope === "signed-out" && flags?.accountRefused === true };
       building.add(build);
       try {
         await settled;

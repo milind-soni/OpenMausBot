@@ -70,6 +70,7 @@ function windowsKnownDirs(): string[] {
     join(home, ".bun", "bin"),
     join(home, ".deno", "bin"),
     join(home, "go", "bin"),
+    ...(sealedFixture() ? [] : [join(programFiles, "nodejs")]), // Node.js installer
     join(programFiles, "Docker", "Docker", "resources", "bin"), // Docker Desktop installer
     join(programFiles, "RedHat", "Podman"), // Podman installer, also run by Podman Desktop
   ];

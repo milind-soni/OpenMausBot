@@ -21,7 +21,7 @@ Use the same command next time. The first launch guides you through setup; later
 Use ↑/↓ and Enter to choose. Plain terminals show numbered choices instead.
 
 1. Choose ChatGPT/Codex, Claude Code, another listed AI, or an API service. With no account and no key, choose **OpenCode**: free models, no account needed. Existing supported connections are also listed.
-2. Sign in with the provider, or paste an API key into the hidden prompt. Setup asks before installing a missing Codex or Claude CLI. OpenCode has no sign-in: setup asks before downloading it (about 120 MB, into the data directory) and then reads its current model list. Codex also offers device-code sign-in for a remote terminal. API choices include OpenAI, OpenRouter, Groq, and other OpenAI-compatible endpoints.
+2. Sign in with the provider, or paste an API key into the hidden prompt. Setup asks before installing a missing Codex or Claude CLI. OpenCode has no sign-in: setup asks before downloading it (about 120 MB, into the data directory) and then reads its current model list. Codex also offers device-code sign-in for a remote terminal. API choices include OpenAI, OpenRouter, Groq, and other OpenAI-compatible endpoints. If the provider's answer can mean a wrong key, setup asks for the key again; if the key is right, press Enter to move on.
 3. Choose a model and save. An API connection asks permission to send a short test message, which the provider may charge for. Native CLI setup confirms sign-in; it does not test the chosen model with a message. Model access is checked when you send one.
 4. Optionally connect a phone, or choose **Skip for now**. Your AI setup is already saved before this step.
 

@@ -87,8 +87,8 @@ export interface ConfigStatus {
   /** Per-call ceiling (minutes) for a bot's MCP tools. Absent from servers
    * older than the setting; read it with mcpCallTimeoutMinutes(). */
   mcp?: { callTimeoutMinutes: number };
-  /** Workspace defaults for new bots; absent effort = no level is sent. */
-  newBots?: { effort?: EffortLevel };
+  /** Workspace defaults for new bots; absent effort = no level is sent. `instanceId`: the AI someone chose for them. */
+  newBots?: { effort?: EffortLevel; instanceId?: string };
   /** The engines the server itself runs or gives out: the helper, and the saved model for new bots. Ids only. */
   reliedOnEngines?: string[];
   /** This Cloud is on the Starter plan, as the Admin last said; absent or false otherwise. */
