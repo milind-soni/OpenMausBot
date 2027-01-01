@@ -25,6 +25,11 @@ export interface AntigravityManagedEntry {
   readonly info: Stats;
 }
 
+export type AntigravityManagedProbe =
+  | { readonly kind: "file"; readonly entry: AntigravityManagedEntry }
+  | { readonly kind: "missing" }
+  | { readonly kind: "unsafe" };
+
 export interface AntigravityConversationDb {
   readonly root: string;
   readonly segments: readonly string[];
@@ -74,6 +79,35 @@ export function sameAntigravityFile(
 }
 
 /**
+ * Walks `segments` below canonical `profileRoot`, distinguishing a confirmed missing path (`ENOENT` under verified
+ * symlink-free directories) from an unsafe path (symlink, wrong entry type, or realpath mismatch).
+ */
+export async function probeAntigravityManagedFile(
+  profileRoot: string,
+  segments: readonly string[],
+): Promise<AntigravityManagedProbe> {
+  if (segments.length === 0) return { kind: "unsafe" };
+  let current = profileRoot;
+  for (const [index, segment] of segments.entries()) {
+    current = join(current, segment);
+    const isLast = index === segments.length - 1;
+    let info: Stats;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? { kind: "missing" } : { kind: "unsafe" };
+    }
+    if (info.isSymbolicLink() || (isLast ? !info.isFile() : !info.isDirectory())) return { kind: "unsafe" };
+    if (isLast) {
+      return (await realpath(current).catch(() => undefined)) === current
+        ? { kind: "file", entry: { path: current, info } }
+        : { kind: "unsafe" };
+    }
+  }
+  return { kind: "unsafe" };
+}
+
+/**
  * Resolves a session's unlinked SQLite conversation database below `profileDirectory`. Returns `file: undefined` when
  * the database (or its conversation directory) does not exist yet, and `undefined` if any component is a link or wrong type.
  */
@@ -85,24 +119,9 @@ export async function locateAntigravityConversationDb(
   const root = await antigravityProfileRoot(profileDirectory);
   if (root === undefined) return undefined;
   const segments = [...ANTIGRAVITY_CONVERSATION_SEGMENTS, `${sessionId}.db`];
-  let current = root;
-  for (const [index, segment] of segments.entries()) {
-    current = join(current, segment);
-    const isLast = index === segments.length - 1;
-    let info: Stats;
-    try {
-      info = await lstat(current);
-    } catch (error) {
-      return (error as NodeJS.ErrnoException)?.code === "ENOENT" ? { root, segments, file: undefined } : undefined;
-    }
-    if (info.isSymbolicLink() || (isLast ? !info.isFile() : !info.isDirectory())) return undefined;
-    if (isLast) {
-      return (await realpath(current).catch(() => undefined)) === current
-        ? { root, segments, file: { path: current, info } }
-        : undefined;
-    }
-  }
-  return undefined;
+  const probed = await probeAntigravityManagedFile(root, segments);
+  if (probed.kind === "unsafe") return undefined;
+  return { root, segments, file: probed.kind === "file" ? probed.entry : undefined };
 }
 
 /**

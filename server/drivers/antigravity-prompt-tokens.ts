@@ -6,16 +6,16 @@
 //     and steps protobuf tags, token formulas, and union-find call deduplication).
 import type { DatabaseSync } from "node:sqlite";
 
-import type { PromptTokenUsage } from "./acp/prompt-usage.ts";
+import { promptTokenUsage, type PromptTokenUsage } from "./acp/prompt-usage.ts";
 import {
   ANTIGRAVITY_MAX_LOG_BYTES,
   ANTIGRAVITY_MAX_STEP_BYTES,
-  antigravityManagedPath,
   antigravityMaxRowId,
   antigravityTableColumns,
   decodeProtoFields,
   locateAntigravityConversationDb,
   openAntigravityDbReadOnly,
+  probeAntigravityManagedFile,
   protoBytes,
   protoNested,
   protoNumber,
@@ -41,6 +41,7 @@ export interface AntigravityUsageCandidate {
   readonly reasoning: number;
   readonly timestampMs: number | null;
   readonly isPrimary: boolean;
+  readonly source: "step" | "gen";
   readonly keys: readonly string[];
 }
 
@@ -64,6 +65,7 @@ function candidateFromUsage(
   usage: ProtoFields,
   timestampMs: number | null,
   isPrimary: boolean,
+  source: "step" | "gen",
 ): AntigravityUsageCandidate | null {
   const uncachedInput = protoNumber(usage, 2);
   const rawOutput = protoNumber(usage, 3);
@@ -79,7 +81,7 @@ function candidateFromUsage(
     const id = protoText(usage, field);
     if (id) keys.push(`${field}:${id}`);
   }
-  return { uncachedInput, cacheCreation, cachedInput, output, reasoning, timestampMs, isPrimary, keys };
+  return { uncachedInput, cacheCreation, cachedInput, output, reasoning, timestampMs, isPrimary, source, keys };
 }
 
 /** Decodes retry and primary usage records (retries first, then primary) from a single `gen_metadata.data` (`step = false`) or `steps.metadata` (`step = true`) blob. */
@@ -107,8 +109,9 @@ export function decodeAntigravityUsageBlob(bytes: Uint8Array, step: boolean): An
   const primary = protoBytes(data, step ? 9 : 4);
   if (primary !== undefined) usages.push({ usage: decodeProtoFields(primary.slice(), USAGE_FIELDS), isPrimary: true });
   const out: AntigravityUsageCandidate[] = [];
+  const source = step ? "step" : "gen";
   for (const { usage, isPrimary } of usages) {
-    const candidate = candidateFromUsage(usage, timestampMs, isPrimary);
+    const candidate = candidateFromUsage(usage, timestampMs, isPrimary, source);
     if (candidate !== null) out.push(candidate);
   }
   return out;
@@ -122,12 +125,14 @@ interface UsageGroup {
   reasoning: number;
   timestampMs: number | null;
   isPrimary: boolean;
+  stepOrder: number | null;
+  genOrder: number | null;
   parent: number;
   size: number;
   owner: number;
 }
 
-function mergeTimestamp(left: number | null, right: number | null): number | null {
+function mergeMax(left: number | null, right: number | null): number | null {
   if (left === null) return right;
   if (right === null) return left;
   return Math.max(left, right);
@@ -160,8 +165,10 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     target.cachedInput = Math.max(target.cachedInput, source.cachedInput);
     target.output = Math.max(target.output, source.output);
     target.reasoning = Math.max(target.reasoning, source.reasoning);
-    target.timestampMs = mergeTimestamp(target.timestampMs, source.timestampMs);
+    target.timestampMs = mergeMax(target.timestampMs, source.timestampMs);
     target.isPrimary = target.isPrimary || source.isPrimary;
+    target.stepOrder = mergeMax(target.stepOrder, source.stepOrder);
+    target.genOrder = mergeMax(target.genOrder, source.genOrder);
     target.owner = Math.min(target.owner, source.owner);
     target.size += source.size;
     source.parent = a;
@@ -177,6 +184,8 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
       reasoning: candidate.reasoning,
       timestampMs: candidate.timestampMs,
       isPrimary: candidate.isPrimary,
+      stepOrder: candidate.source === "step" ? index : null,
+      genOrder: candidate.source === "gen" ? index : null,
       parent: index,
       size: 1,
       owner: index,
@@ -192,13 +201,26 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     if (group.parent === index) deduplicated.push(group);
   }
   const allTimestamped = deduplicated.every((group) => group.timestampMs !== null);
-  deduplicated.sort(
-    (a, b) =>
-      (allTimestamped
-        ? (a.timestampMs! - b.timestampMs!) || (Number(a.isPrimary) - Number(b.isPrimary))
-        : 0) ||
-      (a.owner - b.owner),
-  );
+  const allInSteps = deduplicated.every((group) => group.stepOrder !== null);
+  const allInGen = deduplicated.every((group) => group.genOrder !== null);
+  let last: UsageGroup | undefined;
+  if (deduplicated.length === 1) {
+    last = deduplicated[0];
+  } else if (allTimestamped) {
+    deduplicated.sort(
+      (a, b) =>
+        (a.timestampMs! - b.timestampMs!) ||
+        (Number(a.isPrimary) - Number(b.isPrimary)) ||
+        (allInSteps ? a.stepOrder! - b.stepOrder! : allInGen ? a.genOrder! - b.genOrder! : a.owner - b.owner),
+    );
+    last = deduplicated.at(-1);
+  } else if (allInSteps) {
+    deduplicated.sort((a, b) => a.stepOrder! - b.stepOrder!);
+    last = deduplicated.at(-1);
+  } else if (allInGen) {
+    deduplicated.sort((a, b) => a.genOrder! - b.genOrder!);
+    last = deduplicated.at(-1);
+  }
   let input = 0;
   let cachedInput = 0;
   let output = 0;
@@ -210,7 +232,6 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     reasoning += call.reasoning;
   }
   if (input + output <= 0) return null;
-  const last = deduplicated.at(-1);
   const contextTokens = last ? last.uncachedInput + last.cacheCreation + last.cachedInput + last.output : 0;
   return {
     input,
@@ -261,13 +282,18 @@ type TurnReadOutcome =
   | { readonly kind: "empty" }
   | { readonly kind: "rows"; readonly tokens: AntigravityPromptTokens };
 
-function readTurnUsage(file: string, watermarks: SnapshotWatermarks): TurnReadOutcome {
+function readTurnUsage(file: string, watermarks: SnapshotWatermarks, allowUninitialized: boolean): TurnReadOutcome {
   return openAntigravityDbReadOnly(
     file,
     (db) => {
       const hasGen = antigravityTableColumns(db, "gen_metadata").has("data");
       const hasSteps = antigravityTableColumns(db, "steps").has("metadata");
-      if (!hasGen && !hasSteps) return { kind: "unsupported" };
+      if (!hasGen && !hasSteps) {
+        if (allowUninitialized && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' LIMIT 1").get() === undefined) {
+          return { kind: "empty" };
+        }
+        return { kind: "unsupported" };
+      }
       const candidates: AntigravityUsageCandidate[] = [];
       let remainingBytes = MAX_TURN_DECODE_BYTES;
       const scan = (table: "gen_metadata" | "steps", column: "data" | "metadata", afterRowId: number, step: boolean) => {
@@ -326,17 +352,24 @@ export async function watchAntigravityPromptTokens(
       }
     }
     let identity = located.file?.info;
-    return async () => {
+    const existedBefore = located.file !== undefined;
+    return async (result) => {
       try {
+        if (promptTokenUsage(result) !== null) return null;
         const attempts = Math.max(0, wait.times);
         for (let attempt = 0; attempt <= attempts; attempt++) {
           if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, wait.ms));
-          const after = await antigravityManagedPath(located.root, located.segments, "file").catch(() => undefined);
-          if (after === undefined || !sameAntigravityFile(identity, after.info) || after.info.size > ANTIGRAVITY_MAX_LOG_BYTES) {
+          const probed = await probeAntigravityManagedFile(located.root, located.segments);
+          if (probed.kind === "unsafe") return null;
+          if (probed.kind === "missing") {
+            if (identity !== undefined) return null;
+            continue;
+          }
+          if (!sameAntigravityFile(identity, probed.entry.info) || probed.entry.info.size > ANTIGRAVITY_MAX_LOG_BYTES) {
             return null;
           }
-          identity ??= after.info;
-          const outcome = readTurnUsage(after.path, watermarks);
+          identity ??= probed.entry.info;
+          const outcome = readTurnUsage(probed.entry.path, watermarks, !existedBefore);
           if (outcome.kind === "rows") return outcome.tokens;
           if (outcome.kind === "unsupported") return null;
         }

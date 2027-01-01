@@ -219,6 +219,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       reasoning: 20,
       timestampMs: 1_700_000_001_500,
       isPrimary: false,
+      source: "gen",
       keys: ["12:retry-1"],
     });
     // Primary: output = max(40, 30 + 25) = 55, reasoning = min(55, 30) = 30.
@@ -230,6 +231,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       reasoning: 30,
       timestampMs: 1_700_000_001_500,
       isPrimary: true,
+      source: "gen",
       keys: ["11:call-1"],
     });
     // Single row with retry + primary selects primary (100+50+200+55 = 405), not retry (100).
@@ -257,6 +259,7 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       reasoning: 0,
       timestampMs: 1_700_000_002_000,
       isPrimary: true,
+      source: "step",
       keys: ["7:step-call"],
     });
 
@@ -298,14 +301,32 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
 
     const summary = summarizeAntigravityUsage(candidates);
     // Group 1 max: uncached=150, cacheCreation=30, cached=0, output=25 -> input=180, output=25.
-    // Unkeyed 1: input=50, output=10. Unkeyed 2 (last): input=60, output=12 -> contextTokens=72.
+    // Unkeyed 1 (gen-only): input=50, output=10. Unkeyed 2 (steps-only): input=60, output=12.
+    // Without timestamps across disjoint tables, totals remain exact while ambiguous contextTokens is omitted.
     expect(summary).toEqual({
       input: 290,
       output: 47,
       cachedInput: 0,
-      contextTokens: 72,
     });
+    expect("contextTokens" in summary!).toBe(false);
     expect("reasoning" in summary!).toBe(false);
+  });
+
+  it("omits ambiguous contextTokens across untimestamped disjoint tables and orders shared-table calls by table order", () => {
+    const disjoint = summarizeAntigravityUsage([
+      ...decodeAntigravityUsageBlob(encodeStepMetadata({ uncachedInput: 800, rawOutput: 10, id11: "later-step" }), true),
+      ...decodeAntigravityUsageBlob(encodeGenMetadata({ uncachedInput: 100, rawOutput: 10, id11: "earlier-gen" }), false),
+    ]);
+    expect(disjoint).toEqual({ input: 900, output: 20, cachedInput: 0 });
+    expect("contextTokens" in disjoint!).toBe(false);
+
+    // Earlier gen-only call + later call present in both gen_metadata and steps: gen_metadata orders both calls.
+    const orderedByGen = summarizeAntigravityUsage([
+      ...decodeAntigravityUsageBlob(encodeStepMetadata({ uncachedInput: 800, rawOutput: 10, id11: "later-shared" }), true),
+      ...decodeAntigravityUsageBlob(encodeGenMetadata({ uncachedInput: 100, rawOutput: 10, id11: "earlier-gen" }), false),
+      ...decodeAntigravityUsageBlob(encodeGenMetadata({ uncachedInput: 800, rawOutput: 10, id11: "later-shared" }), false),
+    ]);
+    expect(orderedByGen).toEqual({ input: 900, output: 20, cachedInput: 0, contextTokens: 810 });
   });
 });
 
@@ -587,6 +608,62 @@ describe("watchAntigravityPromptTokens", () => {
     expect(await check({})).toBeNull();
   });
 
+  it("retries Turn-1 database creation while missing, and aborts immediately when a pinned DB vanishes or a path becomes unsafe", async () => {
+    const { directory, conversations } = makeProfile(false);
+    const delayedPath = join(conversations, "turn1-delayed.db");
+    const delayedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-delayed", { times: 4, ms: 15 });
+    setTimeout(() => {
+      mkdirSync(conversations, { recursive: true });
+      writeDb(delayedPath, {
+        genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 320, cachedInput: 80, rawOutput: 40, id11: "delayed-1" }) }],
+      });
+    }, 10);
+    expect(await delayedCheck({ stopReason: "end_turn" })).toEqual({
+      input: 400,
+      output: 40,
+      cachedInput: 80,
+      contextTokens: 440,
+    });
+
+    // Once a DB is pinned, deleting it mid-turn fails fast without sleeping through retries.
+    const removedPath = join(conversations, "removed-mid-turn.db");
+    writeDb(removedPath, { genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 10, rawOutput: 5 }) }] });
+    const removedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "removed-mid-turn", { times: 3, ms: 200 });
+    rmSync(removedPath);
+    const removedStart = Date.now();
+    expect(await removedCheck({ stopReason: "end_turn" })).toBeNull();
+    expect(Date.now() - removedStart).toBeLessThan(150);
+
+    // A wrong-type entry (directory where <sessionId>.db belongs) created mid-turn aborts immediately without sleeping.
+    const wrongTypeCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "dir-not-file", { times: 3, ms: 200 });
+    mkdirSync(join(conversations, "dir-not-file.db"), { recursive: true });
+    const wrongTypeStart = Date.now();
+    expect(await wrongTypeCheck({ stopReason: "end_turn" })).toBeNull();
+    expect(Date.now() - wrongTypeStart).toBeLessThan(150);
+
+    if (process.platform !== "win32") {
+      const peerPath = join(conversations, "delayed-peer.db");
+      writeDb(peerPath, { genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 500, rawOutput: 50 }) }] });
+      const linkedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "delayed-link", { times: 3, ms: 200 });
+      symlinkSync(peerPath, join(conversations, "delayed-link.db"));
+      const linkedStart = Date.now();
+      expect(await linkedCheck({ stopReason: "end_turn" })).toBeNull();
+      expect(Date.now() - linkedStart).toBeLessThan(150);
+    }
+  });
+
+  it("defers to inline promptTokenUsage(result) when present so SQLite does not emit a second report", async () => {
+    const { directory, conversations } = makeProfile();
+    const dbPath = join(conversations, "inline-wins.db");
+    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "inline-wins", NO_WAIT);
+    writeDb(dbPath, {
+      genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 900, rawOutput: 90, id11: "sqlite-call" }) }],
+    });
+    expect(await check({ stopReason: "end_turn", usage: { inputTokens: 123, outputTokens: 45 } })).toBeNull();
+    expect(await check({ stopReason: "end_turn", _meta: { inputTokens: 123, outputTokens: 45 } })).toBeNull();
+    expect(await check({ stopReason: "end_turn" })).toEqual({ input: 900, output: 90, cachedInput: 0, contextTokens: 990 });
+  });
+
   it("rejects invalid session IDs, missing GEMINI_HOME, mid-turn DB replacement, oversized DB/blobs, non-blobs, corrupt DB, and malformed protobuf", async () => {
     const { directory, conversations } = makeProfile();
 
@@ -864,5 +941,22 @@ describe("AntigravityDriver E2E promptTokens integration", () => {
     const t2Usage = recorder.events.filter((e) => e.type === "thread.token-usage.updated" && e.turnId === t2.turnId);
     expect(t2Usage).toHaveLength(1);
     expect(t2Usage[0]).toMatchObject({ input: 777, output: 88 });
+  }, 60_000);
+
+  it("keeps inline result usage authoritative when both inline usage and SQLite rows exist with different totals", async () => {
+    const sqliteCall = Buffer.from(
+      encodeGenMetadata({ uncachedInput: 900, cachedInput: 100, rawOutput: 95, id11: "sqlite-different" }),
+    ).toString("base64");
+
+    const { created, directory } = await createFixtureDriver("antigravity-tokens-e2e-inline", [
+      { genRows: [sqliteCall], resultUsage: { inputTokens: 210, outputTokens: 34, cachedReadTokens: 50 }, replyText: "inline-authoritative" },
+    ]);
+    const recorder = recordEvents(created.adapter);
+
+    const t1 = await created.adapter.sendTurn({ threadId: "t-inline", text: "hello", model: "gemini-3.8-flash", approvalMode: "full", cwd: directory });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === t1.turnId)).toMatchObject({ ok: true });
+    const t1Usage = recorder.events.filter((e) => e.type === "thread.token-usage.updated" && e.turnId === t1.turnId);
+    expect(t1Usage).toHaveLength(1);
+    expect(t1Usage[0]).toMatchObject({ input: 260, output: 34, cachedInput: 50 });
   }, 60_000);
 });
