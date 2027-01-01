@@ -9,7 +9,7 @@ const file = "contents/.github/cla-signatures.json";
 async function github(path, body, method = body ? "POST" : "GET") {
   const response = await fetch(`https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/${path}`, {
     method, redirect: "error", headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(20000),
+    ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000),
   });
   if (!response.ok) throw Object.assign(new Error(`GitHub ${method} ${path} failed (${response.status})`), { status: response.status });
   return response.json();
