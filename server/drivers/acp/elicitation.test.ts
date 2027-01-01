@@ -177,6 +177,16 @@ describe("ACP elicitation", () => {
     expect(r.sent[2]).toEqual({ jsonrpc: "2.0", id: 42, result: { action: { action: "cancel" } } });
   });
 
+  it.each(["auto", "timeout", "system"] as const)("handles %s for empty-form permissions", (source) => {
+    const r = rig(true);
+    r.open({ id: 49, method: "elicitation/create", params: { message: "Continue?", requestedSchema: { type: "object", properties: {} } } });
+    const opened = r.events[0] as Extract<RuntimeEvent, { type: "request.opened" }>;
+    const accepted = source === "auto";
+    expect(r.asks.get(opened.requestId!)!("allow", source)).toBe(accepted ? "allowed-once" : "rejected");
+    expect(r.sent[0].result).toEqual(accepted ? { action: "accept", content: {} } : { action: "cancel" });
+    expect(r.events.at(-1)).toMatchObject({ type: "request.resolved", source, behavior: accepted ? "allow" : "deny" });
+  });
+
   it("opens an explicit confirmation card for an empty-properties form", () => {
     const r = rig(true);
     expect(r.open({
