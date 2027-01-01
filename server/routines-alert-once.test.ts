@@ -64,6 +64,15 @@ function posted(_run: RoutineRun, messageId = "line-1") {
 }
 
 describe("pausing an automation after firing once", () => {
+  it("keeps pause after firing when only the scheduled bots change", () => {
+    const h = harness();
+    const routine = h.manager.create(routineInput({ pauseAfterFiring: true, sameConversation: false }));
+    h.manager.update(routine.id, { botIds: ["bot-a", "bot-b"] });
+    const saved = new RoutineManager(h.options).routineById(routine.id);
+    expect(saved?.botIds).toEqual(["bot-a", "bot-b"]);
+    expect(saved?.pauseAfterFiring).toBe(true);
+  });
+
   it("roundtrips the setting, defaults off, persists it, and keeps it only for recurring scheduled bot automations", () => {
     const h = harness();
     const plain = h.manager.create(routineInput({ name: "Default" }));

@@ -229,6 +229,7 @@ export function sanitizeRoutineUpdate(routine: Routine, patch: Partial<RoutineIn
     timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
     attachments: patch.attachments ?? routine.attachments,
     continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation,
+    pauseAfterFiring: Object.hasOwn(patch, "pauseAfterFiring") ? patch.pauseAfterFiring : routine.pauseAfterFiring,
     modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
     overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
     runOnStartup: patch.runOnStartup ?? routine.runOnStartup, misfire: Object.hasOwn(patch, "misfire") ? patch.misfire : routine.misfire, catchUpMaxMinutes: Object.hasOwn(patch, "catchUpMaxMinutes") ? patch.catchUpMaxMinutes : routine.catchUpMaxMinutes, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
