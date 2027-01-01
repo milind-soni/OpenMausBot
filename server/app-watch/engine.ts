@@ -38,6 +38,8 @@ export interface AppWatchEngine extends AppEventWatches, Pick<Presses, "serverPr
   accountsKnown(): void;
   /** Goes on with the accounts that were connected again. */
   goOn(): Promise<void>;
+  /** Whether a bot tells the person itself when this account cannot be read any more. */
+  tells(accountId: string): boolean;
   /** The person does not want to hear of any answer in this chat; `id` is on its quiet line. */
   stopFollowing(threadId: string, id: string): void;
   /** Once a minute. */
@@ -518,6 +520,10 @@ export function createAppWatch(deps: AppWatchDeps): AppWatchEngine {
     lost: lose,
 
     sent, toFollower, told, goOn,
+    tells(accountId) {
+      const row = deps.on() ? lostRow(accountId) : undefined;
+      return row !== undefined && "state" in row;
+    },
     stopFollowing, pressRecords: presses.pressRecords,
     accountsKnown() { if (deps.on()) takeSent(); },
     serverPress: (bot, threadId, messageId, action, auth) => offers.press(bot, threadId, messageId, action, auth) ?? presses.serverPress(bot, threadId, messageId, action, auth),

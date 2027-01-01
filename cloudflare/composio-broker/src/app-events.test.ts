@@ -907,7 +907,7 @@ describe("paid Cloud", () => {
     const owner = await h.install();
     const limit = h.env.SESSION_LIMITER.limit;
     let calls = 0;
-    h.env.SESSION_LIMITER.limit = async (options: { key: string }) => { calls += 1; return { success: false, key: options.key }; };
+    h.env.SESSION_LIMITER.limit = async () => { calls += 1; return { success: false }; };
     try {
       const refused = await h.call(owner, "/v1/installation/cloud", { method: "PUT", body: JSON.stringify({ grant: cloudGrant("omb-machine-1") }) });
       expect(refused.status).toBe(429);

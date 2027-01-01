@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { spokenConsent } from "../shared/call-consent.ts";
 import { LIVE_COPY, liveCardKind, liveStepLabel } from "../shared/live-approval.ts";
 import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTranscript, SpokenLines } from "../shared/live-call.ts";
+import { personWait } from "../shared/person-wait.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import type { LiveCallRecord, LiveCallState, LiveClient, LiveCodexProgressFrame, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { chatNotice } from "./chat-notices.ts";
@@ -831,7 +832,7 @@ export class LiveCallController {
   private onSetupCard(call: Call, message: Message): void {
     const { connector, secret, signIn } = message;
     const waiting = message.kind === "connector"
-      ? Boolean(connector && connector.status !== "connected" && !connector.dismissed && !connector.resumed)
+      ? personWait(message) !== null
       : message.kind === "signin"
         ? Boolean(signIn && signInWaits(signIn))
         : Boolean(secret && !secret.provided && !secret.dismissed && !secret.superseded && !secret.resumed);
