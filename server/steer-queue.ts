@@ -84,8 +84,11 @@ export function queuedPointed(payload: Pick<FollowupPayload, "pointedRefs" | "wo
  * whose request runs, where several people write), ahead of everyone else's too. Live enqueue and restore share this, so
  * the two orders cannot drift. */
 function insertQueuedItem(entry: QueueEntry, item: QueueEntry["items"][number], first?: boolean, aheadOfOthers?: string): void {
-  const ahead = item.modification ? entry.items.findIndex(other => !other.modification || other.queuedAt > item.queuedAt) : first ? entry.items.findIndex((other) => other.peerAsk !== undefined || other.unattended === true || other.queuedAt > item.queuedAt
-    || (aheadOfOthers !== undefined && other.sender?.id !== aheadOfOthers)) : -1;
+  const ahead = !first ? -1 : entry.items.findIndex(other => {
+    if (item.modification) return !other.modification || other.queuedAt > item.queuedAt;
+    return other.peerAsk !== undefined || other.unattended === true || other.queuedAt > item.queuedAt
+      || (aheadOfOthers !== undefined && other.sender?.id !== aheadOfOthers);
+  });
   if (ahead < 0) entry.items.push(item);
   else entry.items.splice(ahead, 0, item);
 }
@@ -180,11 +183,11 @@ export function queueSteeredMessage(
   };
   const placed: PlacedPayload = {
     ...item,
-    ...(options.first ? { first: true } : {}),
+    ...(options.first || item.modification ? { first: true } : {}),
     ...(options.aheadOfOthers !== undefined ? { aheadOfOthers: options.aheadOfOthers } : {}),
   };
   saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload: placed });
-  insertQueuedItem(entry, item, options.first, options.aheadOfOthers);
+  insertQueuedItem(entry, item, placed.first, placed.aheadOfOthers);
   queues.set(threadId, entry);
   changed();
   return { id, queuedAt: item.queuedAt };
