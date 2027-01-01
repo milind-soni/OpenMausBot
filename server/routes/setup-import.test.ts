@@ -13,7 +13,7 @@ import type { GrokConnector, GrokMove } from "../grok-link.ts";
 import { createMoveLink, moveAssetsFor, moveMcp } from "../grok-move-mcp.ts";
 import { json, readBody } from "../harness/http.ts";
 import { IMPORTED_SKILLS_DIR, importedSkillsFor } from "../imported-skills.ts";
-import { mcpLinkPlace } from "../mcp-link-place.ts";
+import { mcpLinkPlace, webMcpLinkEnabled } from "../mcp-link-place.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { thisMachine } from "../setup-import.ts";
 import { SessionRegistry, type SessionRecord } from "../sessions.ts";
@@ -50,12 +50,13 @@ const AUTH: Record<string, RequestAuth> = {
   cloudOwner: asSession(signedIn({}, "owner's browser")),
   guest: asSession(signedIn({ audience: "guest", scopes: ["client"] }, "a friend's phone")),
 };
-/** The link where index.ts puts it: on the desktop app's own server, on a personal My Cloud, or nowhere. */
+/** The link where index.ts puts it: on the desktop app's own server, on a personal My Cloud, on a self-hosted server, or nowhere. */
 const linkOn = (place: { desktopManaged?: boolean; cloudHome?: boolean; cloudPersonal?: boolean; hosted?: boolean }) => mcpLinkPlace({
   desktopManaged: false, cloudHome: false, cloudPersonal: false, hosted: false, ...place, hold: (start) => start(), brokerUrl: () => "https://broker.test",
 });
 const DESKTOP_LINK = linkOn({ desktopManaged: true });
 const CLOUD_LINK = linkOn({ cloudHome: true, cloudPersonal: true });
+const SELF_HOSTED_LINK = linkOn({});
 
 /** A fixture home with one skill and one MCP server; never the real one. */
 function fixtureHome() {
@@ -168,17 +169,45 @@ describe("the setup import routes", () => {
     expect(calls).toEqual(["look 0", "connect", "look 0", "look 1", "taken 1", "end"]);
   });
 
-  it("keeps a link only on the desktop app's own server and a personal My Cloud, as index.ts places it", () => {
+  it("keeps a link on the desktop app's own server, a personal My Cloud, and a self-hosted server, as index.ts places it", () => {
     expect(linkOn({ cloudHome: true }), "a team's Cloud").toBeUndefined();
     expect(linkOn({ cloudHome: true, cloudPersonal: true, hosted: true }), "a hosted server").toBeUndefined();
     expect(linkOn({ desktopManaged: true, hosted: true }), "a hosted desktop").toBeUndefined();
-    expect(linkOn({}), "openmausbot serve").toBeUndefined();
+    expect(linkOn({ hosted: true }), "a hosted non-desktop server").toBeUndefined();
     expect(linkOn({ desktopManaged: true, cloudHome: true }), "a Cloud the desktop app started").toBeUndefined();
+    expect(linkOn({}), "openmausbot serve").toBeDefined();
+    expect(webMcpLinkEnabled({ desktopManaged: false, cloudHome: false, hosted: false }), "self-hosted web UI").toBe(true);
+    expect(webMcpLinkEnabled({ desktopManaged: true, cloudHome: false, hosted: false }), "desktop web UI").toBe(false);
+    expect(webMcpLinkEnabled({ desktopManaged: false, cloudHome: true, hosted: false }), "Cloud home").toBe(false);
+    expect(webMcpLinkEnabled({ desktopManaged: false, cloudHome: false, hosted: true }), "hosted server").toBe(false);
     let held = 0;
-    for (const place of [{ desktopManaged: true }, { cloudHome: true, cloudPersonal: true }]) {
+    for (const place of [{ desktopManaged: true }, { cloudHome: true, cloudPersonal: true }, {}]) {
       mcpLinkPlace({ desktopManaged: false, cloudHome: false, cloudPersonal: false, hosted: false, ...place, hold: () => { held += 1; }, brokerUrl: () => "" })?.hold?.(() => {}, () => {});
     }
-    expect(held, "both go quiet while a move freezes them").toBe(2);
+    expect(held, "all three go quiet while a move freezes them").toBe(3);
+  });
+
+  it("on a self-hosted server, gives the link only to a signed-in admin session and refuses loopback, service, and guest callers", async () => {
+    const { move, calls } = fakeGrokMove();
+    const selfHosted = await serve({ local: false, link: SELF_HOSTED_LINK, grokMove: move });
+    const connector = "/api/setup-import/grok/connector";
+    for (const auth of ["owner", "service", "guest"]) {
+      for (const method of ["GET", "POST", "DELETE"]) {
+        expect((await selfHosted.call(method, connector, { auth, ...(method === "POST" ? { body: {} } : {}) })).status, `${auth} ${method}`).toBe(403);
+      }
+    }
+    expect((await selfHosted.call("GET", "/api/setup-import/grok", { auth: "cloudOwner" })).status).toBe(403);
+    expect((await selfHosted.call("GET", "/api/setup-import", { auth: "cloudOwner" })).status).toBe(403);
+    const looked = await selfHosted.call("GET", connector, { auth: "cloudOwner" });
+    expect(looked.status).toBe(200);
+    expect(await looked.json()).toEqual({ available: true, arrived: [], assets: [], handoffs: [] });
+    const created = await selfHosted.call("POST", connector, { auth: "cloudOwner", body: {} });
+    expect(created.status).toBe(200);
+    expect(((await created.json()) as GrokConnector).link).toEqual({ url: "https://broker.test/mcp/move/key", reach: "connected" });
+    const ended = await selfHosted.call("DELETE", connector, { auth: "cloudOwner" });
+    expect(ended.status).toBe(200);
+    expect(((await ended.json()) as GrokConnector).link).toBeUndefined();
+    expect(calls).toEqual(["look 0", "connect", "end"]);
   });
 
   it("on My Cloud, gives the link to the owner's session only and takes over a moved computer's link, or says why not", async () => {

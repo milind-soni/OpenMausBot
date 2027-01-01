@@ -31,6 +31,7 @@
   "server/doctor-quick-check.worker.ts",
   "server/doctor/types.ts",
   "server/drivers/acp/stdio-write-guard.cjs",
+  "server/drivers/acp/support.ts",
   "server/drivers/agents-proxy.ts",
   "server/drivers/chatgpt-plan-token-command.ts",
   "server/drivers/copilot/bridge.ts",

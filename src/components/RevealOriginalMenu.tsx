@@ -8,6 +8,7 @@ import { Copy, FolderOpen } from "lucide-react";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { useCopyFeedback } from "@/lib/copy-text";
+import { openFolderBridge, openHostFolder } from "@/lib/open-host-folder";
 import { MENU_ITEM, MENU_NOTE, MENU_SEPARATOR, MENU_SHEET } from "./menu-recipe";
 
 const REVEALABLE_PATH = /^(?:\/(?!\/)|[a-zA-Z]:[\\/])/;
@@ -27,17 +28,7 @@ type OpenFolder = NonNullable<NonNullable<Window["ogb"]>["openFolder"]>;
 
 /** Opens a linked folder in Finder or Explorer on the desktop app that holds it; false lets the caller fall back. */
 export async function openLinkedFolder(folderPath: string, open: OpenFolder | undefined = openFolderBridge()): Promise<boolean> {
-  if (!open || !REVEALABLE_PATH.test(folderPath)) return false;
-  try {
-    return await open(folderPath) === "opened";
-  } catch {
-    return false;
-  }
-}
-
-function openFolderBridge(): OpenFolder | undefined {
-  const ogb = typeof window === "undefined" ? undefined : window.ogb;
-  return ogb?.remoteClient?.active ? undefined : ogb?.openFolder;
+  return (await openHostFolder(folderPath, open)) === "opened";
 }
 
 export function canRevealOriginal(source: string | undefined, reveal: Reveal | undefined = revealBridge()): source is string {

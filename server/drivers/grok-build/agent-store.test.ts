@@ -1,9 +1,12 @@
 // Concurrency, legacy migration, and corrupt-checkpoint recovery tests for Grok Build isolated agent stores.
 import { spawn } from "node:child_process";
+import * as syncFs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import * as fs from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import * as timers from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JsonlLocalAgentStore, type LocalAgentStore, type SDKAgent } from "@cursor/sdk";
@@ -22,6 +25,10 @@ import {
   type GrokBuildStore,
 } from "./agent-store.ts";
 import { GrokBuildDriver } from "./driver.ts";
+
+vi.mock("node:fs", async (original) => ({ ...await original<typeof import("node:fs")>() }));
+vi.mock("node:fs/promises", async (original) => ({ ...await original<typeof import("node:fs/promises")>() }));
+vi.mock("node:timers/promises", async (original) => ({ ...await original<typeof import("node:timers/promises")>() }));
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENT_STORE_URL = pathToFileURL(join(HERE, "agent-store.ts")).href;
@@ -43,6 +50,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   recorder?.stop();
   await instance?.dispose();
   instance = undefined;
@@ -125,6 +133,213 @@ function makeFakeAgent(agentId: string, model = "composer-2.5"): SDKAgent {
     },
   } as unknown as SDKAgent;
 }
+
+function errno(code: string) {
+  return Object.assign(new Error(code), { code });
+}
+
+describe("Grok Build store file contention", () => {
+  const stale = JSON.stringify({ pid: process.pid, token: "orphan" });
+  const acquire = (timeoutMs?: number) => withDirectoryLock(scratch, async () => "held", { timeoutMs });
+  let lock: string;
+  let reap: string;
+
+  beforeEach(() => {
+    lock = join(scratch, ".lock");
+    reap = join(scratch, ".lock.reap");
+    vi.spyOn(timers, "setTimeout").mockResolvedValue(undefined);
+  });
+
+  describe.each([
+    ["writeFile", ".lock.reap"], ["readFile", ".lock.reap"], ["stat", ".lock.reap"],
+    ["unlink", ".lock.reap"], ["readFile", ".lock"], ["unlink", ".lock"],
+  ] as const)("%s on %s", (operation, file) => {
+    it.each([
+      ["win32", "EPERM"], ["win32", "EACCES"], ["win32", "EBUSY"], ["win32", "ENOSPC"],
+      ["linux", "EPERM"], ["linux", "EACCES"], ["linux", "EBUSY"],
+    ] as const)("handles %s %s without disturbing the lock or leaking the guard", async (platform, code) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      const failure = errno(code);
+      const staleGuard = file === ".lock.reap" && operation !== "writeFile";
+      writeFileSync(lock, stale);
+      if (staleGuard) writeFileSync(reap, stale);
+      const { writeFile, readFile, stat } = fs;
+      const writes = vi.spyOn(fs, "writeFile");
+      switch (operation) {
+        case "writeFile": writes.mockImplementationOnce(writeFile).mockRejectedValueOnce(failure); break;
+        case "stat": vi.spyOn(fs, "stat").mockImplementationOnce(stat).mockRejectedValueOnce(failure); break;
+        case "readFile": vi.spyOn(fs, "readFile").mockImplementationOnce(readFile).mockRejectedValueOnce(failure); break;
+        case "unlink": vi.spyOn(fs, "unlink").mockRejectedValueOnce(failure); break;
+      }
+
+      const retry = platform === "win32" && code !== "ENOSPC";
+      const backoff = new Error("waiting to retry");
+      vi.mocked(timers.setTimeout).mockRejectedValueOnce(backoff);
+      await expect(acquire()).rejects.toBe(retry ? backoff : failure);
+      expect(timers.setTimeout).toHaveBeenCalledTimes(retry ? 1 : 0);
+      expect(readFileSync(lock, "utf8")).toBe(stale);
+      expect(existsSync(reap)).toBe(staleGuard);
+
+      if (!retry) return;
+      if (operation === "writeFile") {
+        const [path, failedGuard] = writes.mock.calls[1]!;
+        expect(path).toBe(reap);
+        writeFileSync(lock, String(failedGuard));
+      }
+      vi.mocked(timers.setTimeout).mockRejectedValue(new Error("lock still owned"));
+      if (staleGuard) vi.mocked(timers.setTimeout).mockResolvedValueOnce(undefined);
+      await expect(acquire()).resolves.toBe("held");
+      expect(existsSync(lock)).toBe(false);
+      expect(existsSync(reap)).toBe(false);
+    });
+  });
+
+  it("does not reclaim a lock replaced between inspection and acquiring the guard", async () => {
+    const replacement = JSON.stringify({ pid: process.pid, token: "other owner" });
+    writeFileSync(lock, stale);
+    const { writeFile } = fs;
+    vi.spyOn(fs, "writeFile").mockImplementationOnce(writeFile).mockImplementationOnce(async (...args) => {
+      await writeFile(...args);
+      writeFileSync(lock, replacement);
+    });
+    await expect(acquire(0)).rejects.toThrow("Timed out waiting for agent store lock");
+    expect(readFileSync(lock, "utf8")).toBe(replacement);
+    expect(existsSync(reap)).toBe(false);
+  });
+
+  it.each([".lock", ".lock.reap"])("keeps the %s token live throughout a busy release", async (file) => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const { unlink } = fs;
+    const unlinks = vi.spyOn(fs, "unlink");
+    if (file === ".lock.reap") {
+      writeFileSync(lock, stale);
+      unlinks.mockImplementationOnce(unlink);
+    }
+    unlinks.mockRejectedValueOnce(errno("EBUSY"));
+    const other = join(scratch, "observer");
+    mkdirSync(other);
+    const observedLock = join(other, ".lock");
+    vi.mocked(timers.setTimeout).mockImplementationOnce(async () => {
+      writeFileSync(observedLock, readFileSync(join(scratch, file)));
+      await expect(withDirectoryLock(other, async () => {}, { timeoutMs: 0 })).rejects.toThrow("Timed out");
+    });
+    await expect(acquire()).resolves.toBe("held");
+    expect(existsSync(observedLock)).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(reap)).toBe(false);
+  });
+
+  it("rechecks ownership on each busy unlink and lets the next waiter in immediately", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const reads = vi.spyOn(fs, "readFile");
+    const unlinks = vi.spyOn(fs, "unlink").mockRejectedValueOnce(errno("EBUSY")).mockRejectedValueOnce(errno("EPERM"));
+    await expect(acquire()).resolves.toBe("held");
+    expect(unlinks).toHaveBeenCalledTimes(3);
+    expect(reads).toHaveBeenCalledTimes(3);
+    expect(existsSync(lock)).toBe(false);
+    await expect(acquire(0)).resolves.toBe("held");
+    expect(timers.setTimeout).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a new owner's lock intact after a sharing violation", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    vi.spyOn(fs, "readFile").mockRejectedValueOnce(errno("EACCES"));
+    const unlinks = vi.spyOn(fs, "unlink").mockImplementationOnce(async () => {
+      writeFileSync(lock, stale);
+      throw errno("EBUSY");
+    });
+    await acquire();
+    expect(unlinks).toHaveBeenCalledTimes(1);
+    expect(readFileSync(lock, "utf8")).toBe(stale);
+  });
+
+  it("gives up after ten busy unlocks and retires the token", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const unlinks = vi.spyOn(fs, "unlink").mockRejectedValue(errno("EBUSY"));
+    await expect(acquire()).resolves.toBe("held");
+    expect(unlinks).toHaveBeenCalledTimes(10);
+    expect(timers.setTimeout).toHaveBeenCalledTimes(9);
+    unlinks.mockRestore();
+    vi.mocked(timers.setTimeout).mockRejectedValue(new Error("token leaked"));
+    await expect(acquire()).resolves.toBe("held");
+  });
+
+  it("times out when each existing lock disappears during inspection", async () => {
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    writeFileSync(lock, stale);
+    const reads = vi.spyOn(fs, "readFile").mockImplementation(async () => {
+      now += 25;
+      if (reads.mock.calls.length > 2) throw new Error("retried past deadline");
+      throw errno("ENOENT");
+    });
+    await expect(acquire(50)).rejects.toThrow("Timed out waiting for agent store lock");
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(timers.setTimeout).not.toHaveBeenCalled();
+  });
+
+  it.each(["missing directory", "reclaimed lock", "backoff"])("checks the deadline after %s", async (step) => {
+    let now = Date.now();
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    if (step === "missing directory") vi.spyOn(fs, "writeFile").mockRejectedValueOnce(errno("ENOENT"));
+    if (step === "reclaimed lock") writeFileSync(lock, stale);
+    if (step === "backoff") {
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      vi.spyOn(fs, "writeFile").mockRejectedValueOnce(errno("EBUSY"));
+      vi.mocked(timers.setTimeout).mockImplementationOnce(async () => { now += 50; });
+    }
+    await expect(acquire(step === "backoff" ? 50 : 0)).rejects.toThrow("Timed out waiting for agent store lock");
+    expect(existsSync(lock)).toBe(false);
+  });
+});
+
+describe("Grok Build migration commit", () => {
+  const agent = { agentId: "legacy", cwd: "original", status: "idle", createdAt: 1, updatedAt: 1 } as const;
+  const resume = () => prepareResumeStore({ JsonlLocalAgentStore }, scratch, agent.agentId).then(asLocalStore);
+
+  beforeEach(async () => {
+    await new JsonlLocalAgentStore(scratch).agents.create({ agent });
+    vi.spyOn(timers, "setTimeout").mockResolvedValue(undefined);
+  });
+
+  it("retries a busy Windows directory twice and publishes the staged agent", async () => {
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const rename = vi.spyOn(fs, "rename").mockRejectedValueOnce(errno("EPERM")).mockRejectedValueOnce(errno("EPERM"));
+    const store = await resume();
+    expect(rename).toHaveBeenCalledTimes(3);
+    expect(existsSync(rename.mock.calls[0]![0])).toBe(false);
+    expect(await store.agents.get({ agentId: agent.agentId })).toMatchObject(agent);
+  });
+
+  describe.each([["win32", "EPERM"], ["linux", "EEXIST"], ["linux", "ENOTEMPTY"]] as const)("%s %s", (platform, code) => {
+    it("rejects an incomplete destination even if staging cleanup is busy", async () => {
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      const dir = agentStoreDir(scratch, agent.agentId);
+      mkdirSync(dir, { recursive: true });
+      if (code !== "EEXIST") writeFileSync(join(dir, "runs.ndjson"), "");
+      const failure = errno(code);
+      const rename = vi.spyOn(fs, "rename").mockRejectedValue(failure);
+      vi.spyOn(syncFs, "rmSync").mockImplementationOnce(() => { throw errno("EBUSY"); });
+      await expect(resume()).rejects.toBe(failure);
+      expect(rename).toHaveBeenCalledTimes(platform === "win32" ? 8 : 1);
+      expect(existsSync(join(dir, "agents.ndjson"))).toBe(false);
+    });
+
+    it("reads the concurrent winner even if staging cleanup is busy", async () => {
+      vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      const rename = vi.spyOn(fs, "rename").mockImplementationOnce(async (_, destination) => {
+        await new JsonlLocalAgentStore(String(destination)).agents.create({ agent: { ...agent, cwd: "winner" } });
+        throw errno(code);
+      });
+      const cleanup = vi.spyOn(syncFs, "rmSync").mockImplementationOnce(() => { throw errno("EBUSY"); });
+      const store = await resume();
+      expect(rename).toHaveBeenCalledTimes(1);
+      expect(cleanup).toHaveBeenCalledWith(rename.mock.calls[0]![0], { recursive: true, force: true });
+      expect(cleanup).toHaveBeenCalledTimes(platform === "win32" ? 2 : 1);
+      expect(await store.agents.get({ agentId: agent.agentId })).toMatchObject({ cwd: "winner" });
+    });
+  });
+});
 
 describe("Grok Build isolated agent store", () => {
   it("isolates concurrent child processes writing distinct agents without corrupting any store", async () => {

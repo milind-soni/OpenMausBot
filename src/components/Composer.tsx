@@ -431,7 +431,7 @@ export function Composer({
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
-  const sendStops = !group && (steerSupport === "no" || queuedNeedStop), offered = canSteerQueued ? (sendStops ? "stop" : canSteer ? "steer" : null) : null;
+  const sendStops = !group && (steerSupport === "no" || (canSteer && queuedNeedStop)), offered = canSteerQueued ? (sendStops ? "stop" : canSteer ? "steer" : null) : null;
   // Steer turns into "Stop and send" under the pointer once the messages it took are gone: the second click of a double click stops nothing.
   const offer = useRef({ kind: offered, stopSince: 0 });
   useEffect(() => { offer.current = { kind: offered, stopSince: offered === "stop" && offer.current.kind === "steer" ? Date.now() : 0 }; }, [offered]);

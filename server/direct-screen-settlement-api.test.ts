@@ -33,6 +33,13 @@ describe.skipIf(process.platform === "win32")("direct final-screen settlement", 
   };
   const bot = async () => (await api("GET", "/api/bots")).body.bots.find((item: any) => item.id === botId);
   const gate = (name: string) => writeFileSync(join(fixture, name), "ready");
+  const openPage = async (token: string) => {
+    const { status, body } = await api("POST", "/api/internal/browser/mcp", {
+      method: "tools/call", params: { name: "agent_browser_open", arguments: { url: "https://example.com" } },
+    }, token);
+    expect(status).toBe(200);
+    expect(body.result.isError, JSON.stringify(body.result.content)).not.toBe(true);
+  };
   const beginCapture = async () => {
     expect((await api("POST", `/api/bots/${botId}/messages`, { text: "FIRST_SCREEN", threadId })).status).toBe(202);
     await expect.poll(() => existsSync(join(fixture, "provider.json")), { timeout: 10_000 }).toBe(true);
@@ -161,9 +168,7 @@ describe.skipIf(process.platform === "win32")("direct final-screen settlement", 
     expect((await api("POST", `/api/bots/${botId}/messages`, { text: "LOOKUP_ONLY", threadId })).status).toBe(202);
     await expect.poll(() => existsSync(join(fixture, "provider.json")), { timeout: 10_000 }).toBe(true);
     const dump = JSON.parse(readFileSync(join(fixture, "provider.json"), "utf8"));
-    expect((await api("POST", "/api/internal/browser/mcp", {
-      method: "tools/call", params: { name: "agent_browser_open", arguments: { url: "https://example.com" } },
-    }, dump.mcpConfig.mcpServers.browser.env.OMB_MCP_TOKEN_BROWSER)).status).toBe(200);
+    await openPage(dump.mcpConfig.mcpServers.browser.env.OMB_MCP_TOKEN_BROWSER);
     gate("tools.gate");
     await events.until((candidate) => candidate.kind === "screen" && candidate.threadId === threadId, 15_000);
     gate("finish.gate");
@@ -182,9 +187,7 @@ describe.skipIf(process.platform === "win32")("direct final-screen settlement", 
     expect((await api("POST", `/api/bots/${botId}/messages`, { text: "LOOKUP_ONLY", threadId })).status).toBe(202);
     await expect.poll(() => existsSync(join(fixture, "provider.json")), { timeout: 10_000 }).toBe(true);
     const dump = JSON.parse(readFileSync(join(fixture, "provider.json"), "utf8"));
-    expect((await api("POST", "/api/internal/browser/mcp", {
-      method: "tools/call", params: { name: "agent_browser_open", arguments: { url: "https://example.com" } },
-    }, dump.mcpConfig.mcpServers.browser.env.OMB_MCP_TOKEN_BROWSER)).status).toBe(200);
+    await openPage(dump.mcpConfig.mcpServers.browser.env.OMB_MCP_TOKEN_BROWSER);
     await new Promise((resolve) => setTimeout(resolve, 7_000));
     expect(pictures()).toBe(0);
     const watcher = await openSse(`${session.info.url}/api/events`);

@@ -33,6 +33,13 @@ public-only SOCKS5 proxy for HTML previews and the Linux listener-ownership
 scan of its preview port scanner, Copyright 2026 T3 Tools Inc., used under the
 MIT License (third_party/t3-code/LICENSE).
 
+Antigravity per-turn SQLite token telemetry
+(server/drivers/antigravity-sqlite.ts,
+server/drivers/antigravity-prompt-tokens.ts) adapts T3 Code's Antigravity
+profile path proof, protobuf wire decoder, SQLite conversation usage reader,
+and call deduplication, Copyright 2026 T3 Tools Inc., used under the MIT
+License (third_party/t3-code/LICENSE).
+
 The updatable model manifest (server/model-manifest/) adapts the model manifest
 cache and schema of an MIT-licensed project, Copyright 2026 T3 Tools Inc., used
 under the MIT License (third_party/t3-code/LICENSE).

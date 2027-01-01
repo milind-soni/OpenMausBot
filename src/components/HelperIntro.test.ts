@@ -162,6 +162,12 @@ describe("in the chat (Simple mode)", () => {
     expect(host.querySelector("[data-goa-example]")).toBeNull();
   });
 
+  it("keeps its one card when the bot brings cards of its own", async () => {
+    f.state = { ...f.state, bots: [{ ...maus(), starters: [{ title: "Mine", start: "Go" }] }] };
+    await show();
+    expect([...host.querySelectorAll("[data-starter]")].map((node) => node.getAttribute("data-starter"))).toEqual(["compare"]);
+  });
+
   it("tells a User the team's owner connects the AI, even under a follow-up written before it knew to", async () => {
     const dana = { email: "dana@acme.test", name: "Dana", role: "member", you: true as const };
     const olive = { email: "olive@acme.test", name: "Olive", role: "owner" };

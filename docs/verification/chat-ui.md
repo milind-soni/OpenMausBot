@@ -278,6 +278,17 @@ fake Codex app-server, and `FAKE_CODEX_COMMAND`, `FAKE_CODEX_COMMAND_OUTPUT`
 script its command. A bot moved to the `codex` instance then shows `last
 output just now` and the command's last two lines in the card.
 
+A tool call that has run for two minutes is named on the line with its time, in both
+modes ("Working in Linear · still running, 10 min"), and that takes the place of the
+silence below: Claude Code reports a running tool every 30 seconds, so its turn never
+goes silent. The time spent waiting for the person's answer or for a computer is not
+counted. The calls below never return until the release file exists:
+
+```sh
+FAKE_CLAUDE_TOOL_CALLS='[{"name":"mcp__linear__list_issues","input":{"team":"x"},"ok":true,"hold":true,"release":"/tmp/omb-release"}]' \
+node --experimental-strip-types scripts/control-omb.ts ui launch --mode happy
+```
+
 When the turn has sent nothing at all for two minutes, the line says so in both
 modes ("nothing new for 3 min"), counted from its last frame, never from before
 the turn. It says nothing while no turn has started (a room waiting for a member

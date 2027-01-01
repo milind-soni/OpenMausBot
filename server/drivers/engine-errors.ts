@@ -25,7 +25,7 @@ export const usageLimitWait = (status: number | null | undefined, waitMs: number
 export type EngineFailureKind = "credits" | "usage_limit" | "rate_limit" | "overloaded" | "server" | "tool_schema" | "tool_count" | "image_content" | "model_no_route" | "refused";
 
 /** A provider refusing for want of credit or payment, in its own words (402 is read from the status). */
-const OUT_OF_CREDITS = /\bpayment required\b|\binsufficient (?:account )?(?:funds|balance|credits?)\b|\b(?:credit|account) balance is too low\b|\bout of credits?\b|\bno credits? (?:left|remaining)\b|\bused all (?:available |of (?:your|its) )?credits\b/i;
+const OUT_OF_CREDITS = /\bpayment required\b|\binsufficient (?:account )?(?:funds|balance|credits?)\b|\b(?:credit|account) balance is too low\b|\bout of credits?\b|\bno credits? (?:left|remaining)\b|\bused all (?:available |of (?:your|its) )?credits\b|(?<!\b(?:if|when|once|unless|whether|in case)\s+(?:your\s+|the\s+|its\s+)?)\bprepaid (?:balance|credits?) (?:is |are )?(?:used up|empty|exhausted|depleted|insufficient)\b/i;
 
 /** A provider refusing a tool's parameters schema: Moonshot's "tools.function.parameters is not a valid moonshot flavored
  * json schema, details: <At path 'root': schema exceeds maximum allowed size>", OpenAI's "Invalid schema for function

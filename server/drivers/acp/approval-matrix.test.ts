@@ -105,10 +105,10 @@ describe("remaining ACP approval mappings", () => {
         }
         if (driver === DroidAgentDriver) {
           const settings = JSON.parse(readFileSync(`${dump}.config.json`, "utf8"));
-          expect(settings).toEqual(expect.arrayContaining([{
+          expect(settings.findLast((call: { method: string }) => call.method === "session/set_mode")).toEqual({
             method: "session/set_mode",
             params: { sessionId: "fake-acp-session", modeId: approvalMode === "full" ? "auto-high" : "normal" },
-          }]));
+          });
         }
         expect(await instance.adapter.respondToRequest("approval-matrix-thread", opened.requestId!, { behavior: "deny" }))
           .toBe("rejected");

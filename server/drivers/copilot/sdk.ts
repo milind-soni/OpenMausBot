@@ -16,7 +16,7 @@ const STOP_TIMEOUT_MS = 5_000;
 
 /** Why Copilot refused, for the driver to put into words. */
 export type CopilotFailure =
-  | "old_cli" | "new_cli" | "missing_cli" | "bad_settings" | "signed_out" | "account_refused" | "usage_limit" | "rate_limit"
+  | "old_cli" | "new_cli" | "missing_cli" | "bad_settings" | "signed_out" | "login_refused" | "account_refused" | "usage_limit" | "rate_limit"
   | "session_missing" | "policy" | "timed_out" | "other";
 
 export class BridgeError extends Error {

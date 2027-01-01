@@ -55,6 +55,8 @@ export const DEFAULT_COMPANION_CONTROL_PLANE_URL = "https://accounts.openmausbot
 const DEFAULT_HEALTH_CACHE_MS = 30_000;
 const DEFAULT_AUTO_RETRY_BASE_MS = 10 * 60_000;
 const DEFAULT_AUTO_RETRY_MAX_MS = 6 * 60 * 60_000;
+/** The first retry after a request that timed out, as a share of the base; every later one waits the usual time. */
+const TIMED_OUT_FIRST_RETRY = 0.1;
 const DEFAULT_ENDPOINT_CHECK_INTERVAL_MS = 15 * 60_000;
 const DEFAULT_FIRST_ENDPOINT_CHECK_MS = 2 * 60_000;
 // The hour covers installing the phone app after the QR shows; the random spread keeps release waves inside Cloudflare's API budget.
@@ -184,7 +186,7 @@ export function createCompanionAccountService({
     cancelAutoRetry();
     const backoff = Math.min(
       autoRetryMaxMs,
-      autoRetryBaseMs * 2 ** Math.min(autoRetryAttempt, 20),
+      autoRetryBaseMs * (error.timedOut && autoRetryAttempt === 0 ? TIMED_OUT_FIRST_RETRY : 2 ** Math.min(autoRetryAttempt, 20)),
     );
     const jittered = Math.round(backoff * (0.8 + 0.4 * random()));
     const delay = Math.min(autoRetryMaxMs, Math.max(jittered, error.retryAfterMs ?? 0));
@@ -211,8 +213,8 @@ export function createCompanionAccountService({
       try {
         await client.health();
         healthy = true;
-      } catch {
-        healthy = false;
+      } catch (error) {
+        healthy = error.timedOut === true;
       }
       lastHealthCheck = now();
       return healthy;

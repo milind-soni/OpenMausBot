@@ -4,7 +4,9 @@ import { CdpBrowser, type BrowserOptions } from "./cdp/browser.ts";
 import { loopbackPage, openOwnPage } from "./chrome/calibrate.ts";
 import type { Identity } from "./cdp/identity.ts";
 import { webSocketTransport } from "./cdp/transport.ts";
+import type { BrowserGpuMode } from "./config.ts";
 import { fitPage, pageLimit, type BrowserMode, type HostKind, type ScreenSpec } from "./chrome/flags.ts";
+import { resolveChromeGpu, type LinuxGpuDevices } from "./chrome/gpu.ts";
 import { ChromeLaunchError, launchChrome, type ChromeProcess, type LaunchOptions } from "./chrome/launch.ts";
 import { clearSingleton, staleSingletonLock, type ProcessRegistry } from "./chrome/processes.ts";
 import { languageList } from "./chrome/wrapper.ts";
@@ -100,6 +102,10 @@ export interface LocalBackendOptions {
   display?: (key: string) => Promise<DesktopDisplay | null>;
   /** Chrome could not start on its display, so it was started headless instead; `reason` is what Chrome said. */
   displayFailed?: (reason: string) => void;
+  /** Hardware GPU acceleration preference on Linux; off when omitted. */
+  gpu?: () => BrowserGpuMode;
+  /** Detects accessible Linux GPU devices; tests pass a fake. */
+  detectGpu?: () => LinuxGpuDevices;
 }
 
 /** Chrome did not start on its private display. */
@@ -120,6 +126,7 @@ export class LocalBackend implements Backend {
   readonly kind = "local" as const;
   readonly caps = LOCAL_CAPS;
   readonly #options: LocalBackendOptions;
+  #lastGpuWarning: string | null = null;
 
   constructor(options: LocalBackendOptions) {
     this.#options = options;
@@ -163,6 +170,13 @@ export class LocalBackend implements Backend {
     const screen = headless ? await options.screen() : null;
     const limit = screen ? pageLimit(screen, platform) : null;
     const viewport = fitPage(request.viewport, limit);
+    const gpu = resolveChromeGpu(options.gpu?.() ?? "off", platform, options.detectGpu);
+    if (gpu.warning && gpu.warning !== this.#lastGpuWarning) {
+      this.#lastGpuWarning = gpu.warning;
+      options.log?.(gpu.warning);
+    } else if (!gpu.warning) {
+      this.#lastGpuWarning = null;
+    }
     const chrome: ChromeProcess = await (options.launch ?? launchChrome)({
       executablePath: binary.path,
       userDataDir: dir,
@@ -174,6 +188,7 @@ export class LocalBackend implements Backend {
       locale,
       egressPort,
       sandbox: options.sandbox ?? true,
+      gpu: gpu.backend,
       startUrl: request.fresh || created ? "about:blank" : null,
       viewport,
       timezone: options.timezone?.() ?? null,

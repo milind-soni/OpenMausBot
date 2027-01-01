@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDownUp, Check, ChevronsDownUp, ChevronsUpDown, Eye, PanelLeft, PanelLeftOpen, RotateCcw, SlidersHorizontal, X } from "lucide-react";
+import { ArrowDownUp, Check, ChevronsDownUp, ChevronsUpDown, Eye, MessagesSquare, PanelLeft, PanelLeftOpen, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 
 import { setEdgePin } from "@/lib/edge-pull";
 import { groupDisplayName } from "@/lib/group-name";
@@ -7,7 +7,8 @@ import { t } from "@/lib/i18n";
 import { isSidebarToggle } from "@/lib/keyboard-shortcuts";
 import type { LocaleKey } from "@/locales";
 import { setSidebarDensity, type SidebarDensity } from "@/lib/sidebar-preferences";
-import { DEFAULT_SIDEBAR_VIEW, setSidebarView, sortSidebar, useSidebarView, type SidebarShow, type SidebarSort } from "@/lib/sidebar-view";
+import { DEFAULT_SIDEBAR_VIEW, setSidebarView, sortSidebar, useSidebarView, type SidebarShow, type SidebarSort, type SidebarThreadSort } from "@/lib/sidebar-view";
+import { useShowThreads } from "@/lib/thread-preferences";
 import type { AppState, Bot, Group } from "@/state/store";
 
 import { sidebarBotStatus, sidebarGroupActivityTasks } from "./SidebarBotActivity";
@@ -18,6 +19,7 @@ type Layout = "comfortable" | "compact" | "icons" | "hidden";
 
 const LAYOUT_LABEL = { comfortable: "sidebar.view.comfortable", compact: "sidebar.view.compact", icons: "sidebar.view.icons", hidden: "sidebar.view.hide" } satisfies Record<Layout, LocaleKey>;
 const SORT_LABEL = { manual: "sidebar.view.sortManual", recent: "sidebar.view.sortRecent", name: "sidebar.view.sortName" } satisfies Record<SidebarSort, LocaleKey>;
+const THREAD_SORT_LABEL = { recent: "sidebar.view.sortThreadsRecent", created: "sidebar.view.sortThreadsCreated", unread: "sidebar.view.sortThreadsUnread" } satisfies Record<SidebarThreadSort, LocaleKey>;
 const SHOW_LABEL = { all: "sidebar.view.all", working: "sidebar.view.working", waiting: "sidebar.view.waiting" } satisfies Record<SidebarShow, LocaleKey>;
 
 export function useSidebarToggleKey(enabled: boolean, toggle: () => void) {
@@ -74,6 +76,7 @@ export function SidebarViewMenu({ viewing, density, focus, phone, canHide, force
   iconSize: number;
 }) {
   const { view, show, setShow } = viewing;
+  const showThreads = useShowThreads();
   const layout: Layout = density === "icons" ? "icons" : view.compact ? "compact" : "comfortable";
   const sizes: Layout[] = phone ? ["comfortable", "compact"] : forced ? ["icons"] : ["comfortable", "compact", "icons"];
   const layouts: Layout[] = canHide && !phone ? [...sizes, "hidden"] : sizes;
@@ -98,6 +101,11 @@ export function SidebarViewMenu({ viewing, density, focus, phone, canHide, force
       submenu: (["manual", "recent", "name"] as const).map((sort) => choice(`sort-${sort}`, t(SORT_LABEL[sort]), view.sort === sort,
         () => setSidebarView({ sort }), sort === "manual" ? t("sidebar.view.sortManualNote") : undefined)),
     },
+    // A bot's conversations are listed under it only with threads shown, in a list and not in the avatar column.
+    ...(showThreads && density !== "icons" ? [{
+      key: "threads", label: t("sidebar.view.sortThreads"), value: t(THREAD_SORT_LABEL[view.threads]), icon: <MessagesSquare />, onSelect: () => {},
+      submenu: (["recent", "created", "unread"] as const).map((sort) => choice(`threads-${sort}`, t(THREAD_SORT_LABEL[sort]), view.threads === sort, () => setSidebarView({ threads: sort }))),
+    }] : []),
     ...(density === "icons" ? [] : [{
       key: "show", label: t("sidebar.view.filter"), value: shownLabel, icon: <Eye />, onSelect: () => {},
       submenu: (["all", "unread", "working", "waiting"] as const).map((name) => choice(`show-${name}`,

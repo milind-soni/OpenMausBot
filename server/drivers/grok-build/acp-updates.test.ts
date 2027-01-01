@@ -1,12 +1,95 @@
 import { describe, expect, it, vi } from "vitest";
-import type { ToolCall } from "@cursor/sdk";
+import type { NestedTaskUpdate, ToolCall } from "@cursor/sdk";
 import { interactionUpdates, promptUsage, streamMessageUpdates } from "./acp-updates.ts";
 import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
 import { promptMessage, sdkMcpServers } from "./agent-host.ts";
 
 const call = (value: unknown) => value as ToolCall;
+const nested = (taskUpdate: NestedTaskUpdate) =>
+  interactionUpdates({ type: "tool-call-delta", callId: "task-1", modelCallId: "m", taskUpdate });
+
+describe("Grok Build task updates", () => {
+  it.each([
+    { description: "Look up names", subagentType: { name: "Helper", kind: "search" }, title: "Look up names" },
+    { description: "", subagentType: { name: "Helper", kind: "search" }, title: "Helper" },
+    { description: "", subagentType: { name: "", kind: "search" }, title: "search" },
+    { description: "", subagentType: { kind: "unspecified" }, title: "task" },
+  ])("tags both ends of a task titled $title, including queued runs", ({ description, subagentType, title }) => {
+    const args = { description, subagentType, prompt: "Find names" };
+    const toolCall = call({ type: "task", args });
+    const message = { type: "tool_call", agent_id: "a", run_id: "r", call_id: "c", name: "task", args } as const;
+    const tagged = { toolCallId: "c", title, _meta: { grokBuild: { toolType: "task" } } };
+    const start = { ...tagged, sessionUpdate: "tool_call", rawInput: args, kind: "think", status: "in_progress" };
+    const end = { ...tagged, sessionUpdate: "tool_call_update", status: "completed", rawOutput: null };
+    expect(interactionUpdates({ type: "tool-call-started", callId: "c", modelCallId: "m", toolCall })).toEqual([start]);
+    expect(interactionUpdates({ type: "tool-call-completed", callId: "c", modelCallId: "m", toolCall })).toEqual([end]);
+    expect(streamMessageUpdates({ ...message, status: "running" })).toEqual([start]);
+    expect(streamMessageUpdates({ ...message, status: "error" })).toEqual([{ ...end, status: "failed" }]);
+  });
+
+  it("keeps the parent call active without forwarding file text or reasoning", () => {
+    const frame = (subagentUpdate: unknown) => [{
+      sessionUpdate: "tool_call_update", toolCallId: "task-1", _meta: { grokBuild: { subagentUpdate } },
+    }];
+    expect(nested({ type: "text-delta", text: "Checking" })).toEqual(frame({ kind: "text", text: "Checking" }));
+    expect(nested({ type: "thinking-delta", text: "private thoughts" })).toEqual(frame({ kind: "heartbeat" }));
+    const write = { type: "write", args: { path: "draft", fileText: "private" } };
+    const result = { status: "error", error: { message: "no" } };
+    expect(nested({ type: "tool-call-started", callId: "w", modelCallId: "child", toolCall: call(write) }))
+      .toEqual(frame({ kind: "tool_started", callId: "w", title: "write draft", rawInput: { path: "draft", bytes: 7 } }));
+    expect(nested({ type: "tool-call-completed", callId: "w", modelCallId: "child", toolCall: call({ ...write, result }) }))
+      .toEqual(frame({ kind: "tool_completed", callId: "w", title: "write draft", ok: false, rawOutput: result }));
+  });
+
+  it("ignores empty, partial and bookkeeping deltas", () => {
+    const ignored: NestedTaskUpdate[] = [
+      { type: "text-delta", text: "" },
+      { type: "partial-tool-call", callId: "w", modelCallId: "child", toolCall: call({ type: "write", args: {} }) },
+      { type: "thinking-completed", thinkingDurationMs: 40 },
+      { type: "step-started", stepId: 1 },
+      { type: "step-completed", stepId: 1, stepDurationMs: 80 },
+      { type: "tool-requests-listed", callCount: 1 },
+    ];
+    expect(ignored.flatMap(nested)).toEqual([]);
+  });
+});
 
 describe("Grok Build updates as ACP", () => {
+  it("streams partial writes without starting a second tool or copying file text into rawInput", () => {
+    const part = { type: "partial-tool-call", callId: "w", modelCallId: "m" } as const;
+    const args = { path: "/a", fileText: "café" };
+    const toolCall = call({ type: "write", args });
+    const [update] = interactionUpdates({ ...part, toolCall });
+    expect(update).toMatchObject({ sessionUpdate: "tool_call_update", toolCallId: "w", kind: "edit",
+      content: [{ type: "diff", path: "/a", oldText: null, newText: "café" }] });
+    expect(update).not.toHaveProperty("status");
+    const [started] = interactionUpdates({ ...part, type: "tool-call-started", toolCall });
+    expect(started?.content).toEqual(update?.content);
+    expect(started?.rawInput).toEqual({ path: "/a", bytes: 5 });
+    expect(interactionUpdates({ ...part, toolCall: call({ type: "write" }) })).toEqual([]);
+    expect(interactionUpdates({ ...part, toolCall: call({ type: "write", args: { path: "/a" } }) })[0]).not.toHaveProperty("content");
+  });
+
+  it("keeps empty replacements and omits diffs when only the edit path is known or arguments were truncated", () => {
+    const edit = (args: object) => interactionUpdates({ type: "tool-call-started", callId: "e", modelCallId: "m", toolCall: call({ type: "edit", args }) })[0];
+    expect(edit({ path: "/x", oldText: "gone", newText: "" })?.content)
+      .toEqual([{ type: "diff", path: "/x", oldText: "gone", newText: "" }]);
+    expect(edit({ path: "/x" })).not.toHaveProperty("content");
+    const queued = { type: "tool_call", agent_id: "a", run_id: "r", call_id: "w", name: "write", status: "running" } as const;
+    expect(streamMessageUpdates(queued)[0]).not.toHaveProperty("content");
+    expect(streamMessageUpdates({ ...queued, args: { path: "/x", fileText: "..." }, truncated: { args: true } })[0]).not.toHaveProperty("content");
+  });
+
+  it("reports compaction status without disclosing the summary or announcing a failed compaction as complete", () => {
+    const queued = { type: "summary", agent_id: "a", run_id: "r" } as const;
+    for (const status of ["running", "completed", "error"] as const) {
+      const updates = interactionUpdates(status === "running" ? { type: "summary-started" } : { type: "summary-completed", failed: status === "error" });
+      expect(updates).toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: status } } }]);
+      expect(streamMessageUpdates({ ...queued, status })).toEqual(updates);
+    }
+    expect(interactionUpdates({ type: "summary", summary: "private" })).toEqual([]);
+  });
+
   it("names a shell call by its command and keeps the command for the person's card", () => {
     const [started] = interactionUpdates({ type: "tool-call-started", callId: "c1", modelCallId: "m", toolCall: call({ type: "shell", args: { command: "ls -la", workingDirectory: "/w" } }) });
     expect(started).toEqual({ sessionUpdate: "tool_call", toolCallId: "c1", title: "ls -la", kind: "execute", status: "in_progress", rawInput: { command: "ls -la", cwd: "/w" } });
@@ -93,9 +176,81 @@ describe("Grok Build account", () => {
     ]);
   });
 
+  it("projects only picker metadata and prefers live windows over manifest estimates", async () => {
+    const items = [
+      { id: "auto-smart", parameters: [{ id: "optimize_for", values: [{ value: "cost" }, { value: "balanced" }] }] },
+      { id: "plus", variants: [{ params: [{ id: "context", value: "256k" }, { id: "reasoning_effort", value: "high" }] }] },
+      { id: "unknown-window", variants: [{ params: [{ id: "context", value: "full" }] }] },
+    ];
+    const models = await readGrokBuildModels("key_x", async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ items }) }));
+    expect(catalogFromModels(models, { default: "plus", options: [
+      { id: "plus", label: "Plus", contextWindow: 500_000 },
+      { id: "unknown-window", label: "Unknown", contextWindow: 128_000 },
+    ] })).toEqual({ default: "plus", options: [
+      { id: "auto-smart", label: "auto-smart", variants: [{ id: "cost", label: "Cost" }, { id: "balanced", label: "Balance" }] },
+      { id: "plus", label: "plus", contextWindow: 256_000 },
+      { id: "unknown-window", label: "unknown-window", contextWindow: 128_000 },
+    ] });
+  });
+
   it("says a refused key is a sign-out", async () => {
     const fetch = vi.fn(async () => ({ ok: false, status: 401, text: async () => "{}" }));
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });
+  });
+
+  it.each([
+    [403, { error: { message: "[plan_required] Upgrade to Pro." } }, true],
+    [403, { message: "Cloud Agent is not available for free users." }, true],
+    [403, { code: "CUSTOM_MESSAGE", message: "Not available for free users" }, false],
+    [403, { code: "PRO_USER_ONLY", message: "This model is not included in your weekly usage" }, false],
+    [401, { error: { code: "plan_required", message: "[plan_required]" } }, false],
+    [402, { message: "Not available for free users" }, false],
+    [429, { message: "[plan_required]" }, false],
+    [503, { code: "plan_required" }, false],
+  ] as const)("reads the plan verdict from HTTP %i and %j", async (status, body, planRequired) => {
+    const fetch = async () => ({ ok: false, status, text: async () => JSON.stringify(body) });
+    await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ status, planRequired, signedOut: status === 401 });
+  });
+
+  it("keeps a bounded, single-line account reason without the key or other body fields", async () => {
+    const message = "  [plan_required]\n\tUpgrade.\u0000 key_test_echo " + "x".repeat(2_000);
+    const fetch = async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ error: { message }, extra: "private" }) });
+    const error: unknown = await readGrokBuildModels("key_test_echo", fetch).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GrokBuildAccountError);
+    const reason = (error as GrokBuildAccountError).message;
+    expect(reason).toMatch(/^\[plan_required\] Upgrade\./);
+    expect(reason).not.toMatch(/key_test_echo|private|\p{Cc}/u);
+    expect(reason.length).toBeLessThanOrEqual(512);
+    const secret = "crsr_secret_token_1234567890abcdef1234567890abcdef";
+    for (const echoed of [
+      " ".repeat(100) + "a".repeat(420) + " " + secret,
+      secret + " " + "b".repeat(480) + " " + secret,
+    ]) {
+      const shiftedFetch = async () => ({ ok: false, status: 403, text: async () => JSON.stringify({ error: { code: " ", message: echoed } }) });
+      const shifted: unknown = await readGrokBuildModels(secret, shiftedFetch).catch((e: unknown) => e);
+      expect(shifted).toBeInstanceOf(GrokBuildAccountError);
+      expect((shifted as GrokBuildAccountError).code).toBeUndefined();
+      expect((shifted as GrokBuildAccountError).message).not.toContain("crsr_secret_token_");
+    }
+    const thirdParty = "a".repeat(500) + " ghp_1234567890abcdef1234567890abcdef1234";
+    const thirdPartyErr: unknown = await readGrokBuildModels(secret, async () => ({
+      ok: false, status: 403, text: async () => JSON.stringify({ error: { message: thirdParty } }),
+    })).catch((e: unknown) => e);
+    expect(thirdPartyErr).toBeInstanceOf(GrokBuildAccountError);
+    expect((thirdPartyErr as GrokBuildAccountError).message).not.toContain("ghp_");
+    expect((thirdPartyErr as GrokBuildAccountError).message.length).toBeLessThanOrEqual(512);
+    const pem = "Error: -----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----";
+    const pemErr: unknown = await readGrokBuildModels(secret, async () => ({
+      ok: false, status: 403, text: async () => JSON.stringify({ error: { message: pem } }),
+    })).catch((e: unknown) => e);
+    expect(pemErr).toBeInstanceOf(GrokBuildAccountError);
+    expect((pemErr as GrokBuildAccountError).message).not.toMatch(/MIIEvQ|\p{Cc}/u);
+    expect((pemErr as GrokBuildAccountError).message.length).toBeLessThanOrEqual(512);
+  });
+
+  it("does not treat a non-JSON body as evidence about a plan", async () => {
+    const fetch = async () => ({ ok: false, status: 403, text: async () => "<html>[plan_required]</html>" });
+    await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ message: "Grok Build answered 403.", planRequired: false });
   });
 
   it("stops reading an account answer past the byte limit instead of buffering it whole", async () => {
@@ -123,5 +278,7 @@ describe("Grok Build plan refusals", () => {
     expect(refusesPlan("FREE_TIER_UPGRADE_REQUIRED")).toBe(true);
     expect(refusesPlan(undefined, "Cloud Agent is not available for free users.")).toBe(true);
     expect(refusesPlan("rate_limited", "Too many requests")).toBe(false);
+    expect(refusesPlan("RATE_LIMITED", "[plan_required]")).toBe(false);
+    expect(refusesPlan("PRO_USER_ONLY", "This model is not included in your weekly usage")).toBe(false);
   });
 });
