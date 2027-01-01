@@ -326,6 +326,13 @@ function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
 const skillMdTooLarge = (text: string): { error: string } | null =>
   Buffer.byteLength(text, "utf8") > SKILL_FILE_MAX_BYTES ? { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024} KB.` } : null;
 
+function prepareRenamedSkillMd(name: string, entry: WorkspaceEntry, nextName: string, dataDir: string): string | { error: string } {
+  const raw = readIntactWorkspaceSkillMd(name, entry, dataDir);
+  if (raw === null) return { error: WORKSPACE_CHANGED_WARNING };
+  const nextMd = rewriteSkillNameInFrontmatter(raw, nextName);
+  return skillMdTooLarge(nextMd) ?? nextMd;
+}
+
 export function createWorkspaceSkill(input: {
   name: string;
   description?: string;
@@ -370,9 +377,7 @@ export function installWorkspaceSkillFolder(input: {
   let name = prepared.parsed.name;
   let skillMd = prepared.skillMd;
   if (index[name]) {
-    if (!input.renameOnCollision) {
-      return { error: `A skill named "${name}" already exists in the workspace.` };
-    }
+    if (!input.renameOnCollision) return { error: `A skill named "${name}" already exists in the workspace.` };
     name = uniqueWorkspaceName(name, index);
     skillMd = rewriteSkillNameInFrontmatter(skillMd, name);
     const oversized = skillMdTooLarge(skillMd);
@@ -438,10 +443,8 @@ export function updateWorkspaceSkill(
       const fromDir = workspaceSkillDir(name, dataDir);
       const toDir = workspaceSkillDir(nextName, dataDir);
       try {
-        const raw = readFileSync(join(fromDir, "SKILL.md"), "utf8");
-        const nextMd = rewriteSkillNameInFrontmatter(raw, nextName);
-        const oversized = skillMdTooLarge(nextMd);
-        if (oversized) return oversized;
+        const nextMd = prepareRenamedSkillMd(name, entry, nextName, dataDir);
+        if (typeof nextMd !== "string") return nextMd;
         renameSync(fromDir, toDir);
         writeFileAtomic(join(toDir, "SKILL.md"), nextMd, { mode: 0o600 });
         const nextEntry: WorkspaceEntry = { ...entry, name: nextName, sha256: sha256Hex(nextMd) };
@@ -499,29 +502,27 @@ export function duplicateWorkspaceSkill(
   const nextName = uniqueWorkspaceName(name, index, "-copy");
   const fromDir = workspaceSkillDir(name, dataDir);
   const toDir = workspaceSkillDir(nextName, dataDir);
-  let copied = false;
+  const stageDir = join(workspaceSkillsRoot(dataDir), "skills", `.dup-${randomUUID()}`);
+  let promoted = false;
   try {
-    const raw = readFileSync(join(fromDir, "SKILL.md"), "utf8");
-    const nextMd = rewriteSkillNameInFrontmatter(raw, nextName);
-    const oversized = skillMdTooLarge(nextMd);
-    if (oversized) return oversized;
-    cpSync(fromDir, toDir, { recursive: true, force: false, errorOnExist: true });
-    copied = true;
-    writeFileAtomic(join(toDir, "SKILL.md"), nextMd, { mode: 0o600 });
+    const nextMd = prepareRenamedSkillMd(name, entry, nextName, dataDir);
+    if (typeof nextMd !== "string") return nextMd;
+    cpSync(fromDir, stageDir, { recursive: true, force: false, errorOnExist: true });
+    writeFileAtomic(join(stageDir, "SKILL.md"), nextMd, { mode: 0o600 });
+    if (entryExistsWithoutFollowing(toDir)) throw new Error(`Destination already exists: ${nextName}`);
+    renameSync(stageDir, toDir);
+    promoted = true;
     const nextEntry: WorkspaceEntry = {
-      ...entry,
-      name: nextName,
-      sha256: sha256Hex(nextMd),
+      ...entry, name: nextName, sha256: sha256Hex(nextMd), botOff: [], plugin: undefined,
       scope: targetScope ? normalizeSkillScope(targetScope) : normalizeSkillScope(entry.scope),
-      botOff: [],
-      plugin: undefined,
       importedAt: new Date().toISOString(),
     };
     index[nextName] = nextEntry;
     writeWorkspaceIndex(index, dataDir);
     return workspaceItemFromEntry(nextEntry, dataDir);
   } catch (error) {
-    if (copied) rmSync(toDir, { recursive: true, force: true });
+    rmSync(stageDir, { recursive: true, force: true });
+    if (promoted) rmSync(toDir, { recursive: true, force: true });
     return { error: `Could not duplicate skill: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
@@ -857,9 +858,7 @@ function readIntactWorkspaceSkillMd(name: string, entry: WorkspaceEntry, dataDir
   const skillMd = readReviewedSkillMd(folder, entry.sha256);
   if (skillMd === null) return null;
   const sideFiles = entry.files.filter((filePath) => filePath !== "SKILL.md");
-  if (entry.filesSha256) {
-    return sideFiles.length > 0 && skillFolderDigest(folder, sideFiles, { remember: false }) === entry.filesSha256 ? skillMd : null;
-  }
+  if (entry.filesSha256) return sideFiles.length > 0 && skillFolderDigest(folder, sideFiles, { remember: false }) === entry.filesSha256 ? skillMd : null;
   return sideFiles.length === 0 ? skillMd : null;
 }
 

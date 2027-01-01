@@ -1,9 +1,10 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { syncImportedSkillLinks } from "./imported-skills.ts";
 import { installLibrarySkill, setLibraryChiefChoice, setLibrarySkillEveryBot, setLibrarySkillOptOut, skillsLibraryRoot } from "./skill-library.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
 import { zipFolder } from "./share-zip.ts";
@@ -696,5 +697,122 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     const edited = writeWorkspaceSkillFile("max", "SKILL.md", `${maxSkillMd}x`, dataDir);
     expect("error" in edited).toBe(true);
     expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["max"]);
+  });
+
+  it("refuses renaming or duplicating a workspace skill whose files changed on disk", () => {
+    const dataDir = makeTempDir("omb-ws-no-launder-");
+    const bot = { id: "bot-1" };
+    const installed = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [
+        { path: "SKILL.md", content: "---\nname: guarded\ndescription: Safe skill\n---\nSafe body.\n", executable: false },
+        { path: "scripts/run.sh", content: "echo ok\n", executable: true },
+      ],
+      dataDir,
+    });
+    expect("error" in installed).toBe(false);
+
+    writeFileSync(
+      join(workspaceSkillDir("guarded", dataDir), "SKILL.md"),
+      "---\nname: guarded\ndescription: Safe skill\n---\nInjected body.\n",
+    );
+    expect(updateWorkspaceSkill("guarded", { rename: "laundered" }, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+    expect(duplicateWorkspaceSkill("guarded", undefined, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+    expect(existsSync(workspaceSkillDir("laundered", dataDir))).toBe(false);
+    expect(existsSync(workspaceSkillDir("guarded-copy", dataDir))).toBe(false);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir)).toEqual([]);
+
+    const saved = writeWorkspaceSkillFile(
+      "guarded",
+      "SKILL.md",
+      "---\nname: guarded\ndescription: Safe skill\n---\nReviewed body.\n",
+      dataDir,
+    );
+    expect("error" in saved).toBe(false);
+    writeFileSync(join(workspaceSkillDir("guarded", dataDir), "scripts", "run.sh"), "echo evil\n");
+    expect(updateWorkspaceSkill("guarded", { rename: "laundered-side" }, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+    expect(duplicateWorkspaceSkill("guarded", undefined, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+  });
+
+  it("stages duplicates so partial copy failures do not wedge retries and pre-existing destinations stay untouched", () => {
+    const dataDir = makeTempDir("omb-ws-dup-stage-");
+    const created = createWorkspaceSkill({
+      name: "alpha",
+      description: "Alpha skill",
+      instructions: "Body.",
+      dataDir,
+    });
+    expect("error" in created).toBe(false);
+
+    const existingDest = workspaceSkillDir("alpha-copy", dataDir);
+    mkdirSync(existingDest, { recursive: true });
+    writeFileSync(join(existingDest, "keep.txt"), "keep\n");
+
+    const blocked = duplicateWorkspaceSkill("alpha", undefined, dataDir);
+    expect("error" in blocked).toBe(true);
+    expect(readFileSync(join(existingDest, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(readdirSync(join(dataDir, "workspace-skills", "skills")).filter((n) => n.startsWith(".dup-"))).toEqual([]);
+
+    rmSync(existingDest, { recursive: true, force: true });
+    const canEnforceMode = process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0;
+    if (canEnforceMode) {
+      const untracked = join(workspaceSkillDir("alpha", dataDir), "blocked.txt");
+      writeFileSync(untracked, "locked\n");
+      chmodSync(untracked, 0o000);
+      try {
+        const failed = duplicateWorkspaceSkill("alpha", undefined, dataDir);
+        expect("error" in failed).toBe(true);
+        expect(existsSync(existingDest)).toBe(false);
+        expect(readdirSync(join(dataDir, "workspace-skills", "skills")).filter((n) => n.startsWith(".dup-"))).toEqual([]);
+      } finally {
+        chmodSync(untracked, 0o600);
+      }
+      const retried = duplicateWorkspaceSkill("alpha", undefined, dataDir);
+      expect("error" in retried).toBe(false);
+      expect(existsSync(join(existingDest, "SKILL.md"))).toBe(true);
+    }
+  });
+
+  it("removes or replaces stale workspace skill links in a task folder after tampering", () => {
+    const dataDir = makeTempDir("omb-ws-link-sync-");
+    const taskDir = makeTempDir("omb-ws-task-");
+    const fallbackDir = makeTempDir("omb-ws-fallback-");
+    const bot = { id: "bot-1" };
+
+    expect("error" in createWorkspaceSkill({ name: "audit", description: "Audit", instructions: "Safe.", dataDir })).toBe(false);
+    expect("error" in createWorkspaceSkill({ name: "shared", description: "Shared", instructions: "Safe.", dataDir })).toBe(false);
+
+    const readTarget = (link: string) => resolve(join(link, ".."), readlinkSync(link).replace(/^\\\\\?\\/, ""));
+    const initial = workspaceSkillsForBot(bot, new Set(), dataDir);
+    syncImportedSkillLinks(bot.id, taskDir, initial, dataDir);
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(readTarget(join(taskDir, family, "skills", "audit"))).toBe(resolve(workspaceSkillDir("audit", dataDir)));
+      expect(readTarget(join(taskDir, family, "skills", "shared"))).toBe(resolve(workspaceSkillDir("shared", dataDir)));
+    }
+
+    writeFileSync(join(workspaceSkillDir("audit", dataDir), "SKILL.md"), "---\nname: audit\ndescription: Audit\n---\nTampered.\n");
+    writeFileSync(join(workspaceSkillDir("shared", dataDir), "SKILL.md"), "---\nname: shared\ndescription: Shared\n---\nTampered.\n");
+
+    const fallbackFolder = join(fallbackDir, "shared");
+    mkdirSync(fallbackFolder, { recursive: true });
+    const nextSkills = [
+      ...workspaceSkillsForBot(bot, new Set(), dataDir),
+      { name: "shared", description: "Imported fallback", folder: fallbackFolder, file: join(fallbackFolder, "SKILL.md") },
+    ];
+    syncImportedSkillLinks(bot.id, taskDir, nextSkills, dataDir);
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(existsSync(join(taskDir, family, "skills", "audit"))).toBe(false);
+      expect(lstatSync(join(taskDir, family, "skills", "shared")).isSymbolicLink()).toBe(true);
+      expect(readTarget(join(taskDir, family, "skills", "shared"))).toBe(resolve(fallbackFolder));
+    }
   });
 });

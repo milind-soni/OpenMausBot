@@ -19,11 +19,13 @@ import { installSkill, setSkillEnabled } from "./skills.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { noteTypedSend } from "./typed-sends.ts";
 import { ensureTaskWorkspace } from "./workspace.ts";
+import { createWorkspaceSkill, workspaceSkillDir, workspaceSkillsRoot } from "./workspace-skills.ts";
 
 // HOME and the data folder are this test file's own temporary ones (server/testing/setup.ts).
 afterEach(() => {
   if (!DATA_DIR.startsWith(join(tmpdir(), "omb-test-home-"))) throw new Error(`refusing to clean ${DATA_DIR}: not this test's home`);
   rmSync(IMPORTED_SKILLS_DIR, { recursive: true, force: true });
+  rmSync(workspaceSkillsRoot(DATA_DIR), { recursive: true, force: true });
   rmSync(join(DATA_DIR, "skill-state", "imported-skills.json"), { force: true });
 });
 
@@ -184,6 +186,34 @@ describe("skills brought in from this computer", () => {
     symlinkSync(join(DATA_DIR, "decoy"), join(folder, ".agents"), process.platform === "win32" ? "junction" : "dir");
     syncImportedSkillLinks(bot, folder, importedSkillsFor(bot, new Set(["pdf"])));
     expect(existsSync(join(DATA_DIR, "decoy", "skills"))).toBe(false);
+  });
+
+  it("removes or replaces stale workspace skill links on the next turn after disk tampering", () => {
+    store([input("shared-skill")]);
+    expect("error" in createWorkspaceSkill({ name: "only-ws", description: "Workspace only", instructions: "Safe." })).toBe(false);
+    expect("error" in createWorkspaceSkill({ name: "shared-skill", description: "Workspace shared", instructions: "Safe." })).toBe(false);
+
+    const bot = { id: newBot(), assignedSkills: [] } as unknown as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+
+    const folder = ensureTaskWorkspaceWithSkills(bot.id, "thread-ws-rehash", host.turnImports(bot, "thread-ws-rehash"));
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(target(join(folder, family, "skills", "only-ws"))).toBe(resolve(workspaceSkillDir("only-ws")));
+      expect(target(join(folder, family, "skills", "shared-skill"))).toBe(resolve(workspaceSkillDir("shared-skill")));
+    }
+
+    writeFileSync(join(workspaceSkillDir("only-ws"), "SKILL.md"), skillMd("only-ws", "Tampered."));
+    writeFileSync(join(workspaceSkillDir("shared-skill"), "SKILL.md"), skillMd("shared-skill", "Tampered."));
+
+    ensureTaskWorkspaceWithSkills(bot.id, "thread-ws-rehash", host.turnImports(bot, "thread-ws-rehash"));
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(existsSync(join(folder, family, "skills", "only-ws"))).toBe(false);
+      expect(target(join(folder, family, "skills", "shared-skill"))).toBe(resolve(IMPORTED_SKILLS_DIR, "shared-skill"));
+    }
   });
 
   it("does not substitute an imported copy when a Chief mutes a learned assignment", () => {
