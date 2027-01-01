@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AtomicWriteOptions } from "./atomic.ts";
 import { FAILURE_FIRST_SPACING_MS, FAILURE_SPACING_MS, failedRuns, failureSpacing, failureSpacingAlert, failureSpacingLimits, runSpacing } from "./routine-failure-spacing.ts";
 import { sessionHolds, startPrompt } from "./routine-recovery.ts";
-import { pauseForFailures } from "./routine-failure-pause.ts";
+import { checkFoundNothing, pauseForFailures } from "./routine-failure-pause.ts";
 import { RoutineManager, type Routine, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
 
 // Each scheduled occurrence syncs routines.json and the run ledger to disk, a few ms apiece and longer on a busy disk; a
@@ -111,11 +111,13 @@ function harness(start?: RoutineManagerOptions["startTurn"], schedule: Parameter
     promptSaid: (threadId, prompt) => said.get(threadId)?.includes(prompt) === true,
     onRunFailed: (_run, alert) => alerts.push(alert),
   };
-  const manager = new RoutineManager(options);
+  let manager = new RoutineManager(options);
   manager.create({ name: "Sync the CRM", prompt: "Read new leads from the CRM and file them", botId: "maus-1", schedule });
   const working = () => manager.listRuns().filter((run) => run.status === "running");
   return {
-    manager, started, alerts, options,
+    get manager() { return manager; }, started, alerts, options,
+    /** OpenMausBot stops and starts again on the same routines.json. */
+    restart: () => { manager.close(); manager = new RoutineManager(options); },
     /** A scheduler pass every minute up to `to`; `settle` ends each turn the pass before left working. */
     passTo: async (to: number, settle: (run: RoutineRun) => void) => {
       while (now < to) {
@@ -170,15 +172,64 @@ describe("a routine every 5 minutes whose tool server is dead", () => {
 });
 
 describe("a routine whose runs keep failing for many runs in a row", () => {
+  const routineRow = (more: Record<string, unknown> = {}) => ({ id: "r", enabled: true, updatedAt: 0, nextRunAt: 1, schedule: { type: "interval" }, ...more }) as unknown as Routine;
+  /** Each row fails in turn, as `failRun` counts it; what the last one returned. */
+  const failInTurn = (routine: Routine, rows: Array<Record<string, unknown>>, history: Array<Record<string, unknown>> = rows, before?: (at: number) => void) => {
+    let paused: ReturnType<typeof pauseForFailures>;
+    for (const row of rows) { before?.(row.createdAt as number); paused = pauseForFailures(routine, history as unknown as RoutineRun[], row as unknown as RoutineRun, (row.finishedAt as number), 3); }
+    return paused;
+  };
+
   it("counts its failures again from a check that found nothing new", () => {
-    const routineRow = (more: Record<string, unknown> = {}) => ({ id: "r", enabled: true, updatedAt: 0, nextRunAt: 1, schedule: { type: "interval" }, ...more }) as unknown as Routine;
-    const rows = [failed("a", 100), failed("b", 200), failed("c", 300)] as unknown as RoutineRun[];
-    expect(pauseForFailures(routineRow(), rows, rows[2]!, 400, 3)).toMatchObject({ alert: { switchedOff: true } });
-    const quiet = routineRow({ checkedAt: 250, quietAt: 250 });
-    expect(pauseForFailures(quiet, rows, rows[2]!, 400, 3)).toBeUndefined();
-    expect(quiet).toMatchObject({ enabled: true });
+    const rows = [failed("a", 100), failed("b", 200), failed("c", 300)];
+    expect(failInTurn(routineRow(), rows)).toMatchObject({ alert: { switchedOff: true } });
+    const quiet = routineRow();
+    expect(failInTurn(quiet, rows, rows, (at) => { if (at === 300) quiet.quietAt = 260; })).toBeUndefined();
+    expect(quiet).toMatchObject({ enabled: true, failedInRow: { runs: 1, at: 350 } });
     // A check held back from the AI stamps checkedAt, not quietAt: it found work it could not start.
-    expect(pauseForFailures(routineRow({ checkedAt: 250 }), rows, rows[2]!, 400, 3)).toMatchObject({ alert: { switchedOff: true } });
+    const held = routineRow();
+    expect(failInTurn(held, rows, rows, (at) => { if (at === 300) held.checkedAt = 260; })).toMatchObject({ alert: { switchedOff: true } });
+  });
+
+  it("keeps its count on the routine, so run rows the history dropped still count", () => {
+    const routine = routineRow();
+    expect(failInTurn(routine, [failed("a", 100), failed("b", 200)], [])).toBeUndefined();
+    expect(routine.failedInRow).toEqual({ runs: 2, at: 250 });
+    expect(failInTurn(routine, [failed("c", 300)], [failed("c", 300)])).toMatchObject({ alert: { switchedOff: true } });
+    expect(routine).toMatchObject({ enabled: false, pausedForFailures: { runs: 3 } });
+    expect(routine.failedInRow).toBeUndefined();
+  });
+
+  it("does not let a run from before a change count or end the count, whenever it finishes", () => {
+    const routine = routineRow();
+    failInTurn(routine, [failed("a", 300), failed("b", 400)]);
+    routine.updatedAt = 250;
+    const obsolete = failed("obsolete", 200, { finishedAt: 500 });
+    expect(failInTurn(routine, [obsolete], [failed("a", 300), failed("b", 400), obsolete])).toBeUndefined();
+    expect(routine.failedInRow).toEqual({ runs: 2, at: 450 });
+    expect(failInTurn(routine, [failed("c", 600)])).toMatchObject({ alert: { switchedOff: true } });
+  });
+
+  it("counts again after a run that completes or an owner-account failure", () => {
+    const routine = routineRow();
+    failInTurn(routine, [failed("a", 100), failed("b", 200)]);
+    expect(failInTurn(routine, [failed("c", 400)], [failed("a", 100), failed("b", 200), completed("ok", 300), failed("c", 400)])).toBeUndefined();
+    expect(routine.failedInRow).toEqual({ runs: 1, at: 450 });
+    failInTurn(routine, [failed("d", 500), failed("limit", 600, { ownerCause: "usage_limit" })]);
+    expect(routine.failedInRow).toBeUndefined();
+    expect(failInTurn(routine, [failed("e", 700), failed("f", 800)])).toBeUndefined();
+    expect(routine.failedInRow).toEqual({ runs: 2, at: 850 });
+  });
+
+  it("takes a script's quiet answer as a check that found nothing, also while its runs are held for failing or for the day's cap", () => {
+    expect(checkFoundNothing({}, undefined)).toBe(true);
+    expect(checkFoundNothing({ script: { outcome: "quiet" } }, "backoff")).toBe(true);
+    expect(checkFoundNothing({ script: { outcome: "quiet" } }, "capped")).toBe(true);
+    expect(checkFoundNothing({ script: { outcome: "quiet" } }, "running")).toBe(false);
+    expect(checkFoundNothing({}, "backoff")).toBe(false);
+    expect(checkFoundNothing({ script: { outcome: "held" } }, undefined)).toBe(false);
+    expect(checkFoundNothing({ trouble: "Gmail is signed out" }, undefined)).toBe(false);
+    expect(checkFoundNothing({ run: { prompt: "x" } }, undefined)).toBe(false);
   });
 
   it("is switched off at the tenth failure, tells the owner once, and starts nothing more until it is turned back on", async () => {
@@ -199,6 +250,24 @@ describe("a routine whose runs keep failing for many runs in a row", () => {
     await h.passTo(START + 6 * HOUR + 10 * MINUTE, h.fail(DEAD_TOOL));
     expect(h.started.length).toBeGreaterThan(10);
     expect(h.routine()).toMatchObject({ enabled: true });
+  });
+
+  it("counts a run a restart ended as failed, and is switched off by it at the tenth", async () => {
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MS", String(MINUTE));
+    vi.stubEnv("OMB_ROUTINE_FAILURE_SPACING_MAX_MS", String(MINUTE));
+    const h = harness();
+    let turns = 0;
+    await h.passTo(START + HOUR, (run) => { if (++turns <= 9) h.fail(DEAD_TOOL)(run); });
+    expect(h.started).toHaveLength(10);
+    expect(h.routine()).toMatchObject({ enabled: true, failedInRow: { runs: 9 } });
+    h.restart();
+    await h.passTo(START + 2 * HOUR, () => {});
+    expect(h.started).toHaveLength(11);
+    h.restart();
+    expect(h.routine()).toMatchObject({ enabled: false, nextRunAt: null, pausedForFailures: { runs: 10, error: "OpenMausBot restarted while this routine was running" } });
+    expect(h.alerts.at(-1)).toEqual({ detail: expect.stringContaining("10 runs in a row failed, so it is switched off"), switchedOff: true });
+    h.restart();
+    expect(h.routine()).toMatchObject({ enabled: false, pausedForFailures: { runs: 10 } });
   });
 
   it("counts again from a run that completes, and never switches off with OMB_ROUTINE_FAILURES_BEFORE_PAUSE=0", async () => {

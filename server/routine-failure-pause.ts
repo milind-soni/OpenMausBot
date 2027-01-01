@@ -1,5 +1,5 @@
 import { envWhole } from "./env-limits.ts";
-import { failedRuns } from "./routine-failure-spacing.ts";
+import type { CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineAlert } from "./routine-recovery.ts";
 import { cancelUnfinishedRuns } from "./routine-stops.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
@@ -12,22 +12,48 @@ export function failurePauseLimit(env: NodeJS.ProcessEnv = process.env): number 
   return envWhole(env.OMB_ROUTINE_FAILURES_BEFORE_PAUSE, FAILED_RUNS_BEFORE_PAUSE, 0);
 }
 
+/** A check found nothing new: no trouble and no run, and it was not held back from the AI with work it could not
+ * start. A script that said `quiet` found nothing even while its runs were held for failing or for the day's cap. */
+export function checkFoundNothing(result: { trouble?: string | null; run?: unknown; script?: { outcome?: string } | null }, hold: CheckHold | undefined): boolean {
+  if (result.trouble || result.run || result.script?.outcome === "held") return false;
+  return hold === undefined || (hold !== "running" && result.script?.outcome === "quiet");
+}
+
 export interface FailurePause extends ReturnType<typeof cancelUnfinishedRuns> { alert: RoutineAlert }
 
-/** Switches the routine off when `run` is the failure that makes the streak reach the limit, with the count and the
- * last error kept for the owner, and stops the runs still queued or waiting for it. The streak is the one spacing
- * counts, so a completed run, a change, turning it on again or an owner-account failure starts it again, and so does a
- * check that found nothing new (`quietAt`; a check held back from the AI, which found work it could not start, does not). */
+/** Counts `run`'s failure on the routine row, so a run-history eviction never loses it, and switches the routine off
+ * when the count reaches the limit, with the count and the last error kept for the owner, stopping the runs still
+ * queued or waiting for it. A run created before the routine last changed, or that never started work, counts for
+ * nothing; an owner-account or lent-computer refusal ends the count, and so does a completed run or a check that found
+ * nothing new since the last failure. A change or turning it on again clears it in `update`. */
 export function pauseForFailures(routine: Routine, runs: readonly RoutineRun[], run: RoutineRun, now: number, limit = failurePauseLimit()): FailurePause | undefined {
-  if (limit === 0 || !routine.enabled) return undefined;
-  const failed = failedRuns(routine, runs).filter((failure) => routine.quietAt === undefined || failure.createdAt >= routine.quietAt);
-  if (failed.length < limit || failed[0]?.id !== run.id) return undefined;
+  if (limit === 0 || !routine.enabled || run.createdAt < routine.updatedAt) return undefined;
+  if (run.ownerCause !== undefined || run.lendingRefused === true) { delete routine.failedInRow; return undefined; }
+  if (run.startedAt == null) return undefined;
+  const last = routine.failedInRow;
+  const ended = !last || (routine.quietAt ?? -Infinity) > last.at
+    || runs.some((other) => other.routineId === routine.id && other.status === "completed" && other.createdAt >= routine.updatedAt && (other.finishedAt ?? other.createdAt) > last.at);
+  const count = ended ? 1 : last.runs + 1;
+  if (count < limit) { routine.failedInRow = { runs: count, at: now }; return undefined; }
   const error = run.error ?? "";
   routine.enabled = false;
   routine.nextRunAt = null;
   delete routine.heldFor;
-  routine.pausedForFailures = { runs: failed.length, at: now, error };
+  delete routine.failedInRow;
+  routine.pausedForFailures = { runs: count, at: now, error };
   routine.updatedAt = Math.max(now, routine.updatedAt + 1);
-  const stopped = cancelUnfinishedRuns(runs, routine.id, now, "paused", `The routine was switched off after ${failed.length} runs in a row failed`);
-  return { ...stopped, alert: { detail: `${error} ${failed.length} runs in a row failed, so it is switched off. Fix the cause, then turn it back on.`, switchedOff: true } };
+  const stopped = cancelUnfinishedRuns(runs, routine.id, now, "paused", `The routine was switched off after ${count} runs in a row failed`);
+  return { ...stopped, alert: { detail: `${error} ${count} runs in a row failed, so it is switched off. Fix the cause, then turn it back on.`, switchedOff: true } };
+}
+
+/** Counts each run a restart ended as failed, as `failRun` does for a run that fails while the server is up. */
+export function pauseRestartedFailures(routines: readonly Routine[], runs: readonly RoutineRun[], ended: readonly RoutineRun[], now: number) {
+  const alerts = new Map<string, RoutineAlert>(), cancelled: RoutineRun[] = [], waited: RoutineRun[] = [];
+  for (const { id, routineId, status } of ended) {
+    const routine = routines.find((candidate) => candidate.id === routineId), run = runs.find((candidate) => candidate.id === id);
+    const paused = status === "failed" && routine && run ? pauseForFailures(routine, runs, run, now) : undefined;
+    if (!paused) continue;
+    alerts.set(id, paused.alert); cancelled.push(...paused.cancelled); waited.push(...paused.waited);
+  }
+  return { alerts, cancelled, waited };
 }

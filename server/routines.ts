@@ -30,7 +30,7 @@ import {
 import { beginWait, holdingRuns, openAsk, openWork, settleAsk, UNANSWERED, endedWaits, unansweredRuns, waitingFor, waitsOnOpenWork, type RoutineRunAsk } from "./routine-waits.ts";
 import { failsLikeLastOutcome, outcomesNewestFirst } from "./routine-outcomes.ts"; import { createRunGate, type RunPreparation } from "./routine-run-gate.ts";
 import { busyWait, markStop, RunClock, runOverLimit, SlowStops, withBoundedStops, type StopState } from "./routine-bounds.ts"; import { type RoutineFile, keepUnreadableAside, readRoutineFile, UNREADABLE_RETRY_MS } from "./routine-file.ts";
-import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { pauseForFailures } from "./routine-failure-pause.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
+import { noStartAlert, turnBackOn } from "./routine-no-start.ts"; import { afterRunSpacing, failureSpacingAlert, runSpacing } from "./routine-failure-spacing.ts"; import { checkFoundNothing, pauseForFailures, pauseRestartedFailures } from "./routine-failure-pause.ts"; import { blockingRun, recordSkip, type RoutineSkips } from "./routine-skips.ts";
 import { restartRetryAt, startupDecision } from "./routine-restarts.ts"; import { routineHealthOf, type RoutineHealth } from "./routine-health.ts"; import { Occurrences, ROUTINE_TURN_GONE } from "./routine-occurrences.ts"; import type { Occurrence } from "./routine-ledger.ts";
 import { planOccurrence, runsDueOccurrence, settleRestored, skipsLateScript, staggered, willCatchUp } from "./routine-catch-up.ts"; import { evictRuns } from "./routine-run-history.ts"; import { RunWatch } from "./routine-run-watch.ts"; import { scheduleSection, type ScheduleSection } from "./routine-schedule-report.ts";
 import { eventReceipt, EVENT_RETRY_WINDOW_MS, MAX_EVENT_RECEIPTS, type EventRunReceipt } from "./routine-event-receipts.ts"; import { waitsToWakeAgain, wakeGiveUp, wakeRetry, wakeRetryEnded, type WakeRetryMark } from "./routine-wake-retry.ts";
@@ -88,7 +88,7 @@ export interface Routine extends RoutineTroubleCode {
   noStartStreak?: number;
   weekRuns?: { ok: number; total: number };
   warning?: string; resetWarning?: string;
-  heldFor?: RoutineHoldCause; pausedForFailures?: RoutineFailurePause;
+  heldFor?: RoutineHoldCause; pausedForFailures?: RoutineFailurePause; failedInRow?: { runs: number; at: number };
   sourceThreadId?: string; computer?: RoutineComputer;
   resultsThreadId?: string;
   lastReportedThreadId?: string;
@@ -325,6 +325,7 @@ export class RoutineManager {
       }
       cut.push(cloneRun(run));
     }
+    const pauses = pauseRestartedFailures(this.routines, this.runs, cut, this.now()), stoppedIds = new Set(pauses.cancelled.map((run) => run.id));
     const look = !this.noStartOffsChecked && this.options.moveFrozen?.() !== true;
     const back = look ? turnBackOn(this.routines, this.runs, this.holds[0], this.now(), (schedule, now) => initialOccurrence(schedule, now)) : [];
     // The look is noted with the next save: reading a file in which nothing changes writes nothing.
@@ -332,9 +333,10 @@ export class RoutineManager {
     const flip = !this.oneConversationDefaulted && this.options.moveFrozen?.() !== true, kept = flip ? turnOnOneConversation(this.routines) : 0; if (flip) this.oneConversationDefaulted = true; if (cut.length > 0 || back.length > 0 || kept > 0 || undatedWaits.length > 0) this.saveLater();
     for (const run of cut) {
       if (run.threadId) this.options.onRunCut?.(run);
-      this.notifyRunChanged(run);
-      if (run.status === "failed") this.options.onRunFailed?.(run);
+      if (!stoppedIds.has(run.id)) this.notifyRunChanged(run);
+      if (run.status === "failed") this.options.onRunFailed?.(run, pauses.alerts.get(run.id));
     }
+    for (const stopped of pauses.cancelled) this.notifyRunChanged(stopped); interruptRunTurns(pauses.waited, this.options);
     return true;
   }
 
@@ -598,7 +600,7 @@ export class RoutineManager {
         // updatedAt doubles as the confirmation cards' optimistic revision: keep it monotonic within one ms.
         updatedAt: Math.max(now, routine.updatedAt + 1),
       }); routine.editedAt = routine.updatedAt; if (request && patch.script) routine.scriptFromChat = true; else if (!request && !undo && patch.prompt !== undefined) delete routine.scriptFromChat;
-      delete routine.pausedForFailures; if (patch.enabled !== undefined) delete routine.heldFor;
+      delete routine.pausedForFailures; delete routine.failedInRow; if (patch.enabled !== undefined) delete routine.heldFor;
       for (const key of ["botIds", "maxAiRunsPerDay", "mentions", "continuity", "sameConversation", "modelSelection", "overlap", "runOnStartup", "pushLine", "accounts", "access", "deliver", "computer", "useLentComputer", "misfire", "catchUpMaxMinutes"] as const) if (!clean[key]) delete routine[key]; const noLent = routine.sourceThreadId !== undefined || routine.installedPackage !== undefined; if (noLent) delete routine.useLentComputer; if (clean.useLentComputer !== true || !clean.enabled || noLent) clearedLent = clearQueuedLent(this.runs, routine.id);
       if (!codeFirst(clean)) for (const key of ["checks", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt"] as const) delete routine[key];
       if (!clean.checks) delete routine.checks;
@@ -1212,7 +1214,7 @@ export class RoutineManager {
       this.commitMutation(() => {
         if (queued?.event) queued.event = { ...queued.event, data: null }; if (queued) clearScriptArgs(queued);
         if (result.script?.resume && queued?.triggerSource === "webhook") result.script.resume.external = true;
-        applyCheckResult(current, result, this.now()); if (!result.trouble && !result.run && hold === undefined && result.script?.outcome !== "held") current.quietAt = this.now();
+        applyCheckResult(current, result, this.now()); if (checkFoundNothing(result, hold)) { current.quietAt = this.now(); delete current.failedInRow; }
         if (lost) lostRun = this.newRun(current, this.now(), false, allocations);
         if (result.run) {
           run = queued ?? this.newRun(current, this.now(), false, allocations);
