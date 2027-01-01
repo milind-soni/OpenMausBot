@@ -74,6 +74,16 @@ export function routineThreadRulePrompt(routine: { id: string; name: string }): 
   return ` This conversation holds the runs of your automation ${JSON.stringify(routine.name)} (trigger id ${routine.id}). When the person tells you here how its runs should go from now on ("from now on…", "always…", "never…", "next time…", or a lasting correction of what a run did), put it in that automation's own instructions in this same turn, before you reply: read them in full with trigger_info, then use trigger action update with all of them unchanged and the person's rule added in their own words as one "- " line at the very end, under a last line that reads "${STANDING_HEADING}" (write that line once, when it is not there yet; the person sees the lines under it as a list they can edit). For this automation that is the place for the rule, not a skill and not memory: its instructions reach every run whole, and a rule kept only in this conversation is lost when the conversation is summarized. Say in one line that you changed the automation. A request about this one run changes nothing.`;
 }
 
+/** That prompt for a person's turn in `threadId`, or nothing when the conversation does not hold the runs of one of this bot's own automations. */
+export function routineThreadRule(
+  routines: { listRoutines(): readonly Pick<Routine, "id" | "name" | "botId" | "target">[]; runForThread(threadId: string): Pick<RoutineRun, "routineId"> | null } | null | undefined,
+  botId: string,
+  threadId: string,
+): string {
+  const routineId = routines?.runForThread(threadId)?.routineId, routine = routines?.listRoutines().find((item) => item.id === routineId);
+  return routine?.botId === botId && routine.target === "bot" ? routineThreadRulePrompt(routine) : "";
+}
+
 export function composeExecutionPrompt(
   routine: { id: string; name: string; trigger: RoutineRunTrigger; runOn: RoutineRunOn },
   prompt: string,
