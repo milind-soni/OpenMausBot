@@ -154,6 +154,10 @@ export interface SendTurnInput {
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
+  /** Whether the host's session command store currently holds an entry for this thread and instance: false forces a
+   * cached driver list to republish after eviction or clear; true lets an empty list clear stale entries even if the
+   * driver's own cache evicted the thread. */
+  sessionCommandsStored?: boolean;
   /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
@@ -731,7 +735,7 @@ export interface ProviderInstance {
   readonly installRuntime?: () => Promise<void>;
   readonly startAuthentication?: () => Promise<ProviderAuthenticationStart>;
   /** Named when the calls an instance offers do not tell its sign-in apart; `callback-url` is a link plus a redirect URL pasted back. */
-  readonly authenticationMethod?: "browser-pkce" | "browser" | "callback-url";
+  readonly authenticationMethod?: "browser-pkce" | "browser" | "browser-url" | "callback-url";
   readonly getAuthentication?: (flowId: string) => Promise<ProviderAuthenticationStatus>;
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;

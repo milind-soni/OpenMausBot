@@ -69,6 +69,7 @@ routines:
     prompt: { file: prompts/triage.md }
     overlap: queue
     sameConversation: true
+    continuity: true
     timeoutMinutes: 15
 `));
     expect(team.bots[0]).toEqual({
@@ -84,7 +85,7 @@ routines:
     expect(team.rooms).toEqual([{ name: "Rehearsal", members: ["Room Lead", "Priya"], responder: "Room Lead" }]);
     expect(team.routines).toEqual([{
       name: "Weekly triage", bot: "Room Lead", schedule: { type: "cron", expression: "45 8 * * 3", timeZone: "Europe/Madrid" },
-      prompt: "Run inbox triage.\n", overlap: "queue", sameConversation: true, timeoutMinutes: 15,
+      prompt: "Run inbox triage.\n", overlap: "queue", sameConversation: true, continuity: true, timeoutMinutes: 15,
     }]);
     expect(team.engines).toEqual([
       { kind: "claude", key: { env: "ANTHROPIC_API_KEY" }, baseUrl: "https://gateway.example", everyClaudeBot: true },

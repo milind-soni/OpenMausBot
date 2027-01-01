@@ -3,6 +3,7 @@
 // so it can never land on the queued message that started next.
 import { isStoppedTurnName, PERSON_STOPPED_TURN_NAME, STOPPED_TURN_NAME } from "../shared/client-cancel.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
+import { parseStopId } from "./send-idempotency.ts";
 import type { Message } from "./store.ts";
 
 export class PersonStops {
@@ -67,4 +68,15 @@ export function stoppedTurnRow(
     if (message.kind === "activity" && isStoppedTurnName(message.tool?.name ?? "") && message.turnId === turnId) return null;
   }
   return { role: "bot", kind: "activity", tool: { name: byPerson ? PERSON_STOPPED_TURN_NAME : STOPPED_TURN_NAME, ok: true }, turnId, ...(byPerson && by ? { stoppedBy: by } : {}) };
+}
+
+/** What a room's Stop names: its thread, the turn there it was pressed on, and the id its resends share. */
+export function parseRoomStop(raw: unknown): { threadId?: string; turnId?: string; stopId?: string } | { error: string } {
+  if (raw !== null && (typeof raw !== "object" || Array.isArray(raw))) return { error: "body must be a JSON object" };
+  const body: { threadId?: unknown; turnId?: unknown; stopId?: unknown } = raw ?? {};
+  const { threadId, turnId } = body, stopId = parseStopId(body.stopId);
+  if (threadId !== undefined && (typeof threadId !== "string" || !/^[\w-]+$/.test(threadId))) return { error: "threadId must be a task id" };
+  if (stopId === null) return { error: "stopId must be a client-generated id" };
+  if (turnId !== undefined && (typeof turnId !== "string" || !turnId || turnId.length > 200 || threadId === undefined)) return { error: "turnId must name a turn in threadId" };
+  return { threadId, turnId, stopId };
 }

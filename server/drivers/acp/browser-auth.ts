@@ -25,6 +25,8 @@ export interface AcpBrowserSignInSpec {
   args?: readonly (string | ((env: Env) => string | undefined))[];
   /** initialize's authMethods → the methodId the authenticate carries; null means no sign-in is offered. */
   methodId(authMethods: Array<{ id?: string }>, env: Env): string | null;
+  /** droid 1.12.1+ device-pairing answers authenticate with `elicitation/create` `{ mode: "url" }` and polls until the person confirms. */
+  urlElicitation?: boolean;
   /** Checked while the engine still holds `authenticate`: once the sign-in is there where a turn reads it, the flow
    * ends well even if the engine never answers. */
   signedIn?(env: Env): boolean;
@@ -77,7 +79,7 @@ type Flow = {
  * device-auth.ts). */
 export function acpBrowserAuthInstanceSurface(auth: AcpBrowserAuth, spec: AcpBrowserSignInSpec) {
   return {
-    authenticationMethod: "browser" as const,
+    authenticationMethod: spec.urlElicitation ? "browser-url" as const : "browser" as const,
     startAuthentication: () => auth.start(),
     getAuthentication: (flowId: string) => auth.get(flowId),
     cancelAuthentication: () => auth.cancel(),
@@ -113,10 +115,11 @@ export class AcpBrowserAuth {
       const signedInAtStart = Boolean(this.spec.signedIn?.(env));
       const startStamp = this.spec.credentialStamp?.(env) ?? null;
       const lifetimeMs = this.options.lifetimeMs ?? 15 * 60_000;
+      const id = randomUUID();
       const flow: Flow = {
-        id: randomUUID(),
+        id,
         status: {
-          phase: "waiting", flowId: null, authorizationUrl: null,
+          phase: "waiting", flowId: id, authorizationUrl: null,
           expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
         },
         child: null, ready: false, authenticating: false, signedInAtStart, startStamp, resolve: null,
@@ -196,7 +199,10 @@ export class AcpBrowserAuth {
       request("initialize", {
         protocolVersion: 1,
         clientInfo: { name: "openmausbot", version: "0.0.0" },
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: {
+          fs: { readTextFile: false, writeTextFile: false }, terminal: false,
+          ...(this.spec.urlElicitation ? { elicitation: { url: {} } } : {}),
+        },
       }, INIT_TIMEOUT_MS).then((raw) => {
         if (this.flow !== flow) return;
         // The handshake is the startup window's whole job; the authenticate wait is the person's, and it
@@ -282,6 +288,20 @@ export class AcpBrowserAuth {
     const message = (parsed ?? {}) as { id?: unknown; method?: unknown; error?: unknown; result?: unknown };
     if (typeof message.method === "string" && message.id !== undefined && typeof message.id === "number") {
       const stdin = flow.child?.stdin;
+      if (this.spec.urlElicitation && (message.method === "elicitation/create" || message.method === "session/elicitation" || message.method === "_session/elicitation")) {
+        const params = (message as { params?: { mode?: unknown; url?: unknown } }).params;
+        const url = typeof params?.url === "string" ? params.url.trim() : "";
+        const accepted = params?.mode === "url" && /^https:\/\//i.test(url);
+        if (accepted && this.flow === flow) flow.status = { ...flow.status, authorizationUrl: url };
+        if (stdin?.writable) {
+          const result = accepted ? { action: "accept" } : { action: "decline" };
+          stdin.write(`${JSON.stringify({
+            jsonrpc: "2.0", id: message.id,
+            result: message.method === "elicitation/create" ? result : { action: result },
+          })}\n`);
+        }
+        return;
+      }
       if (stdin?.writable) {
         stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "Not available during sign-in." } })}\n`);
       }

@@ -144,6 +144,8 @@ function harness(options: {
   latest?: (pkg: string) => Promise<string | null>;
   real?: string;
   run?: (program: string, args: readonly string[]) => Promise<RunResult>;
+  disabled?: () => ReadonlySet<string>;
+  stopping?: () => Promise<void>;
 } = {}) {
   let clock = 1_000_000;
   const asked: string[] = [];
@@ -169,17 +171,53 @@ function harness(options: {
     },
     updated: () => { updated += 1; },
     busy: () => options.busy?.() ?? null,
-    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); },
+    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); await options.stopping?.(); },
     liveCommands: () => options.live ?? [],
     gate,
     lock: options.lock ?? createUpdateLock(),
     sleep: () => new Promise((done) => setTimeout(done, 1)),
     now: () => clock,
+    ...(options.disabled ? { disabled: options.disabled } : {}),
   });
   return { updates, asked, ran, stopped, gate, updated: () => updated, tick: (ms: number) => { clock += ms; } };
 }
 
 describe("createCliUpdates", () => {
+  it("settles a queued update without running it once its AI is disabled", async () => {
+    const lock = createUpdateLock();
+    const off = new Set<string>();
+    const { updates, ran } = harness({ lock, disabled: () => off });
+    const [row] = await updates.rows();
+    let release!: () => void;
+    const ahead = lock.run(() => new Promise<void>((done) => { release = done; }));
+    expect(await updates.start(row!.key)).toMatchObject({ state: "waiting" });
+    off.add("claudeAgent");
+    release();
+    await ahead;
+    await updates.settled();
+    expect(ran).toEqual([]);
+    expect(await updates.rows()).toEqual([]);
+  });
+
+  it("offers no update for an AI disabled while the registry was being asked", async () => {
+    const off = new Set<string>();
+    const { updates } = harness({ disabled: () => off, latest: async () => { off.add("claudeAgent"); return "2.1.300"; } });
+    expect(await updates.rows({ fresh: true })).toEqual([]);
+  });
+
+  it("runs no command once its AI is disabled while the update closes its processes", async () => {
+    const off = new Set<string>();
+    let resume!: () => void;
+    const { updates, ran, stopped } = harness({ disabled: () => off, stopping: () => new Promise<void>((done) => { resume = done; }) });
+    const [row] = await updates.rows();
+    await updates.start(row!.key);
+    await vi.waitFor(() => expect(stopped).toHaveLength(1));
+    off.add("claudeAgent");
+    resume();
+    await updates.settled();
+    expect(ran).toEqual([]);
+  });
+
   it("offers one update per executable, for every account that runs it", async () => {
     const { updates } = harness();
     expect(await updates.rows()).toEqual([expect.objectContaining({

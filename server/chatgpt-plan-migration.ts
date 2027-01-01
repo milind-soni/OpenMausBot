@@ -8,6 +8,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { AppConfig } from "./config.ts";
+import { isEngineDisabled } from "./disabled-engines.ts";
 import type { InstanceConfig, InstanceConfigMap, ModelSelection } from "./contracts.ts";
 import { chatgptAccountDirectory, chatgptAccountHome } from "./drivers/codex-account-home.ts";
 import { ChatGptPlanAuthController } from "./drivers/chatgpt-plan-auth.ts";
@@ -45,6 +46,7 @@ export function restoreChatGptPlanSignIn(deps: {
   log?(line: string): void;
   planSignedIn?(): boolean;
 }): ChatGptPlanRestore {
+  if (isEngineDisabled("codex", deps.cfg)) return { moved: 0, saved: false };
   const saved = deps.cfg.instances?.chatgpt;
   if (!saved || !chatgptPlanLostSignIn(saved)) return { moved: 0, saved: false };
   const codex = deps.cfg.instances?.codex;

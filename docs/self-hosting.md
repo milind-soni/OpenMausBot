@@ -2247,15 +2247,18 @@ settings do not change it.
 
 Work that nobody is watching (a routine, an event, work one bot hands to
 another) backs off when it keeps failing, and has an upper bound when it keeps
-going. Nothing here turns a routine off or asks you anything. Each limit that
-stops something leaves one line saying so, on the routine's run row or in the
+going. Nothing here asks you anything, and only a long streak of failures turns
+a routine off (`OMB_ROUTINE_FAILURES_BEFORE_PAUSE`). Each limit that stops
+something leaves one line saying so, on the routine's run row or in the
 thread. A failure that is this server's own (it could not start another
 process, its disk is full, a tool server is down, an AI is signed out) is told
 apart from the AI's errors, because starting the same work again cannot fix it.
 
 ### Routines and incidents
 
-A routine stays on however often it fails.
+A routine stays on while its runs fail, until 10 have failed in a row: then it
+is switched off, and its owner is told once, with the last error. Automations
+says so beside it, and turning it back on or changing it starts a new count.
 
 A failed run starts once more by itself only when a second start can plausibly
 pass: a rate limit, a provider that is overloaded or answered with a temporary
@@ -2273,6 +2276,7 @@ routine's run row, or in the Chief's "Problems to look at" chat.
 | Setting | Default | What it bounds |
 | --- | --- | --- |
 | `OMB_ROUTINE_FAILURES_BEFORE_SPACING` | `3` | The runs of one routine that may fail in a row before its next scheduled runs are spaced out. A run that completes, a change to the routine, turning it on again, or a run that failed only because the bot's AI is signed out, out of credit or at its usage limit ends the streak and the spacing. The skipped runs share one row: "Skipped 12 scheduled runs because its last runs failed, so its next tries are spaced out". From `1`. |
+| `OMB_ROUTINE_FAILURES_BEFORE_PAUSE` | `10` | The runs of one routine that may fail in a row before OpenMausBot switches it off and tells the owner once, with the last error. The same things end this streak as the spacing streak. Automations then shows "Switched off after 10 runs in a row failed", and turning the routine back on or changing it starts a new count. `0` never switches a routine off for failing. |
 | `OMB_ROUTINE_FAILURE_SPACING_MS` | `3600000` (1 hour) | How long after the failure that starts the spacing the next run waits. From `60000`. |
 | `OMB_ROUTINE_FAILURE_SPACING_MAX_MS` | `14400000` (4 hours) | How long after each later failure the next run waits. Never below `OMB_ROUTINE_FAILURE_SPACING_MS`. |
 | `OMB_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |

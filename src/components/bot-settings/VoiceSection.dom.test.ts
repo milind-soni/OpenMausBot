@@ -67,6 +67,10 @@ describe("a bot's Live call voice in its voice settings", () => {
     render({ ...openAiLive, provider: "gemini" }, { ...atlas, liveVoice: "cedar" });
     expect(picker()?.value).toBe("");
     expect([...picker()!.options].map((option) => option.value)).toContain("Kore");
+    render({ ...openAiLive, provider: "codex" }, { ...atlas, liveVoice: "cedar" });
+    expect(picker()?.value).toBe("");
+    expect([...picker()!.options].map((option) => option.value)).toContain("cove");
+    expect([...picker()!.options].map((option) => option.value)).not.toContain("marin");
   });
 
   it("is not there when Live calls are not set up, or the call speaks in its agent's own voice", () => {

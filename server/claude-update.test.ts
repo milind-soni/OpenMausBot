@@ -15,6 +15,27 @@ type Callback = (error: Error | null, stdout: string, stderr?: string) => void;
 const noAppCopy: AppCopy = { owns: () => false, reinstall: async () => { throw new Error("not the app's copy"); } };
 
 describe("updateClaudeCli", () => {
+  it("launches no command once Claude is disabled, before or during the update", async () => {
+    let off = true;
+    const calls: string[][] = [];
+    const execute = (_cli: string, args: string[], _options: ExecFileOptions, callback: Callback) => {
+      calls.push(args);
+      off = true;
+      callback(null, args[0] === "--version" ? "2.1.257 (Claude Code)\n" : "updated\n");
+    };
+    await expect(updateClaudeCli("/opt/claude", {}, execute, noAppCopy, () => off)).rejects.toThrow("Claude is disabled");
+    expect(calls).toEqual([]);
+    off = false;
+    await expect(updateClaudeCli("/opt/claude", {}, execute, noAppCopy, () => off)).rejects.toThrow("disabled during the update");
+    expect(calls).toEqual([["update"]]);
+
+    off = false;
+    let seen: boolean | undefined;
+    const own: AppCopy = { owns: () => true, reinstall: async (_cli, _env, stopped) => { off = true; seen = stopped?.(); } };
+    await expect(updateClaudeCli("claude", {}, execute, own, () => off)).rejects.toThrow("disabled during the update");
+    expect(seen).toBe(true);
+  });
+
   it("runs the official updater before verifying the installed version", async () => {
     const calls: Array<{ cli: string; args: string[]; options: ExecFileOptions }> = [];
     const execute = (cli: string, args: string[], options: ExecFileOptions, callback: Callback) => {

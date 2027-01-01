@@ -51,6 +51,7 @@ function ClaudeConfigSwitch({ feature, enabled, prefix }: { feature: Feature; en
 /** What Claude bots take from this machine's own Claude Code setup: its MCP servers, and its skills. */
 export function ClaudeCodeSwitches() {
   const config = useStoreSelector((s) => s.config);
+  if (config?.disabledEngines?.includes("claudeAgent")) return null;
   return (
     <>
       <ClaudeConfigSwitch feature="claudeUserMcp" enabled={claudeUserMcpEnabled(config)} prefix="mcp.claude" />

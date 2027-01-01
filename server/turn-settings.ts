@@ -3,15 +3,16 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, rmdirSync,
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { claudeUserMcpEnabled, mcpCallTimeoutMinutes, type AppConfig } from "./config.ts";
+import { isEngineDisabled } from "./disabled-engines.ts";
 import { correctiveRounds } from "./host/loop-guard.ts";
 
 export function claudeUserSkillsEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.claudeUserSkills === true;
+  return !isEngineDisabled("claudeAgent", cfg) && cfg.features?.claudeUserSkills === true;
 }
 
 /** Codex bots load ~/.codex/skills and ~/.agents/skills unless this is turned off. */
 export function codexUserSkillsEnabled(cfg: AppConfig): boolean {
-  return cfg.features?.codexUserSkills !== false;
+  return !isEngineDisabled("codex", cfg) && cfg.features?.codexUserSkills !== false;
 }
 
 /** The personal-skills switches as the config status reports them. */

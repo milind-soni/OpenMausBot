@@ -9,13 +9,14 @@ import { launchVerificationServer, runControlOmb, verificationServerArgs, verifi
 import { waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 
-it("keeps an ACP partial reply in the transcript across graceful shutdown and restart", async () => {
+it.each([false, true])("keeps an ACP partial reply across graceful shutdown and restart (drain %s)", async (drain) => {
   const fixture = await launchVerificationServer({}, undefined, undefined, undefined, undefined, undefined, ["cline"]);
   const { dataDir, url, logPath } = fixture.info;
   const port = Number(new URL(url).port);
   let server = fixture.child;
-  const start = async () => {
+  const start = async (drainOnStop = false) => {
     const env = verificationServerEnvironment({}, dataDir, port);
+    if (drainOnStop) env.OMB_DRAIN_ON_STOP = "1";
     // This server exits by itself, and Node then first writes its compile cache, a file for each of thousands of modules.
     delete env.NODE_COMPILE_CACHE;
     const log = openSync(logPath, "a", 0o600);
@@ -46,9 +47,11 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
     const config = JSON.parse(readFileSync(configPath, "utf8"));
     config.instances.cline.environment.FAKE_ACP_MODE = "stall-after-text";
     writeFileSync(configPath, JSON.stringify(config));
-    await start();
+    await start(drain);
 
     const { bot } = await cli("new-bot", "--name", "Shutdown probe");
+    const idle = drain ? (await cli("new-bot", "--name", "Queue probe")).bot : undefined;
+    const room = drain ? (await cli("new-channel", "--name", "Queue room", "--members", idle.id)).channel : undefined;
     await cli("set-model", "--bot", bot.id, "--instance", "cline", "--model", "cline-default");
     await cli("send", "--bot", bot.id, "--task", bot.activeTaskId, "--text", "hello");
     await expect.poll(() => {
@@ -58,8 +61,25 @@ it("keeps an ACP partial reply in the transcript across graceful shutdown and re
       } catch { return false; }
     }, { timeout: hostTimeout(15_000) }).toBe(true);
 
+    if (drain) {
+      server.send("omb:drain-stop");
+      await expect.poll(() => readFileSync(logPath, "utf8"), { timeout: hostTimeout(10_000) })
+        .toContain(`drain: waiting on 1 turn(s): direct:${bot.activeTaskId}`);
+      const response = await fetch(`${url}/api/bots/${idle.id}/messages`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: idle.activeTaskId, text: "wait for restart" }),
+      });
+      expect(await response.json()).toMatchObject({ queued: true });
+      const group = await fetch(`${url}/api/groups/${room.id}/messages`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ threadId: room.activeTaskId, text: "room after restart" }),
+      });
+      expect(await group.json()).toMatchObject({ queued: true });
+      expect(server.exitCode).toBeNull();
+    }
     await stop();
     expect(server.exitCode).toBe(0);
+    if (drain) expect(readFileSync(logPath, "utf8")).toContain("drain: forced stop; cutting 1 turn(s)");
     const db = new DatabaseSync(join(dataDir, "messages.db"), { readOnly: true });
     try {
       expect(db.prepare("SELECT text FROM messages WHERE thread_id = ? AND role = 'bot' AND kind = 'text' AND text = ?")

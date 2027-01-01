@@ -53,7 +53,7 @@ export const USAGE = `openmausbot — your team of AI bots, ready in a few steps
   openmausbot                         set up once, then open your workspace
   openmausbot setup [--data-dir DIR]
   openmausbot start [the same options as serve]
-  openmausbot serve [--port 8799] [--data-dir DIR] [--label NAME]
+  openmausbot serve [--port 8799] [--data-dir DIR] [--label NAME] [--drain-on-stop]
                     [--public-url https://host | --domain HOST | --tunnel | --tailscale] [--lan] [--relay]
   openmausbot pair  [--label NAME] [--phone [ios|android]] [--ttl 24h] [--public-url https://host] [--token-file FILE]
   openmausbot devices [revoke ID] [--token-file FILE]
