@@ -217,7 +217,7 @@ import {
 } from "./contracts.ts";
 import { RETRY_MAX_ATTEMPTS } from "./drivers/retry.ts";
 import { chosenBackups, projectTurnBot, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups, waitForStartupAck } from "./automatic-recovery.ts"; import { outOfProcesses } from "./process-shortage.ts";
-import { createQuotaSwitchHost, type DirectRequestOwner, requestRecovery, recoveryTarget, recordFailure, settleRecovery } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { incidentAfterRecovery, ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
+import { createQuotaSwitchHost, type DirectRequestOwner, requestRecovery, recoveryTarget, recordFailure, settleAfterRecovery, settleRecovery } from "./host/quota-switch.ts"; import { activityAfterSignInBlock } from "./host/sign-in-activity.ts"; import { createCloudSignInRows } from "./host/cloud-sign-in-rows.ts"; import { createSignInResumeHost, signInWait } from "./host/sign-in-resume.ts"; import { incidentAfterRecovery, ownRequest, quotaSwitchEnabled } from "./quota-switch.ts"; import { createPeerLimitResend, withLimitNote } from "./host/peer-limit-resend.ts"; import { createRoomLimitTakeover } from "./host/room-limit-takeover.ts";
 import { decodeGeneratedImage } from "./generated-image.ts";
 import { createMcpServersHost } from "./host/mcp-servers-host.ts"; import { clearMcpBotGrants, createMcpBotAccess, persistMcpServerList } from "./host/mcp-bot-access-host.ts"; import { createMcpServerAccessRoutes } from "./routes/mcp-server-access.ts"; import { createMcpKeys } from "./vault/mcp-keys.ts"; import { createLimitTakeover, quotaBot, signedOutStop } from "./host/limit-takeover.ts";
 import { appServersInScope, markSharedCheckpoints, prepareCheckpointAndBrowser, prepareTurnMounts } from "./host/turn-pre-dispatch.ts";
@@ -6447,7 +6447,7 @@ bus.subscribe((event: RuntimeEvent) => {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId, check && ((reply) => settleTask(check, reply, () => store.activePath(event.threadId))));
         if (check && terminal?.turnSucceeded === false) { verified = false; lastReply.set(event.threadId, terminal.text ?? ""); }
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: verified, ...modelSwitchFor(() => store.activePath(event.threadId), terminal.id, event.ok && !stopped && !internal && !replayed && requestOwner?.turnId === completedTurnId ? turnRanOn({ sentTo: requestOwner.dispatchedSelection, endedOn: event.providerInstanceId, session: sessionTurnModels.of(event.threadId, completedTurnId), quickModel: quickFallback.routedModel(event.threadId) }) : undefined) });
-        if (terminal && verified && !stopped && !internal && !replayed && requestOwner?.recoveringRowId) settleRecovery(store, event.threadId, requestOwner, terminal);
+        if (terminal && verified && !stopped && !internal && !replayed && requestOwner?.recoveringRowIds) settleRecovery(store, event.threadId, requestOwner, terminal);
         if (bot && event.ok) store.suggestTaskLink(bot.id, event.threadId, store.activePath(event.threadId)
           .filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === completedTurnId)
           .map((message) => message.text ?? "").join("\n"));
@@ -6514,8 +6514,7 @@ bus.subscribe((event: RuntimeEvent) => {
           if (resumeQueued) {
             drainQueuedSends();
           }
-          if (recoveryResult) void recoveryResult.then(sent => { if (!sent && isCurrent()) settleTrackedRequest(event.threadId); });
-          else settleTrackedRequest(event.threadId);
+          settleAfterRecovery(recoveryResult, isCurrent, () => settleTrackedRequest(event.threadId));
           scheduleFailoverRestore(0);
         };
         const tokens = event.usage ?? lastReported;
@@ -7245,8 +7244,7 @@ async function beginTurn(
     };
   }
   healThreadModel(botId, threadId);
-  const bot = projectTurnBot(opts?.attemptedRecoveryModels,
-    () => limitFailovers.restore(botId, threadId), () => store.projectBotForTask(botId, threadId));
+  const bot = projectTurnBot(opts?.attemptedRecoveryModels, () => limitFailovers.restore(botId, threadId), () => store.projectBotForTask(botId, threadId));
   if (!bot) throw Object.assign(new Error("no such task"), { status: 404 });
   if (bot.approvalGrant) {
     throw Object.assign(new Error("this bot's approval level is still being confirmed — try again"), { status: 409, code: "settling" });

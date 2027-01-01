@@ -3,13 +3,13 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { quotaResend, requestRecovery } from "./host/quota-switch.ts";
+import { quotaResend, requestRecovery, settleRecovery } from "./host/quota-switch.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { recoveredFailure, incidentAfterRecovery, canRecoverPartial, createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
+import { recoveredFailures, incidentAfterRecovery, canRecoverPartial, createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import type { SkippedBackup } from "./host/limit-takeover.ts";
 import { createQuotaSwitchHost, type QuotaSwitchHostDeps } from "./host/quota-switch.ts";
@@ -24,11 +24,11 @@ const available = async (): Promise<ProviderSnapshot> => ({ state: "available", 
 it("only retries of the same request retain the original failure", () => {
   const previous = { messageId: "ask", failureRowId: "first" };
   const retry = { attemptedRecoveryModels: [defaultSelection()] };
-  expect(requestRecovery(previous, "ask", retry).recoveringRowId).toBe("first");
-  expect(requestRecovery({ ...previous, recoveringRowId: "original" }, "ask", retry).recoveringRowId).toBe("original");
-  expect(requestRecovery(previous, "other", retry).recoveringRowId).toBeUndefined();
-  expect(requestRecovery(previous, "ask").recoveringRowId).toBeUndefined();
-  expect(requestRecovery({ failureRowId: "first" }, undefined, retry).recoveringRowId).toBeUndefined();
+  expect(requestRecovery(previous, "ask", retry).recoveringRowIds).toEqual(new Set(["first"]));
+  expect(requestRecovery({ ...previous, recoveringRowIds: new Set(["original"]) }, "ask", retry).recoveringRowIds).toEqual(new Set(["original", "first"]));
+  expect(requestRecovery(previous, "other", retry).recoveringRowIds).toBeUndefined();
+  expect(requestRecovery(previous, "ask").recoveringRowIds).toBeUndefined();
+  expect(requestRecovery({ failureRowId: "first" }, undefined, retry).recoveringRowIds).toBeUndefined();
 });
 
 function engine(instanceId: string, driverKind: string, displayName: string, overrides: Partial<QuotaSwitchEngine> = {}): QuotaSwitchEngine {
@@ -1255,19 +1255,35 @@ describe("partial reply recovery", () => {
   const reply: Message = { id: "r", at: 2, role: "bot", kind: "text", turnId: "t", requestMessageId: "m", text: "Starting" };
   const failure: Message = { id: "e", at: 3, role: "bot", kind: "activity", requestMessageId: "m", tool: { name: "unavailable", ok: false } };
   const path = [ask, reply, failure];
+  it("settles both failed attempts only after the matching backup succeeds", () => {
+    const retry = { attemptedRecoveryModels: [defaultSelection()] };
+    const first = requestRecovery(request, ask.id, retry);
+    const second = requestRecovery({ ...first, failureRowId: "quota" }, ask.id, retry);
+    const owner = { ...request, ...second, turnId: "backup" };
+    const receipt = { ...failure, tool: { ...failure.tool!, terminal: true } };
+    const answer = { ...reply, turnId: "backup" };
+    const rows = [ask, receipt, { ...receipt, id: "unrelated" }, { ...receipt, id: "quota" }, answer];
+    const patchMessage = vi.fn();
+    const store = { activePath: () => rows, patchMessage } as unknown as Store;
+    settleRecovery(store, "thread", owner, reply);
+    expect(patchMessage).not.toHaveBeenCalled();
+    settleRecovery(store, "thread", owner, answer);
+    expect(patchMessage.mock.calls).toEqual(["e", "quota"].map(id =>
+      ["thread", id, { tool: { ...receipt.tool, terminal: false } }]));
+  });
   it("only clears the original failure for the same live request and backup turn", () => {
-    const owner = { ...request, recoveringRowId: failure.id, turnId: "backup" };
+    const owner = { ...request, recoveringRowIds: new Set([failure.id]), turnId: "backup" };
     const receipt = { ...failure, tool: { ...failure.tool!, terminal: true } };
     const answer = { ...reply, turnId: "backup" };
     const rows = [ask, receipt, answer];
-    expect(recoveredFailure(owner, answer, rows)).toBe(receipt);
-    for (const change of [{ stopped: true }, { recoveringRowId: "other" }, { turnId: "other" }]) {
-      expect(recoveredFailure({ ...owner, ...change }, answer, rows)).toBeUndefined();
+    expect(recoveredFailures(owner, answer, rows)).toEqual([receipt]);
+    for (const change of [{ stopped: true }, { recoveringRowIds: new Set(["other"]) }, { turnId: "other" }]) {
+      expect(recoveredFailures({ ...owner, ...change }, answer, rows)).toEqual([]);
     }
     for (const change of [{ requestMessageId: "other" }, { text: " " }]) {
-      expect(recoveredFailure(owner, { ...answer, ...change }, rows)).toBeUndefined();
+      expect(recoveredFailures(owner, { ...answer, ...change }, rows)).toEqual([]);
     }
-    expect(recoveredFailure(owner, answer, [...rows, { ...ask, id: "later" }])).toBeUndefined();
+    expect(recoveredFailures(owner, answer, [...rows, { ...ask, id: "later" }])).toEqual([]);
   });
   it("allows only the failed turn’s own trailing digest", () => {
     const digest: Message = { ...reply, id: "d", kind: "digest", turnSucceeded: false };
