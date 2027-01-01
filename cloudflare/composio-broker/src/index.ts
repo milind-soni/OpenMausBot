@@ -1004,16 +1004,20 @@ async function authorize(
   if (failed === "now") return json({ error: ACCOUNTS_UNKNOWN }, 503);
   const app = canonicalToolkitSlug(slug);
   const { named } = held.session;
-  const needed = named && chooseAuthConfigs(await projectAuthConfigs(env, ctx) ?? {}, accounts, named)[app];
-  if (needed && needed !== named[app]) {
+  // As the lists do, so that an account is taken here for what the app was told it is.
+  const names = named && chooseAuthConfigs(await projectAuthConfigs(env, ctx) ?? {}, accounts, named);
+  const needed = names?.[app];
+  if (needed && needed !== named?.[app]) {
     // Composio makes the new account under the auth config the Session names.
     held = { session: await verifySession(installation, env, ctx), reused: false };
     if (actingUser(installation) !== user) return json({ error: CONNECTIONS_CHANGED }, 503);
   }
   // An account the Session cannot use may work at Composio and bring app events all the same. So it gives its label up,
-  // and is deleted, only for an app that was told it is signed out. To the others it is one that works.
+  // and is deleted, only for an app that was told it is signed out, and only while the Session names the auth config it
+  // should: until Composio lets it move there, no account is taken for signed out.
+  const judged = usable && held.session.named?.[app] === needed;
   const all = accounts ?? [];
-  const serviceAccounts = (usable ? accountsUnder(held.session.named, all).accounts : all)
+  const serviceAccounts = (judged ? accountsUnder(names, all).accounts : all)
     .filter((account) => account.toolkit?.slug?.toLowerCase() === slug);
   const plan = planAccountLink(
     slug,
