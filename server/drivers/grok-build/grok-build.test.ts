@@ -370,7 +370,7 @@ describe("Grok Build on an account without a paid plan", () => {
     const { turnId, done } = await turn("Try.");
     expect(done).toMatchObject({ ok: false, stopReason: "auth_required" });
     const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
-    expect(error).toMatchObject({ message: "Grok Build needs a paid plan. Upgrade this account or sign in with a different one.", setup: true, text: { key: "chat.notice.grokBuildPaidPlan" } });
+    expect(error).toMatchObject({ message: "Grok Build needs a paid plan. Upgrade this account or sign in with a different one.", setup: true, accountRefused: true, text: { key: "chat.notice.grokBuildPaidPlan" } });
     expect(await instance!.snapshot()).toMatchObject({ authenticated: false, paidPlanRequired: "api-key" });
   });
 

@@ -2381,7 +2381,19 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
 
     expect(done, "refused at session/new: the prompt never went out").toMatchObject({ ok: false, stopReason: "auth_required", unsent: true });
-    expect(recorder.events.find((e) => e.type === "runtime.error")).toMatchObject({ setup: true });
+    const error = recorder.events.find((e) => e.type === "runtime.error");
+    expect(error).toMatchObject({ setup: true });
+    expect(error, "a sign-out is no refused account").not.toHaveProperty("accountRefused");
+  });
+
+  it.each([["402 Payment Required", true], ["401 Unauthorized", undefined]])("takes a want of credit answered %s for a refused account only when no sign-in is refused", async (status, accountRefused) => {
+    const file = join(scratch, "failure.json");
+    writeFileSync(file, JSON.stringify({ code: -32603, message: "Internal error", data: { details: `API error (status ${status}): Insufficient balance.`, service: "session", errorName: "APIError" } }));
+    process.env.FAKE_ACP_RPC_FAILURE_FILE = file;
+    await create(AcmeDriver);
+    await instance.adapter.sendTurn({ threadId: "t-credit", text: "go" });
+    expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "auth_required" });
+    expect((recorder.events.find((e) => e.type === "runtime.error") as { accountRefused?: true }).accountRefused).toBe(accountRefused);
   });
 
   it("selectModel confirms the requested model before prompting", async () => {
