@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -19,6 +20,16 @@ const testEvent = (over: Partial<RuntimeEvent> = {}): RuntimeEvent =>
     type: "turn.started",
     ...over,
   }) as RuntimeEvent;
+
+const chunk = (eventId: string, threadId = "thread-1") =>
+  testEvent({ type: "content.delta", eventId, threadId, itemId: eventId, streamKind: "assistant_text", delta: "text" });
+
+async function spyOnLogSync() {
+  const sample = await open(join(EVENTS_DIR, "thread-1.ndjson"), "a");
+  const prototype = Object.getPrototypeOf(sample) as FileHandle;
+  await sample.close();
+  return vi.spyOn(prototype, "sync");
+}
 
 async function liveInstance() {
   const fake = makeFakeDriver();
@@ -246,7 +257,7 @@ describe("EventBus", () => {
     expect(ids).toEqual(["a", "b", "c"]);
   });
 
-  it("stops queueing once the log buffer is full and warns once", async () => {
+  it("stops queueing deltas once the log buffer is full and warns once", async () => {
     const writes: string[] = [];
     const append = vi.fn((_path: string, data: string) => {
       writes.push(data);
@@ -254,7 +265,7 @@ describe("EventBus", () => {
     const bus = new EventBus(append);
     const seen: RuntimeEvent[] = [];
     bus.subscribe((event) => seen.push(event));
-    for (let i = 0; i < QUEUE_LIMIT + 4; i++) bus.publish(testEvent({ eventId: `e${i}` }));
+    for (let i = 0; i < QUEUE_LIMIT + 4; i++) bus.publish(chunk(`e${i}`));
     await bus.flush();
 
     expect(seen.filter((event) => event.type === "runtime.error")).toHaveLength(1);
@@ -263,6 +274,115 @@ describe("EventBus", () => {
     expect(kept).toEqual(Array.from({ length: QUEUE_LIMIT }, (_, i) => `e${i}`));
     expect(lines.some((line) => line.type === "runtime.error")).toBe(true);
     expect(kept).not.toContain(`e${QUEUE_LIMIT}`);
+  });
+
+  it.each(["count", "bytes"])("keeps every tool and turn boundary when the %s limit is reached", async (limit) => {
+    const writes: string[] = [];
+    const bus = new EventBus((_path, data) => { writes.push(data); }, undefined, {
+      ...eventLogLimits({}), queueEvents: limit === "count" ? 1 : 4096, queueBytes: limit === "bytes" ? 1 : 32 * 1024 * 1024,
+    });
+    const live: RuntimeEvent[] = [];
+    bus.subscribe((event) => live.push(event));
+    bus.publish(testEvent({ eventId: "start" }));
+    const ids = ["start"];
+    for (let i = 0; i < 100; i++) {
+      for (const type of ["item.started", "item.updated", "item.completed"] as const) {
+        const eventId = `${type}-${i}`;
+        ids.push(eventId);
+        bus.publish(chunk(`delta-${eventId}`));
+        bus.publish(testEvent({ type, eventId, itemType: "tool", itemId: `tool-${i}`, title: "Read" } as Partial<RuntimeEvent>));
+      }
+    }
+    bus.publish(testEvent({ eventId: "end", type: "turn.completed", ok: true }));
+    await expect(bus.flushWithin(5_000)).resolves.toBe(true);
+    const rows = writes.join("").trim().split("\n").map((line) => JSON.parse(line) as RuntimeEvent);
+    expect(rows.filter((row) => row.type !== "runtime.error").map((row) => row.eventId)).toEqual([...ids, "end"]);
+    expect(rows.filter((row) => row.type === "runtime.error")).toHaveLength(1);
+    expect(live.filter((event) => event.type === "content.delta")).toHaveLength(300);
+    expect(bus.dropStats().events).toBe(300);
+  });
+
+  it("flushes pending text and an in-flight boundary without waiting for later publications", async () => {
+    const writes: string[] = [];
+    let release!: () => void;
+    const bus = new EventBus((_path, data) => {
+      writes.push(data);
+      return new Promise<void>((resolve) => { release = resolve; });
+    });
+    bus.publish(testEvent({ type: "item.started", itemType: "tool", itemId: "tool", title: "Read" }));
+    await Promise.resolve();
+    bus.publish(chunk("last-text"));
+    let flushed = false;
+    const barrier = bus.flushDisk().then(() => { flushed = true; });
+    bus.publish(testEvent({ eventId: "later" }));
+    await Promise.resolve();
+    expect(flushed).toBe(false);
+    release();
+    await vi.waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]).toContain("last-text");
+    expect(writes[1]).not.toContain("later");
+    expect(flushed).toBe(false);
+    release();
+    await barrier;
+    await vi.waitFor(() => expect(writes).toHaveLength(3));
+    release();
+    await bus.flush();
+  });
+
+  it("rejects a disk barrier when a failed append was followed by a successful batch", async () => {
+    let failing = true;
+    const bus = new EventBus(() => { if (failing) throw new Error("disk full"); });
+    bus.publish(testEvent());
+    await bus.flush();
+    failing = false;
+    bus.publish(testEvent({ eventId: "recovered" }));
+    await expect(bus.flushDisk()).rejects.toThrow("disk full");
+    await expect(bus.flushDisk()).resolves.toBeUndefined();
+  });
+
+  it("syncs retained logs on demand, shares a barrier and retries a failed sync", async () => {
+    const bus = new EventBus();
+    const file = join(EVENTS_DIR, "thread-1.ndjson");
+    const sync = await spyOnLogSync();
+    try {
+      bus.publish(testEvent({ threadId: "removed" }));
+      bus.publish(testEvent({ eventId: "boundary", type: "turn.completed", ok: true }));
+      await bus.flush();
+      expect(sync).not.toHaveBeenCalled();
+      const removed = join(EVENTS_DIR, "removed.ndjson");
+      rmSync(removed);
+      sync.mockRejectedValueOnce(new Error("sync failed"));
+      const outcomes = await Promise.allSettled([bus.flushDisk(), bus.flushDisk()]);
+      expect(outcomes.map((o) => o.status)).toEqual(["rejected", "rejected"]);
+      await bus.flushDisk();
+      await bus.flushDisk();
+      expect(sync).toHaveBeenCalledTimes(process.platform === "win32" ? 2 : 3);
+      expect(existsSync(removed)).toBe(false);
+      expect(readFileSync(file, "utf8")).toContain('"eventId":"boundary"');
+    } finally {
+      sync.mockRestore();
+    }
+  });
+
+  it("keeps shutdown waiting for an explicit tool boundary sync", async () => {
+    const bus = new EventBus();
+    const sync = await spyOnLogSync();
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    try {
+      sync.mockReturnValueOnce(blocked);
+      bus.publish(testEvent({ type: "item.started", eventId: "boundary", itemType: "tool", itemId: "tool", title: "Read" }));
+      const barrier = bus.flushDisk();
+      await vi.waitFor(() => expect(sync).toHaveBeenCalled());
+      await expect(bus.flushWithin(20)).resolves.toBe(false);
+      release();
+      await barrier;
+      await expect(bus.flushWithin(1_000)).resolves.toBe(true);
+      expect(readFileSync(join(EVENTS_DIR, "thread-1.ndjson"), "utf8")).toContain('"eventId":"boundary"');
+    } finally {
+      release();
+      sync.mockRestore();
+    }
   });
 
   it("logs large tool results from bots working together on a healthy disk, without a gap warning", async () => {
@@ -301,7 +421,7 @@ describe("EventBus", () => {
   it("never drops a turn's end when the log buffer is full, and marks the gap right before it", async () => {
     const writes: string[] = [];
     const bus = new EventBus((_path: string, data: string) => { writes.push(data); });
-    for (let i = 0; i < QUEUE_LIMIT + 4; i++) bus.publish(testEvent({ eventId: `e${i}` }));
+    for (let i = 0; i < QUEUE_LIMIT + 4; i++) bus.publish(chunk(`e${i}`));
     bus.publish(testEvent({ eventId: "done", type: "turn.completed", ok: true } as Partial<RuntimeEvent>));
     bus.publish(testEvent({ eventId: "other-done", threadId: "thread-2", type: "turn.completed", ok: true } as Partial<RuntimeEvent>));
     bus.publish(testEvent({ eventId: "error-end", threadId: "thread-3", type: "runtime.error", message: "boom", terminal: true } as Partial<RuntimeEvent>));
@@ -335,11 +455,12 @@ describe("EventBus", () => {
       writes.push(data);
       if (writes.length === 1) return new Promise<void>(resolve => { release = resolve; });
     });
-    for (let i = 0; i < QUEUE_LIMIT + 4; i++) bus.publish(testEvent({ eventId: `e${i}` }));
+    for (let i = 0; i < QUEUE_LIMIT + 4; i++) bus.publish(chunk(`e${i}`));
+    const drained = bus.flush();
     await Promise.resolve(); // The active batch frees room for another event.
     bus.publish(testEvent({ eventId: "after-gap" }));
     release();
-    await bus.flush();
+    await drained;
     const lines = writes.flatMap(chunk => chunk.trim().split("\n").map(line => JSON.parse(line)));
     expect(lines.slice(0, QUEUE_LIMIT).map(event => event.eventId)).toEqual(Array.from({ length: QUEUE_LIMIT }, (_, i) => `e${i}`));
     expect(lines[QUEUE_LIMIT].type).toBe("runtime.error");
@@ -357,7 +478,7 @@ describe("EventBus", () => {
     bus.publish(testEvent({ eventId: "before-gap" }));
     await Promise.resolve();
     for (let i = 0; i < QUEUE_LIMIT; i++) bus.publish(testEvent({ threadId: "other", eventId: `e${i}` }));
-    bus.publish(testEvent({ eventId: "dropped" }));
+    bus.publish(chunk("dropped"));
     bus.publish(testEvent({ eventId: "done", type: "turn.completed", ok: true }));
     release();
     await bus.flush();
@@ -373,13 +494,13 @@ describe("EventBus", () => {
       { batchLines: 64, queueEvents: 2, queueBytes: 32 * 1024 * 1024, drainThreads: 8 });
     bus.publish(testEvent({ eventId: "kept-1" }));
     bus.publish(testEvent({ eventId: "kept-2" }));
-    bus.publish(testEvent({ eventId: "dropped-1" }));
-    bus.publish(testEvent({ eventId: "dropped-2", threadId: "thread-2" }));
+    bus.publish(chunk("dropped-1"));
+    bus.publish(chunk("dropped-2", "thread-2"));
+    await bus.flush();
 
     const drops = bus.dropStats();
     expect(drops.events).toBe(2);
     expect(drops.bytes).toBeGreaterThan(0);
-    await bus.flush();
     const lines = writes.flatMap((chunk) => chunk.trim().split("\n").map((line) => JSON.parse(line) as { type: string; message?: string }));
     const warnings = lines.filter((line) => line.type === "runtime.error");
     expect(warnings).not.toHaveLength(0);
@@ -394,7 +515,7 @@ describe("EventBus", () => {
     const bus = new EventBus((_path, data) => { writes.push(data); }, undefined,
       { batchLines: 64, queueEvents: 4096, queueBytes: 1, drainThreads: 8 });
     bus.publish(testEvent({ eventId: "first" }));
-    bus.publish(testEvent({ eventId: "refused" }));
+    bus.publish(chunk("refused"));
     bus.publish(testEvent({ eventId: "done", type: "turn.completed", ok: true } as Partial<RuntimeEvent>));
 
     expect(bus.dropStats().events).toBe(1);
@@ -411,7 +532,7 @@ describe("EventBus", () => {
     const bus = new EventBus((_path, data) => { writes.push(data); }, undefined,
       { batchLines: 0, queueEvents: 1, queueBytes: 1, drainThreads: 0 });
     bus.publish(testEvent({ eventId: "first" }));
-    bus.publish(testEvent({ eventId: "refused" }));
+    bus.publish(chunk("refused"));
     await bus.flush();
     const ids = writes.flatMap((chunk) => chunk.trim().split("\n").map((line) => JSON.parse(line) as { eventId: string })).map((line) => line.eventId);
     expect(ids).toContain("first");
