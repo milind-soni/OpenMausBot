@@ -64,6 +64,13 @@ const CASES: Array<{ why: string[]; options: Parameters<typeof brokerWithOldSess
   },
 ];
 
+it.each(["user_absent", "user_differs", "multi_account_absent"])("a Session replaced for %s is not used while Composio cannot make another", async (code) => {
+  const { h, owner } = await brokerWithOldSession(CASES.find(({ why }) => why.join() === code)!.options);
+  h.composio.fail(503, (call) => call.method === "POST" && call.path === "/tool_router/session");
+  expect((await list(h, owner)).status).toBe(503);
+  expect(h.composio.calls.filter((call) => call.path.endsWith("/mcp"))).toEqual([]);
+});
+
 describe("the log line that says why a Session was replaced", () => {
   it.each(CASES)("says $why, once, and nothing that identifies anyone", async ({ why, options }) => {
     const { h, owner, lines, made } = await brokerWithOldSession(options);

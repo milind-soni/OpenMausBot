@@ -60,9 +60,10 @@ function jitter(seed: string): number {
   return 0.8 + (hash % 1000) / 2500;
 }
 
-/** After `n` failed runs in a row, the next waits 15 minutes doubled n−1 times, at most 4 hours, give or take a fifth. */
+/** After `n` failed runs in a row, the next waits 15 minutes doubled n−1 times, at most 4 hours, give or take a fifth.
+ * One the person started that failed at its checks, such as on an app that can't be read, says nothing about the AI. */
 export function checkBackoffUntil(runs: readonly RoutineRun[], routineId: string): number | null {
-  const outcomes = outcomesNewestFirst(runs, routineId);
+  const outcomes = outcomesNewestFirst(runs, routineId).filter((run) => !(run.status === "failed" && run.manual && run.threadId === undefined));
   const streak = outcomes.findIndex((run) => run.status !== "failed");
   const failed = streak < 0 ? outcomes.length : streak;
   if (failed === 0) return null;

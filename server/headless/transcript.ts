@@ -174,7 +174,7 @@ function step(message: Rec, look: TranscriptLook): Line[] {
 function connect(message: Rec, look: TranscriptLook): Line[] {
   const { connector, secret, signIn } = message;
   if (connector?.dismissed || connector?.superseded) return [];
-  const what = connector ? connector.status === "connected" ? `Connected ${connector.label}` : `Connect ${connector.label} in the app to go on`
+  const what = connector ? connector.status === "connected" ? `Connected ${connector.label}` : connector.signedOut ? `${connector.label} is signed out. Reconnect it in the app` : `Connect ${connector.label} in the app to go on`
     : secret ? `Enter ${secret.label ?? "a credential"} in the app to go on` : `Sign in to ${signIn?.site ?? signIn?.label ?? "a website"} in the app to go on`;
   return aside(what, look, connector?.status === "connected" ? look.theme.muted : look.theme.warn);
 }

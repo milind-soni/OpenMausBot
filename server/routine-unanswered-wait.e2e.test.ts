@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
 
 import { launchVerificationServer, runControlOmb, verificationServerEnvironment, type VerificationServer } from "../scripts/control-omb.ts";
+import { ROUTINE_PERSON_WAIT } from "../shared/routines.ts";
 import { ROUTINE_SUPERSEDED } from "./routine-execution.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { readHandoffs } from "./testing/handoff-rows.ts";
@@ -66,7 +67,7 @@ it("starts the next scheduled run of a routine whose sign-in nobody answered, an
   expect(asked.status, JSON.stringify(asked.body)).toBe(201);
   writeFileSync(join(dataDir, `${threadId}.gate`), "finish");
   await expect.poll(async () => (await runs()).find((run) => run.id === first.id)?.status, { timeout: 15_000 }).toBe("waiting");
-  expect((await runs()).find((run) => run.id === first.id).waitingSince).toEqual(expect.any(Number));
+  expect((await runs()).find((run) => run.id === first.id)).toMatchObject({ waitingSince: expect.any(Number), attention: ROUTINE_PERSON_WAIT });
   expect(readHandoffs(dataDir).find((node) => node.threadId === threadId)).toMatchObject({ status: "waiting", cards: [asked.body.messageId] });
 
   // A day later, with nobody having answered: the stopped server's own store says so, then it starts again.
