@@ -147,6 +147,8 @@ export interface SendTurnInput {
   model?: string;
   effort?: EffortLevel;
   variant?: string;
+  /** Auto (task-routed) on a driver whose session can switch models: a stronger model for a later step after a tool failure. */
+  stepEscalate?: string;
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;

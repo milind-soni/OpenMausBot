@@ -359,7 +359,7 @@ const Bubble = memo(function Bubble({
               {message.steered && (!shell || message.steerUnconfirmed) && (
                 <SteerNote message={message} continued={steerContinued} />
               )}
-              {message.quickModel && <QuickModelNote model={message.quickModel} />}
+              {(message.quickModel || message.taskRoute) && <QuickModelNote model={message.quickModel} route={message.taskRoute} />}
               <UserLineNote message={message} />
               {(collapsible || expanded) && (
                 <button onClick={() => setExpanded(!expanded)} className="mt-1 text-[13px] text-ink-secondary hover:text-ink">

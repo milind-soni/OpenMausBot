@@ -136,7 +136,7 @@ export const PHONE_BOT_FIELDS = Object.freeze({
   visibility: any, checkWork: any, memoryModel: any, cacheKeepWarm: any, maxThreads: any, mainThreadChoice: any,
   // A bot's access and permissions, as the owner sets them in its panel; the harness validates each value.
   connectorTools: any, toolsOff: any, phoneApps: any, teamFilesEdit: any, vpsAlias: any, autoStartVps: any,
-  outbound: any, imageModelSelection: any,
+  outbound: any, imageModelSelection: any, taskRouting: bool, taskRoutingTiers: any,
   // A bot's memory upkeep and whether it learns facts into About me.
   memoryUpkeep: bool, memoryLearnAboutMe: bool,
   voiceNotes: bool, voiceNoteEveryReply: (value) => value === null || bool(value), liveVoice: any, liveOverride: any,
