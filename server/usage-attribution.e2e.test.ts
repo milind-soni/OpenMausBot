@@ -56,13 +56,13 @@ posixOnly("usage attribution e2e", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  /** The bot's booked turns; a side job's own row has no turnId. */
+  /** The bot's booked turns, without the side jobs it triggers itself, such as the feedback check. */
   const ledger = (botId: string) => {
     const file = join(home, ".openmausbot", "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
     if (!existsSync(file)) return [];
     // The server may be appending a line as this reads: only complete lines count, and the caller's wait reads again.
     const text = readFileSync(file, "utf8");
-    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId && row.turnId);
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId && row.trigger.kind !== "bot");
   };
   const newBot = async (instanceId: string, model: string) => {
     const created = (await api("POST", "/api/bots")).body.bot;
