@@ -343,6 +343,17 @@ describe("surfacePrompt", () => {
     expect(surfacePrompt({ computer: null, browser: false }, { note: " NOTE." })).toBe(" NOTE.");
   });
 
+  it.each([null, "local", "vm", "cloud"] as const)("honors a browser workflow within the selected surface beside %s", (computer) => {
+    const text = surfacePrompt({ computer, browser: true }, { pinned: "browser" });
+    expect(text).toContain("explicitly configured browser workflow and fallback order");
+    expect(text).toContain("only available tools allowed on the selected surface");
+    expect(text).toContain("By default, use OpenMausBot's mounted browser/computer tools first");
+    expect(text).toContain("use it before any browser or screen");
+    expect(text).toContain("verify its result before claiming success");
+    expect(text).toContain("a shell-launched browser");
+    expect(surfacePrompt({ computer, browser: false })).not.toContain("browser workflow");
+  });
+
   it.each(["local", "vm", "cloud", "browser"] as const)("requires observed results on the actual %s tools", (place) => {
     const text = surfacePrompt({ computer: place === "browser" ? null : place, browser: place === "browser" });
     expect(text).toContain("verify its result before claiming success");

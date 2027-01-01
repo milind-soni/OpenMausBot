@@ -255,6 +255,7 @@ it.runIf(process.platform === "darwin")("on Auto, signs in in the bot's own brow
     const [turn] = evidence();
     expect(turn.system).toContain("Two surfaces are mounted");
     expect(turn.system).toContain("Web tasks → the built-in browser");
+    expect(turn.system).toContain("explicitly configured browser workflow and fallback order");
     expect(turn.system).toContain("use, in this order: a connected app that does it, your built-in browser, a cloud computer if select_computer offers one");
     const [filled] = answered(0, "fill_login");
     expect(filled.isError).toBeFalsy();
