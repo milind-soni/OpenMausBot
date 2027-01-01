@@ -51,6 +51,16 @@ test("a Mac lacking only macOS's permissions still lends them, so a bot's first 
   const mac = screenStatus({ platform: "darwin", connection: { mode: "unavailable", reason: "embedded host failed: Accessibility and Screen Recording required; grant access in System Settings and restart OpenMausBot" } });
   assert.deepEqual(mac, { ready: false, lent: true, reason: "permissions", fix: "allow" });
   assert.equal(screenFixLabel(mac), "Allow screen control…");
+  const promptsOff = screenStatus({
+    platform: "darwin",
+    connection: {
+      mode: "unavailable",
+      reasonCode: "permission-prompts-disabled",
+      reason: "macOS Accessibility and Screen Recording permission prompts are turned off in Settings.",
+    },
+  });
+  assert.deepEqual(promptsOff, { ready: false, lent: false, reason: "not-running", fix: null });
+  assert.equal(screenFixLabel(promptsOff), null);
   const linux = screenStatus({ platform: "linux", connection: { schemaVersion: 1, platform: "linux", mode: "unavailable", enabled: false, status: "disabled", reasonCode: "opt-in-required" } });
   assert.deepEqual({ lent: linux.lent, reason: linux.reason, fix: linux.fix }, { lent: false, reason: "off", fix: "start" });
   assert.equal(screenFixLabel(linux), "Turn on screen control");

@@ -1,6 +1,6 @@
 // The extraction model's typed contract: a field schema in, typed values out, from text or images. The same shape goes to
 // Cloud's relay (POST <relay>/v1/extract), so contract.ts checks it on both sides.
-import type { DeciderFailure, DeciderProvider } from "../decider/types.ts";
+import type { DeciderFailure, DeciderProvider, DeciderReasoning } from "../decider/types.ts";
 
 export type FieldType = "string" | "number" | "date" | "boolean" | "enum";
 export const FIELD_TYPES: readonly FieldType[] = ["string", "number", "date", "boolean", "enum"];
@@ -50,6 +50,8 @@ export interface ExtractBackendRequest {
   baseUrl: string;
   accountId?: string;
   model?: string;
+  /** OpenRouter only: the level its chat model is asked to think at. */
+  reasoning?: DeciderReasoning;
   seam: ExtractSeam;
   fields: FieldSchema;
   input: ExtractInput;

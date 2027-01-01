@@ -85,6 +85,7 @@ const PAGE = new Set([
   "DOM.getNodeForLocation",
   "DOM.setFileInputFiles",
   "DOM.getFrameOwner",
+  "DOMDebugger.getEventListeners",
   "Accessibility.getFullAXTree",
   "Accessibility.queryAXTree",
   "Emulation.setUserAgentOverride",
@@ -143,6 +144,9 @@ function allowed(kind: SessionKind, method: string): boolean {
 export function methodRefusal(kind: SessionKind, method: string, params: Readonly<Record<string, unknown>>, flags: SendFlags = {}): string | null {
   if (NEVER.some((pattern) => pattern.test(method))) return `${method} is never sent: it lets pages detect the automation.`;
   if (!allowed(kind, method)) return `${method} is not on the driver's allowlist for ${kind} sessions.`;
+  if (method === "DOMDebugger.getEventListeners" && (!flags.readOnly || params.depth !== 1 || typeof params.objectId !== "string")) {
+    return "A listener check needs a single target and a read-only call.";
+  }
   if (method === "Runtime.evaluate" && params.contextId === undefined && !flags.pageWorld) {
     return "Runtime.evaluate without a contextId runs in the page's own world; only an explicit page-world evaluation may do that.";
   }

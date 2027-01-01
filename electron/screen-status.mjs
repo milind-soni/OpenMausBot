@@ -23,6 +23,7 @@ const LINUX_UNSUPPORTED = new Set(["linux-wayland-seat-safety-blocked", "headles
 export function screenStatus({ platform = process.platform, connection = null, remote = false } = {}) {
   if (remote) return off("unsupported", null);
   if (sharedCuaConnection(connection) !== null && localComputerReady(platform, connection)) return { ready: true, lent: true, reason: null, fix: null };
+  if (platform === "darwin" && connection?.reasonCode === "permission-prompts-disabled") return off("not-running", null);
   if (platform === "darwin" && missingPermissions(connection?.reason).length > 0) return { ready: false, lent: true, reason: "permissions", fix: "allow" };
   if (platform === "linux") {
     if (connection?.status === "disabled" || connection?.reasonCode === "opt-in-required") return off("off", "start");

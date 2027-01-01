@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { allowedScopes, createEmailSignIn, parseAllowList, signInEnabled } from "./account-signin.ts";
 import { startControlPlaneStub } from "./testing/control-plane-stub.ts";
@@ -90,6 +90,79 @@ describe("the exchange with the control plane", () => {
       expect(await signIn.start("her@example.test")).toMatchObject({ ok: false, status: 429, errorKey: "serverError.email.tooMany" });
       expect(await signIn.start("her@example.test")).toMatchObject({ ok: false, status: 502, errorKey: "serverError.email.notSent" });
       expect(await signIn.start("her@example.test")).toEqual({ ok: true });
+    } finally {
+      await stub.close();
+    }
+  });
+
+  const SENT = null, REFUSED = { status: 503, error: "email_not_sent" }, BROKEN = { status: 500, error: "internal_error" };
+  const NO_CODE = { status: 409, errorKey: "serverError.email.notSentLimited", errorParams: { until: expect.any(Number) } };
+  const MAYBE_A_CODE = { status: 429, errorKey: "serverError.email.sendLimited" };
+  it.each([
+    ["no code works after refused emails", [REFUSED, REFUSED, REFUSED], NO_CODE],
+    ["a refused email cancelled the code sent before it", [SENT, SENT, REFUSED], NO_CODE],
+    ["the newest code was sent", [REFUSED, SENT], MAYBE_A_CODE],
+    ["a send with an unknown end may have gone out", [REFUSED, BROKEN], MAYBE_A_CODE],
+    ["another device may have asked for a code", [], MAYBE_A_CODE],
+  ])("over the limit, only a 429 leaves room for a code: %s", async (_case, sends, answer) => {
+    const stub = await startControlPlaneStub();
+    try {
+      const signIn = createEmailSignIn({ allow: { admins: ["@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
+      for (const refusal of sends) {
+        if (refusal) stub.codeRefusals.push(refusal);
+        await signIn.start("her@example.test");
+      }
+      const limit = { status: 429, error: "rate_limited", retryAfter: 600 };
+      stub.codeRefusals.push(limit, limit, limit);
+      expect(await signIn.start("Her@example.test")).toMatchObject(answer);
+      expect(await signIn.start("her@example.test")).toMatchObject(answer);
+      expect(await signIn.start("him@example.test")).toMatchObject(MAYBE_A_CODE);
+    } finally {
+      await stub.close();
+    }
+  });
+
+  it("over the limit with no stated wait, a refused email still leaves no room for a code", async () => {
+    const stub = await startControlPlaneStub();
+    try {
+      const signIn = createEmailSignIn({ allow: { admins: ["her@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
+      stub.codeRefusals.push(REFUSED, { status: 429, error: "rate_limited" });
+      await signIn.start("her@example.test");
+      expect(await signIn.start("her@example.test")).toMatchObject({ status: 409, errorKey: "serverError.email.notSent" });
+    } finally {
+      await stub.close();
+    }
+  });
+
+  it("forgets a refused email when the limit it counted for is over", async () => {
+    const stub = await startControlPlaneStub();
+    const clock = vi.spyOn(Date, "now");
+    try {
+      const signIn = createEmailSignIn({ allow: { admins: ["her@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
+      stub.codeRefusals.push(REFUSED, { status: 429, error: "rate_limited", retryAfter: 600 });
+      const refusedAt = Date.now();
+      await signIn.start("her@example.test");
+      clock.mockReturnValue(refusedAt + 16 * 60_000);
+      expect(await signIn.start("her@example.test")).toMatchObject(MAYBE_A_CODE);
+    } finally {
+      clock.mockRestore();
+      await stub.close();
+    }
+  });
+
+  it("remembers the newest hundred refused addresses", async () => {
+    const stub = await startControlPlaneStub();
+    try {
+      const signIn = createEmailSignIn({ allow: { admins: ["@example.test"], members: [] }, env: { ...process.env, OMB_CONTROL_PLANE_URL: stub.url } });
+      for (let i = 0; i <= 100; i++) {
+        stub.codeRefusals.push(REFUSED);
+        await signIn.start(`p${i}@example.test`);
+      }
+      const limit = { status: 429, error: "rate_limited", retryAfter: 600 };
+      stub.codeRefusals.push(limit, limit, limit);
+      expect(await signIn.start("p0@example.test")).toMatchObject(MAYBE_A_CODE);
+      expect(await signIn.start("p1@example.test")).toMatchObject(NO_CODE);
+      expect(await signIn.start("p100@example.test")).toMatchObject(NO_CODE);
     } finally {
       await stub.close();
     }

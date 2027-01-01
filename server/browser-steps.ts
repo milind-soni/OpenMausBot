@@ -6,15 +6,16 @@ import { redactSecretsInText, scrubHeldSecrets } from "../shared/redact.ts";
 import { BrowserEvidence, type StepRecord } from "./browser-evidence.ts";
 import { DATA_DIR } from "./config.ts";
 import {
-  PageHealthReader, healthLine, reduceRequest, sanitizePageText, unansweredWorthSaying,
+  PageHealthReader, healthLine, reduceRequest, sampleHealth, sanitizePageText, unansweredWorthSaying,
   type FailedRequest, type HealthDelta, type RelayRead,
 } from "./browser-page-health.ts";
 import { RelayPorts, RelayTimeout, relay, relayPorts, relayTarget, type RelayAnswer, type RelayTarget } from "./browser-relay.ts";
 import { attachesToChrome, type BrowserSpawnSpec } from "./browser-runtime.ts";
 import type { RemoteEngine, RemoteOf } from "./browser-remote.ts";
 import { planAction, PLANNED_TOOLS, type PlannedRead, type TapeEntry } from "./browser-plan.ts";
-import { sanitizeUrl, scrubBrowserResult } from "./browser-tool-shape.ts";
+import { OBSERVE_PAGE_SCRIPT, parsePageText, sanitizeUrl, scrubBrowserResult, type PageState } from "./browser-tool-shape.ts";
 import { browserEgress } from "./browser/egress/registry.ts";
+import type { indexTargets, NativeRef } from "./browser/agent-pointer.ts";
 import { browserInputLog, type BrowserInputLog } from "./browser/input-log.ts";
 import { chromeLauncher } from "./browser/chrome/launcher.ts";
 
@@ -252,35 +253,39 @@ function pageKey(href: string): string | null {
 }
 
 export class RefIndex {
-  private refs = new Map<string, { role: string; name: string; inFrame: boolean }>();
+  private refs = new Map<string, NativeRef>();
+
+  values(): Iterable<NativeRef> { return this.refs.values(); }
+  entries(): Iterable<[string, NativeRef]> { return this.refs.entries(); }
 
   replace(texts: readonly string[], refs?: unknown): void {
     this.refs.clear();
-    const frames: number[] = [];
+    const frames: { indent: number; ref?: string }[] = [];
     for (const text of texts) {
       for (const line of text.split("\n")) {
         const item = /^(\s*)- ([^\s"[\]]+)(?: "((?:[^"\\]|\\.)*)")?/u.exec(line);
         if (!item) continue;
         const indent = item[1]!.length;
-        while (frames.length && frames.at(-1)! >= indent) frames.pop();
-        const ref = /\[ref=(e\d+)\]/u.exec(line)?.[1];
+        while (frames.length && frames.at(-1)!.indent >= indent) frames.pop();
+        const ref = /^\s+\[(?:[^\]\n]*, )?ref=(e\d+)\]/u.exec(line.slice(item[0].length))?.[1];
         let name = item[3] ?? "";
         try { name = JSON.parse(`"${name}"`) as string; } catch {}
-        if (ref) this.refs.set(ref, { role: item[2]!, name, inFrame: frames.length > 0 });
-        if (item[2]!.toLowerCase() === "iframe") frames.push(indent);
+        const frameRef = frames.at(-1)?.ref;
+        if (ref) this.refs.set(ref, { role: item[2]!, name, inFrame: frames.length > 0, ...(frameRef && { frameRef }) });
+        if (item[2]!.toLowerCase() === "iframe") frames.push({ indent, ref });
       }
     }
     for (const [ref, value] of Object.entries(record(refs) ?? {})) {
       const known = this.refs.get(ref);
       const entry = record(value);
       if (!entry) continue;
-      this.refs.set(ref, { role: String(entry.role ?? known?.role ?? ""), name: String(entry.name ?? known?.name ?? ""), inFrame: known?.inFrame ?? false });
+      this.refs.set(ref, { ...known, role: String(entry.role ?? known?.role ?? ""), name: String(entry.name ?? known?.name ?? ""), inFrame: known?.inFrame ?? false });
     }
   }
 
   clear(): void { this.refs.clear(); }
 
-  get(selector: string): { role: string; name: string; inFrame: boolean } | undefined {
+  get(selector: string): NativeRef | undefined {
     const ref = /^@?(e\d+)$/u.exec(selector.trim())?.[1];
     return ref ? this.refs.get(ref) : undefined;
   }
@@ -416,6 +421,16 @@ export class BrowserSteps {
 
   refs(session: string): RefIndex { return this.session(session).refs; }
 
+  async captureRefs(call: StepCall, view: unknown, anchors: ReturnType<typeof indexTargets>) {
+    if (record(view)?.isError === true) return;
+    const refs = new RefIndex();
+    refs.replace(textsOf(view), engineData(view)?.refs);
+    const index = await anchors;
+    if (!index || !call.alive() || call.stopped()) return;
+    await index.bind(refs.entries()).catch(() => {});
+    return { refs, review: index.review };
+  }
+
   /** Sessions whose engine runs elsewhere (browser-remote.ts) read there; set once by the host. */
   useRemote(remote: RemoteOf): void { this.remote = remote; }
 
@@ -509,6 +524,15 @@ export class BrowserSteps {
 
   private target(call: { session: string; spec: SessionSpec }): RelayTarget { return relayTarget(call.spec, call.session); }
 
+  async observePage(call: StepCall, timeoutMs: number): Promise<PageState | null> {
+    if (call.stopped() || this.remote(call.session) || this.ports.isTripped(call.session)) return null;
+    const target = this.target(call);
+    const probe = await this.probe(target);
+    if (!probe?.connected || call.stopped()) return null;
+    const answer = await this.reader(target, probe, timeoutMs)({ action: "evaluate", script: OBSERVE_PAGE_SCRIPT });
+    return answer?.success ? parsePageText(answer.data?.result) : null;
+  }
+
   /** Never throws. */
   async before(call: StepCall): Promise<StepState> {
     const tape = this.tapes.get(call.session);
@@ -527,8 +551,9 @@ export class BrowserSteps {
       state.noDaemon = !probe && state.aliveBefore === false;
       if (!probe?.connected || !state.action) return state;
       const read = this.reader(target, probe);
-      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId);
-      await this.health.clear(call.session, read);
+      const transport = probe.remote ? "remote" : "local";
+      state.late = await this.health.read(call.session, read, call.ctx?.threadId ?? null, false, call.ctx?.botId, transport);
+      await this.health.clear(call.session, read, transport);
       if (ON_TARGET.has(call.tool) && typeof call.args.selector === "string" && call.args.selector) {
         state.disabled = (await read({ action: "isenabled", selector: call.args.selector }))?.data?.enabled === false;
         if (TYPING.has(call.tool)) state.typedOn = parseGeometry((await read({ action: "evaluate", script: PAGE_SCRIPT }))?.data?.result);
@@ -551,7 +576,7 @@ export class BrowserSteps {
   }
 
   /** Never throws; a person who takes the browser meanwhile ends it at the next check. */
-  async after(call: StepCall, result: unknown, state: StepState, engineMs = 0): Promise<{ parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true }> {
+  async after(call: StepCall, result: unknown, state: StepState, engineMs = 0, captured?: RefIndex): Promise<{ parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true }> {
     const out: { parts: Array<{ type: "text"; text: string }>; launched: boolean; failed?: true } = { parts: [], launched: false };
     const tape = this.tapes.get(call.session);
     if (tape) tape.phase = "after";
@@ -562,7 +587,6 @@ export class BrowserSteps {
       ? this.write(call, state, { ok, imageSkipped: call.alive() ? "person-took-control" : "turn-ended", engineMs, ...facts }) : null;
     try {
       if (ok && (REFS_RESET.has(tool) || (tool === "agent_browser_click" && call.args.newTab === true))) steps.refs.clear();
-      if (ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open")) steps.refs.replace(textsOf(result), engineData(result)?.refs);
       if (ok && tool === "agent_browser_screenshot" && call.args.annotate === true) steps.refs.clear();
       if (ok && tool === "agent_browser_close") {
         steps.running = false;
@@ -580,6 +604,11 @@ export class BrowserSteps {
       const startedElsewhere = this.ports.takeStarted(call.session);
       if ((aliveAfter === true && state.aliveBefore === false) || engineStarted || startedElsewhere) {
         await this.started(call, steps, state.wasRunning || startedElsewhere, out);
+      }
+      const snapshot = ok && (tool === "agent_browser_snapshot" || tool === "agent_browser_open");
+      if (snapshot) {
+        if (captured) steps.refs = captured;
+        else steps.refs.replace(textsOf(result), engineData(result)?.refs);
       }
       if (aliveAfter !== null) steps.running = aliveAfter;
       if (!probe?.connected) {
@@ -605,22 +634,24 @@ export class BrowserSteps {
         failure = answer?.error;
       }
       const typing = ok && (tool === "agent_browser_fill" || tool === "agent_browser_type") && typeof call.args.text === "string" && call.args.text !== "";
-      const raw = geometry ? null : (await read({ action: "evaluate", script: typing ? TYPED_PAGE_SCRIPT : PAGE_SCRIPT }))?.data?.result;
+      const pageRead = geometry ? null : read({ action: "evaluate", script: typing ? TYPED_PAGE_SCRIPT : PAGE_SCRIPT });
+      const sample = snapshot && !probe.remote && !state.recorded ? sampleHealth(read, "local") : undefined;
+      const raw = pageRead ? (await pageRead)?.data?.result : null;
       const page = geometry ?? parseGeometry(raw);
       const selector = typeof call.args.selector === "string" ? call.args.selector : "";
       const stayed = state.typedOn !== null && page !== null && page.url === state.typedOn.url && page.loadedAt === state.typedOn.loadedAt;
-      const checkable = typing && stayed && !/[\r\n]/u.test(String(call.args.text));
-      const missed = !ok || !selector ? null : state.disabled ? disabledTarget(tool)
-        : checkable && await holdsText(read, selector, String(call.args.text)) === false ? textNotLanded(tool) : null;
+      const singleLine = typing && !/[\r\n]/u.test(String(call.args.text));
+      const held = singleLine && stayed && selector && !state.disabled ? await holdsText(read, selector, String(call.args.text)) : null;
+      const missed = !ok || !selector ? null : state.disabled ? disabledTarget(tool) : held === false ? textNotLanded(tool) : null;
       if (missed) {
         out.failed = true;
         out.parts.push({ type: "text", text: missed });
         this.inputLog.record({ who: "bot", reason: state.disabled ? "target_not_actionable" : "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
-      } else if (typing && (geometry || raw !== undefined) && typedLanded(geometry, raw) === false) {
+      } else if (singleLine && held === null && (!state.typedOn || !page || stayed) && typedLanded(geometry, raw) === false) {
         this.inputLog.record({ who: "bot", reason: "typed_not_landed", what: tool, engine: "agent-browser", transport: "tools", session: call.session });
       }
       this.health.setPage(call.session, page?.url ?? null, page?.loadedAt ?? null);
-      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId);
+      const delta = await this.health.read(call.session, read, call.ctx?.threadId ?? null, state.noDaemon, call.ctx?.botId, probe.remote ? "remote" : "local", sample);
       if (this.ports.takeStarted(call.session)) await this.started(call, steps, true, out);
       const pageHost = this.health.pageHost(call.session);
       const late = state.late ? this.health.visible(call.session, state.late) : null;
