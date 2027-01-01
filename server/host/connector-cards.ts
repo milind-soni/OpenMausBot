@@ -1,6 +1,6 @@
 // The Connect card in a chat, shown for a bot's request for an app and for fill_login when a page wants an emailed code.
+import { givenLabel } from "../../shared/connector-account-link.ts";
 import { accountSignedOut } from "../../shared/connector-accounts.ts";
-import { givenLabel } from "../connected-accounts.ts";
 import { connectorCardDescription, connectorCardText } from "../connector-card-text.ts";
 import { connectorRequestItems } from "../connector-request-items.ts";
 import type * as Composio from "../composio.ts";

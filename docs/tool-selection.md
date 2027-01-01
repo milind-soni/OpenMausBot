@@ -17,6 +17,11 @@ remain active in the running app even if saving fails; retry the save to keep
 them after a restart. Duplicating a bot preserves its selection from the moment
 the copy is created.
 
+To use a selection for new bots, open **New bot defaults → Access → Tool
+selection**, configure Allow and Exclude, and save the defaults. New bots inherit
+that selection; existing bots keep theirs. You can change the selection in a
+bot’s creation review or its Access settings afterward.
+
 ## Names and examples
 
 Use the tool's original, case-sensitive name, before any model-specific alias:

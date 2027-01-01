@@ -128,7 +128,7 @@ describe("app events, set up by the person", () => {
 });
 
 describe("the account of an automation that is being edited", () => {
-  const sales = { id: "ca_1", alias: "sales" }, support = { id: "ca_2", alias: "support" };
+  const sales = { id: "ca_1", alias: "sales" }, support = { id: "ca_2", name: "help@acme.com" };
   const onSales = { ...acme, accountLabel: "sales" };
   const picker = (container: HTMLElement) => container.querySelector<HTMLSelectElement>('select[aria-label="Account"]');
   const choices = (container: HTMLElement) => [...picker(container)!.options].map((option) => option.textContent);
@@ -137,12 +137,12 @@ describe("the account of an automation that is being edited", () => {
     const call = fixture.api.mock.calls.find(([path, init]) => path === "/api/app-triggers/acme" && (init as RequestInit | undefined)?.method === "PATCH");
     return call && JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
   };
-  const accountsRead = (accounts: Array<typeof sales> | Error) => fixture.api.mockImplementation(async (path: unknown) => {
+  const accountsRead = (accounts: Array<typeof sales | typeof support> | Error) => fixture.api.mockImplementation(async (path: unknown) => {
     if (!String(path).startsWith("/api/app-triggers/events")) return { trigger: onSales };
     if (accounts instanceof Error) throw accounts;
     return { apps: accounts.length ? [{ ...catalog.apps[0], accounts }] : [], notConnected: [] };
   });
-  function edit(accounts: Array<typeof sales> | Error, service: AppTriggerService = { available: true, changesAccount: true }, trigger: AppTrigger = onSales) {
+  function edit(accounts: Array<typeof sales | typeof support> | Error, service: AppTriggerService = { available: true, changesAccount: true }, trigger: AppTrigger = onSales) {
     applyAppTriggerSnapshot({ triggers: [trigger], attempts: [], service });
     accountsRead(accounts);
     return mount(createElement(AppEventEditor, { trigger, bots: [scout], onClose: vi.fn() }));
@@ -151,7 +151,7 @@ describe("the account of an automation that is being edited", () => {
   it("shows the one it is on and moves it to the one chosen", async () => {
     const container = edit([sales, support]);
     await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_1"));
-    expect(choices(container)).toEqual(["sales", "support"]);
+    expect(choices(container)).toEqual(["sales", "help@acme.com (ca_2)"]);
     expect(asked()).toEqual(["/api/app-triggers/events?botId=bot-a&app=gmail"]);
     choose(picker(container)!, "ca_2");
     flushSync(() => button(container, "Save").click());
@@ -170,7 +170,13 @@ describe("the account of an automation that is being edited", () => {
   it("is marked when it can't be used any more, next to the one that can", async () => {
     const container = edit([support]);
     await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_1"));
-    expect(choices(container)).toEqual(["sales (not available)", "support"]);
+    expect(choices(container)).toEqual(["sales (not available)", "help@acme.com (ca_2)"]);
+  });
+
+  it("is told from another sign-in of the same address by its id", async () => {
+    const container = edit([support, { ...support, id: "ca_3" }], undefined, { ...acme, accountId: "ca_2" });
+    await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_2"));
+    expect(choices(container)).toEqual(["help@acme.com (ca_2)", "help@acme.com (ca_3)"]);
   });
 
   it("is not asked for when there is no other one", async () => {
@@ -208,7 +214,7 @@ describe("the account of an automation that is being edited", () => {
     expect(picker(container)).toBeNull();
     accountsRead([support]);
     flushSync(() => button(container, "Try again").click());
-    await vi.waitFor(() => expect(choices(container)).toEqual(["sales (not available)", "support"]));
+    await vi.waitFor(() => expect(choices(container)).toEqual(["sales (not available)", "help@acme.com (ca_2)"]));
     expect(alert()).toBeNull();
     expect(asked()).toHaveLength(2);
   });
