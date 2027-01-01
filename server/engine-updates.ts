@@ -253,6 +253,10 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
   /** Run just before a new copy takes over: it must answer the engine's handshake, and the engine must be free. The
    * engine's gate is shut from then until `switching.open()`, once the switch is done or failed. */
   const beforeSwitch = (plan: EnginePlan, aborted: { busy: boolean }, switching: { open?: () => void }) => async (command: string): Promise<string | null> => {
+    if (switchedOff(plan)) {
+      aborted.busy = true;
+      return "it was disabled";
+    }
     if (plan.pin.acp) {
       const env = { ...cliProbeEnvironment(), ...plan.standalone?.runEnv };
       stripControlPlaneEnv(env as Record<string, string | undefined>);
@@ -266,7 +270,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       }
       if (!engineInUse(plan)) {
         const open = await gate.shut(plan.driverKind);
-        if (open && !engineInUse(plan)) {
+        if (open && !engineInUse(plan) && !switchedOff(plan)) {
           switching.open = open;
           return null;
         }
@@ -299,6 +303,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
     let outcome: Outcome = { kind: "current" };
     if (current === null || isNewerVersion(release.version, current)) {
       if (engineBusy(plan)) return { kind: "busy" };
+      if (switchedOff(plan)) return { kind: "waiting" };
       const aborted = { busy: false };
       const switching: { open?: () => void } = {};
       try {
@@ -338,6 +343,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       }
     }
     if (!isNewerVersion(target, current)) return { kind: "current" };
+    if (switchedOff(plan)) return { kind: "waiting" };
     const aborted = { busy: false };
     const switching: { open?: () => void } = {};
     try {

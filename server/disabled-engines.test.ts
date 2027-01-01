@@ -312,6 +312,39 @@ describe("background engine and CLI updaters skip disabled drivers", () => {
     expect(updateNpm).toHaveBeenCalledTimes(1);
   });
 
+  it("engine updater starts no install, handshake or switch once a driver is disabled mid-update", async () => {
+    const dir = makeTempDir("omb-updater-inplan-");
+    const off = new Set<string>();
+    const plan: EnginePlan = { driverKind: "claudeAgent", name: "Claude", pin: { minimum: "1.0.0", target: "latest", acp: ["--acp"] }, npm: "claude-engine", cli: "claude" };
+    const options = (steps: Partial<Parameters<typeof createEngineUpdater>[0]["steps"]>) => ({
+      plans: [plan],
+      baseDir: dir,
+      statePath: join(dir, "engine-updates.json"),
+      turnRunning: () => false,
+      disabled: () => off,
+      steps: { npmVersion: () => "1.0.0", sweep: async () => {}, imageVersion: () => null, orderPath: () => {}, ...steps },
+    });
+
+    const install = vi.fn(async () => {});
+    await createEngineUpdater(options({ npmLatest: async () => { off.add("claudeAgent"); return "2.0.0"; }, updateNpm: install })).check({ force: true });
+    expect(install).not.toHaveBeenCalled();
+
+    off.clear();
+    const handshake = vi.fn(async () => null);
+    const refusals: Array<string | null> = [];
+    await createEngineUpdater(options({
+      npmLatest: async () => "2.0.0",
+      handshake,
+      updateNpm: async ({ beforeSwitch }) => {
+        off.add("claudeAgent");
+        refusals.push(await beforeSwitch!("claude"));
+        throw new Error("switch refused");
+      },
+    })).check({ force: true });
+    expect(handshake).not.toHaveBeenCalled();
+    expect(refusals).toEqual(["it was disabled"]);
+  });
+
   it("CLI updater skips disabled driver kinds without locating executables or asking npm", async () => {
     const locate = vi.fn(() => ({ found: "/usr/bin/claude", real: "/usr/bin/claude" }));
     const latest = vi.fn(async () => "9.9.9");
