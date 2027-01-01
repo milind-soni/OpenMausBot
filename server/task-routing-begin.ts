@@ -18,10 +18,11 @@ export async function routeTurnHoldingSlot(
   claims: Claims,
   claim: DirectTurnDispatchClaim,
   input: Parameters<typeof resolveTaskRoutedTurn>[0],
-  onCancelled?: () => void,
+  onAbandoned?: () => void,
 ): Promise<TaskRouteTurn> {
   claims.set(claim.threadId, claim);
   // Stop removes the claim: give up the classifier call, and do not start the turn it was choosing for.
+  let selected = false;
   const stopped = new AbortController();
   void claims.released(claim.threadId).then(() => stopped.abort());
   try {
@@ -29,10 +30,11 @@ export async function routeTurnHoldingSlot(
     if (claims.get(claim.threadId)?.id !== claim.id) {
       throw Object.assign(new DirectTurnSetupCancelled("turn stopped while Auto was choosing a model"), { status: 409 });
     }
+    selected = true;
     return routed;
   } finally {
     if (claims.get(claim.threadId)?.id === claim.id) claims.delete(claim.threadId);
-    else if (!claims.get(claim.threadId)) onCancelled?.();
+    if (!selected && !claims.get(claim.threadId)) onAbandoned?.();
   }
 }
 

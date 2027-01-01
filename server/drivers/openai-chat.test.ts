@@ -453,7 +453,7 @@ describe("createOpenAIChatRuntime tool approvals", () => {
     const emptyArgumentsToolCall = (id: string, name: string, argumentsText: string) =>
       `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id, type: "function", function: { name, arguments: argumentsText } }] } }] })}\n\n`
       + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}\n\n';
-    const run = async (replies: string[], rounds?: number, integrations?: SendTurnInput["integrations"], stepEscalate?: string) => {
+    const run = async (replies: string[], rounds?: number, integrations?: SendTurnInput["integrations"], stepEscalate?: string, canStepEscalate?: () => boolean) => {
       const bodies: any[] = [];
       vi.stubGlobal("fetch", vi.fn(async (input: unknown, init?: RequestInit) => {
         if (!String(input).endsWith("/chat/completions")) return new Response(JSON.stringify({ data: [] }));
@@ -469,7 +469,7 @@ describe("createOpenAIChatRuntime tool approvals", () => {
       instance.adapter.onEvent((event) => events.push(event));
       try {
         await instance.adapter.sendTurn({
-          threadId: "corrective", text: "Use the tool, then answer.", stepEscalate, approvalMode: "full",
+          threadId: "corrective", text: "Use the tool, then answer.", stepEscalate, canStepEscalate, approvalMode: "full",
           ...(rounds === undefined ? {} : { toolErrorCorrectiveRounds: rounds }), ...(integrations ? { integrations } : {}),
         });
         await vi.waitFor(() => expect(events.some((event) => event.type === "turn.completed")).toBe(true), { timeout: 10_000 });
@@ -479,6 +479,13 @@ describe("createOpenAIChatRuntime tool approvals", () => {
       return { requests: bodies.length, corrective: corrective.length, ok: completed.ok, stopReason: completed.stopReason,
         ...(stepEscalate ? { models: bodies.map(body => body.model), escalatedModel: completed.escalatedModel } : {}) };
     };
+
+    it("respects a provider hold that arrived after the first step", async () => {
+      const allowed = vi.fn(() => false);
+      const result = await run([toolCall("c1", "nope"), answer], undefined, undefined, "stronger", allowed);
+      expect(allowed).toHaveBeenCalledOnce();
+      expect(result).toMatchObject({ models: ["fixture", "fixture"], escalatedModel: undefined });
+    });
 
     it("reports the model that made the final request after a failed tool", async () => {
       const result = await run([toolCall("c1", "nope"), answer], undefined, undefined, "stronger");

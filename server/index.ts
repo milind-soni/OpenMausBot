@@ -6949,7 +6949,7 @@ async function acceptDirectSend(
           followUp: chiefInbox ? "queue" : followUp, ownTurn: instance?.adapter.capabilities.agentsMcp === true && isTurnCommand(text),
         });
         // A chosen wait (queue, or restart's Stop) is never cut short by person-first.
-        const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined, asModification = personBusySendIsModification(followUp, chose, chiefInbox, personsOwn, isTurnCommand(text)), modification = asModification ? modificationSource(store.activePath(threadId)) : undefined;
+        const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined, asModification = personBusySendIsModification(followUp, chose, chiefInbox, personsOwn, isTurnCommand(text)), modification = asModification ? modificationSource(store.activePath(threadId), directRequestOwners.get(threadId)) : undefined;
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
           const prompt = (asModification ? modificationSteerPrompt : String)(withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId)));
           if (speech && (!stillCurrent() || carriesImages)) refuseSpeech();
@@ -8129,7 +8129,7 @@ async function beginTurn(
         approvalModeNow: () => liveApprovalMode(bot, threadId, commsDepth > 0),
         toolScope, ...engineImages.turn(threadId, turnOrigin({ threadId, generation: dispatchClaimId }).kind === "user", bot.toolsOff),
         ...(guestConfined ? { guestConfined: true, confinedWhy: botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.confinedWhy") : confinedWhy(threadId) } : {}),
-        model, ...(stepEscalate ? { stepEscalate } : {}),
+        model, ...(stepEscalate ? { stepEscalate, canStepEscalate: () => !routeInput.limited({ instanceId, model: stepEscalate }) } : {}),
         effort,
         variant,
         resumeCursor: dispatchContext.resumeCursor,

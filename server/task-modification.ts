@@ -21,8 +21,8 @@ export function modificationContinuationPrompt(original: string | undefined, mod
   ].join("\n\n");
 }
 
-export function modificationSource(messages: readonly { id: string; role: string; kind: string; steered?: boolean; originalRequestId?: string }[]) {
-  const original = messages.findLast(line => line.role === "user" && line.kind === "text" && !line.steered);
+export function modificationSource(messages: readonly { id: string; role: string; kind: string; steered?: boolean; originalRequestId?: string; peopleOnly?: boolean }[], owner?: { messageId?: string }) {
+  const original = messages.findLast(line => line.role === "user" && line.kind === "text" && !line.steered && !line.peopleOnly && (!owner || line.id === owner.messageId));
   return { modification: true as const, originalRequestId: original?.originalRequestId ?? original?.id };
 }
 

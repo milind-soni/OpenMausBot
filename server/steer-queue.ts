@@ -268,7 +268,7 @@ export function drainSteeredMessages(
       const appended: Message[] = [];
       const continuing = group.every((item) => item.modification === true);
       const source = group[0]?.originalRequestId;
-      const original = continuing && source ? store.messagesFor?.(threadId).find(row => row.id === source && row.role === "user" && row.kind === "text") : undefined;
+      const original = continuing && source ? store.messagesFor?.(threadId).find(row => row.id === source && row.role === "user" && row.kind === "text" && !row.peopleOnly) : undefined;
       for (const item of group) {
         const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
         appended.push(

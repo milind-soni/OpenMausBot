@@ -149,6 +149,8 @@ export interface SendTurnInput {
   variant?: string;
   /** Auto (task-routed) on a driver whose session can switch models: a stronger model for a later step after a tool failure. */
   stepEscalate?: string;
+  /** Recheck the installation's live provider holds immediately before switching. */
+  canStepEscalate?: () => boolean;
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;

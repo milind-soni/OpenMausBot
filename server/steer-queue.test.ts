@@ -161,6 +161,26 @@ describe("steer-queue module", () => {
     expect(run.mock.calls[1][6]).toMatchObject({ originalRequestId: "initial" });
   });
 
+  it("never forwards a person-only message as background for a change", () => {
+    const bot = fakeBot("bot-shared", "thread-shared", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    store.messages.push({ id: "a", at: 1, role: "user", kind: "text", text: "draft a memo" });
+    store.messages.push({ id: "b", at: 2, role: "user", kind: "text", text: "people-only note", peopleOnly: true });
+    expect(modificationSource(store.messages).originalRequestId).toBe("a");
+    store.messages.push({ id: "c", at: 3, role: "user", kind: "text", text: "unrelated message" });
+    const edit = modificationSource(store.messages, { messageId: "a" });
+    expect(edit.originalRequestId).toBe("a");
+    queueSteeredMessage(bot.id, bot.threadId, "shorter", edit);
+    queueSteeredMessage(bot.id, bot.threadId, "older queued change", { modification: true, originalRequestId: "b" });
+    restoreSteeredMessages();
+    drainSteeredMessages(store, run);
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).toContain("draft a memo");
+    expect(run.mock.calls[1][2]).toContain("older queued change");
+    for (const call of run.mock.calls) expect(call[2]).not.toMatch(/people-only note|unrelated message/);
+  });
+
   it("continues a modification with the original request and the ordered changes", () => {
     const bot = fakeBot("bot-modification-drain", "thread-modification-drain", false);
     const store = fakeStore([bot]);

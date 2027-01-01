@@ -26,6 +26,15 @@ describe("routeTurnHoldingSlot", () => {
     expect(claims.has("t1")).toBe(false);
   });
 
+  it("wakes waiting sends after a refusal releases the setup slot", async () => {
+    const claims = createDispatchClaims<DirectTurnDispatchClaim>();
+    const drain = vi.fn(() => expect(claims.has("t1")).toBe(false));
+    await expect(routeTurnHoldingSlot(claims, claim, {
+      ...input, config: {}, decider: { choose: vi.fn() }, limited: () => true,
+    }, drain)).rejects.toMatchObject({ status: 409 });
+    expect(drain).toHaveBeenCalledOnce();
+  });
+
   it("aborts the classifier and the turn when Stop removes the claim", async () => {
     const claims = createDispatchClaims<DirectTurnDispatchClaim>();
     let aborted = false;
