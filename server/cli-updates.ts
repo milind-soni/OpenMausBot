@@ -10,6 +10,7 @@ import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import type { CliUpdateRow } from "../shared/cli-update.ts";
+import { engineDriverDisplayName } from "../shared/disabled-engines.ts";
 import { cliProbeEnvironment } from "./cli-probe.ts";
 import { DATA_DIR } from "./config.ts";
 import { currentDisabledEngines } from "./disabled-engines.ts";
@@ -498,9 +499,13 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
       if (row.state === "waiting" || row.state === "updating") return row;
       const job: Job = { group, state: "waiting", latest: row.latest, done: Promise.resolve() };
       jobs.set(key, job);
+      const disabledNow = () => options.disabled?.().has(group.plan.driverKind) === true;
+      const cancelled = { state: "failed" as const, reason: `${engineDriverDisplayName(group.plan.driverKind)} is disabled, so it was not updated.` };
       job.done = lock.run(async () => {
+        if (disabledNow()) return cancelled;
         const open = await whenFree(job);
         try {
+          if (disabledNow()) return cancelled;
           job.state = "updating";
           delete job.waitingFor;
           return await update(group, row.latest);

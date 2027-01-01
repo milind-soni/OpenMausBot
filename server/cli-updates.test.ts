@@ -144,6 +144,7 @@ function harness(options: {
   latest?: (pkg: string) => Promise<string | null>;
   real?: string;
   run?: (program: string, args: readonly string[]) => Promise<RunResult>;
+  disabled?: () => ReadonlySet<string>;
 } = {}) {
   let clock = 1_000_000;
   const asked: string[] = [];
@@ -175,11 +176,28 @@ function harness(options: {
     lock: options.lock ?? createUpdateLock(),
     sleep: () => new Promise((done) => setTimeout(done, 1)),
     now: () => clock,
+    ...(options.disabled ? { disabled: options.disabled } : {}),
   });
   return { updates, asked, ran, stopped, gate, updated: () => updated, tick: (ms: number) => { clock += ms; } };
 }
 
 describe("createCliUpdates", () => {
+  it("settles a queued update without running it once its AI is disabled", async () => {
+    const lock = createUpdateLock();
+    const off = new Set<string>();
+    const { updates, ran } = harness({ lock, disabled: () => off });
+    const [row] = await updates.rows();
+    let release!: () => void;
+    const ahead = lock.run(() => new Promise<void>((done) => { release = done; }));
+    expect(await updates.start(row!.key)).toMatchObject({ state: "waiting" });
+    off.add("claudeAgent");
+    release();
+    await ahead;
+    await updates.settled();
+    expect(ran).toEqual([]);
+    expect(await updates.rows()).toEqual([]);
+  });
+
   it("offers one update per executable, for every account that runs it", async () => {
     const { updates } = harness();
     expect(await updates.rows()).toEqual([expect.objectContaining({

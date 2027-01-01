@@ -11503,7 +11503,7 @@ async function persistProviderInstance(instanceId: string, instances: NonNullabl
   cfg.instances = instances;
   if (registry.get(instanceId) && keepsLoadedEngine(instanceId, instances, before, instanceConfigs(cfg)[instanceId])) return;
   detachProvider(instanceId);
-  const next = instanceConfigs(cfg)[instanceId]; if (next) {
+  const next = Object.hasOwn(instances, instanceId) ? instanceConfigs(cfg)[instanceId] : undefined; if (next) {
     await registry.load({ [instanceId]: next });
     const live = registry.get(instanceId);
     if (live) bus.attach([live]);

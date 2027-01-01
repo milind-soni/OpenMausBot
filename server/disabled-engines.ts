@@ -72,21 +72,6 @@ export function withoutDisabledEngines(
   return map;
 }
 
-/** Preserves saved `cfg.instances` entries for disabled engines when writing unrelated instance settings, so
- * re-enabling an engine later restores its saved accounts and CLI overrides. */
-export function withPreservedDisabledInstances(
-  map: InstanceConfigMap,
-  cfg: { instances?: InstanceConfigMap; disabledEngines?: unknown },
-  env: Record<string, string | undefined> = process.env,
-): InstanceConfigMap {
-  const disabled = disabledEngineSet(cfg, env);
-  if (!disabled.size || !cfg.instances) return map;
-  for (const [id, entry] of Object.entries(cfg.instances)) {
-    if (!Object.hasOwn(map, id) && disabled.has(entry.driver)) map[id] = structuredClone(entry);
-  }
-  return map;
-}
-
 export function disabledEngineRefusal(
   driverKind: string,
   cfg?: { disabledEngines?: unknown },
@@ -106,6 +91,7 @@ export interface DisabledEnginesPatchPlanDeps {
     defaultModelSelection?: ModelSelection;
     automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
     threadTitles?: { model?: Pick<ModelSelection, "instanceId" | "model"> | null };
+    newBotDefaults?: { profile: { modelSelection?: Pick<ModelSelection, "instanceId"> } };
     instances?: InstanceConfigMap;
   };
   patch: {
@@ -113,6 +99,7 @@ export interface DisabledEnginesPatchPlanDeps {
     defaultModelSelection?: ModelSelection;
     automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
     threadTitles?: { model?: Pick<ModelSelection, "instanceId" | "model"> | null };
+    newBotDefaults?: { profile: { modelSelection?: Pick<ModelSelection, "instanceId"> } };
   };
   providerConfigs: InstanceConfigMap;
   store: {
@@ -123,6 +110,7 @@ export interface DisabledEnginesPatchPlanDeps {
       busy?: boolean;
       modelSelection: ModelSelection;
       fallback?: readonly ModelSelection[];
+      imageModelSelection?: Pick<ModelSelection, "instanceId">;
     }>;
     tasks?(botId: string): ReadonlyArray<{ title: string; modelSelection?: ModelSelection }>;
   };
@@ -182,7 +170,12 @@ export function planDisabledEnginesPatch(deps: DisabledEnginesPatchPlanDeps): Di
         };
       }
     }
-    const nextDefault = deps.patch.defaultModelSelection ?? deps.cfg.defaultModelSelection;
+    const nextTemplate = deps.patch.newBotDefaults !== undefined
+      ? deps.patch.newBotDefaults.profile.modelSelection
+      : deps.cfg.newBotDefaults?.profile.modelSelection;
+    const nextDefault = deps.patch.newBotDefaults !== undefined
+      ? nextTemplate
+      : deps.patch.defaultModelSelection ?? deps.cfg.defaultModelSelection;
     const nextRecovery = deps.patch.automaticRecovery ?? deps.cfg.automaticRecovery;
     const nextTitleModel = deps.patch.threadTitles?.model !== undefined
       ? deps.patch.threadTitles.model
@@ -192,10 +185,13 @@ export function planDisabledEnginesPatch(deps: DisabledEnginesPatchPlanDeps): Di
       if (!ids.size) continue;
       const name = engineDriverDisplayName(driver);
       const usedByBots = (nextDefault && ids.has(nextDefault.instanceId))
+        || (nextTemplate && ids.has(nextTemplate.instanceId))
         || (nextRecovery?.enabled && nextRecovery.backup && ids.has(nextRecovery.backup.instanceId))
         || (nextTitleModel && ids.has(nextTitleModel.instanceId))
         || deps.store.bots.some((bot) =>
-          ids.has(bot.modelSelection.instanceId) || bot.fallback?.some((candidate) => ids.has(candidate.instanceId)));
+          ids.has(bot.modelSelection.instanceId)
+          || (bot.imageModelSelection !== undefined && ids.has(bot.imageModelSelection.instanceId))
+          || bot.fallback?.some((candidate) => ids.has(candidate.instanceId)));
       if (usedByBots) {
         return {
           ok: false,

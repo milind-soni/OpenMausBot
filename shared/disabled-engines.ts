@@ -120,22 +120,19 @@ export function disabledSetupSourceDriver(source: string): EngineDriverKind | un
   return Object.hasOwn(SETUP_SOURCE_DRIVER, source) ? SETUP_SOURCE_DRIVER[source] : undefined;
 }
 
-/** Maps an API-key catalog entry id to the engine driver kind(s) that use it; hidden when every listed driver is off. */
+/** Maps an API-key catalog entry id to the engine driver kind(s) that use it; hidden when every listed driver is off.
+ * A key that voice, pictures or other media also use (OpenAI, OpenRouter, xAI, DeepSeek, ModelGo) is never listed: its
+ * row stays reachable while those features are on. */
 const KEY_ENGINE_DRIVERS: Readonly<Record<string, readonly EngineDriverKind[]>> = {
   anthropic: ["claudeAgent"],
-  xai: ["grok"],
   mistral: ["mistral", "mistralVibeAgent"],
   minimax: ["minimax"],
   cerebras: ["cerebras"],
   groq: ["groq"],
   greenference: ["greenference"],
-  modelgo: ["modelgo"],
   meta: ["meta"],
-  deepseek: ["deepseekAgent"],
   opencodeGo: ["opencodeGo"],
   opencodeProviders: ["opencodeGo"],
-  openai: ["openai-compat"],
-  openrouter: ["openai-compat"],
   openaiCompat: ["openai-compat"],
   ollama: ["openai-compat"],
   lmStudio: ["openai-compat"],

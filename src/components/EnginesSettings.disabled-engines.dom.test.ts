@@ -144,9 +144,10 @@ describe("Settings → AI: disabling and re-enabling engines", () => {
     expect(keyHidden("anthropic", cfg)).toBe(true);
     expect(keyHidden("opencodeGo", cfg)).toBe(true);
     expect(keyHidden("opencodeProviders", cfg)).toBe(true);
-    expect(keyHidden("openai", cfg)).toBe(true);
+    expect(keyHidden("openai", cfg)).toBe(false);
     expect(keyHidden("ollama", cfg)).toBe(true);
     expect(keyHidden("xai", cfg)).toBe(false);
+    expect(keyHidden("deepseek", { disabledEngines: ["deepseekAgent"] } as unknown as ConfigStatus)).toBe(false);
 
     fixture.state = { instances: [codex], bots: [], config: cfg as unknown as Record<string, unknown> };
     await act(async () => { root.render(createElement(ClaudeCodeSwitches)); });

@@ -183,6 +183,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
           defaultModelSelection: patch.defaultModelSelection,
           automaticRecovery: patch.automaticRecovery,
           threadTitles: patch.threadTitles,
+          newBotDefaults: patch.newBotDefaults,
         },
         providerConfigs: providerConfigs(),
         store,
@@ -654,6 +655,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         return json(res, disabledRecheck.status, { error: disabledRecheck.error, ...(disabledRecheck.code ? { code: disabledRecheck.code } : {}) });
       }
       if (disabledRecheck?.ok) patch.disabledEngines = disabledRecheck.persisted;
+      const runningDisabledEngines = cfg.disabledEngines;
       // Observed again after the awaits: catches an operation that already held a claim.
       for (const provider of transitioningProviders) {
         const conflict = providerOperationConflict(provider);
@@ -773,6 +775,11 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         Object.assign(cfg, loadConfig());
       }
       for (const key of resetKeys) if (key) forgetKey(key);
+      // A hand edit to disabledEngines waits for a restart; only a planned change to it applies live.
+      if (patch.disabledEngines === undefined) {
+        if (runningDisabledEngines === undefined) delete cfg.disabledEngines;
+        else cfg.disabledEngines = runningDisabledEngines;
+      }
       // null took the key out of the file; Object.assign above cannot take it out of the running config.
       for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook", "disabledEngines"] as const) if (patch[key] === null) delete cfg[key];
       if (patch.disabledEngines !== undefined) setDisabledPathEngines(disabledEngineSet(cfg));

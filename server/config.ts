@@ -40,7 +40,7 @@ import { browserEngineConfigSchema, browserEnginePatchSchema, browserProfileSche
 export type { BrowserProfile } from "./browser/config.ts";
 import { roomContextSettings } from "./room-context-settings.ts"; import { customerCapsSchema, usageCapsSchema, type CustomerCapsConfig, type UsageCapsConfig } from "./usage-caps-config.ts";
 import { sellPricesSchema, storedSellPricesSchema, type SellPrices } from "./prices.ts";
-import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts"; import { postTurnHookSchema } from "./post-turn-hook.ts"; import { isEngineDisabled, withoutDisabledEngines, withPreservedDisabledInstances } from "./disabled-engines.ts";
+import { localVmConfigSchema } from "./local-vm-settings.ts"; import { configSwitchesPatchShape, configSwitchesStoredShape } from "./config-switches.ts"; import { postTurnHookSchema } from "./post-turn-hook.ts"; import { isEngineDisabled, withoutDisabledEngines } from "./disabled-engines.ts";
 export * from "./local-vm-settings.ts";
 export * from "./vps-config.ts";
 
@@ -976,17 +976,16 @@ export function withInstanceCli(
 
 /** Materialize defaults without freezing injected workspace settings or secrets. */
 export function persistableInstanceConfigs(cfg: AppConfig): InstanceConfigMap {
-  const map = instanceConfigs(cfg);
+  const map = fleetInstanceConfigs(cfg);
   for (const [id, entry] of Object.entries(map)) {
     const environment = cfg.instances?.[id]?.environment;
     if (environment) entry.environment = { ...environment };
     else delete entry.environment;
     // An unsaved built-in ChatGPT plan keeps its sign-in mode; saved without it, it ran on the first Codex login.
     const config = cfg.instances?.[id] ? cfg.instances[id].config : id === "chatgpt" ? DEFAULT_FLEET.chatgpt.config : undefined;
-    if (config !== undefined) entry.config = structuredClone(config);
-    else delete entry.config;
+    if (config !== undefined) entry.config = structuredClone(config); else delete entry.config;
   }
-  return withPreservedDisabledInstances(map, cfg);
+  return map;
 }
 
 interface InstanceCliUpdate {
@@ -1083,15 +1082,16 @@ function injectedEnvironment(cfg: AppConfig, instanceId: string, driver: string)
   return environment;
 }
 
-export function instanceConfigs(cfg: AppConfig): InstanceConfigMap {
+export function instanceConfigs(cfg: AppConfig): InstanceConfigMap { return withoutDisabledEngines(fleetInstanceConfigs(cfg), cfg); }
+function fleetInstanceConfigs(cfg: AppConfig): InstanceConfigMap {
   const configured = cfg.instances && Object.keys(cfg.instances).length ? cfg.instances : null;
-  const map: InstanceConfigMap = withoutDisabledEngines(withoutComputerEngine(configured ? { ...configured } : { ...DEFAULT_FLEET }), cfg);
+  const map: InstanceConfigMap = withoutComputerEngine(configured ? { ...configured } : { ...DEFAULT_FLEET });
   if (
     configured &&
     (Object.hasOwn(configured, "claude") || Object.hasOwn(configured, "grok") || Object.hasOwn(configured, "grokBuild") || Object.hasOwn(configured, "codex"))
   ) {
     for (const [id, entry] of Object.entries(PRODUCT_FLEET_ADDITIONS)) {
-      if (!Object.hasOwn(map, id) && !isEngineDisabled(entry.driver, cfg)) map[id] = { ...entry };
+      if (!Object.hasOwn(map, id)) map[id] = { ...entry };
     }
   }
   // Re-applied on every load so the openai/openrouter instances never fall back to the shared key and URL.

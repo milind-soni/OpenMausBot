@@ -57,7 +57,9 @@ export function useCloudEngineChoices() {
       : []),
   ]).filter((choice) => !disabled.has(choice.driverKind));
   const live = useEngineLiveCheck(choices.flatMap((choice) => cloudEngine(instances, choice.driverKind) ?? []));
-  return { instances, dispatch, open, setOpen, checking, recheck, choices, live };
+  const shown = open !== null && choices.some((choice) => choice.id === open) ? open : null;
+  useEffect(() => { if (open !== null && shown === null) setOpen(null); }, [open, shown]);
+  return { instances, dispatch, open: shown, setOpen, checking, recheck, choices, live };
 }
 
 export type CloudEngineChoices = ReturnType<typeof useCloudEngineChoices>;

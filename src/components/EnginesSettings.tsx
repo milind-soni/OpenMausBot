@@ -230,6 +230,7 @@ function EngineAdvanced({ instance, accountName }: { instance: InstanceInfo; acc
     if (switching || updating) return;
     setSwitching(true);
     setError(null);
+    disableAction.clearError();
     api(`/api/instances/${encodeURIComponent(instance.instanceId)}`, {
       method: "PATCH",
       body: JSON.stringify({ cli: "" }),
@@ -244,6 +245,7 @@ function EngineAdvanced({ instance, accountName }: { instance: InstanceInfo; acc
     if (switching || updating) return;
     setSwitching(true);
     setError(null);
+    disableAction.clearError();
     api(`/api/instances/${encodeURIComponent(instance.instanceId)}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) })
       .then((answer) => showInstances(answer).catch(() => {}))
       .catch((e) => setError(e.message))
@@ -255,6 +257,7 @@ function EngineAdvanced({ instance, accountName }: { instance: InstanceInfo; acc
     setUpdating(true);
     setUpdatedVersion(null);
     setError(null);
+    disableAction.clearError();
     api(`/api/instances/${encodeURIComponent(instance.instanceId)}/claude-update`, {
       method: "POST",
       body: JSON.stringify({}),
@@ -319,7 +322,7 @@ function EngineAdvanced({ instance, accountName }: { instance: InstanceInfo; acc
           <button
             type="button"
             data-disable-engine={instance.driverKind}
-            onClick={() => disableAction.disable(instance.driverKind)}
+            onClick={() => { setError(null); disableAction.disable(instance.driverKind); }}
             disabled={switching || updating || disableAction.busy !== null}
             title={t("engines.disableHint")}
             className="shrink-0 text-[12px] text-ink-secondary hover:text-ink disabled:opacity-50"

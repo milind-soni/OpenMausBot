@@ -34,7 +34,7 @@ import { busyProviderSelections as busySelections } from "../busy-providers.ts";
 import { updateClaudeCli } from "../claude-update.ts";
 import { appUpdateLock } from "../cli-updates.ts";
 import { instanceConfigs, persistableInstanceConfigs, saveConfig, withInstanceCli, type AppConfig } from "../config.ts";
-import { disabledEngineRefusal, isEngineDisabled } from "../disabled-engines.ts";
+import { disabledEngineRefusal, disabledEngineSet, isEngineDisabled } from "../disabled-engines.ts";
 import { addEndpoint, addEndpointSchema, changeEndpointAddress, endpointBaseUrl, endpointModelsReadable, isAddedEndpoint, localServerAlreadyAdded, withEndpointUrls } from "../openai-compat-endpoints.ts";
 import { CustomHeaderValidationError, mergeCustomHeadersPatch } from "../drivers/openai-compat-headers.ts";
 import { findOllama, probeOllama } from "../drivers/ollama.ts";
@@ -602,6 +602,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       const cli = typeof body?.cli === "string" ? body.cli.trim() : "";
       if (!cli || /[\n\r]/.test(cli)) return json(res, 400, { error: "cli must be a non-empty path" });
       const driver = typeof body?.driver === "string" ? BUILT_IN_DRIVERS.find((d) => d.driverKind === body.driver) : undefined;
+      if (!driver && disabledEngineSet(cfg).size) {
+        return json(res, 400, { error: "Name the engine this CLI is for: some engines are disabled and are never probed.", code: "engine_required" });
+      }
       const disabled = driver ? disabledEngineRefusal(driver.driverKind, cfg) : null;
       if (disabled) return json(res, 409, { error: disabled, code: "engine_disabled" });
       // testCliBinary uses a credential-redacted environment, so wrapper arguments cannot read inherited secrets.

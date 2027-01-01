@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 
 import { api, type ConfigStatus } from "@/state/store";
 import { useShowInstances } from "@/state/use-show-instances";
@@ -108,15 +108,28 @@ export function useDisabledEngines(): DisabledEngine[] {
   }, [state.disabled, state.env]);
 }
 
+// Each PATCH sends the whole list, so one change at a time across every card: the next starts from the list the last
+// answer put in the store.
+let changingEngine: string | null = null;
+const changingListeners = new Set<() => void>();
+const setChangingEngine = (driverKind: string | null) => {
+  changingEngine = driverKind;
+  for (const listener of changingListeners) listener();
+};
+const onChangingEngine = (listener: () => void) => {
+  changingListeners.add(listener);
+  return () => { changingListeners.delete(listener); };
+};
+
 export function useDisableEngine() {
   const { dispatch, refreshInstances } = useStoreActions();
   const current = useStoreSelector((s) => s.config?.disabledEngines);
-  const [busy, setBusy] = useState<string | null>(null);
+  const busy = useSyncExternalStore(onChangingEngine, () => changingEngine, () => changingEngine);
   const [error, setError] = useState<string | null>(null);
 
   const save = (driverKind: string, next: string[]) => {
-    if (busy !== null) return;
-    setBusy(driverKind);
+    if (changingEngine !== null) return;
+    setChangingEngine(driverKind);
     setError(null);
     api<ConfigStatus>("/api/config", { method: "PATCH", body: JSON.stringify({ disabledEngines: next }) })
       .then((config) => {
@@ -124,13 +137,13 @@ export function useDisableEngine() {
         return Promise.resolve(refreshInstances()).catch(() => {});
       })
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
-      .finally(() => setBusy(null));
+      .finally(() => setChangingEngine(null));
   };
 
   const disable = (driverKind: string) => save(driverKind, [...new Set([...(current ?? []), driverKind])]);
   const enable = (driverKind: string) => save(driverKind, (current ?? []).filter((kind) => kind !== driverKind));
 
-  return { busy, error, disable, enable };
+  return { busy, error, clearError: () => setError(null), disable, enable };
 }
 
 /** Disabled engines as rows under Settings → AI → More providers, each reversible with Enable unless env-locked. */
@@ -163,10 +176,14 @@ export function DisabledProviderRows({ disabled }: { disabled: DisabledEngine[] 
 export function DisabledEngines() {
   const disabled = useDisabledEngines();
   const { busy, error, enable } = useDisableEngine();
+  const [open, setOpen] = useState(false);
+  const panelId = useId();
   if (disabled.length === 0) return null;
   return (
-    <details data-disabled-engines className="px-4">
-      <summary className="cursor-pointer text-[13px] font-medium text-ink-secondary hover:text-ink">{t("engines.disabledTitle", { count: String(disabled.length) })}</summary>
+    <div data-disabled-engines className="px-4">
+      <button type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((shown) => !shown)}
+        className="text-[13px] font-medium text-ink-secondary hover:text-ink">{t("engines.disabledTitle", { count: String(disabled.length) })}</button>
+      <div id={panelId} hidden={!open}>
       <p className="mt-2 text-[12px] text-ink-secondary">{t("engines.disabledHint")}</p>
       <div className="mt-2 flex flex-col gap-1.5">
         {disabled.map((entry) => (
@@ -183,7 +200,8 @@ export function DisabledEngines() {
           </div>
         ))}
       </div>
+      </div>
       {error && <div role="alert" className="mt-1 text-[12px] text-danger">{error}</div>}
-    </details>
+    </div>
   );
 }

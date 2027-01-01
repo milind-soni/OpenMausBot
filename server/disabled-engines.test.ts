@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -167,7 +167,7 @@ describe("fleet filtering and reversibility", () => {
   });
 });
 
-describe("setup import never reads or stats disabled engine folders", () => {
+describe("setup import never looks inside disabled engine folders", () => {
   it("leaves ~/.claude, Claude Desktop, ~/.codex, ~/.gemini and ~/.hermes completely untouched", () => {
     const home = makeTempDir("omb-setup-disabled-");
     mkdirSync(join(home, ".claude", "skills", "cl-skill"), { recursive: true });
@@ -208,8 +208,49 @@ describe("setup import never reads or stats disabled engine folders", () => {
     expect(detected.tools).toEqual([]);
     expect(claudeCodeSkillInputs(machine, disabled)).toEqual([]);
 
-    const forbidden = touched.filter((entry) => /[\\/](?:\.claude|\.claude\.json|Claude|\.codex|\.gemini|\.hermes)(?:[\\/]|$)/.test(entry));
+    const disabledHome = /[\\/](?:\.claude|\.claude\.json|Claude|\.codex|\.gemini|\.hermes)(?:[\\/]|$)/;
+    const insideDisabledHome = /[\\/](?:\.claude|Claude|\.codex|\.gemini|\.hermes)[\\/]/;
+    const forbidden = touched.filter((entry) => disabledHome.test(entry)
+      && (!/^(?:lstat|readlink):/.test(entry) || insideDisabledHome.test(entry) || entry.endsWith(".claude.json")));
     expect(forbidden).toEqual([]);
+  });
+
+  it("keeps refusing an enabled engine's skill that links into a disabled engine's real home", () => {
+    const home = makeTempDir("omb-setup-linked-home-");
+    const privateCodex = join(home, "private-codex");
+    mkdirSync(privateCodex, { recursive: true });
+    writeFileSync(join(privateCodex, "SKILL.md"), "---\nname: private\ndescription: Codex home\n---\nbody\n");
+    writeFileSync(join(privateCodex, "auth.json"), "{}");
+    symlinkSync(privateCodex, join(home, ".codex"), "junction");
+    mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+    symlinkSync(privateCodex, join(home, ".claude", "skills", "private"), "junction");
+
+    const reads: string[] = [];
+    const { lstatSync, readdirSync, readlinkSync, realpathSync, readFileSync } = require("node:fs") as typeof import("node:fs");
+    const spyFs: SetupFs = {
+      lstat: (path) => { try { return lstatSync(path); } catch { return null; } },
+      readdir: (path) => { reads.push(path); try { return readdirSync(path); } catch { return null; } },
+      readlink: (path) => { try { return readlinkSync(path); } catch { return null; } },
+      realpath: (path) => { try { return realpathSync(path); } catch { return null; } },
+      read: (path) => { reads.push(path); try { return readFileSync(path); } catch { return null; } },
+    };
+    const machine: SetupMachine = { home, platform: "linux", env: {}, fs: spyFs };
+    const host = (disabled: ReadonlySet<string>): SetupHost => ({
+      mcpServers: () => ({}),
+      mcpPolicyRefusal: () => undefined,
+      persistMcpServers: () => {},
+      mcpConfigBusy: { get: () => false, set: () => {} },
+      disabledEngines: () => disabled,
+    });
+    const realPrivate = realpathSync(privateCodex);
+    const insidePrivate = (path: string) => { try { return realpathSync(path).startsWith(realPrivate); } catch { return path.startsWith(privateCodex); } };
+
+    for (const disabled of [new Set<string>(), new Set(["codex"])]) {
+      reads.length = 0;
+      const detected = detectSetup(machine, host(disabled));
+      expect(detected.skills.map((skill) => skill.name), [...disabled].join()).not.toContain("private");
+      if (disabled.size) expect(reads.filter(insidePrivate)).toEqual([]);
+    }
   });
 });
 
@@ -240,6 +281,35 @@ describe("background engine and CLI updaters skip disabled drivers", () => {
     expect(npmVersion).not.toHaveBeenCalled();
     expect(npmLatest).not.toHaveBeenCalled();
     expect(updateNpm).not.toHaveBeenCalled();
+  });
+
+  it("engine updater rechecks the disabled set before each plan of a pass", async () => {
+    const dir = makeTempDir("omb-updater-mid-");
+    const off = new Set<string>();
+    let resume!: () => void;
+    const paused = new Promise<void>((resolvePaused) => { resume = resolvePaused; });
+    const npmVersion = vi.fn((_pkg: string) => "1.0.0");
+    const updateNpm = vi.fn(async ({ pkg }: { pkg: string }) => {
+      if (pkg === "first-engine") { off.add("kimiAgent"); await paused; }
+    });
+    const plans: EnginePlan[] = [
+      { driverKind: "claudeAgent", name: "Claude", pin: { minimum: "1.0.0", target: "2.0.0" }, npm: "first-engine", cli: "claude" },
+      { driverKind: "kimiAgent", name: "Kimi", pin: { minimum: "1.0.0", target: "2.0.0" }, npm: "second-engine", cli: "kimi" },
+    ];
+    const updater = createEngineUpdater({
+      plans,
+      baseDir: dir,
+      statePath: join(dir, "engine-updates.json"),
+      turnRunning: () => false,
+      disabled: () => off,
+      steps: { npmVersion, npmLatest: async () => "2.0.0", updateNpm, sweep: async () => {}, imageVersion: () => null, orderPath: () => {} },
+    });
+    const pass = updater.check({ force: true });
+    await vi.waitFor(() => expect(updateNpm).toHaveBeenCalledTimes(1));
+    resume();
+    await pass;
+    expect(npmVersion.mock.calls.map(([pkg]) => pkg)).not.toContain("second-engine");
+    expect(updateNpm).toHaveBeenCalledTimes(1);
   });
 
   it("CLI updater skips disabled driver kinds without locating executables or asking npm", async () => {
@@ -313,6 +383,49 @@ describe("config patch validation and reload classification", () => {
       env: {},
     });
     expect(busy).toMatchObject({ ok: false, status: 409 });
+
+    const image = planDisabledEnginesPatch({
+      ...baseDeps(),
+      store: {
+        bots: [{ id: "b1", name: "Helper", modelSelection: { instanceId: "codex", model: "gpt-5" }, imageModelSelection: { instanceId: "claude" } }],
+        tasks: () => [],
+      },
+      patch: { disabledEngines: ["claudeAgent"] },
+      env: {},
+    });
+    expect(image).toMatchObject({ ok: false, status: 409 });
+
+    const template = planDisabledEnginesPatch({
+      ...baseDeps(),
+      patch: { disabledEngines: ["claudeAgent"], newBotDefaults: { profile: { modelSelection: { instanceId: "claude" } } } },
+      env: {},
+    });
+    expect(template).toMatchObject({ ok: false, status: 409 });
+
+    const savedTemplate = planDisabledEnginesPatch({
+      ...baseDeps(),
+      cfg: { defaultModelSelection: { instanceId: "codex", model: "gpt-5" }, newBotDefaults: { profile: { modelSelection: { instanceId: "claude" } } } },
+      patch: { disabledEngines: ["claudeAgent"] },
+      env: {},
+    });
+    expect(savedTemplate).toMatchObject({ ok: false, status: 409 });
+
+    const templateMovedAway = planDisabledEnginesPatch({
+      ...baseDeps(),
+      cfg: { defaultModelSelection: { instanceId: "claude", model: "opus" } },
+      patch: { disabledEngines: ["claudeAgent"], newBotDefaults: { profile: { modelSelection: { instanceId: "codex" } } } },
+      env: {},
+    });
+    expect(templateMovedAway).toMatchObject({ ok: true, newlyDisabled: ["claudeAgent"] });
+  });
+
+  it("saves a disabled built-in instance with the fleet, so enabling it again brings it back", () => {
+    const cfg: AppConfig = { disabledEngines: ["claudeAgent"] };
+    const saved = persistableInstanceConfigs(cfg);
+    expect(saved.claude?.driver).toBe("claudeAgent");
+    expect(instanceConfigs(cfg).claude).toBeUndefined();
+    const enabled: AppConfig = { instances: saved };
+    expect(instanceConfigs(enabled).claude?.driver).toBe("claudeAgent");
   });
 
   it("marks config.json edits to disabledEngines as requiring a restart on reload", () => {
@@ -417,6 +530,12 @@ describe("instance routes refuse mutations and probes for disabled engines", () 
       expect(reply.status, `${method} ${path}`).toBe(409);
       expect(reply.body.code).toBe("engine_disabled");
     }
+    expect(testCliBinary).not.toHaveBeenCalled();
+    const unnamed = await invokeRoute(routes, "POST", "/api/cli-test", { cli: "/usr/bin/claude" });
+    expect(unnamed.status).toBe(400);
+    expect(unnamed.body.code).toBe("engine_required");
+    const unknown = await invokeRoute(routes, "POST", "/api/cli-test", { cli: "/usr/bin/claude", driver: "notAnEngine" });
+    expect(unknown.status).toBe(400);
     expect(testCliBinary).not.toHaveBeenCalled();
 
     const agyRoutes = createAntigravityAccountRoutes({

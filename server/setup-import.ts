@@ -228,28 +228,17 @@ function placesFor(machine: SetupMachine, disabled?: ReadonlySet<string>): Place
   const real = machine.fs.realpath(machine.home);
   const homes = [...new Set([machine.home, ...(real ? [real] : [])])];
   const darwin = machine.platform === "darwin";
-  const spellingsOf = (path: string) => {
-    const rel = relative(machine.home, path);
-    return rel.startsWith("..") || isAbsolute(rel) ? [path] : homes.map((home) => join(home, rel));
-  };
   /** A path under the home folder in each of its spellings, and where it really is. */
   const forms = (path: string) => {
-    const spellings = spellingsOf(path);
+    const rel = relative(machine.home, path);
+    const spellings = rel.startsWith("..") || isAbsolute(rel) ? [path] : homes.map((home) => join(home, rel));
     const found = locate(machine, { homes, darwin }, path);
     return [...new Set([...spellings, ...(found ? [found.path] : [])])];
   };
   const paths = setupPaths(machine);
-  const rawToolHomes: Array<{ path: string; source: SetupSource }> = [
-    { path: join(machine.home, ".claude"), source: "claudeCode" },
-    { path: paths.codexHome, source: "codex" },
-    { path: join(machine.home, ".gemini"), source: "gemini" },
-    { path: join(machine.home, ".cursor"), source: "cursor" },
-    { path: paths.hermesHome, source: "hermes" },
-    { path: paths.openclawHome, source: "openclaw" },
-  ];
-  const toolHomes = rawToolHomes.flatMap(({ path, source }) =>
-    isSetupSourceDisabled(source, disabled, machine.env) ? spellingsOf(path) : forms(path),
-  );
+  // A disabled engine's home is still resolved (its own entry is lstat'd and, if a link, read as a link; nothing inside
+  // it is listed or read) so a skill that links to its real folder stays refused, as it is with the engine enabled.
+  const toolHomes = [join(machine.home, ".claude"), paths.codexHome, join(machine.home, ".gemini"), join(machine.home, ".cursor"), paths.hermesHome, paths.openclawHome].flatMap(forms);
   const roots = new Map<string, string>();
   for (const { source, root } of paths.skills) {
     if (isSetupSourceDisabled(source, disabled, machine.env)) continue;
