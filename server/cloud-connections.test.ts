@@ -40,6 +40,8 @@ describe("which MCP servers need this computer", () => {
     expect(runsHere(remote("https://mcp.dodopayments.com/sse"))).toBe(false);
     expect(addressHere("https://172.32.0.1/mcp")).toBe(false);
     expect(addressHere("https://[2001:4860:4860::8888]/mcp")).toBe(false);
+    expect(addressHere("https://[2002:808:808::1]/mcp")).toBe(false);
+    expect(addressHere("https://[2002:c0a8::1]/mcp")).toBe(true);
   });
 
   it("names the program a command-line server starts", () => {

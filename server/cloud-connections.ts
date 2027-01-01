@@ -88,12 +88,21 @@ for (const [network, prefix] of [
 LOCAL_ADDRESSES.addAddress("100.100.100.200", "ipv4");
 for (const [network, prefix] of [
   ["::", 96], ["::ffff:0:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
-  ["2001::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+  ["2001::", 32], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
 ] as const) LOCAL_ADDRESSES.addSubnet(network, prefix, "ipv6");
 
 function privateAddress(host: string): boolean {
   const family = isIP(host);
   if (family === 0) return false;
+  if (host.startsWith("2002:")) {
+    const [, high, low] = host.split(":");
+    if (!high) return true;
+    const octets = [high, low || "0"].flatMap(pair => {
+      const value = Number.parseInt(pair, 16);
+      return [value >>> 8, value & 255];
+    });
+    return LOCAL_ADDRESSES.check(octets.join("."), "ipv4");
+  }
   return LOCAL_ADDRESSES.check(host, family === 6 ? "ipv6" : "ipv4");
 }
 
