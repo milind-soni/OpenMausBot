@@ -298,6 +298,29 @@ describe.skipIf(!CHROME)("pointer targeting on real Chrome", () => {
     expect(await page.evaluate("topic.textContent")).toBe(text);
   });
 
+  it.each(["sibling", "target"])("checks delivery when the %s frame reloads after input", async frame => {
+    const src = fx.page("/edit-child", '<input aria-label="Child">');
+    await page.navigate(fx.page("/edit-parent", '<input id="topic" aria-label="Parent"><iframe src="' + src + '"></iframe>'));
+    const tree = (await page.snapshot()).tree;
+    const child = /textbox "Child".*?ref=(e\d+)/u.exec(tree)?.[1];
+    expect(child, tree).toBeTruthy();
+    const insert = page.keyboard.insertText.bind(page.keyboard);
+    const send = vi.spyOn(page.keyboard, "insertText").mockImplementationOnce(async text => {
+      await insert(text);
+      await page.evaluate('new Promise(resolve => { const f = document.querySelector("iframe"); f.onload = () => resolve(true); f.src = f.src; })');
+    });
+    try {
+      if (frame === "target") {
+        await expect(page.fill({ ref: child! }, "new")).rejects.toThrow(/did not confirm the field edit/u);
+      } else {
+        await page.fill({ selector: "#topic" }, "new");
+        expect(await page.evaluate("topic.value")).toBe("new");
+      }
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it("refuses a delayed edit after another field takes focus", async () => {
     await page.navigate(fx.page("/delayed-edit", '<input id="topic" value="old"><input id="other" value="keep">'));
     const insert = page.keyboard.insertText.bind(page.keyboard);

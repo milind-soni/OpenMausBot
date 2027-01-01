@@ -275,6 +275,7 @@ export class FakeChrome implements CdpTransport {
     if (expression === "devicePixelRatio") return this.dpr;
     if (expression === "document.readyState") return "complete";
     if (expression === "document.title") return page.title;
+    if (expression === "globalThis[Symbol.for('omb.edit.guard')]?.()") return page.focused === null || page.allSelected;
     if (expression.startsWith("({ url: location.href")) return { url: page.url, title: page.title, text: page.text };
     if (expression.includes("document.body.innerText") && expression.includes(".slice(")) return page.text;
     if (expression.includes("__ombTakeCopy")) return "";
@@ -439,7 +440,7 @@ export class FakeChrome implements CdpTransport {
       return { points: [point], name: element.name, role: element.role, armed, ...this.viewport };
     }
     if (fn.includes("nonText") && fn.includes("contenteditable")) return element?.editable ? { kind: "text" } : null;
-    if (fn.includes("this.select()") && fn.includes("selectNodeContents(this)")) {
+    if (fn.includes("this.select()") && fn.includes("omb.edit.guard")) {
       if (!element?.editable) return false;
       page.focused = index;
       page.allSelected = true;

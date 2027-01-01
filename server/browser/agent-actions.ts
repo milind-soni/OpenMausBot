@@ -59,7 +59,7 @@ export function actionTarget(request: unknown): unknown {
   return { ...request as object, arguments: { ...args, selector } };
 }
 
-export async function resolveRemoteRole(tool: string, args: Record<string, unknown>, command: AgentCommand, refs?: RefIndex) {
+export async function resolveRemoteRole(tool: string, args: Record<string, unknown>, command: AgentCommand) {
   const selector = args.selector;
   if (!POINTER_ACTIONS.has(tool) || typeof selector !== "string" || !selector.trim().startsWith("role=")) return;
   const role = parseSelector(selector);
@@ -67,7 +67,6 @@ export async function resolveRemoteRole(tool: string, args: Record<string, unkno
   const answer = await command({ action: "snapshot", compact: true, interactive: true }).catch(() => null);
   const entries = answer?.success && answer.data?.refs;
   if (!entries || typeof entries !== "object") return targetRefusal(null);
-  refs?.replace([String(answer.data?.snapshot ?? "")], entries);
   const matches = Object.entries(entries).filter(([key, ref]) => {
     if (!/^e\d+$/u.test(key) || typeof ref?.role !== "string" || ref.role.toLowerCase() !== role.role) return false;
     if (role.name === undefined) return true;

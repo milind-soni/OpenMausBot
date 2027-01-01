@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { resolveAgentBrowserBinary } from "../../server/browser-engine.ts";
 import { relayCommand } from "../../server/browser-relay.ts";
-import { BROWSER_CONTROL_REFUSAL } from "../../server/browser-runtime.ts";
+import { BROWSER_CONTROL_REFUSAL, BrowserRuntime } from "../../server/browser-runtime.ts";
 import { BrowserSteps } from "../../server/browser-steps.ts";
 import { recoverDocument, type AgentCommand } from "../../server/browser/agent-tab.ts";
 import { CdpSession } from "../../server/browser/cdp/connection.ts";
@@ -475,6 +475,34 @@ describe("a browser script on agent-browser and its Chrome", () => {
     expect(second.isError, textOf(second)).not.toBe(true);
     expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toContain("Log11");
   }, 60_000);
+
+  run("requires fresh refs after an ambiguous remote role lookup changes the daemon snapshot", async () => {
+    const url = fx.page("/remote-roles", '<button onclick="document.title=1">Save</button>');
+    await call("agent_browser_open", { url });
+    const command = (body: Record<string, unknown>, ms: number) => relayCommand(fixture.spec, fixture.session, body, ms);
+    const tool = vi.fn(call);
+    const remote = new BrowserRuntime({ remote: () => ({
+      command, callCommand: command, tool, loginEngine: async () => null, screenshot: async () => Buffer.alloc(0), plan: async () => [],
+    }) });
+    const invoke = (name: string, args = {}) => remote.agentRpc(fixture.session, fixture.spec, "tools/call", { name, arguments: args }) as ReturnType<typeof call>;
+    const snapshot = async () => textOf(await invoke("agent_browser_snapshot"));
+    const click = (selector: string) => invoke("agent_browser_click", { selector });
+    try {
+      const saved = /button "Save".*?ref=(e\d+)/u.exec(await snapshot())?.[1];
+      expect(saved).toBeTruthy();
+      await call("agent_browser_eval", { script: `document.body.insertAdjacentHTML("afterbegin", '<button onclick="document.title=2">Save</button>')` });
+      expect(textOf(await click('role=button[name="Save"]'))).toMatch(/multiple elements/iu);
+      expect(textOf(await click("@" + saved))).toMatch(/fresh snapshot/iu);
+      expect(tool.mock.calls.some(([name]) => name === "agent_browser_click")).toBe(false);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('""');
+      const refreshed = [...(await snapshot()).matchAll(/button "Save".*?ref=(e\d+)/gu)];
+      expect(refreshed).toHaveLength(2);
+      expect((await click("@" + refreshed[1]![1])).isError).not.toBe(true);
+      expect(textOf(await call("agent_browser_eval", { script: "document.title" }))).toBe('"1"');
+    } finally {
+      await remote.closeAll();
+    }
+  }, 30_000);
 
   run("opens the requested summary among thirteen identical names", async () => {
     const html = Array.from({ length: 13 }, (_, index) =>

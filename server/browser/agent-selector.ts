@@ -42,10 +42,14 @@ export function agentBrowserText(target: string): { xpath: string; text: string;
   return { xpath: `xpath=//body//${tag || "*"}${narrowed}[${match}][${SHOWN}]`, text, exact: false, scope: (tag ?? "") + rest };
 }
 
+export function agentBrowserRef(target: unknown): string | undefined {
+  return typeof target === "string" ? /^(?:aria-ref\s*=\s*)?@?(e\d+)$/u.exec(target.trim())?.[1] : undefined;
+}
+
 export function agentBrowserSelector(target: string): string {
   const trimmed = target.trim();
-  const ref = /^(?:aria-ref\s*=\s*)?@?(e\d+)$/u.exec(trimmed);
-  if (ref) return `@${ref[1]}`;
+  const ref = agentBrowserRef(trimmed);
+  if (ref) return `@${ref}`;
   if (trimmed.startsWith("css=")) return trimmed.slice(4);
   if (trimmed.startsWith("//")) return "xpath=" + trimmed;
   return agentBrowserText(target)?.xpath ?? target;

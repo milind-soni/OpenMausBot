@@ -1611,7 +1611,11 @@ describe("around each bot call (browser-steps.ts)", () => {
     const click = (selector: string) => value.agentRpc("s", spec(), "tools/call", { name: "agent_browser_click", arguments: { selector } }, undefined, ctx);
     await click('role=button[name="Save"]');
     expect(sent).toEqual(["@e3"]);
+    const stale = { isError: true, content: [{ text: expect.stringMatching(/fresh snapshot/u) }] };
+    expect(await click("@e3")).toMatchObject(stale);
     expect(await click('role=button[name*="save"]')).toMatchObject({ isError: true, content: [{ text: expect.stringMatching(/Multiple/u) }] });
+    expect(await click("aria-ref=e1")).toMatchObject(stale);
+    expect(await click("e1")).toMatchObject(stale);
     expect(await click('role=button[name="Missing"]')).toMatchObject({ isError: true });
     await click("#submit");
     expect(sent).toEqual(["@e3", "#submit"]);

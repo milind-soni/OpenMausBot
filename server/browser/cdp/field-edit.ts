@@ -122,7 +122,7 @@ interface EditOptions {
 
 export async function replaceSelection(frames: FrameTree, handle: NodeHandle, keyboard: Keyboard, text: string, options: EditOptions = {}): Promise<void> {
   const watched = new Set<string>();
-  let blocked;
+  let guards;
   try {
     for (let attempt = 0; ; attempt++) {
       const others = frames.all().filter(frame => frame.id !== handle.frameId);
@@ -149,12 +149,13 @@ export async function replaceSelection(frames: FrameTree, handle: NodeHandle, ke
       throw error;
     }
   } finally {
-    blocked = await Promise.all([...watched].map(id =>
-      valueInWorld<boolean | undefined>(frames, id, `globalThis[${EDIT_GUARD}]?.()`, { readOnly: false })
-        .catch(() => id === handle.frameId ? undefined : false)));
+    guards = await Promise.all([...watched].map(async id => ({
+      id,
+      blocked: await valueInWorld<boolean | undefined>(frames, id, `globalThis[${EDIT_GUARD}]?.()`, { readOnly: false }).catch(() => undefined),
+    })));
   }
-  if (blocked.some(Boolean)) throw notEditable();
-  if (blocked.includes(undefined)) throw new UnconfirmedInput("field edit");
+  if (guards.some(guard => guard.blocked)) throw notEditable();
+  if (guards.find(guard => guard.id === handle.frameId)?.blocked === undefined) throw new UnconfirmedInput("field edit");
 }
 
 const changedField = () => new DriverError("stale-ref", "The field changed. Take a fresh snapshot before filling it.");

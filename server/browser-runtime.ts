@@ -5,7 +5,7 @@ import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, resolveRemote
 import { checkOpening, pageCommand, runPageCommand } from "./browser/agent-page.ts";
 import { indexTargets } from "./browser/agent-pointer.ts";
 import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
-import { agentBrowserText } from "./browser/agent-selector.ts";
+import { agentBrowserRef, agentBrowserText, targetRefusal } from "./browser/agent-selector.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
@@ -62,6 +62,11 @@ export function formatBrowserTiming(timing: BrowserTiming): string {
   return parts.join(" ");
 }
 
+function hasVisibleRef(part: unknown): boolean {
+  const item = part as { type?: unknown; text?: unknown } | null;
+  return item?.type === "text" && typeof item.text === "string" && /\bref=e\d+\]/u.test(item.text);
+}
+
 function resultChars(result: unknown): number {
   const content = (result as { content?: unknown } | null)?.content;
   if (!Array.isArray(content)) return 0;
@@ -100,6 +105,7 @@ interface Gate {
   dispatched: number;
   humans: number;
   uncertain: boolean;
+  remoteRefsInvalid?: boolean;
   /** Null when a person left the uncertainty behind: only a restart clears that. */
   lostCall: string | null;
   closing: boolean;
@@ -339,10 +345,16 @@ export class BrowserRuntime {
         const stripped = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
         const request = pageAction ? actionTarget(stripped) : stripped;
         const args = (request as { arguments?: unknown } | null)?.arguments;
+        if (remote && gate.remoteRefsInvalid && agentBrowserRef((args as { selector?: unknown } | null)?.selector)) {
+          return targetRefusal(null, "The role lookup changed the browser's references. Take a fresh snapshot and use its new ref.");
+        }
         if (remote && pageAction && args && typeof args === "object") {
           const engine = remote;
-          const refused = await resolveRemoteRole(toolName, args as Record<string, unknown>,
-            body => engine.command(body, Math.max(1, Math.min(followUpMs(), 5_000))), this.steps?.refs?.(session));
+          const refused = await resolveRemoteRole(toolName, args as Record<string, unknown>, body => {
+            gate.remoteRefsInvalid = true;
+            this.steps?.refs?.(session).clear();
+            return engine.command(body, Math.max(1, Math.min(followUpMs(), 5_000)));
+          });
           if (refused) return refused;
         }
         const call: StepCall | null = this.steps && method === "tools/call" && toolName !== undefined ? {
@@ -553,8 +565,12 @@ export class BrowserRuntime {
         const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs, captured?.refs) : null;
         phases.stepsMs = (phases.stepsMs ?? 0) + performance.now() - afterStarted;
         beforeDispatch?.();
-        const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[] };
+        const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[]; isError?: boolean };
         const final = extra?.parts.length && Array.isArray(shaped?.content) ? { ...shaped, content: [...shaped.content, ...extra.parts], ...(extra.failed ? { isError: true } : {}) } : shaped;
+        if (remote && gate.remoteRefsInvalid && (toolName === "agent_browser_snapshot" || toolName === "agent_browser_open") &&
+            !gate.uncertain && !final?.isError && Array.isArray(shaped?.content) && shaped.content.some(hasVisibleRef)) {
+          delete gate.remoteRefsInvalid;
+        }
         phases.chars = resultChars(final);
         return final;
       }
