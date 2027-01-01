@@ -18,6 +18,7 @@ export interface UsageState {
 }
 
 export interface SessionReport {
+  compacted?: boolean;
   context?: { contextTokens: number; contextWindow?: number };
   /** One finished tool step to show. */
   step?: { title: string; input?: string };
@@ -110,6 +111,10 @@ export function readSessionReport(
     case "usage_update":
       return readUsage(update, turn);
     case "session_info_update": {
+      if (update._meta?.grokBuild?.summary === "completed") {
+        turn.usageCompacted = true;
+        return { compacted: true };
+      }
       // Hermes puts its notice in the update's `_meta` or the notification's.
       const reported = reportedSoFar(session);
       const marker = hermesCompaction(update._meta, reported.compressionDepth) ?? hermesCompaction(meta, reported.compressionDepth);

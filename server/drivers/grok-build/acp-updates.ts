@@ -60,8 +60,20 @@ function mcpContent(result: unknown): unknown[] | undefined {
 
 function rawInput(call: ToolCall): unknown {
   if (call.type === "shell") return { command: (call.args as { command: string }).command, ...(call.args.workingDirectory ? { cwd: call.args.workingDirectory } : {}) };
-  if (call.type === "write") return { path: call.args.path, bytes: call.args.fileText.length };
+  if (call.type === "write") return { path: call.args.path, ...(typeof call.args.fileText === "string" ? { bytes: Buffer.byteLength(call.args.fileText) } : {}) };
+  if (call.type === "edit") return { path: call.args.path };
   return call.args;
+}
+
+function toolPreview(call: ToolCall) {
+  if (call.type !== "write" && call.type !== "edit") return {};
+  const args = record(call.args);
+  const path = text(args?.path);
+  if (!args || !path) return {};
+  const oldText = call.type === "write" ? null : args.oldText;
+  const newText = call.type === "write" ? args.fileText : args.newText;
+  if (typeof newText !== "string" || (call.type === "edit" && typeof oldText !== "string")) return {};
+  return { content: [{ type: "diff", path, oldText, newText }] };
 }
 
 function failed(call: ToolCall): boolean {
@@ -82,7 +94,7 @@ export function planEntries(call: ToolCall): Array<{ content: string; status: "p
   });
 }
 
-export function toolStarted(callId: string, call: ToolCall): AcpUpdate[] {
+export function toolStarted(callId: string, call: ToolCall, truncated = false): AcpUpdate[] {
   return [{
     sessionUpdate: "tool_call",
     toolCallId: callId,
@@ -90,6 +102,7 @@ export function toolStarted(callId: string, call: ToolCall): AcpUpdate[] {
     kind: KIND[call.type] ?? "other",
     status: "in_progress",
     rawInput: rawInput(call),
+    ...(!truncated ? toolPreview(call) : {}),
     ...(toolLocations(call) ? { locations: toolLocations(call) } : {}),
   }];
 }
@@ -120,6 +133,10 @@ export function contextUsed(usage: Pick<TokenUsage, "inputTokens" | "cacheReadTo
   return usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
 
+function summaryUpdate(summary: "running" | "completed" | "error", fallback?: boolean): AcpUpdate {
+  return { sessionUpdate: "session_info_update", _meta: { grokBuild: { summary, ...(fallback ? { fallback } : {}) } } };
+}
+
 /** One streamed interaction update as the ACP updates it means; most bookkeeping updates mean none. */
 export function interactionUpdates(update: InteractionUpdate): AcpUpdate[] {
   switch (update.type) {
@@ -127,6 +144,22 @@ export function interactionUpdates(update: InteractionUpdate): AcpUpdate[] {
       return update.text ? [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: update.text } }] : [];
     case "thinking-delta":
       return update.text ? [{ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: update.text } }] : [];
+    case "summary-started":
+      return [summaryUpdate("running")];
+    case "summary-completed":
+      return [summaryUpdate(update.failed ? "error" : "completed", update.fallback)];
+    case "partial-tool-call": {
+      const call = update.toolCall;
+      if (!text(update.callId) || !text(call?.type) || !record(call.args)) return [];
+      return [{
+        sessionUpdate: "tool_call_update",
+        toolCallId: update.callId,
+        kind: KIND[call.type] ?? "other",
+        title: toolTitle(call),
+        locations: toolLocations(call),
+        ...toolPreview(call),
+      }];
+    }
     case "tool-call-started":
       return toolStarted(update.callId, update.toolCall);
     case "tool-call-completed":
@@ -143,6 +176,8 @@ export function interactionUpdates(update: InteractionUpdate): AcpUpdate[] {
 /** A run's stream messages as ACP updates: used for a run the SDK started on its own (a queued follow-up). */
 export function streamMessageUpdates(message: SDKMessage): AcpUpdate[] {
   switch (message.type) {
+    case "summary":
+      return [summaryUpdate(message.status, message.fallback)];
     case "assistant":
       return message.message.content.flatMap((block) => block.type === "text" && block.text
         ? [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: block.text } }] : []);
@@ -150,7 +185,7 @@ export function streamMessageUpdates(message: SDKMessage): AcpUpdate[] {
       return message.text ? [{ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: message.text } }] : [];
     case "tool_call": {
       const call = { type: message.name, args: message.args ?? {}, ...(message.result !== undefined ? { result: message.result } : {}) } as ToolCall;
-      if (message.status === "running") return toolStarted(message.call_id, call);
+      if (message.status === "running") return toolStarted(message.call_id, call, message.truncated?.args);
       const updates = toolCompleted(message.call_id, call);
       if (message.status === "error") updates[0] = { ...updates[0]!, status: "failed" };
       return updates;

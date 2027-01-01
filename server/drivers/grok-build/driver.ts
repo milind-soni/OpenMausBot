@@ -161,6 +161,7 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   // A name for Settings only: the engine process is always this app's own runtime (resolveCommand).
   defaultCli: "grok-build",
   nativeSource: "grokBuild.acp",
+  sanitizeToolPayload: true,
   images: true,
   loginNote: LOGIN_NOTE,
   install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },

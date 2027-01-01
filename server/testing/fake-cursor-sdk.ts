@@ -72,7 +72,14 @@ class FakeRun {
     await delay(5);
     emit({ type: "thinking-delta", text: "Thinking it over. " });
     const tool = process.env.FAKE_GROK_BUILD_TOOL;
-    if (tool === "shell") {
+    if (tool === "write") {
+      const call = { type: "write", args: { path: "/work/note.txt", fileText: "hello" } };
+      emit({ type: "partial-tool-call", callId: "w", modelCallId: "m1", toolCall: { type: "write", args: { ...call.args, fileText: "he" } } });
+      emit({ type: "tool-call-started", callId: "w", modelCallId: "m1", toolCall: call });
+      emit({ type: "tool-call-completed", callId: "w", modelCallId: "m1", toolCall: { ...call, result: { status: "success", value: {} } } });
+      emit({ type: "summary-started" });
+      emit({ type: "summary-completed" });
+    } else if (tool === "shell") {
       const call = { type: "shell", args: { command: "echo hi" } };
       emit({ type: "tool-call-started", callId: "call-1", modelCallId: "m1", toolCall: call });
       emit({ type: "tool-call-completed", callId: "call-1", modelCallId: "m1", toolCall: { ...call, result: { status: "success", value: { exitCode: 0, signal: "", stdout: "hi\n", stderr: "", executionTime: 1 } } } });
