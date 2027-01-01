@@ -181,18 +181,17 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
   }, []);
 
   useEffect(() => {
+    let active = true;
     described.current = soon(serverFetch("/.well-known/openmausbot/environment")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: EnvironmentDescriptor | null) => {
-        setEnvironment(d);
-        return d;
-      })
-      .catch(() => {
-        setEnvironment(null);
-        return null;
-      }));
-    void described.current.then(() => setPlaceKnown(true));
-    void readSessionState().then(setSession);
+      .then((r) => (r.ok ? r.json() as Promise<EnvironmentDescriptor> : null))
+      .catch(() => null));
+    void described.current.then((description) => {
+      if (!active) return;
+      setEnvironment(description);
+      setPlaceKnown(true);
+    });
+    void readSessionState().then((value) => { if (active) setSession(value); });
+    return () => { active = false; };
   }, []);
 
   const connected = isConnected(session);
@@ -335,7 +334,7 @@ export function PairPage({ initialCode, initialEmail = null, reason, reasonKey }
                 {t("pair.resend")}
               </button>
             ) : null}
-            {ownPage ? (
+            {ownPage || initialCode ? (
               <button type="button" onClick={() => switchMode("code")} className="mt-3 w-full text-[13px] text-ink-secondary underline">
                 {t("pair.useCode")}
               </button>

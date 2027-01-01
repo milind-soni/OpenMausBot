@@ -737,7 +737,7 @@ export function elicitationForm(schema: unknown): ElicitationField[] | null {
     const limits = fieldLimits(field);
     if (!limits) return null;
     const description = text(field.description);
-    const header = text(field.title).slice(0, 120);
+    const header = text(field.title).slice(0, 120).trim();
     const labelName = entries.length === 1 && header && Array.isArray(field.enum) ? header : name.trim();
     const isRequired = required.has(name);
     const base = {

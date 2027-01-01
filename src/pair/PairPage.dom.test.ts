@@ -113,7 +113,11 @@ it("the app's own page keeps the code first, with the email beside it, and each 
 it("a server that cannot say what it is opens on the code", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
-  await vi.waitFor(() => expect(host.querySelector("#pair-code")).not.toBeNull());
+  await vi.waitFor(() => {
+    const input = host.querySelector("#pair-code");
+    expect(input).not.toBeNull();
+    expect(input?.closest(".invisible")).toBeNull();
+  });
   expect(host.querySelector("h1")?.textContent).toBe("Connect to this MausBot");
   expect(host.textContent).not.toContain("Sign in with email");
 });
