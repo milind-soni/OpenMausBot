@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { queueMcpClick } from "@/lib/mcp-switch-queue";
 import { initialState, MESSAGE_PAGE_SIZE, StoreProvider, useStore, type Action, type BotAnnouncement } from "./store";
+import { settingsSaved } from "./settings-saved";
 
 const SNAPSHOT = `/api/bots/bot?messages=${MESSAGE_PAGE_SIZE}`;
 
@@ -32,7 +33,7 @@ function mount(request: typeof fetch) {
     profile: () => dispatch({ type: "updateBot", botId: "bot", patch: { title: "Updated" } }),
     update: () => dispatch({ type: "updateTask", botId: "bot", threadId: "thread", patch: { approvalMode: "auto" } }),
     move: () => dispatch({ type: "updateTask", botId: "bot", threadId: "thread", patch: { projectId: null } }),
-    send: () => dispatch({ type: "send", botId: "bot", threadId: "thread", text: "Continue" }),
+    send: (onError?: () => void) => dispatch({ type: "send", botId: "bot", threadId: "thread", text: "Continue", onError }),
   };
 }
 afterEach(() => { initialState.bots = []; vi.clearAllTimers(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -69,6 +70,53 @@ describe("a message after a click on a server switch", () => {
     expect(sent()).toBe(true);
     answered.resolve(response({}));
     await click;
+  });
+});
+
+describe("a message after a settings change the server does not answer", () => {
+  const unanswered = (settings: string) => {
+    initialState.bots = [{ ...bot, messages: [] }];
+    const sent: string[] = [];
+    let answer = () => {};
+    const requests = vi.fn<typeof fetch>((path, init) => {
+      if (init?.method === "POST") sent.push(String(path));
+      if (path !== settings) return Promise.resolve(response({}));
+      return new Promise((resolve, reject) => {
+        answer = () => resolve(response({ bot }));
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason as Error));
+      });
+    });
+    return { controls: mount(requests), sent, answer: () => answer() };
+  };
+
+  it("comes back within 30 s, however many changes wait, and is not sent later", async () => {
+    const { controls, sent, answer } = unanswered("/api/bots/bot/tasks/thread");
+    for (let change = 0; change < 3; change++) controls.move();
+    const onError = vi.fn();
+    controls.send(onError);
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(onError).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onError).toHaveBeenCalledOnce();
+    answer();
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(sent).toEqual([]);
+  });
+
+  it("names the settings as the reason, and keeps the server's words when it refused the change", async () => {
+    await expect(settingsSaved(Promise.reject(new DOMException("signal timed out", "TimeoutError")))).rejects.toThrow("could not be saved, so this work was not started");
+    await expect(settingsSaved(Promise.reject(new Error("the bot is working")))).rejects.toThrow("the bot is working");
+  });
+
+  it("is sent as soon as a slow save ends", async () => {
+    const { controls, sent, answer } = unanswered("/api/bots/bot/tasks/thread");
+    controls.move();
+    controls.send();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(sent).toEqual([]);
+    answer();
+    await flush();
+    expect(sent).toEqual(["/api/bots/bot/messages"]);
   });
 });
 

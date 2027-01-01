@@ -57,7 +57,7 @@ export interface DirectSendInput {
 
 export type DirectSendReceipt =
   | { ok: true; threadId: string; message: Message; steered?: true }
-  | { ok: true; queued: true; queueId: string; threadId: string; at?: number; reason?: SteerQueueReason; why?: string; blockedBy?: "images" };
+  | { ok: true; queued: true; queueId: string; threadId: string; at?: number; reason?: SteerQueueReason; why?: string; blockedBy?: "images"; modification?: true };
 
 /** A held queue is absent from pending chips, but a retry still owns its original receipt. */
 export function pendingDirectSend(botId: string, threadId: string, sendId: string): { id: string; payload: FollowupPayload } | undefined {
@@ -105,6 +105,7 @@ export function priorDirectSend(
   }
   return {
     ok: true, threadId, queued: true, queueId: id, at: payload.queuedAt, reason: payload.reason, why: why(threadId, payload.reason),
+    ...(payload.modification ? { modification: true } : {}),
     ...(payload.blockedBy === "images" ? { blockedBy: "images" } : {}),
   };
 }

@@ -1,14 +1,15 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StandaloneRelease } from "./contracts.ts";
+import { clientInstall, type StandaloneRelease } from "./contracts.ts";
 import { ClaudeDriver } from "./drivers/claude.ts";
 import { CodexDriver } from "./drivers/codex.ts";
-import { enginesBinDir, enginesPrefix, installNpmEngine, npmPackageOf, registerEnginesBinDir, serverInstallFor, standaloneEnginePath } from "./engine-install.ts";
+import { enginesBinDir, enginesPrefix, installNpmEngine, npmEnvironment, npmPackageOf, registerEnginesBinDir, runNpm, serverInstallFor, standaloneEnginePath } from "./engine-install.ts";
 import { standaloneEngineDir, standalonePlatformKey } from "./engine-standalone.ts";
-import { augmentedPath, findCliCandidates, registerPathDir, resetPathCacheForTests } from "./env-path.ts";
+import { augmentedPath, findCliCandidates, registerPathDir, resetPathCache, resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import * as procs from "./procs.ts";
 
@@ -228,6 +229,73 @@ describe("which installer Settings offers", () => {
   it("leaves a managed engine to its own installer", () => {
     expect(serverInstallFor({ standalone: release(standalonePlatformKey()), managed: { label: "Install", downloadBytes: 1 } }, true)).toBeNull();
   });
+});
+
+describe("Node.js on Windows", () => {
+  const install = { command: { linux: "npm install -g fake-engine", win32: "npm install -g fake-engine" }, needsNode: true };
+  const realPlatform = process.platform;
+  let scratch = "";
+  let nodejs = "";
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "omb-node-windows-"));
+    nodejs = join(scratch, "Program Files", "nodejs");
+    mkdirSync(dirname(nodejs));
+    vi.stubEnv("ProgramFiles", dirname(nodejs));
+    vi.stubEnv("APPDATA", join(scratch, "Roaming"));
+    vi.stubEnv("PATH", realPlatform === "win32" ? join(process.env.SystemRoot!, "System32") : join(scratch, "empty"));
+    vi.stubEnv("PATHEXT", ".com;.exe;.bat;.cmd");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    resetPathCacheForTests();
+  });
+  afterEach(async () => {
+    Object.defineProperty(process, "platform", { value: realPlatform });
+    vi.unstubAllEnvs();
+    resetPathCacheForTests();
+    await removeTempDir(scratch);
+  });
+
+  it("is found by the next check when it is installed while the app is open", () => {
+    expect(serverInstallFor(install)).toBeNull();
+    mkdirSync(nodejs);
+    for (const file of ["node.exe", "npm.cmd"]) writeFileSync(join(nodejs, file), "");
+    resetPathCache();
+    expect(serverInstallFor(install)).toEqual({ package: "fake-engine" });
+    expect(findCliCandidates("node")).toEqual([join(nodejs, "node.exe")]);
+  });
+
+  it("stays behind the copy the person's own PATH names", () => {
+    const own = join(scratch, "own");
+    for (const dir of [own, nodejs]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "node.exe"), "");
+    }
+    vi.stubEnv("PATH", own);
+    resetPathCache();
+    expect(findCliCandidates("node")).toEqual([join(own, "node.exe"), join(nodejs, "node.exe")]);
+  });
+
+  it.skipIf(realPlatform !== "win32")("runs the npm in that folder although the app's PATH does not name it", async () => {
+    symlinkSync(dirname(process.execPath), nodejs, "junction");
+    try {
+      resetPathCache();
+      const result = await runNpm(["--version"], npmEnvironment(), scratch, 60_000);
+      expect(result.output.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(result.code).toBe(0);
+    } finally {
+      unlinkSync(nodejs);
+    }
+  });
+
+  it.skipIf(realPlatform !== "win32")("shows an npm command that starts under PowerShell's default policy", () => {
+    const [program] = clientInstall(install)!.command!.win32!.split(" ");
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", `${program} --version`], {
+      env: { ...process.env, PATH: [dirname(process.execPath), join(process.env.SystemRoot!, "System32"), join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0")].join(delimiter) },
+      encoding: "utf8", timeout: 60_000,
+    });
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  }, 90_000);
 });
 
 describe.skipIf(process.platform === "win32")("app-installed engines on PATH at start-up", () => {

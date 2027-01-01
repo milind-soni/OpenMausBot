@@ -37,10 +37,10 @@ import { fleetLayout } from "./fleet.ts";
 import { clearLeftoverTailscaleServe, DEFAULT_HTTPS_SERVE_PORTS, explainTailscaleFailure, tailnetListenFallback, tailscaleServe, tailscaleStatus, type TailscaleStatus } from "./tailscale.ts";
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
 import { routeCli } from "./cli-usage.ts";
-import { api, readGivenToken, refusedAsService, serviceTrustHelp, setServeOwnerToken } from "./cli-local-server.ts";
+import { api, readGivenToken, refusedAsRemote, refusedAsService, serviceTrustHelp, setServeOwnerToken } from "./cli-local-server.ts";
 import { normalizePhoneOrigin, runPhoneSetup } from "./cli-phone-setup.ts";
 import { desktopOwnedRefusal, formatSessions, pairingBlock, RELAY_NOT_WITH_TUNNEL, relayPairingBlock, showRelayPairing } from "./cli-pairing.ts";
-import { askForSignInCode } from "./cli-sign-in-code.ts"; import { cliCommand, commandFor, type ServerPlace } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, runningElsewhere, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
+import { askForSignInCode } from "./cli-sign-in-code.ts"; import { cliCommand, commandFor, type ServerPlace } from "./cli-invocation.ts"; import { atRunningServer, onFreePort, runningBehindProxy, runningElsewhere, serverUp } from "./cli-ports.ts"; import { defaultDataDir, type DataHomes } from "./data-dir.ts";
 import { endsWithConnection, inMargin, nextText, openDashboard, phoneLaterText, phoneText, runningText, sayStarted, starting, stopFirstText, stoppedText } from "./cli-running.ts";
 import { personsTerminal } from "./headless/bot-shell.ts"; import type { Terminal } from "./terminal/terminal.ts";
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
@@ -335,11 +335,13 @@ async function mintPairing(server: ServerPlace, options: { label?: string; clien
 export async function runPair(options: CliOptions): Promise<number> {
   const unread = readGivenToken(options.tokenFile);
   if (unread) { console.error(unread); return 2; }
-  if (!(await serverUp(options.port))) {
-    const { running, text } = await runningElsewhere(options); console.error(running ? `${text}, so the code is for that one. For another server, add its --port.` : text);
-    if (running) options = running; else return 1;
+  const ask = (port: number) => api(port, "/api/auth/pairing").catch(() => ({ status: 0, body: {} as any }));
+  let advertised = await serverUp(options.port) ? await ask(options.port) : null;
+  if (!advertised || refusedAsRemote(advertised.status, advertised.body)) {
+    const { running, text } = await (advertised ? runningBehindProxy(options, (port) => isWorkspaceRunning({ ...options, port })) : runningElsewhere(options)); console.error(running ? `${text}, so the code is for that one. For another server, add its --port.` : text);
+    if (!running) return 1;
+    options = running; advertised = await ask(options.port);
   }
-  const advertised = await api(options.port, "/api/auth/pairing").catch(() => ({ status: 0, body: {} as any }));
   const origin = options.publicUrl ?? (typeof advertised.body?.publicUrl === "string" ? advertised.body.publicUrl : undefined);
   console.log(await mintPairing(options, { label: options.label, client: options.client, publicUrl: origin, phone: options.phone, ttlMs: options.pairTtlMs }));
   if (origin && origin.startsWith("https:") && !isLoopbackHost(new URL(origin).hostname)) {

@@ -489,6 +489,8 @@ describe("an automation that a watch does better", () => {
     expect(asked).toEqual([]);
     expect(await submit({}, update({ instructions: "Tell me everything." }))).toEqual({ status: 200, body: { state: "unchanged", text: `Nothing was changed. Watch it.${MORE}` } });
     expect([host.manager.get(id)!.prompt, asked]).toEqual(["Tell me what came in.", [[{ botId: "scout", threadId: "thread-1", own: true }, { app: "gmail", event: "GMAIL_NEW_GMAIL_MESSAGE", account: host.manager.get(id)!.accountId, existing: true }]]]);
+    await submit({}, update({ instructions: "Tell me everything.", account: "support" }));
+    expect(asked[1], "the account it is changed to").toMatchObject([{}, { account: "support", existing: true }]);
     expect((await submit({ watchAppCannot: true }, update({ instructions: "Label each one." }))).status).toBe(201);
 
     asked.length = 0;

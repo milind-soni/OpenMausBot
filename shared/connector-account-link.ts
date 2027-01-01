@@ -9,6 +9,12 @@ export type AccountLinkPlan =
   | { ok: true; alias?: string; replace: string[] }
   | { ok: false; status: 400 | 409; error: string };
 
+const RETRY_LABEL = /^omb-retry-[0-9a-f-]+$/i;
+
+/** The label of a sign-in the person gave none, beside accounts that don't work. */
+export const retryLabel = (uuid: string): string => `omb-retry-${uuid}`;
+export const isRetryLabel = (label: string): boolean => RETRY_LABEL.test(label);
+
 export const ACCOUNT_ALIAS_REQUIRED = "Add an account alias so the existing connection is not replaced";
 
 const USABLE = /^(active|initiated|initializing|pending)$/i;

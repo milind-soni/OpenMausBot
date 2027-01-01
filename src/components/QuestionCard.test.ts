@@ -74,6 +74,8 @@ const render = (m: Message, props: Record<string, unknown> = {}) =>
 describe("one card for every question", () => {
   it("is what a bot's question card is, whichever engine asked it, and nothing else", () => {
     expect(isQuestionCard(asked().card)).toBe(true);
+    expect(isQuestionCard(message({ requestType: "question", tool: "mcp__gmail" }).card)).toBe(true);
+    expect(isQuestionCard(message({ requestType: "permission", tool: "mcp", questionRequest: undefined }).card)).toBe(false);
     expect(isQuestionCard(message().card)).toBe(true);
     expect(isQuestionCard(message({ requestType: undefined }).card), "a structured set without a type").toBe(true);
     expect(isQuestionCard(message({ tool: "Bash", requestType: "permission", questionRequest: undefined }).card)).toBe(false);

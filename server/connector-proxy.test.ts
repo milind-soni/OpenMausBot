@@ -554,6 +554,35 @@ describe("connector MCP bridge", () => {
     expect(fine.result.content).toHaveLength(1);
   });
 
+  it("tells the bot that an app is still connected and when to call again after too many requests, and sends each call once", async () => {
+    const answers: Array<[retryAfter: string | undefined, when: RegExp]> = [
+      ["12", /again after 12 seconds\.$/],
+      ["0.2", /again after 1 second\.$/],
+      [new Date(Date.now() + 90_000).toUTCString(), /again after (8\d|90) seconds\.$/],
+      ["86400", /again after 300 seconds\.$/],
+      [undefined, /again after a short wait\.$/],
+    ];
+    const filedAsSignedOut = /reconnect/i;
+    let sent = 0;
+    const upstream = await listen((request, response) => {
+      request.resume();
+      const retryAfter = answers[sent]?.[0];
+      sent += 1;
+      response.writeHead(429, { "content-type": "application/json", ...(retryAfter ? { "retry-after": retryAfter } : {}) });
+      response.end(JSON.stringify({ error: "rate_limited" }));
+    });
+    const lines = start({ OMB_CONNECTOR_UPSTREAM_URL: upstream });
+    for (const [id, [, when]] of answers.entries()) {
+      child!.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "COMPOSIO_MULTI_EXECUTE_TOOL", arguments: { tools: [{ tool_slug: "GMAIL_SEND_EMAIL", arguments: {} }] } } })}\n`);
+      const { result } = await nextJson(lines);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/too many requests.*app is still connected/i);
+      expect(result.content[0].text).not.toMatch(filedAsSignedOut);
+      expect(result.content[0].text).toMatch(when);
+      expect(sent).toBe(id + 1);
+    }
+  });
+
   it("asks for tools/list once more before giving up, so one failed listing does not empty the session", async () => {
     let listings = 0;
     const upstream = await listen((request, response) => {

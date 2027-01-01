@@ -926,6 +926,11 @@ describe("the Details tab", () => {
     expect(onOpen).toHaveBeenCalledWith("routines");
   });
 
+  it("says which app a routine needs is signed out", () => {
+    fixture.derived.botRoutines = [routine({ signedOut: [{ app: "gmail", name: "Gmail", at: 1 }] })];
+    expect(routinesCard(makeBot()).html).toContain("Gmail needs to be reconnected.");
+  });
+
   it("shows why routines are missing instead of No routines yet when they failed to load or could not be read", () => {
     fixture.storeState = { ...fixture.storeState, routinesLoadState: "error" };
     const failed = routinesCard(makeBot());

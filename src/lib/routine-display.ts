@@ -52,6 +52,11 @@ export function routineHeldNote(routine: Routine): string | null {
   return routine.heldFor ? t(`routines.heldFor.${routine.heldFor}`) : null;
 }
 
+/** The app it needs that the person is signed out of, while it is on. */
+export function routineSignedOut({ enabled, signedOut }: Pick<Routine, "enabled" | "signedOut">): string | null {
+  return enabled && signedOut?.[0] ? t("automations.reason.reconnect", { app: signedOut[0].name }) : null;
+}
+
 export function routineNextLabel(routine: Routine): string {
   if (!routine.enabled) return routineScheduleState(routine);
   return routine.nextRunAt == null ? t("routines.noNextRun") : t("routines.nextRun", { time: routineDateTime(routine.nextRunAt) });

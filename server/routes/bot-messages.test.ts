@@ -13,6 +13,7 @@ import type { ModelSelection } from "../contracts.ts";
 import { startFresh } from "../fresh-start.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createRunOwners } from "../host/run-owner.ts";
+import { modificationSteerPrompt } from "../task-modification.ts";
 import { promptWithReply } from "../replies.ts";
 import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } from "../your-computer-consent.ts";
 import { liveDenialMessage } from "../request-card.ts";
@@ -290,7 +291,8 @@ describe("steering the held bot queue", () => {
     expect(queuedSteeredMessage(bot.id, threadId, SEND)?.id).toBe(queued.id);
     run.switching = false;
     expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id, next.id] } });
-    expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, "one addition\n\nanother");
+    expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, modificationSteerPrompt("one addition\n\nanother"));
+    expect(sent().map(line => line.text)).toEqual(["one addition", "another"]);
     expect(clearUnattended).toHaveBeenCalledExactlyOnceWith(threadId);
   });
 });

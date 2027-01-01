@@ -708,6 +708,7 @@ export function EngineSetup({
   const installCommand = installCommandFor(install);
   const signInCommand = install?.signInCommand;
   const signInOnly = intent === "cloud" && needsSignIn(instance);
+  const nodeMissing = !signInOnly && install?.needsNode === true && !install.server;
   /** On a Cloud, an engine the app can't install there and that isn't installed: nothing the person can run will. */
   const cloudCantInstall = cloudHome && !signInOnly && needsCli(instance) && !install?.server && !install?.managed;
   /** A Cloud's "not installed" reason only says to install it in a terminal or use Set CLI; the card says what to do instead. */
@@ -849,7 +850,7 @@ export function EngineSetup({
         <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">{t("engineSetup.powerShell")}</p>
       )}
 
-      {!signInOnly && install?.needsNode && !install.server && (
+      {nodeMissing && (
         <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">
           {t("engineSetup.needsNode").split("{npm}").flatMap((part, index) =>
             index === 0
@@ -861,7 +862,7 @@ export function EngineSetup({
 
       {!stepsOnly && (install?.command || signInCommand) && !deviceSignIn && !browserSignIn && !claudeSignIn && !install?.managed && (
         <div className="mt-3 border-t border-hairline/40 pt-2">
-          {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.sameMachine")}</p>}
+          {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t(nodeMissing && install?.platform === "win32" ? "engineSetup.sameMachineNode" : "engineSetup.sameMachine")}</p>}
           {!cloudHome && needsCli(instance) && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.pathHint")}</p>}
           <RefreshEngines key={instance.instanceId} />
         </div>

@@ -106,9 +106,11 @@ turn starts. A `result` is held when the CLI reports `queued_turn_count` above
 zero, or while a steer has not been echoed (2.1.282 reports 0 for words
 waiting on stdin, so 0 decides nothing). On an older CLI nothing says whether
 a steer was folded in, so every steer since the previous hold holds the
-result, and a folded one costs the grace below. A held result stands as the
-turn's if no `init` follows within 2 s (the words were folded after all), or
-if the continuation's `init` is followed by 30 s of silence. The queue-steer
+result, and a folded one costs the grace below. When an echo-capable CLI has
+not confirmed a steer, the driver waits up to 30 s for its continuation to
+start; on timeout it closes the session and reports a failed turn. Otherwise
+a held result stands as the turn's if no `init` follows within 2 s, or if the
+continuation's `init` is followed by 30 s of silence. The queue-steer
 buttons go through the same `steer()`, so a steer landing in the last
 model call extends the turn into its continuation the same way. (A teammate's
 question no longer lands in a running turn: it is a `coordinate_bots`

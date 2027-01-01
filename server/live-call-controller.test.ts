@@ -1934,6 +1934,7 @@ describe("LiveCallController relay", () => {
       expect(said[0]).toContain("Gmail");
       expect(said[0]).toContain("in the chat");
       t.message({ id: "k2", kind: "connector", connector: { ...connector, label: "Slack", status: "connected" } });
+      t.message({ id: "k3", kind: "connector", connector: { ...connector, label: "GitHub", signedOut: true } });
       await vi.advanceTimersByTimeAsync(0);
       expect(t.socket().appends("instructions")).toHaveLength(1);
     });

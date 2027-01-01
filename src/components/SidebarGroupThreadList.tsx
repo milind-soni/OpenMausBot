@@ -7,7 +7,8 @@ import { groupDisplayName } from "@/lib/group-name";
 import { setRoomThreadClosed, threadRowCloser } from "@/lib/room-thread-close";
 import { setRoomThreadOwner } from "@/lib/room-thread-owner";
 import { BulkSelectFilters, ThreadListFooter, deleteThreadsInBulk, useBulkSelect } from "./BulkSelectBar";
-import { orderedThreadList, SidebarThreadRow, stampClock, threadRecency, useRelativeNow, useRevealedThreadRow, visibleSidebarThreads } from "./SidebarThreadRow";
+import { SidebarThreadRow, stampClock, threadRecency, useRelativeNow, useRevealedThreadRow, visibleSidebarThreads } from "./SidebarThreadRow";
+import { sortSidebarThreads, useSidebarView } from "@/lib/sidebar-view";
 
 /** The store actions behind a room's thread-row menu, for every list that draws that room's threads. */
 export function roomThreadRowActions(groupId: string, dispatch: Dispatch<Action>) {
@@ -24,7 +25,7 @@ export function roomThreadRowActions(groupId: string, dispatch: Dispatch<Action>
 export function GroupThreadList({ group, selected, query = "" }: { group: Group; selected: boolean; query?: string }) {
   const { bots, revealThread } = useStoreSelector((state) => ({ bots: state.bots, revealThread: state.revealThread }), sameFields);
   const dispatch = useStoreDispatch();
-  const now = useRelativeNow();
+  const now = useRelativeNow(), threadSort = useSidebarView().threads;
   const [showAll, setShowAll] = useState(false);
   const tasks = (group.tasks ?? [{ threadId: group.threadId, title: groupDisplayName(group), createdAt: group.createdAt }]).map((task) => {
     const { waiting, unread } = roomThreadAttention(group, task, bots);
@@ -32,7 +33,7 @@ export function GroupThreadList({ group, selected, query = "" }: { group: Group;
   });
   const bulk = useBulkSelect();
   // A closed room thread stays in the list, marked; only the feed folds them.
-  const visible = orderedThreadList(visibleSidebarThreads(tasks, group.threadId, query, [], showAll || bulk.active))
+  const visible = sortSidebarThreads(visibleSidebarThreads(tasks, group.threadId, query, [], showAll || bulk.active, [], undefined, 6, threadSort), threadSort)
     .map(({ closer, ...task }) => ({ ...task, closedBy: closer }));
   const selection = bulk.forRows(visible);
   useRevealedThreadRow(revealThread, selected ? group.threadId : null);

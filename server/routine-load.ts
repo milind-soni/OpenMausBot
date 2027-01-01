@@ -72,6 +72,10 @@ export function loadChecks(value: unknown): RoutineCheck[] | undefined {
 
 /** A connected account's id, as Composio names one. */
 export const CHECK_ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+const savedSignedOut = z.array(z.object({
+  app: z.string().min(1).max(128), name: z.string().min(1).max(200), at: z.number().int().min(0).max(MAX_DATE_MS),
+  account: z.string().regex(CHECK_ACCOUNT_ID).optional().catch(undefined),
+})).min(1).max(50).optional().catch(undefined);
 /** The check that reads each app. */
 const CHECK_OF: Record<RoutineCheckApp, RoutineCheck> = { gmail: "mail", outlook: "mail", googlecalendar: "calendar" };
 
@@ -151,6 +155,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
     checkedAt: instant(routine.checkedAt),
     checkTrouble: typeof routine.checkTrouble === "string" && routine.checkTrouble ? routine.checkTrouble.slice(0, 300) : undefined,
     checkTroubleCode: typeof routine.checkTrouble === "string" && routine.checkTrouble && typeof routine.checkTroubleCode === "string" ? routine.checkTroubleCode.slice(0, 80) : undefined,
+    signedOut: savedSignedOut.parse(routine.signedOut),
     wakeAt: instant(routine.wakeAt),
     // A file from before these were kept: a time that moved counts as a change, and a changed script as a chat's.
     editedAt: instant(routine.editedAt) ?? routine.updatedAt,
@@ -162,7 +167,7 @@ export function loadRoutine(routine: Routine, now: number): Routine | null {
   };
   delete loaded.failureStreak;
   delete loaded.noStartStreak;
-  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "wakeAt", "scriptFromChat", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
+  return withCheckFields(withoutUndefined(loaded, ["botIds", "maxAiRunsPerDay", "timeoutMinutes", "misfire", "catchUpMaxMinutes", "runOnStartup", "pushLine", "modelSelection", "installedPackage", "checkedAt", "checkTrouble", "checkTroubleCode", "signedOut", "wakeAt", "scriptFromChat", "heldFor", "computer", "useLentComputer", "script", "scriptRun"]));
 }
 
 const SCRIPT_OUTCOMES = new Set<RoutineScriptRun["outcome"]>(["quiet", "sent", "held", "failed", "done"]);

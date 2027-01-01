@@ -134,15 +134,19 @@ export async function openClient(flags: Flags, deps: ClientDeps, mutating: boole
   };
 }
 
-export function serverWords(message: string): string {
+function serverBody(message: string): { error?: unknown; code?: unknown } | null {
   const body = /^OpenMausBot API error \(\d+\): ([\s\S]*)$/.exec(message)?.[1];
-  if (body === undefined) return message;
+  if (body === undefined) return null;
   try {
-    const said = (JSON.parse(body) as { error?: unknown }).error;
-    return typeof said === "string" && said.trim() ? said.trim() : message;
+    return JSON.parse(body) as { error?: unknown; code?: unknown } | null;
   } catch {
-    return message;
+    return null;
   }
+}
+
+export function serverWords(message: string): string {
+  const said = serverBody(message)?.error;
+  return typeof said === "string" && said.trim() ? said.trim() : message;
 }
 
 /** What the command knew when the server refused it, for a hint that leads somewhere. */
@@ -179,6 +183,9 @@ export async function explain(error: unknown, baseUrl?: string, context: Refusal
   }
   if (status === 404 && /^no such (bot|channel|conversation|task|message)\b/i.test(message)) {
     return new HeadlessError(message, EXIT.notFound, "openmausbot bots and openmausbot channels list the ids");
+  }
+  if (status === 409 && serverBody(raw)?.code === "no_ai") {
+    return new HeadlessError(message, EXIT.failed, "an AI is connected in the app under Settings → AI, or with `openmausbot engine set KIND --key-env VAR`");
   }
   if (status === 409) return new HeadlessError(message, EXIT.conflict, "it is busy: stop it first (openmausbot stop BOT), or try again when it finishes");
   if (/cannot report a conversation's job/.test(message)) return new HeadlessError(message, EXIT.unreachable, "update OpenMausBot on the server");

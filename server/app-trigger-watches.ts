@@ -50,6 +50,8 @@ export interface WatchTriggersOptions {
   /** Its bot exists and may use the account. */
   mayWatch: (watch: AppEventWatch) => boolean;
   automationListens: (triggerId: string) => boolean;
+  /** The account was seen working after `at`. */
+  workedAfter: (accountId: string, at: number) => boolean;
   retrySoon: () => void;
   log: (line: string) => void;
 }
@@ -84,8 +86,6 @@ export class WatchTriggers {
   /** What the service confirmed each trigger passes on, since this server started. */
   private readonly filters = new Map<string, string>();
   private readonly refusedUntil = new Map<string, number>();
-  /** When each account was last seen working. */
-  private readonly workingAt = new Map<string, number>();
   private readonly away = new Set<string>();
 
   constructor(options: WatchTriggersOptions) {
@@ -146,8 +146,8 @@ export class WatchTriggers {
   }
 
   /** Makes the triggers the watches need and matches what each one passes on. `accountActive` is null when the
-   *  accounts, read at `readAt`, do not list it. */
-  async reconcile(bindings: Map<string, BrokerInventory["triggers"][number]>, readAt: number, accountActive: (app: string, accountId: string) => boolean | null): Promise<void> {
+   *  accounts do not tell. */
+  async reconcile(bindings: Map<string, BrokerInventory["triggers"][number]>, accountActive: (app: string, accountId: string) => boolean | null): Promise<void> {
     if (!this.known()) return;
     const live = this.live();
     for (const accountId of this.lostAccounts) if (!live.some((watch) => watch.accountId === accountId)) this.lostAccounts.delete(accountId);
@@ -161,7 +161,6 @@ export class WatchTriggers {
         continue;
       }
       this.lostAccounts.delete(watch.accountId);
-      this.workingAt.set(watch.accountId, readAt);
       if (this.away.delete(watch.accountId)) this.retryRefused();
     }
     // What the service cannot do now only the hourly check covers.
@@ -185,10 +184,7 @@ export class WatchTriggers {
       ? watch.accountId === event.event.data?.connected_account_id
       : event.triggerId !== null && this.ids.get(sourceKey(watch)) === event.triggerId);
     if (event.kind === "account_expired" || event.kind === "trigger_disabled") {
-      for (const watch of reached) {
-        const reconnected = event.kind === "account_expired" && event.receivedAt < (this.workingAt.get(watch.accountId) ?? 0);
-        if (!reconnected) this.lose(watch.accountId);
-      }
+      for (const watch of reached) if (!this.options.workedAfter(watch.accountId, event.receivedAt)) this.lose(watch.accountId);
       return;
     }
     if (event.kind === "test") return;

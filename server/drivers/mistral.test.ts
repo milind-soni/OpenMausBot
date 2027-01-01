@@ -61,8 +61,8 @@ describe("Mistral provider", () => {
     await instance.refreshModels?.();
     expect(instance.models.default).toBe("mistral-large-latest");
     expect(instance.models.options).toEqual([
-      { id: "mistral-large-2512", label: "Mistral Large 3", contextWindow: 262144 },
-      { id: "mistral-large-latest", label: "mistral-large-latest", contextWindow: 262144 },
+      { id: "mistral-large-2512", label: "Mistral Large 3", contextWindow: 262144, imageInput: false },
+      { id: "mistral-large-latest", label: "mistral-large-latest", contextWindow: 262144, imageInput: false },
     ]);
     expect(fetcher.mock.calls[0]).toMatchObject(["https://api.mistral.ai/v1/models", {
       headers: { authorization: "Bearer fixture-key" }, redirect: "error",
@@ -114,6 +114,7 @@ describe("Mistral provider", () => {
       for (const [index, entry] of cases.entries()) {
         data = entry.data;
         await instance.refreshModels?.();
+        expect(instance.models.options.some(option => option.id === entry.model && option.imageInput !== false)).toBe(entry.sees);
         const recorder = recordEvents(instance.adapter);
         try {
           await instance.adapter.sendTurn({ threadId: `image-${index}`, text: "Describe", model: entry.model,

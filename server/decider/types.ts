@@ -9,10 +9,15 @@ export type OpenRouterApi = "chat" | "decisions";
  * chat is `POST {base}/chat/completions` (any OpenAI-compatible server, such as Gemini's, asked for strict JSON). */
 export type CustomApi = "systemone" | "decisions" | "chat";
 
+/** How hard a chat model thinks before it answers, lowest first. `default` sends nothing, so the gateway or the model decides. */
+export const DECIDER_REASONING_LEVELS = ["off", "low", "medium", "high", "default"] as const;
+export type DeciderReasoning = (typeof DECIDER_REASONING_LEVELS)[number];
+
 /** turnEffort: Auto effort picks a person's turn's reasoning level; off unless switched on (it waits on the decision and
- * can restart a warm session). */
-export type DeciderJob = "roomRouting" | "inboxTriage" | "turnEffort";
-export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "turnEffort"];
+ * can restart a warm session). turnModel: Auto (task-routed) classifies the turn as light, balanced or deep; off unless
+ * switched on, and a bot still routes by its own heuristic when this job is off. */
+export type DeciderJob = "roomRouting" | "inboxTriage" | "turnEffort" | "turnModel";
+export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "turnEffort", "turnModel"];
 
 /** botDecide: a bot's own `decide` tool call. */
 export type DeciderSeam = DeciderJob | "meetingRouting" | "keyCheck" | "botDecide";
@@ -111,6 +116,8 @@ export interface BackendRequest {
   model?: string;
   /** Which OpenRouter API that model is served by (absent is `chat`), or a custom gateway's protocol (absent is `systemone`). */
   api?: OpenRouterApi | CustomApi;
+  /** Sent to a chat model only, as its reasoning level; the other protocols have none. */
+  reasoning?: DeciderReasoning;
   /** Workers AI only: the Cloudflare account the token belongs to. */
   accountId?: string;
   careful?: boolean;

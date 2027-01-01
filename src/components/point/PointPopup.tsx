@@ -14,7 +14,7 @@ import { recordingLabel } from "./RecordingReview";
 import { t } from "@/lib/i18n";
 import { userBubbleStyle } from "@/lib/user-bubble-tone";
 import { useColorUserBubbles } from "@/lib/user-bubble-preference";
-import { PointSendCancelled, pointBotKey, POINT_THREADS_KEY, readPointBot, pointBot, pointDelivery, pointThreadFor, rememberPointBot, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointRecording, type PointThread } from "@/lib/point-chat";
+import { PointSendCancelled, pointBotKey, POINT_DESTINATION_KEY, POINT_THREADS_KEY, readPointBot, readPointDestination, pointBot, pointDelivery, pointThreadFor, rememberPointBot, rememberPointDestination, sendPoint, type PointBot, type PointCapture, type PointDelivery, type PointDestination, type PointRecording, type PointThread } from "@/lib/point-chat";
 import { api, ApiError } from "@/state/api";
 import type { PointCardBridge, PointCardMessage } from "../../../shared/point-and-ask";
 import type { MausColor } from "@/lib/mascot";
@@ -57,6 +57,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const [words, setWords] = useState("");
   const [bots, setBots] = useState<PointBot[] | null>(null);
   const [botId, setBotId] = useState<string | null>(null);
+  const [destination, setDestination] = useState<PointDestination>(() => readPointDestination());
   const bot = bots?.find(each => each.id === botId) ?? null;
   const [thread, setThread] = useState<PointThread | null>(null);
   const conversation = usePointConversation();
@@ -80,9 +81,10 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   // Show and tell in the app's window names the bot a point asks: the next exchange asks it, never one already open.
   const hasDraft = Boolean(thread || captures.length || recording || words || voice.listening);
   useLayoutEffect(() => {
-    if (picker || hasDraft) return;
+    if (hasDraft) return;
     const heard = (event: StorageEvent) => {
-      if (event.key === botKey && !attempt.current) setBotId(preferred(bots ?? [])?.id ?? null);
+      if (!picker && event.key === botKey && !attempt.current) setBotId(preferred(bots ?? [])?.id ?? null);
+      if (event.key === POINT_DESTINATION_KEY && !attempt.current) setDestination(readPointDestination());
     };
     window.addEventListener("storage", heard);
     return () => window.removeEventListener("storage", heard);
@@ -147,6 +149,7 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     botRead.current.at = 0;
     if (picker) setBots(null);
     setBotId(picker ? null : preferred(bots ?? [])?.id ?? null);
+    setDestination(readPointDestination());
   }, [picker, bots, cancelDelivery, stopListening, voice.stop, intake.clear, setTalk, preferred]);
 
   useEffect(() => {
@@ -230,9 +233,14 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     setMenu(false);
     setTalk(now => ({ lines: now.lines.some(line => line.id === lineId) ? now.lines : [...now.lines, { id: lineId, role: "user", text: pending.words || (pending.recording ? recordingLabel(pending.recording.pick) : ""), app: pending.captures[0]?.app ?? app, icon: pending.captures[0]?.icon ?? null }], reply: { state: "working", streaming: "" } }));
     try {
-      const where = pending.where ?? (thread?.botId === pending.bot.id ? thread : await pointThreadFor(pending.bot, pending.delivery.id, pending.delivery.abort.signal, threadsKey, picker));
+      const where = pending.where ?? (thread?.botId === pending.bot.id ? thread : await pointThreadFor(pending.bot, pending.delivery.id, pending.delivery.abort.signal, threadsKey, picker, destination));
       pending.where = where;
       if (!live()) return;
+      if (destination === "reused" && !pending.bot.tasks?.some((each) => each.threadId === where.threadId)) {
+        setBots((list) => list?.map((each) => each.id === where.botId
+          ? { ...each, tasks: [{ threadId: where.threadId, quiet: true }, ...(each.tasks ?? [])] }
+          : each) ?? null);
+      }
       setThread(where);
       if (!picker) await listen(where);
       if (!live()) return;
@@ -274,6 +282,15 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
     if (thread && next.id !== thread.botId) { stopListening(); setThread(null); setTalk({ lines: [], reply: IDLE }); setSending(false); }
   };
 
+  const chooseDestination = (next: PointDestination) => {
+    if (attempt.current) return;
+    setMenu(false);
+    if (next === destination) return;
+    setDestination(next);
+    rememberPointDestination(next);
+    if (thread) { generation.current += 1; stopListening(); setThread(null); setTalk({ lines: [], reply: IDLE }); setSending(false); }
+  };
+
   const avatar = (shown: PointBot | null, size: number) => (shown
     ? <BotAvatar bot={asBot(shown)} size={size} />
     : <span className="block rounded-full bg-ink/[0.08]" style={{ width: size, height: size }} />);
@@ -307,7 +324,8 @@ export function PointPopup({ bridge }: { bridge: PointCardBridge }) {
   const controls = <PointSendControls retrying={retrying} working={!picker && reply.state === "working" && !sending} onStop={conversation.stop} canSend={canSend} onSend={() => void send()} button={button} listening={voice.listening} onMic={sending || retrying ? undefined : () => voice.toggle(words)} />;
   const menuView = (
     <PointMenu onClose={() => setMenu(false)} disabled={sending || retrying} bots={bots ?? []} current={bot?.id ?? null} avatarOf={(each) => avatar(each, 22)} canOpen={chat && !picker}
-      onPick={chooseBot} onOpenInApp={() => { if (thread && !picker) bridge.openInApp(thread.botId, thread.threadId); }} />
+      destination={destination} onPick={chooseBot} onDestination={chooseDestination}
+      onOpenInApp={() => { if (thread && !picker) bridge.openInApp(thread.botId, thread.threadId); }} />
   );
 
   return (

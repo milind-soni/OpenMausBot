@@ -1745,9 +1745,12 @@ credit, the Admin also sets:
   person reads the relay's own sentence, its renewal date included. The same
   token pays again next period, so the first two are never kept: the engine
   stops offering itself for one minute, then the next turn tries the credit
-  again, so a routine that runs one bot runs at its first slot after the
-  credit returns. Known limit: a routine that posts in a room or starts a room
-  goal does not. After its third failed run its scheduled runs are skipped for
+  again, so a routine runs at its first slot after the credit returns (the
+  second, when the first falls within that minute), whether
+  it runs one bot, posts in a room or starts a goal. Known limit: a run where
+  another of the room's bots failed for a reason of its own, or whose goal had
+  already had a turn answered, counts as an ordinary failure. After the
+  third of those in a row the routine's scheduled runs are skipped for
   an hour, then for four hours after each further failure.
   Meanwhile My Cloud keeps its chats on screen instead of its
   engine sign-in, with **Connect your own AI** on the failed turn. A moved AI

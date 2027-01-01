@@ -107,6 +107,8 @@ describe("the trigger tool's actions", () => {
     const { calls, context: ctx } = context();
     await callTool("trigger", { action: "update", trigger_id: "t-1", name: "Inbox", run_on: null, filter: { contains: "urgent" } }, ctx);
     expect(calls[0]!.body).toEqual({ fromBotId: "scout", fromThreadId: "thread-1", action: "update", triggerId: "t-1", changes: { name: "Inbox", filter: { text: "urgent" } } });
+    await callTool("trigger", { action: "update", trigger_id: "t-1", account: " support " }, ctx);
+    expect(calls[1]!.body).toMatchObject({ action: "update", triggerId: "t-1", changes: { account: "support" } });
     const refused = context();
     const text = async (args: Record<string, unknown>) => (await callTool("trigger", args, refused.context)).text;
     expect(await text({ action: "update", trigger_id: "t-1" })).toMatch(/^The update action needs at least one supported field to change\. trigger takes action, trigger_id, when, name, instructions, schedule, .*, for_bot_id\.$/);

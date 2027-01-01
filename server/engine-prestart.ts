@@ -15,7 +15,8 @@
 //
 // A launch that mounts the slow servers (connected apps, this computer, the bot's own MCP servers) is started ahead too:
 // on Claude each answers from its last answers while it starts (mcp-list-front.ts), and those that list through the
-// harness list again when the turn takes the engine (claude-prestart.ts).
+// harness list again when the turn takes the engine (claude-prestart.ts). Pi cannot list them again, so its driver starts
+// none of those ahead.
 //
 // Not started ahead: a bot's very first conversation (no launch to go by), a launch that mounts another computer (a
 // cloud or team computer's bearer is the turn's own), a team member's own apps, the person's own Claude Code setup or

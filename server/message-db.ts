@@ -210,6 +210,9 @@ export interface FollowupPayload {
   origin?: WorkOrigin;
   queuedAt?: number; typedAt?: number;
   rowId?: string; mentions?: string[]; widgetPress?: Message["widgetPress"]; tagAnswers?: true; meetingId?: string;
+  /** The person sent this as a change to the task already running, not as a new task for after the turn. */
+  modification?: true;
+  originalRequestId?: string;
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";
 export interface ChatFollowup {
@@ -567,12 +570,12 @@ export function threadsWithCardsSince(since: number): string[] {
 }
 
 /** Successful tool calls after a time whose row mentions `word` (case-insensitive), newest last. */
-export function successfulCallsMentioning(since: number, word: string): Array<{ at: number; name: string; input: string | null }> {
+export function successfulCallsMentioning(since: number, word: string): Array<{ at: number; threadId: string; name: string; input: string | null }> {
   return prepared(
-    `SELECT at, json_extract(json, '$.tool.name') AS name, ${MULTI_EXECUTE_INPUT} FROM messages ` +
+    `SELECT at, thread_id AS threadId, json_extract(json, '$.tool.name') AS name, ${MULTI_EXECUTE_INPUT} FROM messages ` +
     `INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'activity' AND at > ? AND json LIKE ? ESCAPE '\\' ` +
     "AND json_extract(json, '$.tool.ok') = 1 ORDER BY at",
-  ).all(since, `%${word.replace(/[\\%_]/g, "\\$&")}%`) as Array<{ at: number; name: string; input: string | null }>;
+  ).all(since, `%${word.replace(/[\\%_]/g, "\\$&")}%`) as Array<{ at: number; threadId: string; name: string; input: string | null }>;
 }
 
 /** Who sent each request: the fields that tell a person's line from another bot's, the API's or a relay's. */
