@@ -33,6 +33,11 @@ export interface SidebarLinksGeometry {
 
 const LANE_STEP = 3;
 const LANES = 3;
+/** How far outside its row's start edge a line begins, and how much further out it ends. */
+const START_OUTSET = 4;
+const END_STEP = 2;
+/** How far the run along the gutter lies outside the line's own ends. */
+const TURN = 6;
 const ARROW_LENGTH = 6.5;
 const ARROW_HALF = 3;
 const MIN_GUTTER = 10;
@@ -54,10 +59,12 @@ function layout(row: RowBox, index: number, count: number): number {
 }
 
 /**
- * The curves between bots that have an open hand-off, drawn in the sidebar's start gutter.
- * One link per pair; lines sharing a row are spread a little along its edge; links that share a lane bow wider.
+ * The curves between bots that have an open hand-off, drawn in the start gutter of a sidebar `width` wide.
+ * One link per pair; lines sharing a row are spread a little along its edge. A line leaves its bot toward the
+ * window's edge, runs along the gutter and turns in to the bot that took the work, so its head continues the line
+ * into that bot's row. Each further lane lies `LANE_STEP` further out, as far as the gutter has room for.
  */
-export function sidebarLinkLines(links: readonly SidebarLink[], boxes: ReadonlyMap<string, RowBox>, rtl: boolean): SidebarLinkLine[] {
+export function sidebarLinkLines(links: readonly SidebarLink[], boxes: ReadonlyMap<string, RowBox>, rtl: boolean, width: number): SidebarLinkLine[] {
   const pairs = sidebarLinkPairs(links).filter((link) => boxes.has(link.sourceBotId) && boxes.has(link.targetBotId));
   const counts = new Map<string, number>();
   for (const link of pairs) for (const id of [link.sourceBotId, link.targetBotId]) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -66,18 +73,22 @@ export function sidebarLinkLines(links: readonly SidebarLink[], boxes: ReadonlyM
   const direction = rtl ? -1 : 1;
   const lines: SidebarLinkLine[] = [];
   pairs.forEach((link, index) => {
-    const from = boxes.get(link.sourceBotId)!;
-    const gutter = edgeOf(from);
-    if (gutter < MIN_GUTTER) return;
+    const from = boxes.get(link.sourceBotId)!, to = boxes.get(link.targetBotId)!;
+    // What lies outside both rows, from the nearer of their start edges to the sidebar's own start edge.
+    const outside = rtl ? width - Math.max(edgeOf(from), edgeOf(to)) : Math.min(edgeOf(from), edgeOf(to));
+    if (outside < MIN_GUTTER) return;
+    let lane = index % LANES;
+    while (lane > 0 && outside < START_OUTSET + lane * LANE_STEP + TURN) lane -= 1;
+    const outset = START_OUTSET + lane * LANE_STEP;
     const take = (id: string) => {
       const at = used.get(id) ?? 0;
       used.set(id, at + 1);
       return layout(boxes.get(id)!, at, counts.get(id)!);
     };
     const sy = take(link.sourceBotId), ey = take(link.targetBotId);
-    const sx = gutter - direction * 5, ex = gutter - direction * 7;
-    const bow = gutter - direction * (Math.min(18, Math.max(MIN_GUTTER, gutter - 6)) - (index % LANES) * LANE_STEP);
-    const firstY = sy + (ey - sy) * 0.2, secondY = ey - (ey - sy) * 0.2;
+    const sx = edgeOf(from) - direction * outset, ex = edgeOf(to) - direction * (outset + END_STEP);
+    const bow = (rtl ? width : 0) + direction * (outside - outset - TURN);
+    const firstY = sy + (ey - sy) * 0.2, secondY = ey;
     const curve: Curve = { sx, sy, bow, ex, ey, firstY, secondY };
     const middle = pointAt(curve, 0.5);
     const arrowBase = ex - direction * ARROW_LENGTH;
@@ -117,7 +128,7 @@ function measure(sidebar: HTMLElement, links: readonly SidebarLink[]): SidebarLi
     if (box.width < 1 || box.height < 1 || box.bottom < rect.top || box.top > rect.bottom) continue;
     boxes.set(id, { id, left: box.left - rect.left, top: box.top - rect.top, width: box.width, height: box.height });
   }
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, rtl, lines: sidebarLinkLines(links, boxes, rtl) };
+  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, rtl, lines: sidebarLinkLines(links, boxes, rtl, rect.width) };
 }
 
 /** The sidebar's hand-off links: an animated curve from one bot to another, and a card on hover, focus or a long press. */
