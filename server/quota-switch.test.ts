@@ -729,6 +729,15 @@ describe("quota switch", () => {
         expect(resend).not.toHaveBeenCalled();
       });
 
+      it("carries a refused account's request on, and never says it is signed out", async () => {
+        backups = [CODEX];
+        deps.turnStops = { failureCause: () => cause, read: () => ({ flags: { setup: true, accountRefused: true } }) };
+        deps.takeover!.tell = () => null;
+        await signedOut({ messageId: said("plan the launch") }, "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.");
+        expect(notices()).toEqual([{ name: "notice: Claude refused the signed-in account, so Codex took over.", nameCode: "chat.notice.backupAccountRefused", nameParams: { from: "Claude", to: "Codex" }, ok: true }]);
+        expect(resend).toHaveBeenCalledTimes(1);
+      });
+
       it("takes an account out of credit that stopped the same way for no sign-out", async () => {
         await signedOut({ messageId: said("hi") }, "Your Grok account is out of credits. Add credits with Grok, then run it again.");
         expect(scopes).not.toContain("signed-out");

@@ -125,6 +125,11 @@ export function deciderFailureText(result: { reason: string; status?: number }, 
 
 const asProvider = (value: string | undefined): Provider => (value === "openrouter" || value === "custom" ? value : "jev");
 
+const EFFORTS = [
+  ["default", "settings.newBotEffort.default"], ["off", "decider.reasoning.off"], ["low", "decider.reasoning.low"],
+  ["medium", "decider.reasoning.medium"], ["high", "decider.reasoning.high"],
+] as const satisfies readonly (readonly [string, LocaleKey])[];
+
 /** A text setting saved when it loses focus or on Enter, and only when it changed. */
 function SavedText({ saved, onSave, disabled, label, placeholder, testId }: {
   saved: string; onSave: (value: string) => void; disabled: boolean; label: string; placeholder: string; testId: string;
@@ -267,6 +272,21 @@ export function DecisionModelSettings() {
   };
 
   const keyLabel = t(COPY[provider].keyLabel);
+  // The effort a chat model is asked for: extraction on OpenRouter is one whatever decides, and a custom gateway's model only when its protocol is chat.
+  // The other protocols have no such setting, and neither has a server that does not say it.
+  const effort = decider?.reasoning !== undefined && (provider === "openrouter" || decider.provider === "openrouter" || decider.api === "chat") ? (
+    <SettingRow title={t("decider.reasoning.label")} subtitle={t("decider.reasoning.detail")}>
+      <Select
+        data-testid="decider-reasoning"
+        value={decider.reasoning}
+        onChange={(event) => { setVerdict(null); void patch({ reasoning: event.target.value }); }}
+        disabled={switching || !state.config}
+        aria-label={t("decider.reasoning.label")}
+      >
+        {EFFORTS.map(([level, label]) => <option key={level} value={level}>{t(label)}</option>)}
+      </Select>
+    </SettingRow>
+  ) : null;
   const routingWarning = verdict?.routingLatencyMs !== undefined && timeouts && verdict.routingLatencyMs > timeouts.roomRoutingMs
     ? t("decider.test.overRoutingBudget", { ms: timeouts.roomRoutingMs })
     : null;
@@ -368,6 +388,7 @@ export function DecisionModelSettings() {
               </Select>
             </SettingRow>
           )}
+          {effort}
           <div data-decider-key="" className="flex flex-col gap-2 px-4 pb-1 pt-3">
             <SettingsField label={keyLabel}>
               <input

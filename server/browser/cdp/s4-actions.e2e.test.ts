@@ -4,7 +4,7 @@
 // License (third_party/t3-code/LICENSE), rewritten for this driver.
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { loginPlace } from "../../../shared/logins.ts";
 import { fillLogin } from "../../login-fill.ts";
@@ -334,6 +334,165 @@ suite("S4 snapshot, refs and actions on real Chrome", () => {
     await page.waitFor({ timeoutMs: 2_000, target: { selector: "body[data-answer=true]" } });
   });
 
+  it("replaces a field in one trusted input when the page advances focus", async () => {
+    await open(`<textarea aria-label="Notes" oninput="document.body.dataset.edited+=event.isTrusted; other.focus()">old</textarea>
+      <input id="other" value="intact"><script>document.body.dataset.edited=""</script>`);
+    const ref = refOf((await page.snapshot()).tree, "textbox", "Notes");
+    await page.fill({ ref }, "new text");
+    expect(await read('[document.querySelector("textarea").value, document.querySelector("input").value, document.body.dataset.edited]'))
+      .toEqual(["new text", "intact", "true"]);
+  });
+
+  it("refuses a fill when focus is taken before the edit", async () => {
+    for (const event of ["focus", "beforeinput"]) {
+      await open(`<input id="source" value="old" on${event}="other.focus()"><textarea id="other">intact</textarea>`);
+      await expect(page.fill({ selector: "#source" }, "wrong")).rejects.toMatchObject({ code: "not-editable" });
+      expect(await read('[document.querySelector("input").value, document.querySelector("textarea").value]')).toEqual(["old", "intact"]);
+    }
+  });
+
+  it("prevents a focused control from redirecting a fill to another document", async () => {
+    await open(`<input id="entry" value="old" onfocus="queueMicrotask(() => child.contentDocument.querySelector('input').focus())">
+      <iframe id="child" srcdoc="<input value='keep'>"></iframe>`);
+    await page.waitFor({ ms: 100 });
+    await expect(page.fill({ selector: "#entry" }, "wrong")).rejects.toMatchObject({ code: "not-editable" });
+    expect(await read('[document.querySelector("input").value, document.querySelector("iframe").contentDocument.querySelector("input").value]'))
+      .toEqual(["old", "keep"]);
+  });
+
+  it("discards a background frame selection before a redirected edit", async () => {
+    fx.page("/unfocused", '<textarea oninput="document.title=event.data">keep</textarea>');
+    const child = fx.crossSiteUrl("/unfocused");
+    await open(`<input value="saved"><iframe src="${child}"></iframe>`);
+    const frameId = page.frames.all().find(frame => frame.url === child)!.id;
+    const insert = page.keyboard.insertText.bind(page.keyboard);
+    let retained: unknown;
+    const transfer = vi.spyOn(page.keyboard, "insertText").mockImplementationOnce(async text => {
+      retained = await page.evaluate(`new Promise(resolve => {
+        const field = document.querySelector("textarea");
+        field.addEventListener("selectionchange", () => resolve(getSelection().rangeCount), { once: true });
+        field.focus();
+        field.select();
+        field.blur();
+      })`, { frameId });
+      await insert(text);
+    });
+    try {
+      await expect(page.fill({ selector: "input" }, "wrong")).rejects.toMatchObject({ code: "not-editable" });
+    } finally {
+      transfer.mockRestore();
+    }
+    expect(await page.evaluate('[document.querySelector("textarea").value, document.title]', { frameId })).toEqual(["keep", ""]);
+    expect(await read('document.querySelector("input").value')).toBe("saved");
+    expect(retained).toBe(0);
+  });
+
+  it("refuses a field ref reassigned to another record or form", async () => {
+    for (const when of ["snapshot", "focus", "beforeinput"]) {
+      const event = when === "snapshot" ? "" : `on${when}="this.form.action = '/send-elsewhere'"`;
+      await open(`<form action="/save"><label for="entry">Address</label>
+        <input id="entry" value="old" ${event} oninput="document.title='edited'"></form>`);
+      const ref = refOf((await page.snapshot()).tree, "textbox", "Address");
+      if (when === "snapshot") await read('document.querySelector("label").textContent = "Public address"');
+      await expect(page.fill({ ref }, "new")).rejects.toMatchObject({ code: expect.stringMatching(/stale-ref|not-editable/u) });
+      expect(await read('[document.querySelector("input").value, document.title === "edited"]')).toEqual(["old", false]);
+    }
+  });
+
+  it("allows a field to hide its placeholder while keeping the same form destination", async () => {
+    for (const [action, expected] of [["", true], ["/submit", false]] as const) {
+      const form = action ? 'action="/save"' : "";
+      await open(`<form ${form}><input placeholder="Address" value="saved" onfocus="this.placeholder=''"
+        onbeforeinput="${action ? "this.form.action='/submit'" : "history.replaceState(null, '', '#address')"}"></form>`);
+      const ref = refOf((await page.snapshot()).tree, "textbox", "Address");
+      const answer = page.fill({ ref }, "Ames");
+      if (expected) await answer;
+      else await expect(answer).rejects.toMatchObject({ code: "not-editable" });
+      expect(await read('document.querySelector("input").value')).toBe(expected ? "Ames" : "saved");
+    }
+  });
+
+  it("checks closed field privacy and identity in the same lookup", async () => {
+    await open(`<div id="host"></div><script>
+      const root = host.attachShadow({ mode: "closed" });
+      root.innerHTML = '<article><h2>Ames</h2><input aria-label="City" value="York"><input name="accessToken" value="a-hidden-token"></article>';
+      window.addEventListener("change-owner", () => root.querySelector("h2").textContent = "Jones");
+    </script>`);
+    const start = run.trace.length;
+    const { tree } = await page.snapshot();
+    const ref = refOf(tree, "textbox", "City");
+    expect(tree).not.toContain("a-hidden");
+    expect(tree).toContain('value="York"');
+    expect(tree).toContain("value=••••");
+    const ids = run.trace.slice(start).filter(command => command.method === "DOM.resolveNode").map(command => command.params?.backendNodeId);
+    expect(new Set(ids).size).toBe(ids.length);
+    await read('window.dispatchEvent(new Event("change-owner"))');
+    await expect(page.fill({ ref }, "new")).rejects.toMatchObject({ code: "stale-ref" });
+    expect((await page.snapshot()).tree).toContain('value="York"');
+  });
+
+  it("stops a selector fill if focus changes what the form submits", async () => {
+    for (const event of ["focus", "beforeinput"]) {
+      await open(`<form action="/save"><input aria-label="Address" name="personal" value="old"
+        on${event}="this.name='public'" oninput="document.body.dataset.edited='yes'"></form>`);
+      await expect(page.fill({ selector: "input" }, "new")).rejects.toMatchObject({ code: "not-editable" });
+      expect(await read('[document.querySelector("input").value, document.body.hasAttribute("data-edited")]')).toEqual(["old", false]);
+    }
+  });
+
+  it("leaves a blurred selection inside a closed component untouched", async () => {
+    await open(`<input id="query" value="saved"><div id="host"></div><script>
+      const note = document.createElement("textarea");
+      note.value = "keep";
+      note.oninput = () => document.body.dataset.wrong = "yes";
+      host.attachShadow({ mode: "closed" }).append(note);
+      query.onfocus = () => queueMicrotask(() => { note.focus(); note.select(); note.blur() });
+    </script>`);
+    await expect(page.fill({ selector: "#query" }, "new")).rejects.toMatchObject({ code: "not-editable" });
+    expect(await read('[document.querySelector("input").value, document.body.hasAttribute("data-wrong")]')).toEqual(["saved", false]);
+  });
+
+  it("can replace a field that blurs once without erasing the old value first", async () => {
+    await open(`<input value="saved" onfocus="this.onfocus = null; this.blur()" oninput="document.body.dataset.changed = event.isTrusted">`);
+    await page.fill({ selector: "input" }, "new");
+    expect(await read('[document.querySelector("input").value, document.body.dataset.changed]')).toEqual(["new", "true"]);
+  });
+
+  it("does not insert text in a different field that receives focus and immediately blurs", async () => {
+    await open(`<input id="first" value="saved" onfocus="queueMicrotask(() => { other.focus(); other.select(); other.blur() })">
+      <input id="other" value="keep" oninput="document.title='wrong'">`);
+    await expect(page.fill({ selector: "#first" }, "new")).rejects.toMatchObject({ code: "not-editable" });
+    expect(await read('[document.querySelector("#first").value, document.querySelector("#other").value, document.title === "wrong"]'))
+      .toEqual(["saved", "keep", false]);
+  });
+
+  it("checks the result of a fill that lost focus between selection and insertion", async () => {
+    await open(`<input id="first" value="saved" onfocus="this.onfocus = null; queueMicrotask(() => this.blur())">
+      <input id="other" value="keep">`);
+    const completed = await page.fill({ selector: "#first" }, "new").then(() => true, (error: unknown) => {
+      expect(error).toMatchObject({ code: "not-editable" });
+      return false;
+    });
+    expect(await read('Array.from(document.querySelectorAll("input"), field => field.value)')).toEqual([completed ? "new" : "saved", "keep"]);
+  });
+
+  it("reports a cancelled edit and accepts a field that handles the replacement itself", async () => {
+    for (const condition of ["event.preventDefault()", "this.readOnly = true"]) {
+      await open(`<input value="saved" onbeforeinput="${condition}">`);
+      await expect(page.fill({ selector: "input" }, "new")).rejects.toMatchObject({ code: "not-editable" });
+      expect(await read('document.querySelector("input").value')).toBe("saved");
+    }
+    await open(`<input value="saved" onbeforeinput="event.preventDefault(); this.value = event.data">`);
+    await page.fill({ selector: "input" }, "new");
+    expect(await read('document.querySelector("input").value')).toBe("new");
+  });
+
+  it("keeps a full selection when a beforeinput handler moves the caret", async () => {
+    await open(`<input value="old" onbeforeinput="this.setSelectionRange(1, 1)">`);
+    await page.fill({ selector: "input" }, "new");
+    expect(await read('document.querySelector("input").value')).toBe("new");
+  });
+
   it("types with key events per character, Shift held for capitals, into the field or the focused one", async () => {
     await open(`<input id="a"><input id="b"><p id="log"></p><script>
       document.addEventListener("keydown", (e) => document.getElementById("log").textContent += e.key + (e.shiftKey ? "+shift" : "") + ":" + e.isTrusted + " ");
@@ -463,6 +622,25 @@ suite("S4 snapshot, refs and actions on real Chrome", () => {
     await expect(page.click({ selector: 'text="Save"' })).resolves.toBeDefined();
     await expect(page.click({ selector: "text=nothing like this" }, { timeoutMs: 200 })).rejects.toMatchObject({ code: "not-found" });
     await expect(page.click({ selector: "div[" })).rejects.toMatchObject({ code: "invalid-selector" });
+  });
+
+  it("checks form field privacy without resolving every populated input individually", async () => {
+    const list = Array.from({ length: 48 }, (_, i) => `<input aria-label="City ${i}" value="Town ${i}">`).join("");
+    await open(`${list}
+      <input type="password" aria-label="Passphrase" value="a-hidden-phrase">
+      <input autocomplete="one-time-code" aria-label="Enter" value="a-hidden-code">
+      <textarea id="privateKey">a-hidden-key</textarea>
+      <div id="host"></div><script>
+        host.attachShadow({mode:"open"}).innerHTML='<input name="accessToken" value="a-hidden-token"><input aria-label="Bird" value="Wren">';
+      </script>`);
+    const start = run.trace.length;
+    const { tree } = await page.snapshot();
+    expect(tree).not.toContain("a-hidden");
+    expect(tree.match(/value=••••/gu)).toHaveLength(4);
+    expect(tree.match(/value="Town \d+/gu)).toHaveLength(48);
+    expect(tree).toContain('value="Wren"');
+    const lookups = run.trace.slice(start).filter(command => command.method === "DOM.resolveNode");
+    expect(lookups).toHaveLength(0);
   });
 
   it("masks passwords and codes in snapshots, and refuses eval and pictures while a filled secret is on the page", async () => {

@@ -232,6 +232,9 @@ The [live browser fixture](browser-live.md) mounts the real Browser panel with
 an explicitly selected native engine and Chrome in a disposable home, covering
 watching, takeover, input, and profile switching.
 
+The [browser target check](browser-targeting.md) measures wrong presses,
+correct refusals and action latency on both browser engines.
+
 The [page health and recorded browser steps check](browser-steps.md) drives the
 real engine against a fixture page with failing requests and page errors, and
 reads the recorded steps back through the server.

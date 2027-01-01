@@ -418,6 +418,18 @@ describe("a GitHub Copilot turn", () => {
     expect(await instance.snapshot()).toMatchObject({ authenticated: false, paidPlanRequired: "login" });
   });
 
+  it("tells an account GitHub refuses from a sign-in it no longer takes, in GitHub's words, with a sentence of its own that names nobody", async () => {
+    const policy = { errorType: "policy", message: "acme-example turned this off for octocat." };
+    const expired = { errorType: "authentication", message: "Your token has expired.", remediation: "sign_in", statusCode: 401 };
+    await create({ turns: { policy: [{ fail: policy }], expired: [{ fail: expired }] } });
+    expect((await turn("policy")).error).toMatchObject({ message: policy.message, setup: true, accountRefused: true,
+      shared: { message: expect.stringContaining("Check its Copilot plan"), text: { key: "chat.notice.copilotAccountRefused" } } });
+    const { error, done } = await turn("expired");
+    expect(error).toMatchObject({ message: "Your token has expired. Sign in to GitHub Copilot again in engine setup.", setup: true });
+    expect(error).not.toHaveProperty("accountRefused");
+    expect(done).toMatchObject({ stopReason: "auth_required" });
+  });
+
   it("starts the next turn on a new process after one whose CLI did not start", async () => {
     await create({ startFails: "CLI server exited with code 1\nstderr: Error: something broke" });
     expect((await turn("hello")).error.message).toContain("something broke");

@@ -27,7 +27,7 @@ export function localComputerSelectable({
   if (!providerSupportsLocal) return false;
   if (capabilities.localComputer.available) return true;
   if (pageOnRemoteServer(capabilities)) return false;
-  if (capabilities.localComputer.reasonCode === "macos-version-unsupported") return false;
+  if (capabilities.localComputer.reasonCode === "macos-version-unsupported" || capabilities.localComputer.reasonCode === "permission-prompts-disabled") return false;
   return capabilities.host.platform === "darwin" || capabilities.host.platform === "win32";
 }
 
@@ -57,6 +57,7 @@ export function localComputerDisabledReason({
   if (capabilities.host.label === "Browser") return t("computer.problem.localNeedsApp");
   if (capabilities.host.platform === "win32") return t("computer.problem.localWindows");
   if (capabilities.localComputer.reasonCode === "macos-version-unsupported") return t("computer.problem.localMacTooOld");
+  if (capabilities.localComputer.reasonCode === "permission-prompts-disabled") return t("computer.mac.promptsDisabledDetail");
   return t("computer.problem.localMac");
 }
 

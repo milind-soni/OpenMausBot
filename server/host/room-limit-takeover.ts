@@ -18,8 +18,12 @@ export interface RoomLimitTakeoverDeps {
 export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
   const selections = new Map<string, ModelSelection>();
   const resending = new Set<string>();
+  const backupReady = (member: Member, approvalMode: ApprovalMode): boolean =>
+    deps.takeover().heldAtStart({ id: member.id, name: member.name, approvalMode }, member.modelSelection, false, member.fallback ?? []) !== null;
 
   return {
+    /** A limit or a sign-out holds this member's own AI, and one of its backups takes its next turn. */
+    backupReady,
     atStart: (member: Member, approvalMode: ApprovalMode) =>
       deps.takeover().takeoverAtStart({ id: member.id, name: member.name, approvalMode }, member.modelSelection, member.fallback ?? []),
     dispatched(threadId: string, selection: ModelSelection): void {
@@ -38,7 +42,7 @@ export function createRoomLimitTakeover(deps: RoomLimitTakeoverDeps) {
       const said = deps.turnStops.failureCause(ended);
       if (!turnLimitScope(ended, deps.turnStops.read(threadId, ended.turnId)?.flags, said)) return undefined;
       if (!nothingRan(deps.store.activePath(threadId), since, ended.turnId, said)) return undefined;
-      if (!deps.takeover().heldAtStart({ id: member.id, name: member.name, approvalMode }, member.modelSelection, false, member.fallback ?? [])) return undefined;
+      if (!backupReady(member, approvalMode)) return undefined;
       resending.add(key);
       try {
         return await again();

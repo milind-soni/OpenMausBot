@@ -22,6 +22,46 @@ const EXISTING_PROFILE_REFUSAL = JSON.stringify({
 });
 
 describe("localComputerResultLine", () => {
+  const scrollRefusal = { code: "background_unavailable", reason: "chromium_drops_background_scroll" };
+  const failedScroll = { index: 1, tool: "scroll", ok: false, phase: "action", ...scrollRefusal };
+  const batch = { ok: false, failed_step: 1, steps: [{ index: 0, tool: "click", ok: true }, failedScroll] };
+  const errorLine = (structuredContent: unknown) => JSON.stringify({
+    jsonrpc: "2.0", id: 9,
+    result: { isError: true, content: [{ type: "text", text: "Background scroll is unavailable... act on it by eleme..." }], structuredContent },
+  });
+
+  it.each([
+    ["scroll", { ...scrollRefusal, effect: "refused" }],
+    ["run_steps", batch],
+  ] as const)("%s gives the next action before a clipped Chromium scroll refusal and preserves the driver's report", (_, report) => {
+    const line = errorLine(report);
+    const answer = JSON.parse(localComputerResultLine(line));
+    const [hint, ...original] = answer.result.content;
+    expect(hint.type).toBe("text");
+    expect(hint.text).toMatch(/do not repeat.*background scroll/i);
+    expect(hint.text).toMatch(/get_window_state.*element_token/);
+    expect(hint.text).toMatch(/only if the person.*once.*delivery_mode "foreground"/i);
+    expect(hint.text).toMatch(/do not replay earlier steps/i);
+    expect({ ...answer, result: { ...answer.result, content: original } }).toEqual(JSON.parse(line));
+  });
+
+  it("ignores scroll text in observations, other failed steps and actions that may already have landed", () => {
+    for (const report of [
+      { ...scrollRefusal, effect: "unknown" },
+      { ...batch, failed_step: 0 },
+      { ...batch, steps: [null, { ...failedScroll, phase: "validation" }] },
+      { ...batch, steps: [null, { ...failedScroll, tool: "click" }] },
+      { ...batch, steps: [null, { ...failedScroll, delivery_fallback: "foreground" }] },
+      { ...batch, steps: [null, { ...failedScroll, ok: true }] },
+      { observation: scrollRefusal },
+    ]) {
+      const line = errorLine(report);
+      expect(localComputerResultLine(line)).toBe(line);
+    }
+    const success = errorLine(batch).replace('"isError":true', '"isError":false');
+    expect(localComputerResultLine(success)).toBe(success);
+  });
+
   // cua-driver 0.41.3 and 0.63.3 on Hyprland, background input to a Chromium window (platform-linux isolated_hyprland_result).
   const UNBOUND = (reason: string) => JSON.stringify({
     jsonrpc: "2.0",

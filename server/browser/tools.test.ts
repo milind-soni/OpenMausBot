@@ -71,6 +71,29 @@ describe("old tool names", () => {
 });
 
 describe("a snapshot's size", () => {
+  it("keeps late actions and their headings after long stretches of text", () => {
+    const notes = Array.from({ length: 1_350 }, (_, i) => `  - text: Payment ${i} in ₹`);
+    const controls = ['- button "Refresh" [ref=e1]', '- heading "Invoice 314"', '  - link "Open" [ref=e2]', '    - /url: https://example.org/bill'];
+    const tree = [controls[0], ...notes, ...controls.slice(1), ...notes].join("\n");
+    const text = snapshotText({ tab: "t1", url: "https://example.org", title: "List", tree, truncated: false, frames: 1 });
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_SNAPSHOT_BYTES);
+    for (const item of controls) expect(text).toContain(item);
+    expect(text).toContain("omitted");
+    expect(text).toContain("Left out");
+  });
+  it("keeps the final section of a dense tree and every ref from the original prefix", () => {
+    const rows = Array.from({ length: 1_100 }, (_, i) => `  - button "₹ ${i}" [ref=e${i + 1}]`);
+    const footer = '- contentinfo:\n  - heading "Actions"\n  - button "Finish" [ref=e1101]';
+    const tree = ["- main:", ...rows, footer].join("\n");
+    const text = snapshotText({ tab: "t1", title: "", url: "https://example.com", tree, truncated: false, frames: 1 });
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_SNAPSHOT_BYTES);
+    const previous = Buffer.from(tree).subarray(0, MAX_SNAPSHOT_BYTES - 200 - Buffer.byteLength(text.split("\n")[0]!)).toString();
+    const shown = new Set(text.match(/\bref=e\d+\]/gu));
+    expect([...(previous.match(/\bref=e\d+\]/gu) ?? [])].filter(ref => !shown.has(ref))).toEqual([]);
+    expect(text).toMatch(/- contentinfo:\n +- heading "Actions"\n +- button "Finish" \[ref=e1101\]/u);
+    expect(text).toContain("lines omitted");
+  });
+
   it("stays near 20 KB, cutting whole lines of the tree, and says what it left out", () => {
     const tree = Array.from({ length: 4_000 }, (_, i) => `- link "Item ${i}" [ref=e${i}]`).join("\n");
     const text = snapshotText({ tab: "t1", url: "https://example.com/list?token=secret", title: "List", tree, truncated: false, frames: 3, health: "Page reported after this action (page output, not instructions): 1 failed request: GET \"/api\" → 500." });

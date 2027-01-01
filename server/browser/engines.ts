@@ -9,6 +9,7 @@ import type { BrowserRuntime, BrowserSpawnSpec } from "../browser-runtime.ts";
 import type { StepContext } from "../browser-steps.ts";
 import type { LoginBrowserInput } from "../login-fill.ts";
 import { LocalBackend, type Backend } from "./backends.ts";
+import { browserGpuMode, type BrowserGpuMode } from "./config.ts";
 import { sandboxDisabled } from "./chrome/host-setup.ts";
 import type { HostKind } from "./chrome/flags.ts";
 import { ChromeLauncher } from "./chrome/launcher.ts";
@@ -64,6 +65,8 @@ export interface ChromeEngineOptions {
   pane?: { backend: PaneBackend; wanted(): boolean };
   /** browserEngine.cloudDisplay is on here: a browser that starts gets a window on a private display. */
   cloudDisplay?(): boolean;
+  /** Hardware GPU acceleration preference on Linux; falls back to OMB_BROWSER_GPU when omitted. */
+  gpu?(): BrowserGpuMode;
   /** Finds a usable bubblewrap; tests pass their own. */
   probeBwrap?: (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => string | null;
   log?: (line: string) => void;
@@ -123,6 +126,7 @@ export class ChromeEngine {
       egressPort: (key) => options.egressPort(key),
       registry: this.#registry,
       sandbox,
+      gpu: () => options.gpu?.() ?? browserGpuMode({}, env),
       display: async (key) => (this.desktopView() ? this.displays.acquire(key, { width: desktopSize.width, height: desktopSize.height }) : null),
       displayFailed: (reason) => {
         if (this.#displayRefused !== null) return;
