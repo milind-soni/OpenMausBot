@@ -349,11 +349,7 @@ const bridge = {
     openComputer: (page) => navigator.userActivation?.isActive === true
       ? ipcRenderer.invoke("rail:open-computer", typeof page === "string" && /^[a-z-]{1,32}$/.test(page) ? page : "")
       : Promise.reject(new Error("Choose Switch to This computer.")),
-    onAct: (cb) => {
-      const handler = (_event, action) => { if (RAIL_ACTIONS.has(action)) cb(action); };
-      ipcRenderer.on("rail:act", handler);
-      return () => ipcRenderer.removeListener("rail:act", handler);
-    },
+    onAct: cb => hear("rail:act")(action => { if (RAIL_ACTIONS.has(action)) cb(action); }),
     setUnread: (unread) => ipcRenderer.invoke("rail:unread", unread === true),
     showLook: (look) => ipcRenderer.send("rail:look", look),
     ...(isLocalPage ? {
