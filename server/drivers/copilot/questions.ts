@@ -179,9 +179,7 @@ export function userInputPrompt(request: Pick<UserInputRequest, "question" | "ch
       if (!trimmed) return { answer: "The user skipped this question.", wasFreeform: true };
       const mapped = byLabel.get(trimmed);
       if (mapped) {
-        if (mapped.size === 1) return { answer: [...mapped][0]!, wasFreeform: false };
-        if (exactChoices.has(trimmed)) return { answer: trimmed, wasFreeform: false };
-        return null;
+        return mapped.size === 1 ? { answer: [...mapped][0]!, wasFreeform: false } : null;
       }
       return { answer: trimmed, wasFreeform: !exactChoices.has(trimmed) };
     },

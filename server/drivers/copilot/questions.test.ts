@@ -55,6 +55,13 @@ describe("a question's card, whose answer comes back under the text it showed", 
     expect(ambiguous.answer(ambiguous.question.options[0]!.label)).toBeNull();
     expect(ambiguous.answer("safe")).toEqual({ answer: "safe", wasFreeform: false });
     expect(ambiguous.answer("free text")).toEqual({ answer: "free text", wasFreeform: true });
+
+    const truncatedCollision = userInputPrompt({
+      question: "Which long choice?",
+      choices: ["a".repeat(120), `${"a".repeat(120)}b`],
+    });
+    expect(truncatedCollision.question.options).toEqual([{ label: "a".repeat(120) }]);
+    expect(truncatedCollision.answer("a".repeat(120))).toBeNull();
   });
 
   it("tells fields with the same words apart, however long those are", () => {
