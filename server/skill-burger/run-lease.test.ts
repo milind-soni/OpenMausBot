@@ -189,6 +189,8 @@ describe("publishIfAbsent", () => {
   });
 
   it.each(["write", "fsync"] as const)("does not delete a concurrent replacement or restore stale source when exclusive target %s fails with EIO", (phase) => {
+    // Windows rejects rename over an open handle (EPERM), so an open wx target cannot be superseded before close.
+    if (process.platform === "win32") return;
     const dir = makeDir(`burger-eio-${phase}-`);
     const source = join(dir, "source.lease");
     const target = join(dir, "target.json");
