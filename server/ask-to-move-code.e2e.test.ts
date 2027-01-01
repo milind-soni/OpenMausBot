@@ -54,8 +54,7 @@ beforeAll(async () => {
   writeFileSync(`${release}-replies.json`, JSON.stringify({ "you now run on": ON }));
   const engine = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = ${JSON.stringify(`${release}-calls.json`)}; process.env.FAKE_CLAUDE_MARKER_REPLIES = ${JSON.stringify(`${release}-replies.json`)}; process.env.FAKE_CLAUDE_MARKERS_LATEST = "1";`;
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-ask-code-${Date.now()}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "Work laptop" }, desktopEngine: engine, cloudEngine: engine, ownPlaces: true });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
-  await fx.call("one-home:keep-set", "local", true);
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   server = await fx.addServer("Studio server", { engine });
   home = await fx.addServer("Mac mini", { computer: true, engine });
   const keyOf = async (base: string) => ownPlaceKey(((await (await fetch(`${base}/.well-known/openmausbot/environment`)).json()) as { environmentId: string }).environmentId);
