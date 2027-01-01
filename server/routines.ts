@@ -11,6 +11,7 @@ import { activeRunsOf, schedulableRuns, dueHoldOf, nextDueOf, schedulerDueOf, wa
 import { startDueTimer, type DueTimer } from "./due-timer.ts";
 import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
+import type { BackupRefusal } from "./host/limit-takeover.ts";
 import { intervalAllowsOccurrence, intervalHasRestrictions, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
 import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
@@ -131,7 +132,7 @@ export interface RoutineRun extends RoutineLineCodes, RoutineOwnerMark, WakeRetr
   skipped?: RoutineSkips;
   /** A queued run starts no earlier than this. */
   retryAt?: number;
-  retried?: RoutineRetryCause;
+  retried?: RoutineRetryCause; backupRefusals?: BackupRefusal[];
   /** When its current wait began; read only while the run is waiting. */
   waitingSince?: number;
   asked?: RoutineRunAsk;
@@ -211,7 +212,7 @@ export interface RoutineManagerOptions {
     prompt: string,
     runOn: RoutineRunOn,
     triggerSource: RoutineRunTrigger,
-    onDispatchError: (message: string) => void, runId: string,
+    onDispatchError: (message: string) => void, runId: string, refusals?: readonly BackupRefusal[],
   ) => Promise<void>;
   startGoal?: (
     groupId: string | undefined,
@@ -240,7 +241,7 @@ export interface RoutineManagerOptions {
   /** When an engine's usage limit resets (epoch ms), or null while that is not known. */
   limitResetAt?: (engine: string) => number | null; limitResetWarning?: (engine: string) => string | undefined;
   /** The bot has a backup engine to continue on when its own engine's usage limit refuses a run, or it is signed out. */
-  limitBackup?: (botId: string, scope: "engine" | "model" | "credits" | "signed-out", threadId?: string) => boolean; roomBots?: RoomRunBots;
+  limitBackup?: (botId: string, scope: BackupRefusal["scope"], threadId?: string, refusals?: readonly BackupRefusal[], limitModels?: readonly string[]) => boolean | RoutineFailureFacts["backupAttempt"] | null; roomBots?: RoomRunBots;
   /** Work this thread handed to another bot is still open, so its wait is not only on the person. */
   handedOffWorkLive?: (threadId: string) => boolean;
   launchId?: string;
@@ -321,7 +322,7 @@ export class RoutineManager {
       const open = run.target === "bot" ? openWork(run.threadId, this.options) : null; if (open) { run.attention = open; this.wait(run, open); continue; }
       const froze = run.threadId && turnRan ? this.options.restartCut?.(run.threadId, run.startedAt) ?? null : null; // A run waiting on hand-offs or a card keeps waiting, from when it began; one whose turn ran through a memory freeze ends.
       if (froze !== null || !requeueOnce(run, "restarted", ROUTINE_RESTARTED, this.now(), restartRetryAt(this.now(), restarts++, this.ledger.retryAfterBoot(run)))) {
-        Object.assign(run, { status: "failed", error: froze ?? ROUTINE_RESTARTED, attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>);
+        Object.assign(run, { status: "failed", error: froze ?? ROUTINE_RESTARTED, attention: undefined, finishedAt: this.now() } satisfies Partial<RoutineRun>); delete run.backupRefusals;
         if (run.target === "room-goal") run.goalStatus = "failed";
       }
       cut.push(cloneRun(run));
@@ -1155,7 +1156,7 @@ export class RoutineManager {
               startPrompt(run, prompt, composeExecutionPrompt({ id: run.routineId, name: run.routineName, trigger: triggerSource, runOn: run.runOn ?? "maus" }, prompt, run.attachments, continuityCarry(run, this.routines, this.runs)), (first) => this.options.promptSaid?.(task.threadId, first) === true),
               run.runOn ?? "maus",
               triggerSource,
-              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id,
+              (message) => this.failThread(task.threadId, message, { cause: "refused" }), run.id, run.backupRefusals,
             );
           }
         } catch (error) {
@@ -1300,7 +1301,7 @@ export class RoutineManager {
       // A reply delivered beside a refusal (a safety-floor block, or the person's no on a card) completes the run, partly done with the step kept in its error line; any other failure still fails it.
       const delivered = !event.ok && event.stopReason === "tool_error" && facts.partial === true && facts.refusedAfterReply === true && Boolean(run.output);
       if (!event.ok && !delivered) { this.settleFailure(run, routineFailure(run.error, event.stopReason), facts); return cloneRun(run); }
-      this.failureFacts.delete(run.id);
+      this.failureFacts.delete(run.id); delete run.backupRefusals;
       const open = openWork(event.threadId, this.options), handoffRefused = open ? null : this.options.refusedHandoff?.(event.threadId);
       if (handoffRefused) { const said = typeof handoffRefused === "string" ? { text: handoffRefused } : handoffRefused; this.failRun(Object.assign(run, { partial: (said.partial !== false && Boolean(run.output)) || undefined }, said.lendingRefused ? { lendingRefused: true as const } : {}), said.text); queueMicrotask(() => this.tickInBackground()); return cloneRun(run); }
       if (open) this.wait(run, open);
@@ -1329,12 +1330,13 @@ export class RoutineManager {
   private settleFailure(run: RoutineRun, failure: string, facts: RoutineFailureFacts) {
     this.failureFacts.delete(run.id);
     if (this.closing) return;
-    const held = facts.limit !== undefined || facts.limitResetsAt !== undefined ? facts.limit ?? "engine" : facts.stopReason === "auth_required" ? "signed-out" : undefined, backupReady = run.target === "bot" && held !== undefined && this.options.limitBackup?.(run.botId, held, run.threadId) === true;
-    const recovery = recoverRun(run, failure, { ...facts, ...(backupReady ? { backupReady } : {}), nextScheduled: nextScheduledRun(run, this.routines) }, this.now(), this.ownerNotices);
+    const held = facts.limit !== undefined || facts.limitResetsAt !== undefined ? facts.limit ?? "engine" : facts.stopReason === "auth_required" ? "signed-out" : undefined;
+    const refusals = run.backupRefusals?.slice() ?? [];
+    const backup = run.target === "bot" && held ? this.options.limitBackup?.(run.botId, held, run.threadId, refusals, facts.limitModels) : false;
+    const recovery = recoverRun(run, failure, { ...facts, backupReady: Boolean(backup), backupAttempt: backup && typeof backup === "object" ? backup : undefined, refusals, nextScheduled: nextScheduledRun(run, this.routines) }, this.now(), this.ownerNotices);
     if (!recovery.queued) this.failRun(Object.assign(run, { partial: (facts.partial && Boolean(run.output)) || undefined }), recovery.error, "failed", recovery.alert);
-    else {
-      this.saveLater();
-      this.emitRun(run);
+    else { if (refusals.length) run.backupRefusals = refusals;
+      this.saveLater(); this.emitRun(run);
       if (recovery.alert) this.options.onRunDeferred?.(cloneRun(run), recovery.alert);
     }
     queueMicrotask(() => this.tickInBackground());
@@ -1437,7 +1439,7 @@ export class RoutineManager {
   private emitRun(run: RoutineRun) {
     this.timer?.poke(); this.options.emit?.({ kind: "routine.run", run: cloneRun(run) });
     this.notifyRunChanged(run);
-    if (run.checkKey && !["queued", "running", "waiting"].includes(run.status)) this.options.checks?.settled(cloneRun(run));
+    if (!["queued", "running", "waiting"].includes(run.status)) { delete run.backupRefusals; if (run.checkKey) this.options.checks?.settled(cloneRun(run)); }
     if (run.status === "completed" || run.status === "failed") {
       const routine = this.routines.find(candidate => candidate.id === run.routineId);
       if (routine) this.emitRoutine(routine);
