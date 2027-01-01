@@ -108,7 +108,8 @@ config that is switched off.
   names: whoever signs in again after an old account ran out does so under the project's own. That check goes by the list
   the sign-in has just read, so it does not wait for another one.
 - An account that works at Composio although the Session cannot use it gives its label up to a new sign-in, and is deleted,
-  only when the app asks for the link with `usable=1`: it was told that the account is signed out. For an app up to 0.1.227
+  only when the app asks for the link with `usable=1`: it was told that the account is signed out. While Composio is too
+  busy to move the Session to the auth config it should name, no account is taken for signed out. For an app up to 0.1.227
   the label is taken (409), as its automations on that account go on.
 - A Session goes on naming an auth config that the project switched off or deleted without a newer one for the same app,
   and nobody can then sign in to that app again. Add the new auth config before you take the old one away.
