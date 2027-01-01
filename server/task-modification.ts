@@ -1,6 +1,4 @@
-// A follow-up sent while a bot works is a modification of that task. The model
-// sees the original request and every modification in order; a later one wins
-// where they conflict.
+import { withoutAttachmentTags } from "./turn-images.ts";
 
 export const MODIFICATION_NOTE =
   "[OpenMausBot: this is a modification of the task already in progress, not a new task. Keep the original request. Apply every modification in order. Where a later modification conflicts with an earlier one or with the original request, the later one wins. The final answer must satisfy the merged intent.]";
@@ -11,7 +9,7 @@ export function modificationSteerPrompt(text: string): string {
 }
 
 export function modificationContinuationPrompt(original: string | undefined, modifications: readonly string[]): string {
-  const request = original?.replace(/<attached-(?:image|video|file)\b[^>]*>/giu, "").trim();
+  const request = original ? withoutAttachmentTags(original).trim() : undefined;
   return [
     "[OpenMausBot: Apply these changes to the original request in order. Where changes conflict, the later one wins.]",
     "Original request:",
