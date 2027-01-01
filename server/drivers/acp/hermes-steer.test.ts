@@ -15,7 +15,6 @@ import { ClineAgentDriver } from "./cline.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DeepSeekAgentDriver } from "./deepseek.ts";
-import { DroidAgentDriver } from "./droid.ts";
 import { GeminiAgentDriver } from "./gemini.ts";
 import { HermesAgentDriver, hermesSteerAnswer } from "./hermes.ts";
 import { KimiAgentDriver } from "./kimi.ts";

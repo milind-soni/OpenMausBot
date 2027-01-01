@@ -542,8 +542,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
           const instance = registry.get(instanceId);
           if (!instance) return json(res, 404, { error: "unknown instance" });
           // The official local OAuth callback terminates on this machine, not a phone or a remote browser.
-          if ((instance.authenticationMethod === "browser-pkce" || instance.authenticationMethod === "browser")
-            && (isProxied(req) || !isLoopbackHost(req.socket.remoteAddress) || fromPairedDevice(req, auth))) {
+          // URL device pairing is different: the person opens the pairing page on the device they hold.
+          const remoteSignIn = isProxied(req) || !isLoopbackHost(req.socket.remoteAddress) || fromPairedDevice(req, auth);
+          if ((instance.authenticationMethod === "browser-pkce" || instance.authenticationMethod === "browser") && remoteSignIn) {
             if (instance.authenticationMethod === "browser") {
               if (instance.driverKind === "mistralVibeAgent") {
                 return json(res, 403, { error: `Mistral Vibe opens a browser on the computer running ${productName()}. Sign in there. If it has no browser, ask the workspace owner about a Mistral API key. API usage may be billed separately.` });
@@ -551,6 +552,9 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
               return json(res, 403, { error: `This sign-in happens in a browser on the computer running ${productName()}. Open ${productName()} there to sign in.` });
             }
             return json(res, 403, { error: `Continue with ChatGPT on the computer running ${productName()}: this sign-in finishes in a browser there. Open ${productName()} on that computer to sign in.` });
+          }
+          if (instance.authenticationMethod === "browser-url" && remoteSignIn && !ownerOrAdmin(auth)) {
+            return json(res, 403, { error: `This sign-in happens in a browser on the computer running ${productName()}. Open ${productName()} there to sign in.` });
           }
           const started = await providerAuthSessions.start(instance, owner);
           if (started.phase === "succeeded") registry.forgetSnapshots();
