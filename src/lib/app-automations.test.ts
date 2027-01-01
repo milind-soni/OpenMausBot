@@ -53,6 +53,11 @@ describe("an app-event automation in plain words", () => {
     expect(automationStatus(automation({ problem: { kind: "error", text: "bad channel", at: NOW } }))).toMatchObject({ state: "needs-you", fix: "edit" });
   });
 
+  it("asks for another account when the one it used is not connected any more, with its form as the fix", () => {
+    expect(automationStatus(automation({ problem: { kind: "reconnect", at: NOW, chooseAccount: true } })))
+      .toEqual({ state: "needs-you", reason: "The Gmail account it used isn't connected any more. Choose another one.", fix: "edit" });
+  });
+
   it("shows what was skipped today and why", () => {
     expect(skippedToday(trigger({ skipped: { day: today, dailyLimit: 12, queueFull: 0, expired: 0, tooMany: 1 } }), NOW)).toBe("13 skipped today: daily limit");
     expect(skippedToday(trigger({ skipped: { day: "2026-10-17", dailyLimit: 12, queueFull: 0, expired: 0, tooMany: 0 } }), NOW)).toBeNull();

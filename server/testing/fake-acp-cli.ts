@@ -156,6 +156,7 @@
 //     own, none (no promptId), task (a background task's task-completed-… id), other-session.
 //   FAKE_ACP_START_FAILURE  this line on stderr at startup, then exit 1 before reading anything, as grok 1.0.x does when it
 //     cannot start its threads
+const steeredWords = (text: string) => text.replace(/\[OpenMausBot: this is a modification of the task already in progress,[^\]]*\]\n\n/u, "");
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
@@ -1177,13 +1178,13 @@ function gatedPrompt(msg: any) {
   const text = (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block: any) => block?.text ?? "").join("");
   if (gatedTurn && mode === "grok-steer") {
     recordMethod("session/prompt.steer");
-    gatedTurn.steers.push(text);
+    gatedTurn.steers.push(steeredWords(text));
     result(msg.id, { stopReason: "cancelled", _meta: { completionKind: "removedFromQueue" } });
     return;
   }
   if (gatedTurn && mode === "agy-steer") {
     recordMethod("session/prompt.steer");
-    gatedTurn.steers.push(text);
+    gatedTurn.steers.push(steeredWords(text));
     for (const id of gatedTurn.pending.splice(0)) result(id, { stopReason: "end_turn" });
     gatedTurn.pending.push(msg.id);
     return;
@@ -1194,7 +1195,7 @@ function gatedPrompt(msg: any) {
       out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "steer prompt failed" } });
       return;
     }
-    gatedTurn.steers.push(text);
+    gatedTurn.steers.push(steeredWords(text));
     gatedTurn.pending.push(msg.id);
     return;
   }
@@ -1237,7 +1238,7 @@ function sessionSteering(msg: any) {
   }
   if (!gatedTurn) return result(msg.id, { outcome: "promptRequired" });
   const prompt = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
-  gatedTurn.steers.push(prompt.map((block: any) => block?.text ?? "").join(""));
+  gatedTurn.steers.push(steeredWords(prompt.map((block: any) => block?.text ?? "").join("")));
   const held = process.env.FAKE_ACP_STEER_HOLD_FILE;
   if (held && existsSync(held)) {
     gatedTurn.lateSteers.push(msg.id);
@@ -1270,7 +1271,7 @@ function hermesPrompt(msg: any) {
     }
     if (process.env.FAKE_ACP_STEER_FAIL === "1") say("⚠️ Steer failed: the agent is compressing its context");
     else {
-      hermesTurn.steers.push(steer);
+      hermesTurn.steers.push(steeredWords(steer));
       say(`⏩ Steer queued for the active turn: ${steer.slice(0, 80)}${steer.length > 80 ? "..." : ""}\n`);
     }
     result(msg.id, { stopReason: "end_turn" });

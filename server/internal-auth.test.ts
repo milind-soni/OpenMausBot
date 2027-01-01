@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { bearerForGrants, type SessionCredentials } from "./engine-prestart.ts";
 import { InternalCapabilities } from "./internal-auth.ts";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -26,12 +27,27 @@ describe("a refused internal call", () => {
     expect(held.refusal("Bearer one", call)).toMatch(unknown);
   });
 
+  it("says of an engine started ahead of its conversation's next message that it is waiting for one, and still gives it nothing", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const turns = new InternalCapabilities<{ threadId: string }>(), sessions: SessionCredentials = new Map();
+    const bearer = bearerForGrants(sessions, "conversation-1", "bot-1 connectors", "{}");
+    const told = turns.refusal(`Bearer ${bearer}`, call, sessions);
+    expect(told).toBe("unauthorized: this tool connection is waiting for the next message in its conversation and works only while one is being answered.");
+    expect([turns.get(bearer), turns.size]).toEqual([undefined, 0]);
+    for (const secret of [bearer, "conversation-1", "bot-1"]) expect(told + JSON.stringify(warn.mock.calls)).not.toContain(secret);
+    for (const header of [`Bearer ${bearer}-and-more`, "Bearer never-held", bearer, undefined]) expect(turns.refusal(header, call, sessions)).toMatch(unknown);
+    turns.set(bearer, { threadId: "conversation-1" }).delete(bearer);
+    expect(turns.refusal(`Bearer ${bearer}`, call, sessions)).toMatch(ended);
+    sessions.delete("conversation-1");
+    expect(new InternalCapabilities().refusal(`Bearer ${bearer}`, call, sessions)).toMatch(unknown);
+  });
+
   it("is logged once a minute for the same call, without the bearer", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const held = new InternalCapabilities<object>();
     held.set("secret-bearer", {}).delete("secret-bearer");
-    for (const at of [0, 1_000, 59_999, 60_000]) held.refusal("Bearer secret-bearer", call, at);
-    held.refusal("Bearer secret-bearer", "GET /api/internal/usage", 60_000);
+    for (const at of [0, 1_000, 59_999, 60_000]) held.refusal("Bearer secret-bearer", call, undefined, at);
+    held.refusal("Bearer secret-bearer", "GET /api/internal/usage", undefined, 60_000);
     expect(warn.mock.calls.map(([line]) => String(line).split(": ").slice(0, 2).join(": "))).toEqual([
       `internal api: refused ${call}`, `internal api: refused ${call}`, "internal api: refused GET /api/internal/usage"]);
     expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-bearer");

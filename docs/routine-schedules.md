@@ -261,8 +261,8 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   ("Stopped: this run ran longer than the 3-hour limit"), and the schedule
   carries on. A run that had already delivered its report keeps it: its row
   says the work was partly done. A routine may set its own limit, 5 minutes to 24 hours: that one
-  counts the time since the run started, less the time its approvals and
-  questions were open. Without one, the default applies to every run, whether
+  counts the time since the run started, less the time its approvals,
+  questions and cards were open. Without one, the default applies to every run, whether
   the schedule, an event or **Run now** started it: 3 hours of work for a
   bot's run, 12 hours for a room goal's run (which stays running across every
   member's turn). A server whose routines run longer may set another default
@@ -302,6 +302,13 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   nobody's answer, the run stops with "Stopped: nobody answered the approval to
   use …" and the routine-failed notification. A run still waiting when its
   routine's next occurrence is due gives way to that occurrence.
+- A card the bot leaves in the chat (an app to connect, a sign-in, a password)
+  is a wait for you too: the log says "Waiting for your answer in its chat",
+  and the time it waits does not count toward the routine's own limit. A
+  routine with checks or a script, or one an event starts, has no next
+  occurrence to give way to. Once its card has waited 30 minutes and keeps back
+  the next run, its run stops with "Stopped: nobody answered in its chat, and
+  the next run was waiting", and the items it held go back to the next check.
 - An unattended run (scheduled, webhook or Run now) recovers from a passing
   failure by itself, the same on the desktop, a headless server and a Cloud
   home (`server/routine-recovery.ts`):
