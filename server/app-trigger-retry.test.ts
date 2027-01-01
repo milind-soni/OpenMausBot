@@ -42,6 +42,7 @@ describe("the app-event service's Retry-After", () => {
       triggerTypes: async () => ({}),
       triggerType: async () => ({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} }),
       create: async () => ({ triggerId: "remote-trigger" }),
+      follow: async () => "done",
       setEnabled: async () => {},
       remove: async () => {},
       inventory: async () => ({ triggers: [{ triggerId: "remote-trigger", slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", connectedAccountId: "account", enabled: true, remote: { state: "enabled" }, dropped: {} }], unbound: [], limits: { plan: "desktop", eventsPerDay: 100 }, usage: { eventsToday: 0 } }),

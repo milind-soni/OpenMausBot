@@ -47,9 +47,16 @@ function once(judge: (key: string) => boolean): (key: string) => boolean {
   };
 }
 
+export const ownerJudge = ({ personal, provenOwner, ownServer, sessions }: SuggestionsHostDeps) => createOwnerSent({ cloudOwner: personal ? provenOwner : null, ownServer, sessions });
+
+/** Security invariant: a chat of the owner's own with a bot, never a room, an automation's run, work that began outside, or a chat someone else has a part in. */
+export const ownersOwnChat = ({ store, ...deps }: SuggestionsHostDeps) => (botId: string, threadId: string): boolean =>
+  !store.groupByThread(threadId) && !store.taskByThread(botId, threadId)?.routineRunId && !deps.routines()?.runForThread(threadId)
+  && !deps.confinedWork(threadId) && !deps.botApiThread(threadId) && (!deps.personal || deps.ownerOnlyThread(threadId));
+
 export function createSuggestionsHost(deps: SuggestionsHostDeps): NonNullable<ProactiveDeps["suggestions"]> {
   const { store, personal } = deps;
-  const isOwner = createOwnerSent({ cloudOwner: personal ? deps.provenOwner : null, ownServer: deps.ownServer, sessions: deps.sessions });
+  const isOwner = ownerJudge(deps), ownChat = ownersOwnChat(deps);
   const othersWrote = (threadId: string) => store.messagesFor(threadId).some((message) => isOthersLine(message, isOwner));
 
   /** Whether only the owner wrote in a chat. Each chat and sender is judged once: a routine has hundreds of runs, and who a sender is takes a walk through every session. */
@@ -82,10 +89,7 @@ export function createSuggestionsHost(deps: SuggestionsHostDeps): NonNullable<Pr
     sleeps: personal,
     level: () => suggestionLevel(deps.features()),
     /** Security invariant: every filter memory uses, so nothing is read here that memory would not read. */
-    mayRead: (botId, threadId) =>
-      upkeepEnabled(deps.memoryBots().find((bot) => bot.id === botId))
-      && !store.groupByThread(threadId) && !store.taskByThread(botId, threadId)?.routineRunId && !deps.routines()?.runForThread(threadId)
-      && !deps.confinedWork(threadId) && !deps.botApiThread(threadId) && (!personal || deps.ownerOnlyThread(threadId)),
+    mayRead: (botId, threadId) => upkeepEnabled(deps.memoryBots().find((bot) => bot.id === botId)) && ownChat(botId, threadId),
     isOwner,
     anyBusy: () => store.bots.some((bot) => deps.botWorking(bot.id)) || store.groups.some(deps.groupWorking),
     reports: (since) => {

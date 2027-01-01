@@ -16,6 +16,7 @@ function harness() {
     triggerTypes: async () => ({}),
     triggerType: async () => ({ slug: "SLACK_CHANNEL_MESSAGE_RECEIVED", toolkit: "slack", name: "Message", description: "", config: {}, payload: {} }),
     create: async () => { binds++; return { triggerId: "copy" }; },
+    follow: async () => "done",
     setEnabled: async () => {}, remove: async () => {},
     inventory: async () => ({ triggers: [], unbound: [], limits: { plan: "desktop", eventsPerDay: 100 }, usage: { eventsToday: 0 } }),
     poll: async () => ({ events: [], cursor: 0 }), testEvent: async () => {},

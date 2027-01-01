@@ -10,10 +10,10 @@ import type { RouteContext } from "./table.ts";
 const auth = { kind: "session", session: { email: "ada@acme.test" }, scopes: ["admin"] } as unknown as RequestAuth;
 
 function setup(own: { status: number; body: unknown } | null = null) {
-  const record = vi.fn(), known = new Set<string>();
+  const record = vi.fn(), known = new Set<string>(), gone = vi.fn();
   const route = createConnectorRoutes({
-    cfg: () => ({}), appRefusal: () => null, routineHoldsConnections: () => {}, record,
-    composio: { connectionsOwner: () => "ada", ownerChanges: () => 0, authorizeService: async () => ({ url: "https://sign-in.example" }), removeService: async () => ({ removed: 1 }) },
+    cfg: () => ({}), appRefusal: () => null, routineHoldsConnections: () => {}, accountsRemoved: gone, record,
+    composio: { connectionsOwner: () => "ada", ownerChanges: () => 0, removeAccount: async () => ({ removed: 1 }), authorizeService: async () => ({ url: "https://sign-in.example" }), removeService: async () => ({ removed: 1 }) },
     settingsApps: { authorize: async () => own, remove: async () => own },
     connectionHealth: { added: (_kind: "app", slug: string) => !known.has(slug) && Boolean(known.add(slug)), removed: (_kind: "app", slug: string) => { known.delete(slug); } },
   } as unknown as ConnectorRouteDeps);
@@ -22,8 +22,18 @@ function setup(own: { status: number; body: unknown } | null = null) {
     await route({ req: {} as IncomingMessage, res: {} as ServerResponse, path, method, auth, json, readBody: async () => ({}), url: new URL(`http://localhost${path}`) } as unknown as RouteContext);
     return json.mock.calls[0]![1] as number;
   };
-  return { record, call };
+  return { record, call, gone };
 }
+
+it("tells which accounts are gone, and nothing of a person's own", async () => {
+  const { call, gone } = setup();
+  await call("DELETE", "/api/connectors/gmail/accounts/ca_1");
+  await call("DELETE", "/api/connectors/gmail");
+  expect(gone.mock.calls).toEqual([["gmail", "ca_1"], ["gmail"]]);
+  const own = setup({ status: 200, body: {} });
+  await own.call("DELETE", "/api/connectors/gmail");
+  expect(own.gone).not.toHaveBeenCalled();
+});
 
 it("records an app when it is first connected for the team, and again when it is removed", async () => {
   const { record, call } = setup();

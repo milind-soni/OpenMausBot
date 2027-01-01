@@ -180,6 +180,8 @@ export function installCloudSend({ ipcMain, cloudPage, server, local, home, cook
     copyCheck: (options) => send.check({ ...options, copy: true }),
     /** Each automation the move carried, and whether it was on here when it went. */
     switches: () => send.switches(),
+    /** The same, and for each bot sent there what it began to watch there: what may come home. */
+    bringsHome: () => send.bringsHome(),
     /** What is switched off under "Also on My Cloud" or was removed there, by key: a copy leaves these. */
     forCopy: () => send.forCopy(),
     /** When a move last planned a pass to that Cloud (0: never): from then its record of both sides is a move's. */

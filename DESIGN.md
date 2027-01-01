@@ -70,7 +70,9 @@ where they belong instead of adding new places.
   or Large, on this device), in either mode. Medium is the default and draws
   today's 15 / 22px.
   One row in Features is not a plain switch: **Suggestions from your bots** is
-  Off, Fewer, Normal or More, and Off until the person chooses.
+  Off, Fewer, Normal or More, and Off until the person chooses. Under **Watch
+  apps for me**, while it is on, is a row per watched account with Stop, and one
+  per account a bot could watch with Start watching.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
@@ -82,7 +84,9 @@ where they belong instead of adding new places.
   one may follow when the same matter comes due. After 14 days with two or more
   cards and no answer, they stop. It
   gets no badge, count or header widget of its own; its chat is marked unread
-  like any other.
+  like any other. A bot's offer to watch an app is one card too, while **Watch
+  apps for me** is on: once per bot and app, after a finished turn, with no
+  notification.
 - **Bots set themselves up.** A new bot asks its questions in chat
   (`/setup`). Don't add form fields for things the bot can learn by asking.
 - **Simple mode comes first.** It is the default for new installs. Design the
