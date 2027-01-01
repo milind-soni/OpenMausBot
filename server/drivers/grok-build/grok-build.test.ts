@@ -405,6 +405,45 @@ describe("Grok Build engine", () => {
     }
   });
 
+  it("retires a timed-out compact without stopping the other session on a shared process", async () => {
+    const previousTimeout = process.env.OMB_ACP_COMPACT_TIMEOUT_MS;
+    const previousCancel = process.env.OMB_ACP_COMPACT_CANCEL_MS;
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "200";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "150";
+    const gate = join(scratch, "summarize.gate");
+    const turnGate = join(scratch, "turn.gate");
+    const firstCwd = join(scratch, "thread-1");
+    const secondCwd = join(scratch, "thread-2");
+    mkdirSync(firstCwd);
+    mkdirSync(secondCwd);
+    const pidDuring = async (threadId: string, cwd: string, text: string) => {
+      try { unlinkSync(turnGate); } catch {}
+      const sent = instance!.adapter.sendTurn({ threadId, text, cwd, approvalMode: "full", model: "composer-2.5" });
+      await expect.poll(() => instance!.adapter.enginePid?.(threadId)).toBeGreaterThan(0);
+      const pid = instance!.adapter.enginePid!(threadId);
+      writeFileSync(turnGate, "go");
+      const { turnId } = await sent;
+      await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
+      return { turnId, pid };
+    };
+    try {
+      await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: turnGate, FAKE_GROK_BUILD_SUMMARIZE_GATE: gate });
+      const first = await pidDuring("thread-1", firstCwd, "keep this");
+      const other = await pidDuring("thread-2", secondCwd, "other");
+      expect(other.pid).toBe(first.pid);
+      const started = recorder!.events.find((event) => event.threadId === "thread-2" && event.type === "session.started");
+      const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
+      await expect(instance!.adapter.compactSession!("thread-2", { session })).resolves.toMatchObject({ ok: false });
+      const again = await pidDuring("thread-1", firstCwd, "again");
+      expect(again.pid).toBe(first.pid);
+    } finally {
+      if (previousTimeout === undefined) delete process.env.OMB_ACP_COMPACT_TIMEOUT_MS;
+      else process.env.OMB_ACP_COMPACT_TIMEOUT_MS = previousTimeout;
+      if (previousCancel === undefined) delete process.env.OMB_ACP_COMPACT_CANCEL_MS;
+      else process.env.OMB_ACP_COMPACT_CANCEL_MS = previousCancel;
+    }
+  });
+
   it("lists the account's models with the key the engine uses", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     await instance!.refreshModels?.();

@@ -1,5 +1,11 @@
-import { describe, expect, it } from "vitest";
-import { acpCompactionUpdate, compactResult, createAcpCompactSession, grokCompactCompleted } from "./compact.ts";
+import { afterEach, describe, expect, it } from "vitest";
+import { acpCompactionUpdate, compactAcked, compactResult, createAcpCompactSession, grokCompactCompleted } from "./compact.ts";
+
+const TIMEOUT_ENV = ["OMB_ACP_COMPACT_TIMEOUT_MS", "OMB_ACP_COMPACT_CANCEL_MS"] as const;
+
+afterEach(() => {
+  for (const name of TIMEOUT_ENV) delete process.env[name];
+});
 
 describe("ACP compaction notices", () => {
   it("reads Grok's auto-compact completion on either notification name", () => {
@@ -15,6 +21,9 @@ describe("ACP compaction notices", () => {
   });
 
   it("treats an empty extension acknowledgement as success and a cancelled stop as failure", () => {
+    expect(compactAcked({})).toBe(true);
+    expect(compactAcked({ stopReason: "end_turn" })).toBe(true);
+    expect(compactAcked({ stopReason: "cancelled" })).toBe(false);
     expect(compactResult({})).toEqual({ ok: true, usage: null, model: null });
     expect(compactResult({ stopReason: "end_turn" })).toEqual({ ok: true, usage: null, model: null });
     expect(compactResult({ stopReason: "cancelled" })).toEqual({ ok: false, reason: "stopped" });
@@ -66,6 +75,68 @@ describe("ACP compactSession", () => {
     await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "stopped" });
   });
 
+  it("forgets the prompt receipt when Stop races a successful compact reply", async () => {
+    const forgotten: Array<[string, string]> = [];
+    let finish: ((value: unknown) => void) | undefined;
+    const held = session(() => new Promise((resolve) => { finish = resolve; }));
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      forget: (threadId, sessionId) => { forgotten.push([threadId, sessionId]); },
+    });
+    const abort = new AbortController();
+    const pending = compact("t1", { session: "s1", signal: abort.signal });
+    abort.abort();
+    finish?.({ stopReason: "end_turn" });
+    await expect(pending).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(forgotten).toEqual([["t1", "s1"]]);
+  });
+
+  it("forgets the prompt receipt when Stop races an empty compact acknowledgement", async () => {
+    const forgotten: Array<[string, string]> = [];
+    let finish: ((value: unknown) => void) | undefined;
+    const held = session(() => new Promise((resolve) => { finish = resolve; }));
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      forget: (threadId, sessionId) => { forgotten.push([threadId, sessionId]); },
+    });
+    const abort = new AbortController();
+    const pending = compact("t1", { session: "s1", signal: abort.signal });
+    abort.abort();
+    finish?.({});
+    await expect(pending).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(forgotten).toEqual([["t1", "s1"]]);
+  });
+
+  it("keeps the prompt receipt when Stop ends in a cancelled compact reply", async () => {
+    const forgotten: Array<[string, string]> = [];
+    let finish: ((value: unknown) => void) | undefined;
+    const held = session(
+      () => new Promise((resolve) => { finish = resolve; }),
+      () => { finish?.({ stopReason: "cancelled" }); },
+    );
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      forget: (threadId, sessionId) => { forgotten.push([threadId, sessionId]); },
+    });
+    const abort = new AbortController();
+    const pending = compact("t1", { session: "s1", signal: abort.signal });
+    abort.abort();
+    await expect(pending).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(forgotten).toEqual([]);
+  });
+
   it("does not start a fallback compact request after Stop", async () => {
     const methods: string[] = [];
     let rejectFirst: ((error: unknown) => void) | undefined;
@@ -104,5 +175,60 @@ describe("ACP compactSession", () => {
     });
     await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "this agent does not compact its own session" });
     expect(methods).toEqual(["_x.ai/compact_conversation", "x.ai/compact_conversation"]);
+  });
+
+  it("cancels a timed-out compact and keeps the session after the engine confirms", async () => {
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "30";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "200";
+    const sent: unknown[] = [];
+    const retired: string[] = [];
+    let finish: ((value: unknown) => void) | undefined;
+    const held = session(
+      () => new Promise((resolve) => { finish = resolve; }),
+      (obj) => { sent.push(obj); finish?.({ stopReason: "cancelled" }); },
+    );
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      retire: (threadId) => { retired.push(threadId); },
+    });
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(sent).toEqual([{ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "s1" } }]);
+    expect(retired).toEqual([]);
+    expect(held.dead).toBe(false);
+    expect(held.compacting).toBe(false);
+  });
+
+  it("retires a timed-out compact that ignores cancel and leaves the other session alone", async () => {
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "30";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "30";
+    const retired: string[] = [];
+    const held = session(() => new Promise(() => {}));
+    const other = { ...session(async () => ({})), sessionId: "s2" };
+    const sessions = new Map([["t1", held], ["t2", other]]);
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions,
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      retire: (threadId) => {
+        retired.push(threadId);
+        const current = sessions.get(threadId);
+        if (!current) return;
+        current.closing = true;
+        current.dead = true;
+        sessions.delete(threadId);
+      },
+    });
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "_x.ai/compact_conversation timed out" });
+    expect(retired).toEqual(["t1"]);
+    expect(sessions.has("t1")).toBe(false);
+    expect(sessions.get("t2")).toBe(other);
+    expect(other.dead).toBe(false);
+    expect(held.compacting).toBe(false);
   });
 });

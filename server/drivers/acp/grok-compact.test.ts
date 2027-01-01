@@ -12,7 +12,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { GrokAgentDriver } from "./grok.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const FAKE_ENV = ["FAKE_ACP_COMPACT", "FAKE_ACP_AUTO_COMPACT", "FAKE_ACP_AUTO_COMPACT_FILE", "FAKE_ACP_RPC_APPEND_FILE", "FAKE_ACP_PROMPT_LOG", "FAKE_ACP_DUMP", "FAKE_ACP_DUMP_PROMPT", "FAKE_ACP_COMPACT_GATE", "FAKE_ACP_COMPACT_STOP"];
+const FAKE_ENV = ["FAKE_ACP_COMPACT", "FAKE_ACP_AUTO_COMPACT", "FAKE_ACP_AUTO_COMPACT_FILE", "FAKE_ACP_RPC_APPEND_FILE", "FAKE_ACP_PROMPT_LOG", "FAKE_ACP_DUMP", "FAKE_ACP_DUMP_PROMPT", "FAKE_ACP_COMPACT_GATE", "FAKE_ACP_COMPACT_STOP", "FAKE_ACP_IGNORE_CANCEL", "OMB_ACP_COMPACT_TIMEOUT_MS", "OMB_ACP_COMPACT_CANCEL_MS"];
 
 describe("Grok CLI native compaction", () => {
   let instance: ProviderInstance;
@@ -48,7 +48,7 @@ describe("Grok CLI native compaction", () => {
     return started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
   };
 
-  const rpcLines = (rpc: string) => readFileSync(rpc, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { method: string; sessionId?: string; id?: unknown });
+  const rpcLines = (rpc: string) => readFileSync(rpc, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as { pid?: number; method: string; sessionId?: string; id?: unknown });
 
   it("declares native compaction and asks the kept session to compact", async () => {
     process.env.FAKE_ACP_COMPACT = "1";
@@ -144,5 +144,48 @@ describe("Grok CLI native compaction", () => {
     const after = await send("t-auto-receipt", "after");
     expect(after.prompt).toContain("Standing rules.");
     expect(startedSession(after.turnId)).toBe(startedSession(auto.turnId));
+  });
+
+  it("cancels a compact that exceeds the timeout and keeps the session after the engine confirms", async () => {
+    process.env.FAKE_ACP_COMPACT = "1";
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "200";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "1000";
+    const rpc = join(scratch, "rpc.jsonl");
+    const gate = join(scratch, "compact.gate");
+    process.env.FAKE_ACP_RPC_APPEND_FILE = rpc;
+    process.env.FAKE_ACP_COMPACT_GATE = gate;
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-timeout", text: "keep this", cwd: scratch });
+    await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
+    const session = startedSession(turnId);
+    const pid = rpcLines(rpc)[0]?.pid;
+    const before = rpcLines(rpc).length;
+    await expect(instance.adapter.compactSession!("t-timeout", { session })).resolves.toMatchObject({ ok: false });
+    expect(rpcLines(rpc).slice(before).some((line) => line.method === "session/cancel" && line.sessionId === session && line.id === undefined)).toBe(true);
+    const next = await instance.adapter.sendTurn({ threadId: "t-timeout", text: "after", cwd: scratch });
+    await recorder.until((event) => event.turnId === next.turnId && event.type === "turn.completed");
+    expect(startedSession(next.turnId)).toBe(session);
+    expect(rpcLines(rpc).at(-1)?.pid).toBe(pid);
+  });
+
+  it("retires a timed-out compact that ignores cancel so the next turn cannot reuse it", async () => {
+    process.env.FAKE_ACP_COMPACT = "1";
+    process.env.FAKE_ACP_IGNORE_CANCEL = "1";
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "200";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "150";
+    const rpc = join(scratch, "rpc.jsonl");
+    const gate = join(scratch, "compact.gate");
+    process.env.FAKE_ACP_RPC_APPEND_FILE = rpc;
+    process.env.FAKE_ACP_COMPACT_GATE = gate;
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-retire", text: "keep this", cwd: scratch });
+    await recorder.until((event) => event.turnId === turnId && event.type === "turn.completed");
+    const session = startedSession(turnId);
+    const pid = rpcLines(rpc)[0]?.pid;
+    await expect(instance.adapter.compactSession!("t-retire", { session })).resolves.toMatchObject({ ok: false });
+    await expect(instance.adapter.compactSession!("t-retire", { session })).resolves.toEqual({ ok: false, reason: "no kept ACP process holds this session" });
+    const next = await instance.adapter.sendTurn({ threadId: "t-retire", text: "after", cwd: scratch });
+    await recorder.until((event) => event.turnId === next.turnId && event.type === "turn.completed");
+    expect(rpcLines(rpc).at(-1)?.pid).not.toBe(pid);
   });
 });

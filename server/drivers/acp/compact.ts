@@ -6,6 +6,12 @@ const COMPACT_METHODS = ["_x.ai/compact_conversation", "x.ai/compact_conversatio
 const COMPACT_NOTIFY = new Set(["_x.ai/session_notification", "x.ai/session_notification"]);
 const METHOD_NOT_FOUND = -32601;
 const COMPACT_TIMEOUT_MS = 120_000;
+const COMPACT_CANCEL_MS = 5_000;
+
+const envMs = (key: string, fallback: number): number => {
+  const value = Number(process.env[key]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
 
 const updateOf = (msg: unknown): { sessionUpdate?: unknown } | null => {
   const update = (msg as { params?: { update?: unknown } } | null)?.params?.update;
@@ -25,11 +31,16 @@ export function advertisesCompact(commands: ReadonlySet<string> | undefined): bo
   return commands?.has("compact") === true;
 }
 
+export function compactAcked(reply: unknown): boolean {
+  const reason = (reply as { stopReason?: unknown } | null)?.stopReason;
+  return reason === undefined || reason === "end_turn";
+}
+
 /** Empty Grok CLI extension acks succeed; a cancelled or other terminal stopReason does not. */
 export function compactResult(reply: unknown, signal?: AbortSignal): EngineCompactResult {
   if (signal?.aborted) return { ok: false, reason: "stopped" };
+  if (compactAcked(reply)) return { ok: true, usage: null, model: null };
   const reason = (reply as { stopReason?: unknown } | null)?.stopReason;
-  if (reason === undefined || reason === "end_turn") return { ok: true, usage: null, model: null };
   return { ok: false, reason: reason === "cancelled" ? "stopped" : "compaction failed" };
 }
 
@@ -53,6 +64,7 @@ export function createAcpCompactSession(deps: {
   armIdle(threadId: string): void;
   stopIdle(threadId: string): void;
   forget?(threadId: string, sessionId: string): void;
+  retire?(threadId: string): void | Promise<unknown>;
 }) {
   const native = () => typeof deps.native === "function" ? deps.native() : deps.native;
   return async (threadId: string, options: { session: string; signal?: AbortSignal }): Promise<EngineCompactResult> => {
@@ -68,19 +80,55 @@ export function createAcpCompactSession(deps: {
     session.compacting = true;
     deps.stopIdle(threadId);
     const sessionId = session.sessionId;
-    const onAbort = () => { session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }); };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const cancel = () => { session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId } }); };
+    options.signal?.addEventListener("abort", cancel, { once: true });
     const succeed = (reply: unknown): EngineCompactResult => {
-      const done = compactResult(reply, options.signal);
-      if (done.ok) deps.forget?.(threadId, sessionId);
-      return done;
+      if (compactAcked(reply)) deps.forget?.(threadId, sessionId);
+      return compactResult(reply, options.signal);
+    };
+    const requestCompact = async (method: string, params: unknown): Promise<unknown> => {
+      const pending = session.acp.request(method, params);
+      void pending.catch(() => {});
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<"timeout">((resolve) => {
+        timer = setTimeout(() => resolve("timeout"), envMs("OMB_ACP_COMPACT_TIMEOUT_MS", COMPACT_TIMEOUT_MS));
+        timer.unref?.();
+      });
+      try {
+        const first = await Promise.race([
+          pending.then((reply) => ({ kind: "reply" as const, reply }), (error: unknown) => ({ kind: "error" as const, error })),
+          timeout,
+        ]);
+        if (first !== "timeout") {
+          if (first.kind === "error") throw first.error;
+          return first.reply;
+        }
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      cancel();
+      let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+      const confirmed = await Promise.race([
+        pending.then((reply) => ({ kind: "reply" as const, reply }), (error: unknown) => ({ kind: "error" as const, error })),
+        new Promise<{ kind: "unconfirmed" }>((resolve) => {
+          cancelTimer = setTimeout(() => resolve({ kind: "unconfirmed" }), envMs("OMB_ACP_COMPACT_CANCEL_MS", COMPACT_CANCEL_MS));
+          cancelTimer.unref?.();
+        }),
+      ]);
+      if (cancelTimer) clearTimeout(cancelTimer);
+      if (confirmed.kind === "unconfirmed") {
+        await deps.retire?.(threadId);
+        throw Object.assign(new Error(`${method} timed out`), { acpSessionFailure: true });
+      }
+      if (confirmed.kind === "error") throw confirmed.error;
+      return confirmed.reply;
     };
     try {
       if (native()) {
         for (const method of COMPACT_METHODS) {
           if (options.signal?.aborted) return fail("stopped");
           try {
-            return succeed(await session.acp.request(method, { sessionId }, COMPACT_TIMEOUT_MS));
+            return succeed(await requestCompact(method, { sessionId }));
           } catch (error) {
             if ((error as { code?: unknown } | null)?.code !== METHOD_NOT_FOUND) {
               return fail(options.signal?.aborted ? "stopped" : error instanceof Error ? error.message : "compaction failed");
@@ -90,12 +138,12 @@ export function createAcpCompactSession(deps: {
       }
       if (options.signal?.aborted) return fail("stopped");
       if (!advertisesCompact(session.commands)) return fail("this agent does not compact its own session");
-      return succeed(await session.acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, COMPACT_TIMEOUT_MS));
+      return succeed(await requestCompact("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }));
     } catch (error) {
       return fail(options.signal?.aborted ? "stopped" : error instanceof Error ? error.message : "compaction failed");
     } finally {
       session.compacting = false;
-      options.signal?.removeEventListener("abort", onAbort);
+      options.signal?.removeEventListener("abort", cancel);
       if (deps.sessions.get(threadId) === session && !session.closing) deps.armIdle(threadId);
     }
   };

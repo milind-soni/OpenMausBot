@@ -108,7 +108,7 @@
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
 //   FAKE_ACP_SESSION_ID  the first session's id (default fake-acp-session); later ones add -2, -3, …
 //   FAKE_ACP_SESSION_DELETE=1  initialize advertises sessionCapabilities.delete (OpenCode 2.2.6); session/delete always answers {}
-//   FAKE_ACP_IGNORE_CANCEL=1  session/cancel is ignored: a hanging prompt keeps running
+//   FAKE_ACP_IGNORE_CANCEL=1  session/cancel is ignored: a hanging prompt or compact keeps running
 //   FAKE_ACP_TOOL_LIMIT  session/prompt lists the session's MCP tools and refuses, as OpenCode Zen does, past this many;
 //     under it the reply is "tools: <server>=<count>,…"
 //   FAKE_ACP_CANCEL_STOP_REASON  the stopReason a cancelled hanging prompt answers (default cancelled; OpenCode answers end_turn)
@@ -2364,7 +2364,7 @@ function handle(msg: any) {
       sessionSteering(msg);
       break;
     case "session/cancel":
-      if (hangingCompactId !== null) hangingCompactId = null;
+      if (hangingCompactId !== null && process.env.FAKE_ACP_IGNORE_CANCEL !== "1") hangingCompactId = null;
       if (gatedTurn) {
         for (const id of gatedTurn.pending) result(id, { stopReason: "cancelled", _meta: {} });
         gatedTurn = null;

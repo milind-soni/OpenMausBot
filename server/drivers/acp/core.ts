@@ -85,7 +85,7 @@ const NEW_SESSION_TIMEOUT = 300_000;
 const LOAD_SESSION_TIMEOUT = 120_000;
 const ACP_STUCK_AFTER_MS = 180_000;
 /** Closing a session for these leaves its process fit for other threads' sessions; any other reason retires it. */
-const HEALTHY_CLOSE = new Set(["idle", "reset", "contract", "stop", "stopAll", "dispose", "approval-unconfirmed"]);
+const HEALTHY_CLOSE = new Set(["idle", "reset", "contract", "stop", "stopAll", "dispose", "approval-unconfirmed", "compact-timeout"]);
 /** ACP agents may compact their history silently; re-send the full prompt after this many bare turns. */
 const ACP_PROMPT_RE_ANCHOR_TURNS = 8;
 
@@ -936,7 +936,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         snapshot,
         adapter: {
           provider: DRIVER_KIND,
-          capabilities: { ...acpCapabilities(support), get nativeCompaction() { return nativeCompaction; } }, compactSession: createAcpCompactSession({ native: () => support.nativeCompaction === true, sessions, active, armIdle: (threadId) => { armIdle(threadId); const held = sessions.get(threadId); if (held) recycleWhenIdle(held.host); }, stopIdle: (threadId) => { const session = sessions.get(threadId); if (session?.idleTimer) { stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer); session.idleTimer = null; } if (session?.host.recycle) { clearTimeout(session.host.recycle); session.host.recycle = null; } }, forget: (threadId, sessionId) => deletePromptSplitReceipt(DRIVER_KIND, JSON.stringify([threadId, sessionId])) }),
+          capabilities: { ...acpCapabilities(support), get nativeCompaction() { return nativeCompaction; } }, compactSession: createAcpCompactSession({ native: () => support.nativeCompaction === true, sessions, active, armIdle: (threadId) => { armIdle(threadId); const held = sessions.get(threadId); if (held) recycleWhenIdle(held.host); }, stopIdle: (threadId) => { const session = sessions.get(threadId); if (session?.idleTimer) { stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer); session.idleTimer = null; } if (session?.host.recycle) { clearTimeout(session.host.recycle); session.host.recycle = null; } }, forget: (threadId, sessionId) => deletePromptSplitReceipt(DRIVER_KIND, JSON.stringify([threadId, sessionId])), retire: (threadId) => { const held = sessions.get(threadId); closeSession(threadId, "compact-timeout"); return held?.closeConfirmed; } }),
           sendTurn,
           interruptTurn: async (threadId, turnId) => { const owner = active.get(threadId); if (turnId === undefined || owner?.turnId === turnId) owner?.interrupt(); },
           ...(support.steer ? { steer: (threadId: string, text: string, images?: readonly TurnImageInput[]) =>
