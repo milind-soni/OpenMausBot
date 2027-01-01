@@ -16,7 +16,7 @@ export type ConfigReloadResult =
  * timers, server/routes/config.ts after the save and the onConfigSaved listeners) or that only starting reads. A
  * reload leaves them as they run now; quitting and reopening applies them. */
 export const RESTART_SECTIONS: ReadonlySet<string> = new Set([
-  "instances", "opencodeGo", // engines are started with them
+  "instances", "disabledEngines", "opencodeGo", // engines are started with them
   "browserEngine", "browserProfiles", // a running browser is closed or moved
   "localVm", "vpsIdle", "vps", "vpsServers", "box", // computers and their idle timers
   "signIn", // signed-in people are checked again

@@ -51,7 +51,7 @@ import { createRoomTurnLevels } from "./room-turn-level.ts";
 import { createSignInSettle } from "./host/sign-in-settle.ts"; import { createNoTerminal } from "./host/no-terminal.ts"; import { createPlaceMoves, type ComputerSelection } from "./host/place-move.ts"; import { createPersonLanguages, THIS_COMPUTER } from "./host/person-languages.ts"; import "./server-line-packs.ts"; import { conversationLanguage, serverLine, setConversationLanguage } from "./server-lines.ts";
 import { RoomMemberLock } from "./room-member-lock.ts";
 import { approvalHeldNote, approvalHeldReason, approvalModeForOrigin, asksAPerson, autoVerdict, deliverFullAccessApproval, undeliveredApprovalTool } from "./auto-approve.ts"; import { carriedUploads, readsOwnFiles } from "./own-file-reads.ts"; import { boxUploadsDir } from "./bot-box/plan.ts"; import { recordHeldReason, withHeldReason } from "./routine-held-reasons.ts";
-import { bindSafetyFloor, denyAtSafetyFloor, heldAtSafetyFloor, safetyFloorOn } from "./safety-floor-gate.ts"; import { bindPrivacy, carriedOptOut, currentPrivacy, usageDataOn } from "./privacy.ts";
+import { bindSafetyFloor, denyAtSafetyFloor, heldAtSafetyFloor, safetyFloorOn } from "./safety-floor-gate.ts"; import { bindPrivacy, carriedOptOut, currentPrivacy, usageDataOn } from "./privacy.ts"; import { bindDisabledEngines, disabledEngineSet, disabledEnginesForStatus } from "./disabled-engines.ts"; import { busyProviderSelections as busySelectionsForConfig } from "./busy-providers.ts";
 import { CommandAllowlistStore, commandAllowlistCandidate, rememberCommandRefusal } from "./command-allowlist.ts";
 import { providerRequestTool, providerResolvedToolAllowKey, providerToolConfig, savedToolGrant } from "./provider-tool-allow.ts"; import { turnMountedMcp } from "./turn-mounted-mcp.ts";
 import type { CommandAllowlistCandidate, CommandAllowlistResponse } from "../shared/command-allowlist.ts";
@@ -191,7 +191,7 @@ import {
 import { serveStatic } from "./static-files.ts";
 import { startUpkeep } from "./host/start-upkeep.ts"; import { createSessionCommands } from "./host/session-commands.ts";
 import { ComputerControl } from "./computer-control.ts"; import { createSharedVmControl } from "./host/shared-vm-control.ts";
-import { resetPathCache } from "./env-path.ts";
+import { resetPathCache, setDisabledPathEngines } from "./env-path.ts";
 import { registerEnginesBinDir } from "./engine-install.ts"; import { keepsLoadedEngine } from "./engine-entry.ts"; import { antigravityInUse, engineUpdatesFor } from "./engine-updates-host.ts"; import { cliUpdatesFor } from "./cli-updates.ts";
 import { appendUsage, completedTurnRows, createSessionTurnModels, flushUsageLedger, openCodeBilling, queuedTurnTrigger, usageRecordOf, usageTriggerFor, type UsageRow, type UsageTrigger } from "./usage-ledger.ts"; import { createUsageAttribution } from "./usage-attribution.ts"; import { createPostTurnHook } from "./post-turn-hook.ts";
 import { createTraceRecorder } from "./usage-trace/recorder.ts";
@@ -808,7 +808,7 @@ if (hostedModels) {
 }
 bindThreadLogCapProvider(() => threadLogCapOrDefault(threadEventLogMaxBytes(cfg)));
 bindDecisionRetention(() => decisionRetentionDays(cfg.decisions?.retentionDays));
-bindSafetyFloor(() => cfg); bindPrivacy(() => cfg); { const carried = carriedOptOut(cfg.privacy, process.env); if (carried) { try { saveConfig(carried); cfg.privacy = carried.privacy; } catch (error) { console.warn(`privacy: could not keep the desktop's usage-data opt-out: ${error instanceof Error ? error.message : String(error)}`); } } } const dailyCheckin = checkinSilenced(process.env, { desktopManaged: DESKTOP_MANAGED, source: import.meta.url.endsWith(".ts") }) ? null : createDailyCheckin({ dataDir: DATA_DIR, enabled: () => currentPrivacy().dailyCheckin, version: serverVersion(), kind: CLOUD_TEAM ? "team-cloud" : CLOUD_HOME ? "my-cloud" : HOSTED_WORKSPACE ? "hosted" : serverInstall() === "docker" ? "docker" : "self-hosted" });
+bindSafetyFloor(() => cfg); bindPrivacy(() => cfg); bindDisabledEngines(() => cfg); setDisabledPathEngines(disabledEngineSet(cfg)); { const carried = carriedOptOut(cfg.privacy, process.env); if (carried) { try { saveConfig(carried); cfg.privacy = carried.privacy; } catch (error) { console.warn(`privacy: could not keep the desktop's usage-data opt-out: ${error instanceof Error ? error.message : String(error)}`); } } } const dailyCheckin = checkinSilenced(process.env, { desktopManaged: DESKTOP_MANAGED, source: import.meta.url.endsWith(".ts") }) ? null : createDailyCheckin({ dataDir: DATA_DIR, enabled: () => currentPrivacy().dailyCheckin, version: serverVersion(), kind: CLOUD_TEAM ? "team-cloud" : CLOUD_HOME ? "my-cloud" : HOSTED_WORKSPACE ? "hosted" : serverInstall() === "docker" ? "docker" : "self-hosted" });
 const decider = createDecider({ config: () => cfg, dataDir: DATA_DIR }); const extractor = createExtractor({ config: () => cfg, timeZone: () => proactive.brief.timeZone() });
 const customDomainVerifier = createCustomDomainVerifier({ environmentId: ENVIRONMENT_ID });
 const emailSignIn = createEmailSignIn({
@@ -11318,7 +11318,7 @@ function configStatus() {
     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg) },
     mcp: { callTimeoutMinutes: mcpCallTimeoutMinutes(cfg) },
     automaticRecovery: cfg.automaticRecovery ?? { enabled: false }, threadTitles: { model: cfg.threadTitles?.model ?? null, followUp: cfg.threadTitles?.followUp ?? false, instances: registry.instances().filter((engine) => engine.enabled && engine.generateText && !policyModelRefusal(engine)).map((engine) => engine.instanceId) },
-    cacheKeepWarm: cacheKeepWarmSettings(cfg), teammateSkills: liveTeammateSkillsMode(),
+    cacheKeepWarm: cacheKeepWarmSettings(cfg), teammateSkills: liveTeammateSkillsMode(), ...disabledEnginesForStatus(cfg),
     newBots: { ...(cfg.newBots?.effort ? { effort: cfg.newBots.effort } : {}), ...(cfg.defaultModelSelection?.instanceId ? { instanceId: cfg.defaultModelSelection.instanceId } : {}) }, reliedOnEngines: reliedOnEngines(cfg),
     threads: {
       maxConcurrentPerBot: maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter())),
@@ -11504,8 +11504,8 @@ async function persistProviderInstance(instanceId: string, instances: NonNullabl
   cfg.instances = instances;
   if (registry.get(instanceId) && keepsLoadedEngine(instanceId, instances, before, instanceConfigs(cfg)[instanceId])) return;
   detachProvider(instanceId);
-  if (Object.hasOwn(instances, instanceId)) {
-    await registry.load({ [instanceId]: instanceConfigs(cfg)[instanceId] });
+  const next = Object.hasOwn(instances, instanceId) ? instanceConfigs(cfg)[instanceId] : undefined; if (next) {
+    await registry.load({ [instanceId]: next });
     const live = registry.get(instanceId);
     if (live) bus.attach([live]);
   } else await registry.dispose(instanceId);
@@ -11976,7 +11976,7 @@ const mcpConfig = createMcpConfig({
   changed: () => broadcast({ kind: "mcp.changed" }) });
 const persistAnnouncedMcpServers = (next: Record<string, unknown>) => { persistMcpServers(next); broadcast({ kind: "mcp.changed" }); };
 const postiz = createPostiz({ cfg: () => cfg, mcpOAuth, persistMcpServers: persistAnnouncedMcpServers, mcpConfigBusy: mcpConfig.busy, mcpPolicyRefusal, appCatalog: chatAppsMcp, team: teamConnections, loopback: !CLOUD_HOME && !HOSTED_WORKSPACE }); const configRoutes = createConfigRoutes({
-  suggestionsSaved: () => proactive.suggestions?.settingSaved(), appWatchSaved: () => void proactive.appWatch?.tick(), store, cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
+  suggestionsSaved: () => proactive.suggestions?.settingSaved(), appWatchSaved: () => void proactive.appWatch?.tick(), store, busyProviderSelections: () => busySelectionsForConfig({ store, threadBusy, botForThread, groupTurnsForBot, runningInstanceId: threadEngineId }).map(({ selection }) => selection), cfg, registry, sessions, browserCleanup, browserLive, browserRuntime, usedBrowserSessions, decider,
   sharedComputers, sharedComputerControl, closeBrowser, browserEngineSwitched,
   hostedModels: Boolean(hostedModels), opened: () => void dailyCheckin?.opened(), mausbotAvailable: () => chromeLink.placeLendsChrome() && EXTENSION_ORIGINS.size > 0,
   cloudHome: Boolean(CLOUD_HOME), cloudTeam: CLOUD_TEAM !== null, composioProjectShared,

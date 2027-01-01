@@ -17,6 +17,7 @@ import { scanSkillFolder } from "./skill-folder.ts";
 import { importedMcpServerName, isRemoteMcpServer, mcpServerRoom, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer } from "./mcp-registry.ts";
 import { parse as parseYaml } from "yaml";
 import { parseToml } from "./toml-lite.ts";
+import { currentDisabledEngines, isSetupSourceDisabled } from "./disabled-engines.ts";
 
 /** The file operations finding and copying use, so tests can see every path touched. Each answers null on failure. */
 export interface SetupFs {
@@ -44,6 +45,8 @@ export interface SetupHost {
   mcpConfigBusy: { get(): boolean; set(busy: boolean): void };
   /** "Also use my Claude Code MCP servers" is on: Claude bots already run Claude Code's own, so they are not offered. */
   claudeUserMcp?(): boolean;
+  /** Drivers disabled in settings or OMB_DISABLED_ENGINES: their local files and folders are never read or stat'd. */
+  disabledEngines?(): ReadonlySet<string>;
 }
 
 const nodeFs: SetupFs = {
@@ -221,7 +224,7 @@ function locate(machine: SetupMachine, places: Pick<Places, "homes" | "darwin">,
   return null;
 }
 
-function placesFor(machine: SetupMachine): Places {
+function placesFor(machine: SetupMachine, disabled?: ReadonlySet<string>): Places {
   const real = machine.fs.realpath(machine.home);
   const homes = [...new Set([machine.home, ...(real ? [real] : [])])];
   const darwin = machine.platform === "darwin";
@@ -233,9 +236,12 @@ function placesFor(machine: SetupMachine): Places {
     return [...new Set([...spellings, ...(found ? [found.path] : [])])];
   };
   const paths = setupPaths(machine);
+  // A disabled engine's home is still resolved (its own entry is lstat'd and, if a link, read as a link; nothing inside
+  // it is listed or read) so a skill that links to its real folder stays refused, as it is with the engine enabled.
   const toolHomes = [join(machine.home, ".claude"), paths.codexHome, join(machine.home, ".gemini"), join(machine.home, ".cursor"), paths.hermesHome, paths.openclawHome].flatMap(forms);
   const roots = new Map<string, string>();
-  for (const { root } of paths.skills) {
+  for (const { source, root } of paths.skills) {
+    if (isSetupSourceDisabled(source, disabled, machine.env)) continue;
     const found = locate(machine, { homes, darwin }, root);
     // A skills folder that is the home folder or a tool's own folder (or holds one) would list their private files.
     if (!found?.info.isDirectory() || homes.some((home) => within(found.path, home)) || toolHomes.some((tool) => within(found.path, tool))) continue;
@@ -264,12 +270,13 @@ function bundledSkillNames(machine: SetupMachine, manifest: string): Set<string>
 }
 
 /** Skill folders with a valid SKILL.md, Claude Code's first; a name found twice keeps its first folder. */
-function findSkills(machine: SetupMachine): FoundSkill[] {
-  const places = placesFor(machine);
+function findSkills(machine: SetupMachine, disabled?: ReadonlySet<string>): FoundSkill[] {
+  const places = placesFor(machine, disabled);
   const found: FoundSkill[] = [];
   const names = new Set<string>();
   for (const skillRoot of setupPaths(machine).skills) {
     const { source, root, label } = skillRoot;
+    if (isSetupSourceDisabled(source, disabled, machine.env)) continue;
     const real = places.roots.get(root);
     if (!real) continue;
     const shipped = "bundled" in skillRoot && skillRoot.bundled ? bundledSkillNames(machine, skillRoot.bundled) : new Set<string>();
@@ -421,20 +428,24 @@ function skillInput(machine: SetupMachine, skill: FoundSkill, budget: { bytes: n
 
 /** The person's own Claude Code skills, read as an import reads them, for a server that cannot see this computer's
  * ~/.claude/skills: it keeps them as imported skills. */
-export function claudeCodeSkillInputs(machine: SetupMachine = thisMachine()): ImportedSkillInput[] {
+export function claudeCodeSkillInputs(
+  machine: SetupMachine = thisMachine(),
+  disabled: ReadonlySet<string> = currentDisabledEngines(machine.env),
+): ImportedSkillInput[] {
+  if (isSetupSourceDisabled("claudeCode", disabled, machine.env)) return [];
   const budget = { bytes: 0 };
-  return findSkills(machine).filter((skill) => skill.source === "claudeCode").map((skill) => skillInput(machine, skill, budget).input);
+  return findSkills(machine, disabled).filter((skill) => skill.source === "claudeCode").map((skill) => skillInput(machine, skill, budget).input);
 }
 
 /** One copy for every bot, made once however many bots there are or will be. One the scan flags comes in switched off:
  * a person switches it on for a bot after reading it, as with any other import. */
-function importSkills(machine: SetupMachine): NonNullable<SetupImportResult["skills"]> {
+function importSkills(machine: SetupMachine, disabled?: ReadonlySet<string>): NonNullable<SetupImportResult["skills"]> {
   const index = readImportedSkills();
   const budget = { bytes: 0 };
   const result: NonNullable<SetupImportResult["skills"]> = { added: [], present: [], skipped: [], filesLeftOut: 0, review: [] };
   const skip = (name: string, reason: SkillSkip) => result.skipped.push({ name, reason });
   const inputs: ImportedSkillInput[] = [];
-  for (const skill of findSkills(machine)) {
+  for (const skill of findSkills(machine, disabled)) {
     const held = index[skill.name];
     if (alreadyHere(skill, held)) {
       result.present.push(skill.name);
@@ -665,7 +676,7 @@ function foundTool(source: SetupSource, rawName: string, raw: Record<string, unk
 
 /** Every server the tools list, normalised and switched off by Paste config's parser, sorted into new, already here,
  * named like a different one here, and refused by the organization; a server two tools list is kept once. */
-function findTools(machine: SetupMachine, current: Record<string, unknown>, host: Pick<SetupHost, "mcpPolicyRefusal" | "claudeUserMcp">) {
+function findTools(machine: SetupMachine, current: Record<string, unknown>, host: Pick<SetupHost, "mcpPolicyRefusal" | "claudeUserMcp" | "disabledEngines">) {
   const existing = Object.entries(current).flatMap(([name, raw]) => {
     const parsed = parseStoredMcpServer(name, raw);
     return parsed.ok ? [identity(parsed.server)] : [];
@@ -679,7 +690,9 @@ function findTools(machine: SetupMachine, current: Record<string, unknown>, host
   const conflicts: FoundTool[] = [];
   const refused: FoundTool[] = [];
   const inPlace = host.claudeUserMcp?.() === true;
+  const disabled = host.disabledEngines?.();
   for (const tool of setupPaths(machine).tools) {
+    if (isSetupSourceDisabled(tool.source, disabled, machine.env)) continue;
     if (inPlace && tool.source === "claudeCode") continue;
     const entries = toolEntries(machine, tool);
     for (const [rawName, raw] of Object.entries(entries ?? {})) {
@@ -733,7 +746,8 @@ function importTools(machine: SetupMachine, host: SetupHost): NonNullable<SetupI
 /** What is new here, by name and source; an empty list when nothing is. */
 export function detectSetup(machine: SetupMachine, host: SetupHost): SetupDetection {
   const index = readImportedSkills();
-  const skills = findSkills(machine).filter((skill) => freshSkill(skill, index[skill.name])).map(({ name, source }) => ({ name, source }));
+  const disabled = host.disabledEngines?.();
+  const skills = findSkills(machine, disabled).filter((skill) => freshSkill(skill, index[skill.name])).map(({ name, source }) => ({ name, source }));
   const current = host.mcpServers();
   const tools = mcpServerRoom(current) > 0
     ? findTools(machine, current, host).fresh.map(({ name, source }) => ({ name, source }))
@@ -743,6 +757,7 @@ export function detectSetup(machine: SetupMachine, host: SetupHost): SetupDetect
 
 /** Each kind on its own: one that fails reports what it was bringing in as failed, and the other still comes in. */
 export function applySetupImport(machine: SetupMachine, host: SetupHost, request: SetupImportRequest): SetupImportResult {
+  const disabled = host.disabledEngines?.();
   const failed = <Reason extends string>(names: () => string[], reason: Reason) => {
     try {
       return names().map((name) => ({ name, reason }));
@@ -752,9 +767,9 @@ export function applySetupImport(machine: SetupMachine, host: SetupHost, request
   };
   const skills = (): NonNullable<SetupImportResult["skills"]> => {
     try {
-      return importSkills(machine);
+      return importSkills(machine, disabled);
     } catch {
-      return { added: [], present: [], skipped: failed(() => findSkills(machine).map((skill) => skill.name), "failed"), filesLeftOut: 0, review: [] };
+      return { added: [], present: [], skipped: failed(() => findSkills(machine, disabled).map((skill) => skill.name), "failed"), filesLeftOut: 0, review: [] };
     }
   };
   const tools = (): NonNullable<SetupImportResult["tools"]> => {

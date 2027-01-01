@@ -12,6 +12,8 @@ const SERVER_ONLY_OMB: ReadonlySet<string> = new Set([
   "OMB_MCP_LIST_CACHE", "OMB_MCP_LIST_WAIT_MS",
   // The workspace bot limit, read once by the server at start (server/bot-limit.ts).
   "OMB_MAX_WORKSPACE_BOTS",
+  // The engines the server never registers, probes or launches, read by the server only (server/config-switches.ts).
+  "OMB_DISABLED_ENGINES",
   "OMB_CONTEXT_COMMANDS",
   // The origin the embedded platform's admin route may arrive on, read by the server only (server/bot-api-host.ts).
   "OMB_PLATFORM_ADMIN_ORIGIN",
