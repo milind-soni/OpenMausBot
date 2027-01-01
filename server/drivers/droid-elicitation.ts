@@ -13,10 +13,13 @@ import type { AcpElicitationFormResult } from "./acp/elicitation.ts";
 import {
   decodeMultiSelectAnswer,
   disambiguateMultiSelectChoices,
+  fieldLimits,
   isSecretElicitationField,
   parseChoiceEntry,
   UNSAFE_FIELD,
+  withinStringLimits,
   type ChoiceEntry,
+  type ElicitationLimits,
 } from "./mcp-elicitation-form.ts";
 
 const QUESTION_ID = /^question_[1-9]\d*$/;
@@ -75,7 +78,21 @@ interface ParsedDroidQuestion {
   otherId: string;
   multiSelect: boolean;
   labelToConst: ReadonlyMap<string, string>;
+  questionLimits: ElicitationLimits;
+  companionLimits: ElicitationLimits;
+  itemLimits: ElicitationLimits;
   ask: AskQuestion;
+}
+
+function fitsAnswer(item: ParsedDroidQuestion, value: string | string[], other: unknown): boolean {
+  if (Array.isArray(value)) {
+    if (item.questionLimits.minItems !== undefined && value.length < item.questionLimits.minItems) return false;
+    if (item.questionLimits.maxItems !== undefined && value.length > item.questionLimits.maxItems) return false;
+    if (value.some((entry) => !withinStringLimits(item.itemLimits, entry))) return false;
+  } else if (!withinStringLimits(item.questionLimits, value)) {
+    return false;
+  }
+  return other === undefined || (typeof other === "string" && withinStringLimits(item.companionLimits, other));
 }
 
 export function parseDroidElicitationForm(params: Record<string, unknown>): AcpElicitationFormResult | null {
@@ -108,7 +125,13 @@ export function parseDroidElicitationForm(params: Record<string, unknown>): AcpE
   for (const id of [...questionIds].sort((left, right) => Number(left.slice(9)) - Number(right.slice(9)))) {
     const property = plainRecord(properties[id]);
     const otherId = `${id}_other`;
-    if (!property || !companionField(properties[otherId])) return null;
+    const companion = plainRecord(properties[otherId]);
+    if (!property || !companionField(companion)) return null;
+    const questionLimits = fieldLimits(property);
+    const companionLimits = fieldLimits(companion!);
+    const items = plainRecord(property.items);
+    const itemLimits = items ? fieldLimits(items) : {};
+    if (!questionLimits || !companionLimits || !itemLimits) return null;
     const choices = choiceEntries(property);
     if (!choices) return null;
     const rawOptions: Array<{ label: string; value: string; description?: string }> = [];
@@ -131,6 +154,9 @@ export function parseDroidElicitationForm(params: Record<string, unknown>): AcpE
       otherId,
       multiSelect: choices.multiSelect,
       labelToConst,
+      questionLimits,
+      companionLimits,
+      itemLimits,
       ask: {
         question: description || title || id,
         header: title || `Question ${parsed.length + 1}`,
@@ -190,6 +216,7 @@ export function parseDroidElicitationForm(params: Record<string, unknown>): AcpE
             content[item.otherId] = trimmed;
           } else return null;
         }
+        if (!fitsAnswer(item, content[item.id] as string | string[], content[item.otherId])) return null;
       }
       return Object.keys(content).length > 0 ? content : null;
     },

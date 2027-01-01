@@ -138,6 +138,30 @@ describe("parseDroidElicitationForm", () => {
     });
   });
 
+  it("declines answers that break the schema's item and length limits", () => {
+    const form = parseDroidElicitationForm({
+      mode: "form",
+      requestedSchema: {
+        type: "object",
+        required: ["question_1"],
+        properties: {
+          question_1: { ...multiChoice, maxItems: 1 },
+          question_1_other: { ...otherField("Checks"), maxLength: 2 },
+        },
+      },
+    });
+    expect(form).not.toBeNull();
+    expect(form!.answered(formatQuestionAnswers(form!.questions, [["Type checking", "Linting"]]))).toBeNull();
+    expect(form!.answered(formatQuestionAnswers(form!.questions, [["long"]]))).toBeNull();
+    expect(form!.answered(formatQuestionAnswers(form!.questions, [["Type checking"]]))).toEqual({
+      question_1: ["option_0"],
+    });
+    expect(form!.answered(formatQuestionAnswers(form!.questions, [["ok"]]))).toEqual({
+      question_1: ["other"],
+      question_1_other: "ok",
+    });
+  });
+
   it("returns null for a schema that is not Droid AskUser so the generic form can run", () => {
     expect(parseDroidElicitationForm({
       mode: "form",
