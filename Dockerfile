@@ -275,8 +275,8 @@ RUN case "$BOT_BROWSER" in \
        *) echo "BOT_BROWSER takes brave or nothing, not $BOT_BROWSER" >&2; exit 1 ;; \
      esac
 ENV OMB_BOT_BROWSER=$BOT_BROWSER
-# BROWSER_GPU=1 (or auto/gl/vulkan) installs Mesa DRI/EGL/Vulkan libraries so a passed-through Linux GPU (/dev/dri)
-# accelerates the new Chrome engine. NVIDIA Container Toolkit injects its own userspace libraries at runtime.
+# BROWSER_GPU=1 (or auto/gl/vulkan) installs GLVND/EGL/GLES/Vulkan loaders and Mesa DRI/Vulkan drivers so a
+# passed-through Linux GPU (/dev/dri or NVIDIA Container Toolkit) accelerates the new Chrome engine.
 ARG BROWSER_GPU=""
 RUN case "$BROWSER_GPU" in \
        ""|0|off|false) ;; \

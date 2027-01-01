@@ -684,16 +684,17 @@ docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) omb && docker comp
 
 **Passing a GPU to the new browser engine (`browserEngine.engine: "chrome"`):**
 
-- **Intel / AMD (`/dev/dri`):** set `BROWSER_GPU=1` in `.env` (installs Mesa DRI/EGL/Vulkan userspace libraries in the image) and layer `deploy/compose.gpu.yaml`:
+Set `BROWSER_GPU=1` in `.env` so the image includes the GL/EGL/Vulkan loaders and Mesa DRI/Vulkan drivers, then layer one of the GPU overlays:
+
+- **Intel / AMD (`/dev/dri`):** run `stat -c '%g' /dev/dri/renderD128` in your shell and write the printed number as `OMB_GPU_RENDER_GID=<number>` in `.env` (and `OMB_GPU_VIDEO_GID=<number>` if your host's video group GID differs from `44`), then layer `deploy/compose.gpu.yaml`:
   ```sh
   docker compose -f docker-compose.yml -f compose.gpu.yaml up -d --build
   ```
-  Set `OMB_GPU_RENDER_GID` in `.env` to your host's numeric render group GID (`stat -c '%g' /dev/dri/renderD128`), and set `OMB_GPU_VIDEO_GID` if your host's video group GID differs from `44`.
-- **NVIDIA (NVIDIA Container Toolkit):** layer `deploy/compose.gpu-nvidia.yaml` (no custom image build required):
+- **NVIDIA (NVIDIA Container Toolkit):** layer `deploy/compose.gpu-nvidia.yaml` (still requires `BROWSER_GPU=1` for the container's GL/EGL/Vulkan loaders):
   ```sh
-  docker compose -f docker-compose.yml -f compose.gpu-nvidia.yaml up -d
+  docker compose -f docker-compose.yml -f compose.gpu-nvidia.yaml up -d --build
   ```
-- Both overlays set `OMB_BROWSER_GPU=auto` (override with `gl` or `vulkan`, or configure `browserEngine.gpu` in `config.json`). If no accessible GPU device is mounted, the server logs a warning and falls back to default rendering.
+- Both overlays set `OMB_BROWSER_GPU=auto` (uses ANGLE EGL headless-safe rendering; override with `gl` or `vulkan`, or configure `browserEngine.gpu` in `config.json`). If no accessible GPU device is mounted, the server logs a warning and falls back to default rendering.
 
 ## Running on a container platform (Railway, Render, Kubernetes, Cloud Run)
 

@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import type { BrowserGpuMode } from "../config.ts";
 
-export type ChromeGpuBackend = "gl" | "vulkan";
+export type ChromeGpuBackend = "gl" | "gl-egl" | "vulkan";
 
 export interface LinuxGpuDevices {
   /** A render or card node exists under /dev/dri. */
@@ -78,7 +78,8 @@ export function resolveChromeGpu(
   if (mode === "off" || platform !== "linux") return { backend: null, warning: null };
   const devices = detect();
   if (devices.driAccessible || devices.nvidiaAccessible) {
-    return { backend: mode === "vulkan" ? "vulkan" : "gl", warning: null };
+    const backend: ChromeGpuBackend = mode === "vulkan" ? "vulkan" : mode === "gl" ? "gl" : "gl-egl";
+    return { backend, warning: null };
   }
   if (devices.driPresent || devices.nvidiaPresent) {
     const found = [devices.driPresent ? "/dev/dri" : null, devices.nvidiaPresent ? "/dev/nvidia*" : null].filter(Boolean).join(" / ");

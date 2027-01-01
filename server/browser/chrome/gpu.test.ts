@@ -48,8 +48,9 @@ describe("resolveChromeGpu", () => {
     expect(resolveChromeGpu("vulkan", "win32", () => NVIDIA_OK)).toEqual({ backend: null, warning: null });
   });
 
-  it("picks ANGLE GL for auto and gl, and Vulkan for vulkan when an accessible GPU is present", () => {
-    expect(resolveChromeGpu("auto", "linux", () => DRI_OK)).toEqual({ backend: "gl", warning: null });
+  it("picks ANGLE EGL for auto, desktop GL for explicit gl, and Vulkan for vulkan when an accessible GPU is present", () => {
+    expect(resolveChromeGpu("auto", "linux", () => DRI_OK)).toEqual({ backend: "gl-egl", warning: null });
+    expect(resolveChromeGpu("auto", "linux", () => NVIDIA_OK)).toEqual({ backend: "gl-egl", warning: null });
     expect(resolveChromeGpu("gl", "linux", () => NVIDIA_OK)).toEqual({ backend: "gl", warning: null });
     expect(resolveChromeGpu("vulkan", "linux", () => DRI_OK)).toEqual({ backend: "vulkan", warning: null });
   });

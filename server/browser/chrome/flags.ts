@@ -134,7 +134,10 @@ export function chromeArgs(input: ChromeFlagsInput): string[] {
   if (input.host === "container" || input.smallShm) args.push("--disable-dev-shm-usage");
   if (platform === "linux" && input.gpu) {
     args.push("--ignore-gpu-blocklist", "--use-gl=angle", `--use-angle=${input.gpu}`);
-    if (input.gpu === "vulkan") args.push("--enable-features=Vulkan");
+    if (input.gpu === "vulkan") {
+      args.push("--enable-features=Vulkan");
+      if (headless) args.push("--disable-vulkan-surface");
+    }
   }
   if (input.sandbox === false) args.push("--no-sandbox");
   if (input.startUrl !== null) args.push(input.startUrl ?? "about:blank");
