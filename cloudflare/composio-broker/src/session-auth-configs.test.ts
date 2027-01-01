@@ -13,6 +13,8 @@ const HOUR = 60 * MINUTE;
 const MANAGED = "ac_managed";
 const OWN = "ac_own";
 const ACCOUNTS = "GET /connected_accounts";
+/** The list of accounts that decides what a Session names, of someone whose project has sign-in apps of its own for these two. */
+const DECIDING = /toolkit_slugs=gmail%2Czoho_crm/;
 const MAKE = "POST /tool_router/session";
 
 interface Service { connected: boolean; status: string; accounts: Array<{ id: string; status: string }> }
@@ -311,8 +313,8 @@ describe("an account the Session cannot use", () => {
     t.sessionFromBefore({ gmail: named, zoho_crm: "ac_zoho" });
     const [work, ...others] = accounts.map((under, n) => t.signedIn(under, { alias: ["work", "home"][n] }));
     let busy = true;
-    // Only the list that decides what the Session names is refused, not the one of all the person's accounts.
-    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => busy && input.includes("toolkit_slugs=gmail%2Czoho_crm")
+    // No new Session, and no list to decide what it names: only the one of all the person's accounts.
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => busy && (DECIDING.test(input) || (init?.method === "POST" && input.endsWith("/tool_router/session")))
       ? Response.json({}, { status: 429 })
       : t.h.composio.fetchImpl(input, init));
     expect((await t.says()).accounts[work!]).toBe(told);
@@ -324,6 +326,18 @@ describe("an account the Session cannot use", () => {
     t.later(HOUR);
     const again = others.length ? await t.signIn("gmail", "work") : work!;
     expect(await t.reached()).toEqual([...others, again]);
+  });
+
+  it("gives its label up though the check of the Session never gets its list of accounts", async () => {
+    const t = await fixture();
+    t.ownApp();
+    t.ownApp("zoho_crm", "ac_zoho");
+    t.sessionFromBefore({ gmail: MANAGED, zoho_crm: "ac_zoho" });
+    const old = t.signedIn(MANAGED, { alias: "work" }), home = t.signedIn(OWN, { alias: "home" });
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => DECIDING.test(input) ? Response.json({}, { status: 429 }) : t.h.composio.fetchImpl(input, init));
+    expect((await t.says()).accounts[old]).toBe("INACTIVE");
+    const again = await t.signIn("gmail", "work");
+    expect(await t.reached()).toEqual([home, again]);
   });
 
   it.each([OWN, MANAGED])("is never guessed from an answer that leaves the sign-in app out, and the Session stays (%s)", async (named) => {
