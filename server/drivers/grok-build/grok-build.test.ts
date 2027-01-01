@@ -152,6 +152,17 @@ describe("Grok Build engine", () => {
     expect(usage).toContainEqual(expect.objectContaining({ contextTokens: 160 }));
   });
 
+  it("reports a growing write as one tool and marks the completed compaction once", async () => {
+    await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_TOOL: "write" });
+    const { turnId, done } = await turn("Write a note.");
+    expect(done).toMatchObject({ ok: true });
+    const events = recorder!.events.filter((event) => event.turnId === turnId);
+    expect(events.filter((e) => e.type === "item.started" && e.itemType === "tool")).toHaveLength(1);
+    expect(events.flatMap((e) => e.type === "turn.progress" && e.activity === "write" ? [e.bytes] : [])).toEqual([2, 5]);
+    expect(events.filter((e) => e.type === "context.compacted")).toHaveLength(1);
+    expect(textOf(turnId)).toBe("Hello from Grok Build");
+  });
+
   it("resumes the same SDK agent on the next turn", async () => {
     await start({ CURSOR_API_KEY: "key_from_settings_ab12" });
     await turn("First.");

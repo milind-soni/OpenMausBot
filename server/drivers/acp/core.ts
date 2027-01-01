@@ -757,10 +757,9 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
               if (finished) toolEnded(itemId ?? current.unkeyedToolIds.shift());
               break;
             }
-            case "usage_update":
-            case "session_info_update":
-            case "plan": {
+            case "usage_update": case "session_info_update": case "plan": {
               const report = readSessionReport(u, p._meta, current.state, session);
+              if (report.compacted) { current.flushAssistantText(); emit({ ...base(threadId, current.turnId), type: "context.compacted" }); }
               if (report.context) emit({ ...base(threadId, current.turnId), type: "thread.token-usage.updated", input: 0, output: 0, ...report.context });
               if (!report.step) break;
               current.flushAssistantText();

@@ -66,11 +66,15 @@ export function sdkErrorKind(error: unknown): "auth" | "rate_limit" | "config" |
   }
 }
 
-function asBridgeError(error: unknown): BridgeError {
+function asBridgeError(error: unknown, runRequestId?: string): BridgeError {
   if (error instanceof BridgeError) return error;
   const message = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: unknown } | null)?.code;
-  return new BridgeError(-32000, message, { grokBuild: sdkErrorKind(error), ...(typeof code === "string" ? { code } : {}) });
+  const { code, requestId = runRequestId } = (error ?? {}) as { code?: unknown; requestId?: unknown };
+  return new BridgeError(-32000, message, {
+    grokBuild: sdkErrorKind(error),
+    ...(typeof code === "string" ? { code } : {}),
+    ...(typeof requestId === "string" ? { requestId } : {}),
+  });
 }
 
 interface ActiveRun {
@@ -405,7 +409,7 @@ export class AgentHost {
     const active = session.active;
     if (active && !message.images?.length && typeof active.run.steer === "function") {
       let outcome: Awaited<ReturnType<NonNullable<Run["steer"]>>>;
-      try { outcome = await active.run.steer(message.text); } catch (error) { throw asBridgeError(error); }
+      try { outcome = await active.run.steer(message.text); } catch (error) { throw asBridgeError(error, active.run.requestId); }
       this.checkSession(sessionId, session);
       if (outcome === "complete_delivered") return STEERED_REPLY;
       if (outcome !== "revert_to_followup") {
@@ -444,6 +448,13 @@ export class AgentHost {
       run = await session.agent.send(message, {
         ...snapshot,
         mcpServers: session.mcpServers,
+        local: {
+          onConnectionStateChange: (state) => {
+            if (this.sessions.get(sessionId) === session && state.state === "reconnecting") this.options.notify(sessionId, {
+              sessionUpdate: "session_info_update", _meta: { grokBuild: { reconnecting: state.attempt } },
+            });
+          },
+        },
         onDelta: ({ update }) => {
           if (this.sessions.get(sessionId) === session) for (const acp of interactionUpdates(update)) this.options.notify(sessionId, acp);
         },
@@ -462,16 +473,23 @@ export class AgentHost {
   /** A run the SDK started from a queued message: only its stream reports it. */
   private async follow(sessionId: string, session: Session, run: Run): Promise<Record<string, unknown>> {
     this.checkSession(sessionId, session);
+    const totals: Record<string, number> = {};
     const streamed = (async () => {
       for await (const message of run.stream()) {
         if (this.sessions.get(sessionId) !== session) break;
-        for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
+        if (message.type === "usage") {
+          // SDKUsageMessage covers one turn; RunResult.usage covers the whole run.
+          for (const [key, count] of Object.entries(promptUsage(message.usage) ?? {})) totals[key] = (totals[key] ?? 0) + count;
+        } else {
+          for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
+        }
       }
-    })();
+    })().catch(() => {});
     const reply = await this.finish(sessionId, session, run);
     this.checkSession(sessionId, session);
-    await streamed.catch(() => {});
+    await streamed;
     this.checkSession(sessionId, session);
+    if (!reply.usage && Object.keys(totals).length) reply.usage = totals;
     return reply;
   }
 
@@ -483,7 +501,7 @@ export class AgentHost {
       result = await active.done;
     } catch (error) {
       if (isCorruptCheckpointError(error)) this.discard(sessionId, session);
-      throw asBridgeError(error);
+      throw asBridgeError(error, run.requestId);
     } finally {
       if (session.active === active) session.active = null;
     }
@@ -491,7 +509,12 @@ export class AgentHost {
     if (result.status === "error") {
       const corrupt = isCorruptCheckpointError(result.error?.message);
       if (corrupt) this.discard(sessionId, session);
-      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", { grokBuild: corrupt ? "corrupt_checkpoint" : "run_error", ...(result.error?.code ? { code: result.error.code } : {}) });
+      const requestId = result.requestId ?? run.requestId;
+      throw new BridgeError(-32000, result.error?.message || "Grok Build stopped with an error.", {
+        grokBuild: corrupt ? "corrupt_checkpoint" : "run_error",
+        ...(result.error?.code ? { code: result.error.code } : {}),
+        ...(requestId ? { requestId } : {}),
+      });
     }
     const usage = promptUsage(result.usage);
     return { stopReason: result.status === "cancelled" ? "cancelled" : "end_turn", ...(usage ? { usage } : {}) };

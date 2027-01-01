@@ -8,7 +8,7 @@ import type { ToolScope } from "../../../shared/tool-scope.ts";
 import { ensureDirs } from "../../config.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { acpVariantOption } from "../acp/config-options.ts";
-import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+import { AgentHost, BridgeError, type GrokBuildSdk, type Notify } from "./agent-host.ts";
 import { createIsolatedAgentStore } from "./agent-store.ts";
 import { grokBuildToolOptions } from "./driver.ts";
 
@@ -91,8 +91,8 @@ function fakeSdk(list: () => Promise<ModelListItem[]>, wait?: () => Promise<void
   return { sdk, agent, created, sent, listKeys, close };
 }
 
-function host(sdk: GrokBuildSdk, defaultModel: string): AgentHost {
-  const out = new AgentHost({ sdk, policy: { sandbox: false, autoReview: false, settingSources: [] }, storeDir: join(scratch, "agents"), defaultModel, notify: () => {} });
+function host(sdk: GrokBuildSdk, defaultModel: string, notify: Notify = () => {}): AgentHost {
+  const out = new AgentHost({ sdk, policy: { sandbox: false, autoReview: false, settingSources: [] }, storeDir: join(scratch, "agents"), defaultModel, notify });
   out.authenticate("key_plus_1234");
   return out;
 }
@@ -153,6 +153,50 @@ describe("AgentHost subagent tool inheritance", () => {
     expect(fake.created).toHaveLength(3);
     expect(fake.created[2]?.disallowedTools).toBeUndefined();
     expect(fake.created[2]?.local).not.toHaveProperty("subagentInherit");
+  });
+});
+
+describe("AgentHost run updates", () => {
+  it("sends a quiet session update for each reconnect attempt and keeps the failed run's request id", async () => {
+    const fake = fakeSdk(async () => PLUS_CATALOG);
+    const notify = vi.fn();
+    const agents = host(fake.sdk, "grok-4.7", notify);
+    const id = await agents.newSession(scratch, []);
+    fake.agent.send = async (_, options) => {
+      options?.local?.onConnectionStateChange?.({ state: "connected" });
+      options?.local?.onConnectionStateChange?.({ state: "reconnecting", attempt: 1 });
+      return { requestId: "req-a", async wait() { return { status: "error", error: { code: "E", message: "failed" } }; } } as never;
+    };
+    await expect(agents.prompt(id, [])).rejects.toMatchObject({ data: { grokBuild: "run_error", code: "E", requestId: "req-a" } });
+    expect(notify.mock.calls).toEqual([[id, { sessionUpdate: "session_info_update", _meta: { grokBuild: { reconnecting: 1 } } }]]);
+  });
+
+  it.each([true, false])("counts queued turn usage once with final usage present=%s", async (hasTotal) => {
+    const fake = fakeSdk(async () => PLUS_CATALOG);
+    const agents = host(fake.sdk, "grok-4.7");
+    const id = await agents.newSession(scratch, []);
+    let started!: () => void, finish!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    const usage = { inputTokens: 10, outputTokens: 2, cacheReadTokens: 3, cacheWriteTokens: 1, totalTokens: 16 };
+    const queued = {
+      async *stream() {
+        yield { type: "usage", usage };
+        yield { type: "usage", usage };
+      },
+      async wait() { return { status: "finished", usage: hasTotal ? usage : undefined }; },
+    };
+    fake.agent.send = async () => ({
+      async wait() { started(); await gate; return { status: "finished" }; },
+      async steer() { finish(); return { outcome: "queued", run: queued }; },
+    }) as never;
+    const first = agents.prompt(id, []);
+    await ready;
+    const next = agents.prompt(id, [{ type: "text", text: "next" }]);
+    await first;
+    expect(await next).toEqual({ stopReason: "end_turn", usage: hasTotal
+      ? { inputTokens: 11, outputTokens: 2, cachedReadTokens: 3, totalTokens: 16 }
+      : { inputTokens: 22, outputTokens: 4, cachedReadTokens: 6, totalTokens: 32 } });
   });
 });
 

@@ -55,6 +55,41 @@ describe("Grok Build task updates", () => {
 });
 
 describe("Grok Build updates as ACP", () => {
+  it("streams partial writes without starting a second tool or copying file text into rawInput", () => {
+    const part = { type: "partial-tool-call", callId: "w", modelCallId: "m" } as const;
+    const args = { path: "/a", fileText: "café" };
+    const toolCall = call({ type: "write", args });
+    const [update] = interactionUpdates({ ...part, toolCall });
+    expect(update).toMatchObject({ sessionUpdate: "tool_call_update", toolCallId: "w", kind: "edit",
+      content: [{ type: "diff", path: "/a", oldText: null, newText: "café" }] });
+    expect(update).not.toHaveProperty("status");
+    const [started] = interactionUpdates({ ...part, type: "tool-call-started", toolCall });
+    expect(started?.content).toEqual(update?.content);
+    expect(started?.rawInput).toEqual({ path: "/a", bytes: 5 });
+    expect(interactionUpdates({ ...part, toolCall: call({ type: "write" }) })).toEqual([]);
+    expect(interactionUpdates({ ...part, toolCall: call({ type: "write", args: { path: "/a" } }) })[0]).not.toHaveProperty("content");
+  });
+
+  it("keeps empty replacements and omits diffs when only the edit path is known or arguments were truncated", () => {
+    const edit = (args: object) => interactionUpdates({ type: "tool-call-started", callId: "e", modelCallId: "m", toolCall: call({ type: "edit", args }) })[0];
+    expect(edit({ path: "/x", oldText: "gone", newText: "" })?.content)
+      .toEqual([{ type: "diff", path: "/x", oldText: "gone", newText: "" }]);
+    expect(edit({ path: "/x" })).not.toHaveProperty("content");
+    const queued = { type: "tool_call", agent_id: "a", run_id: "r", call_id: "w", name: "write", status: "running" } as const;
+    expect(streamMessageUpdates(queued)[0]).not.toHaveProperty("content");
+    expect(streamMessageUpdates({ ...queued, args: { path: "/x", fileText: "..." }, truncated: { args: true } })[0]).not.toHaveProperty("content");
+  });
+
+  it("reports compaction status without disclosing the summary or announcing a failed compaction as complete", () => {
+    const queued = { type: "summary", agent_id: "a", run_id: "r" } as const;
+    for (const status of ["running", "completed", "error"] as const) {
+      const updates = interactionUpdates(status === "running" ? { type: "summary-started" } : { type: "summary-completed", failed: status === "error" });
+      expect(updates).toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: status } } }]);
+      expect(streamMessageUpdates({ ...queued, status })).toEqual(updates);
+    }
+    expect(interactionUpdates({ type: "summary", summary: "private" })).toEqual([]);
+  });
+
   it("names a shell call by its command and keeps the command for the person's card", () => {
     const [started] = interactionUpdates({ type: "tool-call-started", callId: "c1", modelCallId: "m", toolCall: call({ type: "shell", args: { command: "ls -la", workingDirectory: "/w" } }) });
     expect(started).toEqual({ sessionUpdate: "tool_call", toolCallId: "c1", title: "ls -la", kind: "execute", status: "in_progress", rawInput: { command: "ls -la", cwd: "/w" } });
