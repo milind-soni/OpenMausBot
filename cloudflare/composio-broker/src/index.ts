@@ -642,7 +642,9 @@ async function verifySession(installation: InstallationRow, env: Env, ctx: Execu
       }
       installation.session_id = session.sessionId;
       if (recorded) installation.sandbox_off_session_id = session.sessionId;
-      if (misnamed) await env.DB.prepare(`UPDATE installations SET session_id = NULL WHERE ${userColumn} = ?1 AND id != ?2 AND session_id IS NOT NULL`).bind(user, installation.id).run();
+      // They find out by themselves within the hour, so this request goes on without it.
+      if (misnamed) await env.DB.prepare(`UPDATE installations SET session_id = NULL WHERE ${userColumn} = ?1 AND id != ?2 AND session_id IS NOT NULL`).bind(user, installation.id).run()
+        .catch((error: Error) => console.error(JSON.stringify({ message: "the person's other installations keep their Session for now", id: installation.id, error: error.message })));
     }
     const checked = { ...session, userId: user, named };
     // Held by this isolate alone, so that the others go on trying too.
@@ -908,6 +910,10 @@ function allServiceStates(
   return Object.fromEntries(services);
 }
 
+/** When this isolate last had a Session checked again for the accounts it listed. While Composio lists them too slowly for
+ *  that check, the Session stays as it is, and without this every list would ask for the same check once more. */
+const checkedForAccountsAt = new Map<string, number>();
+
 /** The person's accounts and the Session's toolkits, each account as the Session can use it. Accounts that call for other
  *  auth configs than it names have the next request check it again, and are shown as that one will find them. */
 async function asSessionFinds(
@@ -919,7 +925,11 @@ async function asSessionFinds(
   ctx: ExecutionContext,
 ) {
   const names = named && chooseAuthConfigs(await projectAuthConfigs(env, ctx) ?? {}, listed, named);
-  if (names && outgrown(names, named, listed)) await forgetSession(sessionId, userId);
+  const now = Date.now();
+  if (names && outgrown(names, named, listed) && now - (checkedForAccountsAt.get(sessionId) ?? 0) >= VERIFIED_SESSION_TTL_MS) {
+    checkedForAccountsAt.set(sessionId, now);
+    await forgetSession(sessionId, userId);
+  }
   if (!url.searchParams.has("usable")) return { accounts: listed, toolkits };
   const { accounts, unusable } = accountsUnder(names, listed);
   return {
@@ -982,6 +992,8 @@ async function authorize(
   installation: InstallationRow,
   env: Env,
   ctx: ExecutionContext,
+  /** The app was told of every account as the Session can use it. */
+  usable = false,
 ) {
   // The session first: it can move the installation to another user, and the listing must be that user's.
   let held = await heldSession(installation, env, ctx);
@@ -998,7 +1010,10 @@ async function authorize(
     held = { session: await verifySession(installation, env, ctx), reused: false };
     if (actingUser(installation) !== user) return json({ error: CONNECTIONS_CHANGED }, 503);
   }
-  const serviceAccounts = accountsUnder(held.session.named, accounts ?? []).accounts
+  // An account the Session cannot use may work at Composio and bring app events all the same. So it gives its label up,
+  // and is deleted, only for an app that was told it is signed out. To the others it is one that works.
+  const all = accounts ?? [];
+  const serviceAccounts = (usable ? accountsUnder(held.session.named, all).accounts : all)
     .filter((account) => account.toolkit?.slug?.toLowerCase() === slug);
   const plan = planAccountLink(
     slug,
@@ -1164,7 +1179,7 @@ async function route(request: Request, env: Env, ctx: ExecutionContext) {
   // 1Password is `_1password` and 21RISK is `_21risk`. Admitting a leading
   // underscore keeps those toolkits reachable instead of 404ing here.
   const match = url.pathname.match(/^\/v1\/connectors\/([a-z0-9_][a-z0-9_-]{0,80})(?:\/(authorize))?$/);
-  if (match?.[2] && request.method === "POST") return authorize(match[1], await requestAlias(request), installation, env, ctx);
+  if (match?.[2] && request.method === "POST") return authorize(match[1], await requestAlias(request), installation, env, ctx, url.searchParams.has("usable"));
   if (match && !match[2] && request.method === "DELETE") return disconnect(match[1], installation, env, ctx);
   return json({ error: "not found" }, 404);
 }

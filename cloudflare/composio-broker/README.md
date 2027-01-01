@@ -96,7 +96,9 @@ config that is switched off.
 - A Session that names anything else, or nothing, for such an app is replaced once. For a project without auth configs of
   its own nothing is listed and nothing replaced.
 - While Composio does not list the accounts, or takes more than two seconds for it, no Session moves from one auth config
-  to another, and a Session that has to be made names what the one before it named.
+  to another, and a Session that has to be made names what the one before it named. A list for the app that shows the
+  Session names the wrong one has it checked again at the next request, for which an instance asks at most once in five
+  minutes.
 - When a Session moves, the other installations of the same Composio user (a desktop and its My Cloud) get a new one at
   their next request, so that an account the person just signed in to works there too.
 - While Composio cannot make the new Session, the old one serves, and an instance tries again after five minutes. When
@@ -104,6 +106,9 @@ config that is switched off.
   hour later, and an installation without a Session gets one that names the project's own.
 - Before a sign-in link is made, the Session is checked again when the accounts call for another auth config than it
   names: whoever signs in again after an old account ran out does so under the project's own.
+- An account that works at Composio although the Session cannot use it gives its label up to a new sign-in, and is deleted,
+  only when the app asks for the link with `usable=1`: it was told that the account is signed out. For an app up to 0.1.227
+  the label is taken (409), as its automations on that account go on.
 - A Session goes on naming an auth config that the project switched off or deleted without a newer one for the same app,
   and nobody can then sign in to that app again. Add the new auth config before you take the old one away.
 

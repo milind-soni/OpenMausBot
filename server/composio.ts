@@ -902,7 +902,7 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   if (!apiKey) {
     const request: RequestInit = { method: "POST" };
     if (alias) request.body = JSON.stringify({ alias });
-    const response = await brokerRequest(`/v1/connectors/${encodeURIComponent(toolkit)}/authorize`, request, as);
+    const response = await brokerRequest(`/v1/connectors/${encodeURIComponent(toolkit)}/authorize?usable=1`, request, as);
     if (!response.ok && noManagedAuthToolkit(await response.clone().text().catch(() => ""))) {
       throw inputError(managedCustomAuthReason(toolkit), 409);
     }

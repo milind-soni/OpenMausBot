@@ -95,7 +95,7 @@ async function fixture() {
     },
     /** As the person does from a card: asks for a link, and signs in on it. */
     async signIn(app = "gmail", alias?: string) {
-      const { status } = await ask(`/v1/connectors/${app}/authorize`, { method: "POST", body: alias ? { alias } : undefined });
+      const { status } = await ask(`/v1/connectors/${app}/authorize?usable=1`, { method: "POST", body: alias ? { alias } : undefined });
       expect(status).toBe(200);
       const link = composio.calls.findLast((call) => call.path.endsWith("/link"))!;
       const under = composio.sessions.get(link.path.split("/")[3]!)!.auth_configs?.[app] ?? MANAGED;
@@ -152,6 +152,21 @@ describe("someone who signed in before the project had a sign-in app of its own"
     const again = await t.signIn("gmail", "again");
     expect(t.names()).toEqual({ gmail: OWN });
     expect([await t.reached(), await t.reached(cloud)]).toEqual([[again], [again]]);
+  });
+
+  it("gets the app back on this computer though the other one cannot be told, which finds out within the hour", async () => {
+    const t = await fixture(), cloud = await t.h.install();
+    t.ownApp();
+    t.sessionFromBefore({ gmail: OWN });
+    t.h.composio.sessions.set("trs_cloud", { id: "trs_cloud", user_id: t.me.userId, sandbox: false, auth_configs: { gmail: OWN } });
+    t.h.d1.db.prepare("UPDATE installations SET shared_user_id = ?, session_id = 'trs_cloud', sandbox_off_session_id = 'trs_cloud' WHERE id = ?").run(t.me.userId, cloud.id);
+    t.h.d1.db.exec("CREATE TRIGGER busy BEFORE UPDATE ON installations WHEN NEW.session_id IS NULL BEGIN SELECT RAISE(ABORT, 'busy'); END");
+    expect([await t.reached(), await t.reached(cloud)]).toEqual([[], []]);
+    const gmail = t.signedIn(MANAGED);
+    t.later(HOUR);
+    expect(await t.reached()).toEqual([gmail]);
+    expect(t.sessionOf(cloud)).toBe("trs_cloud");
+    expect(await t.reached(cloud)).toEqual([gmail]);
   });
 
   it("adds a second account beside the first, where both work", async () => {
@@ -275,6 +290,17 @@ describe("an account the Session cannot use", () => {
     expect(await t.says(app)).toMatchObject({ accounts: { [fresh]: "ACTIVE" } });
   });
 
+  it("keeps its label, and is not deleted, for an app up to 0.1.227, which was told that it works", async () => {
+    const t = await fixture();
+    t.ownApp();
+    const old = t.signedIn(MANAGED, { alias: "work" });
+    t.signedIn(OWN, { alias: "home" });
+    expect((await t.ask<{ services: Record<string, Service> }>("/v1/connectors/connected")).body.services.gmail!.accounts).toContainEqual({ id: old, alias: "work", status: "ACTIVE" });
+    t.sent();
+    expect(await t.ask("/v1/connectors/gmail/authorize", { method: "POST", body: { alias: "work" } })).toEqual({ status: 409, body: { error: 'Account alias "work" is already in use for gmail' } });
+    expect(t.sent()).toEqual([ACCOUNTS]);
+  });
+
   it.each([OWN, MANAGED])("is never guessed from an answer that leaves the sign-in app out, and the Session stays (%s)", async (named) => {
     const t = await fixture();
     t.ownApp();
@@ -377,6 +403,29 @@ describe("a Session while Composio has trouble", () => {
 
     expect(await t.says()).toEqual({ connected: true, accounts: { [gmail]: "ACTIVE" } });
     expect(await t.reached()).toEqual([gmail, notion]);
+    expect(t.replaced).toEqual(["auth_config_differs"]);
+  });
+
+  it("is checked again for the accounts of a list once in five minutes while that check cannot list them in time", async () => {
+    const t = await fixture();
+    t.ownApp();
+    t.sessionFromBefore({ gmail: OWN });
+    const gmail = t.signedIn(MANAGED);
+    for (let n = 0; n < 3; n += 1) t.h.composio.fail(503, (call) => listing(call) && call.query.has("toolkit_slugs"));
+    await t.reached();
+    const checks = async () => {
+      t.sent();
+      await t.ask("/v1/connectors/connected");
+      return t.sent().filter((request) => request === "GET /tool_router/session/<session>").length;
+    };
+    expect([await checks(), await checks(), await checks(), await checks()]).toEqual([0, 1, 0, 0]);
+    t.later(6 * MINUTE);
+    expect([await checks(), await checks(), await checks()]).toEqual([0, 1, 0]);
+    expect(t.replaced).toEqual([]);
+
+    t.later(6 * MINUTE);
+    expect([await checks(), await checks()]).toEqual([0, 1]);
+    expect(await t.reached()).toEqual([gmail]);
     expect(t.replaced).toEqual(["auth_config_differs"]);
   });
 
