@@ -19,6 +19,8 @@ const { EventEditor } = await import("@/components/RoutineCalendarPage");
 const { WebhookEditor } = await import("@/components/WebhookTrigger");
 const { NewAutomation } = await import("@/components/automations/NewAutomation");
 const { Sheet } = await import("@/components/team/Sheet");
+const { DepartmentDefaultsDialog } = await import("@/components/DepartmentDefaultsDialog");
+const { GrokMoveDialog } = await import("@/components/GrokMoveDialog");
 
 const onClose = vi.fn();
 const DIALOGS: Record<string, () => ReactElement> = {
@@ -26,6 +28,8 @@ const DIALOGS: Record<string, () => ReactElement> = {
   "the webhook editor": () => createElement(WebhookEditor, { bots, onClose, onCredential: vi.fn() }),
   "New automation": () => createElement(NewAutomation, { onClose, onSetUpYourself: vi.fn() }),
   "a team sheet with an action": () => createElement(Sheet, { title: "New automation", onClose, action: { label: "Create", onPress: vi.fn() }, children: createElement("textarea") }),
+  "a department's defaults": () => createElement(DepartmentDefaultsDialog, { section: "Sales", onClose }),
+  "the move from Grok Bot": () => createElement(GrokMoveDialog, { onClose }),
 };
 
 let host: HTMLDivElement, root: Root;
