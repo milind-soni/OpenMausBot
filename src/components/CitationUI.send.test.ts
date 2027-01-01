@@ -97,3 +97,22 @@ describe("Cite card for a page in chat", () => {
     }
   });
 });
+
+it("keeps the selected passage and Save reachable as the phone keyboard opens and pans", () => {
+  const viewport = Object.assign(new EventTarget(), { height: 640, offsetTop: 0 });
+  vi.stubGlobal("visualViewport", viewport);
+  try {
+    const editor = openCard().closest<HTMLElement>('[role="dialog"]')!;
+    viewport.height = 240;
+    viewport.dispatchEvent(new Event("resize"));
+    expect(editor.style.maxHeight).toBe("224px");
+    viewport.offsetTop = 90;
+    viewport.dispatchEvent(new Event("scroll"));
+    expect(editor.style.top).toBe("98px");
+    const save = [...editor.querySelectorAll("button")].find(button => button.textContent === "Save")!;
+    flushSync(() => save.click());
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({ quote: "quoted" }), false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
