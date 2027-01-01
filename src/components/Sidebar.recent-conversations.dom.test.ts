@@ -143,9 +143,9 @@ it("keeps every working conversation in the list, ahead of newer finished ones",
 
   scout.tasks = scout.tasks!.map((task) => ({ ...task, busy: false, activity: undefined }));
   await render([scout]);
-  expect(order()).toEqual(["done-6", "done-5", "done-4"]);
+  expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2"]);
   const more = host.querySelector<HTMLButtonElement>("[data-sidebar-recent] div button[aria-expanded]")!;
-  expect(more.textContent).toContain("Show 3 more");
+  expect(more.textContent).toContain("Show 1 more");
   await act(async () => more.click());
   expect(order()).toEqual(["done-6", "done-5", "done-4", "done-3", "done-2", "done-1"]);
 });
@@ -225,7 +225,7 @@ it("keeps a run waiting for a computer visible until archived", async () => {
 
 it("keeps selected and waiting rows visible beyond the preview, and identifies a generic thread by its bot", async () => {
   const scout = bot("Scout", "Research", 1);
-  const rest = [2, 3, 4, 5].map((at) => bot(`Bot ${at}`, "Research", at));
+  const rest = [2, 3, 4, 5, 6].map((at) => bot(`Bot ${at}`, "Research", at));
   scout.tasks![0]!.title = "Main";
   await render([scout, ...rest], { groups: [] });
   expect(rows().at(-1)?.getAttribute("aria-current")).toBe("page");

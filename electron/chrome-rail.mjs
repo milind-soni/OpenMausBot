@@ -1,5 +1,6 @@
 import { warmWorkspaces } from "./warm-workspaces.mjs";
 import { PAGE_SETTLE_MS } from "./place-switch.mjs";
+import { recoverPage } from "./page-recovery.mjs";
 import { fromPageOf, pageOf } from "./place-page.mjs";
 import { isKnownSkin } from "./skin-overlay.cjs";
 import { FRAME_BAR_HEIGHT, TRAFFIC_LIGHTS, lightsInBar } from "./window-chrome.mjs";
@@ -205,7 +206,7 @@ export function createChromeRail({ createView, preload, args, url, wanted, sever
     const stay = (event, target) => { if (target !== url()) event.preventDefault(); };
     contents.on("will-navigate", stay);
     contents.on("will-redirect", stay);
-    contents.on("render-process-gone", () => { log("chrome rail: its page went away; loading it again"); void contents.loadURL(url()).catch(() => {}); });
+    recoverPage(contents, { reload: () => { log("chrome rail: its page went away; loading it again"); unloaded = false; load(contents); } });
     contents.on("did-finish-load", () => { contents.send("rail:framed", framed); const now = worn(); if (now) contents.send("rail:look", now); contents.send("rail:unread", unread); contents.send("rail:tabs", tabs); });
     // Only a load's failing says so: the error page that replaces it finishes loading too.
     contents.on("did-fail-load", (_event, code, _description, _url, mainFrame) => { if (mainFrame && code !== ABORTED) unloaded = true; });

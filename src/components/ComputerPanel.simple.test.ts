@@ -432,6 +432,39 @@ function browserSwitch(rendered: ReturnType<typeof render>) {
   return rendered.nodes.find((node) => node.props["aria-label"] === "Let Scout use a browser")!;
 }
 
+describe("Bot's screen while the browser is not installed", () => {
+  const browserEngine = { kind: "unavailable", installable: true } as const;
+  const onBrowser = (computer?: "browser") => {
+    fixture.seed = { phase: "browser", resolved: { botId: "scout", threadId: "thread-scout", computer: computer ?? "auto", cloudBackend: "box" } };
+    return render(makeBot({ computer }));
+  };
+
+  it.each([undefined, "browser"] as const)("offers the install in place (Works on: %s)", (computer) => {
+    fixture.config = { features: { browser: true }, browserEngine };
+    const rendered = onBrowser(computer);
+    expect(rendered.html).toContain("BROWSER-PANEL");
+    expect(rendered.html).not.toContain("switched off");
+    const tile = grid(rendered).find((node) => text(node.props.children).startsWith("Browser"))!;
+    expect(tile.props.title).toBe("The browser isn't installed");
+  });
+
+  it("stays on the install while it runs, and after it fails half way", () => {
+    for (const engine of [{ kind: "engine", installing: true }, { kind: "engine", installError: "Chrome download failed" }] as const) {
+      fixture.config = { features: { browser: true }, browserEngine: engine };
+      expect(onBrowser().html).toContain("BROWSER-PANEL");
+    }
+  });
+
+  it("offers no install to a person who switched the browser off, and none once it is ready", () => {
+    fixture.config = { features: { browser: false }, browserEngine };
+    const off = onBrowser("browser");
+    expect(off.html).not.toContain("BROWSER-PANEL");
+    expect(off.html).toContain("The bot&#x27;s own browser is switched off");
+    fixture.config = { features: { browser: true }, browserEngine: { kind: "engine" } };
+    expect(onBrowser().html).not.toContain("BROWSER-PANEL");
+  });
+});
+
 describe("Where the bot works", () => {
   it("offers six places in a 3-column grid with plain names", () => {
     const rendered = render(makeBot());
