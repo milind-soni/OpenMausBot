@@ -128,23 +128,37 @@ export function createSignedOutApps(deps: SignedOutAppsDeps & SignedOutAppsPlace
     }
   }
 
-  async function carry({ app, from, to }: Succession): Promise<void> {
+  /** The bots that may use only chosen accounts may use the new one in place of the old one. */
+  function allow({ app, from, to }: Succession): void {
     for (const bot of store.bots) {
       const scopes: ConnectorScopes | undefined = bot.connectorScopes, allowed = accountLimit(scopes, app);
       if (!scopes || !allowed?.includes(from)) continue;
       const connectorScopes: ConnectorScopes = { ...scopes, accounts: { ...scopes.accounts, [app]: [...new Set(allowed.map((one) => (one === from ? to.id : one)))] } };
       store.patchBot(bot.id, { connectorScopes });
     }
-    deps.routines()?.accountReplaced(app, from, to.id);
-    if (isReadApp(app)) deps.checks.accountReplaced(app, from, to.id);
-    await deps.automations()?.accountReplaced(app, from, to);
-    accounts.carried(from);
+  }
+
+  const waits = warn("an automation waits for its new account");
+  /** Each kind goes on by itself, so that one that can't be reached or saved yet does not hold up the others. It is over
+   *  once all of them did. */
+  async function carry({ app, from, to }: Succession): Promise<void> {
+    const moves = await Promise.allSettled([
+      async () => deps.routines()?.accountReplaced(app, from, to.id),
+      async () => { if (isReadApp(app)) deps.checks.accountReplaced(app, from, to.id); },
+      async () => deps.automations()?.accountReplaced(app, from, to),
+    ].map((move) => move()));
+    const left = moves.filter((move) => move.status === "rejected");
+    for (const { reason } of left) waits(reason);
+    if (!left.length) accounts.carried(from);
   }
 
   async function goOn(works: readonly KnownAccount[]): Promise<void> {
     const successions = accounts.successions();
     for (const { app, alias } of [...works, ...successions.flatMap((one) => accounts.account(one.from) ?? [])]) deps.cards.settle(app, alias);
-    for (const one of successions) await carry(one).catch(warn("an automation waits for its new account"));
+    // What the bots may use comes first for all of them: an automation goes on only with an account its bot may use, and
+    // one that could not go at once may have missed an account in between.
+    const allowed = successions.filter((one) => { try { allow(one); return true; } catch (error) { waits(error); return false; } });
+    for (const one of allowed) await carry(one).catch(waits);
     unmark();
     await deps.watches?.goOn();
   }

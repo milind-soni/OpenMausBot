@@ -1,7 +1,7 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { RoutineManager, type Routine, type RoutineInput } from "./routines.ts";
 
@@ -27,7 +27,7 @@ function harness() {
     return routine;
   };
   return {
-    manager, emitted, create, open,
+    file, manager, emitted, create, open,
     advance: (ms: number) => { now += ms; },
     saved: () => JSON.parse(readFileSync(file, "utf8")).routines as Routine[],
     edit: (change: (routine: Record<string, unknown>) => void) => {
@@ -168,6 +168,24 @@ describe("an account the person signed in to again", () => {
     const after = { [both.id]: { gmail: "ca_new", googlecalendar: "ca_day" }, [sameIdOtherApp.id]: { googlecalendar: "ca_old" }, [other.id]: { gmail: "ca_other" }, [any.id]: undefined };
     expect(accounts(h.manager.listRoutines())).toEqual(after);
     expect(accounts(h.reopened())).toEqual(after);
+  });
+
+  it("is still to be done after the automations couldn't be read or saved", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const h = harness(), routine = h.create({ checks: ["mail"], accounts: { gmail: "ca_old" } }), kept = readFileSync(h.file);
+    writeFileSync(h.file, "{ not json");
+    expect(() => h.open().accountReplaced("gmail", "ca_old", "ca_new")).toThrow("could not be read");
+
+    writeFileSync(h.file, kept);
+    const manager = h.open();
+    rmSync(h.file);
+    mkdirSync(join(h.file, "in its place"), { recursive: true });
+    expect(() => manager.accountReplaced("gmail", "ca_old", "ca_new")).toThrow();
+    expect(manager.routineById(routine.id)).toMatchObject({ accounts: { gmail: "ca_old" } });
+    expect(h.emitted).toEqual([]);
+    rmSync(h.file, { recursive: true });
+    expect(manager.accountReplaced("gmail", "ca_old", "ca_new")).toEqual([routine.id]);
+    expect(h.reopened()[0]).toMatchObject({ accounts: { gmail: "ca_new" } });
   });
 
   it("changes nothing when no automation was set up on the old one", () => {
