@@ -39,12 +39,16 @@ export async function nestedHover(command: AgentCommand): Promise<boolean> {
   return answer.success && answer.data?.result === true;
 }
 
-const SAME_TARGET = `function (id, box, token) {
+const SAME_TARGET = `function (id, box, token, name) {
   if (this.getAttribute("id") !== id || !(${SAME_RECT}).call(this, box)) return false;
   if (token) {
     const index = (${SNAPSHOT_FOR})(token);
     if (!index?.nodes.has(this)) return false;
-    if (this.matches('${ACTION_SELECTOR}') && (!index.records.has(this) || index.records.get(this) !== (${VISIBLE_ACTION})(this)?.identity)) return false;
+    if (this.matches('${ACTION_SELECTOR}')) {
+      const action = (${VISIBLE_ACTION})(this);
+      if (!action || index.records.get(this) !== action.identity) return false;
+      if (name !== undefined && action.name !== name) return false;
+    }
   }
   return true;
 }`;
@@ -67,8 +71,8 @@ async function fieldByBox(frames: FrameTree, frameId: string, id: unknown, box: 
     controlKey(n.role?.value ?? "", n.name?.value ?? "") === controlKey(ref.role, ref.name)) ? node : null;
 }
 
-async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>, ownerBox?: Record<string, unknown>, fill = false): Promise<NodeHandle | null> {
-  const anchor = fill ? ref.fieldAnchor ?? ref.anchor : ref.anchor;
+async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>, ownerBox?: Record<string, unknown>): Promise<NodeHandle | null> {
+  const anchor = ref.anchor ?? ref.fieldAnchor;
   const path = anchor?.path;
   if (ref.inFrame && anchor && !path?.length) return null;
   let parentId = frames.mainFrameId;
@@ -79,12 +83,12 @@ async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box:
   }
   const targets = ref.inFrame ? await frameTargets(frames, path ? path.slice(-1) : await frameOwners(frames), ownerBox, parentId) :
     [{ session: frames.mainSession, frameId: frames.mainFrameId }];
-  if (fill && !ref.anchor && targets.length === 1 && FIELD_ROLES.has(ref.role)) {
+  if (!ref.anchor && targets.length === 1 && FIELD_ROLES.has(ref.role)) {
     const field = await fieldByBox(frames, targets[0]!.frameId, id, box, ref);
     if (field) return field;
   }
   if (ref.anchor && targets.length === 1 && ACTION_ROLES.has(ref.role)) {
-    const quick = await identifiedControl(frames, targets[0]!.frameId, id, box, ref.role, ref.anchor.token);
+    const quick = await identifiedControl(frames, targets[0]!.frameId, id, box, ref.role, ref.anchor.token, ref.name);
     if (quick) return quick;
   }
   const choices = (await Promise.all(targets.map(async ({ session, frameId }) => {
@@ -98,12 +102,13 @@ async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box:
   return found.length === 1 ? found[0]! : null;
 }
 
-async function actionAtRef(
+async function nodeAtRef(
   frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>,
   command: AgentCommand, selector: string, ownerBox?: Record<string, unknown>,
 ) {
+  const anchor = ref.anchor ?? ref.fieldAnchor;
   let node = await matchingNode(frames, ref, id, box, ownerBox);
-  if (node && !ref.repeated) return node;
+  if (!anchor || (node && !ref.repeated)) return node;
   const bounds = async () => {
     const { success, data } = await command({ action: "boundingbox", selector });
     if (!success || !data) return;
@@ -117,25 +122,25 @@ async function actionAtRef(
   if (!node || !ref.repeated) return node;
   // A same-name sibling may now occupy the measured rectangle. Only the daemon knows which ref was requested.
   const current = moved ? await bounds() : next;
-  if (!current || !ref.anchor) return null;
-  const same = await callOnNode<boolean>(frames, node, SAME_TARGET, [id, current, ref.anchor.token], { readOnly: true });
+  if (!current) return null;
+  const same = await callOnNode<boolean>(frames, node, SAME_TARGET, [id, current, anchor.token], { readOnly: true });
   return same ? node : null;
 }
 
-async function identifiedControl(frames: FrameTree, frameId: string, id: unknown, box: Record<string, unknown>, role: string, token: string): Promise<NodeHandle | null> {
-  const { session, result } = await callInWorld(frames, frameId, `function (id, box, role, token) {
+async function identifiedControl(frames: FrameTree, frameId: string, id: unknown, box: Record<string, unknown>, role: string, token: string, name: string): Promise<NodeHandle | null> {
+  const { session, result } = await callInWorld(frames, frameId, `function (id, box, role, token, name) {
     const matches = ${SAME_TARGET};
     const selector = role === "button" ? "${BUTTON_SELECTOR},[role=button i]" : role === "link" ? "a[href],[role=link i]" :
       role === "checkbox" || role === "radio" ? "${CHOICE_SELECTOR},[role]" : "[role]";
     let target;
     for (const node of document.querySelectorAll(id ? "#" + CSS.escape(id) : selector)) {
       const actual = (${ACTION_ROLE})(node);
-      if (actual !== role || !matches.call(node, id, box, token)) continue;
+      if (actual !== role || !matches.call(node, id, box, token, name)) continue;
       if (target) return null;
       target = node;
     }
     return target;
-  }`, [id, box, role, token]);
+  }`, [id, box, role, token, name.trim().replace(/\s+/gu, " ")]);
   return result.objectId ? handleOf(session, frameId, result.objectId) : null;
 }
 
@@ -228,9 +233,9 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
     ref?.frameRef ? command({ action: "boundingbox", selector: "@" + ref.frameRef }) : null,
   ] as const);
   const connecting = connect(command, url);
-  const identity = ref && (ref.anchor || typeof action === "object") ? inspect().catch((error: unknown) => ({ error })) : null;
+  const anchor = ref?.anchor ?? ref?.fieldAnchor;
+  const identity = ref && (anchor || typeof action === "object") ? inspect().catch((error: unknown) => ({ error })) : null;
   const page = await connecting;
-  const anchor = typeof action === "object" ? ref?.fieldAnchor ?? ref?.anchor : ref?.anchor;
   const unverified = () => {
     if (anchor || ref?.frameRef) throw new DriverError("stale-ref", "The target changed. Take a fresh snapshot before acting.");
     return false as const;
@@ -264,9 +269,7 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
       const { x, y, width, height } = box.data;
       if (owner && (!owner.success || !owner.data)) return unverified();
       const rect = { x, y, width, height };
-      const match = ref.anchor && typeof action === "string" && ACTION_ROLES.has(ref.role)
-        ? await actionAtRef(frames, ref, id.data.value, rect, command, selector, owner?.data ?? undefined)
-        : await matchingNode(frames, ref, id.data.value, rect, owner?.data ?? undefined, typeof action === "object");
+      const match = await nodeAtRef(frames, ref, id.data.value, rect, command, selector, owner?.data ?? undefined);
       if (!match) return unverified();
       handle = { ...match, actionName: ref.name.trim().replace(/\s+/gu, " ") };
     } else {

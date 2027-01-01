@@ -1723,6 +1723,69 @@ describe("a browser script on agent-browser and its Chrome", () => {
     }
   }, 60_000);
 
+  run("keeps the intended ref when a different control takes its place during lookup", async () => {
+    let selector = "";
+    let change = "";
+    let reads = 0;
+    let changed = false;
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      const result = await relayCommand(spec, session, command, ms);
+      if (command.action === "boundingbox" && command.selector === selector && result.success && ++reads === 1) {
+        const ack = await relayCommand(spec, session, { action: "evaluate", script: change }, 5_000);
+        changed = ack.data?.result === true;
+      }
+      return result;
+    });
+    try {
+      await host.call("agent_browser_open", { url: host.fx.page("/start", "<title>Ready</title>") });
+      const fields = '<input name="first" aria-label="Value" value="Old"><input name="second" aria-label="Value" value="Old">';
+      for (const [tool, event, controls, text] of [
+        ["click", "click", "<button></button><button>Other</button>", undefined],
+        ["hover", "mouseover", '<a href="#report">View</a><a href="#erase">Erase</a>', undefined],
+        ["fill", "input", fields, "New"],
+        ["fill", "input", fields, ""],
+      ] as const) {
+        for (const remove of [false, true]) {
+          await host.resetMouse();
+          const url = host.fx.page(`/take-place-${tool}-${remove}-${text?.length ?? 0}`, `<style>
+            main>*{position:absolute;top:60px;left:50px;width:140px;height:36px;display:block}
+            main>*:last-child{left:250px}
+          </style><main>${controls}</main><script>
+            const first = document.querySelector("main").firstElementChild;
+            const second = first.nextElementSibling;
+            const events = [];
+            addEventListener("${event}", e => {
+              if (e.target === first || e.target === second) events.push([e.target === first, e.isTrusted]);
+            }, true);
+            window.swap = remove => {
+              if (remove) first.remove();
+              else first.style.left = "250px";
+              second.style.left = "50px";
+              return true;
+            };
+            window.log = () => ({ events, first: first.value, second: second.value });
+          </script>`);
+          const page = textOf(await host.call("agent_browser_open", { url }));
+          const ref = /(?:button|textbox|link)(?: "[^"]*")? \[ref=(e\d+)\]/u.exec(page)?.[1];
+          expect(ref, page).toBeTruthy();
+          selector = "@" + ref;
+          reads = 0;
+          changed = false;
+          change = "swap(" + remove + ")";
+          const result = await host.call("agent_browser_" + tool, { selector, ...(text === undefined ? {} : { text }) });
+          const log = JSON.parse(textOf(await host.call("agent_browser_eval", { script: "log()" })));
+          expect(changed, tool).toBe(true);
+          expect(reads, tool).toBeLessThanOrEqual(3);
+          expect(log.events, tool).toEqual(remove ? [] : [[true, true]]);
+          if (text !== undefined) expect([log.first, log.second]).toEqual([remove ? "Old" : text, "Old"]);
+          expect(Boolean(result.isError), tool).toBe(remove);
+        }
+      }
+    } finally {
+      await host.close();
+    }
+  }, 60_000);
+
   run("rechecks a shifted target without pressing a replacement or a changed link", async () => {
     let update = "";
     let selector = "";

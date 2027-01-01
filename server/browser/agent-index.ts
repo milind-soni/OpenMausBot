@@ -215,7 +215,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
         else parent?.children.set(id, group);
       }
       if (!ACTION_ROLES.has(role) && !FIELD_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
-      if (ACTION_ROLES.has(role)) {
+      if (ACTION_ROLES.has(role) || FIELD_ROLES.has(role)) {
         const key = (ref.frameRef ?? "") + controlKey(role, ref.name);
         const first = named.get(key);
         if (first) {
