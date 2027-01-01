@@ -234,3 +234,21 @@ it("keeps selected and waiting rows visible beyond the preview, and identifies a
   await render([waiting, ...rest], { groups: [], selectedId: "Bot 5" });
   expect(rows().at(-1)?.dataset.sidebarRecentStatus).toBe("waiting");
 });
+
+it("opens another bot's recent conversation beside the chat without switching the main chat", async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const match = matchMedia(query);
+    Object.defineProperty(match, "matches", { value: query.includes("min-width") });
+    return match;
+  });
+  await render([bot("Scout", "Research", 10), bot("Builder", "Engineering", 30)]);
+  const control = (id: string) => rows().find((row) => row.dataset.sidebarRecentThread === id)!.parentElement!.querySelector<HTMLButtonElement>("[data-thread-open-beside]");
+  expect(control("Scout-main")).toBeNull();
+  expect(control("launch-plan")).toBeNull();
+  dispatch.mockClear();
+  await act(async () => control("Builder-main")!.click());
+  expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "openForkPanel", kind: "bot", ownerId: "Builder", threadId: "Builder-main", beside: true, focusComposer: true }]);
+  await render([bot("Scout", "Research", 10)], { newChat: { botId: "Scout", session: 1, held: [] } });
+  expect(control("Scout-main")).not.toBeNull();
+});
