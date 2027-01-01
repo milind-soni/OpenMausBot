@@ -50,7 +50,8 @@ function directAudience(auth: RouteContext["auth"], deps: BotMessageRouteDeps, b
   const readers = deps.speechReaders?.(threadId);
   if (deps.speechReaders && (!readers?.length || readers.some(p => !p.key || !p.email.trim()))) return null;
   const people = readers?.map(({ name, email }) => ({ name, email })) ?? [];
-  const detail = { botId, name: bot.name, threadId, title: task.title, people };
+  const onlyYou = !deps.speechReaders && deps.speechSingleOwner?.() === true;
+  const detail = { botId, name: bot.name, threadId, title: task.title, people, ...(onlyYou ? { onlyYou: true as const } : {}) };
   const audience = createHash("sha256").update(JSON.stringify([binding, purpose, detail, readers?.map(p => p.key)])).digest("hex");
   return { ...detail, audience, ...(paired ? { paired: true } : {}) };
 }

@@ -75,7 +75,7 @@ export const gmailUrl = (threadId: string, account?: string): string =>
   `https://mail.google.com/mail/${account ? `?authuser=${encodeURIComponent(account)}` : ""}#all/${encodeURIComponent(threadId)}`;
 
 const i18n = (fields: WidgetTextFields): Node => ({ i18n: fields });
-const button = (label: string, onClickAction: Node, primary = false, said?: WidgetText): Node =>
+export const button = (label: string, onClickAction: Node, primary = false, said?: WidgetText): Node =>
   ({ type: "Button", label: clip(label, WIDGET_LIMITS.label), style: primary ? "primary" : "secondary", onClickAction, ...(said ? i18n({ label: said }) : {}) });
 function openUrl(url: string): Node | undefined {
   const payload = { url };
@@ -95,7 +95,7 @@ const joinButton = (event: Pick<CalendarEvent, "joinUrl">, label = "Join"): Node
   const action = link ? openUrl(link) : undefined;
   return action ? [button(label, action, true, words("brief.card.join"))] : [];
 };
-const buttons = (items: Node[]): Node[] => (items.length ? [{ type: "Row", gap: 2, wrap: true, children: items }] : []);
+export const buttons = (items: Node[]): Node[] => (items.length ? [{ type: "Row", gap: 2, wrap: true, children: items }] : []);
 export const text = (value: string, said?: WidgetText): Node => ({ type: "Text", value: clip(value, WIDGET_LIMITS.text), ...(said ? i18n({ value: said }) : {}) });
 export const caption = (value: string, said?: WidgetText): Node => ({ type: "Caption", value: clip(value, 160), ...(said ? i18n({ value: said }) : {}) });
 

@@ -69,7 +69,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   admitSpeech?: import("./speech-approvals.ts").AdmitSpeech;
   ownCloudSpeech?: import("../own-cloud-speech.ts").OwnCloudSpeech;
   speechAllowed?(auth: RequestAuth, botId: string, threadId: string): boolean;
-  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>;
+  speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>; speechSingleOwner?(): boolean;
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
     | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;

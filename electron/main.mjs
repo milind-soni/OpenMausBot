@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildErrorPage, desktopViewerErrorPage, showBootFailure } from "./error-pages.mjs";
 import { createRegistryRecovery } from "./registry-recovery.mjs";
-import { startCua, stopCua, registerCuaIpc, requestComputerUse, setCuaStateListener, grantLocalComputer } from "./cua.mjs";
+import { startCua, stopCua, registerCuaIpc, requestComputerUse, setCuaStateListener, grantLocalComputer, macPermissionPromptsDisabled } from "./cua.mjs";
 import { createAndroidDeviceController } from "./android-device.mjs";
 import { finishSpeech, speechBusy, speechMicStatus, speechTurn, startSpeech, stopSpeech } from "./speech.mjs";
 import { createMacEnrollment } from "./speech-enrollment.mjs"; import { promptMacApproval } from "./speech-enrollment-prompt.mjs"; import { installTalk, isTalkPanel, pointAtMenu } from "./talk-main.mjs"; import { createChatBubble, isChatBubble } from "./chat-bubble.mjs";
@@ -91,7 +91,7 @@ import {
 } from "./companion-account-service.mjs";
 import capabilitiesModule from "./capabilities.cjs";
 import environmentsModule from "./environments.cjs";
-import { pairingPageUrl, vouchForPlainHttpServers } from "./server-address.mjs"; import { createServerConnect } from "./server-probe.mjs"; import { extensionIds } from "./extension-grants.mjs"; import { installExtensionLogin } from "./extension-login-host.mjs"; import { createTailnetShare, remotePolicyAllows } from "./tailnet-share.mjs"; import { createPhoneLinkPolicy } from "./phone-link-policy.mjs"; import { checkTailscale, listTailscalePeers } from "./tailscale-check.mjs"; import { DEFAULT_HTTPS_SERVE_PORTS, onTailnet } from "./tailnet.mjs"; import { accountCloudOrigins, checkServer, createServerStatus, installServerStatus } from "./server-status.mjs"; import { installUpdateAll } from "./update-all.mjs"; import { setUpServerInstall } from "./server-install-main.mjs"; import { createAppWindowSizes, installLocalAppWindows, isLocalAppWindow } from "./local-app-windows.mjs"; import { createDesktopAppInstaller, installAppInstall } from "./app-install/ipc.mjs"; import { createAppLaunches } from "./app-launches.mjs";
+import { pairingPageUrl, preparePlainHttpServers } from "./server-address.mjs"; import { createServerConnect } from "./server-probe.mjs"; import { extensionIds } from "./extension-grants.mjs"; import { installExtensionLogin } from "./extension-login-host.mjs"; import { createTailnetShare, remotePolicyAllows } from "./tailnet-share.mjs"; import { createPhoneLinkPolicy } from "./phone-link-policy.mjs"; import { checkTailscale, listTailscalePeers } from "./tailscale-check.mjs"; import { DEFAULT_HTTPS_SERVE_PORTS, onTailnet } from "./tailnet.mjs"; import { accountCloudOrigins, checkServer, createServerStatus, installServerStatus } from "./server-status.mjs"; import { installUpdateAll } from "./update-all.mjs"; import { setUpServerInstall } from "./server-install-main.mjs"; import { createAppWindowSizes, installLocalAppWindows, isLocalAppWindow } from "./local-app-windows.mjs"; import { createDesktopAppInstaller, installAppInstall } from "./app-install/ipc.mjs"; import { createAppLaunches } from "./app-launches.mjs";
 import localOriginModule from "./local-origin.cjs";
 import { buildApplicationMenu } from "./menu.mjs"; import { createServerMenuPlaces } from "./server-menu-places.mjs"; import { createSettingsFile, localPageShown } from "./settings-file.mjs";
 import { createComputerSharing, isHomeFolder, validateSharedFolders } from "./computer-sharing.mjs"; import { isSystemDrive } from "./shared-drives.mjs"; import { installServerLending } from "./server-lending.mjs"; import { ownEnvironmentIds } from "./lent-mcp.mjs";
@@ -1430,7 +1430,7 @@ const screenControl = createScreenControl({ connection: () => cuaReady, remote: 
 let screenAskedAt = -Infinity;
 /** Computer control starts again, as Settings' Retry does, which asks macOS for what it never asked; at most every 10 minutes. */
 function askForScreen(connection) {
-  if (process.platform !== "darwin" || desktopRemoteAccess || !missingPermissions(connection?.reason).length || Date.now() - screenAskedAt < 10 * 60_000) return;
+  if (process.platform !== "darwin" || desktopRemoteAccess || macPermissionPromptsDisabled() || !missingPermissions(connection?.reason).length || Date.now() - screenAskedAt < 10 * 60_000) return;
   screenAskedAt = Date.now();
   void requestComputerUse().catch(error => slog(`computer control: ${error?.message ?? error}`));
 }
@@ -1477,7 +1477,7 @@ function environmentsFile() {
   return path.join(app.getPath("userData"), cloudTarget(process.env).environments);
 }
 
-const environmentsStore = createEnvironmentsFile({ file: environmentsFile, fs, path, log: slog }); vouchForPlainHttpServers(app.commandLine, environmentsStore.read().environments);
+const environmentsStore = createEnvironmentsFile({ file: environmentsFile, fs, path, log: slog }); preparePlainHttpServers(app.commandLine, environmentsStore.read().environments);
 
 function activeOrigin() {
   return activeEnvironment(environmentsState)?.origin ?? rendererOrigin();
@@ -2654,7 +2654,7 @@ async function broadcastDesktopCapabilities() {
 }
 
 setCuaStateListener((connection) => {
-  screenControl.changed(connection);
+  screenControl.changed(connection); talk.syncPermissionPrompts?.();
   cuaReady = Promise.resolve(connection);
   void computerSharing?.screenChanged();
   void broadcastDesktopCapabilities().catch((error) => {

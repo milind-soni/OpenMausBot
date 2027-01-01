@@ -137,7 +137,22 @@ const LOOKALIKE: Record<string, string> = {
   τ: "t", υ: "y", χ: "x", ζ: "z", ϲ: "c",
 };
 // Marks, invisible characters and the Hangul fillers that render blank.
-const UNSEEN = /[\p{M}\p{Cf}\u115f\u1160\u3164\uffa0]/gu;
+const UNSEEN = /[\p{M}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+const SEEN_AS = new Map<string, string>();
+
+/** One character as a reader takes it: "" when it shows nothing, a look-alike as the Latin letter it passes for, any
+ * bracket form as "[" or "]", in lower case. May be several characters. */
+export function seenAs(char: string): string {
+  if (char.codePointAt(0)! < 0x80) return char.toLowerCase();
+  const known = SEEN_AS.get(char);
+  if (known !== undefined) return known;
+  const read = Array.from(char.normalize("NFKD").replace(UNSEEN, "").toLowerCase(), (c) => LOOKALIKE[c] ?? (c.search(OPENER) === 0 ? "[" : CLOSER.test(c) ? "]" : c)).join("");
+  if (SEEN_AS.size >= 10_000) SEEN_AS.clear();
+  SEEN_AS.set(char, read);
+  return read;
+}
+
 const SIGHT = { lead: 16, visible: 128, scanned: 4096 };
 
 function wordsAfter(text: string, from: number, max: number): Array<{ word: string; spaced: boolean }> {
@@ -145,13 +160,11 @@ function wordsAfter(text: string, from: number, max: number): Array<{ word: stri
   let word = "", gap = "";
   for (let i = from, seen = 0, scanned = 0; i < text.length && words.length < max && scanned < SIGHT.scanned &&
     seen < (word || words.length ? SIGHT.visible : SIGHT.lead); scanned += 1) {
-    const code = text.codePointAt(i)!;
-    const char = String.fromCodePoint(code);
+    const char = String.fromCodePoint(text.codePointAt(i)!);
     i += char.length;
-    const read = code < 0x80 ? char.toLowerCase() : char.normalize("NFKD").replace(UNSEEN, "").toLowerCase();
+    const read = seenAs(char);
     if (read) seen += 1;
-    for (const c of read) {
-      const letter = LOOKALIKE[c] ?? c;
+    for (const letter of read) {
       if (/[\p{L}\p{N}]/u.test(letter)) { word += letter; continue; }
       if (!word && !words.length && CLOSER.test(letter)) return words;
       if (word) {

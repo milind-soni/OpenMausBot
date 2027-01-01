@@ -13,6 +13,12 @@ describe("readWidgetText", () => {
     expect(readWidgetText({ label: { key: "suggestion.level.more" } })).toBeUndefined();
   });
 
+  it("keeps the keys of a card about a watched app", () => {
+    const fields = { title: { key: "watch.card.new", params: { app: "Gmail" } } };
+    expect(readWidgetText(fields)).toEqual(fields);
+    expect(readWidgetText({ title: { key: "watch.other" } })).toBeUndefined();
+  });
+
   it("drops any other key, a malformed param, a moment of no known style and nesting past its depth", () => {
     expect(readWidgetText({ value: { key: "settings.title" } })).toBeUndefined();
     expect(readWidgetText({ value: { key: "brief.card.more", params: { count: { x: 1 } } } })).toBeUndefined();

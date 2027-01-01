@@ -97,7 +97,7 @@ const RULES: Record<DeviceSignInProvider, {
     code: /^[A-Z0-9]{4}-[A-Z0-9]{4}$/,
     line: /^To authenticate, visit (\S+) and enter code (\S+)$/,
   },
-  // `@cursor/sdk` 1.5.3's login, as Grok Build's engine prints it.
+  // `@cursor/sdk` 1.7.0's login, as Grok Build's engine prints it.
   grokBuild: { page: cursorLoginPage, code: null, label: /^[^:]*\blink:\s+/i },
   devin: {
     // Devin CLI 3000.18.13 prints "Visit <page> to sign in, then copy the code and paste it below.", on app.devin.ai, or on

@@ -1,76 +1,31 @@
-import { killCliTree, spawnCli } from "./procs.ts";
+import { BrowserClient, type BrowserSpawnSpec } from "./browser-client.ts";
 import { scrubHeldSecrets } from "../shared/redact.ts";
-import { daemonSocketTimeout, pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, verifiedBrowserNavigation, type PageState } from "./browser-tool-shape.ts";
+import { pageAddress, DEFAULT_BROWSER_RESULT_BUDGET, describePageChange, OBSERVE_PAGE_SCRIPT, parsePageState, aroundBrowserRefusal, scrubBrowserResult, shapeBrowserToolResult, slimBrowserToolList, stripHarnessOwnedArguments, timedOutNavigation, navigationResult, type PageState } from "./browser-tool-shape.ts";
+import { actionTarget, PAGE_ACTIONS, prepareTarget, RELAYED_TOOLS, resolveRemoteRole, toolNameOf, withOmbTools, type RelayedToolSpec } from "./browser/agent-actions.ts";
+import { checkOpening, pageCommand, runPageCommand } from "./browser/agent-page.ts";
+import { indexTargets } from "./browser/agent-pointer.ts";
+import { recoverDocument, type AgentCommand } from "./browser/agent-tab.ts";
+import { agentBrowserRef, agentBrowserText, targetRefusal } from "./browser/agent-selector.ts";
 import { BrowserLanes } from "./browser-lane.ts";
 import { PageSizes, type PageSize } from "./browser-page-size.ts";
 import { SECRET_ON_PAGE, SecretHolds, type SecretHold } from "./browser-secret-hold.ts";
 import type { BrowserSteps, StepCall, StepContext } from "./browser-steps.ts";
 import type { RemoteOf } from "./browser-remote.ts";
 import { HARNESS_CALL_BUDGET_MS } from "./harness-budget.ts";
-import { BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, lostCallToolError, recoveredResult, restartedUnderToolError, stillBusyToolError, stuckBrowserToolError } from "./browser-lost-call.ts";
+import { BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED, BROWSER_RESTART_TOOL, TransportError, lostCallToolError, recoveredResult, restartedUnderToolError, stillBusyToolError, stuckBrowserToolError } from "./browser-lost-call.ts";
 import { launchSettingsKey } from "./browser-launch-key.ts";
 import { refusedSlot, SharedToolLists, slotRefusal, type BrowserRoom } from "./browser-room.ts";
 
-export interface BrowserSpawnSpec {
-  command: string;
-  args: string[];
-  env: Record<string, string | undefined>;
-}
+export { browserRuntimeEnv, MAX_RESPONSE_BYTES, type BrowserSpawnSpec } from "./browser-client.ts";
+export { BROWSER_CONTROL_REFUSAL, BROWSER_RESTART_TOOL, TransportError };
+export { BROWSER_HOVER_TOOL, BROWSER_UPLOAD_TOOL } from "./browser/agent-actions.ts";
 
-export const BROWSER_CONTROL_REFUSAL = "Browser tools are paused while a person controls this browser. Wait for them to hand control back; do not try another browser or execution tool.";
-export { BROWSER_RESTART_TOOL };
-const BROWSER_RESTART_TOOL_SPEC = {
-  name: BROWSER_RESTART_TOOL,
-  description: "Close and restart your browser. Use this only when a browser tool says the browser must be restarted, or it stays busy after a call that did not answer. Every open tab is closed and unsaved page state such as form input is lost; sign-ins stay unless it is a temporary browser. Afterwards open the page you need again and check whether the interrupted action already happened before repeating it.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-};
-export const BROWSER_UPLOAD_TOOL = "agent_browser_upload";
-export const BROWSER_HOVER_TOOL = "agent_browser_hover";
-/** agent-browser 0.37.0 offers upload and hover only in its 156-tool "all" profile, so OMB runs these two through the daemon's relay. */
-const RELAYED_TOOL_SPECS = [
-  {
-    name: BROWSER_UPLOAD_TOOL,
-    description: "Put files into a file input (<input type=\"file\">), then submit its form as usual. files are absolute paths of files the person attached to this conversation or files in your own working folder; any other path is refused.",
-    inputSchema: {
-      type: "object", additionalProperties: false, required: ["selector", "files"],
-      properties: {
-        selector: { type: "string", minLength: 1, description: "The file input: an @eN ref from a snapshot, or a CSS selector." },
-        files: { type: "array", minItems: 1, maxItems: 10, items: { type: "string", minLength: 1 }, description: "Absolute paths of the files to put in the input." },
-      },
-    },
-  },
-  {
-    name: BROWSER_HOVER_TOOL,
-    description: "Move the mouse over an element, for menus and tooltips that open on hover.",
-    inputSchema: {
-      type: "object", additionalProperties: false, required: ["selector"],
-      properties: { selector: { type: "string", minLength: 1, description: "An @eN ref from a snapshot, or a CSS selector." } },
-    },
-  },
-];
-type RelayedToolSpec = (typeof RELAYED_TOOL_SPECS)[number];
-const RELAYED_TOOLS: ReadonlyMap<string, RelayedToolSpec> = new Map(RELAYED_TOOL_SPECS.map((spec) => [spec.name, spec]));
 const idleClosedNote = (saves: boolean) => `Your browser sat unused and was closed; this call opened it again. Pages you had open are gone (${saves ? "saved sign-ins are kept" : "it is a temporary browser, so its sign-ins are gone too"}), so open the page you need again before using earlier @eN refs.`;
 const PERSON_RESTARTED = "The person restarted your browser from the Browser panel; this call ran in the fresh browser. Pages you had open are gone, so open the page you need again before using earlier @eN refs, and check whether an interrupted action already happened before repeating it.";
 const LANE_BUSY = "Your previous browser call is still running; wait for it to finish, then call again.";
 /** One bot call, lane wait included, answers within `callBudgetMs`; the engine's action keeps `followUpReserveMs` of it for the reads after. */
 export const BROWSER_CALL_DEFAULTS = { requestTimeoutMs: 120_000, laneWaitMs: 30_000, callBudgetMs: HARNESS_CALL_BUDGET_MS, followUpReserveMs: 15_000 } as const;
 const LATE = Symbol("late");
-
-const PAGE_ACTIONS: ReadonlySet<string> = new Set([
-  "agent_browser_click", "agent_browser_fill", "agent_browser_type", "agent_browser_press",
-  "agent_browser_check", "agent_browser_uncheck", "agent_browser_select", BROWSER_UPLOAD_TOOL, BROWSER_HOVER_TOOL,
-]);
-const MAX_REQUEST_BYTES = 1_048_576;
-const MAX_RESPONSE_BYTES = 16_777_216;
-const HANDSHAKE_TIMEOUT_MS = 10_000;
-const HOST_ENV = ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PATH", "Path", "TMPDIR", "TMP", "TEMP", "SystemRoot", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "LANG", "LC_ALL", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR"];
-
-/** One env for MCP, viewer and cleanup so they share HOME/socket paths: OS plumbing, never provider credentials. */
-export function browserRuntimeEnv(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
-  const env = Object.fromEntries(HOST_ENV.flatMap((key) => process.env[key] === undefined ? [] : [[key, process.env[key]]]));
-  return { ...env, ...overrides };
-}
 
 export function attachesToChrome(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.AGENT_BROWSER_CDP || env.AGENT_BROWSER_AUTO_CONNECT);
@@ -79,8 +34,6 @@ export function attachesToChrome(env: NodeJS.ProcessEnv): boolean {
 export function ownsBrowserViewport(env: NodeJS.ProcessEnv): boolean {
   return env.AGENT_BROWSER_HEADLESS === "1" && !attachesToChrome(env);
 }
-
-export class TransportError extends Error {}
 
 /** One timed browser action (ms), logged with OMB_BROWSER_TIMING=1; `inFlight` is this session's work already running. */
 export interface BrowserTiming {
@@ -109,6 +62,11 @@ export function formatBrowserTiming(timing: BrowserTiming): string {
   return parts.join(" ");
 }
 
+function hasVisibleRef(part: unknown): boolean {
+  const item = part as { type?: unknown; text?: unknown } | null;
+  return item?.type === "text" && typeof item.text === "string" && /\bref=e\d+\]/u.test(item.text);
+}
+
 function resultChars(result: unknown): number {
   const content = (result as { content?: unknown } | null)?.content;
   if (!Array.isArray(content)) return 0;
@@ -123,168 +81,6 @@ function resultChars(result: unknown): number {
 /** The engine answered with a failure (marked `settled: true`): nothing is left running, so no restart is needed. */
 export function isSettledBrowserFailure(error: unknown): boolean {
   return (error as { settled?: unknown } | null)?.settled === true;
-}
-type Pending = { resolve: (result: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
-
-/** Neither the child's stderr nor its environment is ever returned to the agent. */
-class BrowserClient {
-  readonly child: ReturnType<typeof spawnCli>;
-  readonly ready: Promise<void>;
-  private pending = new Map<number, Pending>();
-  private buffer = Buffer.alloc(0);
-  private nextId = 1;
-  private stopped = false;
-  private idleTimer?: NodeJS.Timeout;
-  private stoppedPromise?: Promise<void>;
-  private requestTimeoutMs: number;
-  private idleMs: number;
-  private maxPending: number;
-  private onClose: () => void;
-  private onRequestTimeout: (params: unknown) => void;
-
-  constructor(
-    spec: BrowserSpawnSpec,
-    requestTimeoutMs: number,
-    idleMs: number,
-    maxPending: number,
-    onClose: () => void,
-    onRequestTimeout: (params: unknown) => void,
-  ) {
-    this.requestTimeoutMs = requestTimeoutMs;
-    this.idleMs = idleMs;
-    this.maxPending = maxPending;
-    this.onClose = onClose;
-    this.onRequestTimeout = onRequestTimeout;
-    this.child = spawnCli(spec.command, spec.args, {
-      env: browserRuntimeEnv(spec.env), stdio: ["pipe", "pipe", "pipe"], shell: false, botWork: true,
-    });
-    this.child.stderr.resume();
-    this.child.stdout.on("data", (chunk: Buffer) => this.read(chunk));
-    this.child.stdin.on("error", () => { void this.stop(new TransportError("Browser connection closed.")); });
-    this.child.on("error", () => { void this.stop(new TransportError("Could not start the browser engine.")); });
-    this.child.on("close", () => { void this.stop(new TransportError("Browser connection closed.")); });
-    this.ready = this.rpc("initialize", {
-      protocolVersion: "2024-11-05", capabilities: {},
-      clientInfo: { name: "openmausbot-browser", version: "1" },
-    }, Math.max(this.requestTimeoutMs, HANDSHAKE_TIMEOUT_MS)).then((result) => {
-      if (!result || typeof result !== "object" || !("protocolVersion" in result)) {
-        throw new TransportError("Browser engine returned an invalid handshake.");
-      }
-      this.write({ jsonrpc: "2.0", method: "notifications/initialized" });
-    }).catch((error: unknown) => {
-      void this.stop(error instanceof Error ? error : new TransportError("Browser handshake failed."));
-      throw error;
-    });
-  }
-
-  private read(chunk: Buffer): void {
-    if (this.stopped) return;
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    let newline: number;
-    while ((newline = this.buffer.indexOf(10)) !== -1) {
-      if (newline > MAX_RESPONSE_BYTES) {
-        void this.stop(new TransportError("Browser response exceeded the size limit."));
-        return;
-      }
-      const line = this.buffer.subarray(0, newline).toString("utf8");
-      this.buffer = this.buffer.subarray(newline + 1);
-      if (!line.trim()) continue;
-      let message: { id?: number; result?: unknown; error?: { message?: string } };
-      try {
-        message = JSON.parse(line);
-        if (!message || typeof message !== "object" || Array.isArray(message)) throw new Error();
-      } catch {
-        void this.stop(new TransportError("Browser engine returned invalid JSON."));
-        return;
-      }
-      const pending = typeof message.id === "number" ? this.pending.get(message.id) : undefined;
-      if (!pending) continue;
-      this.pending.delete(message.id!);
-      clearTimeout(pending.timer);
-      if (message.error) pending.reject(new Error(message.error.message || "Browser request failed."));
-      else if (daemonSocketTimeout(message.result)) pending.reject(new TransportError("Browser daemon connection timed out."));
-      else if (Object.hasOwn(message, "result")) pending.resolve(message.result);
-      else pending.reject(new TransportError("Browser response has no result."));
-      this.armIdle();
-    }
-    if (this.buffer.length > MAX_RESPONSE_BYTES) {
-      void this.stop(new TransportError("Browser response exceeded the size limit."));
-    }
-  }
-
-  private write(message: unknown): void {
-    if (this.stopped) throw new TransportError("Browser connection closed.");
-    this.child.stdin.write(`${JSON.stringify(message)}\n`, (error) => {
-      if (error) void this.stop(new TransportError("Browser connection closed."));
-    });
-  }
-
-  rpc(method: string, params: unknown, timeoutMs: number = this.requestTimeoutMs): Promise<unknown> {
-    if (this.stopped) return Promise.reject(new TransportError("Browser connection closed."));
-    if (this.pending.size >= this.maxPending) return Promise.reject(new Error("Too many pending browser requests. Try again when the current action finishes."));
-    const id = this.nextId++;
-    const message = { jsonrpc: "2.0", id, method, params };
-    if (Buffer.byteLength(JSON.stringify(message)) > MAX_REQUEST_BYTES) return Promise.reject(new Error("Browser request exceeded the size limit."));
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        // Seal the gate synchronously, before stop(): the rejection can surface through the ready handshake, outside agentRpc's classifier.
-        this.onRequestTimeout(params);
-        void this.stop(new TransportError("Browser request timed out; restart the browser before taking control."));
-      }, timeoutMs);
-      timer.unref();
-      this.pending.set(id, { resolve, reject, timer });
-      try { this.write(message); }
-      catch { void this.stop(new TransportError("Browser connection closed.")); }
-    });
-  }
-
-  private armIdle(): void {
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    if (!this.stopped && this.pending.size === 0) {
-      this.idleTimer = setTimeout(() => { void this.stop(undefined, "transport"); }, this.idleMs);
-      this.idleTimer.unref();
-    }
-  }
-
-  /** agent-browser's MCP loop exits on stdin EOF and leaves the daemon; Windows taskkill /T would kill that profile's Chrome too. */
-  private retireTransport(): Promise<void> {
-    return new Promise((resolve) => {
-      const finish = () => {
-        clearTimeout(timer);
-        this.child.off("exit", finish);
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        try { this.child.kill("SIGKILL"); } catch {}
-        finish();
-      }, 1_000);
-      this.child.once("exit", finish);
-      if (this.child.exitCode !== null || this.child.signalCode !== null) finish();
-      else this.child.stdin.end();
-    });
-  }
-
-  stop(error = new TransportError("Browser connection closed."), scope: "transport" | "tree" = "tree"): Promise<void> {
-    if (this.stoppedPromise) return this.stoppedPromise;
-    this.stopped = true;
-    if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.buffer = Buffer.alloc(0);
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(error);
-    }
-    this.pending.clear();
-    this.onClose();
-    this.stoppedPromise = scope === "transport" ? this.retireTransport() : killCliTree(this.child, 1_000).then((stopped) => {
-      if (stopped) return;
-      try {
-        if (process.platform !== "win32" && this.child.pid) process.kill(-this.child.pid, "SIGKILL");
-        else this.child.kill("SIGKILL");
-      } catch {}
-    });
-    return this.stoppedPromise;
-  }
 }
 
 export type ApplyViewport = (spec: BrowserSpawnSpec, size: PageSize) => Promise<unknown>;
@@ -309,6 +105,7 @@ interface Gate {
   dispatched: number;
   humans: number;
   uncertain: boolean;
+  remoteRefsInvalid?: boolean;
   /** Null when a person left the uncertainty behind: only a restart clears that. */
   lostCall: string | null;
   closing: boolean;
@@ -331,7 +128,7 @@ type ClientEntry = { key: string; client: BrowserClient };
 export type CloseBrowser = (session: string, spec: BrowserSpawnSpec) => Promise<boolean>;
 /** Sends one command to the session's running agent-browser daemon. Throws TransportError when it does not answer in time. */
 export type RelayCommand = (spec: BrowserSpawnSpec, session: string, command: Record<string, unknown>, timeoutMs: number) =>
-  Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string }>;
+  Promise<{ success: boolean; data: Record<string, unknown> | null; error?: string; warning?: string; code?: string }>;
 
 export class BrowserRuntime {
   private gates = new Map<string, Gate>();
@@ -345,7 +142,7 @@ export class BrowserRuntime {
   private room?: BrowserRoom;
   private listings = new SharedToolLists();
   private relayCommand?: RelayCommand; private remote?: RemoteOf;
-  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan">>;
+  private steps?: Pick<BrowserSteps, "before" | "after" | "signIn" | "note" | "forget" | "recentFrame" | "personTook"> & Partial<Pick<BrowserSteps, "planned" | "plan" | "endPlan" | "observePage" | "refs" | "captureRefs">>;
   private lanes = new BrowserLanes();
   /** The page size people's views want; the agent-browser live view sets it, and every bot call applies it first. */
   readonly pageSizes = new PageSizes({
@@ -538,13 +335,28 @@ export class BrowserRuntime {
       phases.launchMs = performance.now() - launchStarted;
       let remote = method === "tools/call" ? this.remote?.(session) ?? null : null; // where the session's browser opened (browser-remote.ts)
       const callTool = (name: string, toolArgs: unknown, timeoutMs: number) => remote ? remote.tool(name, (toolArgs && typeof toolArgs === "object" ? toolArgs : {}) as Record<string, unknown>, timeoutMs) : entry.client.rpc("tools/call", { name, arguments: toolArgs }, timeoutMs);
+      let indexLifetime: AbortController | undefined;
       try {
         const pageUrl = () => callTool("agent_browser_get_url", {}, Math.max(1, Math.min(followUpMs(), 5_000)))
           .then(pageAddress, (error: unknown) => { if (error instanceof TransportError) throw error; return ""; });
         if (toolName === "agent_browser_eval" && await this.holds.refuses(session, pageUrl)) return { isError: true, content: [{ type: "text", text: SECRET_ON_PAGE }] };
         // Launch and session parameters OMB owns never reach the engine from a call.
-        const request = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
+        const pageAction = method === "tools/call" && toolName !== undefined && PAGE_ACTIONS.has(toolName);
+        const stripped = method === "tools/call" ? this.pageSizes.callArguments(session, stripHarnessOwnedArguments(params)) : params;
+        const request = pageAction ? actionTarget(stripped) : stripped;
         const args = (request as { arguments?: unknown } | null)?.arguments;
+        if (remote && gate.remoteRefsInvalid && agentBrowserRef((args as { selector?: unknown } | null)?.selector)) {
+          return targetRefusal(null, "The role lookup changed the browser's references. Take a fresh snapshot and use its new ref.");
+        }
+        if (remote && pageAction && args && typeof args === "object") {
+          const engine = remote;
+          const refused = await resolveRemoteRole(toolName, args as Record<string, unknown>, body => {
+            gate.remoteRefsInvalid = true;
+            this.steps?.refs?.(session).clear();
+            return engine.command(body, Math.max(1, Math.min(followUpMs(), 5_000)));
+          });
+          if (refused) return refused;
+        }
         const call: StepCall | null = this.steps && method === "tools/call" && toolName !== undefined ? {
           session, spec, tool: toolName, args: args && typeof args === "object" ? args as Record<string, unknown> : {}, ctx,
           stopped: () => gate.owner !== null || gate.uncertain || gate.closing,
@@ -552,14 +364,15 @@ export class BrowserRuntime {
           resize: () => this.pageSizes.again(session),
         } : null;
         if (call && remote && this.steps!.plan && this.steps!.planned?.(call)) remote = await this.steps!.plan(call, remote, () => { beforeDispatch?.(); if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL); dispatched = true; gate.dispatched++; }, Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs))); // one request, dispatched as it goes out (browser-plan.ts)
-        const stepsStarted = performance.now();
-        const stepState = call ? await this.steps!.before(call) : null;
-        phases.stepsMs = performance.now() - stepsStarted;
         // Read with eval, not a snapshot: agent-browser's snapshot renumbers every @eN ref the model holds.
         const observePage = async (): Promise<PageState | null> => {
           if (followUpMs() <= 0) return null;
           const observeStarted = performance.now();
           try {
+            if (call && !remote && this.steps?.observePage) {
+              const page = await this.steps.observePage(call, Math.min(5_000, followUpMs()));
+              if (page || call.stopped() || followUpMs() <= 0) return page;
+            }
             return parsePageState(await callTool("agent_browser_eval", { script: OBSERVE_PAGE_SCRIPT, timeoutMs: 5_000 }, followUpMs()));
           } catch (error) {
             if (error instanceof TransportError) throw error;
@@ -568,19 +381,90 @@ export class BrowserRuntime {
             phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
           }
         };
+        const stepsStarted = performance.now();
+        const canObserveEarly = pageAction && call && !remote && this.steps?.observePage && !call.ctx?.record;
+        const [stepState, observed] = await Promise.all([
+          call ? this.steps!.before(call) : null,
+          canObserveEarly ? observePage() : null,
+        ]);
+        phases.stepsMs = performance.now() - stepsStarted;
+        const pointerIndex = (firstReply?: () => void) => {
+          const relay = this.relayCommand;
+          if (!call || call.stopped() || !this.steps?.refs || !relay || remote || !ownsBrowserViewport(spec.env) || followUpMs() <= 0) return;
+          indexLifetime?.abort();
+          indexLifetime = new AbortController();
+          const command: AgentCommand = body => {
+            const reply = relay(spec, session, body, Math.max(1, Math.min(1_000, followUpMs())));
+            if (firstReply) void reply.then(firstReply, firstReply);
+            return reply;
+          };
+          return indexTargets(command, indexLifetime.signal).catch(() => undefined);
+        };
+        const beginSnapshot = async () => {
+          let index: ReturnType<typeof pointerIndex>;
+          // agent-browser 0.45 can queue small setup reads behind a snapshot on another relay socket.
+          await new Promise<void>(resolve => {
+            const timer = setTimeout(resolve, 8);
+            const ready = () => { clearTimeout(timer); resolve(); };
+            index = pointerIndex(ready);
+            if (!index) ready();
+          });
+          return { index };
+        };
+        let anchors: ReturnType<typeof pointerIndex>;
+        const capture = (view: unknown, index: ReturnType<typeof pointerIndex>) =>
+          call && index ? this.steps?.captureRefs?.(call, view, index) : undefined;
+        let captured: Awaited<ReturnType<typeof capture>>;
         let before: PageState | null = null;
-        if (method === "tools/call" && toolName !== undefined && PAGE_ACTIONS.has(toolName)) {
-          before = await observePage();
-          beforeDispatch?.();
-          if (!dispatched && this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+        let prepared: unknown;
+        let engineStarted = performance.now();
+        if (toolName === "agent_browser_snapshot" && stepState?.aliveBefore) {
+          anchors = (await beginSnapshot()).index;
         }
-        const engineStarted = performance.now();
-        if (method === "tools/call" && !dispatched) { dispatched = true; gate.dispatched++; }
+        if (pageAction) {
+          before = canObserveEarly ? observed : await observePage();
+          engineStarted = performance.now();
+          beforeDispatch?.();
+          if (!dispatched && gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (!dispatched && (remote || this.relayCommand)) {
+            const command: AgentCommand = (body) => {
+              const timeout = Math.max(1, Math.min(5_000, followUpMs()));
+              return remote ? remote.callCommand(body, timeout) : this.relayCommand!(spec, session, body, timeout);
+            };
+            const local = !remote && ownsBrowserViewport(spec.env);
+            const given = args && typeof args === "object" ? args as Record<string, unknown> : {};
+            const refs = local ? this.steps?.refs?.(session) : undefined;
+            const raw = (stripped as { arguments?: Record<string, unknown> } | null)?.arguments?.selector;
+            const label = local && typeof raw === "string" ? agentBrowserText(raw) : null;
+            const targetResult = await prepareTarget(toolName, given, command, local ? before?.url : undefined, refs, label, () => {
+              beforeDispatch?.();
+              if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+              if (gate.uncertain || gate.closing || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+              if (!dispatched) { dispatched = true; gate.dispatched++; }
+            });
+            if (stepState && targetResult && !("isError" in targetResult)) stepState.disabled = false;
+            prepared = targetResult;
+            beforeDispatch?.();
+            if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          }
+        }
+        if (method === "tools/call" && !dispatched && !prepared) {
+          beforeDispatch?.();
+          if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (gate.uncertain || gate.closing || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+          dispatched = true;
+          gate.dispatched++;
+        }
         const engineTimeoutMs = Math.max(1, Math.min(this.options.requestTimeoutMs, deadline - Date.now() - this.options.followUpReserveMs));
         const relayed = method === "tools/call" && toolName !== undefined ? RELAYED_TOOLS.get(toolName) : undefined;
-        let result = relayed
+        const relay = this.relayCommand;
+        const pageRelay = stepState?.aliveBefore && !remote && ownsBrowserViewport(spec.env) && spec.env.AGENT_BROWSER_NO_WEBMCP === "1"
+          ? relay?.bind(null, spec, session) : undefined;
+        const page = pageRelay && pageCommand(toolName, args);
+        if (page && pageRelay) prepared = await runPageCommand(pageRelay, page, engineTimeoutMs);
+        let result = prepared ?? (relayed
           ? await this.relayTool(session, spec, relayed, args, engineTimeoutMs, remote)
-          : remote && toolName !== undefined ? await callTool(toolName, args, engineTimeoutMs) : await entry.client.rpc(method, request, engineTimeoutMs);
+          : remote && toolName !== undefined ? await callTool(toolName, args, engineTimeoutMs) : await entry.client.rpc(method, request, engineTimeoutMs));
         phases.engineMs = performance.now() - engineStarted;
         beforeDispatch?.();
         if (method === "tools/list") {
@@ -596,42 +480,97 @@ export class BrowserRuntime {
             result = { ...action, content: [...(Array.isArray(action.content) ? action.content : []), change] };
           }
         }
+        const snapshot = page && pageRelay ? async () => {
+          const { index } = await beginSnapshot();
+          beforeDispatch?.();
+          if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+          if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+          const view = await runPageCommand(pageRelay, { action: "snapshot", compact: true, interactive: true }, followUpMs());
+          const targets = await capture(view, index);
+          return { view, targets };
+        } : undefined;
+        let incompleteUrl: string | undefined;
+        let recoveredView: unknown;
+        if (call?.tool === "agent_browser_open" && relay && !remote && ownsBrowserViewport(spec.env)) {
+          const timeout = timedOutNavigation(args, result, performance.timeOrigin + engineStarted);
+          const current = () => !call.stopped() && gate.restarts === restarts && followUpMs() > 0 && call.alive();
+          if (timeout && current()) {
+            const command: AgentCommand = body => relay(spec, session, body, Math.max(1, Math.min(timeout.stalled ? 5_000 : 2_000, followUpMs())));
+            try {
+              let recoveredRefs: typeof captured;
+              const recovered = await recoverDocument(command, timeout, current, followUpMs, async () => {
+                const started = performance.now();
+                if (snapshot) {
+                  const first = await snapshot();
+                  recoveredView = first.view;
+                  recoveredRefs = first.targets;
+                } else {
+                  const index = pointerIndex();
+                  recoveredView = await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+                  recoveredRefs = await capture(recoveredView, index);
+                }
+                phases.observeMs = performance.now() - started;
+              });
+              if (recovered) {
+                incompleteUrl = timeout.url;
+                captured = recoveredRefs;
+              }
+            } catch (error) {
+              if (error instanceof TransportError || (error instanceof Error && [BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED].includes(error.message))) throw error;
+            }
+            phases.engineMs = performance.now() - engineStarted - (phases.observeMs ?? 0);
+          }
+        }
         if (toolName === "agent_browser_open" && result && typeof result === "object" &&
-            (result as { isError?: boolean }).isError !== true) {
+            (incompleteUrl || (result as { isError?: boolean }).isError !== true)) {
           beforeDispatch?.();
           if (this.gate(session).owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
           let observation: unknown;
           const observeStarted = performance.now();
           try {
-            observation = followUpMs() <= 0 ? { isError: true, content: [] } : await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+            if (incompleteUrl) observation = recoveredView;
+            else if (followUpMs() <= 0) observation = { isError: true, content: [] };
+            else if (snapshot) {
+              const first = await snapshot();
+              const remaining = () => call?.alive() && !call.stopped() ? followUpMs() : 0;
+              const review = await first.targets?.review(checkOpening(first.view, remaining)).catch(() => undefined);
+              if (review === "loading") {
+                observation = { isError: true, content: [{ type: "text", text: "The page is still loading. Wait for it to finish and take a new snapshot." }] };
+              } else if (review === "refresh") {
+                beforeDispatch?.();
+                if (gate.owner !== null) throw new Error(BROWSER_CONTROL_REFUSAL);
+                if (call?.stopped() || followUpMs() <= 0) throw new Error(BROWSER_INTERRUPTED);
+                const updated = await snapshot();
+                observation = updated.view;
+                captured = updated.targets;
+              } else {
+                observation = first.view;
+                captured = first.targets;
+              }
+            } else {
+              anchors = pointerIndex();
+              observation = await callTool("agent_browser_snapshot", { compact: true }, followUpMs());
+            }
           } catch (error) {
-            if (error instanceof TransportError) throw error;
+            if (error instanceof TransportError || (error instanceof Error && [BROWSER_CONTROL_REFUSAL, BROWSER_INTERRUPTED].includes(error.message))) throw error;
             observation = { isError: true, content: [] };
           } finally {
             phases.observeMs = (phases.observeMs ?? 0) + performance.now() - observeStarted;
           }
           beforeDispatch?.();
-          const navigation = result as { content?: unknown[]; structuredContent?: unknown };
-          const page = observation as { content?: unknown[]; isError?: boolean } | null;
-          const observed = verifiedBrowserNavigation(args, observation);
-          result = {
-            content: [
-              ...(Array.isArray(navigation.content) ? navigation.content : []),
-              { type: "text", text: !observed
-                ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
-                : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
-              ...(Array.isArray(page?.content) ? page.content : []),
-            ],
-            ...(navigation.structuredContent !== undefined ? { structuredContent: navigation.structuredContent } : {}),
-            ...(!observed ? { isError: true } : {}),
-          };
+          result = navigationResult(args, result, observation, incompleteUrl);
         }
         const afterStarted = performance.now();
-        const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs) : null;
+        if (anchors) captured = await capture(result, anchors);
+        const extra = call && stepState ? await this.steps!.after(call, result, stepState, phases.engineMs, captured?.refs) : null;
         phases.stepsMs = (phases.stepsMs ?? 0) + performance.now() - afterStarted;
         beforeDispatch?.();
-        const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[] };
+        const shaped = shapeBrowserToolResult(result, { toolName, budget: this.options.resultBudget }) as { content?: unknown[]; isError?: boolean };
         const final = extra?.parts.length && Array.isArray(shaped?.content) ? { ...shaped, content: [...shaped.content, ...extra.parts], ...(extra.failed ? { isError: true } : {}) } : shaped;
+        if (remote && gate.remoteRefsInvalid && (toolName === "agent_browser_snapshot" || toolName === "agent_browser_open") &&
+            !gate.uncertain && !final?.isError && Array.isArray(shaped?.content) && shaped.content.some(hasVisibleRef)) {
+          delete gate.remoteRefsInvalid;
+        }
         phases.chars = resultChars(final);
         return final;
       }
@@ -643,7 +582,11 @@ export class BrowserRuntime {
         }
         throw error;
       }
-      finally { if (dispatched) gate.dispatched--; this.steps?.endPlan?.(session); }
+      finally {
+        indexLifetime?.abort();
+        if (dispatched) gate.dispatched--;
+        this.steps?.endPlan?.(session);
+      }
     };
     if (method !== "tools/call") return this.listings.get(spec, invoke, () => this.sameLaunch(session, spec));
     try {
@@ -971,16 +914,4 @@ export class BrowserRuntime {
   async closeAll(): Promise<void> {
     await Promise.all([...new Set([...this.clients.keys(), ...this.gates.keys(), ...this.holds.sessions()])].map((session) => this.close(session)));
   }
-}
-
-function toolNameOf(params: unknown): string | undefined {
-  const name = (params as { name?: unknown } | null)?.name;
-  return typeof name === "string" ? name : undefined;
-}
-
-function withOmbTools(result: unknown): unknown {
-  if (!result || typeof result !== "object" || !Array.isArray((result as { tools?: unknown }).tools)) return result;
-  const own = [...RELAYED_TOOL_SPECS, BROWSER_RESTART_TOOL_SPEC];
-  const tools = ((result as { tools: unknown[] }).tools).filter((tool) => !own.some((spec) => spec.name === (tool as { name?: unknown } | null)?.name));
-  return { ...result, tools: [...tools, ...own] };
 }

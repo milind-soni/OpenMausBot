@@ -36,6 +36,7 @@ export interface FakePage {
   index: number;
   openerId?: string;
   focused: number | null;
+  allSelected?: boolean;
   /** Emulation.setDeviceMetricsOverride's size, which the page then reports instead of its window's. */
   emulated?: { width: number; height: number } | null;
   /** A window resize landed after the emulation: the page is drawn at its window's size, and still reports the emulated one. */
@@ -166,6 +167,7 @@ export class FakeChrome implements CdpTransport {
     page.elements = document.elements;
     page.loaderId = `L${this.#next++}`;
     page.focused = null;
+    page.allSelected = false;
     if (push) {
       page.history = [...page.history.slice(0, page.index + 1), url];
       page.index = page.history.length - 1;
@@ -273,6 +275,7 @@ export class FakeChrome implements CdpTransport {
     if (expression === "devicePixelRatio") return this.dpr;
     if (expression === "document.readyState") return "complete";
     if (expression === "document.title") return page.title;
+    if (expression === "globalThis[Symbol.for('omb.edit.guard')]?.()") return page.focused === null || page.allSelected;
     if (expression.startsWith("({ url: location.href")) return { url: page.url, title: page.title, text: page.text };
     if (expression.includes("document.body.innerText") && expression.includes(".slice(")) return page.text;
     if (expression.includes("__ombTakeCopy")) return "";
@@ -362,7 +365,7 @@ export class FakeChrome implements CdpTransport {
       case "Runtime.callFunctionOn": {
         const fn = String(params.functionDeclaration);
         const args = (params.arguments as Array<{ value?: unknown }> | undefined) ?? [];
-        if (fn.includes("querySelectorAll(css)") || fn.includes("createTreeWalker")) {
+        if (typeof params.executionContextId === "number" && (fn.includes("querySelectorAll(css)") || fn.includes("createTreeWalker"))) {
           const wanted = String(args[0]?.value ?? "");
           const found = page.elements.map((element, i) => ({ element, i })).filter(({ element }) => (fn.includes("createTreeWalker") ? element.name.toLowerCase().includes(wanted.toLowerCase()) : element.selector === wanted));
           return found.length === 1 ? { result: { type: "object", objectId: `node-${found[0]!.i + 1}` } } : { result: { type: "number", value: found.length } };
@@ -388,6 +391,7 @@ export class FakeChrome implements CdpTransport {
       }
       case "DOM.focus":
         page.focused = Number(params.backendNodeId) - 1;
+        page.allSelected = false;
         return {};
       case "Accessibility.getFullAXTree":
         return {
@@ -405,12 +409,16 @@ export class FakeChrome implements CdpTransport {
       }
       case "Input.insertText": {
         const element = page.focused === null ? undefined : page.elements[page.focused];
-        if (element?.editable) element.value = `${element.value ?? ""}${String(params.text)}`;
+        if (element?.editable) element.value = `${page.allSelected ? "" : element.value ?? ""}${String(params.text)}`;
+        page.allSelected = false;
         return {};
       }
       case "Input.dispatchKeyEvent": {
         const element = page.focused === null ? undefined : page.elements[page.focused];
-        if (element?.editable && params.type === "keyDown" && params.key === "Backspace") element.value = "";
+        if (element?.editable && params.type === "keyDown" && params.key === "Backspace") {
+          element.value = "";
+          page.allSelected = false;
+        }
         if (element?.editable && params.type === "keyDown" && typeof params.text === "string" && params.text.length === 1 && params.text !== "\r") element.value = `${element.value ?? ""}${params.text}`;
         return {};
       }
@@ -422,8 +430,22 @@ export class FakeChrome implements CdpTransport {
   #call(page: FakePage, fn: string, objectId: string, args: Array<{ value?: unknown }>): unknown {
     const index = Number(objectId.replace("node-", "")) - 1;
     const element = page.elements[index];
-    if (fn.includes("wantEnabled")) return { disabled: false, covering: null };
+    if (fn.includes("wantEnabled")) {
+      if (!element?.box) return { problem: "hidden" };
+      const [left, top, width, height] = element.box;
+      const point = { x: left + width / 2, y: top + height / 2 };
+      if (args[1]?.value && this.#elementAt(page, point.x, point.y) !== index) return { problem: "covered", covering: "another element" };
+      const preferred = args[4]?.value as { x: number; y: number } | null;
+      const armed = Boolean(args[5]?.value) && (!args[0]?.value || (preferred?.x === point.x && preferred.y === point.y));
+      return { points: [point], name: element.name, role: element.role, armed, ...this.viewport };
+    }
     if (fn.includes("nonText") && fn.includes("contenteditable")) return element?.editable ? { kind: "text" } : null;
+    if (fn.includes("this.select()") && fn.includes("omb.edit.guard")) {
+      if (!element?.editable) return false;
+      page.focused = index;
+      page.allSelected = true;
+      return "ready";
+    }
     if (fn.includes("root.activeElement")) return page.focused === index;
     if (fn.includes("innerText ?? this.textContent")) return element ? element.value ?? element.name : "";
     if (fn.includes("getComputedStyle")) return args.map(() => [false, null]);

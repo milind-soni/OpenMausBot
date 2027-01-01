@@ -68,7 +68,6 @@ ipcRenderer.on("app:open-settings", (_event, section) => {
 // The full bridge goes only to the local server's UI; a remote page gets the safe subset, and main enforces the same rule.
 const localOrigin = process.argv.find((arg) => arg.startsWith("--omb-local-origin="))?.slice("--omb-local-origin=".length) ?? null;
 const isLocalPage = !localOrigin || location.origin === localOrigin;
-
 // The look of the page beside the window's rail, kept for the rail's page if it listens after main told it.
 const railLookOf = (look) => (look && typeof look === "object" && typeof look.skin === "string" ? look : null);
 let railLook = null;
@@ -206,7 +205,6 @@ if ((isLocalPage || pointCloud) && !desktopRemoteClient && (process.platform ===
     } catch (error) { stop(error); }
   });
 }
-
 const remoteKeys = isLocalPage ? REMOTE_SAFE : new Set([
   ...REMOTE_SAFE,
   ...(!pointCloud && !desktopRemoteClient && process.platform === "darwin" && mainConfirms("point-and-ask:picker") ? ["pointAndAsk", "onChatLink"] : []),
@@ -453,6 +451,8 @@ const bridge = {
     enable: () => ipcRenderer.invoke("cua:linux-enable"),
     disable: () => ipcRenderer.invoke("cua:linux-disable"),
     retry: () => ipcRenderer.invoke("cua:linux-retry"),
+    permissionPrompts: () => ipcRenderer.invoke("cua:permission-prompts-get"),
+    setPermissionPromptsDisabled: (disabled) => ipcRenderer.invoke("cua:permission-prompts-set", disabled === true),
   },
   /** Arms exactly one display-media request from the current renderer frame. */
   beginScreenPreviewIntent: () => ipcRenderer.sendSync("screen:preview-intent"),

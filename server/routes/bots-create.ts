@@ -239,7 +239,12 @@ export function createBotCreateRoutes(deps: BotCreateRouteDeps): RouteHandler {
       if (body.modelSelection === undefined) {
         selection = await defaultSelection();
       } else {
-        const checked = checkedModelSelection(body.modelSelection, undefined, body.requireAvailableModel === true);
+        let checked = checkedModelSelection(body.modelSelection, undefined, body.requireAvailableModel === true);
+        if (!checked.ok && body.requireAvailableModel === true) {
+          // The app sends back the default it was offered, which can name a model its engine stands another in for.
+          const asIs = checkedModelSelection(body.modelSelection), offered = asIs.ok ? await defaultSelection() : undefined;
+          if (asIs.ok && asIs.selection.instanceId === offered?.instanceId && asIs.selection.model === offered.model) checked = asIs;
+        }
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));
         selection = checked.selection;
       }

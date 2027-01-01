@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "@/state/store";
-import { nowSteps, quietText, silenceText, stepLabel } from "./now-steps";
+import { nowSteps, quietText, silenceText, stepLabel, stillRunningText } from "./now-steps";
 
 describe("a turn that has gone silent", () => {
   it("says nothing for the first two minutes, then counts minutes and hours", () => {
@@ -72,5 +72,10 @@ describe("a long step's sign of life", () => {
     expect(quietText({ kind: "busy" }, at)).toBe("busy, no output yet");
     expect(quietText({ kind: "idle" }, at)).toBe("idle, no output yet");
     expect(quietText(undefined, at)).toBeUndefined();
+  });
+
+  it("counts the minutes and hours a call has been running", () => {
+    expect(stillRunningText(0, 10 * 60_000 + 59_000)).toBe("still running, 10 min");
+    expect(stillRunningText(0, 125 * 60_000)).toBe("still running, 2 h");
   });
 });

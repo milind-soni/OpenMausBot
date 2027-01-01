@@ -42,7 +42,7 @@ const descriptor = (fields: object) => ({ ok: true, json: async () => ({ environ
 
 it("tells a signed-out visitor of an unnamed server no host name, version or OS", async () => {
   // What the server sends a visitor not signed in: an unnamed server's label is "", and no platform.
-  const fetch = vi.fn().mockResolvedValue(descriptor({ label: "" }));
+  const fetch = vi.fn().mockResolvedValue(descriptor({ label: "", capabilities: { remoteSessions: true, selfUpdate: "operator", emailSignIn: false } }));
   vi.stubGlobal("fetch", fetch);
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
   await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
@@ -77,10 +77,49 @@ it.each([
 });
 
 it("says the version and OS, as before, when the server sends them", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box", platform: "linux" })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box", platform: "linux", capabilities: { remoteSessions: true, selfUpdate: "operator", emailSignIn: false } })));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
   await vi.waitFor(() => expect(host.textContent).toContain("Version 0.1.200 on linux."));
   expect(host.querySelector("h1")?.textContent).toBe("Connect to studio-box");
+});
+
+it("a server that lets people in by email opens on that, with no code form beside it", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box" })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  expect(host.querySelector("form")?.parentElement?.className, "kept out of sight until the server says what it is").toContain("invisible");
+  await vi.waitFor(() => expect(host.querySelector("h1")?.textContent).toBe("Sign in to studio-box"));
+  expect(host.querySelector("form")?.parentElement?.className).not.toContain("invisible");
+  expect(host.querySelector("#signin-email")).not.toBeNull();
+  expect(host.querySelector("#pair-code")).toBeNull();
+  expect(host.textContent).not.toContain("Have a pairing code instead?");
+  expect(host.textContent).not.toContain("No code?");
+  expect(host.textContent).not.toContain("npx openmausbot pair");
+});
+
+it("the app's own page keeps the code first, with the email beside it, and each reaches the other", async () => {
+  (window as { ogb?: unknown }).ogb = { app: { version: "1", ownPage: true } };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(descriptor({ label: "studio-box" })));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  await vi.waitFor(() => expect(host.querySelector("#pair-code")).not.toBeNull());
+  const link = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === text);
+  await vi.waitFor(() => expect(link("Sign in with email")).toBeDefined());
+  expect(host.textContent).toContain("No code?");
+  link("Sign in with email")!.click();
+  await vi.waitFor(() => expect(host.querySelector("#signin-email")).not.toBeNull());
+  link("Have a pairing code instead?")!.click();
+  await vi.waitFor(() => expect(host.querySelector("#pair-code")).not.toBeNull());
+});
+
+it("a server that cannot say what it is opens on the code", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false }));
+  flushSync(() => root.render(createElement(PairPage, { initialCode: null })));
+  await vi.waitFor(() => {
+    const input = host.querySelector("#pair-code");
+    expect(input).not.toBeNull();
+    expect(input?.closest(".invisible")).toBeNull();
+  });
+  expect(host.querySelector("h1")?.textContent).toBe("Connect to this MausBot");
+  expect(host.textContent).not.toContain("Sign in with email");
 });
 
 it("takes a link made on the person's own server in a browser that is already signed in", async () => {
@@ -145,16 +184,17 @@ it("offers a signed-in browser no code before the page knows where it is", async
 
 const LIMITED = { status: 429, body: { error: "no new code was sent because too many were asked for; try again at 14:05 UTC", errorKey: "serverError.email.sendLimited", errorParams: { time: "14:05" } } };
 const NOT_SENT = { status: 502, body: { error: "the sign-in email could not be sent; try again in a moment", errorKey: "serverError.email.notSent" } };
+const NO_CODE = { error: "no code was sent: the last email failed, and too many were asked for; try again at 14:05 UTC", errorKey: "serverError.email.notSentLimited", errorParams: { time: "14:05" } };
 const SENT = { status: 200, body: { ok: true } };
 
-async function emailPage(...sends: Array<{ status: number; body: object }>) {
+async function emailPage(...sends: Array<{ status: number; body: object | string }>) {
   const posts: Array<[string, Record<string, unknown>]> = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const step = /auth\/email\/(start|verify)$/.exec(url)?.[1];
     if (!step) return descriptor({ label: "studio-box" });
     posts.push([step, JSON.parse(String(init?.body))]);
     const answer = step === "start" ? sends.shift()! : SENT;
-    return { ok: answer.status === 200, status: answer.status, json: async () => answer.body };
+    return { ok: answer.status === 200, status: answer.status, json: async () => typeof answer.body === "string" ? JSON.parse(answer.body) : answer.body };
   }));
   flushSync(() => root.render(createElement(PairPage, { initialCode: null, initialEmail: "ada@example.com" })));
   const settled = () => new Promise((done) => setTimeout(done, 20));
@@ -221,4 +261,18 @@ it("shows no code box when the first email did not go out, nor for another addre
   expect(page.codeBox()).toBeNull();
   await page.press("Send code");
   expect(page.codeBox()).toBeNull();
+});
+
+it.each([
+  ["the server's sentence", NO_CODE, "no code was sent: the last email failed, and too many were asked for; try again at 14:05"],
+  ["a plain sentence when a proxy replaced the answer's body", "<html><h1>409 Conflict</h1></html>", "No code was sent. Try again in 15 minutes."],
+])("over the send limit with no code that works, offers no box and shows %s", async (_case, body, sentence) => {
+  const page = await emailPage(SENT, NOT_SENT, { status: 409, body });
+  await page.press("Send code");
+  await page.press("Send a new code");
+  await page.press("Send code");
+  await page.press("Send code");
+  expect(page.codeBox()).toBeNull();
+  expect(page.text()).toContain(sentence);
+  expect(page.text()).not.toMatch(/409|We emailed/);
 });

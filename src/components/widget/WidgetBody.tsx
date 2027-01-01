@@ -7,6 +7,9 @@ import { WIDGET_ROW, WIDGET_ROW_CONTROLS, WidgetListRow, WidgetNodeView } from "
 import { ALIGN, fourSides, kids } from "./widget-style";
 
 const isRow = (node: WidgetNode | undefined): boolean => node?.type === "Row" || node?.type === "Checkbox";
+const isButtons = (node: WidgetNode | undefined): boolean => node?.type === "Row" && kids(node).every((child) => child.type === "Button");
+/** A row brings 4 px of its own around its buttons; other rows are parted by the divider alone. */
+const dividerRoom = (beside: WidgetNode | undefined): number => (isButtons(beside) ? 8 : isRow(beside) ? 0 : 12);
 const isRows = (node: WidgetNode | undefined): boolean => isRow(node) || node?.type === "ListViewItem";
 
 function roomBetween(above: WidgetNode | undefined, below: WidgetNode | undefined): number {
@@ -33,7 +36,7 @@ export function WidgetBody({ root, headed }: { root: WidgetNode; headed: boolean
                 axis: "col",
                 gap: roomBetween(child, children[index + 1]),
                 card: { top: index === 0 ? top : 0, left, right },
-                room: [isRow(children[index - 1]) ? 0 : 12, isRow(children[index + 1]) ? 0 : 12],
+                room: [dividerRoom(children[index - 1]), dividerRoom(children[index + 1])],
               }}
             />
           </Fragment>

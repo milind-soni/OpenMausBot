@@ -4,7 +4,7 @@ A bot may continue within an active task through Auto mode, may be started by a
 Routine or Webhook, and may coordinate peers when its engine and profile allow
 that.
 
-One more thing may run by itself, and only while **Settings → Features →
+Two more things may run by themselves. The first only while **Settings → Features →
 Suggestions from your bots** is on. It is off until the person chooses a level.
 The server then looks through the person's own chats now and then, and a bot may
 post a card with work it has already prepared. A look **only prepares**: it has
@@ -12,6 +12,12 @@ no tools, so nothing is sent, bought or changed until the person answers the
 card. While the setting is off, no chat is read for it and no model is called.
 [Bot memory](memory.md#suggestions-from-your-bots) says what is read and on which
 AI account.
+
+The second only while **Settings → Features → Watch apps for me** is on, which is
+off by default: a bot follows up on the emails it sent, and watches an account
+once the person has pressed **Start watching** or that bot's switch there. It only reads and prepares, and
+nothing is sent until the person presses **Send**.
+[Bot memory](memory.md#watching-an-app) says how a watch starts and stops.
 
 ## Notification policy
 
@@ -46,7 +52,7 @@ about any other conversation still shows, and a spend notice shows either way.
 The iOS app can present live or replayed notifications while it is running and
 uses the same bot/task target when the notification is tapped. A phone whose app
 is closed is woken through the push relay for approvals, questions, sign-ins,
-finished replies, suggestions and the brief; [Phone push](phone-push.md) says
+finished replies, suggestions, what a bot watches and the brief; [Phone push](phone-push.md) says
 which phones get it. Two limits hold for an urgent suggestion:
 
 - On an iPhone whose app is closed it is an ordinary alert, so it does not break
@@ -73,6 +79,12 @@ which phones get it. Two limits hold for an urgent suggestion:
 | Suggestions: the card, Continue and Not useful on a real server | `server/bot-suggestions/suggestions.e2e.test.ts` |
 | Suggestions: a sleeping Cloud asks to be woken | `server/bot-suggestions/suggestions-cloud.e2e.test.ts` |
 | Suggestions: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
+| What a bot watches: desktop and closed-phone alerts | `src/lib/notify.test.ts`, `server/phone-push.test.ts` |
+| What a bot watches: an answer to its email is told once on a real server, and nothing while off or in a team | `server/app-watch/app-watch.e2e.test.ts` |
+| What a bot watches: switched on, offered, started by a press, told once and stopped on a real server | `server/app-watch/app-watch.e2e.test.ts` |
+| What a bot watches: who may be offered, and what the press checks | `server/app-watch/offer.test.ts`, `server/routes/app-watch.test.ts` |
+| What a bot watches: an email is told by the watch or the inbox check, never both and never neither | `server/app-watch/handover.test.ts`, `server/host/routine-checks.test.ts` |
+| What a bot watches: one press of Send sends one email to the right people, and what stops it | `server/app-watch/press.test.ts`, `server/host/app-watch-host.test.ts`, `server/app-watch/app-watch.e2e.test.ts` |
 
 ## Manual release pass
 
@@ -91,7 +103,7 @@ other:
    Confirm the app switches the server-side active task before navigating.
 6. Exercise Auto mode, a Routine, and a Webhook independently. Verify each has
    a visible initiating user/configured trigger. With Suggestions from your bots
-   off, verify that nothing else starts work.
+   and Watch apps for me off, verify that nothing else starts work.
 7. With one window in front, finish a task in a conversation that is not open:
    the notification shows. Finish one in the open conversation: none shows.
 

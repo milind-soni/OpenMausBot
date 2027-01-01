@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
+import { lstat, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export const ANTIGRAVITY_APP_DATA_DIR = "antigravity-acp";
@@ -22,14 +23,15 @@ export function antigravityProfileBox(profile: string): { rw: string[]; ro: stri
   return { rw: [join(profile, ANTIGRAVITY_APP_DATA_DIR)], ro: [antigravitySkillsDirectory(profile, false), antigravitySkillsDirectory(profile, true)] };
 }
 
-export function ensureAntigravitySkillsDirectory(profile: string, nativeCli: boolean): string {
+export async function ensureAntigravitySkillsDirectory(profile: string, nativeCli: boolean): Promise<string> {
   const skills = antigravitySkillsDirectory(profile, nativeCli);
   for (const path of nativeCli ? [skills] : [dirname(skills), skills]) {
-    try { mkdirSync(path, { mode: 0o700 }); }
+    try { await mkdir(path, { mode: 0o700 }); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    if (!lstatSync(path).isDirectory()) throw new Error("Antigravity staging path must be a real directory.");
+    const info = await lstat(path);
+    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("Antigravity staging path must be a real directory.");
   }
   return skills;
 }
