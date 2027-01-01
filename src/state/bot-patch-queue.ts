@@ -4,8 +4,9 @@ import { relayLink } from "../lib/relay-server";
 export function taskRoutingSaved(saved: BotAnnouncement, expected: Bot): boolean {
   return (saved.taskRouting ?? null) === (expected.taskRouting ?? null) &&
     (["free", "daily", "advanced"] as const).every(name => {
-      const a = saved.taskRoutingTiers?.[name], b = expected.taskRoutingTiers?.[name];
-      return a?.instanceId === b?.instanceId && a?.model === b?.model && a?.effort === b?.effort && a?.variant === b?.variant;
+      const a = saved.taskRoutingTiers?.[name] ?? null, b = expected.taskRoutingTiers?.[name] ?? null;
+      if (a === false || b === false || a === null || b === null) return a === b;
+      return a.instanceId === b.instanceId && a.model === b.model && a.effort === b.effort && a.variant === b.variant;
     });
 }
 
@@ -42,7 +43,6 @@ export type BotUpdatePatch = Partial<
     | "mayCallPhone"
     | "voiceNoteEveryReply"
     | "xResearch"
-    | "taskRoutingTiers"
     | "teamFilesEdit"
     | "toolsOff"
     | "pinned"
@@ -67,6 +67,7 @@ export type BotUpdatePatch = Partial<
   computer?: Bot["computer"] | null;
   imageModelSelection?: Bot["imageModelSelection"] | null;
   taskRouting?: Bot["taskRouting"] | null;
+  taskRoutingTiers?: { [K in "free" | "daily" | "advanced"]?: import("../../shared/model-routing").TaskRoutingTier | null };
   connectorTools?: Bot["connectorTools"] | null;
   connectorScopes?: Bot["connectorScopes"] | null;
   phoneApps?: Bot["phoneApps"] | null;

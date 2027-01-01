@@ -39,7 +39,6 @@ export type BotPatch = Partial<
     | "replyStyle"
     | "memoryEnabled"
     | "xResearch"
-    | "taskRoutingTiers"
     | "teamFilesEdit"
     | "toolsOff"
     | "voice"
@@ -60,6 +59,7 @@ export type BotPatch = Partial<
   phoneApps?: Bot["phoneApps"] | null;
   liveOverride?: Bot["liveOverride"] | null;
   taskRouting?: Bot["taskRouting"] | null;
+  taskRoutingTiers?: { [K in "free" | "daily" | "advanced"]?: import("../../../shared/model-routing").TaskRoutingTier | null };
   acknowledgeLocalAuto?: boolean;
   acknowledgePeerScope?: boolean;
 };

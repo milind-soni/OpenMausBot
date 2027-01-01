@@ -6526,6 +6526,8 @@
   "botPanel.model.taskRoutingEmpty": "None",
   "botPanel.model.taskRoutingClear": "Clear {tier}",
   "botPanel.model.taskRoutingAppDefault": "App default ({model})",
+  "botPanel.model.taskRoutingOff": "Off",
+  "botPanel.model.taskRoutingTurnOff": "Turn off {tier}",
   "botPanel.model.taskRoutingFollow": "Use app default for {tier}",
   "botPanel.model.taskRoutingFollowAuto": "Use app default for Auto",
   "settings.taskRouting.title": "Auto routing defaults",

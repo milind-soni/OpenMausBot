@@ -398,11 +398,11 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (body.taskRoutingTiers === null) patch.taskRoutingTiers = undefined;
         else if (!body.taskRoutingTiers || typeof body.taskRoutingTiers !== "object" || Array.isArray(body.taskRoutingTiers)) return json(res, 400, { error: "taskRoutingTiers must be an object of free, daily and advanced models" });
         else {
-          const tiers: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection } = { ...existingBot?.taskRoutingTiers };
+          const tiers: { free?: ModelSelection | false; daily?: ModelSelection | false; advanced?: ModelSelection | false } = { ...existingBot?.taskRoutingTiers };
           for (const name of ["free", "daily", "advanced"] as const) {
             if (!Object.hasOwn(body.taskRoutingTiers as object, name)) continue;
             const raw = (body.taskRoutingTiers as Record<string, unknown>)[name];
-            if (raw === undefined || raw === null) { delete tiers[name]; continue; }
+            if (raw === undefined || raw === null) { delete tiers[name]; continue; } if (raw === false) { tiers[name] = false; continue; }
             const checked = checkedModelSelection(raw);
             if (!checked.ok) return json(res, checked.status, refusalBody(checked));
             if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });
@@ -687,7 +687,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
       if (targetSelection && patch.taskRoutingTiers) {
         const from = registry.get(targetSelection.instanceId);
-        for (const tier of Object.values(patch.taskRoutingTiers)) {
+        for (const tier of Object.values(patch.taskRoutingTiers)) { if (tier === false) continue;
           const to = registry.get(tier.instanceId);
           if (!from || !to || to.enabled === false || recoveryCapabilityError({ driverKind: from.driverKind, capabilities: from.adapter.capabilities }, { driverKind: to.driverKind, capabilities: to.adapter.capabilities }) ||
             !supportsApprovalMode(tier, requestedApprovalMode) || engineSwitchNeedsAsk(requestedApprovalMode, targetSelection, tier))

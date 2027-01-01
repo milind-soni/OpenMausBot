@@ -309,7 +309,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** True when any task has unread output. */
   unread: boolean;
   /** The bot's model: every thread without a model of its own runs on it and moves with it. Navigating tasks never changes this value. */
-  modelSelection: ModelSelection; /** Image-bearing turns use this model; absent follows modelSelection. */ imageModelSelection?: ModelSelection; /** Auto (task-routed): use the free, daily and advanced tiers. Absent follows the app default; false keeps modelSelection. */ taskRouting?: boolean; /** The three Auto (task-routed) models. A missing tier follows the app default; empty after that is skipped. */ taskRoutingTiers?: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection };
+  modelSelection: ModelSelection; /** Image-bearing turns use this model; absent follows modelSelection. */ imageModelSelection?: ModelSelection; /** Auto (task-routed): use the free, daily and advanced tiers. Absent follows the app default; false keeps modelSelection. */ taskRouting?: boolean; /** The three Auto (task-routed) tiers. A model is custom, false skips the tier, missing follows the app default. */ taskRoutingTiers?: { free?: ModelSelection | false; daily?: ModelSelection | false; advanced?: ModelSelection | false };
   /** A new thread starts on this, not modelSelection: its owner's latest pick in a thread, until they pick the bot's model. */ newThreadModel?: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";

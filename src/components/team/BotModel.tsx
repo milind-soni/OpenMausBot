@@ -9,7 +9,7 @@ import { modelLabel } from "@/lib/model-label";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { currentTaskBot, type Bot, type ModelSelection } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
-import { resolveTaskRouting, type TaskRoutingDefaults, type TaskTierName } from "../../../shared/model-routing";
+import { resolveTaskRouting, type TaskRoutingDefaults, type TaskRoutingTier, type TaskTierName } from "../../../shared/model-routing";
 import { offeredEffortLevels, type EffortLevel } from "../../../shared/wire";
 import { BackupChooser, MAX_BACKUPS, useBackups } from "../bot-panel/BackupAis";
 import { variantChoices, variantLabel } from "../model-picker-reasoning";
@@ -134,19 +134,24 @@ function TaskRoutingRows({ bot, derived }: { bot: Bot; derived: BotPageContext["
 function TaskRoutingTierRow({ bot, derived, tier, labelKey, defaults }: {
   bot: Bot; derived: BotPageContext["derived"]; tier: TaskTierName; labelKey: (typeof TASK_TIERS)[number][1]; defaults: TaskRoutingDefaults | undefined;
 }) {
-  const override = bot.taskRoutingTiers?.[tier] ?? null;
-  const following = !override;
-  const shown = override ?? defaults?.[tier] ?? null;
+  const stored = bot.taskRoutingTiers?.[tier];
+  const following = stored == null;
+  const off = stored === false;
+  const custom = stored && typeof stored === "object" ? stored : null;
+  const fallback = defaults?.[tier] ?? null;
+  const shown = custom ?? (following ? fallback : null);
   const name = useModelName(shown ?? { instanceId: "", model: "" });
-  const value = following ? t("botPanel.model.taskRoutingAppDefault", { model: shown ? name : t("botPanel.model.taskRoutingEmpty") }) : name;
+  const value = off ? t("botPanel.model.taskRoutingOff") : following ? t("botPanel.model.taskRoutingAppDefault", { model: shown ? name : t("botPanel.model.taskRoutingEmpty") }) : name;
+  const setTier = (next: TaskRoutingTier | null) => derived.patch({ taskRoutingTiers: { [tier]: next } });
   return (
     <div className="flex min-w-0 items-center">
-      <BackupChooser bot={bot} current={shown} exclude={new Set()} label={t(labelKey)} className={cn(COLUMN_ROW, "min-w-0 flex-1")} onPick={(selection) => derived.patch({ taskRoutingTiers: { ...bot.taskRoutingTiers, [tier]: selection } })}>
+      <BackupChooser bot={bot} current={shown} exclude={new Set()} label={t(labelKey)} className={cn(COLUMN_ROW, "min-w-0 flex-1")} onPick={(selection) => setTier(selection)}>
         <span className="min-w-24 flex-1">{t(labelKey)}</span>
         <span className={cn(ROW_VALUE, "max-w-[65%]")}>{value}</span>
         <End />
       </BackupChooser>
-      {!following && <button type="button" aria-label={t("botPanel.model.taskRoutingFollow", { tier: t(labelKey) })} className={ROW_BUTTON} onClick={() => derived.patch({ taskRoutingTiers: { [tier]: null } })}><X size={16} aria-hidden="true" /></button>}
+      {!off && <button type="button" aria-label={t("botPanel.model.taskRoutingTurnOff", { tier: t(labelKey) })} className={ROW_BUTTON} onClick={() => setTier(false)}>{t("botPanel.model.taskRoutingOff")}</button>}
+      {!following && <button type="button" aria-label={t("botPanel.model.taskRoutingFollow", { tier: t(labelKey) })} className={ROW_BUTTON} onClick={() => setTier(null)}><X size={16} aria-hidden="true" /></button>}
     </div>
   );
 }

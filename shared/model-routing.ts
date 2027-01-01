@@ -20,7 +20,17 @@ export interface TaskRouteReceipt {
   probability?: number;
 }
 
+/** A bot tier: a model is custom, `false` skips the tier, absent follows the app default.
+ * An ordered list of models can take this same slot later. */
+export type TaskRoutingTier = import("./wire.ts").ModelSelection | false;
+
 export interface TaskRoutingTiers {
+  free?: TaskRoutingTier | null;
+  daily?: TaskRoutingTier | null;
+  advanced?: TaskRoutingTier | null;
+}
+
+export interface TaskRoutingModels {
   free?: import("./wire.ts").ModelSelection;
   daily?: import("./wire.ts").ModelSelection;
   advanced?: import("./wire.ts").ModelSelection;
@@ -66,16 +76,37 @@ export const TASK_TIER_ORDER: readonly TaskTierName[] = ["free", "daily", "advan
 const tierSelection = (value: import("./wire.ts").ModelSelection | null | undefined) =>
   value && value.instanceId && value.model ? value : undefined;
 
-/** Bot override, then the app default, then empty. Auto is the bot's boolean when set, else the app default. */
+const customTier = (value: TaskRoutingTier | null | undefined) => {
+  if (value == null || value === false) return undefined;
+  return tierSelection(value);
+};
+
+/** Custom keeps that model, off skips the tier, follow uses the app default or empty. Auto is the bot's boolean when set, else the app default. */
 export function resolveTaskRouting(
-  bot: { taskRouting?: boolean | null; taskRoutingTiers?: { [K in TaskTierName]?: import("./wire.ts").ModelSelection | null } },
+  bot: { taskRouting?: boolean | null; taskRoutingTiers?: { [K in TaskTierName]?: TaskRoutingTier | null } },
   defaults?: TaskRoutingDefaults | null,
-): { enabled: boolean; tiers: TaskRoutingTiers } {
+): { enabled: boolean; tiers: TaskRoutingModels } {
   const enabled = typeof bot.taskRouting === "boolean" ? bot.taskRouting : defaults?.enabled === true;
-  const tiers: TaskRoutingTiers = {};
+  const tiers: TaskRoutingModels = {};
   for (const name of TASK_TIER_ORDER) {
-    const selection = tierSelection(bot.taskRoutingTiers?.[name]) ?? tierSelection(defaults?.[name]);
+    const own = bot.taskRoutingTiers?.[name];
+    if (own === false) continue;
+    const selection = customTier(own) ?? (own == null ? tierSelection(defaults?.[name]) : undefined);
     if (selection) tiers[name] = selection;
   }
   return { enabled, tiers };
+}
+
+/** Auto-on bots that saved some tiers and left others empty keep those empty tiers skipped. */
+export function migrateTaskRoutingTiers(bot: { taskRouting?: boolean; taskRoutingTiers?: TaskRoutingTiers }): boolean {
+  if (bot.taskRouting !== true || !bot.taskRoutingTiers) return false;
+  if (!TASK_TIER_ORDER.some((name) => customTier(bot.taskRoutingTiers?.[name]))) return false;
+  let changed = false;
+  for (const name of TASK_TIER_ORDER) {
+    if (bot.taskRoutingTiers[name] === undefined) {
+      bot.taskRoutingTiers[name] = false;
+      changed = true;
+    }
+  }
+  return changed;
 }

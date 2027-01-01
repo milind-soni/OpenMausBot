@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { resolveTaskRouting } from "./model-routing.ts";
+import { migrateTaskRoutingTiers, resolveTaskRouting } from "./model-routing.ts";
 
 const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
 const sonnet = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -12,9 +12,9 @@ describe("resolveTaskRouting", () => {
     expect(resolveTaskRouting({}, defaults)).toEqual({ enabled: true, tiers: { free: haiku, daily: sonnet, advanced: opus } });
   });
 
-  it("keeps a bot override and fills the other tiers from the app", () => {
-    expect(resolveTaskRouting({ taskRoutingTiers: { daily: opus } }, defaults)).toEqual({
-      enabled: true, tiers: { free: haiku, daily: opus, advanced: opus },
+  it("keeps a custom tier, skips an off tier, and follows the rest", () => {
+    expect(resolveTaskRouting({ taskRoutingTiers: { daily: opus, advanced: false } }, defaults)).toEqual({
+      enabled: true, tiers: { free: haiku, daily: opus },
     });
   });
 
@@ -34,5 +34,23 @@ describe("resolveTaskRouting", () => {
     expect(resolveTaskRouting({ taskRoutingTiers: { free: haiku } }, {})).toEqual({
       enabled: false, tiers: { free: haiku },
     });
+  });
+});
+
+describe("migrateTaskRoutingTiers", () => {
+  it("marks empty tiers off when Auto is on and some tiers were set", () => {
+    const bot = { taskRouting: true, taskRoutingTiers: { free: haiku } };
+    expect(migrateTaskRoutingTiers(bot)).toBe(true);
+    expect(bot.taskRoutingTiers).toEqual({ free: haiku, daily: false, advanced: false });
+    expect(migrateTaskRoutingTiers(bot)).toBe(false);
+  });
+
+  it("leaves bots that never turned Auto on, or have no tiers, following defaults", () => {
+    const idle = { taskRoutingTiers: { free: haiku } };
+    expect(migrateTaskRoutingTiers(idle)).toBe(false);
+    expect(idle.taskRoutingTiers).toEqual({ free: haiku });
+    const bare = { taskRouting: true };
+    expect(migrateTaskRoutingTiers(bare)).toBe(false);
+    expect(bare).toEqual({ taskRouting: true });
   });
 });
