@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { enabledMcpMounts, mcpStartupTracker, supportsMcpStartup } from "./codex-mcp-startup.ts";
+import { enabledMcpMounts, MCP_STARTUP_WAIT_MS, mcpStartupTracker, mcpStartupWaitMs, supportsMcpStartup } from "./codex-mcp-startup.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -123,6 +123,39 @@ describe("mcpStartupTracker", () => {
     expect(tracker.record({ name: "broken", status: "failed" })).toBe(true);
     await expect(tracker.readiness(["agents"], live())).resolves.toEqual({ status: "ready", names: ["agents"] });
     await expect(tracker.readiness(["broken"], live())).resolves.toEqual({ status: "failed", name: "broken" });
+  });
+
+  it("extends the readiness wait to a waited mount's configured startup_timeout_sec above 30s", async () => {
+    vi.useFakeTimers();
+    const config = {
+      mcp_servers: {
+        slow: { startup_timeout_sec: 45 },
+        fast: { startup_timeout_sec: 10 },
+        unwaited: { startup_timeout_sec: 120 },
+        invalid: { startup_timeout_sec: Number.POSITIVE_INFINITY },
+      },
+    };
+    expect(mcpStartupWaitMs(["fast", "invalid"], config)).toBe(MCP_STARTUP_WAIT_MS);
+    expect(mcpStartupWaitMs(["slow", "fast"], config)).toBe(45_000);
+    expect(mcpStartupWaitMs(["slow"], { mcp_servers: { slow: { startup_timeout_sec: 1e9 } } })).toBe(2_147_483_647);
+
+    const tracker = mcpStartupTracker(new EventEmitter(), () => "current");
+    const names = ["slow"];
+    let settled: unknown;
+    const receipt = tracker.readiness(names, live(), undefined, mcpStartupWaitMs(names, config)).then((value) => {
+      settled = value;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(settled).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(5_000);
+    tracker.record({ threadId: "current", name: "slow", status: "ready" });
+    await expect(receipt).resolves.toEqual({ status: "ready", names });
+
+    const slowTimeout = mcpStartupTracker(new EventEmitter(), () => "current");
+    const timedOut = slowTimeout.readiness(names, live(), undefined, mcpStartupWaitMs(names, config));
+    await vi.advanceTimersByTimeAsync(45_000);
+    await expect(timedOut).resolves.toEqual({ status: "timeout", name: "slow" });
   });
 
   it.each(["failed", "cancelled"] as const)("returns %s before another mount is ready while settled keeps waiting", async (status) => {

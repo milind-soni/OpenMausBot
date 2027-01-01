@@ -128,6 +128,32 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
   });
 
+  it("honors a waited mount's startup_timeout_sec above 30s before timing out", async () => {
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "mcp-long-timeout.json");
+    await fx.create({
+      environment: {
+        FAKE_CODEX_MCP_CONFIG: JSON.stringify({ agents: { command: process.execPath, startup_timeout_sec: 45 } }),
+        FAKE_CODEX_MCP_READY_MS: "600000",
+      },
+    });
+    const unsubscribe = fx.instance.adapter.onEvent((event) => {
+      if (event.type === "session.started") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    });
+    try {
+      await fx.instance.adapter.sendTurn({ threadId: "mcp-long-timeout", text: "Fixture", integrations: { agents: startupMounts.agents } });
+      await fx.recorder.until((event) => event.type === "session.started");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(fx.recorder.events.some((event) => event.type === "turn.completed")).toBe(false);
+      await vi.advanceTimersByTimeAsync(15_000);
+    } finally {
+      vi.useRealTimers();
+      unsubscribe();
+    }
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "mcp_startup_timeout" });
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(seen.calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+  });
+
   it("rechecks a mount before retrying a rejected turn/start with legacy permissions", async () => {
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "mcp-fallback.json");
     await fx.create({ mode: "config-profile", environment: { FAKE_CODEX_MCP_ON_FALLBACK: "agents" } });

@@ -5,7 +5,7 @@ import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, customAmong, teamToolsFailed } from "./team-tools.ts";
-import { enabledMcpMounts, mcpStartupError } from "./codex-mcp-startup.ts";
+import { enabledMcpMounts, mcpStartupError, mcpStartupWaitMs } from "./codex-mcp-startup.ts";
 import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountedAsGiven, type MountedCommand, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
 // The `codex` CLI headless over its app-server JSON-RPC (NDJSON on stdio): completion is
@@ -1300,7 +1300,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         };
         const waitNames = enabledMcpMounts([...selectedMcp.keys(), ...directMounts, ...nativeMounts], effectiveConfig, turn.toolScope !== undefined);
         for (;;) {
-          const receipt = await connection.mcpStartup.readiness(waitNames, stopSignal.signal, initialized?.userAgent);
+          const receipt = await connection.mcpStartup.readiness(waitNames, stopSignal.signal, initialized?.userAgent, mcpStartupWaitMs(waitNames, effectiveConfig));
           if (receipt.status === "aborted" || stopRequested || state.settled || abandoned || !connection.alive) return releaseSlot();
           if (receipt.status !== "ready") {
             releaseSlot();

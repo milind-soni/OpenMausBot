@@ -3,6 +3,7 @@ const SETTLED_STATES = new Set(["ready", "failed", "cancelled"]);
 
 /** Codex's own limit for one MCP server's startup (codex-rs `DEFAULT_STARTUP_TIMEOUT`), after which it reports it failed. */
 export const MCP_STARTUP_WAIT_MS = 30_000;
+const MAX_MCP_STARTUP_WAIT_MS = 2_147_483_647;
 
 /** Older app servers have no startup notifications. Unknown versions retain the bounded wait. */
 export function supportsMcpStartup(userAgent: unknown): boolean {
@@ -16,6 +17,22 @@ export function enabledMcpMounts(names: readonly string[], config: unknown, scop
   if (scoped) return [...names];
   const servers = (config as { mcp_servers?: Record<string, { enabled?: boolean }> } | null)?.mcp_servers;
   return names.filter((name) => servers?.[name]?.enabled !== false);
+}
+
+/** Largest configured `startup_timeout_sec` across the waited mounts, at least `MCP_STARTUP_WAIT_MS`. */
+export function mcpStartupWaitMs(names: readonly string[], config: unknown): number {
+  const raw = config && typeof config === "object" ? (config as { mcp_servers?: unknown }).mcp_servers : null;
+  const servers = raw && typeof raw === "object" ? (raw as Record<string, { startup_timeout_sec?: unknown }>) : null;
+  let waitMs = MCP_STARTUP_WAIT_MS;
+  if (!servers) return waitMs;
+  for (const name of names) {
+    if (!Object.hasOwn(servers, name)) continue;
+    const sec = servers[name]?.startup_timeout_sec;
+    if (typeof sec === "number" && Number.isFinite(sec) && sec > 0) {
+      waitMs = Math.max(waitMs, Math.min(Math.ceil(sec * 1_000), MAX_MCP_STARTUP_WAIT_MS));
+    }
+  }
+  return waitMs;
 }
 
 type McpStartupFailure = { status: "failed" | "cancelled" | "timeout" | "unsupported"; name: string };
@@ -41,7 +58,7 @@ export type McpStartupTracker = {
    * the wait was aborted or the app-server exited first, so the turn must not start.
    */
   settled(names: readonly string[], signal: AbortSignal, timeoutMs?: number): Promise<boolean>;
-  readiness(names: readonly string[], signal: AbortSignal, userAgent?: unknown): Promise<McpStartupReceipt>;
+  readiness(names: readonly string[], signal: AbortSignal, userAgent?: unknown, timeoutMs?: number): Promise<McpStartupReceipt>;
 };
 
 /**
@@ -108,11 +125,11 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
       await wait(names, signal, timeoutMs, "settled");
       return !signal.aborted && !exited.signal.aborted;
     },
-    readiness(names, signal, userAgent) {
+    readiness(names, signal, userAgent, timeoutMs = MCP_STARTUP_WAIT_MS) {
       if (names.length && !supportsMcpStartup(userAgent) && !signal.aborted && !exited.signal.aborted) {
         return Promise.resolve({ status: "unsupported", name: names[0]! });
       }
-      return wait(names, signal, MCP_STARTUP_WAIT_MS, "ready");
+      return wait(names, signal, timeoutMs, "ready");
     },
   };
 }
