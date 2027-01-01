@@ -80,7 +80,7 @@ export function quietRow(message: Message, showToolCalls: boolean): boolean {
   if (message.reaction || message.helperFollowup) return true;
   if (message.kind === "digest" || settledSkillCard(message)) return !showToolCalls;
   if (message.kind !== "activity" || showToolCalls) return false;
-  if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || isStatusActivity(message)) return false;
+  if (isPlanStep(message) || message.dataResult || message.comm || message.threadRef || message.relay || message.handoffRefused || message.checkBack || message.appFollow || isStatusActivity(message)) return false;
   return !(message.tool && failedTurnCause(message.tool.name) !== null);
 }
 

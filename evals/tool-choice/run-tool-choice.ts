@@ -55,6 +55,7 @@ async function main(): Promise<void> {
     if (process.env.OMB_EVAL_COMPOSIO_KEY) await call("PUT", "/api/config", { composio: { apiKey: process.env.OMB_EVAL_COMPOSIO_KEY } });
     const { bot } = await call("POST", "/api/bots", { name: "Helper", modelSelection: { instanceId: instance.instanceId, model: instance.model } });
     for (const item of cases) {
+      await call("PUT", "/api/config", { features: { appWatch: item.appWatch ?? "off" } });
       const before = await spent();
       const { task } = await call("POST", `/api/bots/${bot.id}/tasks`, { title: item.id, select: false });
       await call("POST", `/api/bots/${bot.id}/messages`, { text: item.text, threadId: task.threadId });

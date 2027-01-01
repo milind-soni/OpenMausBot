@@ -248,6 +248,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/team-move-in/*": TEAM_CLOUD,
   "/api/team/*": TEAM_CLOUD,
   // Computer to Cloud
+  "/api/app-watch/:": CLOUD_LINK,
   "/api/bot-link/*": CLOUD_LINK,
   "/api/bot-moves/*": CLOUD_LINK,
   "/api/cloud-connections/*": CLOUD_LINK,
