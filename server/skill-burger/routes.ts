@@ -13,10 +13,11 @@ import { applyDecisions, decisionsPrompt, parseDecisions, type Decisions } from 
 import { applyChoices, draftView } from "../../shared/skill-burger/draft-view.ts";
 import { deskRecording } from "./desk-record.ts";
 import type { DeskSnapshot } from "./desk.ts";
-import { applyEdit, editUndo, insertFix } from "./edit.ts";
+import { applyEdit, createEditUndo, insertFix } from "./edit.ts";
 import type { RunHistory } from "./history.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
+import { skillsLibraryRoot } from "../skill-library.ts";
 import {
   findWorkflowSkill, listWorkflowSkills, readWorkflowSkill, removedWorkflowSkill, removeWorkflowSkill, renameWorkflowSkill, replaceWorkflowSkill,
   restoreWorkflowSkill, saveWorkflowSkill, saverOf,
@@ -129,6 +130,7 @@ function createDecisionCache(limit = 200) {
 
 export function createSkillBurgerRoutes(deps: SkillBurgerRouteDeps): RouteHandler {
   const decisionsFor = createDecisionCache();
+  const editUndo = createEditUndo(deps.root ?? skillsLibraryRoot());
   const admin = (auth: RequestAuth) => auth.scopes.includes("admin");
   const level = (auth: RequestAuth, botId: string) => (admin(auth) ? "edit" : deps.levelOf?.(auth, botId) ?? "none");
   /** Whoever can chat with the bot that made a run may add it for everyone. */
