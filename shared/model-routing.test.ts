@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { migrateTaskRoutingTiers, resolveTaskRouting, taskRoutingTurnUnchanged } from "./model-routing.ts";
+import { checkedTaskRoutingTierPatch, migrateTaskRoutingTiers, resolveTaskRouting, taskRoutingTurnUnchanged } from "./model-routing.ts";
 
 const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
 const sonnet = { instanceId: "claude", model: "claude-sonnet-5" };
@@ -39,31 +39,36 @@ describe("resolveTaskRouting", () => {
 
 describe("migrateTaskRoutingTiers", () => {
   it("marks empty tiers off when Auto is on and some tiers were set", () => {
-    const bot = { taskRouting: true as boolean | undefined, taskRoutingTiers: { free: haiku } as { free?: typeof haiku | false; daily?: false; advanced?: false }, taskRoutingVersion: undefined as number | undefined };
+    const bot = { taskRouting: true as boolean | undefined, taskRoutingTiers: { free: haiku } as { free?: typeof haiku | false; daily?: false; advanced?: false } };
     expect(migrateTaskRoutingTiers(bot)).toBe(true);
     expect(bot.taskRoutingTiers).toEqual({ free: haiku, daily: false, advanced: false });
-    expect(bot.taskRoutingVersion).toBe(2);
     expect(migrateTaskRoutingTiers(bot)).toBe(false);
   });
 
   it("marks every missing tier off on a legacy Auto-on bot with no tiers or an empty tier object", () => {
-    const bare = { taskRouting: true as boolean | undefined, taskRoutingVersion: undefined as number | undefined, taskRoutingTiers: undefined as { free?: false; daily?: false; advanced?: false } | undefined };
+    const bare = { taskRouting: true as boolean | undefined, taskRoutingTiers: undefined as { free?: false; daily?: false; advanced?: false } | undefined };
     expect(migrateTaskRoutingTiers(bare)).toBe(true);
     expect(bare.taskRoutingTiers).toEqual({ free: false, daily: false, advanced: false });
-    const empty = { taskRouting: true as boolean | undefined, taskRoutingTiers: {}, taskRoutingVersion: undefined as number | undefined };
+    const empty = { taskRouting: true as boolean | undefined, taskRoutingTiers: {} };
     expect(migrateTaskRoutingTiers(empty)).toBe(true);
     expect(empty.taskRoutingTiers).toEqual({ free: false, daily: false, advanced: false });
   });
 
   it("writes Auto off on bots that had no Auto value, and skips a later follow choice", () => {
-    const idle = { taskRoutingTiers: { free: haiku } } as { taskRouting?: boolean; taskRoutingTiers: { free: typeof haiku }; taskRoutingVersion?: number };
+    const idle = { taskRoutingTiers: { free: haiku } } as { taskRouting?: boolean; taskRoutingTiers: { free: typeof haiku } };
     expect(migrateTaskRoutingTiers(idle)).toBe(true);
     expect(idle.taskRouting).toBe(false);
     expect(idle.taskRoutingTiers).toEqual({ free: haiku });
-    idle.taskRouting = undefined;
-    idle.taskRoutingVersion = 2;
     expect(migrateTaskRoutingTiers(idle)).toBe(false);
-    expect(idle.taskRouting).toBeUndefined();
+  });
+});
+
+describe("checkedTaskRoutingTierPatch", () => {
+  it("keeps a checked model and drops keys the request did not send", () => {
+    expect(checkedTaskRoutingTierPatch(
+      { free: { instanceId: "claude", model: "claude-haiku-4-5", extra: true }, daily: null },
+      { free: haiku, daily: sonnet },
+    )).toEqual({ free: haiku, daily: null });
   });
 });
 

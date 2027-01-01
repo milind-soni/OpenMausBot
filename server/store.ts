@@ -5,7 +5,7 @@ import { writeFileAtomic } from "./atomic.ts"; import { persistedPin, type Regis
 import { removeThreadLog } from "./thread-log-rotation.ts";
 import { commitRegistryChange, deferrablePatch, keptRevocation, saveRegistryFor, touchesPermissions } from "./registry-save.ts";
 import { rosterOrEmpty } from "./registry-stop.ts";
-import { threadsPatched } from "./bot-patch-threads.ts"; import { parseToolScope } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts"; import { migrateTaskRoutingTiers } from "../shared/model-routing.ts";
+import { threadsPatched } from "./bot-patch-threads.ts"; import { parseToolScope } from "../shared/tool-scope.ts"; import { grantScopedApps } from "../shared/connector-scopes.ts"; import { dropRetiredApps } from "./retired-apps.ts"; import { applyBotConnectorAccessPatch, type BotConnectorAccessPatch } from "./bot-connector-access.ts"; import { migrateStoredTaskRouting, stampTaskRoutingMigrated, taskRoutingMigrationPending } from "./task-routing-migrate.ts";
 import { reorderInPlace } from "../shared/bot-order.ts"; import { trimOutboundPolicy } from "../shared/outbound.ts";
 import { botOwner, chiefConflict, chiefScope, ownerEmail } from "../shared/bot-owner.ts"; import { reshowWhenMoved } from "../shared/default-bot.ts";
 import { ensureSections, readSections, changeEmptySection, reorderSectionNames } from "./section-context.ts"; import { grantNewDepartments } from "./department-grants.ts";
@@ -269,14 +269,14 @@ export class Store {
     this.groupsUnreadable = !groupsRoster.loaded && !groupsRoster.missing; this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
-    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); let botsMigrated = Boolean(legacyWork?.changed);
+    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); const stampRouting = taskRoutingMigrationPending(this.botsUnreadable); let botsMigrated = Boolean(legacyWork?.changed) || (stampRouting && botsLoaded && migrateStoredTaskRouting(this.bots));
     const browserProfileAliases = loadBrowserProfileIdAliases();
     const chiefSectionsSeen = new Set<string>();
     let groupsMigrated = false;
     for (const b of this.bots) {
       if (b.busy || (b.activity !== undefined && b.activity !== "idle")) botsMigrated = true;
       b.busy = false;
-      b.activity = "idle"; if (dropRetiredApps(b)) botsMigrated = true; if (grantScopedApps(b)) botsMigrated = true; if (trimOutboundPolicy(b)) botsMigrated = true; if (migrateTaskRoutingTiers(b)) botsMigrated = true;
+      b.activity = "idle"; if (dropRetiredApps(b)) botsMigrated = true; if (grantScopedApps(b)) botsMigrated = true; if (trimOutboundPolicy(b)) botsMigrated = true;
       if (typeof b.soul !== "string") {
         b.soul = "";
         botsMigrated = true;
@@ -494,7 +494,7 @@ export class Store {
     }
     if (botsMigrated) this.saveBots();
     legacyWork?.done();
-    if (clearModelCopies) writeFileAtomic(THREAD_MODEL_COPIES_CLEARED, "Threads follow their bot's model; the copies older builds made are cleared.\n", { mode: 0o600 });
+    if (clearModelCopies) writeFileAtomic(THREAD_MODEL_COPIES_CLEARED, "Threads follow their bot's model; the copies older builds made are cleared.\n", { mode: 0o600 }); if (stampRouting) stampTaskRoutingMigrated();
     const knownThreads = new Set([
       ...this.bots.flatMap((b) => [b.threadId, ...(b.tasks ?? []).map((task) => task.threadId)]),
       ...this.groups.flatMap((group) => [group.threadId, ...(group.tasks ?? []).map((task) => task.threadId)]),
@@ -1238,7 +1238,7 @@ export class Store {
       ...this.newBotSharing(profile.visibility, newBotOwner(profile)),
       ...(toolScope.scope ? { toolScope: toolScope.scope } : {}),
       unread: false,
-      modelSelection: this.newBotSelection(profile.modelSelection), taskRoutingVersion: 2,
+      modelSelection: this.newBotSelection(profile.modelSelection),
       resumeCursors: {},
       createdAt: Date.now(),
     };
@@ -1289,7 +1289,7 @@ export class Store {
         const modelSelection = this.newBotSelection(operation.fields.modelSelection);
         next = { id: operation.botId, threadId: operation.threadId, name: operation.fields.name,
           title: "", description: "", soul: "", notifications: true, color: rotationColor(nextBots.length), unread: false,
-          resumeCursors: {}, createdAt, ...operation.fields, modelSelection, taskRoutingVersion: 2,
+          resumeCursors: {}, createdAt, ...operation.fields, modelSelection,
           ...(newBotApproval ? { approvalMode: newBotApproval } : {}), autoApprove: newBotApproval === "auto",
           ...sharedAsMaker(chief),
           // A Chief's new specialist reports to the Chief's own person.

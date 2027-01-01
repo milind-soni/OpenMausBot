@@ -9,6 +9,7 @@ import { Store, type BotRecord } from "./store.ts";
 const selection = (): ModelSelection => ({ instanceId: "claude", model: "claude-sonnet-5" });
 const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
 const sonnet = { instanceId: "claude", model: "claude-sonnet-5" };
+const marker = () => join(DATA_DIR, "task-routing-v2");
 
 describe("task routing tier migration", () => {
   beforeEach(() => {
@@ -24,24 +25,21 @@ describe("task routing tier migration", () => {
     const routedSaved = saved.find((bot) => bot.id === routed.id)!;
     const idleSaved = saved.find((bot) => bot.id === idle.id)!;
     Object.assign(routedSaved, { taskRouting: true, taskRoutingTiers: { free: haiku } });
-    delete routedSaved.taskRoutingVersion;
     delete idleSaved.taskRouting;
-    delete idleSaved.taskRoutingVersion;
     Object.assign(idleSaved, { taskRoutingTiers: { free: haiku } });
     writeFileSync(file, JSON.stringify(saved));
+    rmSync(marker(), { force: true });
 
     const reloaded = new Store(selection);
     expect(reloaded.bot(routed.id)?.taskRoutingTiers).toEqual({ free: haiku, daily: false, advanced: false });
-    expect(reloaded.bot(routed.id)?.taskRoutingVersion).toBe(2);
     expect(reloaded.bot(idle.id)?.taskRouting).toBe(false);
     expect(reloaded.bot(idle.id)?.taskRoutingTiers).toEqual({ free: haiku });
-    expect(reloaded.bot(idle.id)?.taskRoutingVersion).toBe(2);
 
-    reloaded.patchBot(routed.id, { taskRoutingTiers: { free: haiku, daily: sonnet }, taskRoutingVersion: 2 });
+    reloaded.patchBot(routed.id, { taskRouting: undefined, taskRoutingTiers: { free: haiku, daily: sonnet } });
     const again = new Store(selection);
+    expect(again.bot(routed.id)?.taskRouting).toBeUndefined();
     expect(again.bot(routed.id)?.taskRoutingTiers).toEqual({ free: haiku, daily: sonnet });
     expect(again.bot(idle.id)?.taskRouting).toBe(false);
-    expect(new Store(selection).bot(routed.id)?.taskRoutingVersion).toBe(2);
   });
 
   it("keeps a team-created bot following Auto defaults across restart", () => {
@@ -54,7 +52,6 @@ describe("task routing tier migration", () => {
       operations: [{ action: "create", botId: "specialist", threadId: "specialist-thread", fields: { name: "Specialist", modelSelection: selection() } }],
     });
     expect(store.bot("specialist")?.taskRouting).toBeUndefined();
-    expect(store.bot("specialist")?.taskRoutingVersion).toBe(2);
     expect(new Store(selection).bot("specialist")?.taskRouting).toBeUndefined();
   });
 
@@ -62,7 +59,9 @@ describe("task routing tier migration", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Fresh" });
     expect(bot.taskRouting).toBeUndefined();
-    expect(bot.taskRoutingVersion).toBe(2);
+    const file = join(DATA_DIR, "bots.json");
+    expect(readFileSync(file, "utf8")).not.toContain("taskRouting");
     expect(new Store(selection).bot(bot.id)?.taskRouting).toBeUndefined();
+    expect(readFileSync(file, "utf8")).not.toContain("taskRouting");
   });
 });

@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 
 import { t } from "@/lib/i18n";
 import { api, type Bot, type ConfigStatus } from "@/state/store";
-import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useStoreDispatch, useStoreSelector, useStoreSource } from "@/state/store-select";
 import type { TaskRoutingDefaults, TaskTierName } from "../../shared/model-routing";
 import { BackupChooser } from "./bot-panel/BackupAis";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -17,8 +17,10 @@ const TIERS = [
   ["advanced", "botPanel.model.taskRouting.advanced"],
 ] as const;
 
+const PICKER_BOT = { name: "", color: "green", modelSelection: { instanceId: "", model: "" } } as Bot;
+
 export function TaskRoutingDefaultsSettings() {
-  const state = useStoreSelector((s) => ({ config: s.config, bots: s.bots }), sameFields), dispatch = useStoreDispatch();
+  const config = useStoreSelector((s) => s.config), dispatch = useStoreDispatch(), source = useStoreSource();
   const [draft, setDraft] = useState<TaskRoutingDefaults | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<{ next: TaskRoutingDefaults; change: TaskRoutingDefaultChange } | null>(null);
@@ -33,30 +35,32 @@ export function TaskRoutingDefaultsSettings() {
   };
   const saver = useRef<ReturnType<typeof createTaskRoutingDefaultsSaver> | null>(null);
   saver.current ??= createTaskRoutingDefaultsSaver((next) => write.current(next));
-  const value = draft ?? state.config?.taskRoutingDefaults ?? {};
-  const ownBots = state.bots.filter((bot) => placeKeyOf(bot.id) === null);
-  const pickerBot = ownBots[0] ?? ({ name: "", color: "green", modelSelection: { instanceId: "", model: "" } } as Bot);
+  const value = draft ?? config?.taskRoutingDefaults ?? {};
   const save = async (next: TaskRoutingDefaults) => {
     setDraft(next);
     setError("");
     try {
       const ok = await saver.current!(next);
-      if (ok) setDraft(null);
+      if (ok) {
+        setError("");
+        setDraft((current) => (current === next ? null : current));
+      }
       return ok;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
       return false;
     }
   };
+  const ownBots = () => source.getState().bots.filter((bot) => placeKeyOf(bot.id) === null);
   const ask = (next: TaskRoutingDefaults, change: TaskRoutingDefaultChange) => {
-    if (!ownBots.length) { void save(next); return; }
+    if (!ownBots().length) { void save(next); return; }
     setPending({ next, change });
   };
   const finish = (apply: boolean) => {
     if (!pending) return;
     const { next, change } = pending;
     setPending(null);
-    void applyTaskRoutingDefaultAfterSave(save(next), ownBots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
+    void applyTaskRoutingDefaultAfterSave(save(next), ownBots(), change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
   };
   const setTier = (tier: TaskTierName, selection: TaskRoutingDefaults[TaskTierName] | undefined) => {
     const next = { ...value };
@@ -73,7 +77,7 @@ export function TaskRoutingDefaultsSettings() {
               data-testid="task-routing-default-auto"
               aria-label={t("settings.taskRouting.auto")}
               checked={value.enabled === true}
-              disabled={!state.config}
+              disabled={!config}
               onClick={() => ask({ ...value, enabled: value.enabled !== true }, { auto: true })}
             />
           </SettingRow>
@@ -82,7 +86,7 @@ export function TaskRoutingDefaultsSettings() {
             return (
               <SettingRow key={tier} title={t(key)}>
                 <div className="flex min-w-0 items-center">
-                  <BackupChooser main bot={pickerBot} current={current} exclude={new Set()} label={t(key)} className="flex min-w-0 items-center gap-2"
+                  <BackupChooser main bot={PICKER_BOT} current={current} exclude={new Set()} label={t(key)} className="flex min-w-0 items-center gap-2"
                     onPick={(selection) => setTier(tier, selection)}>
                     <span className="max-w-[12rem] truncate">{current ? current.model : t("botPanel.model.taskRoutingEmpty")}</span>
                   </BackupChooser>

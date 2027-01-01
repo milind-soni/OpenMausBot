@@ -184,7 +184,8 @@ describe("PATCH /api/bots/:id task routing", () => {
     expect((await patch(bot.id, { taskRouting: null })).status).toBe(200);
     expect(store.bot(bot.id)?.taskRouting).toBeUndefined();
 
-    expect((await patch(bot.id, { taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "claude", model: "sonnet" } } })).status).toBe(200);
+    expect((await patch(bot.id, { taskRoutingTiers: { free: { instanceId: "claude", model: "haiku", extra: true }, daily: { instanceId: "claude", model: "sonnet" } } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers?.free).toEqual({ instanceId: "claude", model: "haiku" });
     expect((await patch(bot.id, { taskRoutingTiers: { free: false } })).status).toBe(200);
     expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ free: false, daily: { instanceId: "claude", model: "sonnet" } });
     expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);

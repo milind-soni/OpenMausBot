@@ -97,24 +97,25 @@ export function resolveTaskRouting(
   return { enabled, tiers };
 }
 
-export const TASK_ROUTING_VERSION = 2;
-
-/** One-time upgrade: existing bots keep Auto off, and Auto-on bots keep empty tiers skipped. */
 export function migrateTaskRoutingTiers(bot: {
   taskRouting?: boolean;
   taskRoutingTiers?: TaskRoutingTiers;
-  taskRoutingVersion?: number;
 }): boolean {
-  if (bot.taskRoutingVersion === TASK_ROUTING_VERSION) return false;
-  if (bot.taskRouting !== true && bot.taskRouting !== false) bot.taskRouting = false;
+  let changed = false;
+  if (bot.taskRouting !== true && bot.taskRouting !== false) {
+    bot.taskRouting = false;
+    changed = true;
+  }
   if (bot.taskRouting === true) {
     bot.taskRoutingTiers ??= {};
     for (const name of TASK_TIER_ORDER) {
-      if (bot.taskRoutingTiers[name] === undefined) bot.taskRoutingTiers[name] = false;
+      if (bot.taskRoutingTiers[name] === undefined) {
+        bot.taskRoutingTiers[name] = false;
+        changed = true;
+      }
     }
   }
-  bot.taskRoutingVersion = TASK_ROUTING_VERSION;
-  return true;
+  return changed;
 }
 
 export function mergeTaskRoutingTierPatch(
@@ -129,6 +130,24 @@ export function mergeTaskRoutingTierPatch(
     else tiers[name] = raw;
   }
   return Object.keys(tiers).length ? tiers : undefined;
+}
+
+export function checkedTaskRoutingTierPatch(
+  requested: { [K in TaskTierName]?: unknown },
+  checked: TaskRoutingTiers | undefined,
+): { [K in TaskTierName]?: TaskRoutingTier | null } {
+  const patch: { [K in TaskTierName]?: TaskRoutingTier | null } = {};
+  for (const name of TASK_TIER_ORDER) {
+    if (!Object.hasOwn(requested, name)) continue;
+    const raw = requested[name];
+    if (raw == null) patch[name] = null;
+    else if (raw === false) patch[name] = false;
+    else {
+      const selection = checked?.[name];
+      if (selection && typeof selection === "object") patch[name] = selection;
+    }
+  }
+  return patch;
 }
 
 export function taskRoutingTurnUnchanged(
