@@ -1,5 +1,6 @@
 // The connected accounts app-event automations are on: which one is meant, how it stands, and when it last worked.
 import type { AppTriggerProblem } from "../shared/app-triggers.ts";
+import { givenLabel, type NamedAccount } from "../shared/connector-account-link.ts";
 import { accountSignedOut, accountWorks } from "../shared/connector-accounts.ts";
 import { appLabel } from "./app-event-catalog.ts";
 import { renewCopy } from "./app-trigger-drops.ts";
@@ -10,7 +11,7 @@ export interface TriggerAccount {
   id: string;
   alias?: string;
 }
-export type ConnectedApps = Record<string, { connected: boolean; accounts: Array<TriggerAccount & { status: string }> }>;
+export type ConnectedApps = Record<string, { connected: boolean; accounts: Array<NamedAccount & { status: string }> }>;
 type MayUse = (accountId: string) => boolean;
 
 export const ACCOUNT_NOT_ALLOWED = "Its bot may no longer use this account. Allow it again under the bot's Access settings, or make the automation for an account the bot may use.";
@@ -56,7 +57,8 @@ export function accountProblem(apps: ConnectedApps, { app, accountId, problem }:
 
 export function switchAccount(trigger: StoredTrigger, account: TriggerAccount): void {
   trigger.accountId = account.id;
-  if (account.alias) trigger.accountLabel = account.alias;
+  const label = givenLabel(account.alias);
+  if (label) trigger.accountLabel = label;
   else delete trigger.accountLabel;
   delete trigger.problem;
   renewCopy(trigger);

@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { SIGN_IN_SCHEMES } from "../shared/connector-accounts.ts";
 import { AUTH_CONFIG_ID } from "../shared/connector-availability.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
@@ -341,6 +342,8 @@ const connectedAccountResponseSchema = z.object({
   updated_at: z.string().optional(),
   toolkit: z.object({ slug: z.string().optional() }).optional(),
   auth_config: z.object({ id: z.string().optional(), is_composio_managed: z.boolean().optional() }).nullable().optional(),
+  // Security: `state` holds the account's credentials as well. Only its name in the app is ever taken from it.
+  state: z.object({ authScheme: z.enum(SIGN_IN_SCHEMES), val: z.object({ displayName: z.string() }) }).optional().catch(undefined),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 

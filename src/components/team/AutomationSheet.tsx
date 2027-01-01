@@ -21,6 +21,7 @@ import { FIELD_LABEL, ROW_LINE, ROW_NAME } from "./look";
 import { Sheet } from "./Sheet";
 import { FailedLine, failureOf } from "./TeamPageRow";
 import { INPUT, PICK, TEXTAREA, WhenFields } from "./WhenFields";
+import { accountTitle } from "../../../shared/connector-account-link";
 
 export const AUDIENCE = "mt-0 gap-1.5 ps-2 text-[13px] leading-5 text-ink-secondary";
 const RUNS_SHOWN = 4; // Keep all four cycles needed for weekly review accessible.
@@ -98,7 +99,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           {automation.schedule && <WhenFields draft={draft} kept={automation.schedule} onChange={setDraft} />}
           {accounts.length > 1 && <Field label={t("automations.editor.appEvent.account")}>
             <Select aria-label={t("automations.editor.appEvent.account")} className={PICK} value={account || automation.appTrigger?.accountId} onChange={(event) => setAccount(event.target.value)}>
-              {accounts.map(({ id, alias }) => <option key={id} value={id}>{alias ?? id}</option>)}
+              {accounts.map((one) => <option key={one.id} value={one.id}>{accountTitle(one, accounts)}</option>)}
             </Select>
           </Field>}
           <FailedLine failure={unread} />

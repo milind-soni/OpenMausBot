@@ -75,6 +75,30 @@ afterEach(async () => {
   document.body.querySelector("[role=alertdialog]")?.closest(".fixed")?.remove();
 });
 
+it("calls an account without a label by its name in the app, and sends no label when it is connected again", async () => {
+  fixture.services = { apollo: { connected: true, accounts: [
+    { id: "ca_1", name: "ada@example.com", status: "ACTIVE" }, { id: "ca_2", name: "grace@example.com", status: "EXPIRED" }, { id: "ca_3", alias: "work", name: "ada@acme.com", status: "ACTIVE" },
+  ] } };
+  await open();
+  const rows = [...tile().querySelectorAll<HTMLElement>("span[title*=ca_]")];
+  expect(rows.map((row) => [row.textContent, row.title])).toEqual([
+    ["ada@example.com · active", "ada@example.com · ca_1 · active"], ["work · active", "work · ada@acme.com · ca_3 · active"], ["grace@example.com · expired", "grace@example.com · ca_2 · expired"],
+  ]);
+  expect(byLabel(tile(), "Disconnect ada@example.com from Apollo")).toBeTruthy();
+  await act(async () => { byLabel(tile(), "Reconnect grace@example.com to Apollo")!.click(); });
+  await flush();
+  expect(vi.mocked(api).mock.calls.slice(-2)).toEqual([["/api/connectors/apollo/accounts/ca_2", { method: "DELETE" }], ["/api/connectors/apollo/authorize", { method: "POST" }]]);
+});
+
+it("tells two sign-ins of one address apart, for the eye and for a screen reader", async () => {
+  fixture.services = { apollo: { connected: true, accounts: [{ id: "ca_1", name: "ada@example.com", status: "ACTIVE" }, { id: "ca_2", name: "ada@example.com", status: "ACTIVE" }] } };
+  await open();
+  expect([...tile().querySelectorAll<HTMLElement>("span[title*=ca_]")].map((row) => [row.textContent, row.title])).toEqual([
+    ["ada@example.com (ca_1) · active", "ada@example.com · ca_1 · active"], ["ada@example.com (ca_2) · active", "ada@example.com · ca_2 · active"],
+  ]);
+  for (const id of ["ca_1", "ca_2"]) expect(byLabel(tile(), `Disconnect ada@example.com (${id}) from Apollo`)).toBeTruthy();
+});
+
 describe("disconnecting an app account", () => {
   it("asks in the page, and removes only that account after the confirm button", async () => {
     const nativeConfirm = vi.fn(() => true);

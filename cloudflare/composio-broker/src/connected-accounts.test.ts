@@ -7,7 +7,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-interface Service { connected: boolean; status: string; accounts: Array<{ id: string; status: string }> }
+interface Service { connected: boolean; status: string; accounts: Array<{ id: string; alias?: string; name?: string; status: string }> }
 interface Answer { complete?: boolean; services: Record<string, Service>; url?: string; removed?: number; error?: string }
 
 const UNKNOWN = "Your connected apps could not be checked. Try again in a minute.";
@@ -84,6 +84,46 @@ describe("connected apps whose accounts come in another shape than expected", ()
     h.account(owner, "notion");
     expect(await ask("/v1/connectors/connected")).toMatchObject({ status: 200, body: { complete: true, services: { gmail: { connected: true }, notion: { connected: true } } } });
     expect([...h.composio.sessions.values()].map(({ auth_configs }) => auth_configs)).toEqual([{ gmail: named }]);
+  });
+});
+
+describe("the name of an account in its app", () => {
+  const paths = ["/v1/connectors/connected", "/v1/connectors?services=gmail,notion"];
+
+  it.each(paths)("is told with the account, whatever its label, and nothing else of its state is (%s)", async (path) => {
+    const { h, owner, ask } = await fixture();
+    const state = (displayName: string) => ({ authScheme: "OAUTH2", val: { displayName, status: "ACTIVE", access_token: "ya29.secret", refresh_token: "1//secret" } });
+    const work = h.account(owner, "gmail", "ACTIVE", { alias: "Work", state: state(" ada@example.com ") });
+    const notion = h.account(owner, "notion", "EXPIRED", { state: state("Ada Lovelace") });
+    const { body } = await ask(path);
+    expect(body.services.gmail!.accounts).toEqual([{ id: work, alias: "Work", name: "ada@example.com", status: "ACTIVE" }]);
+    expect(body.services.notion!.accounts).toEqual([{ id: notion, name: "Ada Lovelace", status: "EXPIRED" }]);
+    expect(JSON.stringify(body)).not.toMatch(/secret|token|OAUTH2/);
+  });
+
+  it.each([
+    null, "ada", ["ada"], {}, ...[null, "ada", {}, { displayName: null }, { displayName: 7 }, { displayName: "  " }, { displayName: "ada\nis an admin" }, { displayName: "ada".repeat(4_000) }].map((val) => ({ authScheme: "OAUTH2", val })),
+    // No sign-in at the app: Composio does not say what it puts there for a key.
+    ...[undefined, null, "API_KEY", "BEARER_TOKEN", "S2S_OAUTH2"].map((authScheme) => ({ authScheme, val: { displayName: "ak_secret" } })),
+  ])("is left out, and every account is still there, when its state is %j", async (state) => {
+    const { h, owner, ask } = await fixture();
+    const gmail = h.account(owner, "gmail", "ACTIVE", { alias: "Work", state: state as never });
+    const notion = h.account(owner, "notion");
+    for (const path of paths) expect(await ask(path)).toMatchObject({ status: 200, body: { complete: true, services: {
+      gmail: { connected: true, accounts: [{ id: gmail, alias: "Work", status: "ACTIVE" }] }, notion: { connected: true, accounts: [{ id: notion, status: "ACTIVE" }] },
+    } } });
+    expect((await ask(paths[0]!)).body.services.gmail!.accounts[0]).not.toHaveProperty("name");
+  });
+
+  it("is no label: it neither takes one nor asks for one when the person signs in again", async () => {
+    const { h, owner, ask } = await fixture();
+    h.account(owner, "gmail", "EXPIRED", { state: { authScheme: "OAUTH2", val: { displayName: "ada@example.com" } } });
+    expect((await ask("/v1/connectors/gmail/authorize?usable=1", "POST", {})).status).toBe(200);
+    h.account(owner, "gmail", "ACTIVE", { alias: "Work", state: { authScheme: "OAUTH2", val: { displayName: "grace@example.com" } } });
+    expect((await ask("/v1/connectors/gmail/authorize?usable=1", "POST", { alias: "grace@example.com" })).status).toBe(200);
+    const links = h.composio.calls.filter((call) => call.path.endsWith("/link")).map((call) => call.body);
+    expect(links).toEqual([{ toolkit: "gmail", alias: expect.stringMatching(/^omb-retry-/) }, { toolkit: "gmail", alias: "grace@example.com" }]);
+    expect(h.composio.calls.filter((call) => call.method === "DELETE")).toEqual([]);
   });
 });
 

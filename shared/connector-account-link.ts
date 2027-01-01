@@ -14,6 +14,26 @@ const RETRY_LABEL = /^omb-retry-[0-9a-f-]+$/i;
 /** The label of a sign-in the person gave none, beside accounts that don't work. */
 export const retryLabel = (uuid: string): string => `omb-retry-${uuid}`;
 export const isRetryLabel = (label: string): boolean => RETRY_LABEL.test(label);
+/** The label of an account the person named, without one that only makes a nameless sign-in unique. */
+export const givenLabel = (alias: string | undefined): string | undefined => (alias && !isRetryLabel(alias) ? alias : undefined);
+
+export interface NamedAccount {
+  id: string;
+  alias?: string;
+  /** What the app itself calls it, such as an address or a login. Only for the screens of whoever manages the connected
+   *  apps: no call takes it, two accounts of an app can have the same one, and a bot is never told it, because it also
+   *  works for people who may not know whose accounts these are. */
+  name?: string;
+}
+
+const called = ({ id, alias, name }: NamedAccount): string => givenLabel(alias?.trim()) ?? name ?? id;
+
+/** What a person knows an account by: the label they gave it, else its name in the app, else its id. Where another one of
+ *  the app's `accounts` reads the same, its id is beside it. */
+export function accountTitle(account: NamedAccount, accounts: readonly NamedAccount[]): string {
+  const title = called(account), same = title.toLowerCase();
+  return accounts.some((other) => other.id !== account.id && called(other).toLowerCase() === same) ? `${title} (${account.id})` : title;
+}
 
 export const ACCOUNT_ALIAS_REQUIRED = "Add an account alias so the existing connection is not replaced";
 
