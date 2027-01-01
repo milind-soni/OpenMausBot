@@ -37,7 +37,8 @@ if (existsSync(enterpriseBundle)) {
 cpSync(join(root, "LICENSE"), join(out, "LICENSE"));
 
 // The bin lives next to the bundle so serverEntry() finds index.js by path.
-writeFileSync(join(out, "cli.js"), `#!/usr/bin/env node\nimport "./dist-server/openmausbot.js";\n`);
+copyFileSync(join(root, "scripts", "npm-cli.mjs"), join(out, "cli.js"));
+copyFileSync(join(root, "server", "old-node.mjs"), join(out, "dist-server", "old-node.mjs"));
 
 writeFileSync(
   join(out, "package.json"),
@@ -63,7 +64,7 @@ writeFileSync(
         "@resvg/resvg-js": app.dependencies["@resvg/resvg-js"],
       },
       files: ["cli.js", "dist-server", "dist", "skills", "enterprise", "LICENSE", "README.md"],
-      engines: { node: ">=24" },
+      engines: app.engines,
       repository: { type: "git", url: "https://github.com/milind-soni/OpenMausBot.git" },
       homepage: "https://github.com/milind-soni/OpenMausBot#readme",
       keywords: ["openmausbot", "agents", "self-hosted", "server"],

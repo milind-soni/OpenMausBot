@@ -15,7 +15,20 @@ import { api, type InstanceInfo } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { freeFallback } from "../../../shared/ai-ranking";
 import { OrganisationRow } from "./beats/OrganisationRow";
-import type { WelcomeAiNow } from "./welcome-ai";
+import { asTested, type WelcomeAiNow } from "./welcome-ai";
+
+export function CheckAgain({ onClick, className }: { onClick: () => void; className?: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn("mt-1.5 flex items-center gap-1.5 rounded-full px-2 py-1 text-[13px] font-medium text-ink transition-colors hover:bg-ink/[0.06]", className)}
+    >
+      <RefreshCw size={12} aria-hidden="true" />
+      {t("common.checkAgain")}
+    </button>
+  );
+}
 
 /** A local-model setup and a step finished in Terminal keep their own words; every other sign-in says the same plain line
  * instead of the setup's technical one. */
@@ -48,8 +61,8 @@ function OtherWay({ instance, open, onToggle }: { instance: InstanceInfo; open: 
 
 /** Every way to connect an AI, until one has answered a test message (`tested`, from useWelcomeAi): Claude's, ChatGPT's
  * and OpenCode's own setups first (else the recommended one's), then the organization and every other AI. One that
- * didn't answer says why, with Check again; OpenCode's free model is only a backup until the person picks it
- * (`onChoose`). */
+ * didn't answer says why, with Check again, and one refused as signed out gets its sign-in back; OpenCode's free model is
+ * only a backup until the person picks it (`onChoose`). */
 export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boolean; tested: WelcomeAiNow | null; onChoose?: (instanceId: string) => void }) {
   const state = useStoreSelector((s) => ({ instances: s.instances, config: s.config }), sameFields);
   const dispatch = useStoreDispatch();
@@ -83,13 +96,14 @@ export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boole
   }, [refresh]);
 
   const connected = tested && aiWorks(tested) ? tested.instance : undefined;
-  const backup = state.instances.find((instance) => engineReady(instance) && freeFallback(instance));
-  const offered = state.instances.filter((instance) => instance.install && !engineReady(instance));
-  const first = firstAis(state.instances, engineReady).map(({ instance }) => instance).filter((instance) => offered.includes(instance));
+  const instances = state.instances.map((instance) => asTested(instance, tested));
+  const backup = instances.find((instance) => engineReady(instance) && freeFallback(instance));
+  const offered = instances.filter((instance) => instance.install && !engineReady(instance));
+  const first = firstAis(instances, engineReady).map(({ instance }) => instance).filter((instance) => offered.includes(instance));
   const { recommended } = aiChoices(offered);
   const leading = first.length ? first : recommended ? [recommended] : [];
   const others = offered.filter((instance) => !leading.includes(instance));
-  const modelgoReady = state.instances.some((instance) => instance.driverKind === "modelgo" && engineReady(instance));
+  const modelgoReady = instances.some((instance) => instance.driverKind === "modelgo" && engineReady(instance));
   // Hosted: the organization provides the AI and refuses a key of the person's own.
   const showModelgo = !hosted && !modelgoReady && modelgoOfferable(state.config?.managedPolicy);
   const modelgo = others.find((instance) => instance.driverKind === "modelgo");
@@ -115,14 +129,7 @@ export function ConnectAi({ hosted = false, tested, onChoose }: { hosted?: boole
               {/* The check's own plain reason (signed out, a used-up limit…) when it gave one. */}
               <p data-ai-reason>{tested.error ?? t("onboarding.engines.noAnswer", { name: engineDisplayName(tested.instance) })}</p>
               {tested.error && <p className="mt-1 text-ink-secondary">{t("onboarding.engines.orAnother")}</p>}
-              <button
-                type="button"
-                onClick={tested.retry}
-                className="-mx-2 mt-1.5 flex items-center gap-1.5 rounded-full px-2 py-1 text-[13px] font-medium text-ink transition-colors hover:bg-ink/[0.06]"
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-                {t("common.checkAgain")}
-              </button>
+              <CheckAgain onClick={tested.retry} className="-mx-2" />
             </div>
           )}
           {!tested && backup && (
@@ -196,7 +203,7 @@ export function ConnectAiDialog({ hosted = false, tested, onChoose, onClose }: {
   useDialogOpened(useConnectAiPlace());
   return (
     <div
-      className="ui-scrim fixed inset-0 z-[60] flex items-center justify-center p-4"
+      className="ui-scrim pointer-events-auto fixed inset-0 z-[60] flex items-center justify-center p-4"
       onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
     >
       <div

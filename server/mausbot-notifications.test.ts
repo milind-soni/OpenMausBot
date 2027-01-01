@@ -10,7 +10,7 @@ import type { BotRecord } from "./store.ts";
 
 const NOW = 1_000_000_000;
 const MAUS = { id: "maus", name: "MausBot", defaultBot: {} } as BotRecord;
-const ALL_KINDS = ["approval", "question", "done", "routine-failed", "routine-deferred", "turn-failed", "incident", "sign-in", "delegation-settled", "mention", "spend", "brief", "wait"] satisfies NotifyKind[];
+const ALL_KINDS = ["approval", "question", "done", "routine-failed", "routine-deferred", "turn-failed", "incident", "sign-in", "delegation-settled", "mention", "spend", "brief", "wait", "suggestion", "watch"] satisfies NotifyKind[];
 const entry = (id: string, kind: string, extra: Partial<NotificationLogEntry> = {}): NotificationLogEntry =>
   ({ id, kind, botId: "pip", botName: "Pip", threadId: `t-${id}`, title: `Title ${id}`, body: `Body ${id}`, at: NOW - 5 * 60_000, read: false, ...extra }) as NotificationLogEntry;
 
@@ -73,7 +73,7 @@ describe("marking read", () => {
     expect(text).toContain("Nothing was deleted, approved or answered");
   });
 
-  it.each(["approval", "question", "sign-in", "incident", "turn-failed", "routine-failed", "routine-deferred", "mention", "spend", "brief"] satisfies NotifyKind[])("never marks a %s", (kind) => {
+  it.each(["approval", "question", "sign-in", "incident", "turn-failed", "routine-failed", "routine-deferred", "mention", "spend", "brief", "suggestion", "watch"] satisfies NotifyKind[])("never marks a %s", (kind) => {
     const { host, rows, announceRead } = setup([entry("x", kind)]);
     expect((markRead(host, "maus", ["x"]) as { text: string }).text).toContain("Marked none read.");
     expect(rows[0]!.read).toBe(false);

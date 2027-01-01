@@ -1,3 +1,5 @@
+import {useStoreSelector} from "@/state/store-select";
+import {WorkflowCopy} from "@/components/workflows/WorkflowCopy";
 import { useEffect, useId, useRef, useState } from "react";
 import { FolderDown, Github, Globe, Library, Loader2 } from "lucide-react";
 
@@ -119,6 +121,7 @@ export function ShareTemplateDialog({ target, onClose }: { target: ShareTemplate
       labelledBy={titleId} onClose={onClose}
       footer={<button type="button" className="ui-button ui-button-md" onClick={onClose}>{t("common.close")}</button>}>
       <div data-share-department={department ?? undefined} data-publish-bot={botId ?? undefined}>
+        {botId && card && <BotWorkflowCopy botId={botId}/> }
         {card ? department !== null ? <DepartmentTemplate card={card} /> : <Shared card={card} action={"action" in target ? target.action : undefined} />
           : error ? <div role="alert" className="text-[13px] text-danger">
             <p dir="auto">{error}</p>
@@ -128,4 +131,9 @@ export function ShareTemplateDialog({ target, onClose }: { target: ShareTemplate
       </div>
     </TemplateModal>
   );
+}
+
+function BotWorkflowCopy({botId}:{botId:string}){
+  const routines=useStoreSelector(state=>state.routines);
+  return <WorkflowCopy routines={routines.filter(r=>r.botId===botId).map(({id,name})=>({id,name}))}/>;
 }

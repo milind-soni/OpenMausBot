@@ -32,3 +32,10 @@ export type RoutineRequestOwner = Pick<RoutineRequestReceipt, "requestId" | "mes
 export function routineRequestOwnerKey(owner: RoutineRequestOwner): string {
   return JSON.stringify([owner.requestId, owner.messageId, owner.botId, owner.threadId]);
 }
+
+export function reachableRoutineReceipts(receipts: readonly RoutineRequestReceipt[], reachable: readonly RoutineRequestOwner[]): RoutineRequestReceipt[] {
+  const keys = new Set(reachable.map(routineRequestOwnerKey));
+  // Workflow changes have no chat card. The workflow store retires their receipts.
+  return receipts.filter(receipt => receipt.threadId === "workflow:merge" ||
+    receipt.threadId === "workflow:model" || keys.has(routineRequestOwnerKey(receipt)));
+}

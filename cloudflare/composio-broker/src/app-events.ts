@@ -4,7 +4,10 @@ import {
   actingUser,
   CLOUD_DAILY_EVENTS,
   DAY_MS,
+  base64Url,
   eventLimits,
+  followHash,
+  hmacKey,
   json,
   QUEUE_MAX_BYTES,
   QUEUE_MAX_EVENTS,
@@ -73,30 +76,20 @@ export function base64Bytes(value: string, url: boolean) {
   }
 }
 
-const HMAC_KEY_CACHE_MAX = 16;
-const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
-
-export function hmacKey(secret: string, usage: "sign" | "verify" = "verify"): Promise<CryptoKey> {
-  const cacheKey = `${usage}:${secret}`;
-  const cached = hmacKeyCache.get(cacheKey);
-  if (cached) {
-    hmacKeyCache.delete(cacheKey);
-    hmacKeyCache.set(cacheKey, cached);
-    return cached;
-  }
-  const pending = crypto.subtle
-    .importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, [usage])
-    .catch((error: unknown) => {
-      if (hmacKeyCache.get(cacheKey) === pending) hmacKeyCache.delete(cacheKey);
-      throw error;
-    });
-  hmacKeyCache.set(cacheKey, pending);
-  while (hmacKeyCache.size > HMAC_KEY_CACHE_MAX) hmacKeyCache.delete(hmacKeyCache.keys().next().value!);
-  return pending;
+/** Composio's Gmail new-message payload. */
+function conversationId(data: Record<string, unknown>) {
+  return text(data.thread_id) ?? text(data.threadId);
 }
 
-export function base64Url(bytes: ArrayBuffer) {
-  return btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+/** Security: a follow-only binding drops what it cannot match, and nothing records the drop. */
+async function followed(env: Env, owner: OwnerRow, triggerId: string, data: Record<string, unknown>) {
+  if (!owner.follow_only) return true;
+  const id = conversationId(data);
+  if (!id || !env.FOLLOW_HASH_KEY) return false;
+  const row = await env.DB.prepare("SELECT 1 AS found FROM followed_conversations WHERE installation_id = ? AND composio_trigger_id = ? AND hash = ?")
+    .bind(owner.id, triggerId, await followHash(env.FOLLOW_HASH_KEY, owner.id, id))
+    .first();
+  return row !== null;
 }
 
 /** Composio V3 deliveries (Standard Webhooks headers): the HMAC-SHA256 key is the secret's UTF-8 bytes as Composio
@@ -128,14 +121,25 @@ async function verifyComposioSignature(
   return { ok: false as const, error: "invalid signature" };
 }
 
+/** Data over the limit becomes a marked preview, beside the short top-level fields that say what and whose it is. */
 function boundedData(data: Record<string, unknown>): Record<string, unknown> {
   const encoded = utf8(JSON.stringify(data));
   if (encoded.byteLength <= MAX_EVENT_DATA_BYTES) return data;
-  return {
-    omb_truncated: true,
-    original_bytes: encoded.byteLength,
-    preview: new TextDecoder().decode(encoded.slice(0, MAX_EVENT_DATA_BYTES)),
-  };
+  const size = (value: unknown) => utf8(JSON.stringify(value)).byteLength;
+  let room = MAX_EVENT_DATA_BYTES / 2;
+  const short = Object.entries(data).filter(([key, value]) => {
+    if (!(typeof value === "boolean" || typeof value === "number" || (typeof value === "string" && value.length <= 1000))) return false;
+    const cost = size({ [key]: value });
+    if (cost > room) return false;
+    room -= cost;
+    return true;
+  });
+  const marked = { ...Object.fromEntries(short), omb_truncated: true, original_bytes: encoded.byteLength };
+  let preview = new TextDecoder().decode(encoded.slice(0, MAX_EVENT_DATA_BYTES - size(marked)));
+  // Escaping makes the preview longer than its bytes; the spare 16 cover a character cut in half.
+  const over = size({ ...marked, preview }) - MAX_EVENT_DATA_BYTES;
+  if (over > 0) preview = preview.slice(0, -(over + 16));
+  return { ...marked, preview };
 }
 
 function messageBody(envelope: Envelope) {
@@ -276,11 +280,12 @@ interface OwnerRow {
   cloud_machine_id: string | null;
   binding_disabled_at: number | null;
   installation_disabled_at: number | null;
+  follow_only?: number;
 }
 
 async function triggerOwners(env: Env, triggerId: string) {
   const { results } = await env.DB.prepare(
-    `SELECT i.*, b.disabled_at AS binding_disabled_at, i.disabled_at AS installation_disabled_at
+    `SELECT i.*, b.disabled_at AS binding_disabled_at, i.disabled_at AS installation_disabled_at, b.follow_only
      FROM trigger_bindings b JOIN installations i ON i.id = b.installation_id
      WHERE b.composio_trigger_id = ?`,
   ).bind(triggerId).all<OwnerRow>();
@@ -320,8 +325,11 @@ async function routeEnvelope(env: Env, envelope: Envelope, now: number, backgrou
     const userId = metadata.user_id;
     for (const owner of owners) {
       const refused = refusal(owner, userId) ?? (owner.binding_disabled_at !== null ? "trigger paused" : undefined);
-      if (refused) await unrouted(env, now, refused, triggerId);
-      else await enqueue(env, owner, { eventId: envelope.id, kind: "message", triggerId, body: messageBody(envelope) }, now, background);
+      if (refused) {
+        if (!owner.follow_only) await unrouted(env, now, refused, triggerId);
+      } else if (await followed(env, owner, triggerId, data)) {
+        await enqueue(env, owner, { eventId: envelope.id, kind: "message", triggerId, body: messageBody(envelope) }, now, background);
+      }
     }
     return;
   }

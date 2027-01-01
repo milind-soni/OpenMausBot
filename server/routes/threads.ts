@@ -717,7 +717,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const filename = (title.replace(/[^\w\- ]+/g, "").trim() || "conversation").slice(0, 60);
       const messages = store.activePath(threadId);
       if (format === "json") {
-        const slim = messages.map(({ png: _png, mime: _mime, ...rest }) => rest);
+        const slim = messages.map(({ png: _png, mime: _mime, wordsFrom: _wordsFrom, ...rest }) => rest);
         res.writeHead(200, {
           "content-type": "application/json",
           "content-disposition": `attachment; filename="${filename}.json"`,

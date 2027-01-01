@@ -41,6 +41,7 @@ function Probe() {
   return null;
 }
 let root: Root;
+let respondAnswer: Record<string, unknown> = { ok: true };
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)); };
 
 beforeAll(async () => {
@@ -49,7 +50,7 @@ beforeAll(async () => {
     if (options?.method && options.method !== "GET") writes.push(path);
     if (path.startsWith("/api/bots?")) return json({ bots: [bot], groups: [] });
     if (path === "/api/bots/bot/always-allow") return saveGrant();
-    if (path.endsWith("/respond")) return json({ ok: true });
+    if (path.endsWith("/respond")) return json(respondAnswer);
     return json({});
   });
   const container = document.createElement("div");
@@ -73,6 +74,15 @@ const alwaysAllow = (onError?: (message: string) => void) => flushSync(() => dis
   type: "decideRequest", threadId: "thread", requestId: "request-1", behavior: "allow",
   alwaysAllow: { botId: "bot", key: allowKey }, onError,
 }));
+
+it("an approval the server is still working on says so as a note, not as an error", async () => {
+  respondAnswer = { ok: true, pending: true, notice: "notes is still being tested." };
+  flushSync(() => dispatch({ type: "decideRequest", threadId: "thread", requestId: "request-1", behavior: "allow" }));
+  await settle();
+  respondAnswer = { ok: true };
+  expect(seen.notice).toMatchObject({ kind: "note", text: "notes is still being tested." });
+  expect(seen.error).toBeNull();
+});
 
 describe("Always allow on an approval card", () => {
   it("saves the grant and then approves the request", async () => {

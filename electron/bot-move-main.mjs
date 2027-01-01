@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import { shownFolder } from "./move-lending.mjs";
 import nativeText from "./native-text.cjs";
-import { createTeamMove, ownHold, parseTeamMoves, RETRY_MS } from "./team-move.mjs";
+import { createTeamMove, NOTHING_TO_MOVE, ownHold, parseTeamMoves, RETRY_MS } from "./team-move.mjs";
 import { QUEUE_POLL_MS, switchOn } from "./one-home.mjs";
 
 export const MY_CLOUD = Object.freeze({ id: "my-cloud", name: "My Cloud" });
@@ -28,7 +28,7 @@ export const choosable = (bots) => list(bots).filter((bot) => record(bot) && ID.
  *   journal: { read(): unknown, write(value: unknown): void },
  *   local: { call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> },
  *   send: { move(options: { final?: boolean, scope: string }): Promise<unknown>, check(options: { scope: string }): Promise<{ ok: boolean }>,
- *     halfway?(): Record<string, { team?: string, line?: true }>, settled?(ids: string[]): void, leaveLines?(ids: string[], mine: { id: string, name: string }): Promise<string[]> },
+ *     switches(): Record<string, boolean>, halfway?(): Record<string, { team?: string, line?: true }>, settled?(ids: string[]): void, leaveLines?(ids: string[], mine: { id: string, name: string }): Promise<string[]> },
  *   session(): Promise<{ call(method: string, route: string, body?: unknown): Promise<{ ok: boolean, status: number, body: any }> }>,
  *   lease?: { take(): Promise<null | { name: string }>, release(): Promise<void> },
  *   ready(): boolean,
@@ -274,7 +274,7 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
         const away = await gone(ids());
         if (away.length) leaveOut(away, move.bot.id);
         const bots = list(current().bots).filter((bot) => carried.has(bot.id) && !away.includes(bot.id));
-        if (!bots.length) throw Object.assign(new Error("These bots have nothing to move yet."), { final: true });
+        if (!bots.length) throw Object.assign(new Error(NOTHING_TO_MOVE), { final: true });
         // Each is looked at before the choice stops for one: the next step then knows of all that can't go.
         let stays = null;
         for (const project of code(bots.map((bot) => bot.id))) await project.prepare().catch((error) => { if (!error?.refused) throw error; stays ??= error; });
@@ -302,7 +302,9 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
             note(move.bot.id, { placed: true });
           }
           const held = list(current().held).filter((key) => typeof key === "string");
-          for (const key of held) {
+          // Not among the held: a hold switches nothing of it off (server/bot-moves.ts).
+          const going = new Set(ids()), watching = Object.entries(send.switches()).filter(([key, on]) => on && key.startsWith("app-watch:") && going.has(key.slice("app-watch:".length))).map(([key]) => key);
+          for (const key of [...held, ...watching]) {
             const change = switchOn(key);
             if (!change) continue;
             const answer = await there.call(change.method, change.route, change.body);
@@ -317,7 +319,6 @@ export function createBotMove({ journal, local, send, session, lease = null, rea
           const arrived = await there.call("POST", "/api/cloud-send/arrived", { v: 1, computer, webhooks, bots: ids() });
           if (!arrived.ok) throw Object.assign(new Error(arrived.body?.error ?? "My Cloud did not finish the move."), { status: arrived.status });
           send.settled?.(ids());
-          const going = new Set(ids());
           const bots = list((await local.call("GET", "/api/bots?messages=0").catch(() => null))?.body?.bots);
           // The working folders go with the person's say in the move step: a choice made before the step said nothing lends them.
           const lendFolders = current().keepFolders !== false;

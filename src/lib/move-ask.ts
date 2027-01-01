@@ -18,7 +18,7 @@ export function moveAskBot(bot: Pick<Bot, "id" | "movedTo">, bots: ReadonlyArray
  * servers and other computers, each with whether it can take a bot now. */
 export function movePlaces(known: PlaceMoveState, from: string): MovePlace[] {
   const place = (target: PlaceMoveTarget): MovePlace => ({ key: target.key, kind: targetKind(target), name: target.name, state: target.state });
-  const cloud = from === HERE ? known.more?.cloud : known.sources?.some((source) => source.key === MY_CLOUD) ? "ready" : null;
+  const cloud = from === HERE ? known.more?.cloud : known.sources?.some((source) => source.key === MY_CLOUD && source.onward !== false) ? "ready" : null;
   return [
     ...(from === HERE ? [] : [{ key: HERE, kind: "this-computer", name: known.here?.name ?? t("place.local"), state: "ready" } as const]),
     ...(cloud && from !== MY_CLOUD ? [{ key: MY_CLOUD, kind: "my-cloud", name: t("cloudSetup.myCloud"), state: cloud } as const] : []),

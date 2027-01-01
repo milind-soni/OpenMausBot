@@ -116,6 +116,7 @@ export function moveFacts({ bot, instances, there, folder }) {
  *   fetch: typeof fetch,
  *   ownPlaces(): { places(): any[] | null, place(key: string): any | null, knows(key: string): boolean, look?(): void } | null,
  *   cloud?(): { origin: string, open(): Promise<any>, done?(): void } | null,
+ *   cloudTakes?(): boolean,
  *   installation(): Promise<string | null>,
  *   journal: { read(): unknown, write(value: unknown): void },
  *   sendState(file: string): { read(): unknown, write(value: unknown): void },
@@ -129,6 +130,8 @@ export function moveFacts({ bot, instances, there, folder }) {
  * this window's own requests, with its sign-ins. `ownPlaces()`: own-places.mjs. `installation()`: this computer as
  * other places name it. `cloud()`: My Cloud while the Admin's last verified word is that it is this person's and
  * ready, with its owner's session for a move (`open`) and `done()` once no move needs that session; null otherwise.
+ * `cloudTakes()`: the Admin lets this person's bots move to My Cloud, from wherever they live. Only a move that begins
+ * asks: one under way goes on, and a bot on My Cloud can always leave it.
  * `left(botId, fromKey)`: a bot this app moved left that place for good (to this computer, or carried on elsewhere).
  * `toCloud`: the moves of chosen bots to My Cloud: whether one has this bot now, taking it out of one that stopped, and
  * `settle`, seeing to what a stopped one left there.
@@ -136,7 +139,7 @@ export function moveFacts({ bot, instances, there, folder }) {
  * home: no bot moves alone then, and one on its way that has not reached its switch stops. `more()`: what else the page
  * is told with the places (one-home-main.mjs: My Cloud as a place, and the cards bots put up to move).
  */
-export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, more = () => ({}), now = Date.now, log = () => {},
+export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetchImpl, ownPlaces, cloud = () => null, cloudTakes = () => false, installation, journal, sendState, openPlace, publish = () => {}, blocked = () => false, more = () => ({}), now = Date.now, log = () => {},
   left = () => {}, toCloud = { has: () => false, leave: () => {} }, t = nativeText.englishText.t, ...engineDeps }) {
   const local = async (route) => { const response = await localRequest(route, { signal: AbortSignal.timeout(ASK_MS), headers: { accept: "application/json" } }); return response.ok ? response.json() : null; };
   let self = null, selfAsking = null;
@@ -282,7 +285,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const listed = (ownPlaces()?.places() ?? []).filter((place) => !place.off);
     const places = await Promise.all(listed.map(async (place) => ({ key: place.key, kind: place.kind, name: place.name, state: place.state === "ready" ? await takesBots(place.key) : "offline" })));
     // My Cloud is asked only when a move begins: each ask of it costs one of the Admin's codes.
-    const sources = [...places, ...(cloud() ? [{ key: CLOUD, kind: "my-cloud", name: t("cloudSetup.myCloud"), state: "ready" }] : [])];
+    const sources = [...places, ...(cloud() ? [{ key: CLOUD, kind: "my-cloud", name: t("cloudSetup.myCloud"), state: "ready", ...(cloudTakes() ? {} : { onward: false }) }] : [])];
     return { on: true, places, sources, moves: moves.views(), more: more(), ...here };
   }
 
@@ -294,6 +297,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   }
   /** The place with `key` a bot of a line here may go to: this computer, a server of the person's own, or My Cloud. */
   const goesTo = async (key) => (key === COMPUTER ? self : key === CLOUD ? (cloud() ? readCloud() : null) : destination(key));
+  /** Why no move to the place with `key` begins now, however far it is from there; null when one may. */
+  const shut = (key) => (key === CLOUD && cloud() && !cloudTakes() ? t("native.placeMove.relay.cloud") : null);
   /** The AIs signed in at that place, by its own word; null when it did not say. */
   async function readyThere(key, place) {
     if (key === COMPUTER) return local("/api/instances").catch(() => null);
@@ -304,7 +309,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   const agreed = new Map();
   /** Whether the project in this bot's folder goes along, and the lines that say so; null when it has no folder.
    * `from` and `going`: both places, and their names as the page says them (null for this computer). */
-  async function codeFacts(bot, from, going, folder, words = t) {
+  async function codeFacts(bot, from, going, folder, words = t, moving = false) {
     if (!folder) return null;
     const session = async (place) => (place === self ? { call: async (method, route, body, options) => answer(await localRequest(route, { method, signal: AbortSignal.timeout(options?.timeoutMs ?? ASK_MS), ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }) })) } : place.session());
     const names = { folder, from: from.name, place: going.name };
@@ -316,7 +321,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       const [there, here] = await Promise.all([target, source].map((side) => side.call("GET", ENVIRONMENT, undefined, { timeoutMs: ASK_MS })));
       if (!takesCode(there.body)) return said({ goes: false, why: "update" });
       if (!takesCode(here.body)) return said({ goes: false, why: "update" }, names.from);
-      const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target), until: lookUntil() });
+      const look = await lookAtCode({ botId: bot.id, source, there: await codeThere(bot.id, target), ...(moving ? { moving } : { until: lookUntil() }) });
       const stuck = look?.goes ? moves.codeStuck(bot.id, going.place.key) : null;
       // One that needed an update has just answered as one that has it.
       return look && said(stuck && stuck.why !== "update" ? { goes: false, ...stuck } : look);
@@ -330,7 +335,8 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   const agreedCode = (botId, key) => { const code = agreed.get(botId); agreed.delete(botId); return code?.key === key ? { folder: code.folder, said: code.said } : null; };
   /** What the confirm says of a bot that lives on another place moving to the place with `key` (here, or carried on),
    * read at the place it is in over its owner's session. */
-  async function factsFrom(line, key, words) {
+  async function factsFrom(line, key, words, moving) {
+    if (shut(key)) return null;
     const found = await livesOn(line), going = await goesTo(key);
     if (!found || !going || !self || found.key === key) return null;
     const session = await found.place.session();
@@ -339,7 +345,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const bot = list(bots.body?.bots).find((entry) => record(entry) && entry.id === line.id);
     if (!bots.ok || !bot) return null;
     const webhooks = list(hooks.body?.webhooks).filter((hook) => record(hook) && hook.botId === line.id && hook.enabled === true).length;
-    const folder = folderName(bot.cwd), code = await codeFacts({ id: line.id, name: line.name, cwd: bot.cwd }, { place: found.place, name: found.place.name }, { place: going, name: key === COMPUTER ? null : going.name }, folder, words);
+    const folder = folderName(bot.cwd), code = await codeFacts({ id: line.id, name: line.name, cwd: bot.cwd }, { place: found.place, name: found.place.name }, { place: going, name: key === COMPUTER ? null : going.name }, folder, words, moving);
     return { ...moveFacts({ bot, instances: instances.ok ? instances.body : null, there: ready, folder: null }), code, bot: { id: line.id, name: String(bot.name ?? line.name) },
       to: { key, name: going.name }, from: { key: found.key, name: found.place.name }, webhooks };
   }
@@ -356,11 +362,11 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   // Asked on every page: anywhere but this computer's own the answer is nothing, never a throw.
   ipcMain.handle("place-move:state", (event) => (cloudPage(event) === "local" ? targets().catch(() => ({ on: false, places: [], moves: [] })) : { on: false, places: [], moves: [] }));
   // What the confirm says, read before it shows: from this computer's server and the destination's, never from the page.
-  async function factsOf(botId, key, words) {
+  async function factsOf(botId, key, words, moving) {
     if (!ID.test(String(botId))) return null;
     await readSelf();
     const bot = await botHere(String(botId));
-    if (bot && (key === COMPUTER || livesOnKey(bot))) return factsFrom(bot, String(key), words).catch(() => null).finally(settleSoon);
+    if (bot && (key === COMPUTER || livesOnKey(bot))) return factsFrom(bot, String(key), words, moving).catch(() => null).finally(settleSoon);
     const place = destination(key);
     if (!place || !bot) return null;
     const [instances, changes, there] = await Promise.all([
@@ -369,7 +375,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
       place.read("/api/instances", { timeoutMs: ASK_MS }).then(answer).then((got) => (got.ok ? got.body : null), () => null),
     ]);
     const folder = shownFolder(changes?.facts?.folder ?? null, homedir());
-    const code = self ? await codeFacts(bot, { place: self, name: null }, { place, name: place.name }, folder, words) : null;
+    const code = self ? await codeFacts(bot, { place: self, name: null }, { place, name: place.name }, folder, words, moving) : null;
     return { ...moveFacts({ bot, instances, there, folder }), code, to: { key: place.key, name: place.name } };
   }
   ipcMain.handle("place-move:facts", localPage("place-move:facts", async (botId, key) => {
@@ -428,6 +434,7 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     const from = livesOnKey(line);
     if (!self || !from || key === from || (key !== CLOUD && !KEY.test(key))) throw new Error(t("native.placeMove.notAPlace"));
     const names = { bot: line.name, place: key === CLOUD ? t("cloudSetup.myCloud") : ownPlaces()?.place(key)?.name ?? "", from: line.movedTo.team.name };
+    if (shut(key)) throw new Error(shut(key));
     // This computer's own line is pointed at where the bot lives after it: it takes part only while nobody else can sign in.
     const described = await local(ENVIRONMENT).catch(() => null);
     if (!movesOneBot(described?.capabilities)) throw new Error(t("native.placeMove.refused.sharedHere", names));
@@ -446,7 +453,11 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
   ipcMain.handle("place-move:retry", localPage("place-move:retry", (botId) => {
     // One that stopped is over once the bot is on its way to My Cloud.
     for (const id of moves.moving()) if (toCloud.has(id) && !moves.going(id)) moves.cancel(id);
-    void moves.retry(ID.test(String(botId ?? "")) ? String(botId) : null);
+    const asked = ID.test(String(botId ?? "")) ? String(botId) : null;
+    // One to My Cloud that stopped would begin again: only once it is known that it may.
+    const over = moves.views().filter((view) => view.state === "refused" && view.to.key === CLOUD && !cloudTakes()).map((view) => view.bot.id);
+    if (!over.length) void moves.retry(asked);
+    else for (const id of asked ? [asked] : moves.moving()) if (!over.includes(id)) void moves.retry(id);
     return { moves: moves.views() };
   }));
   ipcMain.handle("place-move:seen", localPage("place-move:seen", (botId) => { moves.seen(String(botId)); return { moves: moves.views() }; }));
@@ -464,8 +475,9 @@ export function installPlaceMove({ ipcMain, cloudPage, localRequest, fetch: fetc
     views: () => moves.views(),
     /** Starts what "Move to" starts, for a bot of this computer or of a line here; it throws the sentence that says why not. */
     begin,
+    shut,
     /** What a confirm would say of the bot's code now: null when it works in no folder, nothing at all when nobody could say. */
-    code: async (botId, key, words) => (await factsOf(botId, key, words))?.code,
+    code: async (botId, key, words, moving) => (await factsOf(botId, key, words, moving))?.code,
     /** Where the bot lives by this computer's own line for it: "computer", another place's key, or null when this
      * computer's server didn't say or the bot is no longer one of its own places'. */
     livesOn: async (botId) => { const bot = await botHere(botId).catch(() => null); return !bot ? null : !bot.movedTo || (bot.movedTo.state !== "moved" && bot.movedTo.back !== true) ? COMPUTER : livesOnKey(bot); },

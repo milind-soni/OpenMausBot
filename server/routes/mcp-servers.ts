@@ -3,7 +3,9 @@ import { hostedWorkspaceConfiguration } from "../enterprise.ts";
 import { runsElsewhere, type McpConfig, type McpConfigDeps, type McpConfigResult } from "../host/mcp-config.ts";
 import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, parseMcpServerMutation, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
+import { createLongTests } from "../mcp-long-test.ts";
 import type { McpProbeResult } from "../mcp-probe.ts";
+import { startCheckTimeout } from "../mcp-start-time.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
 import { personKey } from "../person-key.ts";
 import { mcpSelectionAllows, mcpServerOnForBot, parseMcpAccessRequest, usesFixedMcpList } from "../../shared/mcp-bot-access.ts";
@@ -32,10 +34,11 @@ function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mc
 }
 
 /** Security: what a paired phone gets of the settings list. The rest (a command, its arguments, header names and an
- * address's path and query) can hold keys, so it is built field by field, never spread. */
-function pairedDeviceList<T extends object>(body: T): T | { servers: unknown[] } {
-  const servers = (body as { servers?: unknown }).servers;
-  if (!Array.isArray(servers)) return body;
+ * address's path and query) can hold keys, so it is built field by field, never spread. A test's answer comes without what
+ * the server printed. */
+function pairedDeviceList(body: object): object {
+  const { servers, output: _output, ...rest } = body as { servers?: unknown; output?: unknown };
+  if (!Array.isArray(servers)) return rest;
   return {
     servers: servers.map((server: { name: string; enabled: boolean; url?: string; auth?: string }) => ({
       name: server.name,
@@ -56,6 +59,8 @@ function typedAgain(fields: Record<string, unknown>, server: { headers?: Record<
   const oauth = (fields.oauth ?? {}) as Record<string, unknown>;
   return Object.entries(server.headers ?? {}).every(([key, value]) => typed(headers[key], value)) && (server.oauth?.clientSecret === undefined || typed(oauth.clientSecret, server.oauth.clientSecret));
 }
+
+const STILL_STARTING = "It is still starting. The first start downloads it, which can take up to two minutes. Test it again in a moment.";
 
 /** A phone is shown only a server's origin, so an edit without the rest would silently drop what the person never saw. */
 function dropsUnseen(before: StoredRemoteMcpServer, after: StoredRemoteMcpServer): boolean {
@@ -138,6 +143,13 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     : send(res, result.status, { error: result.error, ...userErrorFields(result), ...(result.code ? { code: result.code } : {}) });
   // The Google card's own routes: its services are entries on this list, written through the same config.
   const google = createGoogleRoutes({ servers: () => cfg.mcpServers, config, mcpOAuth, teamCloud: deps.teamCloud === true });
+  const longTest = createLongTests<McpConfigResult>();
+  /** What a test that may download its server first runs, or null for one that answers within a request. */
+  const downloads = (name: string): string | null => {
+    const parsed = parseStoredMcpServer(name, cfg.mcpServers?.[name]);
+    if (!parsed.ok || isRemoteMcpServer(parsed.server) || parsed.server.runsOn || !startCheckTimeout(parsed.server)) return null;
+    return JSON.stringify([name, { ...parsed.server, enabled: false }]);
+  };
   return async (context) => {
     const { req, res, path, method, auth, json, readBody } = context;
     if (path.startsWith("/api/mcp/google")) return google(context);
@@ -171,15 +183,21 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       res.once("close", disconnect);
       try {
         const name = mcpTest[1]!;
-        const result = await config.test(name, {
-          signal: controller.signal,
-          person: (url) => {
-            const member = auth.kind === "session" ? sessionMember(auth.session) : null;
-            return member ? deps.teamConnections.people.connection(personKey({ id: "", email: member.member.email }), name, url) : null;
-          },
-          lender: deps.lender?.(auth) ?? null,
-        });
-        if ("body" in result && result.status === 200) void deps.connectionHealth?.tested(name, result.body as McpProbeResult).catch(() => {});
+        const test = async (signal: AbortSignal) => {
+          const tested = await config.test(name, {
+            signal,
+            person: (url) => {
+              const member = auth.kind === "session" ? sessionMember(auth.session) : null;
+              return member ? deps.teamConnections.people.connection(personKey({ id: "", email: member.member.email }), name, url) : null;
+            },
+            lender: deps.lender?.(auth) ?? null,
+          });
+          if ("body" in tested && tested.status === 200) void deps.connectionHealth?.tested(name, tested.body as McpProbeResult).catch(() => {});
+          return tested;
+        };
+        const long = downloads(name);
+        const result = long === null ? await test(controller.signal) : await longTest(long, controller.signal, test);
+        if (result === "pending") return json(res, 200, { ok: false, reason: "starting", error: STILL_STARTING });
         return answer(res, json, result, list);
       } finally {
         res.off("close", disconnect);

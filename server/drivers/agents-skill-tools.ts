@@ -101,7 +101,11 @@ async function stageSkillWrite(args: Json, context: ToolCallContext): Promise<To
   const nameLabel = typeof r.name === "string" ? r.name : "the skill";
   const warningText = Array.isArray(r.warnings) ? describeSkillScanWarnings(r.warnings) : "";
   const completed = completedProposalResult(r, changes ? `the ${args.action === "patch" ? "patch" : "update"} to skill “${nameLabel}”` : `the new skill “${nameLabel}”`);
-  if (completed) return { ...completed, text: completed.text + warningText };
+  if (completed) {
+    const receipt = r.state === "applied" && typeof r.verifiedRevision === "string"
+      ? " Verified skill revision: " + r.verifiedRevision + (jsonRecord(r.result) && r.result.enabled === false ? " (disabled)" : "") : "";
+    return { ...completed, text: completed.text + warningText + receipt };
+  }
   const status = changes
     ? "The current version remains unchanged until the user reviews and applies the update."
     : "The skill is staged and inactive until the user reviews and enables it.";

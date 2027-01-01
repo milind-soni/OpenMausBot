@@ -114,14 +114,15 @@ const bodySchema = z.discriminatedUnion("act", [
   z.object({ act: z.literal("accept"), place, by: z.string().regex(/^[\w-]{1,128}$/u) }),
   // What the app read of the bot's project for a move to that place; null when it works in no folder.
   z.object({ act: z.literal("code"), place: place.shape.key, code: z.object({ goes: z.boolean(), lines: z.array(z.string().max(500)).max(10), folder: z.string().regex(/^folder:[0-9a-f]{64}$/u).optional() }).nullable() }),
-  z.object({ act: z.literal("go") }),
+  // `wait`: nobody can say yet whether the move may begin, so the card waits on.
+  z.object({ act: z.literal("go"), wait: z.boolean().optional() }),
   z.object({ act: z.literal("cancel") }),
   z.object({ act: z.literal("refused"), error: z.string().max(500) }),
   z.object({ act: z.literal("moved"), wentOn: z.boolean().optional() }),
   z.object({ act: z.literal("arrived"), place }),
 ]);
 export type MoveAskAct = z.infer<typeof bodySchema>;
-const SEND = 'send { act }: "suggest" with places, "code" with place and code, "accept" (and by) or "arrived" with place { key, kind, name }, "go", "cancel", "refused" with error, or "moved"';
+const SEND = 'send { act }: "suggest" with places, "code" with place and code, "accept" (and by) or "arrived" with place { key, kind, name }, "go" (and wait), "cancel", "refused" with error, or "moved"';
 const NOT_OWNER = "Only this place's owner moves a bot to or from it.";
 const OVER = "This card is no longer open.";
 const ON_COMPUTER = "Confirm it in the app on your computer: open this chat there.";
@@ -302,13 +303,14 @@ export function createMoveAsks(deps: MoveAsksDeps) {
     return true;
   }
 
-  /** The one moment an ask turns into a move: nobody wrote since, and the bot is done. */
-  function go(threadId: string, message: Message): MoveAskCard {
+  /** The one moment an ask turns into a move: nobody wrote since, and the bot is done. Asked again just before the move
+   * begins, as the app may have been closed in between: until the bot is held for it, the person's word still counts. */
+  function go(threadId: string, message: Message, wait = false): MoveAskCard {
     const ask = message.card!.moveAsk!, bot = store.botByThread(threadId);
-    if (ask.state !== "waiting") return ask;
+    if (ask.state !== "waiting" && (ask.state !== "moving" || !bot || bot.movedTo)) return ask;
     if (!bot || bot.movedTo) return settle(threadId, message, "ended");
     if (newestLine(threadId) !== message.requestMessageId || deps.queued(bot.id, threadId)) return settle(threadId, message, "overtaken");
-    return deps.busy(bot.id) ? ask : settle(threadId, message, "moving");
+    return wait || ask.state === "moving" || deps.busy(bot.id) ? ask : settle(threadId, message, "moving");
   }
 
   /** The bot lives here now: settles its card, and has it go on once, unless the person wrote here first. The card is
@@ -347,7 +349,7 @@ export function createMoveAsks(deps: MoveAsksDeps) {
         // Another computer's app calls itself "computer": here, that is a computer by its name.
         return put(threadId, message, { ...rest, state: "waiting", by: body.by, place: body.place.kind === "this-computer" && body.by !== deps.self ? { ...body.place, kind: "home-computer" } : body.place });
       }
-      case "go": return go(threadId, message);
+      case "go": return go(threadId, message, body.wait === true);
       case "cancel": return moveAskOpen(ask.state) || ask.state === "moving" ? settle(threadId, message, offersOnly(ask) ? "ended" : "cancelled") : ask;
       case "refused": {
         if (ask.state !== "waiting" && ask.state !== "moving") return ask;

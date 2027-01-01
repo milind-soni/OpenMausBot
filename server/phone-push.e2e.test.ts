@@ -33,7 +33,7 @@ let off: Fixture;
 let envOff: Fixture;
 const streams: SseRecorder[] = [];
 
-async function boot(env: Record<string, string>, features: Record<string, boolean> = {}): Promise<Fixture> {
+async function boot(env: Record<string, string>, features: Record<string, boolean> = {}, nodeArgs: string[] = []): Promise<Fixture> {
   const home = mkdtempSync(join(tmpdir(), "omb-phone-push-"));
   const data = join(home, ".openmausbot");
   mkdirSync(data, { recursive: true });
@@ -47,7 +47,7 @@ async function boot(env: Record<string, string>, features: Record<string, boolea
   }));
   const port = await freePortBlock([0, 1]);
   let stderr = "";
-  const child = spawn(process.execPath, [join(SERVER_DIR, "index.ts")], {
+  const child = spawn(process.execPath, [...nodeArgs, join(SERVER_DIR, "index.ts")], {
     cwd: ROOT,
     env: {
       ...(process.env.NODE_COMPILE_CACHE ? { NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE } : {}),
@@ -239,6 +239,63 @@ describe("a phone off screen with its stream still open", () => {
     await fresh.until((frame) => frame.kind === "hello", 10_000);
     expect(await pushesToD(fresh, "Finch")).toBe(0);
   }, 120_000);
+});
+
+/** Nothing a test can ask of the server makes a bot send `watch`, so in this server alone a finished reply is announced as an urgent one. */
+const FINISHED_AS_WATCH = `data:text/javascript,${encodeURIComponent(`import { registerHooks } from "node:module";
+registerHooks({ load(url, context, next) {
+  const loaded = next(url, context);
+  if (!url.endsWith("/server/notify.ts")) return loaded;
+  return { ...loaded, source: String(loaded.source).replace("export function buildNotification(", "export function buildNotification(...args) { const built = builtNotification(...args); return built?.kind === 'done' ? { ...built, kind: 'watch', urgent: true } : built; }\\nfunction builtNotification(") };
+} });`)}`;
+
+describe("what a bot watches, on a live stream", () => {
+  it("reaches a phone app that never registered `watch` as a finished reply, and every page as it is, live and on replay", async () => {
+    const fixture = await boot({ OMB_CONTROL_PLANE_URL: offStub.url }, {}, ["--import", FINISHED_AS_WATCH]);
+    const opened: SseRecorder[] = [];
+    try {
+      const code = (await api(fixture, "POST", "/api/auth/pairing", { label: "Browser", scopes: ["admin", "client"] })).body.code;
+      const signedIn = await fetch(`${fixture.base}/api/auth/pair`, { method: "POST", headers: { origin: fixture.base, "content-type": "application/json" }, body: JSON.stringify({ code, cookie: true }) });
+      const cookie = signedIn.headers.getSetCookie()[0]!.split(";")[0]!;
+      expect(cookie).toContain("omb_sess_");
+      const phone = { authorization: `Bearer ${(await pair(fixture, "Phone F")).token}` };
+      const registered = async (label: string, token: string, watch: boolean) => {
+        const known = { authorization: `Bearer ${(await pair(fixture, label)).token}` };
+        expect((await api(fixture, "PUT", "/api/push/device", { platform: "apns", token, watch }, known.authorization.slice("Bearer ".length))).body.device).toMatchObject({ watch });
+        return known;
+      };
+      const [knowsOn, knowsOff] = [await registered("Phone G", "f6".repeat(32), true), await registered("Phone H", "a7".repeat(32), false)];
+      const PAGE = "&window=1";
+      const clients: Array<[who: string, headers: Record<string, string>, query: string, kind: string]> = [
+        ["phone app", phone, "", "done"], ["phone app with watch on", knowsOn, "", "watch"], ["phone app with watch off", knowsOff, "", "watch"],
+        ["window with a bearer", phone, PAGE, "watch"],
+        ["signed-in browser", { cookie }, PAGE, "watch"], ["its older page", { cookie }, "", "watch"], ["this computer", {}, PAGE, "watch"],
+      ];
+      const open = async (headers: Record<string, string>, query: string) => {
+        const stream = await openSse(`${fixture.base}/api/events?screens=off${query}`, { origin: fixture.base, ...headers });
+        opened.push(stream);
+        return { stream, hello: await stream.until((frame) => frame.kind === "hello", 10_000) };
+      };
+      const live = await Promise.all(clients.map(([, headers, query]) => open(headers, query)));
+      const bot = await createBot(fixture, "Scout", "quick", "claude-sonnet-5");
+      expect((await api(fixture, "POST", `/api/bots/${bot.id}/messages`, { text: "any news?" })).status).toBe(202);
+      const alertOn = async (stream: SseRecorder) => {
+        const { notification } = await stream.until((frame) => frame.kind === "notify" && frame.notification?.botId === bot.id, 30_000);
+        return [notification.kind, notification.urgent];
+      };
+      for (const [index, [who, headers, query, kind]] of clients.entries()) {
+        const expected = [kind, kind === "watch" ? true : undefined];
+        expect(await alertOn(live[index]!.stream), who).toEqual(expected);
+        const again = await open(headers, `${query}&since=${encodeURIComponent(live[index]!.hello.cursor)}`);
+        expect(again.hello.resumed, who).toBe(true);
+        expect(await alertOn(again.stream), `${who}, replayed`).toEqual(expected);
+      }
+    } finally {
+      for (const stream of opened) stream.close();
+      await waitForExit(fixture.child, { signal: "SIGTERM" });
+      await removeTempDir(fixture.home);
+    }
+  }, 90_000);
 });
 
 describe("Live Activities by push", () => {

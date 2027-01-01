@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, LogOut, Plus, UserRound, X } from "lucide-react";
 import type { AccountsSheetRequest, AccountsView, AccountSwitchResult, RailOpenResult } from "../../electron/cloud-account.mjs";
 import { cn } from "@/lib/cn";
-import { blockedProblem, type CloudSignInPhase } from "@/lib/cloud-plan";
+import { blockedProblem, startProblem, type CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { usePlaces } from "@/lib/places";
 import { CLOSE, Heading, PRIMARY, QUIET, SCREEN, SHEET } from "./cloud-buy/parts";
@@ -113,12 +113,12 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
     return () => clearInterval(timer);
   }, [resendAt]);
   useEffect(() => () => { void bridge?.addCancel().catch(() => {}); }, [bridge]);
-  const send = () => {
+  const send = (to = email) => {
     if (busy || !bridge) return;
     setBusy(true);
-    void bridge.addStart(email).then((result) => {
+    void bridge.addStart(to).then((result) => {
       if (result.outcome === "sent") { setPhase({ step: "code", intent: false, email: result.email, resendAt: result.resendAt, problem: null, triesLeft: null, ...(result.signupOpen === false ? { signupOpen: false } : {}) }); setCode(""); }
-      else setPhase({ step: "email", intent: false, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome });
+      else setPhase({ step: "email", intent: false, ...startProblem(result) });
     }, () => setPhase({ step: "email", intent: false, problem: "failed" })).finally(() => setBusy(false));
   };
   const verify = (digits: string) => {
@@ -153,10 +153,10 @@ function AddAccount({ start, onDone, onBack }: { start: string; onDone: (note: s
     <Heading title={t("accounts.browserTitle")} sub={t("accounts.browserBody")} />
     <button type="button" className={QUIET} onClick={() => { void bridge?.addReopen().catch(() => {}); }}>{t("accounts.browserOpen")}</button>
   </div>;
-  return <SignInScreen phase={phase} email={email} code={code} profileEmail={null} busy={busy} now={now} onBack={onBack} onEmail={setEmail} onSend={send}
+  return <SignInScreen phase={phase} email={email} code={code} profileEmail={null} busy={busy} now={now} onBack={onBack} onEmail={(value) => { setEmail(value); if (phase.step === "email" && phase.problem === "check-email") setPhase(EMAIL_STEP); }} onSend={() => send()} onSuggestion={(suggested) => { setEmail(suggested); send(suggested); }}
     onChangeEmail={() => { setPhase(EMAIL_STEP); void bridge?.addCancel().catch(() => {}); }}
     onCode={(value) => { const digits = codeDigits(value); setCode(digits); if (digits.length === 8 && !busy) verify(digits); }}
-    onResend={send} onBrowser={() => { setBusy(true); void bridge?.addBrowser().then((result) => { if (result.outcome === "browser") setBrowser(true); else setPhase({ step: "email", intent: false, problem: "failed" }); }, () => setPhase({ step: "email", intent: false, problem: "failed" })).finally(() => setBusy(false)); }} />;
+    onResend={() => send()} onBrowser={() => { setBusy(true); void bridge?.addBrowser().then((result) => { if (result.outcome === "browser") setBrowser(true); else setPhase({ step: "email", intent: false, problem: result.outcome }); }, () => setPhase({ step: "email", intent: false, problem: "failed" })).finally(() => setBusy(false)); }} />;
 }
 
 /** Over any place's page, on the rail's own page, or over this computer's: who is signed in here and Sign out, or a plain line

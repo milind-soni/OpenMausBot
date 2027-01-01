@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR } from "./config.ts";
-import { heldBySkill } from "./memory-capture.ts";
+import { capturePrompt, heldBySkill, parseCandidates } from "./memory-capture.ts";
+import { dreamPrompt } from "./memory-dream.ts";
 import { createMemoryUpkeep, type UpkeepBot } from "./memory-upkeep.ts";
 import { closeMessageDb } from "./message-db.ts";
 import { personRuleSkillTexts } from "./skills-index.ts";
@@ -29,6 +30,19 @@ const SKILL = [
 ].join("\n");
 
 describe("a rule for how to do one kind of task", () => {
+  it("is left out of capture and dream, which keep preferences for every task", () => {
+    const capture = capturePrompt({ botName: "Scout", turns: [{ person: RULE, bot: "Done." }], notebook: "", today: "2026-12-03" });
+    expect(capture).toContain("is never a memory item. Give it as an item of kind \"routine\" (steps to follow for a kind of request) or \"correction\" (a fix to how the assistant did a recurring task), with \"task\"");
+    expect(capture).toContain("A fix tied to one item (\"just this one\", \"only here\") is left out.");
+    expect(capture).toContain("a routine or correction item is the exception");
+    expect(parseCandidates(JSON.stringify([{ text: "Decisions first", kind: "routine", evidence: "decisions first" }, { text: "Decisions first", kind: "correction", evidence: "decisions first" }]), "2026-12-03")).toEqual([]);
+    expect(capture).toContain("Keep a preference only when it holds for every task");
+    const dream = dreamPrompt({ botName: "Scout", today: "2026-12-03", conversations: [], notebook: [] });
+    expect(dream).toContain("how they like answers in general, across their tasks (length, tone)");
+    expect(dream).toContain("never the format, sections, order or required fields of one kind of task (a recap's layout, a report's sections): those are task rules the assistant keeps in that task's skill");
+    expect(dream).not.toContain("how they like answers (length, tone, format)");
+  });
+
   it("counts as held by a skill only when most of its words are in one", () => {
     expect(heldBySkill([RULE], [SKILL])).toBe(true);
     expect(heldBySkill(["The person likes structured meeting recaps with decisions first"], [SKILL])).toBe(true);

@@ -1,7 +1,7 @@
 // Provider instance registry — port of upstream's ProviderInstanceRegistryLive behavior, minus Effect.
 import { findCliCandidates } from "../env-path.ts";
 import { installNpmEngine, npmAvailable, serverInstallFor, standaloneLookupPath } from "../engine-install.ts";
-import { installStandaloneEngine, isAppStandaloneCopy, type StandaloneInstalled } from "../engine-standalone.ts";
+import { installStandaloneEngine, isAppStandaloneCopy, standaloneInstallProgress, type StandaloneInstalled } from "../engine-standalone.ts";
 import { pinnedNpmVersion } from "../engine-versions.ts";
 import { holdUntilStartupRead } from "../first-engine-read.ts";
 import { withBotMemoryCap } from "../bot-memory-cap.ts";
@@ -508,6 +508,13 @@ export class ProviderRegistry {
     } finally {
       this.forgetSnapshots();
     }
+  }
+
+  /** Where the install of this engine's own build is; undefined for an engine without one. */
+  installProgress(instanceId: InstanceId): ReturnType<typeof standaloneInstallProgress> | undefined {
+    const entry = this.byId.get(instanceId);
+    const release = entry && this.driversByKind.get(entry.shadow?.driverKind ?? entry.live!.driverKind)?.install?.standalone;
+    return release && standaloneInstallProgress(release, this.enginesBaseDir);
   }
 
   async startAuthentication(instanceId: InstanceId): Promise<ProviderAuthenticationStart | null> {
