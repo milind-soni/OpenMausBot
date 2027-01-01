@@ -28,6 +28,11 @@ describe("choosing the account a routine's checks read", () => {
     expect(checkAccountRows(["mail"], services, undefined, { gmail: "ca_c" })[0]!.options.at(-1)).toEqual({ id: "ca_c", label: "Old (not available)" });
   });
 
+  it("tells two sign-ins of one address apart", () => {
+    const gmail = { connected: true, accounts: ["ca_1", "ca_2"].map((id) => ({ id, name: "ada@example.com", status: "ACTIVE" })) };
+    expect(checkAccountRows(["mail"], { gmail }, undefined, {})[0]!.options).toEqual([{ id: "ca_1", label: "ada@example.com (ca_1)" }, { id: "ca_2", label: "ada@example.com (ca_2)" }]);
+  });
+
   it("shows nothing before the connected apps are known", () => {
     expect(renderToStaticMarkup(createElement(RoutineCheckAccountsField, { checks: ["mail"], scopes: undefined, value: {}, onChange: vi.fn() }))).toBe("");
   });

@@ -313,19 +313,20 @@ describe("choosing another account for an automation", () => {
     expect(watched()).toEqual([{ account: sales, on: true, config: { query: "from:globex.com" } }]);
   });
 
-  it("is found by its name in the app where only one has it, which never becomes its label", async () => {
-    const home = broker.account(owner.userId, "gmail");
-    gmails({ id: sales, alias: "sales", name: "Ada" }, { id: support, name: "help@acme.com" }, { id: home, alias: "omb-retry-1", name: "Ada" });
-    let allowed: string[] | undefined;
-    const triggers = manager({ accountLimit: () => allowed });
-    const saved = await automation(triggers, { account: "Help@acme.com" });
-    expect([saved.accountId, saved.accountLabel]).toEqual([support, undefined]);
-    await expect(triggers.update(saved.id, { account: "ada" })).rejects.toThrow(`2 Gmail accounts are called ada (${sales}, ${home}). Pass the id of one as the account.`);
-    await expect(triggers.update(saved.id, { account: "billing" })).rejects.toThrow(`The accounts are: sales (Ada), ${support} (help@acme.com), ${home} (Ada).`);
-    expect(await triggers.update(saved.id, { account: "sales" })).toMatchObject({ accountId: sales, accountLabel: "sales" });
-    allowed = [support, home];
-    const moved = await triggers.update(saved.id, { account: "ada" });
-    expect([moved?.accountId, moved?.accountLabel]).toEqual([home, undefined]);
+  it("is never found by its name in the app, which could be the label of another one, nor told by it", async () => {
+    gmails({ id: sales, alias: "Ada", status: "EXPIRED" }, { id: support, name: "Ada" });
+    const triggers = manager();
+    await expect(automation(triggers, { account: "Ada" })).rejects.toThrow(`No connected Gmail account is called Ada. The accounts are: ${support}.`);
+    expect(triggers.list()).toEqual([]);
+  });
+
+  it("has no label in the list when it only got one to be unique", async () => {
+    gmails({ id: sales, alias: "sales" }, { id: support, alias: "omb-retry-7c1f0d52" });
+    const triggers = manager();
+    const made = await automation(triggers, { account: support });
+    expect([made.accountId, made.accountLabel]).toEqual([support, undefined]);
+    const named = await triggers.update(made.id, { account: "sales" }), back = await triggers.update(made.id, { account: support });
+    expect([named?.accountLabel, back?.accountId, back?.accountLabel]).toEqual(["sales", support, undefined]);
   });
 
   it("ends what was wrong with the account before, even while the service can't be reached", async () => {
@@ -612,19 +613,29 @@ describe("the app's own routes", () => {
       await made.routes({ req: {} as never, res: {} as never, url, path: url.pathname, method, auth: { kind: "session", scopes: ["admin"] } as never, json, readBody: async () => body });
       return answers[0]!;
     };
-    return { ...made, call };
+    /** What the bot's own tool is answered. */
+    const tool = async (path: string) => {
+      const url = new URL(path, "http://localhost");
+      const answers: Array<{ status: number; body: any }> = [];
+      const json = ((_res: unknown, status: number, answer: unknown) => { answers.push({ status, body: answer }); }) as never;
+      await made.internalRoutes({ from: { id: "scout", name: "Scout", color: "#000" }, threadId: "thread-1", ownsThread: () => true, guestDriven: false, outsideDriven: () => false, canCommit: () => true })(
+        { req: {} as never, res: {} as never, url, path: url.pathname, method: "GET", auth: {} as never, json, readBody: async () => undefined });
+      return answers[0]!;
+    };
+    return { ...made, call, tool };
   };
 
   it("change the account, say that they can, and list one app's accounts", async () => {
     const support = broker.account(owner.userId, "gmail", "support");
     gmails({ id: sales, alias: "sales", name: "sales@acme.com" }, { id: support, alias: "omb-retry-1", name: "help@acme.com" });
     connected!.slack = { connected: true, accounts: [{ id: broker.account(owner.userId, "slack"), status: "ACTIVE" }] };
-    const { call, manager: triggers } = host();
+    const { call, tool, manager: triggers } = host();
     const saved = await automation(triggers, { account: "sales" });
     expect((await call("GET", "/api/app-triggers")).body.service).toMatchObject({ available: true, changesAccount: true });
-    expect((await call("GET", "/api/app-triggers/events?botId=scout&app=gmail")).body.apps)
-      .toMatchObject([{ app: "gmail", accounts: [{ id: sales, alias: "sales", name: "sales@acme.com" }, { id: support, name: "help@acme.com" }] }]);
-    expect((await call("GET", "/api/app-triggers/events?botId=scout&app=gmail")).body.apps[0].accounts[1]).not.toHaveProperty("alias");
+    expect((await call("GET", "/api/app-triggers/events?botId=scout&app=gmail")).body.apps.map(({ accounts }: { accounts: unknown }) => accounts))
+      .toEqual([[{ id: sales, alias: "sales", name: "sales@acme.com" }, { id: support, name: "help@acme.com" }]]);
+    // A bot works for others than the owner too: it is told the accounts, never what the app calls them.
+    expect((await tool("/api/internal/trigger-events?app=gmail")).body.apps.map(({ accounts }: { accounts: unknown }) => accounts)).toEqual([[{ id: sales, alias: "sales" }, { id: support }]]);
     expect(await call("PATCH", `/api/app-triggers/${saved.id}`, { account: support })).toMatchObject({ status: 200, body: { trigger: { accountId: support } } });
     expect(await call("PATCH", `/api/app-triggers/${saved.id}`, { account: "billing" })).toMatchObject({ status: 400 });
   });

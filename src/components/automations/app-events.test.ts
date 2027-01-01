@@ -173,6 +173,12 @@ describe("the account of an automation that is being edited", () => {
     expect(choices(container)).toEqual(["sales (not available)", "help@acme.com"]);
   });
 
+  it("is told from another sign-in of the same address by its id", async () => {
+    const container = edit([support, { ...support, id: "ca_3" }], undefined, { ...acme, accountId: "ca_2" });
+    await vi.waitFor(() => expect(picker(container)?.value).toBe("ca_2"));
+    expect(choices(container)).toEqual(["help@acme.com (ca_2)", "help@acme.com (ca_3)"]);
+  });
+
   it("is not asked for when there is no other one", async () => {
     for (const accounts of [[sales], []]) {
       const container = edit(accounts);

@@ -53,6 +53,12 @@ describe("ConnectorScopesControl accounts", () => {
     expect(changes).toEqual([{ apps: { gmail: "read" }, accounts: { gmail: ["ca_work", "ca_home"] } }]);
   });
 
+  it("tells two sign-ins of one address apart, and says which account doesn't work", () => {
+    const gmail = [{ id: "ca_1", name: "ada@example.com", status: "EXPIRED" }, { id: "ca_2", name: "ada@example.com", status: "ACTIVE" }];
+    flushSync(() => root.render(createElement(ConnectorScopesControl, { connectedSlugs: ["gmail"], accounts: { gmail }, scopes: { apps: { gmail: "read" } }, onChange: () => {} })));
+    expect([...host.querySelectorAll("label")].map((label) => label.textContent)).toEqual(["ada@example.com (ca_1) · expired", "ada@example.com (ca_2)"]);
+  });
+
   it("starts a limit from every connected account when one is unticked", () => {
     const changes: unknown[] = [];
     render({ apps: { gmail: "read" } }, (next) => changes.push(next));

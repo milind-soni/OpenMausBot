@@ -167,7 +167,8 @@ describe("the name of an account in its app", () => {
     const told = await inventory({ authScheme: "OAUTH2", val: { displayName: "ada@example.com", access_token: "ya29.secret" } });
     expect(told).toMatchObject({ services: { gmail: { connected: true, accounts: named } }, complete: true });
     expect(JSON.stringify(told)).not.toMatch(/secret|token/);
-    for (const said of [undefined, null, "ada", {}, { val: null }, ...unreadable.map((displayName) => ({ val: { displayName } }))]) {
+    const keyed = [undefined, "API_KEY", "S2S_OAUTH2"].map((authScheme) => ({ authScheme, val: { displayName: "ak_secret" } }));
+    for (const said of [undefined, null, "ada", {}, { val: null }, ...keyed, ...unreadable.map((displayName) => ({ authScheme: "OAUTH2", val: { displayName } }))]) {
       const { services, complete } = await inventory(said);
       expect([services.gmail!.accounts, complete]).toEqual([nameless, true]);
     }

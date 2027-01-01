@@ -36,10 +36,10 @@ export function checkAccountRows(checks: readonly RoutineCheck[], services: Reco
     const usable = accounts.filter((account) => ACTIVE.test(account.status) && (!allowed || allowed.includes(account.id)));
     const chosen = value[app];
     if (usable.length < 2 && chosen === undefined) return [];
-    const options = usable.map((account) => ({ id: account.id, label: accountTitle(account) }));
+    const options = usable.map((account) => ({ id: account.id, label: accountTitle(account, accounts) }));
     if (chosen !== undefined && !usable.some((account) => account.id === chosen)) {
       const known = accounts.find((account) => account.id === chosen);
-      options.push({ id: chosen, label: t("routines.accounts.unavailable", { account: known ? accountTitle(known) : chosen }) });
+      options.push({ id: chosen, label: t("routines.accounts.unavailable", { account: known ? accountTitle(known, accounts) : chosen }) });
     }
     return [{ app, label, options }];
   });

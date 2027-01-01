@@ -122,10 +122,9 @@ describe("connector account hint", () => {
     expect(hint).toContain("Name that one in the call's account field");
   });
 
-  it("gives an account's name in the app beside what the account field takes, never in its place", () => {
+  it("never tells what the app calls an account, such as an address: the bot may not be allowed to use that account", () => {
     const github = [{ id: "github_one", alias: "work", name: "ada-corp", status: "ACTIVE" }, { id: "github_two", name: "ada", status: "ACTIVE" }];
-    expect(accountHint(["GITHUB_CREATE_AN_ISSUE"], { github })).toContain("2 connected accounts (work (ada-corp), github_two (ada))");
-    expect(missingAccountHint(["GITHUB_CREATE_AN_ISSUE"], { github })).toContain("2 connected accounts (work (ada-corp), github_two (ada))");
+    for (const hint of [accountHint, missingAccountHint]) expect(hint(["GITHUB_CREATE_AN_ISSUE"], { github })).toContain("2 connected accounts (work, github_two)");
   });
 
   it("leaves a no-account refusal alone when no account of the app can run a call", () => {

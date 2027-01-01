@@ -63,8 +63,8 @@ export { preloadConnectedApps, type ConnectorInventory } from "@/lib/connected-a
 const connectedOnlyCard = (slug: string): ToolkitCard => ({ slug, label: composioAppName(slug), blurb: "", logo: null, domain: null });
 
 export function disconnectAccountConfirmation(service: string, account: NamedAccount) {
-  const title = accountTitle(account), also = account.name ?? account.id;
-  const identity = `“${title}”${also === title ? "" : ` (${also})`}`;
+  const title = accountTitle(account, []), rest = [account.name, account.id].filter((one) => one && one !== title);
+  const identity = `“${title}”${rest.length ? ` (${rest.join(", ")})` : ""}`;
   return t("connectors.disconnectOnlyConfirm", { identity, service });
 }
 

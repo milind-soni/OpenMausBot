@@ -94,7 +94,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
       <span className={LABEL}>{t("automations.editor.appEvent.account")}</span>
       <Select value={account || trigger?.accountId || ""} onChange={(change) => setAccount(change.target.value)} aria-label={t("automations.editor.appEvent.account")} className="w-full">
         {!trigger && <option value="" />}
-        {accounts.map((candidate) => <option key={candidate.id} value={candidate.id}>{accountTitle(candidate)}</option>)}
+        {accounts.map((candidate) => <option key={candidate.id} value={candidate.id}>{accountTitle(candidate, accounts)}</option>)}
       </Select>
     </label>
   );

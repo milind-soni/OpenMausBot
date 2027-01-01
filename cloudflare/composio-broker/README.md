@@ -127,8 +127,9 @@ not send `usable=1`: they would offer a reconnect and then leave an automation o
 
 `name` is what the app itself calls the account, such as an address or a login, so that a person can tell two accounts
 without a label apart. It is Composio's `state.val.displayName`, which Composio fills in once the account works and can leave
-out. The same `state` holds the account's credentials: nothing else of it is read, and the broker neither stores nor logs a
-name. It is for display only: a call and a sign-in link take an id or a label (`alias`).
+out. It is read only for an account where the person signed in at the app (OAuth), because Composio does not document what it is
+for a key. The same `state` holds the account's credentials: nothing else of it is read, and the broker neither stores nor logs
+a name. It is for display only: a call and a sign-in link take an id or a label (`alias`), and the app never tells a bot a name.
 
 `complete` says whether Composio listed the person's accounts. When it did not, the answer is still a 200 with what the
 Session itself knows, and `complete: false` says that an account missing from it is not a sign-out. A sign-in link is then

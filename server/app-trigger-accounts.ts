@@ -1,23 +1,25 @@
 // The connected accounts app-event automations are on: which one is meant, how it stands, and when it last worked.
 import type { AppTriggerProblem } from "../shared/app-triggers.ts";
-import { accountForBot, givenLabel, type NamedAccount } from "../shared/connector-account-link.ts";
+import { givenLabel, type NamedAccount } from "../shared/connector-account-link.ts";
 import { accountSignedOut, accountWorks } from "../shared/connector-accounts.ts";
 import { appLabel } from "./app-event-catalog.ts";
 import { renewCopy } from "./app-trigger-drops.ts";
 import { AppTriggerError } from "./app-trigger-error.ts";
 import type { StoredTrigger } from "./app-trigger-file.ts";
 
-export type TriggerAccount = NamedAccount;
-export type ConnectedApps = Record<string, { connected: boolean; accounts: Array<TriggerAccount & { status: string }> }>;
+export interface TriggerAccount {
+  id: string;
+  alias?: string;
+}
+export type ConnectedApps = Record<string, { connected: boolean; accounts: Array<NamedAccount & { status: string }> }>;
 type MayUse = (accountId: string) => boolean;
 
 export const ACCOUNT_NOT_ALLOWED = "Its bot may no longer use this account. Allow it again under the bot's Access settings, or make the automation for an account the bot may use.";
 
-const names = (accounts: TriggerAccount[]) => accounts.map(accountForBot).join(", ");
+const names = (accounts: TriggerAccount[]) => accounts.map((account) => account.alias ?? account.id).join(", ");
 const working = (apps: ConnectedApps, app: string) => (apps[app]?.accounts ?? []).filter((account) => accountWorks(account.status));
 
-/** The working account that `wanted` names: its id, its label, or its name in the app where only one has that name.
- *  Without it, the only one the bot may use. */
+/** The working account that `wanted`, its id or its label, names; without it, the only one the bot may use. */
 export function accountFor(apps: ConnectedApps, app: string, wanted: string | undefined, mayUse: MayUse): TriggerAccount {
   const accounts = working(apps, app);
   const label = appLabel(app);
@@ -28,9 +30,7 @@ export function accountFor(apps: ConnectedApps, app: string, wanted: string | un
     : `This bot may use none of the connected ${label} accounts. Ask the person to allow one under the bot's Access settings.`, 403);
   if (wanted?.trim()) {
     const key = wanted.trim().toLowerCase();
-    const called = allowed.filter((account) => account.name?.toLowerCase() === key);
-    const match = accounts.find((account) => account.id === wanted.trim() || account.alias?.toLowerCase() === key) ?? (called.length === 1 ? called[0] : undefined);
-    if (!match && called.length) throw new AppTriggerError(`${called.length} ${label} accounts are called ${wanted} (${called.map(({ id }) => id).join(", ")}). Pass the id of one as the account.`);
+    const match = accounts.find((account) => account.id === wanted.trim() || account.alias?.toLowerCase() === key);
     if (!match) throw allowed.length < accounts.length ? refusal() : new AppTriggerError(`No connected ${label} account is called ${wanted}. The accounts are: ${names(accounts)}.`);
     if (!allowed.includes(match)) throw refusal();
     return match;

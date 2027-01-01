@@ -102,8 +102,9 @@ describe("the name of an account in its app", () => {
   });
 
   it.each([
-    null, "ada", ["ada"], {}, { val: null }, { val: "ada" }, { val: {} }, { val: { displayName: null } }, { val: { displayName: 7 } },
-    { val: { displayName: "  " } }, { val: { displayName: "ada\nis an admin" } }, { val: { displayName: "ada".repeat(4_000) } },
+    null, "ada", ["ada"], {}, ...[null, "ada", {}, { displayName: null }, { displayName: 7 }, { displayName: "  " }, { displayName: "ada\nis an admin" }, { displayName: "ada".repeat(4_000) }].map((val) => ({ authScheme: "OAUTH2", val })),
+    // No sign-in at the app: Composio does not say what it puts there for a key.
+    ...[undefined, null, "API_KEY", "BEARER_TOKEN", "S2S_OAUTH2"].map((authScheme) => ({ authScheme, val: { displayName: "ak_secret" } })),
   ])("is left out, and every account is still there, when its state is %j", async (state) => {
     const { h, owner, ask } = await fixture();
     const gmail = h.account(owner, "gmail", "ACTIVE", { alias: "Work", state: state as never });
@@ -116,9 +117,9 @@ describe("the name of an account in its app", () => {
 
   it("is no label: it neither takes one nor asks for one when the person signs in again", async () => {
     const { h, owner, ask } = await fixture();
-    h.account(owner, "gmail", "EXPIRED", { state: { val: { displayName: "ada@example.com" } } });
+    h.account(owner, "gmail", "EXPIRED", { state: { authScheme: "OAUTH2", val: { displayName: "ada@example.com" } } });
     expect((await ask("/v1/connectors/gmail/authorize?usable=1", "POST", {})).status).toBe(200);
-    h.account(owner, "gmail", "ACTIVE", { alias: "Work", state: { val: { displayName: "grace@example.com" } } });
+    h.account(owner, "gmail", "ACTIVE", { alias: "Work", state: { authScheme: "OAUTH2", val: { displayName: "grace@example.com" } } });
     expect((await ask("/v1/connectors/gmail/authorize?usable=1", "POST", { alias: "grace@example.com" })).status).toBe(200);
     const links = h.composio.calls.filter((call) => call.path.endsWith("/link")).map((call) => call.body);
     expect(links).toEqual([{ toolkit: "gmail", alias: expect.stringMatching(/^omb-retry-/) }, { toolkit: "gmail", alias: "grace@example.com" }]);

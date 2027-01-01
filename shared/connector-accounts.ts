@@ -7,6 +7,10 @@ const SIGNED_OUT = /^(?:expired|revoked|inactive|failed)$/i;
 export const accountWorks = (status: string | undefined): boolean => WORKS.test(status ?? "");
 export const accountSignedOut = (status: string | undefined): boolean => SIGNED_OUT.test(status ?? "");
 
+/** Composio's schemes where the person signs in at the app. For the others, such as a key, its documentation does not say
+ *  what an account's `displayName` is, so it is not read. */
+export const SIGN_IN_SCHEMES = ["OAUTH1", "OAUTH2", "DCR_OAUTH"] as const;
+
 const NAME_MAX = 200;
 
 /** What the app itself calls a connected account, such as its address or login: Composio's `state.val.displayName`, filled in

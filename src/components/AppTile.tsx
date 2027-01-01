@@ -114,13 +114,13 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
   const accountRow = (account: ConnectorAccount) => {
     const active = /^active$/i.test(account.status);
     const reconnectable = needsReconnect(account) && account.id !== reconnect?.id;
-    const title = accountTitle(account);
+    const title = accountTitle(account, accounts), status = accountStatusLabel(account.status);
     return (
       <div key={account.id} className="flex min-w-0 items-center gap-2 text-[12px] leading-5">
         {active ? <Check size={12} className="shrink-0 text-success" /> : <span className="size-3 shrink-0" />}
-        <span className="min-w-0 truncate text-ink" title={[...new Set([title, account.name, account.id, accountStatusLabel(account.status)])].filter(Boolean).join(" · ")}>
+        <span className="min-w-0 truncate text-ink" title={[...new Set([accountTitle(account, []), account.name, account.id, status])].filter(Boolean).join(" · ")}>
           {title}
-          <span className="text-ink-secondary"> · {accountStatusLabel(account.status)}</span>
+          <span className="text-ink-secondary"> · {status}</span>
         </span>
         {reconnectable && (
           <button

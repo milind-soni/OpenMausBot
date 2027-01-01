@@ -44,6 +44,8 @@ export async function appEventCatalog(input: {
   bot: Bot;
   app?: string;
   search?: string;
+  /** Also what each account is called in its app: for the person's own screens, never for a bot. */
+  names?: boolean;
 }): Promise<AppEventCatalog> {
   // Only the active accounts the bot may use, per its Access settings: an app with none of them is not listed.
   const accounts = (slug: string) => {
@@ -67,7 +69,7 @@ export async function appEventCatalog(input: {
       return {
         app: slug,
         name: label(slug),
-        accounts: accounts(slug).map(({ id, alias, name }) => ({ id, ...(givenLabel(alias) ? { alias } : {}), ...(name ? { name } : {}) })),
+        accounts: accounts(slug).map(({ id, alias, name }) => ({ id, ...(givenLabel(alias) ? { alias } : {}), ...(input.names && name ? { name } : {}) })),
         events,
         ...(loaded?.error ? { error: loaded.error } : {}),
       };

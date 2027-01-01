@@ -99,7 +99,7 @@ export function AutomationSheet({ automation, bot, mayChange, mayRun, actions, o
           {automation.schedule && <WhenFields draft={draft} kept={automation.schedule} onChange={setDraft} />}
           {accounts.length > 1 && <Field label={t("automations.editor.appEvent.account")}>
             <Select aria-label={t("automations.editor.appEvent.account")} className={PICK} value={account || automation.appTrigger?.accountId} onChange={(event) => setAccount(event.target.value)}>
-              {accounts.map((one) => <option key={one.id} value={one.id}>{accountTitle(one)}</option>)}
+              {accounts.map((one) => <option key={one.id} value={one.id}>{accountTitle(one, accounts)}</option>)}
             </Select>
           </Field>}
           <FailedLine failure={unread} />
