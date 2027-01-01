@@ -1,6 +1,7 @@
 import { join } from "node:path";
 
 import { DATA_DIR } from "./config.ts";
+import { currentDisabledEngines } from "./disabled-engines.ts";
 import type { AnyProviderDriver } from "./contracts.ts";
 import { validateAntigravityRuntime } from "./drivers/antigravity-acp.ts";
 import { ANTIGRAVITY_CLI_FIRST } from "./drivers/antigravity-cli-install.ts";
@@ -87,13 +88,17 @@ export function engineUpdatesFor(deps: {
   configuredClis(): readonly string[];
   /** Antigravity is in use on this server (antigravityInUse). */
   antigravityWanted?(): boolean;
+  /** Disabled driver kinds: skipped by checks, installs and update listings. */
+  disabled?(): ReadonlySet<string>;
   updated(): void;
 }): EngineUpdater {
+  const disabled = deps.disabled ?? currentDisabledEngines;
   return createEngineUpdater({
-    plans: enginePlans(deps.drivers, managedRuntimes(() => deps.antigravityWanted?.() === true, deps.updated)),
+    plans: enginePlans(deps.drivers, managedRuntimes(() => !disabled().has("antigravityAgent") && deps.antigravityWanted?.() === true, deps.updated)),
     statePath: join(DATA_DIR, "providers", "engine-updates.json"),
     turnRunning: deps.turnRunning,
     configuredClis: deps.configuredClis,
+    disabled,
     updated: deps.updated,
   });
 }

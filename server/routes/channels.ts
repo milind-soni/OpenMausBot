@@ -106,6 +106,8 @@ export interface ChannelRouteDeps extends MeetingLineHandlers {
   updateChannel(groupId: string, value: unknown): GroupRecord;
   groupIsWorking(group: GroupRecord): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
+  draining?(): boolean;
+  savedRoomReplyThreads?(groupId: string): string[];
   readCursor(threadId: string): { lastReadMessageId?: string };
   prepareArchiveRead?(auth: RequestAuth, threadId: string): import("../host/archive-read.ts").ArchiveCommit | undefined;
   /** A person opened this room (a Team Cloud's Needs you lines for them there are done). */
@@ -620,7 +622,7 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
             : sameNameRefusal(text, members, mentions, conversationLanguage(threadId));
           if (sameName) throw Object.assign(new Error(sameName), { status: 409 });
           const admission = () => {
-            const threadWorking = groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
+            const threadWorking = deps.draining?.() || groupThreadIsWorking(current.id, threadId) || channelQueueHeld(current.id, threadId);
             return admit("room", {}, { roomWorking: threadWorking, threadWorking });
           };
           const immediate = speech ? admission() : undefined;
@@ -958,13 +960,11 @@ export function createChannelRoutes(deps: ChannelRouteDeps): RouteHandler {
           }
           if (!stopReachesLiveTurn(body.turnId, deps.liveTurn(body.threadId))) return { status: 200, body: { ok: true, outcome: "already-stopped" } };
         }
-        const activeOperations = [...(groupTurnOperations.get(group.id) ?? [])]
-          .filter((operation) => !operation.cancelled);
-        const targetThreadIds: string[] = body.threadId !== undefined
-          ? [body.threadId]
-          : activeOperations.length > 0
-            ? [...new Set(activeOperations.map((operation) => operation.threadId))]
-            : [group.threadId];
+        const activeThreads = [...new Set([
+          ...[...(groupTurnOperations.get(group.id) ?? [])].filter((operation) => !operation.cancelled).map((operation) => operation.threadId),
+          ...(deps.savedRoomReplyThreads?.(group.id) ?? []),
+        ])];
+        const targetThreadIds: string[] = body.threadId !== undefined ? [body.threadId] : activeThreads.length > 0 ? activeThreads : [group.threadId];
         const interruptTargets = targetThreadIds.map((threadId) => {
           const speaker = groupSpeakers.get(threadId);
           const busy = speaker

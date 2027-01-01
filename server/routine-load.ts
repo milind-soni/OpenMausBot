@@ -240,12 +240,37 @@ export function loadRun(run: RoutineRun, spent: RoutineRun[] = []): RoutineRun {
     wakeRetries: loadWakeRetries(run.wakeRetries),
     wakeRetryUntil: instant(run.wakeRetryUntil),
     pauseAfterFiringHandled: run.pauseAfterFiringHandled === true ? true : undefined,
+    backupRefusals: ["queued", "running", "waiting"].includes(run.status) ? loadBackupRefusals(run.backupRefusals) : undefined,
   };
   if (loaded.event && loaded.eventStarted && loaded.status === "queued" && !loaded.checkKey) Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: "Event script was interrupted; its side effects may have happened. Inspect before sending a new event id." });
   const args = loadScriptArgs(run);
   if (args.scriptArgsProvided && loaded.status === "queued") { Object.assign(loaded, { status: "failed", finishedAt: Date.now(), error: spentScriptArgsLine(args.scriptArgsStarted === true) }); spent.push(loaded); }
   clearScriptArgs(loaded);
-  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "useLentComputer", "pauseAfterFiringHandled"]);
+  return withoutUndefined(loaded, ["laneId", "timeoutMinutes", "access", "deliver", "pushLine", "computer", "checkKey", "busyMs", "workedMs", "skipped", "wakeRetries", "wakeRetryUntil", "backupRefusals", "useLentComputer", "pauseAfterFiringHandled"]);
+}
+
+const REFUSAL_SCOPES = new Set(["engine", "model", "credits", "signed-out"]);
+
+function loadBackupRefusals(raw: unknown): RoutineRun["backupRefusals"] {
+  if (!Array.isArray(raw)) return undefined;
+  const loaded: NonNullable<RoutineRun["backupRefusals"]> = [];
+  for (const item of raw.slice(0, 8)) {
+    if (!item || typeof item !== "object") continue;
+    const { selection, scope, driverKind, payPerUse, models } = item as Record<string, unknown>;
+    if (!selection || typeof selection !== "object") continue;
+    const { instanceId, model } = selection as Record<string, unknown>;
+    if (typeof instanceId !== "string" || !instanceId || typeof model !== "string" || !model) continue;
+    if (typeof scope !== "string" || !REFUSAL_SCOPES.has(scope)) continue;
+    const cleanModels = Array.isArray(models) ? [...new Set(models.filter((m): m is string => typeof m === "string" && m.length > 0))] : [];
+    loaded.push({
+      selection: { instanceId, model },
+      scope: scope as NonNullable<RoutineRun["backupRefusals"]>[number]["scope"],
+      ...(typeof driverKind === "string" && driverKind ? { driverKind } : {}),
+      ...(payPerUse === true ? { payPerUse: true as const } : {}),
+      ...(cleanModels.length ? { models: cleanModels } : {}),
+    });
+  }
+  return loaded.length ? loaded : undefined;
 }
 
 const REQUEST_ACTIONS = new Set<RoutineRequestOperation["action"]>(["create", "update", "pause", "resume", "run_now", "delete"]);

@@ -7,6 +7,14 @@ const at = Date.UTC(2026, 11, 17, 22, 0);
 const lent = (extra: Record<string, unknown> = {}) => ({ name: "OFFICE-PC", platform: "win32" as const, online: true, lastSeenAt: at, ...extra });
 
 describe("the refusal a server of one person's own gives for the person's lent computer", () => {
+  it("gives an unverified room request the same guidance regardless of device status", () => {
+    const room = ownServerLendingRefusal([lent()], true);
+    expect(room?.say).toContain("one-to-one chat");
+    expect(room?.unavailable).toContain("could not be verified");
+    expect(ownServerLendingRefusal([lent({ online: false })], true)).toEqual(room);
+    expect(ownServerLendingRefusal([], true)).toBeNull();
+  });
+
   it("tells an unattributed conversation the lending rule, word for word, while the computer is online", () => {
     expect(ownServerLendingRefusal([lent()])).toEqual({
       unavailable: "This conversation can't use their PC (OFFICE-PC): it is lent, and not offline, but only a conversation the person started themselves, with their own message, can use it. Tell them so in one sentence with the say field, and don't use another place instead unless they ask.",

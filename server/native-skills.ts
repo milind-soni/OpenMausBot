@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 
 import { DESCRIPTION_MAX, isSkillName, isTruthyFrontmatterFlag, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { isEngineDisabled } from "./disabled-engines.ts";
 import { nativeSkillFolders, readFileNoFollow, skillIndexBlock, type ImportedSkillView, type SkillTurnEngine } from "./imported-skills.ts";
 import { modelInvocableSkills } from "./skill-model-invocation.ts";
 import { isInside, resolveThroughLinks } from "./sentinel/paths.ts";
@@ -90,6 +91,7 @@ export function nativeSkills(
   engine: SkillTurnEngine,
   options: { claudeUserSkills: boolean; codexUserSkills?: boolean; cwd: string | null; home?: string },
 ): NativeSkill[] {
+  if (isEngineDisabled(engine.driverKind)) return [];
   const dir = ENGINE_PROJECT_DIRS[engine.driverKind];
   const project = dir && options.cwd ? projectLevels(options.cwd, options.home ?? homedir()).map((level) => join(level, dir)) : [];
   return skillsIn([...nativeSkillFolders(engine, options), ...project]);

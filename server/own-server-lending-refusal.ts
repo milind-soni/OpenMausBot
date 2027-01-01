@@ -6,9 +6,18 @@ import { theirComputer } from "./lent-computers.ts";
 import type { LentPlatform } from "./lent-computers.ts";
 
 /** `lent`: the computers the one owner lends this server now; none, and there is nothing to explain. */
-export function ownServerLendingRefusal(lent: ReadonlyArray<{ name: string; platform: LentPlatform | null; online: boolean; lastSeenAt: number }>): { unavailable: string; say: string } | null {
+export function ownServerLendingRefusal(
+  lent: ReadonlyArray<{ name: string; platform: LentPlatform | null; online: boolean; lastSeenAt: number }>,
+  inRoom = false,
+): { unavailable: string; say: string } | null {
   const named = lent[0];
   if (!named) return null;
+  if (inRoom) {
+    return {
+      unavailable: "This room request could not be verified as coming from the person who lent the computer. Use the say field and don't switch computers unless asked.",
+      say: "I can't verify access to your computer in this room. Ask me in a one-to-one chat instead.",
+    };
+  }
   const { theirs, device } = theirComputer(lent);
   if (!named.online) {
     const offlineFor = Math.max(1, Math.round((Date.now() - named.lastSeenAt) / 60_000));

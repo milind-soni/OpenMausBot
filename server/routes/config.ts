@@ -35,6 +35,8 @@ import {
   vpsSshAlias,
   type AppConfig,
 } from "../config.ts";
+import { disabledEngineSet, planDisabledEnginesPatch } from "../disabled-engines.ts";
+import { setDisabledPathEngines } from "../env-path.ts";
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { parseConfigPatchForPerson } from "../decider/config-errors.ts";
@@ -76,7 +78,8 @@ export type ConfigStatus = Record<string, unknown>;
 export interface ConfigRouteDeps {
   /** My Chrome (MausBot) can work here: this place lends Chrome and trusts an extension. Absent: it can't. */
   mausbotAvailable?(): boolean;
-  store: Pick<Store, "bots" | "botsUnreadable" | "patchBot" | "clearVoiceSelections">;
+  store: Pick<Store, "bots" | "botsUnreadable" | "patchBot" | "clearVoiceSelections"> & Partial<Pick<Store, "tasks">>;
+  busyProviderSelections?(): readonly ModelSelection[];
   cfg: AppConfig;
   registry: Pick<ProviderRegistry, "get" | "forgetSnapshots">;
   sessions: Pick<SessionRegistry, "revalidateEmailSessions">;
@@ -171,8 +174,25 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       if (pairedDevice && !isPhoneKeyPatch(body) && !isPhoneSettingsPatch(body)) {
         return json(res, 403, { error: "From a phone, only API keys and the settings your phone shows can be changed. Change other settings on your computer." });
       }
-      if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
+      if (hostedModels && ["instances", "disabledEngines", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
+      const checkDisabledEngines = () => patch.disabledEngines === undefined ? null : planDisabledEnginesPatch({
+        cfg,
+        patch: {
+          disabledEngines: patch.disabledEngines,
+          defaultModelSelection: patch.defaultModelSelection,
+          automaticRecovery: patch.automaticRecovery,
+          threadTitles: patch.threadTitles,
+          newBotDefaults: patch.newBotDefaults,
+        },
+        providerConfigs: providerConfigs(),
+        store,
+        busySelections: deps.busyProviderSelections,
+      });
+      const disabledPlan = checkDisabledEngines();
+      if (disabledPlan && !disabledPlan.ok) {
+        return json(res, disabledPlan.status, { error: disabledPlan.error, ...(disabledPlan.code ? { code: disabledPlan.code } : {}) });
+      }
       if (deps.cloudTeam && patch.browserEngine?.egress?.proxy !== undefined && !(auth.kind === "session" && auth.session.teamRole === "owner")) {
         return json(res, 403, { error: "Only the Team Cloud owner can configure the browser proxy." });
       }
@@ -361,6 +381,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         ...(changingBoatToken ? ["box" as const] : []),
         ...(changingVpsAlias ? ["vps" as const] : []),
       ];
+      if (disabledPlan?.ok && disabledPlan.newlyDisabled.length && providerConfigBusy.get()) {
+        return json(res, 409, { error: "provider settings are already being updated" });
+      }
       providerConfigBusy.set(true);
       const changingLocalVmMode = patch.localVm?.mode !== undefined && patch.localVm.mode !== localVmMode(cfg);
       if (changingLocalVmMode) localVmModeChangeBusy.set(true);
@@ -630,6 +653,12 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       const browsing = switchingBrowserEngine ? store.bots.find((bot) => bot.busy && bot.browser !== false) : undefined;
       if (browsing) return json(res, 409, { error: `stop ${browsing.name}'s turn before switching the browser` });
+      const disabledRecheck = checkDisabledEngines();
+      if (disabledRecheck && !disabledRecheck.ok) {
+        return json(res, disabledRecheck.status, { error: disabledRecheck.error, ...(disabledRecheck.code ? { code: disabledRecheck.code } : {}) });
+      }
+      if (disabledRecheck?.ok) patch.disabledEngines = disabledRecheck.persisted;
+      const runningDisabledEngines = cfg.disabledEngines;
       // Observed again after the awaits: catches an operation that already held a claim.
       for (const provider of transitioningProviders) {
         const conflict = providerOperationConflict(provider);
@@ -749,8 +778,16 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         Object.assign(cfg, loadConfig());
       }
       for (const key of resetKeys) if (key) forgetKey(key);
+      // A hand edit to disabledEngines waits for a restart; only a planned change to it applies live.
+      if (patch.disabledEngines === undefined) {
+        if (runningDisabledEngines === undefined) delete cfg.disabledEngines;
+        else cfg.disabledEngines = runningDisabledEngines;
+      }
+      // saveConfig takes the default out of the file with the template's model; Object.assign cannot take it out of cfg.
+      if (patch.newBotDefaults !== undefined && !patch.newBotDefaults.profile.modelSelection) delete cfg.defaultModelSelection;
       // null took the key out of the file; Object.assign above cannot take it out of the running config.
-      for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook"] as const) if (patch[key] === null) delete cfg[key];
+      for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook", "disabledEngines"] as const) if (patch[key] === null) delete cfg[key];
+      if (patch.disabledEngines !== undefined) setDisabledPathEngines(disabledEngineSet(cfg));
       localVmModeChanged?.();
       postiz?.configSaved(patch);
       if (patch.features?.suggestions !== undefined) deps.suggestionsSaved();

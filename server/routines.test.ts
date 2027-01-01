@@ -264,6 +264,22 @@ describe("bounded scheduled overlap and run health", () => {
     expect(h.manager.listRoutines()[0].nextRunAt).toBe(start + 10 * 60_000);
   });
 
+  it.each(["bot", "direct-goal", "room-goal", "room-message"] as const)("keeps a manual %s run queued during shutdown until restart", async (target) => {
+    const h = harness(start);
+    const routine = h.manager.create(target === "bot" ? input() : {
+      ...input(), botId: "chief-1",
+      ...(target === "direct-goal" ? { target: "room-goal" as const } : { target, groupId: "room-1" }),
+    });
+    h.options.draining = () => true;
+    const run = h.manager.runNow(routine.id)!;
+    await h.manager.tick();
+    expect(h.manager.runById(run.id)?.status).toBe("queued");
+    expect([...h.started, ...h.startedGoals]).toHaveLength(0);
+    const restarted = new RoutineManager({ ...h.options, draining: () => false });
+    await restarted.tick();
+    expect([...h.started, ...h.startedGoals]).toHaveLength(1);
+  });
+
   it.each(["bot", "room-goal", "room-message"] as const)("keeps a %s run queued on its task when the write that starts it fails, and starts it there at the next tick", async (target) => {
     const h = harness(start);
     h.manager.create(target === "bot" ? input() : { ...input(), target, botId: "chief-1", groupId: "room-1" });

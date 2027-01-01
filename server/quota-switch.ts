@@ -96,7 +96,7 @@ export interface QuotaSwitchDeps {
   configs?: () => Record<string, InstanceConfig | undefined>;
   startupBackups?: (bot: BotRecord) => ModelSelection[];
   /** Which AIs carry on while one is limited or signed out, and the one notice for each stretch of either. */
-  takeover?: Pick<LimitTakeover, "weighBackups" | "passedOver" | "tell" | "moved">;
+  takeover?: Pick<LimitTakeover, "weighBackups" | "passedOver" | "tell" | "moved"> & Partial<Pick<LimitTakeover, "modelHeld">>;
   /** A custom endpoint brings its own credential, so its sign-in state does not count. */
   access?: (instanceId: string) => EngineAccess | undefined;
   refusal?: (engine: QuotaSwitchEngine) => string | undefined;
@@ -328,7 +328,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       const backups = request?.attemptedRecoveryModels?.length
         ? untriedBackups(available, from, [...request.attemptedRecoveryModels])
         : available;
-      const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt;
+      const resetsAt = scope === "signed-out" ? undefined : flags?.limitResetsAt ?? deps.takeover?.modelHeld?.(from)?.resetsAt;
       // A sign-out is told once, first and without a backup's name: what the person must do is sign in again.
       const told = scope === "signed-out" ? deps.takeover?.tell(thread, from, { scope }) : undefined;
       if (told) {
