@@ -78,7 +78,7 @@ export interface Routine extends RoutineTroubleCode {
   script?: RoutineScript;
   /** What its script did last, and keeps for its next run. */
   scriptRun?: RoutineScriptRun;
-  checkedAt?: number;
+  checkedAt?: number; quietAt?: number;
   checkTrouble?: string; signedOut?: RoutineSignedOutApp[];
   wakeAt?: number;
   skippedRuns?: number;
@@ -1212,7 +1212,7 @@ export class RoutineManager {
       this.commitMutation(() => {
         if (queued?.event) queued.event = { ...queued.event, data: null }; if (queued) clearScriptArgs(queued);
         if (result.script?.resume && queued?.triggerSource === "webhook") result.script.resume.external = true;
-        applyCheckResult(current, result, this.now());
+        applyCheckResult(current, result, this.now()); if (!result.trouble && !result.run && hold === undefined && result.script?.outcome !== "held") current.quietAt = this.now();
         if (lost) lostRun = this.newRun(current, this.now(), false, allocations);
         if (result.run) {
           run = queued ?? this.newRun(current, this.now(), false, allocations);

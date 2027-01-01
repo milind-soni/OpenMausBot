@@ -17,10 +17,10 @@ export interface FailurePause extends ReturnType<typeof cancelUnfinishedRuns> { 
 /** Switches the routine off when `run` is the failure that makes the streak reach the limit, with the count and the
  * last error kept for the owner, and stops the runs still queued or waiting for it. The streak is the one spacing
  * counts, so a completed run, a change, turning it on again or an owner-account failure starts it again, and so does a
- * check that found nothing new (it stamps `checkedAt` and leaves no run). */
+ * check that found nothing new (`quietAt`; a check held back from the AI, which found work it could not start, does not). */
 export function pauseForFailures(routine: Routine, runs: readonly RoutineRun[], run: RoutineRun, now: number, limit = failurePauseLimit()): FailurePause | undefined {
   if (limit === 0 || !routine.enabled) return undefined;
-  const failed = failedRuns(routine, runs).filter((failure) => routine.checkedAt === undefined || failure.createdAt >= routine.checkedAt);
+  const failed = failedRuns(routine, runs).filter((failure) => routine.quietAt === undefined || failure.createdAt >= routine.quietAt);
   if (failed.length < limit || failed[0]?.id !== run.id) return undefined;
   const error = run.error ?? "";
   routine.enabled = false;

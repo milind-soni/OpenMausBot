@@ -174,9 +174,11 @@ describe("a routine whose runs keep failing for many runs in a row", () => {
     const routineRow = (more: Record<string, unknown> = {}) => ({ id: "r", enabled: true, updatedAt: 0, nextRunAt: 1, schedule: { type: "interval" }, ...more }) as unknown as Routine;
     const rows = [failed("a", 100), failed("b", 200), failed("c", 300)] as unknown as RoutineRun[];
     expect(pauseForFailures(routineRow(), rows, rows[2]!, 400, 3)).toMatchObject({ alert: { switchedOff: true } });
-    const quiet = routineRow({ checkedAt: 250 });
+    const quiet = routineRow({ checkedAt: 250, quietAt: 250 });
     expect(pauseForFailures(quiet, rows, rows[2]!, 400, 3)).toBeUndefined();
     expect(quiet).toMatchObject({ enabled: true });
+    // A check held back from the AI stamps checkedAt, not quietAt: it found work it could not start.
+    expect(pauseForFailures(routineRow({ checkedAt: 250 }), rows, rows[2]!, 400, 3)).toMatchObject({ alert: { switchedOff: true } });
   });
 
   it("is switched off at the tenth failure, tells the owner once, and starts nothing more until it is turned back on", async () => {
