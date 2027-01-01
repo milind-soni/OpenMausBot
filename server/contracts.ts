@@ -634,6 +634,7 @@ export interface DriverCreateInput<Config> {
 }
 
 export interface TextGenerationUsage {
+  modelUnconfirmed?: true;
   model: string;
   input?: number;
   output?: number;
@@ -753,6 +754,8 @@ export interface ProviderInstance {
   openTextSession?(options: TextSessionOptions): TextSession;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */
   generateMemoryText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
+  /** Explicitly requested workflow comparisons only. Requires a pinned model, no tools, no session and no fallback. */
+  generateComparisonText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** Isolated, tool-free permission review; separate from generateText so no security capability is inferred from a generic helper. */
   reviewPermission?(prompt: string, signal?: AbortSignal): Promise<string>;
   dispose(): Promise<void>;

@@ -7,9 +7,10 @@
 // again for each run; `via(through)` is the same place with every request passed through `through`.
 //
 // What is different from a move to My Cloud:
-//   - Only the bot goes: its settings, skills, memory, files, chats, routines and webhooks. Nothing of the person's is
+//   - Only the bot goes: its settings, skills, memory, files, chats, routines, webhooks and what it watches. Nothing of the person's is
 //     read here or written there: no login, saved secret, key, 1Password token, connected app, profile or what bots
 //     learned about them. An app event stays too: it needs a connected app, and carrying one would stop it here.
+//     What it watches of an app that is not connected there says so once, and is off.
 //   - The copy at the destination is made held (hidden, no turns) from its first write, and is live only by the switch.
 //   - A bot too big to carry is refused before anything is copied.
 //   - The Git project it works in goes along when the person agreed to it (move-code.mjs): carried while the bot is held,
@@ -42,7 +43,7 @@ import { homedir } from "node:os";
 import { createCloudSend } from "./cloud-send.mjs";
 import { codeLine, createCodeCarrier, stuckCode } from "./move-code.mjs";
 import { folderName, shownFolder } from "./move-lending.mjs";
-import { createTeamMove, ownHold, parseTeamMoves } from "./team-move.mjs";
+import { createTeamMove, NOTHING_TO_MOVE, ownHold, parseTeamMoves } from "./team-move.mjs";
 import nativeText from "./native-text.cjs";
 
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -71,7 +72,8 @@ const CLOUD_WORDS = Object.freeze({ moving: "moving", returning: "returning", mo
 /** My Cloud keeps its older words with this computer; with a server at the other end only the newer ones name it. */
 const wordsAt = (key, other) => (key === "cloud" && other === COMPUTER ? CLOUD_WORDS : WORDS);
 const ENVIRONMENT = "/.well-known/openmausbot/environment";
-const CARRIED = new Set(["bot", "skill", "routine", "webhook", "imported-skill", "library-skill"]);
+const CARRIED = new Set(["bot", "skill", "routine", "webhook", "imported-skill", "library-skill", "app-watch"]);
+/** What the hold of a bot names; what the bot watches is switched on by its arrival (server/bot-moves.ts), as an older place takes no key it does not know. */
 const AUTOMATION = /^(?:routine|webhook):[\w-]{1,128}$/u;
 
 /** The send-state file of one pair of places: by both identities, never by an address (a tunnel's port is used again). */
@@ -197,7 +199,7 @@ export function botOnlyRefusal(botId, method, route, body) {
   if (method === "POST" && path === "/api/attachments") return null;
   if (method === "PUT" && path === "/api/cloud-send/kind") {
     const key = record(body) && typeof body.key === "string" ? body.key : "";
-    return key === `bot:${botId}` || /^(?:routine|webhook|imported-skill|library-skill):/u.test(key) ? null : no;
+    return key === `bot:${botId}` || key === `app-watch:${botId}` || /^(?:routine|webhook|imported-skill|library-skill):/u.test(key) ? null : no;
   }
   if (method === "POST" && path === "/api/cloud-send/memory") {
     if (!record(body)) return no;
@@ -432,6 +434,13 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       const away = far && fromKey !== "cloud" ? sentence((await call(here, "GET", route)).body?.leaving) : null;
       if (away) throw refuse("elsewhere", { ...names, other: away });
       return bot;
+    }
+
+    /** Refused before anything is held or copied: a bot the list of what goes along leaves out would never be made there. */
+    async function goesAlong() {
+      const listed = await source.read(`/api/cloud-send?move=1&scope=${await scope()}`).then(answer);
+      if (!listed.ok) throw noAnswer(fromKey, listed.status);
+      if (!list(listed.body?.items).some((item) => item?.kind === "bot" && item.id === botId)) throw coded("nothing", NOTHING_TO_MOVE, { final: true, refusal: { code: "nothing", params: {} } });
     }
 
     /** Refused before anything is copied: a bot too big to carry, or one the destination has no room for. */
@@ -690,6 +699,7 @@ export function createPlaceMove({ from, to, forgotten = () => false, journal, se
       prepare: () => step(async () => {
         await movable();
         await bothMoveBots();
+        await goesAlong();
         const sized = moveOf(botId)?.sized ? {} : { sized: await fits() };
         await code?.prepare();
         return sized;

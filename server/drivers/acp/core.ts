@@ -352,7 +352,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       if (support.resolveModels && support.resolveModelsOnCreate !== false) {
         startupModelRefresh = (await openStartupModelCatalog({
           instanceId,
-          use: (saved) => { catalog.models = saved; startupSaved = true; },
+          use: (saved) => { catalog.models = support.restoreModelCatalog?.(saved) ?? saved; startupSaved = true; },
           current: () => catalog.startupModels,
           refresh: refreshModels,
           modelConfigMtimeMs: () => support.modelConfigMtimeMs?.(childEnv()),

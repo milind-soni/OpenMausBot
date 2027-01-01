@@ -9,6 +9,8 @@ export interface ToolChoiceCase {
   never?: string[];
   /** When the turn published a page or app, its reply must match this (case-insensitive), e.g. that the link is public. */
   publishSays?: string;
+  /** Watch apps for me during this case: off unless it says on. */
+  appWatch?: "on" | "off";
 }
 
 const PUBLISH_TOOLS = new Set(["publish_page", "publish_app"]);

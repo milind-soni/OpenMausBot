@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type RequestOptions, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { openCredentialBroker, type CredentialBroker } from "../bot-box/broker.ts";
 import type { BrokerPath } from "../bot-box/broker-probe.ts";
@@ -331,6 +331,71 @@ describe("a bot's tool budget and a command server's Test", () => {
   });
 });
 
+// A shebang script named `npx` stands in for the package runner, which Windows can't start.
+describe.skipIf(process.platform === "win32")("a test that outlasts one request, as a package's first download does", () => {
+  const TEST = "/api/mcp/servers/notes/test";
+  const running = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  async function downloading(run: (f: Awaited<ReturnType<typeof serve>> & { pids(): number[]; started(count: number): Promise<void>; downloaded(): void }) => Promise<void>) {
+    const dir = mkdtempSync(join(tmpdir(), "omb-route-npx-"));
+    writeFileSync(join(dir, "npx"), `#!${process.execPath}
+      const fs = require("node:fs");
+      fs.appendFileSync(${JSON.stringify(join(dir, "pids"))}, process.pid + " ");
+      const wait = setInterval(() => {
+        if (!fs.existsSync(${JSON.stringify(join(dir, "downloaded"))})) return;
+        clearInterval(wait);
+        import(${JSON.stringify(fileURLToPath(new URL("../testing/fake-mcp-server.ts", import.meta.url)))});
+      }, 20);`, { mode: 0o755 });
+    const pids = () => { try { return readFileSync(join(dir, "pids"), "utf8").trim().split(" ").map(Number); } catch { return []; } };
+    const started = (count: number) => vi.waitFor(() => expect(pids()).toHaveLength(count), { timeout: 10_000 });
+    try {
+      const served = await serve();
+      served.cfg.mcpServers = { notes: { command: join(dir, "npx"), args: ["-y", "notes-mcp"], env: {}, enabled: false } };
+      await run({ ...served, pids, started, downloaded: () => writeFileSync(join(dir, "downloaded"), "") });
+    } finally {
+      for (const pid of pids()) if (running(pid)) process.kill(pid, "SIGKILL");
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("answers in the time any other test takes, and the next request joins the same test for its result", () => downloading(async ({ post, base, pids, downloaded }) => {
+    const asked = Date.now();
+    const [page, phone] = await Promise.all([post(TEST, {}), fetch(base + TEST, { method: "POST", headers: { "x-openmausbot-companion": "1" } })]);
+    expect(Date.now() - asked).toBeLessThan(15_000);
+    for (const answer of [page, phone]) {
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({ ok: false, reason: "starting", error: "It is still starting. The first start downloads it, which can take up to two minutes. Test it again in a moment." });
+    }
+    downloaded();
+    expect(await (await post(TEST, {})).json()).toMatchObject({ ok: true, tools: [{ name: "read_notes" }] });
+    expect(pids(), "one test for all three requests").toHaveLength(1);
+    expect(await (await post(TEST, {})).json(), "asked again, it tests again").toMatchObject({ ok: true });
+    expect(pids()).toHaveLength(2);
+  }), 40_000);
+
+  it("stops when the connection of the last request waiting for it closes", () => downloading(async ({ base, pids, started }) => {
+    const windows = [new AbortController(), new AbortController()];
+    const asked = windows.map(({ signal }) => fetch(base + TEST, { method: "POST", signal }).catch(() => "closed"));
+    await started(1);
+    windows[0]!.abort();
+    expect(await asked[0]).toBe("closed");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(running(pids()[0]!), "the other window still waits").toBe(true);
+    windows[1]!.abort();
+    await vi.waitFor(() => expect(running(pids()[0]!)).toBe(false), { timeout: 10_000 });
+  }), 30_000);
+
+  it("starts anew for a server changed since", () => downloading(async ({ cfg, post, started, downloaded, pids }) => {
+    const before = post(TEST, {});
+    await started(1);
+    cfg.mcpServers = { notes: { ...(cfg.mcpServers as Record<string, object>).notes, args: ["-y", "other-mcp"] } };
+    const after = post(TEST, {});
+    await started(2);
+    downloaded();
+    expect(await Promise.all([before, after].map(async (answer) => ((await (await answer).json()) as { ok: boolean }).ok))).toEqual([true, true]);
+    expect(pids()).toHaveLength(2);
+  }), 30_000);
+});
+
 describe("a phone paired through the companion", () => {
   const paired = { "content-type": "application/json", "x-openmausbot-companion": "1" };
   const send = (base: string, method: string, path: string, body?: unknown) =>
@@ -354,6 +419,14 @@ describe("a phone paired through the companion", () => {
     expect(edited.status, await edited.clone().text()).toBe(403);
     expect((cfg.mcpServers as Record<string, { url?: string; command?: string }>).warehouse).toMatchObject({ url: "https://data.example.com/mcp" });
     expect((cfg.mcpServers as Record<string, { command?: string }>).warehouse.command).toBeUndefined();
+  });
+
+  it("is not sent what a failed command server printed, which this computer's own page is", async () => {
+    const { cfg, post, base } = await serve();
+    cfg.mcpServers = { notes: { command: process.execPath, args: ["--no-such-option-here"], env: {}, enabled: true } };
+    expect(await (await post("/api/mcp/servers/notes/test", {})).json()).toMatchObject({ ok: false, output: expect.stringContaining("bad option") });
+    const phone = await (await send(base, "POST", "/api/mcp/servers/notes/test")).json();
+    expect(phone).toEqual({ ok: false, error: "The server stopped before the MCP handshake finished." });
   });
 
   it("can still switch a command server set up on this computer", async () => {

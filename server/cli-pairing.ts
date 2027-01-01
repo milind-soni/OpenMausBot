@@ -3,7 +3,7 @@
 import qrcode from "qrcode-terminal";
 
 import { phoneAppAcceptsLink } from "../packages/phone-protocol/src/pairing-code.ts";
-import { cliCommand } from "./cli-invocation.ts";
+import { cliCommand, type CommandWriter } from "./cli-invocation.ts";
 import type { PhoneRelayStatus } from "./phone-relay.ts";
 
 /** The desktop app owns this server, so only the app (or a paired device) may mint a code: say where pairing works instead. */
@@ -27,7 +27,7 @@ export function untilText(expiresAt: number, now = Date.now()): string {
  * What `serve` and `pair` print for one pairing code. `link`: the address other devices reach this server at, with the
  * code (null when it has no way in); `adminLink`: the one address that takes changes to SDK customers, where the operator
  * named one (OMB_PLATFORM_ADMIN_ORIGIN); `localLink`: a browser on this machine (or the Docker host, `localPlace`);
- * `inviteUrl`: the phone-app link only Android's scanner needs; `prefix`: how the CLI was started, so commands paste.
+ * `inviteUrl`: the phone-app link only Android's scanner needs; `command` writes the ones to paste.
  */
 export function pairingBlock(input: {
   code: string;
@@ -39,7 +39,7 @@ export function pairingBlock(input: {
   localPlace?: "machine" | "docker";
   inviteUrl?: string | null;
   phone?: "ios" | "android";
-  prefix: string;
+  command: CommandWriter;
   now?: number;
 }): string {
   const scope = input.chatOnly ? "chat and approvals" : "everything";
@@ -48,7 +48,7 @@ export function pairingBlock(input: {
   if (!input.link) {
     lines.push("This server is reachable from this machine only, so there's no link for other devices.");
     if (input.localLink) lines.push(`  ${input.localPlace === "docker" ? "Browser on the Docker host" : "Browser on this machine  "}   ${input.localLink}`);
-    lines.push(`  Other devices               pick a way in first: ${input.prefix} serve --help`, ...admin);
+    lines.push(`  Other devices               pick a way in first: ${cliCommand("serve --help")}`, ...admin);
     return lines.join("\n");
   }
   const scanInvite = input.phone === "android" && Boolean(input.inviteUrl);
@@ -61,9 +61,9 @@ export function pairingBlock(input: {
   lines.push(qrToString(scanInvite ? input.inviteUrl! : input.link));
   if (appRefuses) {
     lines.push(`The MausBot app can't connect to ${new URL(input.link).host}. It needs HTTPS, a home Wi-Fi address or a .ts.net name:`);
-    lines.push(`give this server an https:// address, or use ${input.prefix} serve --lan or ${input.prefix} serve --tailscale in place of this one.`);
+    lines.push(`give this server an https:// address, or use ${input.command("serve --lan")} or ${input.command("serve --tailscale")} in place of this one.`);
   }
-  if (!input.chatOnly) lines.push(`For a phone (chat and approvals only)   ${input.prefix} pair --phone`);
+  if (!input.chatOnly) lines.push(`For a phone (chat and approvals only)   ${input.command("pair --phone")}`);
   return lines.join("\n");
 }
 
@@ -75,7 +75,7 @@ export function qrToString(text: string): string {
   return out;
 }
 
-export function formatSessions(sessions: Array<{ id: string; label: string; scopes: string[]; lastSeenAt: number; expiresAt: number; token?: true }>, now = Date.now()): string {
+export function formatSessions(sessions: Array<{ id: string; label: string; scopes: string[]; lastSeenAt: number; expiresAt: number; token?: true }>, command: CommandWriter, now = Date.now()): string {
   const age = (ms: number) => {
     const m = Math.max(0, Math.floor((now - ms) / 60_000));
     return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
@@ -84,7 +84,7 @@ export function formatSessions(sessions: Array<{ id: string; label: string; scop
   const head = ["id", "device", "scope", "last seen", "expires"];
   const widths = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const line = (r: string[]) => r.map((c, i) => c.padEnd(widths[i])).join("  ");
-  return [line(head), ...rows.map(line), "", `sign one out with: ${cliCommand("devices revoke <id>")}`].join("\n");
+  return [line(head), ...rows.map(line), "", `sign one out with: ${command("devices revoke <id>")}`].join("\n");
 }
 
 const isStatus = (value: unknown): value is PhoneRelayStatus =>
@@ -94,10 +94,10 @@ const isStatus = (value: unknown): value is PhoneRelayStatus =>
 export const RELAY_NOT_WITH_TUNNEL = "--relay cannot be used on a machine whose saved choice is a tunnel address: a relay token would make the tunnel go for good. Start with --local, or use the relay on a machine signed in with `openmausbot login --relay`.";
 
 /** Why phones cannot pair through the relay yet, in words for the person at the terminal; empty when they can. */
-export function relayProblemLines(status: PhoneRelayStatus | null, prefix: string): string[] {
-  if (!status) return [`MausBot Relay is off on this server. Start it with: ${prefix} serve --relay`];
-  if (status.grant === "tunnel") return [`MausBot Relay stays off here: ${status.reason ?? "this machine holds a tunnel address"}. A relay token would make that tunnel go for good; use the relay on a machine signed in with ${prefix} login --relay.`];
-  if (status.grant === "signed-out") return [`MausBot Relay needs this machine signed in to a MausBot account: ${prefix} login --relay (then leave the server running; it connects within a minute).`];
+export function relayProblemLines(status: PhoneRelayStatus | null, command: CommandWriter): string[] {
+  if (!status) return [`MausBot Relay is off on this server. Start it with: ${command("serve --relay")}`];
+  if (status.grant === "tunnel") return [`MausBot Relay stays off here: ${status.reason ?? "this machine holds a tunnel address"}. A relay token would make that tunnel go for good; use the relay on a machine signed in with ${cliCommand("login --relay")}.`];
+  if (status.grant === "signed-out") return [`MausBot Relay needs this machine signed in to a MausBot account: ${command("login --relay")} (then leave the server running; it connects within a minute).`];
   if (status.grant === "unavailable") return ["MausBot Relay is not available for this machine right now. The server keeps working here; it asks again every half hour."];
   if (status.grant === "failed") return ["The MausBot account service did not answer. The server keeps working here and keeps trying."];
   if (status.grant === "waiting") return ["Still asking the MausBot account service for a relay pass…"];
@@ -106,7 +106,7 @@ export function relayProblemLines(status: PhoneRelayStatus | null, prefix: strin
 }
 
 /** The relay block for a phone code, or null when the server did not answer with a relay link. */
-export function relayPairingBlock(body: Record<string, unknown>, chatOnly: boolean, prefix: string, now = Date.now()): string | null {
+export function relayPairingBlock(body: Record<string, unknown>, chatOnly: boolean, command: CommandWriter, now = Date.now()): string | null {
   const invite = typeof body.inviteUrl === "string" && body.inviteUrl.includes("&e2e=") ? body.inviteUrl : null;
   if (!chatOnly || !isStatus(body.relay) || !invite || typeof body.expiresAt !== "number") return null;
   const lines = [
@@ -114,8 +114,8 @@ export function relayPairingBlock(body: Record<string, unknown>, chatOnly: boole
     "  Scan with the MausBot app. It connects through MausBot Relay, end-to-end encrypted: no address, open port or VPN needed.",
     "",
     qrToString(invite),
-    ...relayProblemLines(body.relay, prefix),
-    `Paired phones: ${body.relay.phones} of ${body.relay.maxPhones}. Remove one: ${prefix} devices revoke ID`,
+    ...relayProblemLines(body.relay, command),
+    `Paired phones: ${body.relay.phones} of ${body.relay.maxPhones}. Remove one: ${command("devices revoke ID")}`,
   ];
   return lines.join("\n");
 }
@@ -127,11 +127,11 @@ export async function showRelayPairing(input: {
   status: () => Promise<unknown>;
   mint: () => Promise<string>;
   log: (line: string) => void;
-  prefix: string;
+  command: CommandWriter;
   waitMs?: number;
 }): Promise<boolean> {
   if (!input.tty) {
-    input.log(`Pair a phone: ${input.prefix} pair --phone`);
+    input.log(`Pair a phone: ${input.command("pair --phone")}`);
     return false;
   }
   const deadline = Date.now() + (input.waitMs ?? 20_000);
@@ -146,7 +146,7 @@ export async function showRelayPairing(input: {
     input.log(await input.mint());
     return true;
   }
-  for (const line of relayProblemLines(status, input.prefix)) input.log(line);
-  if (status?.grant !== "tunnel") input.log(`Then: ${input.prefix} pair --phone`);
+  for (const line of relayProblemLines(status, input.command)) input.log(line);
+  if (status?.grant !== "tunnel") input.log(`Then: ${input.command("pair --phone")}`);
   return false;
 }

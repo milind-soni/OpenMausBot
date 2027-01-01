@@ -65,7 +65,11 @@ async function canonicalAuthResponse(response: Response): Promise<Response> {
   const parsed = betterAuthErrorSchema.safeParse(payload);
   const dependencyCode = parsed.success ? parsed.data.code : "";
   const code = BETTER_AUTH_ERROR_CODES.get(dependencyCode) ?? authStatusErrorCode(response.status);
-  return errorResponse(response.status, code);
+  const error = errorResponse(response.status, code);
+  // Better Auth's limiter names the wait in its own X-Retry-After, in seconds.
+  const retryAfter = response.headers.get("x-retry-after");
+  if (response.status === 429 && retryAfter) error.headers.set("retry-after", retryAfter);
+  return error;
 }
 
 async function route(
@@ -84,8 +88,10 @@ async function route(
   if (pathname.startsWith("/api/auth/")) {
     const limited = await limitedOTPResponse(request, env, url);
     if (limited) return limited;
-    const auth = createAuth(env, ctx, config, requestId);
+    const signInCodes: Promise<boolean>[] = [];
+    const auth = createAuth(env, ctx, config, requestId, (sent) => signInCodes.push(sent));
     const response = await auth.handler(request);
+    if ((await Promise.all(signInCodes)).includes(false)) return errorResponse(503, "email_not_sent");
     // Better Auth's inline expired-code cleanup is off, so sign-in sweeps after
     // responding, except on 429 and 5xx; its per-IP sign-in limit bounds the
     // other 4xx sweeps.

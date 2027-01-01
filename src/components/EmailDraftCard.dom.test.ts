@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 import type { Message } from "@/state/store";
+import { menuOptions, openSelect, pickOption, selectBehind } from "../testing/select";
 
 const posted = vi.hoisted(() => [] as Array<{ path: string; body: unknown }>);
 /** What a press waits for before the server answers. */
@@ -108,13 +109,29 @@ describe("the Gmail draft card", () => {
     let answer!: () => void;
     answered.when = new Promise((resolve) => { answer = resolve; });
     await shown();
+    buttonNamed("Send")!.focus();
     await click("Send");
     const sending = buttonNamed("Sending…") as HTMLButtonElement;
     expect(sending).toBeDefined();
-    expect(sending.disabled).toBe(true);
+    // Not disabled: that would take the keyboard away.
+    expect([sending.disabled, sending.getAttribute("aria-disabled"), document.activeElement === sending]).toEqual([false, "true", true]);
+    await act(async () => { sending.click(); });
+    expect(posted).toHaveLength(1);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("Sending…");
     expect((buttonNamed("Edit") as HTMLButtonElement).disabled).toBe(true);
     await act(async () => { answer(); });
     expect((buttonNamed("Send") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the keyboard in the card after Send, and says that it is sent only to who sent it", async () => {
+    const sent = { ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } };
+    await shown(sent);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("");
+    await shown();
+    buttonNamed("Send")!.focus();
+    await click("Send");
+    await shown(sent);
+    expect([document.activeElement?.getAttribute("aria-expanded"), container.querySelector('[role="status"]')!.textContent]).toEqual(["false", "Sent from Gmail"]);
   });
 
   it("saves an edit with each address on its own", async () => {
@@ -193,5 +210,70 @@ describe("the Gmail draft card", () => {
     await click("Edit");
     await click("Save");
     expect(container.querySelectorAll("input")).toHaveLength(4);
+  });
+
+  const base = { to: ["ana@example.com"], cc: ["cy@example.com"], bcc: [], subject: "Launch", body: "Ready to go." };
+  const withFrom = (from: NonNullable<Message["emailDraft"]>["from"], more: Partial<NonNullable<Message["emailDraft"]>> = {}): Message => ({ ...draft, emailDraft: { ...draft.emailDraft!, account: "ca_work", from, ...more } });
+  const WORK = "me@work.com", others = [{ account: "ca_home", name: "me@home.com" }];
+  const trigger = () => container.querySelector<HTMLButtonElement>("[data-select-trigger]");
+
+  it("says where it goes from only where there is a choice of accounts, and lets the person change it", async () => {
+    await shown();
+    expect(container.textContent).not.toContain("From");
+    await shown(withFrom({ account: "ca_work", name: WORK, others }));
+    expect(container.textContent).toContain("From");
+    expect(trigger()!.getAttribute("aria-label")).toContain("From");
+    await openSelect(trigger()!);
+    expect(menuOptions().map((one) => one.textContent)).toEqual([WORK, "me@home.com"]);
+    await pickOption(trigger()!, "ca_home");
+    expect(posted).toEqual([{ path: "/api/email-draft", body: { threadId: "t1", messageId: "card-1", action: "from", account: "ca_home", base, draft: base } }]);
+  });
+
+  it("does not say Sending while the draft moves, and waits", async () => {
+    let open!: () => void;
+    answered.when = new Promise((done) => { open = done; });
+    await shown(withFrom({ account: "ca_work", name: WORK, others }));
+    trigger()!.focus();
+    await pickOption(trigger()!, "ca_home");
+    expect([buttonNamed("Send")!.getAttribute("aria-disabled"), buttonNamed("Edit")!.disabled, buttonNamed("Sending…"), document.activeElement === trigger()]).toEqual(["true", true, undefined, true]);
+    await pickOption(trigger()!, "ca_home");
+    expect(posted).toHaveLength(1);
+    await act(async () => { open(); });
+    expect([buttonNamed("Send")!.getAttribute("aria-disabled"), document.activeElement === trigger()]).toEqual([null, true]);
+  });
+
+  it("takes what the person is editing along, and keeps the editor open when it did not move", async () => {
+    await shown(withFrom({ account: "ca_work", name: WORK, others }));
+    await click("Edit");
+    await act(async () => { type(container.querySelectorAll<HTMLInputElement>("form input")[3]!, "Launch day"); });
+    answered.fail = new Error("The draft could not be moved.");
+    await pickOption(trigger()!, "ca_home");
+    expect(posted[0]!.body).toMatchObject({ action: "from", base, draft: { ...base, subject: "Launch day" } });
+    expect(container.querySelector("[role=alert]")!.textContent).toBe("The draft could not be moved.");
+    expect(container.querySelectorAll<HTMLInputElement>("form input")[3]!.value).toBe("Launch day");
+    answered.fail = undefined;
+    await pickOption(trigger()!, "ca_home");
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it.each([
+    ["an answer", withFrom({ account: "ca_work", name: WORK, reply: true }), false],
+    ["an HTML draft", withFrom({ account: "ca_work", name: WORK, others }, { html: true }), false],
+    ["a draft with no other account", withFrom({ account: "ca_work", name: WORK, others: [] }), false],
+    ["a view-only copy", withFrom({ account: "ca_work", name: WORK, others }), true],
+  ])("only names the address of %s", async (_what, message, viewOnly) => {
+    await shown(message, viewOnly);
+    expect(container.textContent).toContain(WORK);
+    expect(selectBehind(container.firstElementChild)).toBeNull();
+  });
+
+  it("shows the account it is in, also when the bot named it another way", async () => {
+    await shown(withFrom({ account: "ca_work", name: WORK, others }, { account: "Work" }));
+    expect(selectBehind(container.firstElementChild)!.value).toBe("ca_work");
+  });
+
+  it("says in which accounts an old draft or a copy may still be", async () => {
+    await shown(withFrom({ account: "ca_home", name: "me@home.com", others: [], left: [WORK, "me@old.com"], copy: ["me@office.com"] }));
+    for (const line of [`The old draft is still in ${WORK}.`, "The old draft is still in me@old.com.", "A copy may also be in me@office.com."]) expect(container.textContent).toContain(line);
   });
 });

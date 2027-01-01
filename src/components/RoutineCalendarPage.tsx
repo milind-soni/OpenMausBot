@@ -1,5 +1,5 @@
 import { activeRoomMembers, roomCanRunGoal, preferredRoomLead } from "@/lib/routine-room";
-import { RoutineModelPicker, sameRoutineModel } from "@/components/routines/RoutineModelPicker"; import { RoutinePushLineField } from "@/components/routines/RoutinePushLineField";
+import {ModelComparison} from "./workflows/ModelComparison"; import { RoutineModelPicker, sameRoutineModel } from "@/components/routines/RoutineModelPicker"; import { RoutinePushLineField } from "@/components/routines/RoutinePushLineField";
 import type { ModelSelection } from "@/state/store";
 import { boatCapableEngine } from "@/lib/remote-desktop";
 import { isPlaceId } from "@/lib/place-chat";
@@ -794,7 +794,7 @@ export function EventEditor({
             <ResultsDestination bot={bots.find((bot) => bot.id === botIds[0])} value={resultsThreadId} allowCurrent={Boolean(existingRoutine)} lastReportedThreadId={existingRoutine?.lastReportedThreadId} onChange={setResultsThreadId} />
           </div>; const pushLineControl = kind === "routine" && !creatingBot && existingRoutine?.deliver !== "brief" && <RoutinePushLineField value={pushLine} onChange={setPushLine} indented={advanced} />;
   const modelControl = modelAllowed && <div className={cn(advanced && "ml-8")}>
-            <RoutineModelPicker bot={bots.find((bot) => bot.id === botIds[0])} value={modelSelection} onChange={setModelSelection} />
+            <RoutineModelPicker bot={bots.find((bot) => bot.id === botIds[0])} value={modelSelection} onChange={setModelSelection} />{existingRoutine && <ModelComparison routineId={existingRoutine.id} onChanged={value=>setModelSelection(value?{instanceId:value.instanceId,model:value.model,...(value.effort?{effort:value.effort}:{})}:null)}/>}
           </div>;
   const attachmentsRow = (
           <div className="flex items-start gap-4">
@@ -1274,7 +1274,7 @@ export function EventDetails({
   const recentRuns = routineId
     ? state.routineRuns.filter((candidate) => candidate.routineId === routineId)
       .sort((left, right) => routineRunTime(right) - routineRunTime(left))
-      .slice(0, 3)
+      .slice(0, 4) // Weekly results needs four reviewed cycles.
     : [];
   const runOn = run?.runOn ?? routine?.runOn;
   const runsOn = routineRunsOn({ roomGoal: isRoomTarget, runOn, computer: primary?.computer, kept: (run ?? routine)?.computer, cloudHome: state.config?.cloudHome === true });

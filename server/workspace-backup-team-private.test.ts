@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { planFiles } from "../electron/cloud-send-kinds.mjs";
 import { listBotFiles } from "./cloud-send-files.ts";
 import { CLOUD_OUTSIDE_KEY } from "./cloud-sharing.ts";
-import { cameTo, recordCame } from "./move-files-came.ts";
+import { movedOf, recordCame } from "./move-files-came.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { createWorkspaceBackupSnapshot, stagedWorkspaceData, stageWorkspaceBackup } from "./workspace-backup.ts";
@@ -102,6 +102,9 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
     expect([...privacy.bots]).toEqual(["bobs-own"]);
     expect(omittedAsTeamPrivate("workspaces/bobs-own/MEMORY.md", privacy)).toBe(true);
     expect(omittedAsTeamPrivate("person-inbox.json", privacy)).toBe(true);
+    for (const name of ["workflows.sqlite", "workflows.sqlite-wal", "workflows.sqlite-shm", "workflows.sqlite-journal"]) {
+      expect(omittedAsTeamPrivate(name, privacy)).toBe(true);
+    }
     const attachments = teamPrivateAttachments(root, join(root, "messages.db"), privacy);
     expect([...attachments].sort()).toEqual(["bobs.png", "unsent.png"]);
     expect(omittedAsTeamPrivate("attachments/bobs.png", { ...privacy, attachments })).toBe(true);
@@ -218,7 +221,7 @@ describe("what a Team Cloud's export leaves out (the private sentence: not the O
   it("leaves out the record of moved files, which names those of private chats: a restored team keeps both of a file that differs", async () => {
     /** What a bot coming back does with its newer plan where `data` was restored. */
     const comesBack = async (data: string) => {
-      const path = "task-workspaces/bot/main/plan.md", came = cameTo(data, "bot");
+      const path = "task-workspaces/bot/main/plan.md", came = movedOf(data, "bot").came;
       const there = (await listBotFiles(data, ["bot"])).map((held) => (came.has(held.path) ? { ...held, came: came.get(held.path)! } : held));
       expect(there.map((held) => held.path)).toContain(path);
       return planFiles([{ path, size: 5, sha256: "f".repeat(64) }], new Map(there.map((held) => [held.path, held])), {}, "Studio", new Set(["bot"])).map(({ to, mode }: { to: string; mode: string }) => ({ to, mode }));

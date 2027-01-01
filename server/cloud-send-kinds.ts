@@ -1,5 +1,5 @@
 // What only the one-time move to the person's own Cloud carries, each under its own id: automations (routines with
-// their finished runs, scheduled calls, webhooks, app events), imported and library skills, and the bot fields My Cloud
+// their finished runs, scheduled calls, webhooks, app events, what each bot watches and follows), imported and library skills, and the bot fields My Cloud
 // sets over this route. GET /api/cloud-send/kind?key= answers one item's record from this computer; PUT has My Cloud take
 // it under the same id, switched off, as its owner's, with this computer's folder named as its own; DELETE lets this
 // computer go of an app event My Cloud now collects. Admin scope; My Cloud takes an item only over its owner's session.
@@ -19,6 +19,7 @@ import { EFFORT_LEVELS, type InstalledPlaybook, type InstalledPackageMetadata } 
 import { isModelVariant } from "./contracts.ts";
 import type { WebhookTrigger } from "../shared/webhooks.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
+import type { AppWatchHost } from "./host/app-watch-host.ts";
 import type { CalendarCall, CalendarCallManager } from "./calendar-calls.ts";
 import type { CloudOwner } from "./cloud-owner-lines.ts";
 import { partHash, type CloudSendItem } from "./cloud-send.ts";
@@ -63,6 +64,8 @@ export interface MoveKindsDeps {
   calls(): Pick<CalendarCallManager, "list" | "adopt"> | null;
   webhooks(): Pick<WebhookManager, "list" | "adopt"> | null;
   appEvents(): Pick<AppTriggerManager, "list" | "adopt" | "remove" | "service"> | null;
+  /** What bots watch and follow; null where none does. */
+  appWatch?(): Pick<AppWatchHost, "switches" | "moves" | "park"> | null;
   /** The person's Claude Code skills while this server uses them where they are; a move keeps them as imported skills. */
   claudeCodeSkills(): ImportedSkillInput[];
   instanceExists(id: string): boolean;
@@ -156,8 +159,8 @@ export function moveBotParts(bot: BotRecord, hash: (value: unknown) => string): 
 
 /** This server's automations and skill extras, as a move compares them: automations only of the bots it carries, and a
  * definition apart from its switch, its address and its counts. `only`: a move of that one bot into a team carries its
- * own routines and the library skills it uses; its calls, webhooks and app events, and the person's imported skills,
- * stay. */
+ * own routines and the library skills it uses; its calls, webhooks and app events, what it watches and follows, and
+ * the person's imported skills, stay. */
 export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?: Pick<BotRecord, "id" | "assignedSkills">): CloudSendItem[] {
   const items: CloudSendItem[] = [];
   const add = (kind: MoveKind, id: string, label: string, parts: Record<string, string>, bot?: string) =>
@@ -183,20 +186,29 @@ export function moveItems(deps: MoveKindsDeps, bots: ReadonlySet<string>, only?:
   for (const trigger of deps.appEvents()?.list() ?? []) {
     if (bots.has(trigger.botId)) add("app-event", trigger.id, trigger.name, { def: definitionHash(trigger, APP_EVENT_FIELDS, deps.dataDir) }, trigger.botId);
   }
+  const watching = deps.appWatch?.();
+  for (const bot of watching ? deps.store.bots : []) {
+    const watches = bots.has(bot.id) && watching!.moves(bot.id);
+    if (!watches) continue;
+    // Another bot here may go on with the same account.
+    const { checks: _checks, seen: _seen, botSent: _botSent, ...own } = watches;
+    add("app-watch", bot.id, bot.name, { def: hashOf(own) }, bot.id);
+  }
   for (const skill of importedSkills(deps)) add("imported-skill", skill.name, skill.name, { files: importedSkillHash(skill) });
   for (const { entry } of librarySkills()) add("library-skill", entry.name, entry.name, { text: entry.sha256.slice(0, 24) || EMPTY, state: entry.reviewState });
   return items;
 }
 
 /** The bot has an automation here the person set up: a routine that names it (one of several bots included) other than
- * the watch as it was made, a call it is in, a webhook or an app event of its own. A move or a copy counts it as in use,
+ * the watch as it was made, a call it is in, a webhook or an app event of its own, or an app it watches. A move or a copy counts it as in use,
  * so the automation goes with all its bots; otherwise an automation of a bot nobody wrote to would never go, and
  * nothing would say so. */
-export function automatedBot(deps: Pick<MoveKindsDeps, "routines"> & Partial<Pick<MoveKindsDeps, "calls" | "webhooks" | "appEvents">>, botId: string): boolean {
+export function automatedBot(deps: Pick<MoveKindsDeps, "routines"> & Partial<Pick<MoveKindsDeps, "calls" | "webhooks" | "appEvents" | "appWatch">>, botId: string): boolean {
   return (deps.routines()?.listRoutines() ?? []).some((routine) => routineBots(routine).includes(botId) && !watchAsMade(routine))
     || (deps.calls?.()?.list() ?? []).some((call) => call.botIds.includes(botId))
     || (deps.webhooks?.()?.list() ?? []).some((webhook) => webhook.botId === botId)
-    || (deps.appEvents?.()?.list() ?? []).some((trigger) => trigger.botId === botId);
+    || (deps.appEvents?.()?.list() ?? []).some((trigger) => trigger.botId === botId)
+    || Boolean(deps.appWatch?.()?.moves(botId));
 }
 
 /** Each automation here and whether it is on, for the switch that turns on there what was on here; `bot`: that bot's
@@ -208,6 +220,7 @@ export function automationSwitches(deps: MoveKindsDeps, bot?: string): Array<{ k
     ...(deps.calls()?.list() ?? []).map((call) => ({ key: itemKey.moved("call", call.id), on: call.nextRunAt !== null })),
     ...(deps.webhooks()?.list() ?? []).map((webhook) => ({ key: itemKey.moved("webhook", webhook.id), on: webhook.enabled })),
     ...(deps.appEvents()?.list() ?? []).map((trigger) => ({ key: itemKey.moved("app-event", trigger.id), on: trigger.enabled })),
+    ...(deps.appWatch?.()?.switches() ?? []).map((botId) => ({ key: itemKey.moved("app-watch", botId), on: true })),
   ];
 }
 
@@ -221,7 +234,7 @@ export function routineRunIds(deps: MoveKindsDeps, bot?: string): Array<{ id: st
 
 type Kind = MoveKind | "bot";
 function parseKey(key: string | null): { kind: Kind; id: string } | null {
-  const match = /^(bot|routine|call|webhook|app-event|imported-skill|library-skill):([\w-]{1,128})$/u.exec(key ?? "");
+  const match = /^(bot|routine|call|webhook|app-event|app-watch|imported-skill|library-skill):([\w-]{1,128})$/u.exec(key ?? "");
   if (!match) return null;
   const kind = match[1] as Kind;
   return (kind === "imported-skill" || kind === "library-skill") && !isSkillName(match[2]!) ? null : { kind, id: match[2]! };
@@ -240,6 +253,7 @@ export function kindRecord(deps: MoveKindsDeps, kind: Kind, id: string): { recor
   if (kind === "call") { const call = deps.calls()?.list().find((candidate) => candidate.id === id); return call ? { record: call } : null; }
   if (kind === "webhook") { const webhook = deps.webhooks()?.list().find((candidate) => candidate.id === id); return webhook ? { record: webhook } : null; }
   if (kind === "app-event") { const trigger = deps.appEvents()?.list().find((candidate) => candidate.id === id); return trigger ? { record: trigger } : null; }
+  if (kind === "app-watch") { const watches = deps.appWatch?.()?.moves(id); return watches ? { record: watches } : null; }
   if (kind === "imported-skill") { const skill = importedSkills(deps).find((candidate) => candidate.name === id); return skill ? { record: skill } : null; }
   const skill = librarySkills().find((candidate) => candidate.entry.name === id);
   return skill ? { record: skill } : null;
@@ -313,7 +327,7 @@ function placeUntouched(deps: MoveKindsDeps, arriving: string, bringing: readonl
   // A room the person made here is use too.
   if ((deps.store.groups ?? []).some((group) => !group.dm)) return false;
   if ((deps.routines()?.listRoutines() ?? []).some((routine) => !watchAsMade(routine)) || (deps.calls()?.list() ?? []).length > 0
-    || (deps.webhooks()?.list() ?? []).length > 0 || (deps.appEvents()?.list() ?? []).length > 0) return false;
+    || (deps.webhooks()?.list() ?? []).length > 0 || (deps.appEvents()?.list() ?? []).length > 0 || deps.appWatch?.()?.switches().length) return false;
   const brought = new Set([...bringing, ...Object.keys(copiedBots(deps.dataDir))]);
   return deps.store.bots.every((bot) => bot.id === starter.id || bot.id === arriving || (brought.has(bot.id) && !spokenTo(deps.store, bot)));
 }
@@ -434,6 +448,12 @@ async function adopt(deps: MoveKindsDeps, kind: Kind, id: string, raw: unknown, 
       ? "This app automation stays on the computer it came from: My Cloud uses its own Composio key, so it cannot watch apps. Use a schedule or a webhook here instead."
       : "This app automation stays on the computer it came from: connected apps are not set up on My Cloud. Set them up here, then make it again.", true);
     await triggers.adopt({ ...rebased(raw as unknown as AppTrigger, from, deps.dataDir), id });
+    return;
+  }
+  if (kind === "app-watch") {
+    if (!deps.store.bot(id)) refuse(409, "This bot is not on My Cloud yet.");
+    const watch = deps.appWatch?.() ?? refuse(409, "Bots can't watch apps on My Cloud.", true);
+    if (!watch.park(id, raw)) refuse(400, "send what the bot watches as this computer holds it", true);
     return;
   }
   if (kind === "imported-skill") {

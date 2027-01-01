@@ -12,6 +12,10 @@ export interface WorkspaceBusyProbe {
   botWaitsTicking: boolean;
   checkBacksTicking: boolean;
   teamBoardTicking: boolean;
+  /** A look at the person's chats, or the writing after it. */
+  suggestionsWorking: boolean;
+  /** News from an app a bot watches is on its way to the person. */
+  appWatchWorking: boolean;
   localVmImageBusy: boolean;
   localVmProvisionBusy: boolean;
   localVmModeChangeBusy: boolean;
@@ -38,7 +42,7 @@ export function workspaceBusyReasons(probe: WorkspaceBusyProbe): WorkspaceBusyRe
   if (probe.providerSignIn) reasons.push({ kind: "signIn" });
   // Schedules ticking, installs, computers starting or stopping, engines being replaced: over in moments.
   if (probe.providerFleetReloading || probe.browserEngineInstall || probe.routinesTicking || probe.routinesChecking || probe.calendarCallsTicking ||
-    probe.botWaitsTicking || probe.checkBacksTicking || probe.teamBoardTicking || probe.localVmImageBusy || probe.localVmProvisionBusy ||
+    probe.botWaitsTicking || probe.checkBacksTicking || probe.teamBoardTicking || probe.suggestionsWorking || probe.appWatchWorking || probe.localVmImageBusy || probe.localVmProvisionBusy ||
     probe.localVmModeChangeBusy || probe.localVmLifecycleBusy > 0 || probe.boatLifecycleBusy > 0 || probe.computerPreviews > 0 ||
     probe.orphanBoatLifecycleBusy > 0 || probe.computerProviderConfigTransitions > 0) reasons.push({ kind: "background" });
   return reasons;

@@ -12,7 +12,7 @@ import { NotificationInbox } from "../phones/notifications.ts";
 import { PhoneRegistry } from "../phones/registry.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
-import { createPhoneRoutes } from "./phones.ts";
+import { createPhoneRoutes, phoneAppKey } from "./phones.ts";
 import { dispatchRoutes } from "./table.ts";
 
 const servers: Server[] = [];
@@ -68,6 +68,32 @@ async function setup(options: { auth?: RequestAuth; owner?: () => string | null;
   };
   return { registry, jobs, inbox, call, dir };
 }
+
+describe("phoneAppKey", () => {
+  const session = (via: "bearer" | "cookie" | "ticket", cookieOnly = false): RequestAuth => ({
+    kind: "session", via, scopes: ["client"], session: { id: "s1", cookieOnly } as unknown as Extract<RequestAuth, { kind: "session" }>["session"],
+  });
+
+  it("is a phone app's key only: a bearer session, or a device behind the companion", () => {
+    expect(phoneAppKey(session("bearer"), false)).toBe("session:s1");
+    expect(phoneAppKey(companion("d1"), false)).toBe("companion:d1");
+  });
+
+  it("is null for a browser and a desktop window, however they signed in", () => {
+    for (const page of [false, true]) {
+      expect(phoneAppKey(session("cookie"), page), "a cookie from an ordinary pairing code").toBeNull();
+      expect(phoneAppKey(session("cookie", true), page), "a browser sign-in").toBeNull();
+      expect(phoneAppKey(ADMIN, page), "this computer's own window").toBeNull();
+    }
+    expect(phoneAppKey(companion("laptop"), true), "a desktop paired through the companion").toBeNull();
+    expect(phoneAppKey(session("bearer"), true), "a window that reaches this server through a relay").toBeNull();
+  });
+
+  it("takes a client it cannot place for a phone app", () => {
+    expect(phoneAppKey(companion("old-desktop"), false)).toBe("companion:old-desktop");
+    expect(phoneAppKey(session("ticket"), false)).toBe("session:s1");
+  });
+});
 
 describe("phone routes", () => {
   it("a loopback request without the companion marker has no phone key", async () => {

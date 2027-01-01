@@ -8,7 +8,8 @@ import {
   servicePlan, shippedSentinelCli, systemdUnit, unstableInstallWarning,
 } from "./service-unit.ts";
 import { defaultSentinelOut, outRefusal } from "./sentinel/paths.ts";
-import { cliCommand } from "./cli-invocation.ts";
+import { commandFor } from "./cli-invocation.ts";
+import { requireDeclaredNode } from "./old-node.mjs";
 
 export interface ServiceInstallInput {
   action: "install" | "uninstall";
@@ -73,6 +74,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
     for (const line of plan.deactivate) io.log(`  ${line}`);
     return 0;
   }
+  requireDeclaredNode();
   let script = input.script;
   if (unstableInstallWarning(script)) {
     const pinned = pinnedCopy(input, io);
@@ -100,7 +102,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
   io.log("");
   if (input.domain && platform === "linux") io.log("the unit grants Caddy the capability for ports 80 and 443, so no setcap is needed under the service");
   io.log(`logs: ${platform === "darwin" ? `${input.dataDir}/logs/service.log` : "journalctl -u openmausbot -f"}`);
-  io.log(`change options later by running \`${cliCommand("service install")}\` again with the new ones, then: ${platform === "darwin" ? plan.activate[1] : "sudo systemctl daemon-reload && sudo systemctl restart openmausbot"}`);
+  io.log(`change options later by running \`${commandFor(input)("service install")}\` again with the new ones, then: ${platform === "darwin" ? plan.activate[1] : "sudo systemctl daemon-reload && sudo systemctl restart openmausbot"}`);
   return 0;
 }
 

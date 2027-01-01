@@ -15,7 +15,7 @@
 // redeemed at that Cloud alone, signed out after, as Copy does. A secret reaches main only over the server's private
 // port (server/login-handoff.ts) and goes only to that session.
 import { createHash } from "node:crypto";
-import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, failedSummary, holdSameAccount, holdUnsaid, itemKey, parseSendSummary, pendingRows, agree, planSend, prove, resultKey, settleDiffering } from "./cloud-send-parts.mjs";
+import { AUTOMATION_KINDS, BOT_PARTS, EMPTY, MOVE_BOT_PARTS, MOVE_KINDS, PICTURE_PART, differenceSignature, holdSameAccount, holdUnsaid, itemKey, parseSendSummary, pendingRows, agree, planSend, prove, settleDiffering } from "./cloud-send-parts.mjs";
 import { collectConnections, releaseConnections, sendConnections } from "./cloud-connections.mjs";
 import { createMoveKinds, mergeRoutines } from "./cloud-send-kinds.mjs";
 import { createCredentialSends } from "./cloud-send-credentials.mjs";
@@ -26,7 +26,7 @@ import { moveCheck, patientSession, rowIdChunks, unanswered } from "./cloud-send
 import { addCounts, countsOf, parseSendState } from "./cloud-send-state.mjs";
 import nativeText from "./native-text.cjs";
 
-const LOCAL_ROUTE = /^\/api\/(?:cloud-send|cloud-send\?move=1|cloud-send\/manifest|cloud-send\/chats|cloud-send\/chats\?attachments=1|cloud-send\/kind\?key=[\w%.-]{1,300}|cloud-send\/memory|cloud-send\/memory\?bot=[\w-]{1,128}|cloud-send\/files|cloud-send\/files\?path=[\w%.()~!*'-]{1,12000}&offset=\d{1,16}&length=\d{1,9}|cloud-send\/chats\/rows\?thread=[\w-]{1,200}&after=\d{1,16}&id=[\w%.-]{0,600}|cloud-send\/chats\/ids\?thread=[\w-]{1,200}&from=\d{1,9}|cloud-send\/chats\/attachment\/[A-Za-z0-9-]{1,80}\.[A-Za-z0-9]{1,10}|cloud-connections|connectors\/connected|config|bots\?messages=0|bots\/[\w-]{1,128}\/(?:skills|skills\/[a-z0-9-]{1,64}|memory|memory\/file\?path=[\w%.-]{1,200})|attachments\/[A-Za-z0-9-]{1,80}\.(?:png|jpg|gif|webp))$/u;
+const LOCAL_ROUTE = /^\/api\/(?:cloud-send|cloud-send\?move=1|cloud-send\/manifest|cloud-send\/chats|cloud-send\/chats\?attachments=1|cloud-send\/kind\?key=[\w%.-]{1,300}|cloud-send\/memory|cloud-send\/memory\?bot=[\w-]{1,128}|cloud-send\/files|cloud-send\/files\?left=[a-f0-9]{64}(?:&but=[a-f0-9.]{16,3400})?|cloud-send\/files\?path=[\w%.()~!*'-]{1,12000}&offset=\d{1,16}&length=\d{1,9}|cloud-send\/chats\/rows\?thread=[\w-]{1,200}&after=\d{1,16}&id=[\w%.-]{0,600}|cloud-send\/chats\/ids\?thread=[\w-]{1,200}&from=\d{1,9}|cloud-send\/chats\/attachment\/[A-Za-z0-9-]{1,80}\.[A-Za-z0-9]{1,10}|cloud-connections|connectors\/connected|config|bots\?messages=0|bots\/[\w-]{1,128}\/(?:skills|skills\/[a-z0-9-]{1,64}|memory|memory\/file\?path=[\w%.-]{1,200})|attachments\/[A-Za-z0-9-]{1,80}\.(?:png|jpg|gif|webp))$/u;
 /** One request's chats: a few conversations' rows, well under My Cloud's body limit. */
 const CHATS_BATCH_BYTES = 4 * 1024 * 1024;
 const CHATS_BATCH_PAGES = 40;
@@ -106,39 +106,8 @@ export function botPatch(bot, parts, keepsSelection = false) {
   return body;
 }
 
-/** What My Cloud's own page is told: the names of this computer's bots that wait, and counts. */
-export function sendNotice(snapshot) {
-  const rows = pendingRows({ rows: snapshot.rows ?? [] });
-  const count = (kind) => rows.filter((row) => row.kind === kind).length;
-  return {
-    ready: snapshot.cloud === "ready",
-    bots: rows.filter((row) => row.kind === "bot" && row.state === "only-here").map((row) => row.label),
-    updatedBots: rows.filter((row) => row.kind === "bot" && row.state === "to-update").map((row) => row.label),
-    skills: count("skill"), logins: count("login"), onePassword: count("1password") > 0, settings: count("setting"),
-    signature: snapshot.signature ?? "",
-    dismissed: Boolean(snapshot.signature) && snapshot.signature === snapshot.dismissed,
-    running: Boolean(snapshot.running),
-    ...(snapshot.running ? { runningReason: snapshot.running.reason, ...(snapshot.running.progress ? { progress: snapshot.running.progress } : {}),
-      ...(snapshot.running.phase ? { phase: snapshot.running.phase } : {}) } : {}),
-    last: snapshot.last ? told(snapshot.last, snapshot.dismissed) : null,
-    whole: snapshot.whole ? told(snapshot.whole, snapshot.dismissed) : null,
-    arrived: countsOf(snapshot.arrived),
-  };
-}
-
-/** A send's outcome as My Cloud's page is told it: counts and reasons only. */
-function told(outcome, dismissed) {
-  return { at: outcome.at, reason: outcome.reason, failed: outcome.result.failed.length, sent: sentCounts(outcome.result),
-    // Every failure is one trying again can't fix (1Password refused the token): no Try again.
-    final: !outcome.error && outcome.result.failed.length > 0 && outcome.result.failed.every((entry) => entry.final === true),
-    seen: dismissed === resultKey(outcome), ...failedSummary(outcome) };
-}
-
-/** What a send got across, in counts only: My Cloud's page names nothing of this computer's but its bots. */
-function sentCounts(result) {
-  return { bots: result.bots.length, updatedBots: result.updatedBots.length, skills: result.skills, logins: result.logins, ...(result.secrets ? { secrets: result.secrets } : {}), onePassword: result.onePassword,
-    settings: result.settings.length, chats: result.chats ? { conversations: result.chats.conversations, messages: result.chats.messages } : null };
-}
+export { sendNotice } from "./cloud-send-notice.mjs";
+import { sentCounts } from "./cloud-send-notice.mjs";
 
 /** What a send did, in counts and the names a person recognises. `connections`: apps and keys a move carried. */
 function emptyResult() {
@@ -385,7 +354,8 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
   /** Every item that waits, and then the chats, over one owner session, always signed out; what My Cloud holds after. A
    * move's apps and keys go first, so the bots that follow find their engines; then the skills only a move carries, the
    * bots, their memory and files, the chats with each conversation's settings, and last the automations, switched off. An
-   * app event goes only in the final pass, when this computer lets go of it. */
+   * app event goes only in the final pass, when this computer lets go of it; what a bot watches too, each time as it is
+   * then, and not in the top-up after a move (`files: false`), when the bots live there. */
   async function sendItems(origin, mine, result, { keys, force, job, withChats }) {
     const move = job.carries, outdated = move && !job.copy ? OUTDATED_FOR_MOVE : OUTDATED;
     const summaryRoute = move ? scoped("/api/cloud-send?move=1") : "/api/cloud-send";
@@ -429,11 +399,15 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       const wanted = keys ? new Set(keys) : null;
       const rows = pendingRows(planned).filter((row) => !wanted || wanted.has(row.key) || (row.bot && wanted.has(itemKey.bot(row.bot))))
         .filter((row) => (row.kind !== "app-event" || job.final || job.copy) && !(job.repair && AUTOMATION_KINDS.includes(row.kind)));
+      if (job.final && job.files) {
+        for (const item of mine.items) if (item.kind === "bot") delete entry(origin).on[`app-watch:${item.id}`];
+        if (theirs.appWatch) rows.push(...mine.watches ?? []);
+      }
       const total = rows.length;
       progress = total ? { done: 0, total } : null;
       publish();
       const cloudBots = botsThere(theirs);
-      const localItems = new Map(mine.items.map((item) => [item.key, item]));
+      const localItems = new Map([...mine.items, ...mine.watches ?? []].map((item) => [item.key, item]));
       const cloudItems = new Map(theirs.items.map((item) => [item.key, item]));
       const ctx = { origin, session, result, cloudBots, localItems, cloudItems, planned: new Map(planned.rows.map((row) => [row.key, row])), bots: null, skillLists: new Map(),
         keepsSelection: theirs.mcpAccess === true, sentKeys: new Set(), sentParts: {}, keepCreated: new Set(), recorded: new Set(), held: new Set(theirs.held ?? []), owned, move, chosen: job.chosen, copy: job.copy, repair: job.repair, copyChief: Number(takes?.copyChief) >= 1, ownMove: move && !team, summaryRoute, computer: computer?.label ?? null, from: computer ?? null };
@@ -472,7 +446,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
       if (move) {
         try { result.conversationSettings = await kinds.moveSettings(ctx); }
         catch (error) { result.failed.push({ key: "conversation-settings", kind: "chats", label: "Chats", error: sentence(error?.message) ?? "The chats' settings could not be added." }); }
-        const last = rows.filter((entry) => automations.has(entry.kind));
+        const last = rows.filter((entry) => automations.has(entry.kind) && (entry.kind !== "app-watch" || cloudBots.has(entry.id)));
         for (const row of last) await goRow(row);
         // The pass's closing plan reads My Cloud as it is now: read before the automations went, it would take each one
         // just carried for one removed there.
@@ -664,7 +638,7 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
    * again only once it changes here; one it could not take just now is left out, so it stays to send. `keys`: only these. */
   function remember(origin, ctx, after, keys = ctx.sentKeys) {
     const kept = entry(origin);
-    const there = new Map(after.items.map((item) => [item.key, item]));
+    const there = new Map([...after.items, ...after.watches ?? []].map((item) => [item.key, item]));
     for (const key of keys) {
       const mine = ctx.localItems.get(key), theirs = there.get(key);
       if (!mine || !theirs) continue;
@@ -988,6 +962,11 @@ export function createCloudSend({ local, cloud, handoff, store, onChange = () =>
     switches() {
       const origin = cloud.origin();
       return origin ? { ...entry(origin).on } : {};
+    },
+    /** The same, and for each bot sent there what it began to watch there: what may come home. */
+    bringsHome() {
+      const origin = cloud.origin(), kept = origin ? entry(origin) : { sent: {}, on: {} };
+      return { ...Object.fromEntries(Object.keys(kept.sent).filter((key) => key.startsWith("bot:")).map((key) => [`app-watch:${key.slice("bot:".length)}`, false])), ...kept.on };
     },
     /** For the native menu: what is waiting, from the last comparison, without asking anyone. */
     waiting() {

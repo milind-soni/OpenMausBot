@@ -230,20 +230,20 @@ describe("Automations page", () => {
 });
 
 describe("routine drawer", () => {
-  it("shows bot, plain schedule, instructions, where it runs, results and the last three runs", () => {
+  it("shows bot, plain schedule, instructions, where it runs, results and the last four runs", () => {
     const { html } = details(routineItem(routine));
     for (const text of ["Bot", "Runner", "Schedule", scheduleLabel(routine.schedule), "What to do", routine.prompt,
       "Runs on", "This computer", "Post results to", "Morning briefs", "Run logs", "Active"]) {
       expect(html, text).toContain(text);
     }
-    expect(html.match(/aria-label="Open Morning brief run:/g)).toHaveLength(3);
+    expect(html.match(/aria-label="Open Morning brief run:/g)).toHaveLength(4);
     expect(html).toContain("2 min");
   });
 
   it("opens a recent run in place", () => {
     const { props, tree } = details(routineItem(routine));
     const rows = tree.filter(named("RecentRunRow"));
-    expect(rows.map((row) => (row.props.run as RoutineRun).id)).toEqual(["run-4", "run-3", "run-2"]);
+    expect(rows.map((row) => (row.props.run as RoutineRun).id)).toEqual(["run-4", "run-3", "run-2", "run-1"]);
     (rows[0]!.props.onOpen as () => void)();
     expect(props.onOpenRun).toHaveBeenCalledWith(runs[3]);
   });
