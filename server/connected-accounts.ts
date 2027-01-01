@@ -183,7 +183,7 @@ export function createConnectedAccounts(file: string, now: () => number = Date.n
     /** Those of them the person has not heard of. */
     toTell: (): KnownAccount[] => signedOut().filter((one) => one.toldAt === undefined || (one.signedOutAt! > one.toldAt && now() - one.toldAt >= TELL_AGAIN_MS)),
     told(ids: readonly string[]): void { change(ids, { toldAt: now() }); },
-    /** What still has to go on with another account. Each goes to the latest, so their order does not matter. */
+    /** What still has to go on with another account: with the latest one. */
     successions: (): Succession[] => [...known.values()].flatMap((one) => {
       const to = one.successor && !one.carried ? known.get(latest(one.id)) : undefined;
       return to ? [{ app: one.app, from: one.id, to: { id: to.id, ...(to.alias ? { alias: to.alias } : {}) } }] : [];

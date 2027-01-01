@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -827,6 +827,18 @@ describe("an app that is signed out", () => {
     s.advance(15 * MINUTE);
     await s.checks.check(s.watch, { manual: false, hold: "running" });
     expect(s.mailAccounts.at(-1)).toBe("a-again");
+  });
+
+  it("is still to go on under its new account until that is saved", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await since({ gmail: on("a") }, { gmail: on("a") });
+    rmSync(s.file);
+    mkdirSync(join(s.file, "in its place"), { recursive: true });
+    for (let tries = 0; tries < 2; tries += 1) expect(() => s.checks.accountReplaced("gmail", "a", "a-again")).toThrow("not saved");
+    rmSync(s.file, { recursive: true });
+    s.checks.accountReplaced("gmail", "a", "a-again");
+    expect(readFileSync(s.file, "utf8")).toContain('"gmail":"a-again"');
+    expect(readFileSync(s.file, "utf8")).not.toContain('"gmail":"a"');
   });
 });
 
