@@ -270,7 +270,7 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       }
       if (!engineInUse(plan)) {
         const open = await gate.shut(plan.driverKind);
-        if (open && !engineInUse(plan) && !switchedOff(plan)) {
+        if (open && !switchedOff(plan) && !engineInUse(plan)) {
           switching.open = open;
           return null;
         }

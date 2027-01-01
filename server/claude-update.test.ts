@@ -28,6 +28,12 @@ describe("updateClaudeCli", () => {
     off = false;
     await expect(updateClaudeCli("/opt/claude", {}, execute, noAppCopy, () => off)).rejects.toThrow("disabled during the update");
     expect(calls).toEqual([["update"]]);
+
+    off = false;
+    let seen: boolean | undefined;
+    const own: AppCopy = { owns: () => true, reinstall: async (_cli, _env, stopped) => { off = true; seen = stopped?.(); } };
+    await expect(updateClaudeCli("claude", {}, execute, own, () => off)).rejects.toThrow("disabled during the update");
+    expect(seen).toBe(true);
   });
 
   it("runs the official updater before verifying the installed version", async () => {

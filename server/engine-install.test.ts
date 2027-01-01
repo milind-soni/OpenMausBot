@@ -119,6 +119,13 @@ describe("checking the installed command starts", () => {
     expect(failure).toContain("install again from Settings");
     expect(calls()).toHaveLength(2);
   });
+
+  it("starts neither the command nor a second install once the engine is disabled", async () => {
+    process.env.FAKE_NPM_MODE = "broken-once";
+    const failure = await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin", stopped: () => true }).catch((error: Error) => error.message);
+    expect(failure).toContain("was disabled during the install");
+    expect(calls()).toHaveLength(1);
+  });
 });
 
 describe.skipIf(process.platform === "win32")("installing with npm", () => {

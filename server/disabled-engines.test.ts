@@ -347,6 +347,23 @@ describe("background engine and CLI updaters skip disabled drivers", () => {
     off.clear();
     const listed = await createEngineUpdater(options({ npmLatest: async () => { off.add("claudeAgent"); return "2.0.0"; } })).engines({ fresh: true });
     expect(listed).toEqual([]);
+
+    off.clear();
+    const opened = vi.fn();
+    const turnRunning = vi.fn(() => false);
+    const switched: Array<string | null> = [];
+    await createEngineUpdater({
+      ...options({
+        npmLatest: async () => "2.0.0",
+        handshake: async () => null,
+        updateNpm: async ({ beforeSwitch }) => { switched.push(await beforeSwitch!("claude")); throw new Error("switch refused"); },
+      }),
+      turnRunning,
+      gate: { admit: (_engine, start) => start(), shut: async () => { off.add("claudeAgent"); turnRunning.mockClear(); return opened; }, shutNow: () => true },
+    }).check({ force: true });
+    expect(switched).toEqual(["it was disabled"]);
+    expect(opened).toHaveBeenCalled();
+    expect(turnRunning).not.toHaveBeenCalled();
   });
 
   it("CLI updater skips disabled driver kinds without locating executables or asking npm", async () => {
