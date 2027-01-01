@@ -113,3 +113,10 @@ export function settleRecovery(store: Store, threadId: string, owner: QuotaReque
     if (row.tool) store.patchMessage(threadId, row.id, { tool: { ...row.tool, terminal: false } });
   }
 }
+
+export function settleAfterRecovery(recovery: Promise<Message | null> | undefined, isCurrent: () => boolean, settle: () => void) {
+  if (!recovery) return settle();
+  void recovery.then(sent => {
+    if (!sent && isCurrent()) settle();
+  });
+}
