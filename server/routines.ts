@@ -254,6 +254,7 @@ export interface RoutineManagerOptions {
   onReadable?: () => void;
   /** This copy is frozen by a move to another home (move-freeze.ts): nothing here is turned back on. */
   moveFrozen?: () => boolean;
+  draining?: () => boolean;
   /** The machine this runs on, so a run another machine holds a lease on is told from one this machine left behind; and whether it is a Cloud home, for the words of a missed run. */
   home?: { machine?: string; cloud?: boolean };
   /** Whether the run's conversation has a turn working or about to start; null when that cannot be told. Without it no run is taken for lost. */
@@ -971,7 +972,7 @@ export class RoutineManager {
   }
 
   async tick(): Promise<void> {
-    if (this.closing || this.ticking) return;
+    if (this.closing || this.ticking || this.options.draining?.()) return;
     this.ticking = true; this.behindBusy.passBegins();
     // A queued run's wait crosses its next minute each pass it is seen so; those marks ride the pass's next whole write, together, not one per run (server/save-batch.ts).
     let batched = false;
@@ -1053,7 +1054,7 @@ export class RoutineManager {
       // Oldest first, by id: a rollback across awaits can replace the run objects, and the array with them.
       let indexed: RoutineRun[] | null = null, byId = new Map<string, RoutineRun>();
       for (const id of this.runs.map((run) => run.id)) {
-        if (this.closing) return; openSaves();
+        if (this.closing || this.options.draining?.()) return; openSaves();
         if (indexed !== this.runs) [indexed, byId] = [this.runs, new Map(this.runs.map((run) => [run.id, run]))];
         const run = byId.get(id);
         if (!run || run.status !== "queued" || (run.retryAt ?? 0) > now || this.options.waits?.(run.routineId)) continue;

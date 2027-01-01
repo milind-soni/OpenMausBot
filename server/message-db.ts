@@ -191,6 +191,7 @@ function transaction<T>(fn: (database: DatabaseSync) => T): T {
 
 export interface FollowupPayload {
   text: string;
+  roomResume?: { messageId: string; responderIds?: string[]; queueIds?: string[] };
   directSteer?: true;
   prompt?: string;
   replyToId?: string;
