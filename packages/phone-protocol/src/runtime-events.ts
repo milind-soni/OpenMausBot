@@ -78,6 +78,8 @@ export type RuntimeEvent = RuntimeEventBase &
       }
     | {
         type: "turn.completed";
+        /** The model used for the final request after an in-session escalation. */
+        escalatedModel?: string;
         ok: boolean;
         stopReason?: string | null;
         /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it

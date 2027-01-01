@@ -477,7 +477,7 @@ export class Chat {
       this.say(`${this.about?.name} waits for your answer in MausBot first`, true);
       return;
     }
-    this.post(pane, { text: message, mentions: draft.mentions, followUp: resolveFollowUp({ running, alternate: other, canSteer: steers }) });
+    this.post(pane, { text: message, mentions: draft.mentions, followUp: place.room && running && !steers ? "queue" : resolveFollowUp({ running, alternate: other, canSteer: steers }) });
   }
 
   /** Sends a line; what was written for it comes back when it does not go through. */
@@ -690,7 +690,7 @@ export class Chat {
     if (!place.room && wait?.kind === "approval") return "Answer the approval in MausBot to continue";
     if (running) {
       const who = bot?.name ?? name;
-      if (!steers) return place.room ? `${who} is working. Enter queues your message` : `${who} is working. Sends when this turn finishes`;
+      if (!steers) return place.room ? `${who} is working. Enter queues your message` : `${who} is working. Enter changes the running task`;
       return queued.length ? `${who} is working. Enter sends the queued message into the running turn` : `${who} is working. Enter sends this into the running turn`;
     }
     return conversation.state === "ready" && !conversation.shown.length && !place.room ? `Ask ${name} anything` : `Message ${name}`;
@@ -734,7 +734,7 @@ export class Chat {
     const asks = card && !card.sending ? card : undefined;
     const answers = asks?.takesWords && (!place?.room || answering);
     const keys: Array<[string, string]> = asks?.focused ? asks.hints() : listed ? [["↑↓", "choose"], ["Enter", listed === "names" ? "add" : "run"], ["Tab", "complete"], ["Esc", "close"]] : draft && !draft.empty
-      ? [...(answers ? [["Enter", "answer"], ...asks!.hints()] : asks && !place?.room ? asks.hints() : !running ? [["Enter", "send"]] : steers ? [["Enter", "send now"], ["Tab", "send after this turn"]] : [["Enter", "queue"]]) as Array<[string, string]>, ["Ctrl+J", "new line"], ["Ctrl+C", "clear"]]
+      ? [...(answers ? [["Enter", "answer"], ...asks!.hints()] : asks && !place?.room ? asks.hints() : !running ? [["Enter", "send"]] : steers ? [["Enter", "send now"], ["Tab", "send after this turn"]] : place?.room ? [["Enter", "queue"]] : [["Enter", "change task"], ["Tab", "queue"]]) as Array<[string, string]>, ["Ctrl+J", "new line"], ["Ctrl+C", "clear"]]
       : [...(asks?.hints() ?? []), ...(running ? [["Esc", "stop"]] as Array<[string, string]> : []), ["/", "commands"], ["Ctrl+K", "go to"], ["Ctrl+T", "new"], ["Ctrl+O", this.showSteps ? "fold steps" : "show steps"], ["F1", "all keys"]];
     return ends([span(" "), ...hintLine(keys, width - lineWidth(right) - 1, theme)], right, width);
   }

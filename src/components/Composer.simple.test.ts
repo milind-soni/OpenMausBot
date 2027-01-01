@@ -237,8 +237,8 @@ describe("the Simple composer in a bot chat", () => {
     restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "and this", attachments: [] });
     render({ bot: { ...bot, busy: true } });
     expect(container.querySelector("textarea")!.getAttribute("placeholder")).toBe("Message Atlas");
-    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Sends when Atlas is done"]')!;
-    expect(send.getAttribute("title")).toBe("Sends when Atlas is done");
+    const send = container.querySelector<HTMLButtonElement>('button[aria-label="Change what Atlas is doing"]')!;
+    expect(send.getAttribute("title")).toMatch(/^Change what Atlas is doing · .+Queue$/);
   });
 
   it("rounds its corners in from 22 to 18 once the message takes a second line", () => {
@@ -403,6 +403,7 @@ it.each([false, true])("keeps Call for a shared viewer without Stop permission (
   const shared: Bot = { ...bot, tasks: [{ threadId: bot.threadId, title: "Shared", createdAt: 1, busy: !waiting, waitingForTeammates: waiting, askedBy: { id: "other-person", name: "Other person" } }] };
   restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "Follow-up from another viewer", attachments: [] });
   render({ bot: shared });
+  if (!waiting) expect(container.querySelector('button[aria-label="Sends when Atlas is done"]')).not.toBeNull();
   expect(container.querySelector('[aria-label="Stop this turn"]')).toBeNull();
   expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer" });
 });
