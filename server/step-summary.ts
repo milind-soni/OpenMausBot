@@ -1,5 +1,6 @@
 // Security: mask complete commands before shortening individual arguments. The target skips environment
 // assignments and the detail masks their values.
+import { isShellCommandCall } from "../shared/tool-name.ts";
 import { progressFile, type LiveStep } from "../shared/turn-progress.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { COMMAND_SUMMARY_MAX } from "./tool-summary.ts";
@@ -243,12 +244,13 @@ function withDetail(step: LiveStep, detail: string | undefined, botId?: string):
   return shown && shown !== step.target ? { ...step, detail: shown } : step;
 }
 
-export function toolStep(call: { title?: string; summary?: string; input?: string }, botId?: string): LiveStep | undefined {
+export function toolStep(call: { title?: string; summary?: string; displaySummary?: string; input?: string }, botId?: string): LiveStep | undefined {
   const title = (call.title ?? "").replace(/^mcp__.+?__/, "").trim();
   const parsed = parsedInput(call.input);
-  if (call.summary?.trim()) {
-    const target = commandTarget(call.summary, botId);
-    return target ? withDetail({ activity: "command", target }, maskAssignments(call.summary), botId) : undefined;
+  if (isShellCommandCall(call.title, call.summary)) {
+    const command = call.summary!.trim();
+    const target = commandTarget(command, botId);
+    return target ? withDetail({ activity: "command", target }, maskAssignments(command), botId) : undefined;
   }
   if (WEB_SEARCH.test(title)) {
     const query = typeof parsed === "string" && !parsed.trimStart().startsWith("{") ? parsed : inputField(parsed, ["query", "q", "search_query", "searchQuery"]);

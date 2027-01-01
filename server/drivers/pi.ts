@@ -8,7 +8,7 @@ import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, wr
 import { describeSpawnFailure, spawnCli, killCliTree } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import { deletePromptSplitReceipt, writePromptSplitReceipt } from "./prompt-split.ts";
-import { COMMAND_SUMMARY_MAX, commandSummary, toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
+import { COMMAND_SUMMARY_MAX, commandSummary, toolDetailPreview, toolDisplaySummary, toolResultPreview } from "../tool-summary.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -354,6 +354,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "tool_execution_start": {
             flushAssistantText();
+            const displaySummary = toolDisplaySummary(evt.args);
             emit({
               ...base(threadId, turnId),
               type: "item.started",
@@ -361,6 +362,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               itemId: evt.toolCallId,
               title: piToolTitle(evt.toolName, evt.args),
               summary: commandSummary(evt.args),
+              ...(displaySummary !== undefined ? { displaySummary } : {}),
               input: toolDetailPreview(evt.args),
             });
             return;

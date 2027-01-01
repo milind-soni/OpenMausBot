@@ -95,6 +95,7 @@ export function toolDetailPreview(value: unknown): string | undefined {
 }
 
 export const COMMAND_SUMMARY_MAX = 200;
+export const DISPLAY_SUMMARY_MAX = 200;
 const LIMIT = COMMAND_SUMMARY_MAX;
 
 const NOT_SHOWN = /\[(?:redacted|(?:binary|large) content omitted|additional (?:data|items|fields) omitted|… preview shortened)\]|«redacted \d+ chars»/;
@@ -122,6 +123,44 @@ export function commandSummary(input: unknown): string | undefined {
   const command = fields?.command ?? fields?.CommandLine;
   if (typeof command !== "string") return undefined;
   return cut(oneLine(command), LIMIT);
+}
+
+function stringSummary(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function summaryInArgs(source: unknown): string | undefined {
+  const fields = fieldsOf(source);
+  if (!fields) return undefined;
+  return (
+    stringSummary(fields.toolSummary) ??
+    stringSummary(fieldsOf(fields.tool_input)?.toolSummary) ??
+    stringSummary(fieldsOf(fields.args)?.toolSummary) ??
+    stringSummary(fieldsOf(fields.arguments)?.toolSummary)
+  );
+}
+
+/** Extracts a harness-supplied `toolSummary` across observed wire locations (`args.toolSummary`,
+ * `arguments.toolSummary`, `rawInput.toolSummary`, `rawInput.tool_input.toolSummary`, or top-level
+ * `toolSummary`), redacting secrets before collapsing whitespace and bounding length. */
+export function toolDisplaySummary(source: unknown): string | undefined {
+  const fields = fieldsOf(source);
+  if (!fields) return undefined;
+  const raw =
+    stringSummary(fields.toolSummary) ??
+    summaryInArgs(fields.args) ??
+    summaryInArgs(fields.arguments) ??
+    summaryInArgs(fields.rawInput) ??
+    stringSummary(fieldsOf(fields.tool_input)?.toolSummary);
+  if (!raw) return undefined;
+  const normalized = redactSecretsInText(raw).replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return undefined;
+  return normalized.slice(0, DISPLAY_SUMMARY_MAX).trimEnd();
+}
+
+export function displaySummaryField(source: unknown): { displaySummary?: string } {
+  const displaySummary = toolDisplaySummary(source);
+  return displaySummary !== undefined ? { displaySummary } : {};
 }
 
 export function toolTitleSummary(title: unknown, rawInput?: unknown): string {

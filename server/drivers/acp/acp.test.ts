@@ -1010,6 +1010,39 @@ describe("ACP turns (fake CLI)", () => {
     expect(events[1]).toMatchObject({ type: "item.updated", title: "Read", input: expect.stringContaining("/work/notes.md") });
   });
 
+  it("lifts redacted displaySummary from ACP args, rawInput, and rawInput.tool_input without setting command summary", async () => {
+    const { report, send, lastTurn } = await reportingThread("acp-display-summary");
+    const token = `ghp_${"d".repeat(36)}`;
+    report(
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-agy-1",
+        title: "Run mcp_probe_fixture_probe_lookup",
+        kind: "other",
+        args: { key: "alpha", toolSummary: `Lookup alpha with ${token}` },
+        rawInput: { key: "alpha", toolSummary: `Lookup alpha with ${token}` },
+      },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-agy-1", status: "completed" },
+      {
+        sessionUpdate: "tool_call",
+        toolCallId: "call-grok-1",
+        title: "use_tool",
+        kind: "other",
+        rawInput: { tool_name: "probe_fixture__probe_lookup", tool_input: { key: "beta", toolSummary: "Grok beta lookup" } },
+      },
+      { sessionUpdate: "tool_call_update", toolCallId: "call-grok-1", title: "probe_fixture__probe_lookup", status: "completed" },
+    );
+    await send("turn 1");
+    const turnEvents = lastTurn();
+    const agyStart = turnEvents.find((event) => event.type === "item.started" && event.itemId === "call-agy-1");
+    const grokStart = turnEvents.find((event) => event.type === "item.started" && event.itemId === "call-grok-1");
+    expect(agyStart).toMatchObject({ type: "item.started", itemType: "tool", displaySummary: expect.stringContaining("Lookup alpha") });
+    expect(agyStart && "summary" in agyStart ? agyStart.summary : undefined).toBeUndefined();
+    expect(JSON.stringify(agyStart)).not.toContain(token);
+    expect(grokStart).toMatchObject({ type: "item.started", itemType: "tool", displaySummary: "Grok beta lookup" });
+    expect(grokStart && "summary" in grokStart ? grokStart.summary : undefined).toBeUndefined();
+  });
+
   it("fails clearly when an image-capable adapter meets an older ACP runtime", async () => {
     const imagePath = join(scratch, "tiny.png");
     writeFileSync(imagePath, "not-read-before-capability-check");

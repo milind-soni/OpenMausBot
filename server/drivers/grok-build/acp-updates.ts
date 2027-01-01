@@ -116,12 +116,14 @@ function toolIdentity(callId: string, call: ToolCall) {
 }
 
 export function toolStarted(callId: string, call: ToolCall, truncated = false): AcpUpdate[] {
+  const toolSummary = text(record(call.args)?.toolSummary);
   return [{
     sessionUpdate: "tool_call",
     ...toolIdentity(callId, call),
     kind: KIND[call.type] ?? "other",
     status: "in_progress",
     rawInput: rawInput(call),
+    ...(toolSummary ? { toolSummary } : {}),
     ...(!truncated ? toolPreview(call) : {}),
     ...(toolLocations(call) ? { locations: toolLocations(call) } : {}),
   }];
@@ -185,11 +187,13 @@ export function interactionUpdates(update: InteractionUpdate): AcpUpdate[] {
     case "partial-tool-call": {
       const call = update.toolCall;
       if (!text(update.callId) || !text(call?.type) || !record(call.args)) return [];
+      const toolSummary = text(record(call.args)?.toolSummary);
       return [{
         sessionUpdate: "tool_call_update",
         toolCallId: update.callId,
         kind: KIND[call.type] ?? "other",
         title: toolTitle(call),
+        ...(toolSummary ? { toolSummary } : {}),
         locations: toolLocations(call),
         ...toolPreview(call),
       }];

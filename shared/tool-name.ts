@@ -5,12 +5,59 @@
 /** The generic identity every command-titled chip counts under. */
 export const SHELL_TOOL = "shell";
 
+const SHELL_TOOL_NAMES = new Set([
+  "bash",
+  "powershell",
+  "pwsh",
+  "shell",
+  "local_shell",
+  "terminal",
+  "run_command",
+  "run_shell_command",
+  "shell_command",
+  "exec",
+  "execute",
+  "exec_command",
+  "execute_command",
+  "run_terminal_cmd",
+  "commandexecution",
+  "computer_exec",
+  "vm_exec",
+  "composio_remote_bash_tool",
+]);
+
 /** A tool name that is itself a command line rather than a bare tool name
  * such as `Bash`. Whitespace or a slash: no provider names a tool that way,
  * and every shell command has one by the time it carries an argument or a
  * path. */
 export function nameIsCommand(name: string): boolean {
   return /[\s/]/.test(name);
+}
+
+/** Whether a tool call carrying `summary` is a shell command (named after a
+ * shell tool or titled by its command line), rather than a non-shell tool that
+ * carries a summary. */
+export function isShellCommandCall(name: string | undefined, summary: string | undefined): boolean {
+  const command = summary?.trim();
+  if (!command) return false;
+  const trimmed = (name ?? "").trim();
+  if (!trimmed) return true;
+  const bare = trimmed.replace(/^mcp__.+?__(?=.)/, "").toLowerCase();
+  if (SHELL_TOOL_NAMES.has(bare)) return true;
+  const firstWord = bare.split(/\s+/, 1)[0] ?? "";
+  if (SHELL_TOOL_NAMES.has(firstWord)) return true;
+  const oneLine = trimmed.replace(/\s+/g, " ");
+  const normalizedCommand = command.replace(/\s+/g, " ");
+  if (
+    oneLine === normalizedCommand ||
+    oneLine.startsWith(normalizedCommand) ||
+    (oneLine.length >= 80 && normalizedCommand.startsWith(oneLine)) ||
+    (nameIsCommand(trimmed) && normalizedCommand.includes(oneLine))
+  ) {
+    return true;
+  }
+  const redactedPrefix = normalizedCommand.split(/«redacted(?: \d+ chars)?»|\[redacted\]/, 1)[0] ?? "";
+  return redactedPrefix.length > 0 && redactedPrefix.length < normalizedCommand.length && oneLine.startsWith(redactedPrefix);
 }
 
 /** What a tool chip should be counted as. Command-titled chips collapse to

@@ -688,4 +688,26 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(kill).toHaveBeenCalled();
     await expect(fx.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
   }, hostTimeout(20_000));
+
+  it("lifts redacted displaySummary from mcpToolCall arguments without setting command-only summary", async () => {
+    const token = `ghp_${"c".repeat(36)}`;
+    process.env.FAKE_CODEX_TOOL_SUMMARY = `Fixture alpha lookup with ${token}`;
+    try {
+      await fx.create({ mode: "mcp-tool-summary" });
+      await fx.instance.adapter.sendTurn({ threadId: "t-codex-mcp-summary", text: "lookup alpha" });
+      await fx.recorder.until((e) => e.type === "turn.completed" && e.threadId === "t-codex-mcp-summary");
+      const started = fx.recorder.events.find((e) => e.type === "item.started" && e.itemType === "tool" && e.itemId === "mcp-sum-1");
+      expect(started).toMatchObject({
+        type: "item.started",
+        itemType: "tool",
+        title: "probe_lookup",
+        displaySummary: expect.stringContaining("Fixture alpha lookup"),
+      });
+      expect(started && "summary" in started ? started.summary : undefined).toBeUndefined();
+      expect(JSON.stringify(started)).not.toContain(token);
+      expect(JSON.stringify(started)).not.toContain("ghp_");
+    } finally {
+      delete process.env.FAKE_CODEX_TOOL_SUMMARY;
+    }
+  });
 });

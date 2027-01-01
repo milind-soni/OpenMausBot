@@ -14,6 +14,7 @@ export interface ToolActivityPatch {
   name?: string;
   spoken?: string;
   summary?: string;
+  displaySummary?: string;
   input?: string;
   step?: LiveStep;
   diff?: WireToolDiff;
@@ -24,6 +25,7 @@ export function patchToolActivity(existing: ToolActivity, patch: ToolActivityPat
   const clean = (text: string) => redactSecretsInText(text, botId);
   const name = patch.name !== undefined ? clean(patch.name) : existing.name;
   const summary = patch.summary !== undefined ? clean(patch.summary) : existing.summary;
+  const displaySummary = patch.displaySummary !== undefined ? clean(patch.displaySummary) : existing.displaySummary;
   const input = patch.input !== undefined ? clean(patch.input) : existing.input;
   const rawStep = patch.step ?? existing.step;
   const step: LiveStep | undefined = rawStep
@@ -41,6 +43,7 @@ export function patchToolActivity(existing: ToolActivity, patch: ToolActivityPat
     name,
     ...(spoken !== undefined ? { spoken } : {}),
     ...(summary !== undefined ? { summary } : {}),
+    ...(displaySummary !== undefined ? { displaySummary } : {}),
     ...(input !== undefined ? { input } : {}),
     ...(step !== undefined ? { step } : {}),
     ...(diff !== undefined ? { diff } : {}),
@@ -66,6 +69,7 @@ export interface ToolActivityStartEvent {
   providerInstanceId?: string;
   title?: string;
   summary?: string;
+  displaySummary?: string;
   input?: string;
   step?: LiveStep;
   diff?: WireToolDiff;
@@ -77,6 +81,7 @@ export interface ToolActivityUpdateEvent {
   itemType?: string;
   title?: string;
   summary?: string;
+  displaySummary?: string;
   input?: string;
   step?: LiveStep;
   diff?: WireToolDiff;
@@ -108,6 +113,7 @@ export function startToolActivity(
       ...(event.step ? { step: event.step } : {}),
       ...(diff !== undefined ? { diff } : {}),
       summary: event.summary,
+      ...(event.displaySummary !== undefined ? { displaySummary: host.scrub(redactSecretsInText(event.displaySummary, botId), botId) } : {}),
       input: event.input === undefined ? undefined : host.scrub(event.input, botId),
       itemId: event.itemId ?? event.eventId,
       ...host.whose(event.threadId, canonicalName, event.input),
@@ -127,7 +133,7 @@ export function applyToolItemUpdate(
   if (
     event.itemType !== "tool" ||
     !event.itemId ||
-    (event.title === undefined && event.summary === undefined && event.input === undefined && event.step === undefined && event.diff === undefined)
+    (event.title === undefined && event.summary === undefined && event.displaySummary === undefined && event.input === undefined && event.step === undefined && event.diff === undefined)
   ) {
     return;
   }
@@ -145,6 +151,7 @@ export function applyToolItemUpdate(
     {
       ...(rawName !== undefined ? { name: rawName, spoken: host.narrate(rawName) ?? undefined } : {}),
       ...(event.summary !== undefined ? { summary: event.summary } : {}),
+      ...(event.displaySummary !== undefined ? { displaySummary: event.displaySummary } : {}),
       ...(event.input !== undefined ? { input: event.input } : {}),
       ...(event.step !== undefined ? { step: event.step } : {}),
       ...(event.diff !== undefined ? { diff: event.diff } : {}),

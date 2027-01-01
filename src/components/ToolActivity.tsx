@@ -25,8 +25,14 @@ export function ToolActivity({ tool, place = null, live = false, source, subagen
   const advanced = useAdvancedMode();
   const notice = isNoticeCode(tool.nameCode);
   const summary = routineLineText(tool.summaryCode, tool.summary ?? "", tool.summaryParams);
+  const displaySummary = tool.displaySummary?.trim() ?? "";
   const problem = failed ? tool.problem : undefined;
   const label = problem ?? (advanced && !notice ? tool.label ?? tool.name : toolStepLabel(tool));
+  const inlineSummary = summary && summary !== tool.name && !nameIsCommand(tool.name)
+    ? { text: summary, mono: true }
+    : !summary && displaySummary && displaySummary !== label && displaySummary !== tool.name
+      ? { text: displaySummary, mono: false }
+      : null;
   const status = tool.ok === undefined ? (live ? t("toolDetail.running") : t("toolDetail.unverified")) : failed ? t("toolDetail.failed") : t("toolDetail.completed");
   return (
     <details onToggle={(event) => setExpanded(event.currentTarget.open)} className="group/tool w-fit max-w-full rounded-xl border border-hairline/40 bg-panel text-[13px] open:w-[min(38rem,100%)]" data-testid="tool-activity">
@@ -39,7 +45,7 @@ export function ToolActivity({ tool, place = null, live = false, source, subagen
         <span className="shrink-0" aria-hidden="true">{tool.ok === undefined ? (live ? <WorkingDots size={3.5} /> : <Circle size={13} />) : failed ? <X size={13} /> : <Check size={13} className="text-success" />}</span>
         {place && <PlaceIcon place={place} size={13} className="shrink-0 opacity-70" role="img" aria-label={t(placeLabelKey(place))} data-testid="tool-place" />}
         <span className={cn("min-w-0 max-w-[30rem]", !problem && "truncate", "leading-5", advanced && !notice && !problem ? "font-mono" : "font-medium")}>{label}</span>
-        {advanced && tool.summary && tool.summary !== tool.name && !nameIsCommand(tool.name) && <span className="min-w-0 flex-1 truncate font-mono" title={summary}>{summary}</span>}
+        {advanced && inlineSummary && <span className={cn("min-w-0 flex-1 truncate", inlineSummary.mono && "font-mono")} title={inlineSummary.text}>{inlineSummary.text}</span>}
         <SubagentMark agents={subagents} />
         <ChevronRight size={13} className="ml-auto shrink-0 group-open/tool:rotate-90" aria-hidden="true" />
       </summary>
@@ -53,7 +59,7 @@ export function ToolActivity({ tool, place = null, live = false, source, subagen
         {tool.diff && <ToolDiffView diff={tool.diff} />}
         <div>
           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.input")}</div>
-          <pre dir="ltr" className="max-h-52 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-ink">{tool.input ?? (tool.summary ? summary : notice ? label : tool.name)}</pre>
+          <pre dir="ltr" className="max-h-52 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-ink">{tool.input ?? (tool.summary ? summary : displaySummary || (notice ? label : tool.name))}</pre>
         </div>
         <div>
           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.output")}</div>

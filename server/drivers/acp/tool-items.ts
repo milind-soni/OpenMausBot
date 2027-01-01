@@ -1,12 +1,13 @@
 import type { WireToolDiff } from "../../../shared/wire.ts";
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
-import { commandSummary, toolDetailPreview, toolResultPreview, toolTitleSummary } from "../../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolDisplaySummary, toolResultPreview, toolTitleSummary } from "../../tool-summary.ts";
 import { captureAcpEditDiff } from "./edit-diff.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
 export interface AcpToolDetailFields {
   title: string;
   summary?: string;
+  displaySummary?: string;
   input?: string;
   diff?: WireToolDiff;
 }
@@ -44,6 +45,7 @@ function hasFileTarget(rawInput: unknown): boolean {
 
 export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields {
   const summary = commandSummary(fields.rawInput) || undefined;
+  const displaySummary = toolDisplaySummary(fields);
   const title = toolTitleSummary(fields.title, fields.rawInput);
   const locationPath = firstLocationPath(fields);
   const previewSource =
@@ -55,7 +57,12 @@ export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields
           : fields.rawInput
       : fields.rawInput;
   const input = toolDetailPreview(previewSource) ?? (locationPath ? toolDetailPreview({ path: locationPath }) : undefined);
-  return { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
+  return {
+    title,
+    ...(summary !== undefined ? { summary } : {}),
+    ...(displaySummary !== undefined ? { displaySummary } : {}),
+    ...(input !== undefined ? { input } : {}),
+  };
 }
 
 function isTerminalStatus(status: string): boolean {
@@ -117,6 +124,7 @@ export class AcpToolTracker {
     if (!terminal && typeof status === "string" && status) this.statuses.set(itemId, status);
     const candidate = acpToolDetailFields(fields);
     const summary = candidate.summary ?? previous.summary;
+    const displaySummary = candidate.displaySummary ?? previous.displaySummary;
     const input = candidate.input ?? previous.input;
     const title = candidate.summary
       ? candidate.title
@@ -136,12 +144,18 @@ export class AcpToolTracker {
       });
       if (captured !== undefined) diff = captured;
     }
-    const unchanged = title === previous.title && summary === previous.summary && input === previous.input && diff === previous.diff;
+    const unchanged =
+      title === previous.title &&
+      summary === previous.summary &&
+      displaySummary === previous.displaySummary &&
+      input === previous.input &&
+      diff === previous.diff;
     if (terminal) this.clear(itemId);
     if (unchanged) return null;
     const next: AcpToolDetailFields = {
       title,
       ...(summary !== undefined ? { summary } : {}),
+      ...(displaySummary !== undefined ? { displaySummary } : {}),
       ...(input !== undefined ? { input } : {}),
       ...(diff !== undefined ? { diff } : {}),
     };

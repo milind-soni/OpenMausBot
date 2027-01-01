@@ -93,9 +93,10 @@ export function stepWords(step: Step): string {
 }
 
 /** A tool call as the transcript keeps it. */
-export function toolWords(tool: { name: string; spoken?: string; label?: string; step?: LiveStep }): string {
+export function toolWords(tool: { name: string; spoken?: string; label?: string; displaySummary?: string; step?: LiveStep }): string {
   if (tool.label?.trim()) return tool.label.trim();
   if (tool.step) return stepWords({ activity: tool.step.activity, target: tool.step.target, tool: tool.name });
+  if (tool.displaySummary?.trim()) return tool.displaySummary.trim();
   const spoken = tool.spoken?.trim().replace(/[.\s]+$/, "");
   return spoken ? `${spoken[0]!.toUpperCase()}${spoken.slice(1)}` : byTool(tool.name);
 }

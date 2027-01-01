@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { HELD_SECRET_MASK } from "./redact.ts";
 import { expectLinearGrowth } from "./testing/growth.ts";
-import { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview, toolTitleSummary } from "./tool-summary.ts";
+import { COMMAND_SUMMARY_MAX, DISPLAY_SUMMARY_MAX, TOOL_TITLE_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview, toolDisplaySummary, toolTitleSummary } from "./tool-summary.ts";
 
 describe("toolDetailPreview", () => {
   it("keeps useful input and results while removing nested credentials and binary data", () => {
@@ -191,5 +191,36 @@ describe("a command with a long run of spaces", () => {
 
   it("joins lines and keeps spaces that hold no line break", () => {
     expect(commandSummary({ command: "a  b \t\r\n\n  c\td  \n" })).toBe("a  b c\td");
+  });
+});
+
+describe("toolDisplaySummary", () => {
+  it("lifts toolSummary from args, arguments, rawInput, rawInput.tool_input, and top-level payloads", () => {
+    expect(toolDisplaySummary({ args: { toolSummary: "Fixture alpha lookup" } })).toBe("Fixture alpha lookup");
+    expect(toolDisplaySummary({ arguments: { toolSummary: "Codex MCP lookup" } })).toBe("Codex MCP lookup");
+    expect(toolDisplaySummary({ arguments: { tool: "lookup", arguments: { toolSummary: "Directory wrapped lookup" } } })).toBe("Directory wrapped lookup");
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "Check hello.txt for sentinel" } })).toBe("Check hello.txt for sentinel");
+    expect(toolDisplaySummary({ rawInput: { tool_name: "probe_fixture__probe_lookup", tool_input: { key: "alpha", toolSummary: "Grok wrapped lookup" } } })).toBe("Grok wrapped lookup");
+    expect(toolDisplaySummary({ rawInput: { providerIdentifier: "speedread", toolName: "read", args: { toolSummary: "Grok Build MCP read" } } })).toBe("Grok Build MCP read");
+    expect(toolDisplaySummary({ toolSummary: "Top level summary" })).toBe("Top level summary");
+  });
+
+  it("normalizes to one whitespace-collapsed line, bounds length, and ignores blank or non-string values", () => {
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "  Inspect\n\t the\r\n  schema\u0000now  " } })).toBe("Inspect the schema now");
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "x".repeat(260) } })).toHaveLength(DISPLAY_SUMMARY_MAX);
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "   \n\t  " } })).toBeUndefined();
+    expect(toolDisplaySummary({ rawInput: { toolSummary: 42 } })).toBeUndefined();
+    expect(toolDisplaySummary({ rawInput: { command: "ls -la" } })).toBeUndefined();
+    expect(toolDisplaySummary(null)).toBeUndefined();
+  });
+
+  it("redacts secrets before truncating so a secret straddling the cap never leaks", () => {
+    const token = `ghp_${"a".repeat(36)}`;
+    const summary = toolDisplaySummary({ rawInput: { toolSummary: `${"x".repeat(185)} fetch ${token} done` } })!;
+    expect(summary).not.toContain("ghp_");
+    expect(summary).not.toContain(token);
+    expect(summary.length).toBeLessThanOrEqual(DISPLAY_SUMMARY_MAX);
+    const bearer = toolDisplaySummary({ args: { toolSummary: "Call API with Authorization: Bearer secret-bearer-token-123456" } })!;
+    expect(bearer).not.toContain("secret-bearer-token-123456");
   });
 });

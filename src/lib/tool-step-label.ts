@@ -3,16 +3,26 @@ import { activityText, isNoticeCode } from "@/lib/activity-text";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import type { Message } from "@/state/store";
+import { isShellCommandCall } from "../../shared/tool-name";
 
-type StepTool = Pick<NonNullable<Message["tool"]>, "name" | "summary" | "nameCode" | "nameParams" | "whose" | "label">;
+type StepTool = Pick<NonNullable<Message["tool"]>, "name" | "summary" | "displaySummary" | "nameCode" | "nameParams" | "whose" | "label">;
 
 const STEP_KEYS: Record<string, LocaleKey> = {
   bash: "toolStep.runCommand",
+  powershell: "toolStep.runCommand",
+  pwsh: "toolStep.runCommand",
   shell: "toolStep.runCommand",
+  local_shell: "toolStep.runCommand",
   terminal: "toolStep.runCommand",
   run_command: "toolStep.runCommand",
+  run_shell_command: "toolStep.runCommand",
+  shell_command: "toolStep.runCommand",
   execute: "toolStep.runCommand",
+  exec_command: "toolStep.runCommand",
+  execute_command: "toolStep.runCommand",
+  run_terminal_cmd: "toolStep.runCommand",
   computer_exec: "toolStep.runCommand",
+  vm_exec: "toolStep.runCommand",
   read: "toolStep.readFile",
   read_file: "toolStep.readFile",
   view: "toolStep.readFile",
@@ -77,8 +87,9 @@ export function toolStepLabel(tool: StepTool): string {
 function stepWords(tool: StepTool): string {
   const { name } = tool;
   if (tool.label) return tool.label;
-  // Codex and ACP title a command's chip with the command line; only a command carries a summary.
-  if (tool.summary) return t("toolStep.runCommand");
+  if (isShellCommandCall(name, tool.summary)) return t("toolStep.runCommand");
+  const display = tool.displaySummary?.trim();
+  if (display) return display;
   if (isNoticeCode(tool.nameCode)) return activityText(tool, name);
   if (/\s/.test(name)) return name;
   const bare = name.replace(/^mcp__.+?__(?=.)/, "");

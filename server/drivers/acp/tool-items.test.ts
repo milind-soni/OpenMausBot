@@ -120,4 +120,71 @@ describe("AcpToolTracker", () => {
     expect(secretFields.title).not.toContain("ghp_");
     expect(secretFields.summary).not.toContain("ghp_");
   });
+
+  it("lifts displaySummary from all three wire locations without setting command-only summary on non-shell tools", () => {
+    const fromArgs = acpToolDetailFields({
+      title: "Run mcp_probe_fixture_probe_lookup",
+      args: { key: "alpha", toolSummary: "Fixture alpha lookup" },
+      rawInput: { key: "alpha" },
+    });
+    expect(fromArgs.displaySummary).toBe("Fixture alpha lookup");
+    expect(fromArgs.summary).toBeUndefined();
+
+    const fromRawInput = acpToolDetailFields({
+      title: "Run mcp_probe_fixture_probe_plain",
+      rawInput: { path: "hello.txt", toolSummary: "Check hello.txt for sentinel" },
+    });
+    expect(fromRawInput.displaySummary).toBe("Check hello.txt for sentinel");
+    expect(fromRawInput.summary).toBeUndefined();
+
+    const fromGrokUseTool = acpToolDetailFields({
+      title: "use_tool",
+      rawInput: { tool_name: "probe_fixture__probe_lookup", tool_input: { key: "alpha", toolSummary: "Grok alpha lookup" } },
+    });
+    expect(fromGrokUseTool.displaySummary).toBe("Grok alpha lookup");
+    expect(fromGrokUseTool.summary).toBeUndefined();
+
+    const shellWithSummary = acpToolDetailFields({
+      title: "echo ok",
+      rawInput: { CommandLine: "echo ok", toolSummary: "Run echo ok" },
+    });
+    expect(shellWithSummary.summary).toBe("echo ok");
+    expect(shellWithSummary.displaySummary).toBe("Run echo ok");
+  });
+
+  it("enriches delayed displaySummary and never downgrades an already-present displaySummary or summary", () => {
+    const tracker = new AcpToolTracker();
+    const ended = new Set<string>();
+    expect(tracker.start("m1", { title: "use_tool", rawInput: { tool_name: "probe_fixture__probe_lookup" } })).toEqual({
+      title: "use_tool",
+      input: "{\n  \"tool_name\": \"probe_fixture__probe_lookup\"\n}",
+    });
+    const enriched = tracker.update("m1", {
+      title: "probe_fixture__probe_lookup",
+      rawInput: { tool_name: "probe_fixture__probe_lookup", tool_input: { toolSummary: "Fixture alpha lookup" } },
+    }, ended);
+    expect(enriched).toMatchObject({
+      type: "item.updated",
+      itemType: "tool",
+      itemId: "m1",
+      title: "probe_fixture__probe_lookup",
+      displaySummary: "Fixture alpha lookup",
+    });
+    expect(enriched?.summary).toBeUndefined();
+    expect(tracker.update("m1", { title: "probe_fixture__probe_lookup", rawInput: {} }, ended)).toBeNull();
+    const withLocation = tracker.update("m1", { title: "probe_fixture__probe_lookup", locations: [{ path: "/w/a.ts" }] }, ended);
+    expect(withLocation?.displaySummary).toBe("Fixture alpha lookup");
+  });
+
+  it("redacts secrets in extracted displaySummary before bounding", () => {
+    const token = `ghp_${"b".repeat(36)}`;
+    const fields = acpToolDetailFields({
+      title: "mcp__notes__fetch",
+      rawInput: { toolSummary: `Read token ${token} from notes` },
+    });
+    expect(fields.displaySummary).toBeDefined();
+    expect(fields.displaySummary).not.toContain(token);
+    expect(fields.displaySummary).not.toContain("ghp_");
+    expect(fields.summary).toBeUndefined();
+  });
 });

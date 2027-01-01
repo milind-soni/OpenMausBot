@@ -327,15 +327,15 @@ function readToolRuns(eventsDir: string, threadId: string): ActivityRow[] {
           ...(event.turnId ? { turnId: event.turnId } : {}),
           // A bridged call reads as the tool it ran, only where the title itself names the agents server.
           tool: bridgedCallName(event.title ?? "unknown", event.input, { serverNamed: true }),
-          ...(event.step ? { summary: event.step.detail ?? event.step.target } : {}),
+          ...(event.step ? { summary: event.step.detail ?? event.step.target } : event.displaySummary ? { summary: event.displaySummary } : {}),
           outcome: "running",
         }, event.input),
       );
     } else if (event.type === "item.updated" && event.itemType === "tool" && event.itemId) {
       const key = JSON.stringify([event.turnId ?? "", event.itemId]);
       const run = runs.get(key);
-      if (run && (event.title !== undefined || event.summary !== undefined || event.input !== undefined || event.step !== undefined)) {
-        const nextSummary = event.step ? (event.step.detail ?? event.step.target) : (event.summary ?? run.summary);
+      if (run && (event.title !== undefined || event.summary !== undefined || event.displaySummary !== undefined || event.input !== undefined || event.step !== undefined)) {
+        const nextSummary = event.step ? (event.step.detail ?? event.step.target) : (event.summary ?? event.displaySummary ?? run.summary);
         const resolvedTool = event.title !== undefined ? bridgedCallName(event.title, event.input, { serverNamed: true }) : run.tool;
         const genericTool = run.tool === "tool" || run.tool === "unknown" || (resolvedTool !== run.tool && (run.tool.endsWith("__use_tool") || run.tool === "use_tool"));
         if (genericTool || event.input !== undefined) {
