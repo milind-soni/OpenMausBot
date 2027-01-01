@@ -15,10 +15,11 @@ async function github(path, body, method = body ? "POST" : "GET") {
   return response.json();
 }
 
-async function list(api, path, total) {
+async function list(api, path, total, params = {}) {
   const rows = [];
   for (let page = 1; ; page++) {
-    const batch = await api(`${path}?per_page=100&page=${page}`);
+    const query = new URLSearchParams({ per_page: "100", page: String(page), ...params });
+    const batch = await api(`${path}?${query}`);
     rows.push(...batch);
     if (batch.length < 100 || rows.length === total) break;
   }
@@ -98,7 +99,10 @@ export async function contributors(api, event, trustedSha) {
   const run = event.workflow_run;
   if (run?.event !== "pull_request" || !run.head_repository?.id) return;
   // GitHub leaves workflow_run.pull_requests empty for forks.
-  const pulls = run.pull_requests?.length ? run.pull_requests : await list(api, `commits/${run.head_sha}/pulls`);
+  const owner = run.head_repository.owner?.login ?? run.head_repository.full_name?.split("/")[0];
+  if (!run.pull_requests?.length && (!owner || !run.head_branch)) throw new Error("Missing PR head identity");
+  const pulls = run.pull_requests?.length ? run.pull_requests
+    : await list(api, "pulls", undefined, { state: "open", head: `${owner}:${run.head_branch}` });
   for (const { number } of pulls) await check(api, event, number, trustedSha);
 }
 

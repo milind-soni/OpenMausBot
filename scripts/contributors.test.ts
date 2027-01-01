@@ -6,7 +6,7 @@ const { contributors } = await import("./contributors.mjs");
 const body = "I have read the CLA Document and I hereby sign the CLA";
 const person = { login: "member-of-fork", id: 12, type: "User" };
 const repository = { id: 1, html_url: "https://example.test/base", default_branch: "main" };
-const run = { repository, workflow_run: { event: "pull_request", head_sha: "head", head_repository: { id: 2 }, pull_requests: [] } };
+const run = { repository, workflow_run: { event: "pull_request", head_sha: "head", head_repository: { id: 2, owner: { login: "fork" } }, head_branch: "topic/foo&base=other", pull_requests: [] } };
 const comment = { id: 19, body, user: person, issue_url: "pr", created_at: "2026-01-01T00:00:00Z" };
 const signing = { repository, issue: { number: 7, pull_request: {} }, comment, sender: person };
 
@@ -31,7 +31,7 @@ function fixture() {
       } else if (path !== "statuses/head") throw new Error(path);
       return;
     }
-    if (path === "commits/head/pulls?per_page=100&page=1") return [{ number: 7 }];
+    if (path === "pulls?per_page=100&page=1&state=open&head=fork%3Atopic%2Ffoo%26base%3Dother") return [{ number: 7 }];
     if (path === "pulls/7") return pr;
     if (path === "pulls/7/files?per_page=100&page=1") return Array(100).fill({ filename: "public" });
     if (path === "pulls/7/files?per_page=100&page=2") return [state.file];
@@ -75,7 +75,7 @@ describe("enterprise CLA", () => {
     const { send, state, saved } = fixture();
     await send({ ...signing, comment: { ...comment, body: "> " + body } });
     await send({ ...signing, issue: { number: 7 } });
-    await send({ ...run, workflow_run: { ...run.workflow_run, head_repository: { id: 3 } } });
+    await send({ ...run, workflow_run: { ...run.workflow_run, head_repository: { ...run.workflow_run.head_repository, id: 3 } } });
     state.pr.author_association = "MEMBER";
     await send(signing);
     state.pr.author_association = "NONE";
