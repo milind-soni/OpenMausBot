@@ -6,6 +6,7 @@ import { cn } from "@/lib/cn";
 import { useSignInStarted } from "@/lib/connect-ai-events";
 import { intlLocale, t } from "@/lib/i18n";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
+import { engineForDriver } from "@/lib/analytics-allowlist";
 import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
 import { safeHttpUrl } from "@/lib/app-links";
@@ -815,7 +816,7 @@ export function EngineSetup({
       )}
 
       {engineBrowserSignIn ? (
-        <EngineBrowserSignIn key={instance.instanceId} instanceId={instance.instanceId} name={engineDisplayName(instance)} pairing={engineBrowserUrlSignIn} onStart={signInStarted} />
+        <EngineBrowserSignIn key={instance.instanceId} instanceId={instance.instanceId} name={engineDisplayName(instance)} engine={engineForDriver(instance.driverKind)} pairing={engineBrowserUrlSignIn} onStart={signInStarted} />
       ) : deviceSignIn || browserSignIn ? (
         <>
           <DeviceSignIn key={instance.instanceId} instanceId={instance.instanceId} browserPkce={browserSignIn} provider={provider} stepsOnly={stepsOnly} onStart={signInStarted} />

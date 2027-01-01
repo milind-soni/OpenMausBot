@@ -4,13 +4,24 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-const calls = vi.hoisted(() => ({ posts: [] as string[], expired: false, pairingUrl: null as string | null }));
+const calls = vi.hoisted(() => ({
+  posts: [] as string[], expired: false, pairingUrl: null as string | null, succeed: false, track: vi.fn(),
+}));
+vi.mock("@/lib/analytics", () => ({ track: calls.track }));
+vi.mock("@/state/store-select", async (original) => ({
+  ...await original<typeof import("@/state/store-select")>(),
+  useStoreActions: () => ({ refreshInstances: async () => {}, refreshModels: async () => {} }),
+}));
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
   useStore: () => ({ refreshInstances: async () => {}, refreshModels: async () => {} }),
   api: async (path: string, init?: { method?: string }) => {
     if (init?.method === "POST") calls.posts.push(path);
-    if (path.endsWith("/start")) return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: null, expiresAt: calls.expired ? new Date(Date.now() - 1000).toISOString() : null } };
+    if (path.endsWith("/start")) {
+      return { auth: calls.succeed
+        ? { phase: "succeeded", flowId: "flow-1", authorizationUrl: null, expiresAt: null }
+        : { phase: "waiting", flowId: "flow-1", authorizationUrl: null, expiresAt: calls.expired ? new Date(Date.now() - 1000).toISOString() : null } };
+    }
     if (path.includes("/status")) return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: calls.pairingUrl, expiresAt: null } };
     return {};
   },
@@ -18,12 +29,16 @@ vi.mock("@/state/store", async (original) => ({
 import { EngineBrowserSignIn, engineBrowserSignInLink } from "./EngineBrowserSignIn";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-afterEach(() => { document.body.innerHTML = ""; });
+afterEach(() => {
+  document.body.innerHTML = "";
+  calls.succeed = false;
+  calls.track.mockClear();
+});
 
-async function mounted(name: string, pairing = false) {
+async function mounted(name: string, pairing = false, engine = "mistral_vibe") {
   const host = document.createElement("div"); document.body.append(host);
   const root: Root = createRoot(host);
-  await act(async () => { root.render(createElement(EngineBrowserSignIn, { instanceId: "gemini-antigravity", name, pairing })); });
+  await act(async () => { root.render(createElement(EngineBrowserSignIn, { instanceId: "gemini-antigravity", name, engine, pairing })); });
   return { root, host };
 }
 
@@ -64,7 +79,7 @@ it("uses the same name on the retry button after a failed sign-in", async () => 
 it("shows a validated HTTPS pairing link from the polled sign-in status", async () => {
   setLocale("en");
   calls.pairingUrl = "https://app.factory.ai/pair?code=TEST";
-  const { root, host } = await mounted("Droid", true);
+  const { root, host } = await mounted("Droid", true, "droid");
   const button = host.querySelector<HTMLButtonElement>("[data-engine-browser-sign-in] button")!;
   await act(async () => { button.click(); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
@@ -77,4 +92,19 @@ it("shows a validated HTTPS pairing link from the polled sign-in status", async 
   expect(engineBrowserSignInLink("javascript:alert(1)")).toBeNull();
   root.unmount();
   calls.pairingUrl = null;
+});
+
+it("records a successful Droid sign-in as droid and keeps Mistral Vibe as mistral_vibe", async () => {
+  setLocale("en");
+  calls.succeed = true;
+  const droid = await mounted("Droid", true, "droid");
+  await act(async () => { droid.host.querySelector<HTMLButtonElement>("[data-engine-browser-sign-in] button")!.click(); });
+  expect(calls.track.mock.calls).toEqual([["engine_signed_in", { engine: "droid", method: "browser" }]]);
+  droid.root.unmount();
+
+  calls.track.mockClear();
+  const vibe = await mounted("Mistral Vibe", false, "mistral_vibe");
+  await act(async () => { vibe.host.querySelector<HTMLButtonElement>("[data-engine-browser-sign-in] button")!.click(); });
+  expect(calls.track.mock.calls).toEqual([["engine_signed_in", { engine: "mistral_vibe", method: "browser" }]]);
+  vibe.root.unmount();
 });

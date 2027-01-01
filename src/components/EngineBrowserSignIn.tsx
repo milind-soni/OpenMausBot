@@ -30,10 +30,12 @@ export function engineBrowserSignInLink(value: string | null | undefined): strin
 }
 
 /** A start button, a spinner while the person finishes in their browser, and the outcome. */
-export function EngineBrowserSignIn({ instanceId, name, pairing = false, autoStart = false, onDone, onStart }: {
+export function EngineBrowserSignIn({ instanceId, name, engine, pairing = false, autoStart = false, onDone, onStart }: {
   instanceId: string;
   /** The engine's display name, for the sign-in copy. */
   name: string;
+  /** Analytics slug for the engine that finished signing in. */
+  engine: string;
   /** URL device pairing: the person opens the displayed link; the engine does not open a browser. */
   pairing?: boolean;
   autoStart?: boolean;
@@ -52,7 +54,7 @@ export function EngineBrowserSignIn({ instanceId, name, pairing = false, autoSta
 
   // The sign-in already succeeded: a failed catalog refresh must not read as a failed sign-in.
   const refresh = async () => {
-    engineSignedIn("mistral_vibe", "browser");
+    engineSignedIn(engine, "browser");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(instanceId); } catch {}
     onDone?.(true);
