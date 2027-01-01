@@ -3865,24 +3865,42 @@ describe("fleet order from the server", () => {
 describe("a chat's own window", () => {
   const tasks = [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "side", title: "Side", createdAt: 2 }];
   const onMain = { id: "scout", threadId: "main", name: "Scout", tasks, messages: [{ id: "m", role: "user", kind: "text", text: "On main", at: 1 }] } as never as Bot;
-  const onSide = { ...onMain, threadId: "side", messages: [{ id: "s", role: "user", kind: "text", text: "On side", at: 2 }] } as never as Bot;
-  const snapshotAgain = (state: AppState) => reducer(state, { type: "hydrate", bots: [onMain], groups: [], computerControl: {} });
-
-  it("a snapshot leaves the bot on the thread the window shows, where the main window takes the server's", async () => {
-    const shown = reducer(initialState, { type: "hydrate", bots: [onSide], groups: [], computerControl: {} });
-    expect(shown.bots[0]).toMatchObject({ threadId: "side" });
-    expect(snapshotAgain(shown).bots[0]).toMatchObject({ threadId: "main" });
+  const line = (id: string, at: number) => ({ id, role: "user", kind: "text", text: id, at });
+  const onSide = { ...onMain, threadId: "side", messages: [line("s", 2)] } as never as Bot;
+  // The server's copy once a reply landed in that thread while the page was away.
+  const sideWithReply = { ...onSide, messages: [line("s", 2), line("s2", 3)] } as never as Bot;
+  const snapshot = (reduce: typeof reducer, state: AppState, bot: Bot) => reduce(state, { type: "hydrate", bots: [bot], groups: [], computerControl: {} });
+  const ids = (state: AppState) => state.bots[0]?.messages.map((message) => message.id);
+  const inOwnWindow = async (run: (fresh: typeof import("./store")) => void) => {
     window.history.replaceState(window.history.state, "", "/?thread=side&bot=scout&popout=1");
     vi.resetModules();
-    try {
-      const fresh = await import("./store");
-      const again = fresh.reducer(fresh.reducer(fresh.initialState, { type: "hydrate", bots: [onSide], groups: [], computerControl: {} }),
-        { type: "hydrate", bots: [onMain], groups: [], computerControl: {} });
-      expect(again.bots[0]).toMatchObject({ threadId: "side" });
-      expect(again.bots[0]?.messages.map((message) => message.id)).toEqual(["s"]);
-    } finally {
+    try { await run(await import("./store")); } finally {
       window.history.replaceState(window.history.state, "", "/");
       vi.resetModules();
     }
+  };
+
+  it("takes a fresh transcript of the thread it shows, as the main window does", async () => {
+    expect(ids(snapshot(reducer, snapshot(reducer, initialState, onSide), sideWithReply))).toEqual(["s", "s2"]);
+    await inOwnWindow((fresh) => {
+      const again = snapshot(fresh.reducer, snapshot(fresh.reducer, fresh.initialState, onSide), sideWithReply);
+      expect(again.bots[0]).toMatchObject({ threadId: "side" });
+      expect(ids(again)).toEqual(["s", "s2"]);
+    });
+  });
+
+  it("keeps the thread it shows when the snapshot moves the bot to another, where the main window follows, and reads it again", async () => {
+    expect(snapshot(reducer, snapshot(reducer, initialState, onSide), onMain).bots[0]).toMatchObject({ threadId: "main" });
+    await inOwnWindow(async (fresh) => {
+      const again = snapshot(fresh.reducer, snapshot(fresh.reducer, fresh.initialState, onSide), onMain);
+      expect(again.bots[0]).toMatchObject({ threadId: "side", awaitingThreadSnapshot: true });
+      expect(ids(again)).toEqual(["s"]);
+      const { awaitedChat } = await import("./awaited-chat");
+      expect(awaitedChat(again)).toMatchObject({ id: "scout", threadId: "side" });
+      // The read lands as a patch of the same thread: the bot is no longer waiting.
+      const read = fresh.reducer(again, { type: "botPatched", bot: { ...again.bots[0]!, messages: sideWithReply.messages } });
+      expect(read.bots[0]).toMatchObject({ threadId: "side", awaitingThreadSnapshot: false });
+      expect(ids(read)).toEqual(["s", "s2"]);
+    });
   });
 });

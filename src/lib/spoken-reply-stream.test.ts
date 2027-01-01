@@ -427,3 +427,22 @@ describe("one window of the app speaks replies", () => {
     expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo" });
   });
 });
+
+describe("a Take-turns call elsewhere", () => {
+  const state = { bots: [{ id: "bot", threadId: "t", speakReplies: true, voice: "vo" }], liveCall: null };
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+  it("silences this window's read-aloud as a call on here does, and the end of it brings the voice back", async () => {
+    vi.stubGlobal("navigator", {});
+    vi.stubGlobal("localStorage", { getItem: (key: string) => key === "openmausbot.voiceCall.v1" ? String(Date.now()) : null });
+    vi.resetModules();
+    const { speechOwner } = await import("./spoken-reply-stream");
+    expect(speechOwner(state, "t")).toBeNull();
+    vi.stubGlobal("localStorage", { getItem: () => String(Date.now() - 10_000) });
+    vi.useFakeTimers();
+    try {
+      vi.advanceTimersByTime(1600);
+      expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo" });
+    } finally { vi.useRealTimers(); }
+  });
+});

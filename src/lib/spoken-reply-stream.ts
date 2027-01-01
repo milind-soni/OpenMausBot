@@ -16,7 +16,7 @@
 // authoritative frame lands. Held secret values are known only to the server,
 // so `/api/tts/prepare` masks those itself.
 import type { RuntimeEvent } from "../../shared/runtime-events";
-import { currentCall } from "@/lib/call";
+import { callOnElsewhere, currentCall } from "@/lib/call";
 import { callVoice } from "@/lib/live-call-voice";
 import { speaker, type SpeechStream } from "@/lib/tts";
 import { speakableStreamText } from "./streamed-speech-text";
@@ -50,8 +50,8 @@ interface SpeechGateState {
 }
 
 /** The speak gates: a verbatim Live call this page holds in the thread speaks every reply there; otherwise the thread's
- * bot speaks its replies in a window that holds the lock, no call (in-app or live) holds the speaker, and no in-app call
- * began to say this `reply`. */
+ * bot speaks its replies in a window that holds the lock, no call (in-app, in this window or another, or live) holds the
+ * speaker, and no in-app call began to say this `reply`. */
 export function speechOwner(state: SpeechGateState, threadId: string, playbackRate?: number, reply?: { id?: string; itemId?: string }): SpokenReplyOwner | null {
   const owner = state.bots.find((b) => b.threadId === threadId || b.tasks?.some((task) => task.threadId === threadId));
   const verbatim = callVoice.speaksFor(threadId);
@@ -60,7 +60,7 @@ export function speechOwner(state: SpeechGateState, threadId: string, playbackRa
     return { botId: verbatim.botId, voiceId: verbatim.voiceId ?? owner?.voice, ...(rate !== undefined ? { playbackRate: rate } : {}), call: true };
   }
   const live = state.liveCall;
-  if (!replySpeechHeld || !owner?.speakReplies || currentCall() !== null || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(reply)) return null;
+  if (!replySpeechHeld || !owner?.speakReplies || currentCall() !== null || callOnElsewhere() || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(reply)) return null;
   const rate = owner.voicePlaybackRate ?? playbackRate;
   return { botId: owner.id, voiceId: owner.voice, ...(rate !== undefined ? { playbackRate: rate } : {}) };
 }

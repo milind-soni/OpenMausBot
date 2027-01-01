@@ -45,3 +45,14 @@ export function ownChatSwitchFailed(action: { botId: string; threadId: string })
 
 /** Whether the chat a chat's own window was opened for failed to open in it; false in any other page. */
 export const ownChatFailedToOpen = (): boolean => switchFailed;
+
+let waitedOut = false;
+
+/** The chat a chat's own window was opened for is on screen there, or its wait has ended: from here the window opens
+ * conversations as the main one does. */
+export function ownChatWaitEnded(): void {
+  waitedOut = true;
+}
+
+/** Whether a chat's own window has stopped waiting for its chat; only its page is told. */
+export const ownChatWaitOver = (): boolean => waitedOut;

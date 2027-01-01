@@ -9,6 +9,48 @@ let current: string | null = null;
 let thread: string | null = null;
 const watchers = new Set<() => void>();
 
+// A call holds the speaker in its own page only, while the app's other windows (a chat's own window beside the main
+// one) read replies aloud by their own state. While a call is on, this page writes the time and its own name to a key
+// every window shares, every half second; a window that finds another page's time fresh reads nothing aloud
+// (spoken-reply-stream). A page closed mid-call writes no more, and its time goes stale by itself.
+const CALL_KEY = "openmausbot.voiceCall.v1", CALL_BEAT_MS = 500, PAGE = Math.random().toString(36).slice(2, 10);
+let beat: ReturnType<typeof setInterval> | undefined, seenElsewhere = false, seenAt = 0;
+const callTime = (): [number, string] => {
+  const [at, page] = (globalThis.localStorage?.getItem(CALL_KEY) ?? "").split(":");
+  return [Number(at) || 0, page ?? ""];
+};
+
+function shareCall(on: boolean) {
+  if (beat) clearInterval(beat);
+  beat = undefined;
+  try {
+    if (on) {
+      const write = () => globalThis.localStorage?.setItem(CALL_KEY, `${Date.now()}:${PAGE}`);
+      write();
+      beat = setInterval(write, CALL_BEAT_MS);
+      beat.unref?.();
+    } else if (callTime()[1] === PAGE) {
+      globalThis.localStorage?.removeItem(CALL_KEY);
+    }
+  } catch {
+    // A page that cannot store leaves the other windows to their own state.
+  }
+}
+
+/** Whether a call is on in another window of the app: the shared time is fresh and is another page's. */
+export function callOnElsewhere(): boolean {
+  const now = Date.now();
+  if (now - seenAt < CALL_BEAT_MS / 2) return seenElsewhere;
+  seenAt = now;
+  try {
+    const [at, page] = callTime();
+    seenElsewhere = page !== PAGE && now - at < 3 * CALL_BEAT_MS;
+  } catch {
+    seenElsewhere = false;
+  }
+  return seenElsewhere;
+}
+
 function notify() {
   for (const fn of Array.from(watchers)) fn();
 }
@@ -28,6 +70,7 @@ export function startCall(targetId: string, threadId?: string) {
   stopListening();
   current = targetId;
   thread = threadId ?? null;
+  shareCall(true);
   notify();
 }
 
@@ -45,6 +88,7 @@ export function endCall(targetId?: string): boolean {
   thread = null;
   speaker.stop();
   stopListening();
+  shareCall(false);
   notify();
   return true;
 }

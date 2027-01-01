@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, Message } from "./store";
-import { keepBotNavigation, staysOnThread } from "./snapshot-navigation";
+import { keepBotNavigation, snapshotMovesChat, staysOnThread } from "./snapshot-navigation";
 import { optimisticMessageId } from "./optimistic-send";
 
 const line = (id: string): Message => ({ id, at: 1, role: "user", kind: "text", text: id, parentId: null });
@@ -103,17 +103,28 @@ describe("a reconnect snapshot must not replace a hand-off the person is reading
 });
 
 describe("whether a snapshot leaves the page on the thread it shows", () => {
-  const bot = { threadId: "work" };
-  it("so in a chat's own window, whatever the server names and however the page got there", () => {
-    expect(staysOnThread(bot, {}, {}, false, true)).toBe(true);
-    expect(staysOnThread(bot, { work: 1 }, { work: 0 }, false, true)).toBe(true);
-    expect(staysOnThread({ threadId: "main", switchingTo: "work" }, {}, {}, false, true)).toBe(true);
-    expect(staysOnThread(undefined, {}, {}, true, true)).toBe(false);
+  const bot = { threadId: "work" }, elsewhere = { threadId: "main" };
+  it("so in a chat's own window when the snapshot moves the bot, however the page got there", () => {
+    expect(staysOnThread(bot, elsewhere, {}, {}, false, true)).toBe(true);
+    expect(staysOnThread(bot, elsewhere, { work: 1 }, { work: 0 }, false, true)).toBe(true);
+    expect(staysOnThread({ threadId: "main", switchingTo: "work" }, { threadId: "third" }, {}, {}, false, true)).toBe(true);
+    expect(staysOnThread(undefined, elsewhere, {}, {}, true, true)).toBe(false);
+  });
+  it("not in one when the snapshot names the thread it shows, so that thread's transcript comes fresh", () => {
+    expect(staysOnThread(bot, bot, {}, {}, false, true)).toBe(false);
+    expect(snapshotMovesChat(bot, bot, true)).toBe(false);
+    expect(snapshotMovesChat(bot, elsewhere, false)).toBe(false);
   });
   it("elsewhere only when the person navigated while a snapshot that keeps navigation loaded", () => {
-    expect(staysOnThread(bot, { work: 0 }, { work: 0 }, true, false)).toBe(false);
-    expect(staysOnThread(bot, { work: 1 }, { work: 0 }, true, false)).toBe(true);
-    expect(staysOnThread({ threadId: "main", switchingTo: "work" }, {}, {}, true, false)).toBe(true);
-    expect(staysOnThread(bot, { work: 1 }, { work: 0 }, false, false)).toBe(false);
+    expect(staysOnThread(bot, elsewhere, { work: 0 }, { work: 0 }, true, false)).toBe(false);
+    expect(staysOnThread(bot, elsewhere, { work: 1 }, { work: 0 }, true, false)).toBe(true);
+    expect(staysOnThread({ threadId: "main", switchingTo: "work" }, elsewhere, {}, {}, true, false)).toBe(true);
+    expect(staysOnThread(bot, elsewhere, { work: 1 }, { work: 0 }, false, false)).toBe(false);
+  });
+  it("and a thread kept across a snapshot that moved the bot waits for its messages to be read again", () => {
+    const kept = keepBotNavigation(fixture("work"), fixture("main"), true, undefined, true);
+    expect(kept.threadId).toBe("work");
+    expect(kept.awaitingThreadSnapshot).toBe(true);
+    expect(keepBotNavigation(fixture("work"), fixture("main"), true).awaitingThreadSnapshot).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
 import { botShowsUnread } from "@/lib/bot-unread";
-import { popoutAddress, popoutChat } from "@/lib/chat-popout";
+import { ownChatWaitOver, popoutAddress, popoutChat } from "@/lib/chat-popout";
 import { shownChatIsUnread } from "@/lib/shown-chat-unread";
 import type { Action, AppState, BotAnnouncement, Group } from "./store";
 import { serverFetch } from "@/lib/relay-server";
@@ -56,9 +56,9 @@ function shownBotThread(state: AppState): string | undefined {
 }
 
 /** The conversation selecting its bot opens when `threadId` is what comes on screen: that one, except in a chat's own
- * window, which puts none of a bot on screen but the chat on its address. */
+ * window still waiting for the chat on its address, which puts none else of a bot on screen. */
 export function openedBySelect(threadId: string | undefined, own: { thread: string; bot: string | null } | null = popoutChat()): string | undefined {
-  return own === null || threadId === undefined || own.thread === threadId ? threadId : undefined;
+  return own === null || threadId === undefined || ownChatWaitOver() || own.thread === threadId ? threadId : undefined;
 }
 
 /** The conversation an action puts on screen or writes in, which the person chose; never one merely shown beside it. */

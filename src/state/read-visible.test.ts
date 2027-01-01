@@ -1,13 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ownChatWaitEnded } from "@/lib/chat-popout";
 import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, openedBySelect, shownChatHeldUnread } from "./read-visible";
 import type { Action, AppState, BotAnnouncement, Group } from "./store";
 
-it("a select opens a chat's own window's chat alone, and any thread elsewhere", () => {
+afterEach(() => vi.unstubAllGlobals());
+
+it("a select opens a chat's own window's chat alone until that chat is on screen, and any thread elsewhere", () => {
   const own = { thread: "side", bot: "bot" };
   expect(openedBySelect("main", own)).toBeUndefined();
   expect(openedBySelect("side", own)).toBe("side");
   expect(openedBySelect(undefined, own)).toBeUndefined();
   expect(openedBySelect("main", null)).toBe("main");
+  ownChatWaitEnded();
+  expect(openedBySelect("main", own)).toBe("main");
 });
 
 it("marks both visible bot threads read while leaving a hidden task unread", () => {
@@ -270,6 +275,12 @@ describe("a conversation a reloaded page put back on screen unread", () => {
       // The chat on the window's address, selected as the bot shows it, is opened as anywhere.
       own.holdMarkedUnread({ type: "select", id: "bot" }, marked("other", "side"));
       expect(own.shownChatHeldUnread(marked("bot", "side"))).toBe(false);
+      // Once the window shows its chat, a conversation opened there is opened as anywhere: a bot chosen in the palette
+      // on its held thread, for instance.
+      (await import("@/lib/chat-popout")).ownChatWaitEnded();
+      expect(own.openedBySelect("main")).toBe("main");
+      own.holdMarkedUnread({ type: "select", id: "bot" }, marked("other", "main"));
+      expect(own.shownChatHeldUnread(marked("bot", "main"))).toBe(false);
     } finally { vi.unstubAllGlobals(); }
   });
 

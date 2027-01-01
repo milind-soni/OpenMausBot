@@ -116,7 +116,7 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
 import { followUnsentSender } from "@/lib/unsent-sender";
 import { replaceUrl } from "@/lib/replace-url";
-import { ownChatFailedToOpen, popoutAddress, popoutChat } from "@/lib/chat-popout";
+import { ownChatFailedToOpen, ownChatWaitEnded, popoutAddress, popoutChat } from "@/lib/chat-popout";
 import { productName } from "@/lib/brand";
 import { api } from "@/state/api";
 
@@ -263,7 +263,11 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const switching = (ownBot ?? bot)?.switchingTo;
   const ownChatUnreachable = notice?.kind === "thread-gone" || notice?.kind === "bot-gone" || (ownChatFailedToOpen() && switching === undefined);
   const waitingForOwnChat = ownChat !== null && !reachedOwnChat.current && !ownChatUnreachable && !(drawn?.threadId === ownChat.thread && drawn.switchingTo === undefined);
-  useEffect(() => { if (!waitingForOwnChat) reachedOwnChat.current = true; }, [waitingForOwnChat]);
+  useEffect(() => {
+    if (waitingForOwnChat) return;
+    reachedOwnChat.current = true;
+    if (ownChat !== null) ownChatWaitEnded();
+  }, [waitingForOwnChat, ownChat]);
   // A chat's own window is named for the chat it was opened for from its first moment, then for the chat it shows.
   useEffect(() => {
     if (popout) document.title = [waitingForOwnChat ? ownBot?.name : (group?.name ?? bot?.name), productName()].filter(Boolean).join(" · ");

@@ -71,16 +71,19 @@ it("a chat's own window draws no other chat until the one it was opened for is o
   expect(has("[data-own-chat-waiting]")).toBe(true);
   expect(has("[data-chathead-pill]")).toBe(false);
   expect(document.title).toContain("Scout");
+  expect((await import("./lib/chat-popout")).ownChatWaitOver()).toBe(false);
   // A switch under way to it is still no chat to draw.
   await reopen();
   await open("/?thread=side&bot=scout&popout=1", [{ ...sideScout, switchingTo: "side" } as unknown as Bot]);
   expect(has("[data-own-chat-waiting]")).toBe(true);
   expect(has("[data-chathead-pill]")).toBe(false);
+  expect((await import("./lib/chat-popout")).ownChatWaitOver()).toBe(false);
   // Once that thread is on screen, the window is the chat.
   await reopen();
   await open("/?thread=side&bot=scout&popout=1", [{ ...sideScout, threadId: "side" } as unknown as Bot]);
   expect(has("[data-own-chat-waiting]")).toBe(false);
   expect(has("[data-chathead-pill]")).toBe(true);
+  expect((await import("./lib/chat-popout")).ownChatWaitOver()).toBe(true);
 });
 
 it("a chat's own window shows the chat its bot has, with the notice, once the chat proves gone", async () => {

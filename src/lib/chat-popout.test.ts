@@ -61,3 +61,12 @@ it("only the page's own switch to its chat, failing, is news of the chat", async
   main.ownChatSwitchFailed({ botId: "scout", threadId: "t-1" });
   expect(main.ownChatFailedToOpen()).toBe(false);
 });
+
+it("a chat's own window stops waiting for its chat once told, and no other page waits", async () => {
+  const own = await page("?thread=t-1&bot=scout&popout=1");
+  expect(own.ownChatWaitOver()).toBe(false);
+  own.ownChatWaitEnded();
+  expect(own.ownChatWaitOver()).toBe(true);
+  const main = await page("/?thread=t-1&bot=scout");
+  expect(main.ownChatWaitOver()).toBe(false);
+});
