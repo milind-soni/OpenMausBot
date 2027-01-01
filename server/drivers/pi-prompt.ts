@@ -17,10 +17,21 @@ export interface PiTurnMessage {
   slashCommand?: true;
 }
 
+/** The person's words: the turn's text without the recall block the harness put in front of it. */
+export function piUserWords(turn: Pick<SendTurnInput, "text" | "recalled">): string {
+  return turn.recalled && turn.text.startsWith(`${turn.recalled}\n\n`) ? turn.text.slice(turn.recalled.length + 2) : turn.text;
+}
+
+/** Whether a slash command can go to pi as typed: only when the standing prompt is in pi's own system prompt, which
+ * happens for a split prompt; an unsplit one travels in the message, so its turn keeps it. */
+export function piSendsCommandsAsTyped(turn: SendTurnInput): boolean {
+  return promptHalves(turn).stable !== null;
+}
+
 /** `sessionFile`: the session the prompt lands in, when known; `roster`: the roster the process has now; `command`:
- * the pi slash command the person's words start with, if any. */
+ * the pi slash command the person's words start with, if any. The recall block waits for the next turn as the notes do. */
 export function piTurnMessage(turn: SendTurnInput, sessionFile: string | null, roster: string, command: string | null = null): PiTurnMessage {
-  if (command) return { message: turn.text, pending: null, slashCommand: true };
+  if (command && piSendsCommandsAsTyped(turn)) return { message: piUserWords(turn), pending: null, slashCommand: true };
   const halves = promptHalves(turn);
   if (halves.stable === null) return { message: turn.system ? `${turn.system}\n\n${turn.text}` : turn.text, pending: null };
   const key = sessionFile ? JSON.stringify([turn.threadId, sessionFile]) : null;

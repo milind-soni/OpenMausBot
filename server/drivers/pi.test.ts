@@ -485,7 +485,7 @@ describe("PiDriver turns (fake CLI)", () => {
         return { message: prompts().at(-1)!, done };
       };
       const launches = () => readFileSync(dump, "utf8").split("\n").filter(Boolean).filter((line) => (JSON.parse(line) as { argv?: unknown }).argv).length;
-      return { threadId, send, launches };
+      return { threadId, send, launches, prompts };
     };
 
     it("lists them for the chat once, cleaned and without duplicates", async () => {
@@ -530,6 +530,38 @@ describe("PiDriver turns (fake CLI)", () => {
       const next = await send("hi");
       expect(next.done).toMatchObject({ ok: true, stopReason: "end_turn" });
       expect(launches()).toBe(before);
+    });
+
+    it("finds a /command behind the recall block the harness put first, and sends only the person's words", async () => {
+      const { threadId, send, prompts } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      const recalled = "From earlier conversations:\n- the login diff was reviewed last week";
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId,
+        text: `${recalled}\n\n/review the login diff`, recalled, system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+        resumeCursor: (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId,
+      });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      expect(prompts().at(-1)).toBe("/review the login diff");
+    });
+
+    it("keeps an unsplit standing prompt in the message, so a /command there goes as before", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "omb-pi-commands-unsplit-"));
+      const dump = join(dir, "dump.jsonl");
+      await create(undefined, { FAKE_PI_DUMP: dump, FAKE_PI_COMMANDS: COMMANDS });
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-pi-unsplit-" + randomUUID(), text: "/review the login diff", system: "Standing rules." });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      const sent = readFileSync(dump, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { prompt?: { message: string } }).filter((row) => row.prompt).map((row) => row.prompt!.message);
+      expect(sent).toEqual(["Standing rules.\n\n/review the login diff"]);
+    });
+
+    it("keeps listening for commands a process answers after its first turn ended", async () => {
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS, FAKE_PI_COMMANDS_DELAY_MS: "400" });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      expect(recorder.events.filter((e) => e.type === "session.commands")[0]).toMatchObject({ threadId, commands: listed });
+      expect((await send("/review the login diff")).message).toBe("/review the login diff");
     });
 
     it("clears the listed commands when the conversation's context is reset", async () => {

@@ -32,7 +32,7 @@ import { piModelId } from "./pi-model-id.ts";
 import { applyPiLocalCatalog, fetchPiModels, PI_DRIVER_KIND, PI_EFFORT_LEVELS, PI_NEGOTIATE_FRAME, piEnvironment, updatePiModelCatalog } from "./pi-models.ts";
 import { planPiLaunch, piScopeReadyPath, type PiLaunch } from "./pi-launch.ts";
 import { PiProcess, PiRpcRefusalError, type PiEvent, type PiTurnLink } from "./pi-process.ts";
-import { piTurnMessage } from "./pi-prompt.ts";
+import { piSendsCommandsAsTyped, piTurnMessage, piUserWords } from "./pi-prompt.ts";
 import { leadingPiCommand, loadPiCommands, piCommandsWithin, SLASH_TURN_WAIT_MS } from "./pi-commands.ts";
 import { sameSessionCommands } from "./acp/session-commands.ts";
 import type { SessionSlashCommand } from "../../shared/runtime-events.ts";
@@ -266,7 +266,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         ended.detach();
         completion = (async () => {
           if (!(keep && warm.keep(threadId, ended)) && !await ended.end()) throw new Error("Pi process termination could not be confirmed");
-          ended.rejectWaiters(new Error("pi turn ended"));
+          ended.rejectWaiters(new Error("pi turn ended"), true);
           active.delete(threadId);
           flushAssistantText();
           emit({
@@ -555,7 +555,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         }
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: next.sessionId, model: next.model });
         void next.commands.then((commands) => showCommands(threadId, turnId, commands));
-        const command = /^\/\S/.test(turn.text) ? leadingPiCommand(turn.text, await piCommandsWithin(next, SLASH_TURN_WAIT_MS)) : null;
+        const words = piUserWords(turn);
+        const command = piSendsCommandsAsTyped(turn) && /^\/\S/.test(words) ? leadingPiCommand(words, await piCommandsWithin(next, SLASH_TURN_WAIT_MS)) : null;
         if (settled) return;
 
         if (toolScope !== undefined) {

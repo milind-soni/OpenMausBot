@@ -18,6 +18,7 @@
 //   FAKE_PI_MODEL_MISSING  exit at start, as pi does for a --model it does not know
 //   FAKE_PI_MODEL_FUZZY  open a near match of the --model asked for, as pi's model pattern can
 //   FAKE_PI_COMMANDS  JSON list get_commands answers ({name, description?, source}); "unsupported" refuses get_commands.
+//     FAKE_PI_COMMANDS_DELAY_MS answers it that much later.
 //     A prompt starting with an "extension" command's /name is answered {disposition: "handled"} with no run, like pi
 // Like pi 1.8.0 it takes --provider/--model, --thinking, --session and --append-system-prompt at launch, opens a session
 // at start (get_state names it) and writes the session file once a prompt arrives. Modes session-error and
@@ -419,7 +420,11 @@ function handle(cmd: any) {
     case "get_commands": {
       const listed = process.env.FAKE_PI_COMMANDS;
       if (listed === "unsupported") send({ type: "response", command: "get_commands", success: false, error: "Unknown command: get_commands" });
-      else send({ type: "response", command: "get_commands", success: true, data: { commands: listed ? JSON.parse(listed) : [] } });
+      else {
+        const answer = () => send({ type: "response", command: "get_commands", success: true, data: { commands: listed ? JSON.parse(listed) : [] } });
+        const delay = Number(process.env.FAKE_PI_COMMANDS_DELAY_MS ?? 0);
+        if (delay > 0) setTimeout(answer, delay); else answer();
+      }
       return;
     }
     case "get_state": {
