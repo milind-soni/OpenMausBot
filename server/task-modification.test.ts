@@ -1,3 +1,4 @@
+import { composeMessage, fileAttachment } from "../src/lib/composer-attachments.ts";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -37,6 +38,21 @@ describe("a mid-task modification", () => {
     const prompt = modificationContinuationPrompt(request + '\n\n<attached-image path="old.png" />', ["be brief"]);
     expect(prompt).toContain(request);
     expect(prompt).not.toContain("old.png");
+  });
+
+  it.each(["```", "~~~~"])("keeps attachments out of an unfinished %s block across edits", (fence) => {
+    const body = fence + 'html\n<attached-file path="example.txt" name="example" />\nexplain';
+    const files = [fileAttachment("old & private", "/old.pdf", 4),
+      { kind: "image" as const, name: "old", path: "/old.png", size: 4, id: "x", mime: "image/png" }];
+    const tags = composeMessage("", files);
+    expect(composeMessage(body, [])).toBe(body);
+    expect(composeMessage(body, files)).toBe(body + "\n" + fence + "\n\n" + tags);
+    for (const original of [composeMessage(body, files), body + "\n\n" + tags]) {
+      const prompt = modificationContinuationPrompt(original, [composeMessage("", [fileAttachment("new", "/new.txt", 1)])]);
+      expect(prompt).toContain(body + "\n" + fence);
+      expect(prompt).not.toContain("/old.");
+      expect(prompt.match(/new\.txt/g)).toHaveLength(1);
+    }
   });
 
   it("reads the original request from the last user line that was not itself a modification", () => {

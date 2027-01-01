@@ -2,9 +2,7 @@
 // than it uses: a job that copies a `contents: write` block by mistake passes CI, and the token it holds can then push
 // a branch, comment on a pull request or upload an asset that the job never meant to.
 //
-// A static read cannot tell what a third-party action needs (`contributor-assistant/github-action` writes a branch and
-// comments, `dorny/paths-filter` only reads), so this guard does not guess from a job's steps. Instead it holds the
-// workflows to what a reviewer can check by eye:
+// The guard holds the workflows to what a reviewer can check by eye:
 //   - every workflow states its permissions, so a new one cannot fall back to the default token;
 //   - a job never holds a scope at write that the workflow does not also grant somewhere, and never holds more than
 //     the project has agreed to at once;
@@ -78,12 +76,6 @@ function jobText(name: string, job: string): string {
 const AGREED_WRITE_SCOPES = new Set(["actions", "contents", "packages", "pull-requests", "statuses", "id-token"]);
 
 /**
- * Jobs that need more than three scopes at once, and why. `contributor-assistant/github-action` writes the CLA
- * signatures branch, comments on the pull request, sets its status and reruns the action, so its one job holds four.
- */
-const AGREED_BROAD_JOBS = new Set(["contributors.yml:cla"]);
-
-/**
  * The jobs that may hold `id-token: write`, which is the token that proves a build to npm without a stored one.
  * Each package npm trusts has one job that publishes it (the app, and the SDK), so only those hold it.
  */
@@ -148,7 +140,6 @@ describe("what a workflow may do with the token", () => {
         byJob.set(grant.job, [...(byJob.get(grant.job) ?? []), grant.scope]);
       }
       for (const [job, scopes] of byJob) {
-        if (AGREED_BROAD_JOBS.has(`${name}:${job}`)) continue;
         expect(scopes.length, `${name}: job "${job}" holds ${scopes.join(", ")}`).toBeLessThanOrEqual(3);
       }
     }

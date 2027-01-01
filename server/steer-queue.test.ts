@@ -958,6 +958,21 @@ describe("steer-queue module", () => {
     expect(_queuedCount("thread-original-cancel")).toBe(0);
   });
 
+  it("restores priority for edits saved without placement until the person reorders them", () => {
+    const bot = fakeBot("bot-old-edit", "thread-old-edit", false);
+    fakeStore([bot]);
+    const ordinary = queueSteeredMessage(bot.id, bot.threadId, "next task");
+    saveChatFollowup({ id: "legacy-edit", kind: "bot", ownerId: bot.id, threadId: bot.threadId,
+      payload: { text: "keep it short", prompt: "keep it short", modification: true, originalRequestId: "request" } });
+    const order = () => queuedSteerSnapshot(() => true)[bot.threadId]?.map(row => row.text);
+    restoreSteeredMessages();
+    expect(order()).toEqual(["keep it short", "next task"]);
+    expect(reorderSteeredMessages(bot.id, bot.threadId, [ordinary.id, "legacy-edit"])).toBe(true);
+    restoreSteeredMessages();
+    restoreSteeredMessages();
+    expect(order()).toEqual(["next task", "keep it short"]);
+  });
+
   it("preserves a person's chosen modification order across repeated restarts", () => {
     const bot = fakeBot("bot-modification-order", "thread-modification-order", false);
     const store = fakeStore([bot]);

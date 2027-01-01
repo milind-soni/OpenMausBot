@@ -1,3 +1,4 @@
+import { closeUnfinishedCodeFence } from "../shared/markdown-code-fence.ts";
 import { withoutAttachmentTags } from "./turn-images.ts";
 
 export const MODIFICATION_NOTE =
@@ -9,7 +10,7 @@ export function modificationSteerPrompt(text: string): string {
 }
 
 export function modificationContinuationPrompt(original: string | undefined, modifications: readonly string[]): string {
-  const request = original ? withoutAttachmentTags(original).trim() : undefined;
+  const request = original ? closeUnfinishedCodeFence(withoutAttachmentTags(original).trim()) : undefined;
   return [
     "[OpenMausBot: Apply these changes to the original request in order. Where changes conflict, the later one wins.]",
     "Original request:",
