@@ -509,7 +509,8 @@ export function createEngineUpdater(options: EngineUpdaterOptions): EngineUpdate
       else if (last?.kind === "failed" && (behind || latest === null)) Object.assign(row, { state: "failed", reason: last.reason.split("\n")[0] });
       rows.push(row);
     }
-    return rows;
+    const off = options.disabled?.();
+    return off?.size ? rows.filter((row) => !off.has(row.driverKind)) : rows;
   }
 
   return {

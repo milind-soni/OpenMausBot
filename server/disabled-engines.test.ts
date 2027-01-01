@@ -343,6 +343,10 @@ describe("background engine and CLI updaters skip disabled drivers", () => {
     })).check({ force: true });
     expect(handshake).not.toHaveBeenCalled();
     expect(refusals).toEqual(["it was disabled"]);
+
+    off.clear();
+    const listed = await createEngineUpdater(options({ npmLatest: async () => { off.add("claudeAgent"); return "2.0.0"; } })).engines({ fresh: true });
+    expect(listed).toEqual([]);
   });
 
   it("CLI updater skips disabled driver kinds without locating executables or asking npm", async () => {
