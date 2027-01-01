@@ -11409,9 +11409,9 @@ async function describeInstances() {
     if (hostedModels) return { ...described, readOnly: true,
       install: undefined, authentication: undefined, cli: undefined, cliCandidates: [],
     };
-    if (cloudCredit?.owns(instance.instanceId)) return { ...described, icon: CLOUD_CREDIT_ICON, readOnly: true, trialCredit: cloudCredit.status(), ...(cloudCredit.returns() ? { creditReturns: true } : {}),
+    if (cloudCredit?.owns(instance.instanceId)) return { ...described, icon: CLOUD_CREDIT_ICON, readOnly: true, trialCredit: cloudCredit.over() ? "ended" as const : cloudCredit.status(), ...(cloudCredit.returns() ? { creditReturns: true } : {}),
       install: undefined, authentication: undefined, cli: undefined, cliCandidates: [],
-      ...(ownReady && described.snapshot.state === "available" ? { snapshot: { state: "unavailable" as const, reason: TRIAL_CREDIT_OWN_AI } } : {}),
+      ...((ownReady && described.snapshot.state === "available") || cloudCredit.over() ? { snapshot: { state: "unavailable" as const, reason: ownReady ? TRIAL_CREDIT_OWN_AI : cloudCredit.over() } } : {}),
     };
     const policyReason = policyModelRefusal(instance);
     const policy = policyReason ? { policy: { organizationName: managedPolicy.current()!.organizationName, reason: policyReason, ...(managedPolicy.current()!.team ? { team: true } : {}) } } : {};
