@@ -18,6 +18,27 @@ describe("openmausbot service", () => {
   });
   afterEach(() => removeTempDir(dir));
 
+  it.each(["linux", "darwin"] as const)("only removes the %s stop deadline when the installed command can drain", (platform) => {
+    const linux = platform === "linux";
+    const path = join(dir, linux ? "openmausbot.service" : "com.openmausbot.serve.plist");
+    for (const drainOnStop of [false, true]) {
+      expect(runServiceCommand({
+        action: "install", dataDir: dir, port: 8799, script: "/opt/maus/cli.js", node: "/usr/bin/node",
+        platform, home: "/home/maus", user: "maus", drainOnStop,
+      }, io)).toBe(0);
+      const unit = readFileSync(path, "utf8");
+      expect(unit.includes("--drain-on-stop")).toBe(drainOnStop);
+      if (linux) {
+        expect(unit).toContain("KillMode=mixed");
+        expect(unit).toContain(drainOnStop ? "TimeoutStopSec=infinity" : "TimeoutStopSec=30");
+      } else if (drainOnStop) {
+        expect(unit).toMatch(/<key>ExitTimeOut<\/key>\s*<integer>0<\/integer>/);
+      } else {
+        expect(unit).not.toContain("<key>ExitTimeOut</key>");
+      }
+    }
+  });
+
   it("repeats the serve options the person gave, --public-url and --lan included", () => {
     expect(serviceServeArgs({ port: 8799, dataDir: "/d", domain: "a.example.com", tunnel: true, label: "x" })).toEqual(["--port", "8799", "--data-dir", "/d", "--domain", "a.example.com", "--label", "x"]);
     expect(serviceServeArgs({ port: 1, dataDir: "/d", tailscale: true })).toEqual(["--port", "1", "--data-dir", "/d", "--tailscale"]);
