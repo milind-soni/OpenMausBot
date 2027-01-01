@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { CONNECTED_APPS_CACHE_KEY, readCachedInventory, writeCachedInventory } from "./connected-apps-cache";
+import { CONNECTED_APPS_CACHE_KEY, forgetCachedInventory, readCachedInventory, writeCachedInventory } from "./connected-apps-cache";
 
 const fakeStorage = (seed: Record<string, string> = {}): Storage => {
   const map = new Map(Object.entries(seed));
@@ -60,9 +60,20 @@ describe("connected apps cache", () => {
       setItem: () => {
         throw new Error("denied");
       },
+      removeItem: () => {
+        throw new Error("denied");
+      },
     } as unknown as Storage;
     expect(readCachedInventory(throwing)).toBeNull();
     expect(() => writeCachedInventory({ gmail }, 1, throwing)).not.toThrow();
+    expect(() => forgetCachedInventory(throwing)).not.toThrow();
+  });
+
+  it("leaves nothing behind once nobody is signed in: it says whose accounts these are", () => {
+    const storage = fakeStorage({ "omb-theme": "dark" });
+    writeCachedInventory({ gmail }, 1, storage);
+    forgetCachedInventory(storage);
+    expect([storage.getItem(CONNECTED_APPS_CACHE_KEY), storage.length]).toEqual([null, 1]);
   });
 
   it("keeps only what the panel paints, never a credential", () => {

@@ -148,8 +148,10 @@ describe("the name of an account in its app", () => {
     vi.stubGlobal("fetch", async () => Response.json({ services: { gmail: { connected: true, accounts: [{ ...nameless[0], name }] } }, complete: true }));
     const inventory = async (said: unknown) => { name = said; return composio.connectedServicesInventory({}); };
     expect(await inventory("ada@example.com")).toMatchObject({ services: { gmail: { accounts: named } }, complete: true });
-    for (const said of [undefined, ...unreadable]) expect(JSON.parse(JSON.stringify(await inventory(said)))).toMatchObject({ services: { gmail: { connected: true, accounts: nameless } }, complete: true });
-    expect((await composio.connectedServicesInventory({})).services.gmail!.accounts[0]!.name).toBeUndefined();
+    for (const said of [undefined, ...unreadable]) {
+      const { services, complete } = await inventory(said);
+      expect([services.gmail!.accounts, complete]).toEqual([nameless, true]);
+    }
   });
 
   it("comes from Composio with your own key, and nothing else of the account's state does", async () => {
@@ -167,6 +169,7 @@ describe("the name of an account in its app", () => {
     const told = await inventory({ authScheme: "OAUTH2", val: { displayName: "ada@example.com", access_token: "ya29.secret" } });
     expect(told).toMatchObject({ services: { gmail: { connected: true, accounts: named } }, complete: true });
     expect(JSON.stringify(told)).not.toMatch(/secret|token/);
+    for (const authScheme of ["OAUTH1", "DCR_OAUTH"]) expect(await inventory({ authScheme, val: { displayName: "ada@example.com" } })).toMatchObject({ services: { gmail: { accounts: named } } });
     const keyed = [undefined, "API_KEY", "S2S_OAUTH2"].map((authScheme) => ({ authScheme, val: { displayName: "ak_secret" } }));
     for (const said of [undefined, null, "ada", {}, { val: null }, ...keyed, ...unreadable.map((displayName) => ({ authScheme: "OAUTH2", val: { displayName } }))]) {
       const { services, complete } = await inventory(said);

@@ -21,18 +21,15 @@ export interface NamedAccount {
   id: string;
   alias?: string;
   /** What the app itself calls it, such as an address or a login. Only for the screens of whoever manages the connected
-   *  apps: no call takes it, two accounts of an app can have the same one, and a bot is never told it, because it also
-   *  works for people who may not know whose accounts these are. */
+   *  apps: no call takes it, two accounts of an app can have the same one, and bots go by labels and ids, because they also
+   *  work for people who may not know whose accounts these are. */
   name?: string;
 }
 
-const called = ({ id, alias, name }: NamedAccount): string => givenLabel(alias?.trim()) ?? name ?? id;
-
-/** What a person knows an account by: the label they gave it, else its name in the app, else its id. Where another one of
- *  the app's `accounts` reads the same, its id is beside it. */
-export function accountTitle(account: NamedAccount, accounts: readonly NamedAccount[]): string {
-  const title = called(account), same = title.toLowerCase();
-  return accounts.some((other) => other.id !== account.id && called(other).toLowerCase() === same) ? `${title} (${account.id})` : title;
+/** What a person knows an account by: the label they gave it, else its name in the app, else its id. Where the app has more
+ *  `accounts`, its id is beside its name: a bot says the id, and two accounts can have one name. */
+export function accountTitle({ id, alias, name }: NamedAccount, accounts: readonly NamedAccount[]): string {
+  return givenLabel(alias?.trim()) ?? (name && accounts.length > 1 ? `${name} (${id})` : name ?? id);
 }
 
 export const ACCOUNT_ALIAS_REQUIRED = "Add an account alias so the existing connection is not replaced";

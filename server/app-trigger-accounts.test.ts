@@ -320,8 +320,8 @@ describe("choosing another account for an automation", () => {
     expect(triggers.list()).toEqual([]);
   });
 
-  it("has no label in the list when it only got one to be unique", async () => {
-    gmails({ id: sales, alias: "sales" }, { id: support, alias: "omb-retry-7c1f0d52" });
+  it("has no label in the list when it only got one to be unique, nor its name in the app for one", async () => {
+    gmails({ id: sales, alias: "sales", name: "sales@acme.com" }, { id: support, alias: "omb-retry-7c1f0d52", name: "help@acme.com" });
     const triggers = manager();
     const made = await automation(triggers, { account: support });
     expect([made.accountId, made.accountLabel]).toEqual([support, undefined]);

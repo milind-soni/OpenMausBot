@@ -81,3 +81,11 @@ export function writeCachedInventory(
   } catch {
   }
 }
+
+/** Nobody is signed in on this browser: the list says whose accounts are connected, by address or login. */
+export function forgetCachedInventory(explicit?: Storage): void {
+  try {
+    store(explicit)?.removeItem(CONNECTED_APPS_CACHE_KEY);
+  } catch {
+  }
+}
