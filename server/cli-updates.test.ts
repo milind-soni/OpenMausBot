@@ -145,6 +145,7 @@ function harness(options: {
   real?: string;
   run?: (program: string, args: readonly string[]) => Promise<RunResult>;
   disabled?: () => ReadonlySet<string>;
+  stopping?: () => Promise<void>;
 } = {}) {
   let clock = 1_000_000;
   const asked: string[] = [];
@@ -170,7 +171,7 @@ function harness(options: {
     },
     updated: () => { updated += 1; },
     busy: () => options.busy?.() ?? null,
-    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); },
+    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); await options.stopping?.(); },
     liveCommands: () => options.live ?? [],
     gate,
     lock: options.lock ?? createUpdateLock(),
@@ -196,6 +197,19 @@ describe("createCliUpdates", () => {
     await updates.settled();
     expect(ran).toEqual([]);
     expect(await updates.rows()).toEqual([]);
+  });
+
+  it("runs no command once its AI is disabled while the update closes its processes", async () => {
+    const off = new Set<string>();
+    let resume!: () => void;
+    const { updates, ran, stopped } = harness({ disabled: () => off, stopping: () => new Promise<void>((done) => { resume = done; }) });
+    const [row] = await updates.rows();
+    await updates.start(row!.key);
+    await vi.waitFor(() => expect(stopped).toHaveLength(1));
+    off.add("claudeAgent");
+    resume();
+    await updates.settled();
+    expect(ran).toEqual([]);
   });
 
   it("offers one update per executable, for every account that runs it", async () => {

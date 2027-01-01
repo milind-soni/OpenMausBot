@@ -254,6 +254,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
+        const disabledNow = disabledEngineRefusal("codex", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const instances = persistableInstanceConfigs(cfg);
         const instanceId = `chatgpt-${randomUUID()}`;
         // Reuse the selected executable, never another account's environment.
@@ -279,6 +281,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
+        const disabledNow = disabledEngineRefusal("openai-compat", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const instances = persistableInstanceConfigs(cfg);
         // Checked again here, inside the busy section, so two quick adds cannot both pass the settings check.
         const duplicate = parsed.data.catalog ? localServerAlreadyAdded(instances, parsed.data.url) : null;
@@ -309,6 +313,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
+        const disabledNow = disabledEngineRefusal(codex ? "codex" : "claudeAgent", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const { instanceId, instances } = (codex ? newCodexEndpoint : newClaudeEndpoint)(cfg, parsed.data);
         if (!parsed.data.model) await refreshEndpoint(instances[instanceId]);
         await persistProviderInstance(instanceId, instances);
@@ -337,6 +343,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       providerConfigBusy.set(true);
       providerInstancesChanging.add(instanceId);
       try {
+        const disabledNow = disabledEngineRefusal(codex ? "codex" : "claudeAgent", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const { instances } = (codex ? updateCodexEndpoint : updateClaudeEndpoint)(cfg, instanceId, parsed.data);
         const previous = persistableInstanceConfigs(cfg)[instanceId];
         const addressChanged = agentEndpointAddress(previous) !== agentEndpointAddress(instances[instanceId]);
@@ -367,6 +375,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
+        const disabledNow = disabledEngineRefusal("claudeAgent", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const { instanceId, instances } = newClaudeBedrock(cfg, parsed.data);
         await persistProviderInstance(instanceId, instances);
         return json(res, 201, { instanceId, instances: await describeInstances() });
@@ -393,6 +403,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       providerConfigBusy.set(true);
       providerInstancesChanging.add(instanceId);
       try {
+        const disabledNow = disabledEngineRefusal("claudeAgent", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const { instances } = updateClaudeBedrock(cfg, instanceId, parsed.data);
         await persistProviderInstance(instanceId, instances);
         return json(res, 200, { instances: await describeInstances() });
@@ -417,6 +429,8 @@ export function createInstanceRoutes(deps: InstanceRouteDeps): RouteHandler {
       if (providerConfigBusy.get()) return json(res, 409, { error: "provider settings are already being updated" });
       providerConfigBusy.set(true);
       try {
+        const disabledNow = disabledEngineRefusal("claudeAgent", cfg);
+        if (disabledNow) return json(res, 409, { error: disabledNow, code: "engine_disabled" });
         const { instanceId, instances } = newClaudeAccount(cfg, parsed.data);
         await persistProviderInstance(instanceId, instances);
         return json(res, 201, { instanceId, instances: await describeInstances() });

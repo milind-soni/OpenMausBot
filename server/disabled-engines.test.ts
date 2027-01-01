@@ -417,6 +417,14 @@ describe("config patch validation and reload classification", () => {
       env: {},
     });
     expect(templateMovedAway).toMatchObject({ ok: true, newlyDisabled: ["claudeAgent"] });
+
+    const defaultMovesTemplate = planDisabledEnginesPatch({
+      ...baseDeps(),
+      cfg: { defaultModelSelection: { instanceId: "claude", model: "opus" }, newBotDefaults: { profile: { modelSelection: { instanceId: "claude" } } } },
+      patch: { disabledEngines: ["claudeAgent"], defaultModelSelection: { instanceId: "codex", model: "gpt-5" } },
+      env: {},
+    });
+    expect(defaultMovesTemplate).toMatchObject({ ok: true, newlyDisabled: ["claudeAgent"] });
   });
 
   it("saves a disabled built-in instance with the fleet, so enabling it again brings it back", () => {
@@ -463,17 +471,8 @@ describe("instance routes refuse mutations and probes for disabled engines", () 
     });
   }
 
-  it("hides disabled entries from /api/instances/hidden and blocks engine-specific routes with 409", async () => {
-    const cfg: AppConfig = {
-      disabledEngines: ["claudeAgent", "codex", "openai-compat", "antigravityAgent"],
-      instances: {
-        claude: { driver: "claudeAgent", hidden: true },
-        kimi: { driver: "kimiAgent", hidden: true },
-      },
-    };
-    bindDisabledEngines(() => cfg);
-    const testCliBinary = vi.fn(async () => ({ ok: true }));
-    const deps: InstanceRouteDeps = {
+  function instanceDeps(cfg: AppConfig, testCliBinary: InstanceRouteDeps["testCliBinary"], persistProviderInstance: InstanceRouteDeps["persistProviderInstance"] = async () => {}): InstanceRouteDeps {
+    return {
       store: { bots: [], tasks: () => [] },
       cfg,
       registry: {
@@ -498,7 +497,7 @@ describe("instance routes refuse mutations and probes for disabled engines", () 
       providerConfigBusy: { get: () => false, set: () => {} },
       providerInstancesChanging: new Set(),
       describeInstances: async () => [],
-      persistProviderInstance: async () => {},
+      persistProviderInstance,
       configStatus: () => ({}),
       broadcast: () => {},
       testCliBinary,
@@ -508,7 +507,40 @@ describe("instance routes refuse mutations and probes for disabled engines", () 
       groupTurnsForBot: () => [],
       runningInstanceId: () => undefined,
     };
-    const routes = createInstanceRoutes(deps);
+  }
+
+  it("rechecks the disable switch after a slow request body arrives", async () => {
+    const cfg: AppConfig = {};
+    bindDisabledEngines(() => cfg);
+    const persist = vi.fn(async () => {});
+    const routes = createInstanceRoutes(instanceDeps(cfg, vi.fn(async () => ({ ok: true })), persist));
+    const reply = await new Promise<{ status: number; body: Record<string, unknown> }>((resolve) => {
+      void routes({
+        req: { headers: { "content-type": "application/json" }, socket: { remoteAddress: "127.0.0.1" } } as unknown as IncomingMessage,
+        res: { setHeader: () => {} } as unknown as ServerResponse,
+        url: new URL("http://127.0.0.1/api/instances/claude-accounts"),
+        path: "/api/instances/claude-accounts",
+        method: "POST",
+        auth: { kind: "loopback", scopes: ["admin", "client"] },
+        json: (_res, status, payload) => { resolve({ status, body: payload as Record<string, unknown> }); return true; },
+        readBody: async () => { cfg.disabledEngines = ["claudeAgent"]; return { displayName: "Work" }; },
+      });
+    });
+    expect(reply.status).toBe(409);
+    expect(reply.body.code).toBe("engine_disabled");
+    expect(persist).not.toHaveBeenCalled();
+  });
+  it("hides disabled entries from /api/instances/hidden and blocks engine-specific routes with 409", async () => {
+    const cfg: AppConfig = {
+      disabledEngines: ["claudeAgent", "codex", "openai-compat", "antigravityAgent"],
+      instances: {
+        claude: { driver: "claudeAgent", hidden: true },
+        kimi: { driver: "kimiAgent", hidden: true },
+      },
+    };
+    bindDisabledEngines(() => cfg);
+    const testCliBinary = vi.fn(async () => ({ ok: true }));
+    const routes = createInstanceRoutes(instanceDeps(cfg, testCliBinary));
 
     const hidden = await invokeRoute(routes, "GET", "/api/instances/hidden");
     expect(hidden.status).toBe(200);

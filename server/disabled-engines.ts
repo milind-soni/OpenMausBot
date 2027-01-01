@@ -172,7 +172,9 @@ export function planDisabledEnginesPatch(deps: DisabledEnginesPatchPlanDeps): Di
     }
     const nextTemplate = deps.patch.newBotDefaults !== undefined
       ? deps.patch.newBotDefaults.profile.modelSelection
-      : deps.cfg.newBotDefaults?.profile.modelSelection;
+      : deps.cfg.newBotDefaults && deps.patch.defaultModelSelection
+        ? deps.patch.defaultModelSelection
+        : deps.cfg.newBotDefaults?.profile.modelSelection;
     const nextDefault = deps.patch.newBotDefaults !== undefined
       ? nextTemplate
       : deps.patch.defaultModelSelection ?? deps.cfg.defaultModelSelection;

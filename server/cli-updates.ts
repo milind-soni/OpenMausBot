@@ -458,7 +458,7 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
     return false;
   };
 
-  const update = async (group: Group, latest: string): Promise<Omit<Job, "done" | "latest" | "group">> => {
+  const update = async (group: Group, latest: string, cancelled: () => Omit<Job, "done" | "latest" | "group"> | null): Promise<Omit<Job, "done" | "latest" | "group">> => {
     const install = group.install;
     const step = install.kind === "self" ? { program: install.program, args: [...install.args], timeout: SELF_UPDATE_TIMEOUT_MS }
       : install.kind === "npm" ? { program: install.program, args: ["install", "-g", "--prefix", install.prefix, `${install.pkg}@latest`], timeout: PACKAGE_UPDATE_TIMEOUT_MS }
@@ -467,8 +467,11 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
     if (!step) return { state: "failed", reason: "Nothing to run here." };
     await stop(group.instanceIds).catch(() => {});
     for (let waited = 0; waited < PROCESS_EXIT_WAIT_MS && runsFrom(group); waited += WAIT_EVERY_MS) await sleep(WAIT_EVERY_MS);
+    const before = cancelled();
+    if (before) return before;
     const result = await run(step.program, step.args, step.timeout, "env" in step ? step.env : undefined);
     if (!result.ok) return { state: "failed", reason: lastLine(result.output) || `${basename(step.program)} did not finish.` };
+    if (cancelled()) return { state: "failed", reason: `${engineDriverDisplayName(group.plan.driverKind)} was disabled during the update, so its new version was not checked.` };
     const version = cliVersionOf((await run(group.found, ["--version"], VERSION_TIMEOUT_MS)).output);
     if (version && (version === latest || isNewerVersion(version, group.current))) {
       installed.set(group.key, version);
@@ -499,16 +502,19 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
       if (row.state === "waiting" || row.state === "updating") return row;
       const job: Job = { group, state: "waiting", latest: row.latest, done: Promise.resolve() };
       jobs.set(key, job);
-      const disabledNow = () => options.disabled?.().has(group.plan.driverKind) === true;
-      const cancelled = { state: "failed" as const, reason: `${engineDriverDisplayName(group.plan.driverKind)} is disabled, so it was not updated.` };
+      const cancelled = () => options.disabled?.().has(group.plan.driverKind)
+        ? { state: "failed" as const, reason: `${engineDriverDisplayName(group.plan.driverKind)} is disabled, so it was not updated.` }
+        : null;
       job.done = lock.run(async () => {
-        if (disabledNow()) return cancelled;
+        const queued = cancelled();
+        if (queued) return queued;
         const open = await whenFree(job);
         try {
-          if (disabledNow()) return cancelled;
+          const freed = cancelled();
+          if (freed) return freed;
           job.state = "updating";
           delete job.waitingFor;
-          return await update(group, row.latest);
+          return await update(group, row.latest, cancelled);
         } finally {
           open();
         }

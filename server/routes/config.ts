@@ -381,6 +381,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         ...(changingBoatToken ? ["box" as const] : []),
         ...(changingVpsAlias ? ["vps" as const] : []),
       ];
+      if (disabledPlan?.ok && disabledPlan.newlyDisabled.length && providerConfigBusy.get()) {
+        return json(res, 409, { error: "provider settings are already being updated" });
+      }
       providerConfigBusy.set(true);
       const changingLocalVmMode = patch.localVm?.mode !== undefined && patch.localVm.mode !== localVmMode(cfg);
       if (changingLocalVmMode) localVmModeChangeBusy.set(true);
@@ -780,6 +783,8 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         if (runningDisabledEngines === undefined) delete cfg.disabledEngines;
         else cfg.disabledEngines = runningDisabledEngines;
       }
+      // saveConfig takes the default out of the file with the template's model; Object.assign cannot take it out of cfg.
+      if (patch.newBotDefaults !== undefined && !patch.newBotDefaults.profile.modelSelection) delete cfg.defaultModelSelection;
       // null took the key out of the file; Object.assign above cannot take it out of the running config.
       for (const key of ["teammateSkills", "maxTurnToolCalls", "attachmentsMaxBytes", "postTurnHook", "disabledEngines"] as const) if (patch[key] === null) delete cfg[key];
       if (patch.disabledEngines !== undefined) setDisabledPathEngines(disabledEngineSet(cfg));
