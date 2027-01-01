@@ -131,7 +131,7 @@ describe("checking the installed command starts", () => {
     process.env.FAKE_BIN_LOG = join(ctx.scratch, "bin-runs.log");
     let failure: string;
     try {
-      failure = await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin", stopped: () => true }).catch((error: Error) => error.message);
+      failure = await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin", stopped: () => true }).then(() => "", (error: Error) => error.message);
     } finally { delete process.env.FAKE_BIN_LOG; }
     expect(failure).toContain("was disabled during the install");
     expect(binRuns()).toBe(0);
