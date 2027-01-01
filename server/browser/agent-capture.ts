@@ -94,8 +94,15 @@ const CAPTURE_DOCUMENT = `function capture(document, token, hosts, firstToken, q
     if (!modal && (!focus || focus === document.body)) modal = document.querySelector("dialog:modal");
     const counts = Object.create(null);
     const actions = hosts || firstToken ? [] : null;
+    const regular = 512;
+    let limit = document.defaultView === window.top ? 2048 : regular;
+    let remaining = 256 * 1024;
     const remember = (role, name) => {
-      if (actions && actions.length < 512) actions.push(JSON.stringify([role, name]));
+      if (!actions || actions.length >= limit) return;
+      const key = JSON.stringify([role, name]);
+      remaining -= key.length;
+      if (remaining < 0) limit = regular;
+      if (actions.length < limit) actions.push(key);
     };
     const canHost = ${CAN_HOST};
     const fieldName = ${FIELD_LABEL};
@@ -115,7 +122,7 @@ const CAPTURE_DOCUMENT = `function capture(document, token, hosts, firstToken, q
           if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('${HIDDEN}')) continue;
           count(element, "option", element.options.length);
           if (actions) for (const option of element.options) {
-            if (actions.length >= 512) break;
+            if (actions.length >= limit) break;
             remember("option", option.label);
           }
           if (!element.multiple && element.size <= 1) count(element, "field");

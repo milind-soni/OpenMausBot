@@ -98,6 +98,30 @@ async function matchingNode(frames: FrameTree, ref: NativeRef, id: unknown, box:
   return found.length === 1 ? found[0]! : null;
 }
 
+async function actionAtRef(
+  frames: FrameTree, ref: NativeRef, id: unknown, box: Record<string, unknown>,
+  command: AgentCommand, selector: string, ownerBox?: Record<string, unknown>,
+) {
+  let node = await matchingNode(frames, ref, id, box, ownerBox);
+  if (node && !ref.repeated) return node;
+  const bounds = async () => {
+    const { success, data } = await command({ action: "boundingbox", selector });
+    if (!success || !data) return;
+    const { x, y, width, height } = data;
+    return { x, y, width, height };
+  };
+  const next = await bounds();
+  if (!next) return null;
+  const moved = next.x !== box.x || next.y !== box.y || next.width !== box.width || next.height !== box.height;
+  if (moved) node = await matchingNode(frames, ref, id, next, ownerBox);
+  if (!node || !ref.repeated) return node;
+  // A same-name sibling may now occupy the measured rectangle. Only the daemon knows which ref was requested.
+  const current = moved ? await bounds() : next;
+  if (!current || !ref.anchor) return null;
+  const same = await callOnNode<boolean>(frames, node, SAME_TARGET, [id, current, ref.anchor.token], { readOnly: true });
+  return same ? node : null;
+}
+
 async function identifiedControl(frames: FrameTree, frameId: string, id: unknown, box: Record<string, unknown>, role: string, token: string): Promise<NodeHandle | null> {
   const { session, result } = await callInWorld(frames, frameId, `function (id, box, role, token) {
     const matches = ${SAME_TARGET};
@@ -239,7 +263,10 @@ export async function verifiedAction(command: AgentCommand, url: string, selecto
       if (!id?.success || id.data?.origin !== url || !box?.success || !box.data) return unverified();
       const { x, y, width, height } = box.data;
       if (owner && (!owner.success || !owner.data)) return unverified();
-      const match = await matchingNode(frames, ref, id.data.value, { x, y, width, height }, owner?.data ?? undefined, typeof action === "object");
+      const rect = { x, y, width, height };
+      const match = ref.anchor && typeof action === "string" && ACTION_ROLES.has(ref.role)
+        ? await actionAtRef(frames, ref, id.data.value, rect, command, selector, owner?.data ?? undefined)
+        : await matchingNode(frames, ref, id.data.value, rect, owner?.data ?? undefined, typeof action === "object");
       if (!match) return unverified();
       handle = { ...match, actionName: ref.name.trim().replace(/\s+/gu, " ") };
     } else {

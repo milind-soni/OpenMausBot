@@ -15,6 +15,7 @@ export interface NativeRef {
   name: string;
   inFrame: boolean;
   frameRef?: string;
+  repeated?: boolean;
   anchor?: SnapshotAnchor;
   fieldAnchor?: SnapshotAnchor;
 }
@@ -203,6 +204,7 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
     const children = new Map<string, FrameGroup>();
     const entries = new Map<string, FrameGroup>();
     const local: NativeRef[] = [];
+    const named = new Map<string, NativeRef>();
     for (const [id, ref] of refs) {
       const role = ref.role.toLowerCase();
       const parent = ref.frameRef ? entries.get(ref.frameRef) : undefined;
@@ -213,6 +215,14 @@ export async function indexTargets(command: AgentCommand, signal: AbortSignal) {
         else parent?.children.set(id, group);
       }
       if (!ACTION_ROLES.has(role) && !FIELD_ROLES.has(role) && role !== "disclosuretriangle" && role !== "summary") continue;
+      if (ACTION_ROLES.has(role)) {
+        const key = (ref.frameRef ?? "") + controlKey(role, ref.name);
+        const first = named.get(key);
+        if (first) {
+          first.repeated = true;
+          ref.repeated = true;
+        } else named.set(key, ref);
+      }
       bindAnchor(ref, anchor);
       if (!ref.inFrame) {
         local.push(ref);

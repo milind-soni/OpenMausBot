@@ -1412,6 +1412,7 @@ describe("a browser script on agent-browser and its Chrome", () => {
     { role: "textbox", before: true, icon: false, list: false }, { role: "textbox", before: false, icon: false, list: false },
     { role: "button", before: false, icon: true, list: false },
     { role: "button", before: false, icon: false, list: true },
+    { role: "button", before: true, icon: false, list: true },
   ])("checks a changing page $role (before snapshot = $before, icon = $icon, list = $list)", async ({ role, before, icon, list }) => {
     const indexed = Promise.withResolvers<void>();
     let armed = false;
@@ -1443,7 +1444,9 @@ describe("a browser script on agent-browser and its Chrome", () => {
       await host.call("agent_browser_open", { url: host.fx.page("/warm-report", "<title>Ready</title>") });
       const control = icon ? '<button><span role="img" aria-label="Open report"></span></button>' :
         role === "button" ? "<button>Report</button>" : "<input>";
-      const labels = list ? "<span>Record</span> ".repeat(80) : "";
+      const labels = !list ? "" : before
+        ? Array.from({ length: 600 }, (_, i) => '<button>Row ' + i + '</button>').join("")
+        : "<span>Record</span> ".repeat(80);
       const url = host.fx.page("/report", `<title>Ready</title>${labels}<div id="report"></div><script>
         const area = ${before ? "report" : 'report.attachShadow({ mode: "closed" })'};
         area.innerHTML = '<form action="/one">${control}</form>';
@@ -1717,6 +1720,68 @@ describe("a browser script on agent-browser and its Chrome", () => {
         : await call("agent_browser_click", { selector: via === "ref" ? `@${ref}` : "#send" });
       expect(textOf(await call("agent_browser_eval", { script: "document.title" })), when + via).toBe('"Log"');
       expect(clicked.isError, textOf(clicked)).toBe(true);
+    }
+  }, 60_000);
+
+  run("rechecks a shifted target without pressing a replacement or a changed link", async () => {
+    let update = "";
+    let selector = "";
+    let changed = false;
+    let reads = 0;
+    const host = await startAgentBrowserFixture(undefined, async (spec, session, command, ms) => {
+      const result = await relayCommand(spec, session, command, ms);
+      if (command.action === "boundingbox" && result.success && command.selector === selector && update && ++reads === 1) {
+        const reply = await relayCommand(spec, session, { action: "evaluate", script: update }, 5_000);
+        changed = reply.data?.result === true;
+      }
+      return result;
+    });
+    try {
+      for (const [kind, control, change, accept] of [
+        ["fraction", '<button id="view">View</button>', "", true],
+        ["document", '<a href="#view">View</a>', "", true],
+        ["twins", '<button>View</button>', 'target.nextElementSibling.style.left="50px";', true],
+        ["frame", '<button>View</button>', 'target.nextElementSibling.style.left="50px";', true],
+        ["removed", '<button>View</button>', 'target.nextElementSibling.style.left="50px"; target.remove();', false],
+        ["destination", '<a href="#view">View</a>', "target.href='#other';", false],
+        ["label", '<button id="view">View</button>', "target.textContent='Pay';", false],
+        ["replacement", '<button id="view">View</button>', "target.replaceWith(target.cloneNode(true));", false],
+      ] as const) {
+        const route = "/shift-" + kind;
+        const duplicate = kind === "twins" || kind === "removed" || kind === "frame";
+        const content = '<main>' + control + `
+          <button>${duplicate ? "View" : "Other"}</button></main>
+          <style>main>*{position:absolute;top:40px;left:50px}main>:nth-child(2){left:320px}</style>
+          <script>
+            const target = document.querySelector("main").firstElementChild;
+            for (const type of ["pointerdown", "click"]) addEventListener(type, e => {
+              e.preventDefault();
+              parent.document.title += e.isTrusted && e.target === target ? ":" + type : ":other";
+            }, true);
+          </script>`;
+        const body = kind === "frame" ? `<iframe src="${host.fx.page(route + "-child", content)}"></iframe>` : content;
+        const url = host.fx.page(route, "<title>Log</title>" + body);
+        const page = textOf(await host.call("agent_browser_open", { url }));
+        const ref = /(?:button|link) "View" \[ref=(e\d+)\]/u.exec(page)?.[1];
+        expect(ref, page).toBeTruthy();
+        selector = "@" + ref;
+        reads = 0;
+        changed = false;
+        update = `(() => {
+          const target = (window.frames[0] ?? window).document.querySelector("main").firstElementChild;
+          target.style.transform = "translateX(${kind === "fraction" ? 0.72 : 96}px)";
+          ${change}
+          return true;
+        })()`;
+        const click = await host.call("agent_browser_click", { selector });
+        update = "";
+        expect(changed, kind).toBe(true);
+        expect(reads, kind).toBeLessThanOrEqual(duplicate ? 3 : 2);
+        expect(textOf(await host.call("agent_browser_eval", { script: "document.title" })), kind).toBe(accept ? '"Log:pointerdown:click"' : '"Log"');
+        expect(Boolean(click.isError), kind).toBe(!accept);
+      }
+    } finally {
+      await host.close();
     }
   }, 60_000);
 
