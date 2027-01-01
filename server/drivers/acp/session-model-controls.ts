@@ -135,11 +135,20 @@ export class SessionModelControls {
       }
       const before = this.revision;
       await request("session/set_model", { sessionId, modelId: wanted }, timeoutMs, (response) => {
-        if (response?.models || Array.isArray(response?.configOptions)) this.receive(response, true);
+        if (response?.models || Array.isArray(response?.configOptions)) {
+          this.receive(response, true);
+          return;
+        }
+        if (this.modelOf(this.input.state()) === wanted) return;
+        const listed = (option?.options ?? []).map(({ id, label }) => ({ modelId: id, name: label }));
         if (this.revision === before) {
           // ACP's legacy set_model succeeds with an empty result; it does not confirm the new model's thought options.
-          this.receive({ models: { availableModels: (option?.options ?? []).map(({ id, label }) => ({ modelId: id, name: label })), currentModelId: wanted } }, true);
+          this.receive({ models: { availableModels: listed, currentModelId: wanted } }, true);
+          return;
         }
+        const state = this.input.state() ?? {};
+        const availableModels = Array.isArray(state.models?.availableModels) ? state.models.availableModels : listed;
+        this.receive({ ...state, models: { ...state.models, availableModels, currentModelId: wanted } }, true);
       });
     } else {
       await request("session/set_config_option", { sessionId, configId: option?.configId ?? configId, value: wanted }, timeoutMs,

@@ -85,6 +85,21 @@ describe("ACP session model controls", () => {
     await expect(controls.select(async () => ({}), "s", 100)).rejects.toThrow("did not switch to two");
   });
 
+  it("records an unlisted model after an empty acknowledgement even when a config update arrived first", async () => {
+    let state: any = {};
+    const controls = new SessionModelControls({
+      selection: { configId: "model", allowLegacy: true, setModelWhenUnlisted: true }, variants: true,
+      displayName: "Droid", model: () => "two", reportedModel: () => "two",
+      state: () => state, store: (value) => { state = value; }, report: () => {},
+    });
+    const update = { configOptions: [thought()] };
+    const request = vi.fn(async (_method, _params, _timeout, receive) => { controls.receive(update); receive?.({}); return {}; });
+    await expect(controls.select(request, "s", 100)).resolves.toBe("two");
+    expect(controls.modelOf(state)).toBe("two");
+    expect(state.configOptions).toEqual(update.configOptions);
+    expect(controls.variant("max").options).toHaveLength(2);
+  });
+
   it("uses session/set_model when a legacy driver lists no models", async () => {
     let state: any = {};
     const controls = new SessionModelControls({
