@@ -45,7 +45,6 @@
   "server/host/browser-views.ts",
   "server/host/check-back-host.ts",
   "server/host/cloud-signed-host.ts",
-  "server/host/connector-cards.ts",
   "server/host/email-draft-host.ts",
   "server/host/first-hour-host.ts",
   "server/host/gmail-drafts.ts",

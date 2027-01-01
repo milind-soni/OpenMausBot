@@ -17,7 +17,7 @@ import { userErrorFields, userErrorThrown } from "./user-errors.ts";
 import { WORKSPACE_BACKUP_CLIENT_KEYS } from "../shared/workspace-backup-client.ts";
 import { INSTRUCTION_FILE, restoreWorkspacePaths, validRelative } from "./workspace-backup-paths.ts";
 import { cjkSearchText } from "./cjk-search.ts";
-import { setAsideRequestFor, threadRowsFile, linkStateFile, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedWalkPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
+import { setAsideRequestFor, threadRowsFile, linkStateFile, checkpointHistoryPath, backupScopeExcluded, browserProfileFolder, bytecodeCache, canOmitRuntimeLink, canOmitSpecialFile, carriedTwice, coreOnlyKeptDir, dataRelativePath, examplePaths, ephemeralWorkspaceTokenPath, excludedSymlinkTargetPath, excludedWalkPath, installedDependencyFolder, legacyMailboxCredentialPath, legacyVmAppProfilePath, managedTaskSkillLink, nestedCacheFolder, pathUnder, portableWorkspaceConfig, preserveDestinationVmHomeDirs, restoredWorkspaceConfig, topLevelLinksOut, type FollowedTopLevelLink } from "./workspace-backup-policy.ts";
 import { omittedAsTeamPrivate, routinesWithoutTeamPrivate, stripTeamPrivate, TEAM_PRIVATE_NOTE, teamPrivateAttachments, teamPrivateThreads, withoutTeamPrivate } from "./workspace-backup-team-private.ts";
 import { flushLaterSaves } from "./save-batch.ts"; import { materializedRegistryRecords, readRegistryFolder, type RegistryPart } from "./registry-folder.ts";
 import { restoredWatches } from "./app-watch/moving.ts";
@@ -513,7 +513,7 @@ function readJournal(path: string): RestoreJournal {
   const raw = privateJson(path);
   if (!record(raw) || typeof raw.id !== "string" || !ID.test(raw.id) || !["applying", "committed", "rolled-back"].includes(String(raw.phase))) throw new Error("Invalid restore recovery journal. Original data was preserved; recovery needs attention.");
   for (const key of ["existing", "incoming"] as const) {
-    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
+    if (!Array.isArray(raw[key]) || !raw[key].every((name) => typeof name === "string" && validRelative(name) && !name.includes("/") && (!preserved(name) || legacyMailboxCredentialPath(name) || linkStateFile(name) || checkpointHistoryPath(name.toLowerCase()))) || new Set(raw[key]).size !== raw[key].length) throw new Error("Invalid restore recovery paths.");
   }
   return raw as unknown as RestoreJournal;
 }
@@ -553,7 +553,7 @@ function prepareRestore(dataDir: string, id: string, manifest: AnyStagedManifest
   const prepared = join(job, "apply", "data");
   if (existsSync(join(job, "apply"))) rmSync(join(job, "apply"), { recursive: true, force: true });
   folder(prepared);
-  const kept = (entry: Entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !legacyVmAppProfilePath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path);
+  const kept = (entry: Entry) => !ephemeralWorkspaceTokenPath(entry.path) && !legacyMailboxCredentialPath(entry.path) && !legacyVmAppProfilePath(entry.path) && !threadRowsFile(entry.path) && !linkStateFile(entry.path) && !checkpointHistoryPath(entry.path);
   const instructionFiles: Array<{ path: string; size: number; mode: number }> = [];
   const legacyMessageFiles: string[] = [];
   const preparedDirs = new Set<string>([prepared]);

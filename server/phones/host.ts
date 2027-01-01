@@ -99,13 +99,6 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
     return deps.desktopLocation && phoneAppsFor(bot).location ? [...names, desktopLocationTool.name] : names;
   };
   const prompt = (bot: PhoneBot, owner: string | null) => (owner === null ? "" : phoneSystemPrompt(bot, phonesOf(owner).map(({ registration }) => registration)));
-  /** The install owner's phones at the bot's current grants, independent of this turn. */
-  const couldUse = (bot: PhoneBot, name: string): boolean => {
-    const owner = deps.owner();
-    if (owner === null) return false;
-    const phones = phonesOf(owner);
-    return phones.length > 0 && phoneAccess(bot, merged(phones), name).ok;
-  };
   return {
     mounts,
     integration(bot, owner, mint, harnessUrl) {
@@ -162,7 +155,10 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
         listable: (name) => {
           const bot = deps.bot(capability.botId);
           if (!bot) return false;
-          return deps.turnOwner(capability) === null ? couldUse(bot, name) : authorize(name).ok;
+          const listOwner = deps.turnOwner(capability) ?? deps.owner();
+          if (listOwner === null) return false;
+          const phones = phonesOf(listOwner);
+          return phones.length > 0 && phoneAccess(bot, merged(phones), name).ok;
         },
         // A named phone is looked up among all of the owner's phones; the default only among those allowing the tool's app.
         phone: (preferred, name) => {

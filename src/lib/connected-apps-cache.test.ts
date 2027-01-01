@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { CONNECTED_APPS_CACHE_KEY, readCachedInventory, writeCachedInventory } from "./connected-apps-cache";
+import { CONNECTED_APPS_CACHE_KEY, forgetCachedInventory, readCachedInventory, writeCachedInventory } from "./connected-apps-cache";
 
 const fakeStorage = (seed: Record<string, string> = {}): Storage => {
   const map = new Map(Object.entries(seed));
@@ -16,7 +16,7 @@ const fakeStorage = (seed: Record<string, string> = {}): Storage => {
   } as Storage;
 };
 
-const gmail = { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", status: "ACTIVE" }] };
+const gmail = { connected: true, pending: false, status: "ACTIVE", accounts: [{ id: "ca_1", name: "ada@example.com", status: "ACTIVE" }] };
 
 describe("connected apps cache", () => {
   it("round-trips an inventory", () => {
@@ -47,6 +47,9 @@ describe("connected apps cache", () => {
     expect(readCachedInventory(cached({
       gmail: { connected: true, accounts: [{ id: "ca_1", status: "ACTIVE", alias: 7 }] },
     }))).toBeNull();
+    expect(readCachedInventory(cached({
+      gmail: { connected: true, accounts: [{ id: "ca_1", status: "ACTIVE", name: 7 }] },
+    }))).toBeNull();
   });
 
   it("survives storage that throws, which a private window does", () => {
@@ -57,9 +60,20 @@ describe("connected apps cache", () => {
       setItem: () => {
         throw new Error("denied");
       },
+      removeItem: () => {
+        throw new Error("denied");
+      },
     } as unknown as Storage;
     expect(readCachedInventory(throwing)).toBeNull();
     expect(() => writeCachedInventory({ gmail }, 1, throwing)).not.toThrow();
+    expect(() => forgetCachedInventory(throwing)).not.toThrow();
+  });
+
+  it("leaves nothing behind once nobody is signed in: it says whose accounts these are", () => {
+    const storage = fakeStorage({ "omb-theme": "dark" });
+    writeCachedInventory({ gmail }, 1, storage);
+    forgetCachedInventory(storage);
+    expect([storage.getItem(CONNECTED_APPS_CACHE_KEY), storage.length]).toEqual([null, 1]);
   });
 
   it("keeps only what the panel paints, never a credential", () => {

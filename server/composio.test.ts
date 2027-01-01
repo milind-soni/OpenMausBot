@@ -73,6 +73,7 @@ let malformedConnectedAccounts = false;
 let connectedAccountsUnavailable = false;
 let emptyConnectedAccounts = false;
 let connectedAccountsOverride: Array<{ id: string; alias?: string; status?: string; toolkit: { slug: string } }> | null = null;
+let sessionToolkitsOverride: Array<{ slug: string; connected_account: { id: string; status: string } }> | null = null;
 // The grant editor's tools/list fixture: null keeps the legacy one-frame
 // {source:"broker"} answer the relayMcp tests assert on.
 let brokerMcpTools: Array<{ name: string; description?: string; annotations?: Record<string, unknown> }> | null = null;
@@ -354,6 +355,7 @@ beforeAll(async () => {
     }
     if (req.method === "GET" && url.pathname.endsWith("/toolkits")) {
       res.writeHead(200, { "content-type": "application/json" });
+      if (sessionToolkitsOverride) return res.end(JSON.stringify({ items: sessionToolkitsOverride }));
       if (url.searchParams.get("cursor") === "toolkits-page-2") {
         return res.end(JSON.stringify({
           items: [
@@ -1223,6 +1225,38 @@ describe.sequential("Composio Sessions", () => {
     )).toBe(true);
   });
 
+  it("withdraws a Google permission only with the last Google app, as Google withdraws them together", async () => {
+    const cfg: AppConfig = { composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" } };
+    const deleted = async (remove: () => Promise<unknown>) => {
+      const before = calls.length;
+      await expect(remove()).resolves.toEqual({ removed: 1 });
+      return calls.slice(before).filter((call) => call.method === "DELETE").map((call) => `${call.path.split("/").at(-1)}${call.query}`);
+    };
+    const gmail = { id: "ca_gmail", status: "ACTIVE", toolkit: { slug: "gmail" } }, drive = { id: "ca_drive", status: "ACTIVE", toolkit: { slug: "googledrive" } };
+    try {
+      connectedAccountsOverride = [gmail, drive];
+      expect(await deleted(() => removeAccount(cfg, "gmail", "ca_gmail"))).toEqual(["ca_gmail"]);
+      connectedAccountsOverride = [gmail, { ...drive, status: "EXPIRED" }];
+      expect(await deleted(() => removeAccount(cfg, "gmail", "ca_gmail"))).toEqual(["ca_gmail?revoke_on_delete=true"]);
+      connectedAccountsOverride = [{ ...gmail, status: "EXPIRED" }];
+      expect(await deleted(() => removeAccount(cfg, "gmail", "ca_gmail"))).toEqual(["ca_gmail"]);
+
+      sessionToolkitsOverride = [{ slug: "gmail", connected_account: { id: "ca_gmail", status: "ACTIVE" } }];
+      connectedAccountsOverride = [gmail, drive];
+      expect(await deleted(() => removeService(cfg, "gmail"))).toEqual(["ca_gmail"]);
+      connectedAccountsOverride = [gmail];
+      expect(await deleted(() => removeService(cfg, "gmail"))).toEqual(["ca_gmail?revoke_on_delete=true"]);
+      connectedAccountsUnavailable = true;
+      expect(await deleted(() => removeService(cfg, "gmail"))).toEqual(["ca_gmail"]);
+      sessionToolkitsOverride = [{ slug: "github", connected_account: { id: "ca_github", status: "ACTIVE" } }];
+      expect(await deleted(() => removeService(cfg, "github"))).toEqual(["ca_github?revoke_on_delete=true"]);
+    } finally {
+      connectedAccountsOverride = null;
+      sessionToolkitsOverride = null;
+      connectedAccountsUnavailable = false;
+    }
+  });
+
   it("enumerates connected services independently of catalog position", async () => {
     const cfg: AppConfig = {
       composio: { apiKey: "ak_test", userId: "openmausbot_existing", sessionId: "trs_test" },
@@ -1419,7 +1453,7 @@ describe.sequential("Composio Sessions", () => {
         await expect(authorizeService(cfg, "slack", "work")).resolves.toEqual({ url: "https://connect.composio.dev/link/slack" });
         const since = calls.slice(before).filter((call) => call.method === "DELETE" || call.path.endsWith("/link"));
         expect(since.map((call) => [call.method, call.path, call.query])).toEqual([
-          ["DELETE", "/api/v3.1/connected_accounts/ca_old_work", "?revoke_on_delete=true"],
+          ["DELETE", "/api/v3.1/connected_accounts/ca_old_work", ""],
           ["POST", "/api/v3.1/tool_router/session/trs_test/link", ""],
         ]);
         expect(since[1]!.body).toEqual({ toolkit: "slack", alias: "work" });
@@ -1742,6 +1776,17 @@ describe("toolkitCategories", () => {
     expect(toolkitCategories([])).toBeUndefined();
     expect(toolkitCategories(["a", "b", "c", "d", "e"])).toHaveLength(4);
   });
+});
+
+it("hands on how long the connected-apps service asks a caller to wait", async () => {
+  setManagedBrokerAccess({ url: "https://broker.test", token: "a".repeat(64) });
+  vi.stubGlobal("fetch", async () => new Response("{}", { status: 429, headers: { "retry-after": "7" } }));
+  try {
+    await expect(relayMcp({}, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "GMAIL_FETCH_EMAILS", arguments: {} } })).resolves.toMatchObject({ status: 429, retryAfter: "7" });
+  } finally {
+    vi.unstubAllGlobals();
+    setManagedBrokerAccess(null);
+  }
 });
 
 describe("the apps' sandbox and file links at the relay", () => {

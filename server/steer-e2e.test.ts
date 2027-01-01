@@ -10,6 +10,7 @@ import { splitLaunchNote } from "./testing/launch-note.ts";
 import { withoutTurnClock } from "./testing/turn-clock-text.ts";
 import { workerPort } from "./testing/worker-port.ts";
 import { readRegistry } from "./testing/registry.ts";
+import { modificationSteerPrompt } from "./task-modification.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const FAKE_CLAUDE = join(SERVER_DIR, "testing", "fake-claude-cli.ts");
@@ -607,7 +608,7 @@ posixOnly("mid-turn steering e2e", () => {
     const imageText = `and look at this\n\n<attached-image path="${imagePath}" name="shot.png" />`;
     let second: Awaited<ReturnType<typeof api>>;
     try {
-      second = await api("POST", `/api/bots/${created.id}/messages`, { text: imageText });
+      second = await (await asPairedPerson())("POST", `/api/bots/${created.id}/messages`, { text: imageText });
     } finally {
       writeFileSync(steerFinishGate, "finish");
     }
@@ -629,7 +630,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(steerRow.uuid).toEqual(expect.any(String));
     expect(steerRow.message.content).toEqual([
       { type: "image", source: { type: "base64", media_type: "image/png", data: "[image data: 16 base64 chars]" } },
-      { type: "text", text: `and look at this\n\n<attached-file path="${imagePath}" name="shot.png" />` },
+      { type: "text", text: modificationSteerPrompt(`and look at this\n\n<attached-file path="${imagePath}" name="shot.png" />`) },
     ]);
   }, 40_000);
 
@@ -797,7 +798,7 @@ posixOnly("mid-turn steering e2e", () => {
     await waitFor(async () => (await getBot(created.id)).busy === true, "the codex turn to start");
     await waitFor(async () => codexCommandRunning(created.threadId), "the codex turn's held command");
 
-    const second = await api("POST", `/api/bots/${created.id}/messages`, { text: "and also this" });
+    const second = await (await asPairedPerson())("POST", `/api/bots/${created.id}/messages`, { text: "and also this" });
     expect(second.status).toBe(202);
     expect(second.body.steered).toBe(true);
     const steered = (await getBot(created.id)).messages.find((m: any) => m.text === "and also this");
@@ -807,7 +808,7 @@ posixOnly("mid-turn steering e2e", () => {
     const steerRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
     expect(steerRow?.params).toMatchObject({
       threadId: "codex-thread-1",
-      input: [{ type: "text", text: "and also this" }],
+      input: [{ type: "text", text: modificationSteerPrompt("and also this") }],
       expectedTurnId: "turn-1",
     });
 
@@ -912,7 +913,7 @@ posixOnly("mid-turn steering e2e", () => {
 
     const nativeRows = await nativeLog(room.threadId);
     const steerRow = nativeRows.find((row) => row.dir === "out" && row.msg?.method === "turn/steer")?.msg;
-    expect(steerRow?.params).toMatchObject({ input: [{ type: "text", text: "steer these room words" }] });
+    expect(steerRow?.params).toMatchObject({ input: [{ type: "text", text: modificationSteerPrompt("steer these room words") }] });
 
     await api("POST", `/api/groups/${room.id}/interrupt`, {});
     await waitFor(async () => (await getGroup())?.working === false, "the steered room turn to settle");
@@ -1104,7 +1105,7 @@ posixOnly("mid-turn steering e2e", () => {
     expect(steerRow.uuid).toEqual(expect.any(String));
     expect(steerRow.message.content).toEqual([
       { type: "image", source: { type: "base64", media_type: "image/png", data: "[image data: 20 base64 chars]" } },
-      { type: "text", text: `what about this one\n\n<attached-file path="${join(home, ".openmausbot", "attachments", "123e4567-e89b-42d3-a456-426614174007.png")}" name="room.png" />` },
+      { type: "text", text: modificationSteerPrompt(`what about this one\n\n<attached-file path="${join(home, ".openmausbot", "attachments", "123e4567-e89b-42d3-a456-426614174007.png")}" name="room.png" />`) },
     ]);
   }, 40_000);
 

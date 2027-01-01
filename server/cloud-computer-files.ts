@@ -10,6 +10,7 @@
 import { randomBytes } from "node:crypto";
 import { constants, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statfsSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
+import { BlockList, isIP } from "node:net";
 import { basename, dirname, isAbsolute, join, posix, relative, win32 } from "node:path";
 import { assertBoatNotDeleting, boatAccount, boatErrorMessage, boatFetch } from "./boat.ts";
 import type { AppConfig } from "./config.ts";
@@ -89,31 +90,24 @@ function land(placed: { root: string; file: string }, wanted: string): { parent:
   return { parent, target };
 }
 
+const FORBIDDEN_TRANSFER_ADDRESSES = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16],
+] as const) FORBIDDEN_TRANSFER_ADDRESSES.addSubnet(network, prefix, "ipv4");
+FORBIDDEN_TRANSFER_ADDRESSES.addAddress("100.100.100.200", "ipv4");
+for (const [network, prefix] of [
+  ["::", 96], ["::ffff:0:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
+  ["2001::", 32], ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+] as const) FORBIDDEN_TRANSFER_ADDRESSES.addSubnet(network, prefix, "ipv6");
+
 /** A transfer link is fetched by this server, so its host must never be this machine, the LAN, link-local or cloud metadata. */
 function forbiddenTransferHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (host === "localhost" || host.endsWith(".localhost") || host === "metadata.google.internal") return true;
-  const v4Forbidden = (a: number, b: number) =>
-    a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const [a, b] = v4.slice(1).map(Number);
-    return v4Forbidden(a!, b!);
-  }
-  if (host.includes(":")) {
-    const mappedDotted = /^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-    if (mappedDotted) {
-      const [a, b] = mappedDotted.slice(1).map(Number);
-      return v4Forbidden(a!, b!);
-    }
-    const mappedHex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(host);
-    if (mappedHex) {
-      const hi = Number.parseInt(mappedHex[1]!, 16);
-      return v4Forbidden(hi >> 8, hi & 0xff);
-    }
-    return host === "::1" || host === "fd00:ec2::254" || /^(fc|fd|fe[89ab])/.test(host);
-  }
-  return false;
+  const family = isIP(host);
+  if (family === 0) return false;
+  return FORBIDDEN_TRANSFER_ADDRESSES.check(host, family === 6 ? "ipv6" : "ipv4");
 }
 
 /** HTTPS, or plain HTTP only from a loopback Boat (a test fixture's), never pointed anywhere else. */

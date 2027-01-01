@@ -6,6 +6,7 @@ import type { AppConfig } from "../config.ts";
 import { createConnectCardWatch, type CardPlace } from "../host/connect-card-watch.ts";
 import { isGithubSignInCard } from "../host/github-sign-in-cards.ts";
 import { isMcpSignInCard } from "../host/mcp-sign-in-cards.ts";
+import type { SignedOutApps } from "../host/signed-out-apps.ts";
 import type { ConnectorCardData } from "../../shared/connector-card.ts";
 import type { WireMessage } from "../../shared/wire.ts";
 import { atLeast } from "../../shared/bot-access.ts";
@@ -38,6 +39,8 @@ export interface ConnectorRouteDeps {
   routineHoldsConnections(change: "added" | "removed"): void;
   /** One account of an app was removed here, or all of them. */
   accountsRemoved(app: string, accountId?: string): void;
+  /** Absent on a team's place. */
+  signedOut?: Pick<SignedOutApps, "removed" | "signingIn" | "makeRoom"> | null;
   connectionHealth: {
     added(kind: "app", slug: string, email: string | null): boolean;
     removed(kind: "app", slug: string): void;
@@ -149,6 +152,7 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       if (refused) return json(res, 403, { error: refused, code: "managed_policy" });
       const own = await deps.settingsApps.authorize(auth, m[1]!, body.alias);
       if (own) return json(res, own.status, own.body);
+      deps.signedOut?.signingIn(m[1]!);
       const started = await composio.authorizeService(cfg, m[1]!, body.alias);
       deps.routineHoldsConnections("added");
       if (deps.connectionHealth.added("app", m[1]!, auth.kind === "session" ? auth.session.email ?? null : null)) {
@@ -161,8 +165,10 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       const own = await deps.settingsApps.remove(auth, m[1]!);
       if (own) return json(res, own.status, own.body);
       const removed = await composio.removeAccount(cfg, m[1]!, m[2]!);
-      deps.accountsRemoved(m[1]!, m[2]!);
-      deps.routineHoldsConnections("removed");
+      if (!deps.signedOut?.removed(m[1]!, m[2]!)) {
+        deps.accountsRemoved(m[1]!, m[2]!);
+        deps.routineHoldsConnections("removed");
+      }
       return json(res, 200, removed);
     }
     m = path.match(/^\/api\/connectors\/([\w-]+)$/);
@@ -207,6 +213,11 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       deps.patchMessage(threadId, message.id, { connector: authorizing });
       const ownerChanges = composio.ownerChanges();
       try {
+        if (connector.signedOut && await deps.signedOut?.makeRoom(authorizing) === false) {
+          const { state } = settleCard(at, authorizing, await composio.connectionStatus(cfg, [connector.slug]));
+          return json(res, 200, { connected: Boolean(state?.connected) });
+        }
+        deps.signedOut?.signingIn(connector.slug);
         const started = await composio.authorizeService(cfg, connector.slug, alias);
         // Read only now: starting a sign-in can give a project key its first Composio user.
         const owner = composio.connectionsOwner(cfg);

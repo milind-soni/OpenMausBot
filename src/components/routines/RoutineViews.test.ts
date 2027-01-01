@@ -42,6 +42,13 @@ describe("routine list", () => {
     } finally { setLocale("en"); }
   });
 
+  it("says which app it needs is signed out, while it is on", () => {
+    const signedOut = [{ app: "gmail", name: "Gmail", at: 1 }];
+    expect(list({ routines: [{ ...routine, signedOut }] })).toContain("Gmail needs to be reconnected.");
+    expect(list({ routines: [{ ...routine, enabled: false, signedOut }] })).not.toContain("needs to be reconnected");
+    expect(list()).not.toContain("needs to be reconnected");
+  });
+
   it("says a routine may use the person's lent computer only when it opted in", () => {
     expect(list({ routines: [{ ...routine, useLentComputer: true }] })).toContain("May use your lent computer");
     expect(list()).not.toContain("May use your lent computer");

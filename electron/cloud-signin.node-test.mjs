@@ -313,6 +313,8 @@ test("a sign-in under way in the browser: the email code says so, and cancelling
 test("a sign-in request that fails is logged by its kind only: status, or the network error's code", () => {
   const network = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("unable to verify the first certificate"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }) });
   assert.equal(failureKind(network), "UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+  assert.equal(failureKind(new Error("net::ERR_CERT_AUTHORITY_INVALID")), "ERR_CERT_AUTHORITY_INVALID");
+  assert.equal(failureKind(new Error("net::ERR_FAILED for person@example.test")), "Error", "only a bare network error is named");
   assert.equal(failureKind(Object.assign(new Error("x"), { status: 403, opaque: true })), "HTTP 403 (not the Admin's own answer)");
   assert.equal(failureKind(Object.assign(new Error("x"), { status: 503, code: "unavailable" })), "HTTP 503 unavailable");
   assert.equal(failureKind(Object.assign(new Error("x"), { name: "TimeoutError" })), "TimeoutError");

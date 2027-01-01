@@ -24,8 +24,8 @@ import { newEventId, newId } from "../contracts.ts";
 import { ASK_USER_TOOL, MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../shared/ask-question.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 import { noticeFailure } from "../chat-notices.ts";
-import { OWN_LISTED_BY_HARNESS } from "./claude-prestart.ts";
-import { piToolTitle } from "./pi-mcp-servers.ts";
+import { LISTED_BY_HARNESS } from "./claude-prestart.ts";
+import { buildMcpServers, piToolTitle } from "./pi-mcp-servers.ts";
 import { piHttpProxy, withOwnPiAgentDir } from "./pi-agent-dir.ts";
 import { connectsItself } from "../mcp-gate-config.ts";
 import { piModelId } from "./pi-model-id.ts";
@@ -53,6 +53,10 @@ const PI_AGENT_END_GRACE_MS = 60_000;
 const PI_SESSION_SLOW_MS = 20_000;
 /** How long a process started ahead may take to start up before it is given up. */
 const PRESTART_OPEN_MS = 30_000;
+
+/** Whether the turn mounts a server whose tools the harness lists. This computer's tools come from its own driver. */
+const listedByHarness = (turn: SendTurnInput): boolean => Object.keys(buildMcpServers(turn) ?? {})
+  .some((name) => LISTED_BY_HARNESS.has(name) && !(name === "computer" && turn.integrations?.localComputer?.scope === "local-computer"));
 
 /** Why a process ended before it took the turn's prompt, from pi's own error line (an unknown model, an unreadable
  * session) when it wrote one. */
@@ -614,8 +618,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
      * missing), nor one with a tool selection. */
     const prestartTurn = async (turn: SendTurnInput, waitMs: number): Promise<boolean> => {
       const { threadId } = turn;
-      const mounted = Object.keys(turn.integrations ?? {}).filter((name) => turn.integrations?.[name as keyof typeof turn.integrations] !== undefined);
-      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || mounted.some((name) => OWN_LISTED_BY_HARNESS.has(name))) return false;
+      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || listedByHarness(turn)) return false;
       const launch = launchFor(turn, undefined);
       const proc = launch.spawn();
       proc.spare = { at: Date.now(), ms: waitMs };

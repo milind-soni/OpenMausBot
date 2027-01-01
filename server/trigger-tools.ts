@@ -90,6 +90,8 @@ function agentScript(routine: Routine, full: boolean, botId?: string) {
   return { script: { uses: routine.script.uses, ...(full ? scriptSource(routine.script, botId) : {}), lastRun } };
 }
 
+const askToReconnect = (app: string) => `${app} needs to be reconnected; ask the person to reconnect it in Connected apps.`;
+
 export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string, full = false) {
   return {
     id: routine.id,
@@ -110,6 +112,7 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     ...(routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
     schedule: agentSchedule(routine.schedule, routine.resetWarning),
     nextRunAt: timestamp(routine.nextRunAt),
+    ...(routine.signedOut?.length ? { problem: routine.signedOut.map(({ name }) => askToReconnect(name)).join(" ") } : {}),
     ...agentScript(routine, full, botId),
     latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
@@ -134,9 +137,9 @@ export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun, bo
 }
 
 export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, botId?: string) {
-  const problem = trigger.problem?.kind === "reconnect"
-    ? `${trigger.appName} needs to be reconnected; ask the person to reconnect it in Connected apps.`
-    : trigger.problem?.text;
+  const problem = trigger.problem?.kind !== "reconnect" ? trigger.problem?.text
+    : trigger.problem.chooseAccount ? `The ${trigger.appName} account it used is not connected any more. Ask the person which other account to use, then change this trigger's account.`
+      : askToReconnect(trigger.appName);
   const skipped = trigger.skipped ? trigger.skipped.dailyLimit + trigger.skipped.queueFull + trigger.skipped.expired + trigger.skipped.tooMany : 0;
   return {
     id: trigger.id, ...(trigger.automationId ? { automation_id: trigger.automationId } : {}),
@@ -223,7 +226,7 @@ const triggerRequestSchema = z.union([
 ]);
 
 const WEBHOOK_FIELDS = new Set(["name", "instructions", "runOn", "eventTypes", "payloadFilter", "sameConversation"]);
-const APP_FIELDS = new Set(["name", "instructions", "runOn", "filter", "config", "sameConversation"]);
+const APP_FIELDS = new Set(["name", "instructions", "runOn", "account", "filter", "config", "sameConversation"]);
 
 export type ParsedTriggerRequest =
   | { ok: false; error: string }
@@ -249,13 +252,13 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
   const changes = asked && kind !== "webhook" && payloadFilter === null ? rest : asked;
   if (kind === "app") {
     const misplaced = changes && Object.keys(changes).find((key) => !APP_FIELDS.has(key));
-    if (misplaced) return { ok: false, error: `An app-event trigger has no ${misplaced} to change. Change name, instructions, run_on, filter, event_config or same_conversation; to watch another app, event or account, delete it and create a new one.` };
+    if (misplaced) return { ok: false, error: `An app-event trigger has no ${misplaced} to change. Change name, instructions, run_on, account, filter, event_config or same_conversation; to watch another app or event, delete it and create a new one.` };
     return { ok: true, kind: "app", forBotId: request.forBotId, watchAppCannot: request.watchAppCannot, operation: { action: request.action, triggerId: request.triggerId, ...(changes ? { changes } : {}) } };
   }
   if (kind === "schedule") {
     if (changes && "eventTypes" in changes) return { ok: false, error: "webhook_event_types applies only to webhook triggers" };
     if (changes && "payloadFilter" in changes) return { ok: false, error: "webhook_payload_filter applies only to webhook triggers" };
-    if (changes && ("filter" in changes || "config" in changes)) return { ok: false, error: "filter and event_config apply only to app-event triggers" };
+    if (changes && ("account" in changes || "filter" in changes || "config" in changes)) return { ok: false, error: "account, filter and event_config apply only to app-event triggers" };
     return { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: request.action, routineId: request.triggerId, ...(changes ? { changes } : {}) } };
   }
   const misplaced = changes && Object.keys(changes).find((key) => !WEBHOOK_FIELDS.has(key));

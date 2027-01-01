@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createBotPatchQueue, type BotUpdatePatch } from "./bot-patch-queue";
+import { createBotPatchQueue, taskRoutingSaved, type BotUpdatePatch } from "./bot-patch-queue";
 import type { Bot, BotAnnouncement } from "./store";
 
 const bot = (overrides: Partial<Bot> = {}): Bot => ({
@@ -499,4 +499,12 @@ describe("bot patch queue", () => {
     await queue.flush("bot-1");
     expect(sent).toEqual([{ title: "still saves" }]);
   });
+});
+
+it("blocks a send if clearing the advanced tier did not save", () => {
+  const expected = bot({ taskRouting: true, taskRoutingTiers: {} });
+  const previous = bot({ taskRouting: true, taskRoutingTiers: { advanced: expected.modelSelection } });
+  expect(taskRoutingSaved(previous, expected)).toBe(false);
+  expect(taskRoutingSaved(bot({ taskRouting: true }), expected)).toBe(true);
+  expect(taskRoutingSaved(bot(), expected)).toBe(false);
 });

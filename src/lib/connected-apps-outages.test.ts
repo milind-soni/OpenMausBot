@@ -60,3 +60,31 @@ describe("connected app refresh failures", () => {
     ]);
   });
 });
+
+describe("what the Apps panel gives back", () => {
+  it("does not make an old list young again", async () => {
+    vi.useFakeTimers();
+    const { rememberConnectorStatus, preloadConnectedApps, connectorStatusMemory } = await import("./connected-apps");
+    fixture.api.mockResolvedValueOnce({ services: old }).mockResolvedValueOnce({ services: current });
+    await preloadConnectedApps();
+    vi.advanceTimersByTime(31_000);
+    rememberConnectorStatus(connectorStatusMemory()!.services, true);
+    expect(await preloadConnectedApps()).toEqual({ services: current, authoritative: true });
+    vi.useRealTimers();
+  });
+});
+
+describe("who shows the connected apps", () => {
+  it("hears of each full read, not of an answer from memory, until it stops", async () => {
+    const { onConnectedAppsRead, preloadConnectedApps } = await import("./connected-apps");
+    fixture.api.mockResolvedValue({ services: current });
+    const reader = vi.fn();
+    const stop = onConnectedAppsRead(reader);
+    await preloadConnectedApps();
+    await preloadConnectedApps();
+    expect(reader).toHaveBeenCalledTimes(1);
+    stop();
+    await preloadConnectedApps(true);
+    expect(reader).toHaveBeenCalledTimes(1);
+  });
+});

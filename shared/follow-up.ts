@@ -14,7 +14,8 @@ export function parseFollowUp(value: unknown): FollowUp | null | undefined {
   return FOLLOW_UPS.find((followUp) => followUp === value) ?? null;
 }
 
-/** null: nothing is running, so it is an ordinary send. A turn that cannot take steering input always queues. */
+/** null: nothing is running, so it is an ordinary send. Steering is the default even when the engine cannot take the
+ * words mid-turn: the server then carries them into the continuation as a modification of the task in progress. */
 export function resolveFollowUp(input: {
   running: boolean;
   /** Ctrl/⌘ held with the send key, or with the click. */
@@ -23,15 +24,14 @@ export function resolveFollowUp(input: {
   canSteer: boolean;
 }): FollowUp | null {
   if (!input.running) return null;
-  if (!input.canSteer) return "queue";
   const preferred = input.preferred ?? DEFAULT_FOLLOW_UP;
   if (input.alternate) return preferred === "queue" ? "steer" : "queue";
   return preferred;
 }
 
-/** The send menu while a turn runs: what Enter does first, then the other one where the turn can be steered, then restart. */
-export function followUpChoices(preferred: FollowUpDefault, canSteer: boolean): FollowUp[] {
-  const first = resolveFollowUp({ running: true, alternate: false, preferred, canSteer })!;
-  const other = resolveFollowUp({ running: true, alternate: true, preferred, canSteer })!;
+/** The send menu while a turn runs: what Enter does first, then the other one, then restart. */
+export function followUpChoices(preferred: FollowUpDefault, _canSteer: boolean): FollowUp[] {
+  const first = resolveFollowUp({ running: true, alternate: false, preferred, canSteer: true })!;
+  const other = resolveFollowUp({ running: true, alternate: true, preferred, canSteer: true })!;
   return [...new Set<FollowUp>([first, other, "restart"])];
 }

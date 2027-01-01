@@ -78,9 +78,15 @@ export function movedOf(dataDir: string, botId: string, present?: ReadonlySet<st
     } catch {}
   }
   const gone = present ? [...new Set([...came.keys(), ...left.keys()])].filter((path) => !present.has(path)) : [];
-  for (const path of gone) { came.delete(path); left.delete(path); }
-  if (lines.length > 2 * (came.size + left.size) + SPARE_LINES) {
+  if (lines.length > 2 * (came.size + left.size - gone.length) + SPARE_LINES) {
+    const spellings = new Set(Array.from(present ?? [], (path) => path.normalize("NFC").toLowerCase()));
+    for (const path of gone) {
+      if (spellings.has(path.normalize("NFC").toLowerCase())) continue;
+      came.delete(path);
+      left.delete(path);
+    }
     try { writeFileAtomic(fileOf(dataDir, botId), whole({ came, left }), { mode: 0o600 }); } catch {}
   }
+  for (const path of gone) { came.delete(path); left.delete(path); }
   return { came, left, gone };
 }

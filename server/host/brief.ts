@@ -305,7 +305,7 @@ export function createBrief(deps: BriefDeps) {
       const app = one.app === "gmail" ? "Gmail" : one.app === "outlook" ? "Outlook" : "Google Calendar";
       // Several accounts connected: the newest was read and refused, so Connected apps is where to look, not a later try.
       const connectedApps = one.signedOut || one.severalAccounts === true;
-      return { key: `trouble:${one.app}`, text: w.couldNotRead(app), note: connectedApps ? w.reconnect(app) : w.tryAgainSoon,
+      return { key: `trouble:${one.app}`, ...(one.ended ? { told: true as const } : {}), text: w.couldNotRead(app), note: connectedApps ? w.reconnect(app) : w.tryAgainSoon,
         said: { text: words("brief.row.cantRead", { app }), note: connectedApps ? words("brief.row.reconnectIn", { app }) : words("brief.row.tryAgainSoon") } };
     });
     const unfencedRows: NeedRow[] = !unfenced ? []
@@ -333,7 +333,7 @@ export function createBrief(deps: BriefDeps) {
   /** The rows a person would be told about: a new one among them is worth one notification. */
   const signature = (built: BriefFacts): string[] => [
     ...(built.decisions ?? []).map(row=>`decision:${row.id}:${row.version}`),
-    ...built.needs.map((row) => `need:${row.key}`),
+    ...built.needs.filter((row) => !row.told).map((row) => `need:${row.key}`),
     ...built.emails.map((email) => `email:${email.messageId}`),
   ];
 
@@ -371,7 +371,7 @@ export function createBrief(deps: BriefDeps) {
       const threadId = existing?.card.threadId ?? home(bot);
       if (!threadId) return null;
       const built = facts(bot,threadId);
-      const needsPerson = !!built.decisions?.length || built.needs.length > 0 || built.emails.length > 0;
+      const needsPerson = !!built.decisions?.length || built.needs.some((row) => !row.told) || built.emails.length > 0;
       const worth = needsPerson || !!built.weekly?.length || (built.meetings?.length ?? 0) > 0 || Boolean(built.overnight);
       if (!existing && !(options.create ? worth : needsPerson)) return null;
       if (deps.threadBusy(bot.id, threadId)) {

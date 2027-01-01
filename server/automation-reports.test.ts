@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ROUTINE_HANDOFF_WAIT, type RoutineRunReport } from "../shared/routines.ts";
+import { ROUTINE_HANDOFF_WAIT, ROUTINE_PERSON_WAIT, type RoutineRunReport } from "../shared/routines.ts";
 import "./server-line-packs.ts";
 import { clipRunOutput } from "./routine-lines.ts";
 import { automationContextText, createAutomationReports, newestAutomationLines, readRunReply, recoveredText, routineRunNeedsReview, routineRunPushLine } from "./automation-reports.ts";
@@ -63,6 +63,7 @@ describe("routineRunNeedsReview", () => {
     expect(routineRunNeedsReview({ status: "missed" })).toBe(true);
     expect(routineRunNeedsReview({ status: "waiting", attention: "Approve: Bash" })).toBe(true);
     expect(routineRunNeedsReview({ status: "waiting", attention: ROUTINE_HANDOFF_WAIT })).toBe(false);
+    expect(routineRunNeedsReview({ status: "waiting", attention: ROUTINE_PERSON_WAIT })).toBe(true);
     expect(routineRunNeedsReview({ status: "running" })).toBe(false);
     expect(routineRunNeedsReview({ status: "completed", output: clipRunOutput(`${"Long report. ".repeat(300)}\nNEEDS INPUT: Send it?`, 2_000) })).toBe(true);
     // The source chat is synced from the stored output alone: a closing question over half of it, or over all of it, still counts.

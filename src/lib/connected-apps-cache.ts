@@ -37,12 +37,14 @@ function parseConnectorStatus(value: unknown): ConnectorStatus | null {
         !isRecord(account) ||
         typeof account.id !== "string" ||
         typeof account.status !== "string" ||
-        (account.alias !== undefined && typeof account.alias !== "string")
+        (account.alias !== undefined && typeof account.alias !== "string") ||
+        (account.name !== undefined && typeof account.name !== "string")
       ) return null;
       return {
         id: account.id,
         status: account.status,
         ...(account.alias === undefined ? {} : { alias: account.alias }),
+        ...(account.name === undefined ? {} : { name: account.name }),
       };
     });
     if (accounts.some((account) => account === null)) return null;
@@ -76,6 +78,14 @@ export function writeCachedInventory(
 ): void {
   try {
     store(explicit)?.setItem(CONNECTED_APPS_CACHE_KEY, JSON.stringify({ at: now, services }));
+  } catch {
+  }
+}
+
+/** Nobody is signed in on this browser: the list says whose accounts are connected, by address or login. */
+export function forgetCachedInventory(explicit?: Storage): void {
+  try {
+    store(explicit)?.removeItem(CONNECTED_APPS_CACHE_KEY);
   } catch {
   }
 }

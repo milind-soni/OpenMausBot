@@ -87,7 +87,7 @@ export function QueuedComposerMessages({
   oneThreadPerBot = false,
   onSeePlans,
 }: {
-  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason }>;
+  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason; modification?: true }>;
   /** Those Steer takes, when some keep waiting. */
   steerable?: ReadonlyArray<{ queueId: string }>;
   oneThreadPerBot?: boolean;
@@ -138,6 +138,9 @@ export function QueuedComposerMessages({
       aria-live="polite"
     >
       {held && <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.roomHeld")}</p>}
+      {items.some((item) => item.modification) && (
+        <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.modification")}</p>
+      )}
       {items.some((item) => item.reason === "group-turn") && (
         <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.groupTurn")}</p>
       )}

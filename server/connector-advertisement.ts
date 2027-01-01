@@ -141,6 +141,22 @@ const FIND_PARAMETER = {
     + "Searches every app that can be connected and lists their slugs. Use it when you are not sure of an app's exact slug.",
 };
 
+function withAccountAliases(properties: Record<string, unknown>) {
+  const toolkits = properties.toolkits;
+  if (!toolkits || typeof toolkits !== "object" || !("type" in toolkits) || toolkits.type !== "array" || !("items" in toolkits)) return properties;
+  const slug = toolkits.items;
+  if (!slug || typeof slug !== "object" || !("type" in slug) || slug.type !== "string") return properties;
+  const named = {
+    type: "object",
+    properties: {
+      name: slug,
+      alias: { type: "string", minLength: 1, maxLength: 64, description: "A short name for the account to connect, e.g. work." },
+    },
+    required: ["name", "alias"],
+  };
+  return { ...properties, toolkits: { ...toolkits, items: { anyOf: [slug, named] } } };
+}
+
 /** COMPOSIO_MANAGE_CONNECTIONS as OpenMausBot's connection cards read it: Composio's schema has no auth config id and no
  * search, and a search names no toolkits. */
 export function withConnectionParameters(frame: Record<string, unknown>): Record<string, unknown> {
@@ -154,10 +170,12 @@ export function withConnectionParameters(frame: Record<string, unknown>): Record
     if (typeof name !== "string" || !name.endsWith("_MANAGE_CONNECTIONS")) return tool;
     if (!inputSchema || typeof inputSchema !== "object" || Array.isArray(inputSchema)) return tool;
     const { properties, required } = inputSchema as { properties?: unknown; required?: unknown };
-    if (!properties || typeof properties !== "object" || Array.isArray(properties) || "auth_config_id" in properties) return tool;
+    if (!properties || typeof properties !== "object" || Array.isArray(properties)) return tool;
+    const fields = withAccountAliases(properties as Record<string, unknown>);
+    if ("auth_config_id" in properties) return { ...tool, inputSchema: { ...inputSchema, properties: fields } };
     const stillRequired = Array.isArray(required) ? required.filter((key) => key !== "toolkits") : undefined;
     const { required: _required, ...rest } = inputSchema as Record<string, unknown>;
-    return { ...tool, inputSchema: { ...rest, properties: { ...properties, auth_config_id: AUTH_CONFIG_PARAMETER, find: FIND_PARAMETER }, ...(stillRequired?.length ? { required: stillRequired } : {}) } };
+    return { ...tool, inputSchema: { ...rest, properties: { ...fields, auth_config_id: AUTH_CONFIG_PARAMETER, find: FIND_PARAMETER }, ...(stillRequired?.length ? { required: stillRequired } : {}) } };
   });
   return { ...frame, result: { ...(result as Record<string, unknown>), tools: withParameters } };
 }
