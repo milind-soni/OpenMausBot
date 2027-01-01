@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { accountSignedOut, accountWorks, revokesOnDelete } from "./connector-accounts.ts";
+import { accountTitle } from "./connector-account-link.ts";
+import { accountSignedOut, accountWorks, nameInApp, revokesOnDelete } from "./connector-accounts.ts";
 
 const account = (id: string, slug: string, status = "ACTIVE") => ({ id, status, toolkit: { slug } });
 
@@ -13,6 +14,27 @@ describe("a connected account's status", () => {
   it("is signed out only on a status that says so", () => {
     expect(["EXPIRED", "REVOKED", "INACTIVE", "FAILED"].every(accountSignedOut)).toBe(true);
     expect(["ACTIVE", "INITIATED", "INITIALIZING", "PENDING", "UNKNOWN", "", undefined].some(accountSignedOut)).toBe(false);
+  });
+});
+
+describe("how a connected account is called", () => {
+  const name = "ada@example.com";
+
+  it("is its label, else its name in the app, else its id, and never a label that only made it unique", () => {
+    const retry = "omb-retry-7c1f0d52-0b1e-4c56-9a53-0e8f6a1f1c11";
+    expect([{ alias: "Work", name }, { alias: " ", name }, { alias: retry, name }, { name }, { alias: "Work" }, { alias: retry }, {}].map((one) => accountTitle({ id: "ca_1", ...one }, [])))
+      .toEqual(["Work", name, name, name, "Work", "ca_1", "ca_1"]);
+  });
+
+  it("has its id beside its name where the app has another account: that is what a bot calls it", () => {
+    const accounts = [{ id: "ca_1", name }, { id: "ca_2", name: "grace@example.com" }, { id: "ca_3", alias: "Work", name }, { id: "ca_4" }];
+    expect(accounts.map((account) => accountTitle(account, accounts))).toEqual([`${name} (ca_1)`, "grace@example.com (ca_2)", "Work", "ca_4"]);
+    expect(accountTitle(accounts[0]!, accounts.slice(0, 1))).toBe(name);
+  });
+
+  it("is a single readable line of at most 200 characters", () => {
+    expect(["ada@example.com", "  Ada  ", "Zoë 👩‍💻 Ltd.", "a".repeat(200)].map(nameInApp)).toEqual(["ada@example.com", "Ada", "Zoë 👩‍💻 Ltd.", "a".repeat(200)]);
+    for (const none of [undefined, "", "  ", "a\nb", "a\u0000b", "a\u2028b", "a\u001b[31mb", "\u200b", "\u200b \u2060", "a".repeat(201)]) expect(nameInApp(none)).toBeUndefined();
   });
 });
 

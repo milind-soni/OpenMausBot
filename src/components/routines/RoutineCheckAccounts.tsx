@@ -7,6 +7,7 @@ import { preloadConnectedApps } from "@/lib/connected-apps";
 import type { ConnectorStatus } from "@/lib/connector-status";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
+import { accountTitle } from "../../../shared/connector-account-link";
 import { accountLimit, type ConnectorScopes } from "../../../shared/connector-scopes";
 import type { RoutineCheck, RoutineCheckAccounts, RoutineCheckApp } from "../../../shared/routines";
 import { Select } from "../Select";
@@ -35,10 +36,10 @@ export function checkAccountRows(checks: readonly RoutineCheck[], services: Reco
     const usable = accounts.filter((account) => ACTIVE.test(account.status) && (!allowed || allowed.includes(account.id)));
     const chosen = value[app];
     if (usable.length < 2 && chosen === undefined) return [];
-    const options = usable.map((account) => ({ id: account.id, label: account.alias ?? account.id }));
+    const options = usable.map((account) => ({ id: account.id, label: accountTitle(account, accounts) }));
     if (chosen !== undefined && !usable.some((account) => account.id === chosen)) {
       const known = accounts.find((account) => account.id === chosen);
-      options.push({ id: chosen, label: t("routines.accounts.unavailable", { account: known?.alias ?? chosen }) });
+      options.push({ id: chosen, label: t("routines.accounts.unavailable", { account: known ? accountTitle(known, accounts) : chosen }) });
     }
     return [{ app, label, options }];
   });

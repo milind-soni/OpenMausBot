@@ -14,6 +14,7 @@ import { FailedLine } from "../team/TeamPageRow";
 import { suggestedName } from "../WebhookTrigger";
 import { useAccountChoices } from "./account-choices";
 import { useStoreDispatch } from "@/state/store-select";
+import { accountTitle } from "../../../shared/connector-account-link";
 
 const FIELD = "w-full rounded-xl border border-hairline/60 bg-panel px-3.5 py-2.5 text-[13px] text-ink outline-none placeholder:text-ink-tertiary focus:border-accent/70";
 const LABEL = "mb-1.5 block text-[12px] font-medium text-ink-secondary";
@@ -93,7 +94,7 @@ export function AppEventEditor({ trigger, bots, initialBotId, onClose, onSaved }
       <span className={LABEL}>{t("automations.editor.appEvent.account")}</span>
       <Select value={account || trigger?.accountId || ""} onChange={(change) => setAccount(change.target.value)} aria-label={t("automations.editor.appEvent.account")} className="w-full">
         {!trigger && <option value="" />}
-        {accounts.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.alias ?? candidate.id}</option>)}
+        {accounts.map((candidate) => <option key={candidate.id} value={candidate.id}>{accountTitle(candidate, accounts)}</option>)}
       </Select>
     </label>
   );

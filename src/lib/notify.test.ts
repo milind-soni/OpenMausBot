@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const sounds = vi.hoisted(() => ({ enabled: true, finished: true, reports: true }));
+const sounds = vi.hoisted(() => ({ enabled: true, finished: true, reports: true, changed: null as (() => void) | null }));
 vi.mock("./notification-preferences", () => ({
   notificationSoundsEnabled: () => sounds.enabled,
   finishedNotificationsEnabled: () => sounds.finished,
   reportNotificationsEnabled: () => sounds.reports,
+  subscribeNotificationPreferences: (listener: () => void) => { sounds.changed = listener; return () => { sounds.changed = null; }; },
 }));
 
 import { setLocale } from "./i18n";
@@ -12,6 +13,7 @@ import {
   personOfNotice,
   requestNotificationPermission,
   setNotificationPlace,
+  shareNotificationChoices,
   showDirectNotification,
   showNotification,
   type NotifyFrame,
@@ -353,6 +355,27 @@ describe("on the desktop app, where main shows the banner so its click outlives 
     expect(notices).toHaveLength(1);
     notices[0]!.onclick!();
     expect(onOpen).toHaveBeenCalledWith({ botId: "bot-1", threadId: "thread-1" });
+  });
+});
+
+describe("this device's switches, for what main shows with no window open", () => {
+  it("reach main now and at each change, until the page lets go", () => {
+    const keepChoices = vi.fn(async () => {});
+    vi.stubGlobal("window", { ogb: { desktopNotifications: { keepChoices } } });
+    const stop = shareNotificationChoices();
+    expect(keepChoices).toHaveBeenLastCalledWith({ sounds: true, finished: true, reports: true });
+    sounds.enabled = sounds.reports = false;
+    sounds.changed?.();
+    expect(keepChoices).toHaveBeenLastCalledWith({ sounds: false, finished: true, reports: false });
+    stop();
+    expect(sounds.changed).toBeNull();
+  });
+
+  it("stay with the page in a browser and in an older app", () => {
+    vi.stubGlobal("window", {});
+    expect(() => shareNotificationChoices()()).not.toThrow();
+    vi.stubGlobal("window", { ogb: { desktopNotifications: { show: vi.fn() } } });
+    expect(() => shareNotificationChoices()()).not.toThrow();
   });
 });
 

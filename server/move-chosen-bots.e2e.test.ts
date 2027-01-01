@@ -37,7 +37,7 @@ it("the chosen bot goes with its chats and routine; the other keeps answering he
   const daily = (made.routine ?? made).id as string;
   const room = (await fx.local("POST", "/api/groups", { name: "Launch", memberIds: [go.id, stay.id] })).body;
   const roomId = (room.group ?? room).id as string;
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
 
   expect(await fx.call("cloud-send:bot-move-state", "local")).toEqual({ available: true, moving: [] });
   expect(() => fx.call("cloud-send:bot-move-state", "cloud")).toThrow(/only available on this computer's page/u);
@@ -77,6 +77,8 @@ it("the chosen bot goes with its chats and routine; the other keeps answering he
 it("Move everything later carries the rest, without touching the bots that already live on My Cloud", async () => {
   const before = (await listed(fx.local)).filter((bot) => bot.movedTo?.state === "moved").map((bot) => bot.id);
   expect(before.length).toBeGreaterThan(0);
+  expect(() => fx.call("cloud-send:move-everything", "local"), "an account that may move single bots only").toThrow("This computer has no My Cloud to keep its bots from.");
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   await fx.call("cloud-send:move-everything", "local");
   const journal = () => (existsSync(fx.journalFile) ? JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null : null);
   await expect.poll(async () => { await fx.oneHome.kick(); return journal()?.phase; }, { timeout: 200_000, interval: 500 }).toBe("done");

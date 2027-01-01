@@ -43,6 +43,24 @@ describe("a Chief switching library skills for a teammate", () => {
     expect(teammateLibrarySkill(bot("standin", { home: { place: "p", placeName: "P", botId: "x" } }), "brief", undefined)).toBeUndefined();
   });
 
+  it("lets a Chief toggle an approved learned skill only for its assigned teammate", () => {
+    add("brief", { source: "learn:thread" });
+    const ada = bot("ada", { assignedSkills: ["brief"] });
+    const bea = bot("bea", { assignedSkills: ["brief"] });
+    const fixed = { kind: "fixed", enabled: true, text: null } as const;
+    const before = teammateLibrarySkill(ada, "brief", fixed);
+    expect(skillSwitchTarget("brief", "disable", before)).not.toHaveProperty("error");
+    expect(skillSwitchTarget("brief", "delete", before)).toHaveProperty("error");
+    turnTeammateLibrarySkill(ada, "brief", false);
+    expect([has(ada, "brief"), has(bea, "brief")]).toEqual([false, true]);
+    expect(ada.assignedSkills).toEqual(["brief"]);
+    const off = teammateLibrarySkill(ada, "brief", undefined);
+    expect(skillSwitchTarget("brief", "enable", off)).not.toHaveProperty("error");
+    turnTeammateLibrarySkill(ada, "brief", true);
+    expect(has(ada, "brief")).toBe(true);
+    expect(teammateLibrarySkill(bot("cy"), "brief", fixed)).toBe(fixed);
+  });
+
   it("turns a skill on and off apart from the person's choices, and turning it back leaves nothing behind", () => {
     add("brief");
     add("standup");

@@ -95,6 +95,39 @@ test("a sign-in is not known yet while it is read, signs in or can't be checked,
   for (const state of [{ status: "signed-out" }, { status: "reauth-required", account }, { status: "connected", account }]) assert.equal(accountUnknown(state), false, JSON.stringify(state));
 });
 
+test("an account that may move single bots only: one bot can go, and nothing asks about, starts or shows the move of everything", async () => {
+  const CLOUD = "https://omb-t-1.fly.dev", folder = mkdtempSync(join(tmpdir(), "omb-single-bots-"));
+  const launch = (allowed) => {
+    const handlers = new Map(), froze = [], reported = [];
+    let kept = null;
+    const main = installOneHome({
+      ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) }, cloudPage: (event) => event.page ?? null, server: () => null, home: () => ({ origin: CLOUD, grant: async () => ({ origin: CLOUD, code: "x" }) }),
+      cookieFetch: async () => json({}, 401), reconnect: async () => false, power: { asleep: () => false }, file: () => join(folder, "cloud-send.json"), window: () => null, localOrigin: () => "http://127.0.0.1:4100",
+      fetch: async () => json({}, 404), localRequest: async (route, init) => { if (route.startsWith("/api/move/freeze") && init?.method && init.method !== "GET") froze.push(route); return route === "/api/bots?messages=0" ? json({ bots: [{ id: "b0", name: "Rover" }] }) : json({ frozen: false }); },
+      account: () => ({ state: () => ({ status: "connected", account: { id: "acct-1", email: "person@example.test" }, entitlement: { plan: "pro", tier: "personal", status: "active" }, machine: { status: "ready", origin: CLOUD, ...allowed } }),
+        pairHome: async () => { throw new Error("not in this test"); }, reportMove: async (move) => { reported.push(move); return true; } }),
+      journalFile: () => join(folder, "one-home.json"), tempRoot: () => folder, journal: { read: () => kept, write: (value) => { kept = value; } }, keep: { read: () => null, write: () => {} }, chooses: true,
+    });
+    return { main, ask: (channel, ...args) => handlers.get(channel)({ page: "local" }, ...args), seen: () => ({ kept, froze, reported }) };
+  };
+  const single = launch({ botMoves: true }), none = launch({}), both = launch({ moves: true, botMoves: true });
+  try {
+    for (const { main, ask, seen } of [single, none]) {
+      await main.kick();
+      await main.kick();
+      assert.equal(ask("cloud-send:notice").move ?? null, null, "no choice, line or status of the move of everything");
+      assert.deepEqual(ask("one-home:keep"), { shown: false, on: false, moved: false, coming: false });
+      assert.throws(() => ask("cloud-send:move-everything"), { message: "This computer has no My Cloud to keep its bots from." });
+      assert.equal(main.keep.takesAll(), false);
+      await main.kick();
+      assert.deepEqual(seen(), { kept: null, froze: [], reported: [] }, "with one bot everything would have started by itself: it didn't");
+    }
+    assert.deepEqual([single, none, both].map(({ ask }) => ask("cloud-send:bot-move-state").available), [true, false, true]);
+    await both.main.kick();
+    assert.equal(both.seen().kept?.phase, "copy", "with `moves` it starts as before");
+  } finally { for (const { main } of [single, none, both]) main.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
 test("My Cloud is offered to someone who can get one of their own, signed in or not, and to nobody else", () => {
   const free = { status: "connected", account: { id: "a1", email: "person@example.test" }, entitlement: { plan: "free", status: "inactive" }, clouds: [] };
   const pro = { ...free, entitlement: { plan: "pro", tier: "personal", status: "active" } };

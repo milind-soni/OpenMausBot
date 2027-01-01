@@ -188,12 +188,12 @@ describe("one automation", () => {
   it("lets an admin move an app's automation to another account when its own isn't connected any more", async () => {
     const trigger = { id: "replies", name: "replies", botId: "triage", prompt: "do replies", enabled: true, app: "gmail", appName: "Gmail", event: "GMAIL_NEW_MESSAGE", eventName: "New message", accountId: "ca_1", accountLabel: "sales", problem: { kind: "reconnect", at: 1, chooseAccount: true } } as AppTrigger;
     applyAppTriggerSnapshot({ triggers: [trigger], attempts: [], service: { available: true, changesAccount: true } });
-    f.api.mockImplementation(async (path: string) => (path.startsWith("/api/app-triggers/events") ? { apps: [{ app: "gmail", name: "Gmail", accounts: [{ id: "ca_2", alias: "support" }], events: [] }], notConnected: [] } : { trigger }));
+    f.api.mockImplementation(async (path: string) => (path.startsWith("/api/app-triggers/events") ? { apps: [{ app: "gmail", name: "Gmail", accounts: ["ca_2", "ca_3"].map((id) => ({ id, name: "help@acme.com" })), events: [] }], notConnected: [] } : { trigger }));
     f.admin = true;
     await open(auto("replies", { kind: "app", schedule: undefined, appTrigger: trigger }));
     expect(sheet()!.querySelector("[data-automation-reason]")!.textContent).toContain("Choose another one.");
     const picker = sheet()!.querySelector('[data-select-trigger][aria-label="Account"]');
-    expect([...selectBehind(picker)!.options].map((option) => option.textContent)).toEqual(["sales (not available)", "support"]);
+    expect([...selectBehind(picker)!.options].map((option) => option.textContent)).toEqual(["sales (not available)", "help@acme.com (ca_2)", "help@acme.com (ca_3)"]);
     await pickOption(picker!, "ca_2");
     await submit();
     expect(wrote()).toEqual([["PATCH", "/api/app-triggers/replies", { account: "ca_2" }]]);

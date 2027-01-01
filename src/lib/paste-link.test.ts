@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { insertKeepingUndo, isWebLink, linkOverSelection, pastedWebLink } from "./paste-link";
 
@@ -38,6 +39,15 @@ describe("pastedWebLink", () => {
 describe("linkOverSelection", () => {
   it("makes the selection the label of a Markdown link", () => {
     expect(linkOverSelection("project brief", "https://example.com/brief")).toBe("[project brief](https://example.com/brief)");
+  });
+
+  it.each([
+    "https://example.com/docs/AT&amp;T?q=one&lang=en",
+    "https://example.com/a&#35;b",
+    "https://example.com/path\\",
+  ])("keeps the pasted destination after Markdown parsing: %s", (url) => {
+    const markdown = linkOverSelection("notes", url)!;
+    expect(fromMarkdown(markdown).children).toMatchObject([{ type: "paragraph", children: [{ type: "link", url }] }]);
   });
 
   it("trims the pasted address", () => {

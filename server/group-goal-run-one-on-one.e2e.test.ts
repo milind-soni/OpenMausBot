@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { removeTempDir, waitForExit } from "./testing/cleanup.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { freePortBlock } from "./testing/ports.ts";
+import { openSse } from "./testing/sse.ts";
 
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(SERVER_DIR, "..");
@@ -98,6 +99,11 @@ beforeAll(async () => {
         FAKE_CLAUDE_REPLIES: JSON.stringify([`Coder finished it.
 ${envelope({ status: "completed", detail: "Done." })}`]),
       }),
+      writer: fixture("writer", {
+        FAKE_CLAUDE_MODE: "happy",
+        FAKE_CLAUDE_STREAM_CADENCE: "20:5",
+        FAKE_CLAUDE_REPLIES: JSON.stringify([`Written up.\n${envelope({ status: "completed", detail: "Done." })}`]),
+      }),
       routine: fixture("routine", {
         FAKE_CLAUDE_MODE: "happy",
         FAKE_CLAUDE_REPLIES: JSON.stringify([`Reviewed.\n${envelope({ status: "completed", detail: "Scheduled review done." })}`]),
@@ -170,6 +176,24 @@ describe("one-on-one goal runs (a room of one)", () => {
     expect(retried.status).toBe(202);
     expect(retried.body.message.id).toBe(sent.body.message.id);
     expect((await messagesIn(bot.threadId)).filter((message) => message.kind === "goal.run")).toHaveLength(1);
+  });
+
+  it("tells a client that the goal's turn is alive while its words are held back", async () => {
+    const bot = await newBot("Writer", "writer");
+    const stream = await openSse(`${base}/api/events`);
+    try {
+      expect((await sendGoal(bot, "Write it up")).status).toBe(202);
+      const ofTurn = (frame: any) => frame.kind === "runtime" && frame.event.threadId === bot.threadId;
+      await stream.until((frame) => ofTurn(frame) && frame.event.type === "turn.completed", hostTimeout(15_000));
+      const frames = stream.frames.filter(ofTurn).map((frame) => frame.event);
+      const shown = frames.findIndex((event) => JSON.stringify(event).includes("Written up."));
+      const alive = frames.findIndex((event) => event.type === "item.updated");
+      expect(frames[shown]).toMatchObject({ type: "item.completed", itemType: "assistant_text", text: "Written up." });
+      expect(alive).toBeGreaterThan(-1);
+      expect(alive).toBeLessThan(shown);
+      expect(frames[alive]).toEqual({ eventId: expect.any(String), provider: "claudeAgent", providerInstanceId: "writer", threadId: bot.threadId,
+        turnId: frames[shown].turnId, createdAt: expect.any(String), type: "item.updated", itemType: "reasoning" });
+    } finally { stream.close(); }
   });
 
   it("hides an envelope written in a turn outside the goal's own, such as a teammate's result waking the lead", async () => {

@@ -30,7 +30,8 @@ export function reorderChatFollowups(kind: ChatFollowup["kind"], ownerId: string
     );
     for (const [slot, row] of next.entries()) {
       const parsed = JSON.parse(row.payload) as Record<string, unknown>;
-      delete parsed.first;
+      if (kind === "bot" && parsed.modification === true) parsed.first = false;
+      else delete parsed.first;
       delete parsed.aheadOfOthers;
       insert.run(rows[slot]!.rowid, row.id, kind, ownerId, threadId, row.send_id, JSON.stringify(parsed));
     }

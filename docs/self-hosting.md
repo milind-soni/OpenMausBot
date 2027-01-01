@@ -299,7 +299,7 @@ the warning above). Options, given after `sh -s --`:
 | `--port N` | Another port, when 8799 is taken (webhooks use the next one). |
 | `--public-url URL` | The HTTPS address a tunnel or proxy in front of it serves, for pairing links. |
 | `--dir PATH` | Another folder for the data and settings (not a Docker install's folder). |
-| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). See [Local VM desktops](#local-vm-desktops-on-the-podman-service). |
+| `--local-vm` | Also runs per-bot Linux desktops (**Local VM**) through your user's Podman (x86-64). Read the [base image warning](#local-vm-desktops-on-the-podman-service) before enabling it. |
 | `--no-local-vm` | No Local VM desktops again (the default). |
 | `--uninstall` | Stops and removes the service. Keeps the data. |
 
@@ -361,6 +361,14 @@ copy of the data the last update kept is a Podman volume:
 
 #### Local VM desktops on the Podman service
 
+> **Local VM uses a deprecated base image.** Cua [stopped maintaining
+> `docker.io/trycua/xfce-cua`](https://github.com/trycua/cua/blob/7d85fa85b3219fbdc1e2537a1a08f0c1e6767b86/libs/xfce-cua/README.md)
+> and no longer publishes security fixes for it. OpenMausBot pins this
+> image by digest, so preparing the desktop again uses the same base.
+> If you require a maintained base image, leave `--local-vm` off on a new
+> installation. To disable it on an existing installation, rerun the installer
+> with `--no-local-vm`. Desktops already running stay up until you stop them.
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/milind-soni/OpenMausBot/main/deploy/podman/install.sh | sh -s -- --local-vm
 ```
@@ -371,16 +379,16 @@ podman.socket`), places the Podman client the server uses
 and mounts both into the service. Each bot's desktop is then a container of
 your user's Podman, beside the server's, and its folder stays in the data
 folder. It needs a MausBot version that has `--local-vm` (update first), and
-does not work on SELinux hosts yet. Later runs keep it on; `--no-local-vm`
-takes it out and prints how to remove desktops still running. On a machine
+does not work on SELinux hosts yet. Later runs keep it on unless you pass
+`--no-local-vm`, which also prints how to remove existing desktops. On a machine
 without outbound HTTPS to GitHub, name a copy of that client with
 `OMB_INSTALL_PODMAN_REMOTE=/path/to/podman-remote`.
 
 The socket controls every container of your user, so run the service as a
 user that runs nothing else. Then, in **Settings → Local VM**, prepare the
-desktop image. Its base is pinned by digest
-(`docker.io/trycua/xfce-cua`); another image, such as
-`ghcr.io/trycua/linux`, cannot be swapped in. When Podman answers
+desktop image. The build relies on the `cua` user and the Python environment
+at `/opt/venv` in the pinned base. You cannot substitute another image such as
+`ghcr.io/trycua/linux` in Settings. When Podman answers
 `rejected by policy` while preparing it, the machine's
 `/etc/containers/policy.json` (or `~/.config/containers/policy.json`) refuses
 images from `docker.io`: allow that registry there, then prepare again.

@@ -238,6 +238,25 @@ describe("DecisionModelSettings", () => {
     expect(view.test.props.disabled).toBe(false);
   });
 
+  it("keeps Cloudflare routing active without offering to clear or test a missing Jev key", async () => {
+    fixture.config = status({ provider: "workersai", configured: true, enabled: true, jobs: { roomRouting: true } });
+    const view = render();
+    expect(view.master.props.disabled).toBe(false);
+    expect(view.master.props.checked).toBe(true);
+    expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
+    expect(view.save.props.disabled).toBe(true);
+    expect(view.test.props.disabled).toBe(true);
+    expect(view.html).not.toContain("Clear");
+    type(view.input, "draft-jev");
+    expect(render().save.props.disabled).toBe(false);
+    fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 42 });
+    click(render().test);
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", {
+      method: "POST", body: JSON.stringify({ key: "draft-jev", provider: "jev" }),
+    });
+  });
+
   it("a Gemini key saved for speech or images is switchable here, but has no key to clear", () => {
     fixture.config = status({ provider: "gemini", configured: true, enabled: false, jobs: { roomRouting: true } });
     const view = render();
