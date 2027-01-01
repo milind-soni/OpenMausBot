@@ -211,7 +211,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     const ownerId = target.forBot?.botId ?? context.from.id;
     const listing = listTriggers({
       botId: ownerId, triggerId: url.searchParams.get("triggerId") ?? undefined, routines: deps.routines().listRoutines().filter((routine) => context.routineShown?.(routine) ?? true),
-      webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(),
+      webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), webhookBase: deps.webhookBase(), now: Date.now(),
     });
     const shown = listing.trigger;
     if (url.searchParams.get("includeAddress") !== "1" || !shown) return json(res, 200, listing);

@@ -93,6 +93,7 @@ export interface RoutineScript {
 
 /** What a routine's script did last, and what it keeps for its next run. */
 export interface RoutineScriptRun {
+  result?: "verified" | "partial" | "pending" | "needs_input" | "unknown";
   /** A parked script resumes on a matching delivery or its absolute deadline. */
   resume?: { types: string[]; key?: string; at?: number; token: string; external?: boolean };
   state?: RoutineScriptJson;
@@ -281,6 +282,7 @@ export interface Routine {
 }
 
 export interface RoutineRun {
+  scriptResult?: RoutineScriptRun["result"];
   id: string;
   routineId: string;
   routineName: string;

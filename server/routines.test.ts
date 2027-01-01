@@ -4156,6 +4156,7 @@ describe("routine continuity", () => {
       prompt: "Write the brief",
       botId: "maus-1",
       schedule: everyHour(anchorAt),
+      continuity: false,
     });
 
     const first = await runOnce(h, routine.id, anchorAt, "Nothing shipped yesterday.");
@@ -4164,6 +4165,16 @@ describe("routine continuity", () => {
     expect(first).toBe(routineTurn(routine.id, "Morning brief", "Write the brief"));
     expect(second).toBe(routineTurn(routine.id, "Morning brief", "Write the brief"));
     expect(second).not.toContain("previous-run");
+  });
+
+  it("remembers the last run by default for a routine that keeps one conversation, and not for one that does not", () => {
+    const h = harness();
+    const anchorAt = new Date(2026, 7, 17, 9, 0, 0).getTime();
+    const base = { name: "Morning brief", prompt: "Write the brief", botId: "maus-1", schedule: everyHour(anchorAt) };
+    expect(h.manager.create(base)).toMatchObject({ sameConversation: true, continuity: true });
+    expect(h.manager.create({ ...base, continuity: false }).continuity).toBeUndefined();
+    expect(h.manager.create({ ...base, sameConversation: false }).continuity).toBeUndefined();
+    expect(h.manager.create({ ...base, schedule: { type: "once", at: anchorAt + 60_000 } }).continuity).toBeUndefined();
   });
 
   it("carries the previous report into the next run when continuity is on", async () => {
@@ -4865,6 +4876,29 @@ describe("schedule automations that keep one conversation", () => {
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ oneConversationDefaulted: true });
     h.manager = new RoutineManager(h.options);
     expect(kept()).toMatchObject({ repeating: undefined, "chosen-on": true });
+  });
+
+  it("preserves saved last-run opt-outs and opt-ins across restarts", () => {
+    const file = tempFile(), at = new Date(2026, 7, 17, 8, 0, 0).getTime();
+    const saved = (id: string, extra: Record<string, unknown> = {}) => ({
+      id, name: id, prompt: "Write the brief", target: "bot", botId: "maus-1", runOn: "maus", enabled: true, schedule: daily.schedule,
+      durationMinutes: 30, attachments: [], nextRunAt: at + 3_600_000, createdAt: at - 1000, updatedAt: at - 1000, ...extra,
+    });
+    writeFileSync(file, JSON.stringify({ version: 1, oneConversationDefaulted: true, routines: [
+      saved("kept", { sameConversation: true }), saved("kept-too", { sameConversation: true, continuity: true }), saved("fresh-thread-each-run"),
+      saved("once", { schedule: { type: "once", at: at + 3_600_000 } }),
+    ], runs: [] }));
+    const h = harness(at);
+    h.options.file = file;
+    h.manager = new RoutineManager(h.options);
+    const remembers = () => Object.fromEntries(h.manager.listRoutines().map((routine) => [routine.id, routine.continuity]));
+    expect(remembers()).toEqual({ kept: undefined, "kept-too": true, "fresh-thread-each-run": undefined, once: undefined });
+
+    h.manager.update("kept", { continuity: false });
+    h.manager.close();
+    h.manager = new RoutineManager(h.options);
+    expect(remembers()).toMatchObject({ "kept-too": true });
+    expect(remembers().kept).toBeFalsy();
   });
 
   it("does not turn on a routine made off on a new install once it restarts", () => {

@@ -376,7 +376,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       // The bot's own Live call voice; "" or null: the app's voice again.
       if (body.liveVoice !== undefined) {
-        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live or Gemini Live voice, or empty" });
+        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live, Gemini Live or Codex voice, or empty" });
         patch.liveVoice = body.liveVoice || undefined;
       }
       if (body.liveOverride !== undefined) {

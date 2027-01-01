@@ -24,6 +24,7 @@ afterEach(async () => {
 
 interface Fixture {
   store: Store; rows: Assignment[]; reads: number; hidden: Set<string>; subscribers: () => number; failing?: boolean;
+  recovering?: string;
   session?: { live: boolean };
   nodes?: Map<string, Partial<HandoffView>>; stops?: string[]; refusals?: Map<string, string>;
 }
@@ -56,6 +57,7 @@ async function serve(f: Fixture, recheckMs = 60_000): Promise<string> {
       return "stopped";
     } },
     workStopRefusal: (_auth, _threadId, request) => (request && f.refusals?.get(request.id)) ?? null,
+    recoveryPending: id => f.recovering === id,
     groupThreadIsWorking: () => false,
     viewerFor: () => ({ kind: "all" }),
     visibleTo: () => ({ thread: (threadId: string) => !f.hidden.has(threadId) }) as VisibleSet,
@@ -99,6 +101,20 @@ const get = async (base: string, path: string) => {
 };
 
 describe("GET /api/threads/:id/job", () => {
+  it("keeps a failed job running only while backup recovery is pending", async () => {
+    const f = fixture();
+    f.rows = [f.root({ status: "failed" })];
+    f.recovering = f.threadId;
+    const base = await serve(f);
+    const path = `/api/threads/${f.threadId}/job?since=0`;
+    const pending = (await get(base, path)).body;
+    expect(pending.state).toBe("running");
+    delete f.recovering;
+    const ended = (await get(base, path)).body;
+    expect(ended.state).toBe("failed");
+    expect(ended.version).not.toBe(pending.version);
+  });
+
   it("is a client read, like the transcript", () => {
     expect(requiredScope("GET", "/api/threads/thread-1/job")).toBe("client");
   });

@@ -11,6 +11,8 @@ export async function simulateAutomation(routine: Routine, value: unknown) {
   const now = Date.now(), event = automationEvent(value, now);
   const checkpoint = routine.scriptRun?.resume;
   if (checkpoint && !matchesResume(checkpoint, event)) return { action: "ignored" };
+  if (routine.scriptRun?.result === "pending" && event.type === "workflow.timeout")
+    return { action: "quiet", result: { ok: true, result: "unknown" } };
   const result = checkedOutcome(routine, await runScript({
     code: script.code, args: script.args, state: routine.scriptRun?.state ?? null, now, runs: routine.scriptRun?.runs ?? 0,
     event: { ...event }, owner: routine.botId, uses: [], tools: isolatedTools,

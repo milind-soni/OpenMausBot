@@ -15,6 +15,7 @@ import { automationNow } from "@/lib/team-automations";
 import { useTeamShell } from "@/lib/team-shell";
 import { useFailedWords } from "./automations/actions";
 import { useAllAutomationActions } from "./automations/app-actions";
+import { WebhookReachNote } from "./automations/WebhookReachNote";
 
 // The editors live with the Automations page; a chat only loads one when Edit is pressed.
 const RoutineEditor = lazy(async () => ({ default: (await import("./RoutinesPage")).RoutineEditor }));
@@ -112,6 +113,7 @@ export function TriggerCard({ card, threadId }: { card: OptionCardData; threadId
           {threadId && card.requestId && <><span aria-hidden="true">·</span><button type="button" onClick={undo} disabled={undoing} className={cn(ACTION, "text-accent")}>{undoing ? t("automations.card.undoing") : t("automations.card.undo")}</button></>}
         </span>}
       </div>
+      {automation.kind === "webhook" && !automation.readOnly && <WebhookReachNote className="mt-1 pl-[22px]" />}
       {(error || actions.error) && <div role="alert" className="mt-1 pl-[22px] text-[12px] text-warning">{error ?? actions.error}</div>}
       {/* On the page, not in the transcript: the transcript's scroller would clip it and the composer would cover Save. */}
       {editing && !automation.readOnly && createPortal(

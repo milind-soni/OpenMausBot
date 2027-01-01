@@ -14,6 +14,7 @@ import { ROUTINE_RUNS_WINDOW_MS } from "@/state/routine-runs";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { deleteAutomation } from "../automations/actions";
 import type { AutomationActions } from "../automations/app-actions";
+import { WebhookReachNote } from "../automations/WebhookReachNote";
 import { AutomationSheet } from "./AutomationSheet";
 import { BotFace } from "./BotFace";
 import { DeleteSheet } from "./DeleteSheet";
@@ -91,6 +92,7 @@ export function AutomationsPage({ all, actions }: { all: readonly Automation[]; 
             const bot = botOf(automation.botId), { line, act } = automationLine(automation, bot, config);
             return <ListRow key={automation.id} data-automation={automation.id} face={bot ? <BotFace bot={bot} animated={false} /> : <span className="size-9 shrink-0" />} name={automationName(automation)}
               line={actions.copied === automation.id ? t("automations.address.copied") : line} warn={act} menu={menuOf(automation, bot)} onOpen={() => setOpenId(automation.id)}>
+              {automation.kind === "webhook" && may(automation, bot).change && <WebhookReachNote className="ps-[57px] pe-12" />}
               {actions.error && actions.errorFor?.endsWith(`:${automation.id}`) && <FailedLine failure={{ text: actions.error }} className="ps-[57px]" />}
             </ListRow>;
           })}

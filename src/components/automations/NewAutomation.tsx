@@ -13,6 +13,7 @@ import type { LocaleKey } from "@/locales";
 import type { TriggerRecipe } from "../../../shared/trigger-recipes";
 import { Select } from "../Select";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { useLocalWebhookReach, WebhookReachNote } from "./WebhookReachNote";
 
 export type SetUpKind = "schedule" | "webhook" | "app";
 type RecipeAnswer =
@@ -42,6 +43,7 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
   onOpenAutomation?: (id: string) => void;
 }) {
   const state = useStoreSelector((s) => ({ bots: s.bots, selectedId: s.selectedId }), sameFields), dispatch = useStoreDispatch();
+  const localReach = useLocalWebhookReach();
   const bots = state.bots.filter((bot) => !bot.hidden);
   const [text, setText] = useState(initialText);
   const [botId, setBotId] = useState(() => defaultBot(bots, state.selectedId, preferredBotId)?.id ?? "");
@@ -128,7 +130,7 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
         {result ? (
           <>
             <div role="status" className="mt-4 rounded-xl bg-inset px-3.5 py-3 text-[13px] leading-5 text-ink">{result.verification}</div>
-            {result.kind === "webhook" && <p className="mt-2 text-[12px] leading-5 text-ink-secondary">{t("automations.recipes.webhookNext")}</p>}
+            {result.kind === "webhook" && (localReach ? <WebhookReachNote className="mt-2" /> : <p className="mt-2 text-[12px] leading-5 text-ink-secondary">{t("automations.recipes.webhookNext")}</p>)}
             <p className="mt-3 text-[12px] text-ink-secondary">{t("automations.recipes.done")}</p>
             <div className="mt-5 flex justify-end gap-2">
               {onOpenAutomation && <button type="button" onClick={() => { onOpenAutomation(result.triggerId); onClose(); }} className="rounded-xl bg-control px-4 py-2 text-[13px] text-ink hover:bg-raised-hover">{t("automations.recipes.openTrigger")}</button>}
@@ -138,9 +140,9 @@ export function NewAutomation({ initialText = "", preferredBotId, onClose, onSet
         ) : recipe ? (
           <>
             <p className="mt-1 text-[13px] leading-5 text-ink-secondary">{t(recipe.summaryKey as LocaleKey)}</p>
-            <p className="mt-2 rounded-lg bg-inset px-3 py-2 text-[12px] leading-5 text-ink-secondary">
+            {recipe.kind === "webhook" && localReach ? <WebhookReachNote className="mt-2 rounded-lg bg-inset px-3 py-2" /> : <p className="mt-2 rounded-lg bg-inset px-3 py-2 text-[12px] leading-5 text-ink-secondary">
               {t(recipe.provider === "github" ? "triggerRecipe.guide.github" : "triggerRecipe.guide.slack")}
-            </p>
+            </p>}
             <div className="mt-4 space-y-3">
               {bots.length > 1 && <label className="block">
                 <span className="mb-1.5 block text-[12px] font-medium text-ink-secondary">{t("automations.newBox.bot")}</span>
