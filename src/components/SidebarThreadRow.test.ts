@@ -35,6 +35,7 @@ vi.mock("react", async (importOriginal) => {
     useRef: ((initial: unknown) => ({ current: initial })) as unknown as typeof actual.useRef,
     useEffect: (() => undefined) as unknown as typeof actual.useEffect,
     useLayoutEffect: (() => undefined) as unknown as typeof actual.useLayoutEffect,
+    useSyncExternalStore: ((_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot()) as unknown as typeof actual.useSyncExternalStore,
   };
 });
 
@@ -71,9 +72,9 @@ describe("archived chats leave the open list", () => {
 
 describe("sidebar thread visibility", () => {
   const tasks = Array.from({ length: 10 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}`, ...(index > 7 ? { projectId: "research" } : {}) }));
-  it("keeps the active and attention-needed threads visible beyond the six recent rows", () => {
+  it("keeps the active and attention-needed threads visible beyond the five recent rows", () => {
     const rows = tasks.map((task) => ({ ...task, busy: task.threadId === "7", unread: task.threadId === "9" }));
-    expect(visibleSidebarThreads(rows, "8").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "7", "8", "9"]);
+    expect(visibleSidebarThreads(rows, "8").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "7", "8", "9"]);
     expect(visibleSidebarThreads(rows, "8", "", [], true)).toEqual(rows);
   });
 
@@ -85,9 +86,9 @@ describe("sidebar thread visibility", () => {
     expect(visibleSidebarThreads([{ threadId: "open", title: "Open" }, { threadId: "main", title: "Main", snoozedUntil: Date.now() + 3_600_000 }], "open").map((task) => task.threadId)).toEqual(["open"]);
   });
 
-  it("keeps the bot's main thread listed when it is older than the six recent rows", () => {
-    expect(visibleSidebarThreads(tasks, "0", "", [], false, [], "9").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "9"]);
-    expect(visibleSidebarThreads(tasks, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5"]);
+  it("keeps the bot's main thread listed when it is older than the five recent rows", () => {
+    expect(visibleSidebarThreads(tasks, "0", "", [], false, [], "9").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "9"]);
+    expect(visibleSidebarThreads(tasks, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4"]);
   });
 
   it("leaves a burst's parts to its card, unless one is open or needs the person", () => {
@@ -132,11 +133,11 @@ describe("sidebar thread visibility", () => {
   });
   it("keeps queued older threads visible", () => {
     const rows = tasks.map((task) => ({ ...task, queued: task.threadId === "9" }));
-    expect(visibleSidebarThreads(rows, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "9"]);
+    expect(visibleSidebarThreads(rows, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "9"]);
   });
   it("never hides an older approval just because its busy flag is false", () => {
     const rows = tasks.map((task) => ({ ...task, busy: false, activity: task.threadId === "9" ? "waiting-on-you" as const : "idle" as const }));
-    expect(visibleSidebarThreads(rows, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "9"]);
+    expect(visibleSidebarThreads(rows, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "9"]);
   });
   it("shows Queued only for idle threads, preserving Working and Waiting", () => {
     const render = (busy = false, activity?: "waiting-on-you") => renderToStaticMarkup(createElement(SidebarThreadRow, {
@@ -163,10 +164,10 @@ describe("threads waiting on a teammate", () => {
     expect(markup).toContain('aria-label="Waiting on teammate"');
     expect(markup).not.toContain("animate-spin");
   });
-  it("keeps an older waiting thread visible past the six recent rows", () => {
+  it("keeps an older waiting thread visible past the five recent rows", () => {
     const rows = Array.from({ length: 9 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}` }));
     const waiting = [...rows, { threadId: "dispatch", title: "Dispatch", waitingForTeammates: true as const, busy: false }];
-    expect(visibleSidebarThreads(waiting, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "dispatch"]);
+    expect(visibleSidebarThreads(waiting, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "dispatch"]);
   });
   it("surfaces the live activity label the chat pane derives while the row works", () => {
     const markup = render({ threadId: "live", title: "Live work", busy: true, activity: "working" }, { activityLabel: "Reading a file" });
@@ -234,7 +235,7 @@ describe("threads a bot opened", () => {
     expect(waiting).toContain("opened by Scout");
     const rows = Array.from({ length: 9 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}` }));
     const opened = [...rows, { threadId: "qa", title: "QA PR 245", openedBy, activity: "waiting-on-you" as const, busy: false }];
-    expect(visibleSidebarThreads(opened, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "qa"]);
+    expect(visibleSidebarThreads(opened, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "qa"]);
   });
 });
 
@@ -242,17 +243,17 @@ describe("snoozed threads", () => {
   const rows = Array.from({ length: 9 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}` }));
   it("never strands an approval: a snoozed thread that is waiting on the person stays visible", () => {
     const snoozed = [...rows, { threadId: "approval", title: "Approve deploy", snoozedUntil: 0, activity: "waiting-on-you" as const, busy: false }];
-    expect(visibleSidebarThreads(snoozed, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "approval"]);
+    expect(visibleSidebarThreads(snoozed, "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "approval"]);
   });
   it("folds an idle snoozed thread out of the default list while show-all and search still list it", () => {
     const withSnoozed = [{ ...rows[0], snoozedUntil: Date.now() + 3_600_000 }, ...rows.slice(1)];
-    expect(visibleSidebarThreads(withSnoozed, "8").map((task) => task.threadId)).toEqual(["1", "2", "3", "4", "5", "6", "8"]);
+    expect(visibleSidebarThreads(withSnoozed, "8").map((task) => task.threadId)).toEqual(["1", "2", "3", "4", "5", "8"]);
     expect(visibleSidebarThreads(withSnoozed, "8", "", [], true)).toEqual(withSnoozed);
     expect(visibleSidebarThreads(withSnoozed, "8", "thread 0").map((task) => task.threadId)).toEqual(["0"]);
   });
   it("treats snoozedUntil: 0 as snoozed — presence, not truthiness — and says so in the byline", () => {
     const sentinel = [{ ...rows[0], snoozedUntil: 0 }, ...rows.slice(1)];
-    expect(visibleSidebarThreads(sentinel, "8").map((task) => task.threadId)).toEqual(["1", "2", "3", "4", "5", "6", "8"]);
+    expect(visibleSidebarThreads(sentinel, "8").map((task) => task.threadId)).toEqual(["1", "2", "3", "4", "5", "8"]);
     expect(threadByline({ snoozedUntil: 0 })).toBe("Snoozed");
     expect(threadByline({ archivedAt: 5, snoozedUntil: 0 })).toBe("Archived");
     expect(threadByline({})).toBeNull();
@@ -260,9 +261,9 @@ describe("snoozed threads", () => {
   it("wakes a timed snooze once its moment passes, without waiting for a fresh snapshot", () => {
     const now = Date.now();
     const expired = [{ ...rows[0], snoozedUntil: now - 1 }, ...rows.slice(1)];
-    expect(visibleSidebarThreads(expired, "8").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5", "8"]);
+    expect(visibleSidebarThreads(expired, "8").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "8"]);
     expect(threadByline({ snoozedUntil: now - 1 })).toBeNull();
-    expect(visibleSidebarThreads([{ ...rows[0], snoozedUntil: now + 3_600_000 }, ...rows.slice(1)], "8").map((task) => task.threadId)).toEqual(["1", "2", "3", "4", "5", "6", "8"]);
+    expect(visibleSidebarThreads([{ ...rows[0], snoozedUntil: now + 3_600_000 }, ...rows.slice(1)], "8").map((task) => task.threadId)).toEqual(["1", "2", "3", "4", "5", "8"]);
   });
   it("schedules the next wake at the soonest future timed snooze, skipping the sentinel and the past", () => {
     const now = Date.now();
@@ -277,10 +278,10 @@ describe("threads a bot closed", () => {
   const render = (task: ThreadRowProps["task"], current = false) => renderToStaticMarkup(createElement(SidebarThreadRow, {
     task, ownerId: "pm", current, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
   }));
-  it("folds closed threads out of the default list without spending the six recent rows on them", () => {
+  it("folds closed threads out of the default list without spending the five recent rows on them", () => {
     const helpers = Array.from({ length: 3 }, (_, index) => ({ threadId: `h${index}`, title: `Helper ${index}`, openedBy, closedBy }));
     const own = Array.from({ length: 8 }, (_, index) => ({ threadId: String(index), title: `Thread ${index}` }));
-    expect(visibleSidebarThreads([...helpers, ...own], "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4", "5"]);
+    expect(visibleSidebarThreads([...helpers, ...own], "0").map((task) => task.threadId)).toEqual(["0", "1", "2", "3", "4"]);
     expect(visibleSidebarThreads([...helpers, ...own], "0", "", [], true)).toHaveLength(11);
     expect(visibleSidebarThreads([...helpers, ...own], "0", "helper 1").map((task) => task.threadId)).toEqual(["h1"]);
   });
@@ -557,7 +558,7 @@ describe("archived threads", () => {
   const render = (task: ThreadRowProps["task"]) => renderToStaticMarkup(createElement(SidebarThreadRow, {
     task, ownerId: "scout", current: false, onSelect: vi.fn(), onRename: vi.fn(), onDelete: vi.fn(), locale: "en",
   }));
-  it("keeps the six newest open threads, and does not spend those slots on a pin", () => {
+  it("keeps the five newest open threads, and does not spend those slots on a pin", () => {
     const rows = [
       { threadId: "old-open", title: "Old", createdAt: 1, lastThreadOrderAt: 1 },
       { threadId: "newer", title: "Newer", createdAt: 2, lastThreadOrderAt: 50 },
@@ -569,7 +570,7 @@ describe("archived threads", () => {
       { threadId: "pinned-closed", title: "Pinned", createdAt: 8, updatedAt: 2, pinned: true, closedBy: { botId: "b", name: "Scout", at: 2 } },
     ];
     expect(visibleSidebarThreads(rows, "none").map((task) => task.threadId)).toEqual([
-      "pinned-closed", "newer", "mid", "also", "fourth", "fifth", "sixth",
+      "pinned-closed", "newer", "mid", "also", "fourth", "fifth",
     ]);
   });
   it("keeps inactive archived threads out of the default list even when they need the person", () => {
@@ -946,5 +947,57 @@ describe("the thread menu", () => {
     expect(order).toEqual(["select", "memory"]);
     expect(extra.onMemory).toHaveBeenCalledWith(task);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("Open beside chat", () => {
+  const task = { threadId: "t2", title: "Fix the login" };
+  const besideButton = (tree: RowNode) => {
+    let found: RowNode | undefined;
+    walk(tree, (element) => { if (element.props && "data-thread-open-beside" in element.props) found = element; });
+    return found;
+  };
+
+  it("opens the conversation from the row's own button without selecting it", () => {
+    const onOpenBeside = vi.fn(), onSelect = vi.fn();
+    const button = besideButton(renderRow(task, "scout", true, { onOpenBeside, onSelect }));
+    expect(button?.props?.["aria-label"]).toBe("Open Fix the login beside the chat");
+    (button!.props!.onClick as () => void)();
+    expect(onOpenBeside).toHaveBeenCalledWith(task);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("has no button where the row can't open beside the chat, or while rows are being ticked", () => {
+    expect(besideButton(renderRow(task, "scout"))).toBeUndefined();
+    expect(besideButton(renderRow(task, "scout", true, { onOpenBeside: vi.fn(), selectMode: true }))).toBeUndefined();
+  });
+
+  it("is in the row's menu in Simple mode too", () => {
+    vi.stubGlobal("window", { innerWidth: 1024, innerHeight: 768 });
+    vi.stubGlobal("document", { body: { nodeType: 1 } });
+    interfaceMode.advanced = false;
+    const onOpenBeside = vi.fn();
+    const more = moreMenuButton(renderRow(task, "scout", true, { onOpenBeside }));
+    (more!.props!.onClick as (event: unknown) => void)({ currentTarget: { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) } });
+    const item = buttonWithLabel(renderRow(task, "scout", false, { onOpenBeside }), "Open beside chat");
+    (item!.props!.onClick as () => void)();
+    expect(onOpenBeside).toHaveBeenCalledWith(task);
+    vi.unstubAllGlobals();
+  });
+
+  it("is not mounted in the menu below 768px", () => {
+    vi.stubGlobal("window", { innerWidth: 390, innerHeight: 844, matchMedia: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    vi.stubGlobal("document", { body: { nodeType: 1 } });
+    const onOpenBeside = vi.fn();
+    const more = moreMenuButton(renderRow(task, "scout", true, { onOpenBeside }));
+    (more!.props!.onClick as (event: unknown) => void)({ currentTarget: { getBoundingClientRect: () => ({ left: 100, bottom: 200 }) } });
+    expect(buttonWithLabel(renderRow(task, "scout", false, { onOpenBeside }), "Open beside chat")).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it("loads the bot's existing conversation in the side panel", () => {
+    const dispatch = vi.fn();
+    threadRowActions("scout", dispatch).onOpenBeside(task);
+    expect(dispatch).toHaveBeenCalledWith({ type: "openForkPanel", kind: "bot", ownerId: "scout", threadId: "t2", focusComposer: true, beside: true });
   });
 });

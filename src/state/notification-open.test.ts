@@ -44,10 +44,12 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const requests: Array<{ path: string; body?: string }> = [];
 let server: BotAnnouncement;
 let firstBot = "other";
+let configAfter = 0;
 let state: AppState;
 let dispatch: (action: Action) => void;
 
 const { StoreProvider, useStore, openBot, openBotRow, openThread, visibleMessages } = await import("./store");
+const { useDesktopNotificationOpens, useExternalChatLinks } = await import("@/hooks/use-external-chat-links");
 const { landOnSearchHit } = await import("@/lib/focus-message");
 const { threadsWhenTreeHidden } = await import("@/components/SidebarBotActivity");
 const { setAdvancedMode } = await import("@/lib/interface-mode");
@@ -65,6 +67,8 @@ const announcedThen = (body: unknown) => new Promise<Response>((resolve) => setT
 
 function Probe() {
   ({ state, dispatch } = useStore());
+  useExternalChatLinks(state, dispatch);
+  useDesktopNotificationOpens(state, dispatch);
   return null;
 }
 
@@ -103,6 +107,7 @@ beforeAll(() => {
     if (path.startsWith("/api/routines?since=")) return Promise.resolve(json({ routines: [], runs: [] }));
     if (path === "/api/webhooks") return Promise.resolve(json({ webhooks: [], attempts: [] }));
     if (path === "/api/instances") return Promise.resolve(json({ instances: [] }));
+    if (path === "/api/config") return new Promise((resolve) => setTimeout(() => resolve(json({})), configAfter));
     return Promise.resolve(json({}));
   });
 });
@@ -436,5 +441,59 @@ describe("launching the app on a bot", () => {
     expect(state.selectedId).toBe("scout");
     expect(sent().some((request) => request.startsWith("/api/bots/scout/tasks/"))).toBe(false);
     expect(scoutNow().threadId).toBe("left-behind");
+  });
+
+  describe("for a click on a notification or a link", () => {
+    async function openedFor(asked: { notification?: { botId: string; threadId: string }; link?: string }, slowConfig = 0) {
+      configAfter = slowConfig;
+      vi.stubGlobal("ogb", {
+        onChatLink: (open: (link: string) => void) => { if (asked.link) open(asked.link); return () => {}; },
+        desktopNotifications: { onOpen: (open: (target: object) => void) => { if (asked.notification) open(asked.notification); return () => {}; } },
+      });
+      try {
+        await relaunch(false);
+        await new Promise((resolve) => setTimeout(resolve, slowConfig));
+        await settle();
+      } finally {
+        configAfter = 0;
+        vi.stubGlobal("ogb", undefined);
+      }
+    }
+    const shown = () => [state.selectedId, state.bots.find((bot) => bot.id === state.selectedId)?.threadId];
+
+    it.each([
+      ["the bot's current chat", { notification: { botId: "scout", threadId: "left-behind" } }, "left-behind"],
+      ["another of its chats", { notification: { botId: "scout", threadId: "finished" } }, "finished"],
+      ["its main chat", { notification: { botId: "scout", threadId: "main-chat" } }, "main-chat"],
+      ["a linked chat", { link: "openmausbot://thread/left-behind?bot=scout" }, "left-behind"],
+      ["a linked bot, at its main chat", { link: "openmausbot://bot/scout" }, "main-chat"],
+    ])("stays on %s, whether the config answers with the bots or after them", async (_what, asked, threadId) => {
+      for (const slowConfig of [0, 60]) {
+        await openedFor(asked, slowConfig);
+        expect(shown(), `config after ${slowConfig} ms`).toEqual(["scout", threadId]);
+        expect(server.threadId).toBe(threadId);
+      }
+    });
+
+    it("stays on another bot's chat, and leaves the bot it started on where it was", async () => {
+      await openedFor({ notification: { botId: "other", threadId: "other-chat" } });
+      expect(shown()).toEqual(["other", "other-chat"]);
+      expect(server.threadId).toBe("left-behind");
+    });
+
+    it("stays on another bot whose chat is gone, and says so", async () => {
+      await openedFor({ notification: { botId: "other", threadId: "deleted" } });
+      expect(shown()).toEqual(["other", "other-chat"]);
+      expect(state.notice).toEqual({ kind: "thread-gone", botName: "Other" });
+    });
+
+    it.each([
+      ["notification", { notification: { botId: "deleted", threadId: "deleted-chat" } }, { kind: "thread-gone", botName: null }],
+      ["link", { link: "openmausbot://bot/deleted" }, { kind: "bot-gone", botName: null }],
+    ])("starts as ever when the bot of the %s is gone, and says so", async (_what, asked, notice) => {
+      await openedFor(asked);
+      expect(shown()).toEqual(["scout", "main-chat"]);
+      expect(state.notice).toEqual(notice);
+    });
   });
 });

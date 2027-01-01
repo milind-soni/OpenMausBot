@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import englishCatalog from "../src/locales/en.json" with { type: "json" };
 import {
   browserIsThePlace,
+  browserMissingNote,
   chosenPin,
   cloudPlaceRefusal,
   computerSelectionPrompt,
@@ -225,6 +226,36 @@ describe("resolveSurface", () => {
       note: "",
     });
     expect(resolveSurface({ destination: undefined, browserOn: false })).toMatchObject({ computer: undefined, browser: false });
+  });
+});
+
+describe("browserMissingNote", () => {
+  const missing = { kind: "unavailable", reason: "agent-browser is not installed on this machine yet", installable: true } as const;
+
+  it("says what the browser is missing, and leaves installing it to the person", () => {
+    expect(browserMissingNote(missing)).toBe(" Your built-in browser is not installed. If a task needs it, first tell the person: Bot's screen → Browser → “Install the browser”.");
+    expect(browserMissingNote({ ...missing, installing: true })).toContain("still being installed");
+    const unsupported = browserMissingNote({ kind: "unavailable", reason: "agent-browser publishes no build for linux-riscv64", installable: false });
+    expect(unsupported).toContain("not available here (agent-browser publishes no build for linux-riscv64)");
+    expect(unsupported).not.toContain("Install the browser");
+    expect(browserMissingNote({ kind: "engine" })).toBe("");
+    expect(browserMissingNote({ kind: "engine" }, false, () => missing)).toBe(browserMissingNote(missing));
+    expect(browserMissingNote(missing, true)).toBe("");
+  });
+
+  it("names the screen control as the app does", () => {
+    expect(browserMissingNote(missing)).toContain(`“${englishCatalog["browser.panel.installEngine"]}”`);
+  });
+
+  it("is told only on a turn with no screen that can open a page", () => {
+    const browserMissing = browserMissingNote(missing);
+    for (const canSelect of [true, false]) {
+      const text = surfacePrompt({ computer: null, browser: false }, { canSelect, browserMissing });
+      expect(text).toBe(surfacePrompt({ computer: null, browser: false }, { canSelect }) + browserMissing);
+    }
+    for (const mounted of [{ computer: null, browser: true }, { computer: "vm", browser: false }, { computer: "local", browser: true }] as const) {
+      expect(surfacePrompt(mounted, { browserMissing })).toBe(surfacePrompt(mounted));
+    }
   });
 });
 

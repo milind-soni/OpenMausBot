@@ -205,6 +205,20 @@ describe("Built-in browser without Google Chrome", () => {
   });
 });
 
+describe("Built-in browser that is not installed", () => {
+  const show = () => flushSync(() => root.render(createElement(BuiltInBrowserRow)));
+
+  it("says where to install it while the browser is on, and never asks a person who switched it off to", () => {
+    const browserEngine = { kind: "unavailable", installable: true };
+    fixture.config = { features: { browser: true }, browserEngine };
+    show();
+    expect(host.textContent).toContain("Not installed yet. Open a bot's screen and choose Browser to install it.");
+    fixture.config = { features: { browser: false }, browserEngine };
+    show();
+    expect(host.textContent).not.toMatch(/install/i);
+  });
+});
+
 describe("BrowserIdleTimeoutRow", () => {
   const show = () => flushSync(() => root.render(createElement(BrowserIdleTimeoutRow)));
   const select = () => host.querySelector<HTMLSelectElement>('select[aria-label="Close unused browsers after"]');

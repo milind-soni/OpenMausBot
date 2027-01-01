@@ -2,8 +2,8 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { describe, expect, it } from "vitest";
-import { cidrAsRange, createSystemProxyCache, macProxyFromScutil, systemProxyEnvironment } from "./system-proxy.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cidrAsRange, createSystemNetworkFetch, createSystemProxyCache, macProxyFromScutil, systemProxyEnvironment } from "./system-proxy.mjs";
 
 const SCUTIL = `<dictionary> {
   ExceptionsList : <array> {
@@ -151,5 +151,103 @@ describe("main.mjs's use of the system proxy", () => {
     pending[0]({});
     await older;
     expect(cache.latest()).toEqual({ HTTPS_PROXY: "http://new:2" });
+  });
+});
+
+describe("the fetch sign-in uses", () => {
+  it("waits for the app to be ready, then sends the request as given, without cookies or cache", async () => {
+    let ready;
+    const sent = [];
+    const answer = new Response("ok");
+    const signIn = createSystemNetworkFetch({
+      app: { whenReady: () => new Promise((resolve) => { ready = resolve; }) },
+      net: { fetch: async (...args) => { sent.push(args); return answer; } },
+    });
+    const { signal } = new AbortController();
+
+    const pending = signIn("https://cloud.example.test/token", { method: "POST", redirect: "error", signal, credentials: "include" });
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+    ready();
+
+    expect(await pending).toBe(answer);
+    expect(sent).toEqual([["https://cloud.example.test/token", { method: "POST", redirect: "error", signal, cache: "no-store", credentials: "omit" }]]);
+  });
+
+  describe("when the system network fails", () => {
+    afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+    const CODE_URL = "https://cloud.example.test/code";
+    const failing = (error, direct = async () => new Response("ok")) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const node = vi.fn(direct);
+      const system = vi.fn(async () => { throw error; });
+      vi.stubGlobal("fetch", node);
+      return { warn, node, system, signIn: createSystemNetworkFetch({ app: { whenReady: async () => {} }, net: { fetch: system } }) };
+    };
+    const request = () => ({ method: "POST", redirect: "error", signal: AbortSignal.timeout(5_000), headers: { authorization: "Bearer token-secret" }, body: '{"email":"person@example.test"}' });
+
+    it.each(["ERR_TUNNEL_CONNECTION_FAILED", "ERR_PROXY_CONNECTION_FAILED", "ERR_PROXY_AUTH_UNSUPPORTED", "ERR_SOCKS_CONNECTION_FAILED"])(
+      "%s: sends the same request once more, directly", async (name) => {
+        const { warn, node, system, signIn } = failing(new Error(`net::${name}`));
+        const init = request();
+        expect(await (await signIn(CODE_URL, init)).text()).toBe("ok");
+        await signIn(CODE_URL, init);
+        expect(system).toHaveBeenCalledTimes(2);
+        expect(node.mock.calls).toEqual([[CODE_URL, init], [CODE_URL, init]]);
+        expect(node.mock.calls[0][1].signal).toBe(init.signal);
+        expect(warn.mock.calls).toEqual([[`[network] the system proxy refused a request (${name}); without the proxy: answered`]]);
+      });
+
+    it.each([
+      ...["ERR_CERT_AUTHORITY_INVALID", "ERR_CERT_COMMON_NAME_INVALID", "ERR_CERT_DATE_INVALID", "ERR_SSL_PROTOCOL_ERROR", "ERR_SSL_VERSION_OR_CIPHER_MISMATCH", "ERR_PROXY_CERTIFICATE_INVALID",
+        "ERR_FAILED", "ERR_TIMED_OUT", "ERR_CONNECTION_TIMED_OUT", "ERR_ABORTED", "ERR_EMPTY_RESPONSE", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_NAME_NOT_RESOLVED"].map((name) => new Error(`net::${name}`)),
+      new Error("Redirect was cancelled"), new DOMException("late", "TimeoutError"), new DOMException("stopped", "AbortError"),
+    ])("%s: fails as it is, with no direct attempt", async (error) => {
+      const { warn, node, signIn } = failing(error);
+      await expect(signIn(CODE_URL, request())).rejects.toBe(error);
+      expect(node).not.toHaveBeenCalled();
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("takes a 407 whose body fails for the proxy's, and one that reads for the service's own", async () => {
+      const { node, system, signIn } = failing(new Error("unused"));
+      system.mockImplementationOnce(async () => new Response(new ReadableStream({ start: (body) => body.error(new Error("net::ERR_TUNNEL_CONNECTION_FAILED")) }), { status: 407 }));
+      expect((await signIn(CODE_URL, request())).status).toBe(200);
+      expect(node).toHaveBeenCalledTimes(1);
+      system.mockImplementationOnce(async () => new Response("from the service", { status: 407 }));
+      const own = await signIn(CODE_URL, request());
+      expect([own.status, await own.text()]).toEqual([407, "from the service"]);
+      expect(node).toHaveBeenCalledTimes(1);
+    });
+
+    it("fails with the direct attempt's error when that fails too, and logs neither address, email nor token", async () => {
+      const cause = Object.assign(new Error("getaddrinfo ENOTFOUND cloud.example.test"), { code: "ENOTFOUND" });
+      const blocked = Object.assign(new TypeError("fetch failed"), { cause });
+      const { warn, node, signIn } = failing(new Error("net::ERR_TUNNEL_CONNECTION_FAILED"), async () => { throw blocked; });
+      await expect(signIn(CODE_URL, request())).rejects.toBe(blocked);
+      expect(node).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls).toEqual([["[network] the system proxy refused a request (ERR_TUNNEL_CONNECTION_FAILED); without the proxy: ENOTFOUND"]]);
+    });
+
+    it("after the service answered through the proxy, a refused read goes directly but a refused code request does not", async () => {
+      const { node, system, signIn } = failing(new Error("net::ERR_TUNNEL_CONNECTION_FAILED"));
+      system.mockImplementationOnce(async () => new Response("ok"));
+      await signIn(CODE_URL);
+      await expect(signIn(CODE_URL, request())).rejects.toThrow("net::ERR_TUNNEL_CONNECTION_FAILED");
+      expect(node).not.toHaveBeenCalled();
+      system.mockImplementationOnce(async () => new Response("ok"));
+      await signIn(CODE_URL);
+      await signIn(CODE_URL);
+      await signIn(CODE_URL, request());
+      expect(node).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("is given to the Cloud sign-in, the account sign-in and its relay tokens", () => {
+    const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+    expect(main).toContain("signInFetch = createSystemNetworkFetch({ app, net })");
+    expect(main).toContain("cloudAccountClient({ fetch: signInFetch, ...options,");
+    expect(main).toContain("createControlPlaneClient({ baseURL, fetchImpl: signInFetch })");
+    expect(main).toMatch(/createDesktopCompanionE2E\(\{[^}]*fetchImpl: signInFetch,/);
   });
 });

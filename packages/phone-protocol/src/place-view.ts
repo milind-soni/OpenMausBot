@@ -12,7 +12,7 @@ export const PLACE_STATES = [
   "cc-cannot", "cc-tools-off", "cc-sign-in", "cc-new", "cc-starting", "cc-waking", "cc-on", "cc-asleep",
   "cc-no-hours", "cc-at-once", "cc-unavailable", "cc-ended", "cc-no-start", "cc-clearing", "cc-provider",
   "cc-on-my-cloud", "cc-needs-key", "vps",
-  "browser", "browser-off", "browser-cannot",
+  "browser", "browser-off", "browser-unavailable", "browser-cannot",
   "local", "local-unavailable", "vm", "vm-cannot", "place-failed",
   "off",
 ] as const;
@@ -101,6 +101,8 @@ export interface PlaceFacts {
   toolsAllowComputer: boolean;
   /** The built-in browser is switched on for this installation and bot. */
   browserOn: boolean;
+  /** Why that browser can't open a page yet (not installed, installing, no build for this computer), in the reader's words. */
+  browserProblem?: string;
   role: "admin" | "user";
   mode?: "simple" | "advanced";
   /** The cloud computer as last seen; unknown reads as not made yet. */
@@ -260,6 +262,7 @@ const STATE: Record<PlaceState, { key: string; action: PlaceActionId | null }> =
   vps: { key: "vps", action: null },
   browser: { key: "browser", action: null },
   "browser-off": { key: "browserOff", action: "turn-on-browser" },
+  "browser-unavailable": { key: "localUnavailable", action: null },
   "browser-cannot": { key: "browserCannot", action: "choose-model" },
   local: { key: "local", action: null },
   "local-unavailable": { key: "localUnavailable", action: null },
@@ -314,7 +317,8 @@ export function placeState(facts: PlaceFacts): { state: PlaceState; params: Plac
   }
   if (facts.place === "browser") {
     if (!facts.engine.browser) return { state: "browser-cannot", params: { bot, model } };
-    return facts.browserOn ? { state: "browser", params: { bot } } : { state: "browser-off", params: { bot } };
+    if (!facts.browserOn) return { state: "browser-off", params: { bot } };
+    return facts.browserProblem ? { state: "browser-unavailable", params: { bot, reason: facts.browserProblem } } : { state: "browser", params: { bot } };
   }
   if (facts.place === "local") {
     return facts.local?.ready === false

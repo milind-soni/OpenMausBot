@@ -61,10 +61,8 @@ beforeAll(async () => {
   writeFileSync(`${release}-replies.json`, JSON.stringify({ "you now run on": ON }));
   const engine = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = ${JSON.stringify(`${release}-calls.json`)}; process.env.FAKE_CLAUDE_MARKER_REPLIES = ${JSON.stringify(`${release}-replies.json`)}; process.env.FAKE_CLAUDE_MARKERS_LATEST = "1";`;
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-two-${Date.now()}`, env: { OMB_ENVIRONMENT_LABEL: "Work laptop" }, desktopEngine: engine, cloudEngine: engine, ownPlaces: true });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
-  await fx.call("one-home:keep-set", "local", true);
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   desk = await fx.addDesk({ label: "Mac mini", place: true });
-  await desk.call("one-home:keep-set", true);
   const described = async (base: string) => ((await (await fetch(`${base}/.well-known/openmausbot/environment`)).json()) as { environmentId: string }).environmentId;
   homeKey = ownPlaceKey(await described(desk.base));
   laptopId = await described(fx.desktopBase);
@@ -126,6 +124,7 @@ it("on to My Cloud, confirmed on the laptop while the bot still answers: one mov
 it("back to the laptop, while the home computer's own app sends everything to My Cloud: one live bot, and the card that came along doesn't stay on its way", async () => {
   const bot = await askedAtHome("Juliet", "BACK-NOW: come back to this computer.", "computer", stall);
   await expect.poll(async () => (await ask(desk.local, bot))?.state, { timeout: 60_000 }).toBe("moving");
+  desk.account.state = { ...desk.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   await desk.call("one-home:keep-set", false);
   await expect.poll(async () => { await desk.oneHome.kick(); return desk.oneHome.view()?.phase; }, { timeout: 180_000, interval: 250 }).toBe("done");
   fx.intercept = null;
