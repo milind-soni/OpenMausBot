@@ -66,7 +66,8 @@ export interface RefusedRunLine { text: string; partial?: false; lendingRefused?
 
 /** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
  * told goes to the owner alone: telling the Chief would start a paid turn every day. */
-export interface RoutineAlert { detail: string; reminder?: true }
+/** `switchedOff`: the failure switched the routine off, which its owner hears of even for a routine that reports in the brief. */
+export interface RoutineAlert { detail: string; reminder?: true; switchedOff?: true }
 
 /** `failures` counts the runs that failed on the cause since `at`; the first one from about `remindAt` on tells the owner again.
  * `routineBotId`: whose routine it was told for, when that is another bot: its notification setting and its owner decided
