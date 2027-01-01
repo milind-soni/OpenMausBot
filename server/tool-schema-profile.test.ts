@@ -219,7 +219,7 @@ describe("fitting a tool list to Gemini's list budget", () => {
     expect(top(roomy)).toEqual([false, false]);
   });
 
-  it("shortens only a media tool's own description, and only when every schema at its smallest is still over", () => {
+  it("shortens only an own tool's description that has a short form, and only when every schema at its smallest is still over", () => {
     const video = VIDEO_TOOL_DEFINITIONS[0]!;
     const other = { name: "other", description: "x".repeat(400), inputSchema: { type: "object", properties: { id: { type: "string" } } } as Json };
     const words = SHORT_DESCRIPTIONS.get(video.description)!;

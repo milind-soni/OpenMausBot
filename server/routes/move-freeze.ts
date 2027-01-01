@@ -1,9 +1,10 @@
 // /api/move/freeze: the desktop app freezes this computer's copy at the move's quiet moment (POST), lifts it when the
-// move can't finish or My Cloud ended (DELETE; `{ automations: "off" }` when another computer is home now), and asks who
+// move can't finish or My Cloud ended (DELETE; `{ automations: "off" }` when another computer is home now, `{ watches: "off" }` until My Cloud's things are here), and asks who
 // is still busy (GET). Nothing here deletes the frozen copy: it stays on this computer. Every other change a
 // frozen server refuses here, before any other route, and a phone still paired with it hears where the bots went on every route.
 import { z } from "zod";
 
+import type { AppWatchEngine } from "../app-watch/engine.ts";
 import { type MoveFreeze, phoneMovedRefusal } from "../move-freeze.ts";
 import type { MoveWait } from "../move-waits.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -17,13 +18,15 @@ export interface MoveFreezeRouteDeps {
   restart(): void;
   /** Switches off every automation here (move-freeze.ts `switchAutomationsOff`). */
   automationsOff?(): Promise<unknown>;
+  /** What bots here watch and follow. */
+  watches?(): Pick<AppWatchEngine, "switches" | "switchOff"> | null;
   platform?: NodeJS.Platform;
 }
 
 const freezeBody = z.object({ cloud: z.string().url().max(300).optional(), place: z.string().trim().min(1).max(120).optional() });
-const thawBody = z.object({ automations: z.literal("off").optional() });
+const thawBody = z.object({ automations: z.literal("off").optional(), watches: z.literal("off").optional() });
 
-export function createMoveFreezeRoutes({ freeze, busy, automationsOff, platform = process.platform }: MoveFreezeRouteDeps): RouteHandler {
+export function createMoveFreezeRoutes({ freeze, busy, automationsOff, watches, platform = process.platform }: MoveFreezeRouteDeps): RouteHandler {
   return async ({ req, res, path, method, auth, json, readBody }) => {
     // Health still answers: without it the companion tells the phone OpenMausBot isn't ready here, and the phone keeps
     // trying instead of reading the reason.
@@ -55,6 +58,10 @@ export function createMoveFreezeRoutes({ freeze, busy, automationsOff, platform 
         if (body.data.automations === "off") {
           if (!automationsOff) return json(res, 409, { error: "This server can't switch its automations off." });
           await automationsOff();
+        }
+        const watching = body.data.watches === "off" ? watches?.() : null;
+        for (const botId of watching?.switches() ?? []) {
+          try { watching!.switchOff(botId); } catch (error) { console.warn(`move freeze: could not switch app-watch ${botId} off (${(error as Error).message})`); }
         }
         return freeze.unfreeze() ? json(res, 200, { frozen: false }) : json(res, 409, { error: freeze.refusal() });
       }

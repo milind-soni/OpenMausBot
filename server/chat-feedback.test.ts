@@ -45,6 +45,17 @@ it("shares one model call across guard and composer without crossing threads", a
   expect(generateText).toHaveBeenCalledTimes(2);
 });
 
+it("does not pay to classify or learn from a steer against a partial answer", async () => {
+  const generateText = vi.fn(async () => JSON.stringify({ kind: "ordinary", preference: "" }));
+  const check = createFeedbackChecks(() => ({ generateText }));
+  const steer = { ...line, steered: true };
+  const exclude = vi.fn();
+  const decision = check("bot", "thread", [ask, answer, steer], steer, "The release update now includes the requested details.");
+  expect(await allowTurnCapture(decision, exclude)).toBe(false);
+  expect(exclude).toHaveBeenCalledOnce();
+  expect(generateText).not.toHaveBeenCalled();
+});
+
 it("avoids a background model call for trivial exchanges without bypassing consent or explicit checks", async () => {
   const generateText = vi.fn(async () => JSON.stringify({ kind: "ordinary", preference: "" }));
   const check = createFeedbackChecks(() => ({ generateText }));

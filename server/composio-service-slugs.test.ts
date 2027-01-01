@@ -6,6 +6,7 @@ import {
   authorizeService,
   connectedServiceSlugs,
   connectionStatus,
+  heldServices,
   mcpIntegration,
   removeService,
   serviceSlugsReadSettled,
@@ -66,6 +67,17 @@ describe("the connected services a tool's name is read against", () => {
     expect(reads()).toBe(2);
     expect(await connectedServiceSlugs({})).toEqual(["bland", "bland_ai"]);
     expect(reads()).toBe(2);
+  });
+
+  it("keeps the services it read, with their accounts, for who asks without waiting; not past five minutes", async () => {
+    expect(heldServices({})).toBeUndefined();
+    fake.connected = { bland: { ...ACTIVE, accounts: [{ id: "ca_1", alias: "Work", status: "ACTIVE" }] } } as never;
+    await connectedServiceSlugs({});
+    expect(heldServices({})?.bland).toMatchObject({ accounts: [{ id: "ca_1", alias: "Work" }] });
+    expect(reads()).toBe(1);
+    later(CONNECTOR_SERVICE_SLUGS_STALE_MS);
+    expect(heldServices({})).toBeUndefined();
+    expect(reads()).toBe(1);
   });
 
   it("never judges by a list older than five minutes: it waits for the read", async () => {

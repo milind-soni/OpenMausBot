@@ -350,14 +350,14 @@ describe("reads", () => {
     const named = async (options: Parameters<typeof fixture>[0]) => {
       const { host, turn } = fixture(options);
       const say = async (body: Record<string, unknown>) => String((await host.handle(body, turn)).body.text);
-      return [await say({ action: "places" }), await say({ action: "places", query: "bot suggestions" }), await say({ action: "find", query: "bots speak up" })]
-        .map((text) => text.includes("Suggestions from your bots"));
+      return [await say({ action: "places" }), await say({ action: "places", query: "bot suggestions" }), await say({ action: "find", query: "bots speak up" }), await say({ action: "places", query: "stop watching" })]
+        .map((text, index) => text.includes(index === 3 ? "Watch apps for me" : "Suggestions from your bots"));
     };
-    expect(await named({ noSuggestions: true, teamLayout: true })).toEqual([false, false, false]);
+    expect(await named({ noSuggestions: true, teamLayout: true })).toEqual([false, false, false, false]);
     // A team's earlier layout and a hosted workspace have none either.
     namePlacesFor(() => false);
-    expect(await named({ noSuggestions: true })).toEqual([false, false, false]);
-    expect(await named({})).toEqual([true, true, true]);
+    expect(await named({ noSuggestions: true })).toEqual([false, false, false, false]);
+    expect(await named({})).toEqual([true, true, true, true]);
   });
 
   it("offers no suggestions setting on a place without suggestions", async () => {

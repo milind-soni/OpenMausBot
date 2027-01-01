@@ -96,8 +96,8 @@ export function createAppSettings(deps: AppSettingsDeps) {
   const undoable = new Map<string, Undoable>();
   const writes = new Map<string, number>();
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  // A place whose setting this server does not offer is never named.
-  leaveOutPlaces(byId.has("bots.suggestions") ? [] : ["bot-suggestions"]);
+  // A place whose setting this server does not offer is never named; bots watch apps where they suggest.
+  leaveOutPlaces(byId.has("bots.suggestions") ? [] : ["bot-suggestions", "app-watch"]);
 
   const reply = (status: number, body: Record<string, unknown>) => ({ status, body });
   const refuse = (status: number, error: string) => reply(status, { error });

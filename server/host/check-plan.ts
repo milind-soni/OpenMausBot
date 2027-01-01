@@ -101,6 +101,13 @@ export function emailSince(input: { now: number; emailCursor?: number }): number
   return Math.max(input.emailCursor, input.now - EMAIL_MAX_AGE_MS);
 }
 
+/** Which mail of an account the inbox check reads: from `since`, and only what came before `until`, from when on a bot
+ * watches the account and tells its mail itself. Null: all of that is read. `handed`: how far a bot that watched it got. */
+export function mailToRead(input: { now: number; emailCursor?: number; handed?: number; watchedSince?: number }): { since: number; until: number } | null {
+  const since = emailSince({ now: input.now, emailCursor: input.handed ?? input.emailCursor }), until = input.watchedSince ?? Infinity;
+  return since < until ? { since, until } : null;
+}
+
 const MEETING_KEY_MAX = 256;
 const hashed = (kind: string, value: string): string => `${kind}:${createHash("sha256").update(value).digest("hex").slice(0, 32)}`;
 
