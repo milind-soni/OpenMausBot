@@ -8132,7 +8132,7 @@ async function beginTurn(
         effort,
         variant,
         resumeCursor: dispatchContext.resumeCursor,
-        sessionReset: dispatchContext.sessionReset, ...(sessionCommands.get(threadId, instanceId).length === 0 ? { republishCommands: true } : {}),
+        sessionReset: dispatchContext.sessionReset, sessionCommandsStored: sessionCommands.get(threadId, instanceId).length > 0,
         ...(dispatchContext.recoveryText !== undefined ? { recoveryText: withTurnClock(clock, withRecalled(guidance, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.recoveryText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text)) } : {}),
         transcript,
         system: prompt.text,

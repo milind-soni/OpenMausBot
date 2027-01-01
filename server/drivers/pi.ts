@@ -167,8 +167,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       createdAt: new Date().toISOString(),
     });
     const shownCommands = createPiCommandCache();
-    const showCommands = (threadId: string, turnId: string, commands: SessionSlashCommand[], force = false) => {
-      if (!shownCommands.shouldEmit(threadId, commands, force)) return;
+    const showCommands = (threadId: string, turnId: string, commands: SessionSlashCommand[], options?: { force?: boolean; clearIfMissing?: boolean }) => {
+      if (!shownCommands.shouldEmit(threadId, commands, options)) return;
       emit({ ...base(threadId, turnId), type: "session.commands", commands });
     };
     const contextWindowOf = (model: SendTurnInput["model"]) => models.options.find((option) => option.id === model)?.contextWindow;
@@ -225,7 +225,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       if (!launch.sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText };
       await spares.get(threadId);
       const kept = turn.sessionReset ? (await warm.close(threadId, "context reset"), null) : await warm.take(threadId, launch.contract, launch.sessionPath);
-      if (turn.sessionReset) showCommands(threadId, turnId, []);
+      if (turn.sessionReset) showCommands(threadId, turnId, [], { clearIfMissing: turn.sessionCommandsStored === true });
       if (active.has(threadId)) {
         if (kept) void kept.end();
         throw new Error("a turn is already running on this thread");
@@ -554,7 +554,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           if (settled) return;
         }
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: next.sessionId, model: next.model });
-        void next.commands.then((commands) => showCommands(threadId, turnId, commands, !reused || Boolean(turn.republishCommands)));
+        void next.commands.then((commands) => showCommands(threadId, turnId, commands, {
+          force: !reused || turn.sessionCommandsStored === false,
+          clearIfMissing: !reused && turn.sessionCommandsStored === true,
+        }));
         const words = piUserWords(turn);
         const command = piSendsCommandsAsTyped(turn) && /^\/\S/.test(words) ? leadingPiCommand(words, await piCommandsWithin(next, SLASH_TURN_WAIT_MS)) : null;
         if (settled) return;

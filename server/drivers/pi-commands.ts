@@ -10,12 +10,14 @@ const MAX_SHOWN_COMMAND_THREADS = 500;
 export const SLASH_TURN_WAIT_MS = 3_000;
 
 /** Bounded cache of the command list last emitted per thread (matching the host and client 500-thread stores), so a
- * thread whose entry was evicted from the shared store or whose process restarted publishes its commands again. */
+ * thread whose entry was evicted from the shared store or whose process restarted publishes its commands again.
+ * Suppressed hits do not reorder entries, keeping eviction order aligned with downstream stores. */
 export function createPiCommandCache(maxThreads = MAX_SHOWN_COMMAND_THREADS) {
   const shown = new Map<string, SessionSlashCommand[]>();
   return {
-    shouldEmit(threadId: string, commands: SessionSlashCommand[], force = false): boolean {
-      if (commands.length === 0) return shown.delete(threadId);
+    shouldEmit(threadId: string, commands: SessionSlashCommand[], options: { force?: boolean; clearIfMissing?: boolean } = {}): boolean {
+      const { force = false, clearIfMissing = false } = options;
+      if (commands.length === 0) return shown.delete(threadId) || clearIfMissing;
       const prev = shown.get(threadId);
       if (!force && prev && sameSessionCommands(prev, commands)) return false;
       shown.delete(threadId);
