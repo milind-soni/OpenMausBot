@@ -9,12 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DATA_DIR, ensureDirs } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
+import { createLimitTakeover } from "../../host/limit-takeover.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { acpModelOption, acpVariantOption } from "../acp/config-options.ts";
 import { AcpHost } from "../acp/host.ts";
 import { credentialPath, grokBuildDirectory, pendingCredentialPath } from "./credentials.ts";
 import { GROK_BUILD_SUPPORT, GrokBuildDriver, grokBuildPolicy, grokBuildSettings } from "./driver.ts";
+import { PlanVerdicts } from "./plan.ts";
 
 const FAKE_SDK = join(dirname(fileURLToPath(import.meta.url)), "../../testing/fake-cursor-sdk.ts");
 
@@ -48,6 +50,7 @@ afterEach(async () => {
   instance = undefined;
   recorder = undefined;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   delete process.env.OMB_GROK_BUILD_TEST_SDK;
   await removeTempDir(scratch);
 });
@@ -324,6 +327,80 @@ describe("Grok Build engine", () => {
     await instance!.refreshModels?.();
     expect(instance!.models.options.map((option) => option.id)).toEqual(["auto", "composer-2.5"]);
     expect(modelRequests.at(-1)).toBe("https://api.cursor.com/v1/models ab12");
+  });
+});
+
+describe("Grok Build run failures on a paid account", () => {
+  const excluded = "Claude Opus 5.6 is not included in your weekly usage. Buy credits or switch to a Grok model to continue.";
+  const model = "claude-opus-5.6";
+
+  it.each([
+    [401, { code: "plan_required", message: PLAN_REFUSAL }, false, undefined],
+    [402, { message: PLAN_REFUSAL }, true, undefined],
+    [403, { message: PLAN_REFUSAL }, false, "api-key"],
+    [403, { code: "PRO_USER_ONLY", message: excluded }, true, undefined],
+    [429, { message: "Prepaid balance exhausted" }, true, undefined],
+  ] as const)("updates the cached plan after a model list answers HTTP %i with %j", async (status, error, authenticated, paidPlanRequired) => {
+    const engine = await start({ CURSOR_API_KEY: "key_paid_account_p2p2" });
+    await engine.startupModelRefresh;
+    expect((await engine.snapshot()).authenticated).toBe(true);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ error }), { status }));
+    vi.stubGlobal("fetch", fetch);
+    await engine.refreshModels!();
+    const snapshot = await engine.snapshot();
+    expect(snapshot.authenticated).toBe(authenticated);
+    expect(snapshot.paidPlanRequired).toBe(paidPlanRequired);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("https://api.cursor.com/v1/models", expect.anything());
+  });
+
+  it.each([
+    ["", excluded, "auth_required", "credits", /weekly subscription usage.*requires prepaid credits.*Grok or Composer/],
+    ["USAGE_PRICING_REQUIRED", excluded, "auth_required", "credits", /requires prepaid credits/],
+    ["PRO_USER_ONLY", excluded, "auth_required", "credits", /requires prepaid credits/],
+    ["MODEL_BLOCKED", excluded, "rpc_error", undefined, /choose another model/],
+    ["", "Your prepaid balance is used up...", "auth_required", "credits", /out of credits/],
+    ["INSUFFICIENT_FUNDS", "Payment needed", "auth_required", "credits", /out of credits/],
+    ["PRO_USER_USAGE_LIMIT", "Weekly usage reached. retry-after: 600", "quota", "engine", /usage limit/],
+    ["RATE_LIMITED", PLAN_REFUSAL, "rpc_error", undefined, /hit a rate limit/],
+    ["BAD_API_KEY", PLAN_REFUSAL, "auth_required", undefined, /refused this sign-in/],
+    ["plan_required", "Corrupt local agent checkpoint: " + PLAN_REFUSAL, "rpc_error", undefined, /new session/],
+    ["CUSTOM_MESSAGE", "Not available for free users", "rpc_error", undefined, /Not available for free users/],
+  ] as const)("keeps the paid verdict for %s %s", async (code, message, stopReason, limit, wording) => {
+    const key = "key_paid_account_p2p2";
+    const engine = await start({ CURSOR_API_KEY: key, FAKE_GROK_BUILD_FAIL: message, FAKE_GROK_BUILD_FAIL_CODE: code });
+    await engine.startupModelRefresh;
+    expect(await engine.snapshot()).toMatchObject({ authenticated: true });
+    const forget = vi.spyOn(PlanVerdicts.prototype, "forget");
+    modelRequests.length = 0;
+    const { turnId, done } = await turn("Try.", { model });
+    expect(done).toMatchObject({ ok: false, stopReason });
+    const error = recorder!.events.find((event) => event.turnId === turnId && event.type === "runtime.error");
+    if (error?.type !== "runtime.error") throw new Error("Missing run failure");
+    expect(error.message).toMatch(wording);
+    expect(error.limit).toBe(limit);
+    expect(error.limitModels).toEqual(limit === "credits" ? [model] : undefined);
+    if (limit === "engine") {
+      expect(error.text?.key).toMatch(/^chat\.notice\.usageLimit.*Resets$/);
+      expect(error.limitResetsAt).toBeGreaterThan(Date.now());
+    }
+    if (limit === "credits") {
+      expect(error.setup).toBe(true);
+      const takeover = createLimitTakeover({
+        file: join(scratch, "notices.json"), engines: () => [], configs: () => ({}), context: {},
+        blockedUntil: () => null, chosen: () => [], engineName: (id) => id, tell: () => {}, record: () => {},
+      });
+      const instanceId = engine.instanceId;
+      for (const event of recorder!.events) takeover.noteRuntimeEvent("fixture", { instanceId, model }, event);
+      expect(takeover.stillSignedOut(instanceId)).toBe(false);
+      expect(takeover.modelHeld({ instanceId, model })).toMatchObject({ scope: "credits" });
+      expect(takeover.modelHeld({ instanceId, model: "grok-4.7" })).toBeNull();
+      expect(takeover.modelHeld({ instanceId, model: "composer-2.5" })).toBeNull();
+    }
+    expect(forget).not.toHaveBeenCalled();
+    const snapshot = await engine.snapshot();
+    expect(snapshot.authenticated).toBe(true);
+    expect(snapshot.paidPlanRequired).toBeUndefined();
+    expect(modelRequests.some((request) => request.includes("/v1/me"))).toBe(false);
   });
 });
 

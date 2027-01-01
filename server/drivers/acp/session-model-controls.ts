@@ -3,6 +3,7 @@ import type { ModelCatalog, ModelVariantOption, SendTurnInput } from "../../cont
 import { decodeInjectId } from "../local-inject.ts";
 import { acpModelOption, acpVariantOption, offeredModels } from "./config-options.ts";
 import type { AcpSupport } from "./core.ts";
+import type { AcpLimitFacts } from "./failure-words.ts";
 import type { AcpSession } from "./turn-state.ts";
 
 export interface AcpModelSelection {
@@ -97,10 +98,10 @@ export class SessionModelControls {
     return selected === model || (selected === null && this.input.selection?.unsetIds?.includes(model) === true);
   }
 
-  usageLimit(resolve: (model: string | undefined) => { limit: "engine" | "model"; limitModels?: string[] }) {
+  usageLimit(resolve: (model: string | undefined) => AcpLimitFacts) {
     const model = this.modelOf(this.input.state()) ?? this.input.model();
     const facts = resolve(model);
-    if (facts.limit !== "model") return facts;
+    if (facts.limit === "engine") return facts;
     const models = facts.limitModels?.length ? facts.limitModels : model ? [model] : [];
     const selection = this.input.model();
     // A hold is looked up by the thread's selection. When that is the agent default the engine resolves to the model that
