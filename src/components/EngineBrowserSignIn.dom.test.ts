@@ -5,7 +5,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
 const calls = vi.hoisted(() => ({
-  posts: [] as string[], expired: false, pairingUrl: null as string | null, succeed: false, track: vi.fn(),
+  posts: [] as string[], expired: false, pairingUrl: null as string | null, pairingAfterPolls: 1,
+  statusPolls: 0, flowId: null as string | null, succeed: false, track: vi.fn(),
 }));
 vi.mock("@/lib/analytics", () => ({ track: calls.track }));
 vi.mock("@/state/store-select", async (original) => ({
@@ -18,11 +19,17 @@ vi.mock("@/state/store", async (original) => ({
   api: async (path: string, init?: { method?: string }) => {
     if (init?.method === "POST") calls.posts.push(path);
     if (path.endsWith("/start")) {
+      calls.flowId = "flow-1";
+      calls.statusPolls = 0;
       return { auth: calls.succeed
-        ? { phase: "succeeded", flowId: "flow-1", authorizationUrl: null, expiresAt: null }
-        : { phase: "waiting", flowId: "flow-1", authorizationUrl: null, expiresAt: calls.expired ? new Date(Date.now() - 1000).toISOString() : null } };
+        ? { phase: "succeeded", flowId: calls.flowId, authorizationUrl: null, expiresAt: null }
+        : { phase: "waiting", flowId: calls.flowId, authorizationUrl: null, expiresAt: calls.expired ? new Date(Date.now() - 1000).toISOString() : null } };
     }
-    if (path.includes("/status")) return { auth: { phase: "waiting", flowId: "flow-1", authorizationUrl: calls.pairingUrl, expiresAt: null } };
+    if (path.includes("/status")) {
+      calls.statusPolls += 1;
+      const authorizationUrl = calls.pairingUrl && calls.statusPolls >= calls.pairingAfterPolls ? calls.pairingUrl : null;
+      return { auth: { phase: "waiting", flowId: calls.flowId, authorizationUrl, expiresAt: null } };
+    }
     return {};
   },
 }));
@@ -32,6 +39,10 @@ import { EngineBrowserSignIn, engineBrowserSignInLink } from "./EngineBrowserSig
 afterEach(() => {
   document.body.innerHTML = "";
   calls.succeed = false;
+  calls.pairingUrl = null;
+  calls.pairingAfterPolls = 1;
+  calls.statusPolls = 0;
+  calls.flowId = null;
   calls.track.mockClear();
 });
 
@@ -91,7 +102,26 @@ it("shows a validated HTTPS pairing link from the polled sign-in status", async 
   expect(engineBrowserSignInLink("http://evil.example/pair")).toBeNull();
   expect(engineBrowserSignInLink("javascript:alert(1)")).toBeNull();
   root.unmount();
-  calls.pairingUrl = null;
+});
+
+it("keeps polling Droid pairing across two waiting responses until the link appears", async () => {
+  setLocale("en");
+  calls.pairingUrl = "https://app.factory.ai/pair?code=TEST";
+  calls.pairingAfterPolls = 2;
+  const { root, host } = await mounted("Droid", true, "droid");
+  const button = host.querySelector<HTMLButtonElement>("[data-engine-browser-sign-in] button")!;
+  await act(async () => { button.click(); });
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+  expect(calls.statusPolls).toBe(1);
+  expect(calls.flowId).toBe("flow-1");
+  expect(host.querySelector("a[href='https://app.factory.ai/pair?code=TEST']")).toBeNull();
+  expect(host.textContent).toContain("Cancel");
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 2100)); });
+  expect(calls.statusPolls).toBe(2);
+  const link = host.querySelector<HTMLAnchorElement>("a[href='https://app.factory.ai/pair?code=TEST']");
+  expect(link).not.toBeNull();
+  expect(host.textContent).toContain("Cancel");
+  root.unmount();
 });
 
 it("records a successful Droid sign-in as droid and keeps Mistral Vibe as mistral_vibe", async () => {

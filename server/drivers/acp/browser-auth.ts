@@ -115,10 +115,11 @@ export class AcpBrowserAuth {
       const signedInAtStart = Boolean(this.spec.signedIn?.(env));
       const startStamp = this.spec.credentialStamp?.(env) ?? null;
       const lifetimeMs = this.options.lifetimeMs ?? 15 * 60_000;
+      const id = randomUUID();
       const flow: Flow = {
-        id: randomUUID(),
+        id,
         status: {
-          phase: "waiting", flowId: null, authorizationUrl: null,
+          phase: "waiting", flowId: id, authorizationUrl: null,
           expiresAt: new Date(Date.now() + lifetimeMs).toISOString(),
         },
         child: null, ready: false, authenticating: false, signedInAtStart, startStamp, resolve: null,

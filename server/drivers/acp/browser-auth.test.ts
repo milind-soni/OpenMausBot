@@ -65,6 +65,27 @@ describe("Droid browser sign-in", () => {
     }
   });
 
+  it("keeps the pairing flow ID on two consecutive waiting polls before success", async () => {
+    const gateDir = tempHome();
+    homes.push(gateDir);
+    const gate = join(gateDir, "pair.gate");
+    const droid = await droidFixture({ profile: "pair-hold", pairGate: gate });
+    try {
+      const started = await droid.instance.startAuthentication!();
+      expect(started.phase).toBe("waiting");
+      expect(started.flowId).toMatch(/^[0-9a-f-]{36}$/);
+      const first = await droid.instance.getAuthentication!(started.flowId!);
+      expect(first).toMatchObject({ phase: "waiting", flowId: started.flowId });
+      const second = await droid.instance.getAuthentication!(started.flowId!);
+      expect(second).toMatchObject({ phase: "waiting", flowId: started.flowId });
+      writeFileSync(gate, "write");
+      await expect.poll(async () => (await droid.instance.getAuthentication!(started.flowId!)).phase, soon).toBe("succeeded");
+      expect((await droid.instance.getAuthentication!(started.flowId!)).flowId).toBe(started.flowId);
+    } finally {
+      await droid.dispose();
+    }
+  });
+
   it("does not try factory-api-key if the CLI lacks device pairing", async () => {
     const droid = await droidFixture({ profile: "legacy" });
     try {
@@ -156,8 +177,27 @@ describe.skipIf(process.platform === "win32")("AcpBrowserAuth", () => {
     expect(started).toMatchObject({ phase: "waiting", authorizationUrl: null });
     const status = await auth.get(started.flowId!);
     expect(status.phase).toBe("waiting");
+    expect(status.flowId).toBe(started.flowId);
     writeFileSync(ready, "signed-in");
     await expect.poll(async () => (await auth.get(started.flowId!)).phase, soon).toBe("succeeded");
+    await auth.dispose();
+  });
+
+  it("keeps the Mistral Vibe flow ID on two consecutive waiting polls before success", async () => {
+    const home = tempHome();
+    homes.push(home);
+    const ready = join(home, "ready");
+    const auth = makeAuth(home, ready);
+    const started = await auth.start();
+    expect(started.phase).toBe("waiting");
+    expect(started.flowId).toMatch(/^[0-9a-f-]{36}$/);
+    const first = await auth.get(started.flowId!);
+    expect(first).toMatchObject({ phase: "waiting", flowId: started.flowId });
+    const second = await auth.get(started.flowId!);
+    expect(second).toMatchObject({ phase: "waiting", flowId: started.flowId });
+    writeFileSync(ready, "signed-in");
+    await expect.poll(async () => (await auth.get(started.flowId!)).phase, soon).toBe("succeeded");
+    expect((await auth.get(started.flowId!)).flowId).toBe(started.flowId);
     await auth.dispose();
   });
 
