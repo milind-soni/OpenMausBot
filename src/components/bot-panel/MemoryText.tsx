@@ -32,6 +32,8 @@ export function MemoryText({ label, doc, placeholder, save, attr, field: look }:
   const saveRef = useRef(save);
   saveRef.current = save;
   const field = useRef<HTMLTextAreaElement>(null);
+  /** Drafts sent without an answer yet: the file may already hold one of them. */
+  const unanswered = useRef(new Set<string>());
   const caret = useRef<[number, number] | null>(null);
   const composing = useRef<{ ended: Promise<void>; end: () => void } | null>(null);
   useLayoutEffect(() => {
@@ -67,7 +69,10 @@ export function MemoryText({ label, doc, placeholder, save, attr, field: look }:
       const draft = latest.current;
       const base = onDisk.current;
       if (draft === base.text) return "idle";
+      unanswered.current.add(draft);
       const result = await saveRef.current(draft, base.hash);
+      const ownDraft = !result.ok && unanswered.current.has(result.current);
+      unanswered.current.clear();
       if (result.ok) {
         onDisk.current = { text: result.doc.text, hash: result.doc.hash };
         if (latest.current === draft) {
@@ -77,7 +82,7 @@ export function MemoryText({ label, doc, placeholder, save, attr, field: look }:
         return "saved";
       }
       await composing.current?.ended;
-      showMerged(mergeNotes(base.text, latest.current, result.current));
+      showMerged(mergeNotes(ownDraft ? result.current : base.text, latest.current, result.current));
       onDisk.current = { text: result.current, hash: result.currentHash };
     }
     return "error";
@@ -86,7 +91,7 @@ export function MemoryText({ label, doc, placeholder, save, attr, field: look }:
   const persist = async (): Promise<void> => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    if (running.current) await running.current;
+    while (running.current) await running.current;
     if (latest.current === onDisk.current.text) return;
     setStatus("saving");
     const run = saveLatest().catch((): Status => "error").then(setStatus);

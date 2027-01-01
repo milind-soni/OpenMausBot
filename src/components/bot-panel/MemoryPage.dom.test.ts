@@ -141,6 +141,50 @@ it("keeps words typed while a save meets the bot's change, and the caret beside 
   expect(files["MEMORY.md"]).toBe(both);
 });
 
+it("saves one draft at a time, so its own earlier save is never taken for the bot's change", async () => {
+  await show(bot("main"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  const waiting: Array<() => void> = [];
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const response = await answer(input, init);
+    if (init?.method === "PUT") await new Promise<void>((resolve) => { waiting.push(resolve); });
+    return response;
+  });
+  const release = async () => {
+    for (const resolve of waiting.splice(0)) resolve();
+    await settle();
+  };
+  await type("everywhere", "- Prefers short replies.\n- Sign");
+  await autosave();
+  await type("everywhere", "- Prefers short replies.\n- Signing on Fri");
+  await autosave();
+  await act(async () => { field("everywhere")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+  await release();
+  expect(waiting).toHaveLength(1);
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday");
+  await release();
+  await autosave();
+  await release();
+  expect(field("everywhere")?.value).toBe("- Prefers short replies.\n- Signing on Friday");
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Signing on Friday");
+});
+
+it("knows its own draft again when the answer to that save got lost", async () => {
+  await show(bot("main"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    await answer(...args);
+    throw new TypeError("Failed to fetch");
+  });
+  await type("everywhere", "- Prefers short replies.\n- Signing on Fri");
+  await autosave();
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Signing on Fri");
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday");
+  await autosave();
+  expect(field("everywhere")?.value).toBe("- Prefers short replies.\n- Signing on Friday");
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Signing on Friday");
+});
+
 it("saves both when the panel closes right after typing", async () => {
   await show(bot("main"));
   files["MEMORY.md"] = "- Prefers short replies.\n- Counterparty is Supermouse Ltd\n";
