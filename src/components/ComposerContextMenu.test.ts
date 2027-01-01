@@ -262,6 +262,20 @@ describe("the composer's context button", () => {
     expect([...panel()!.querySelectorAll("[data-context-breakdown] dd")].map((cell) => cell.textContent)).toEqual(["18k · 9%", "182k · 91%"]);
   });
 
+  it("drops the previous model's breakdown while the new model's count is pending", async () => {
+    advancedMode();
+    const bot = chat({ tokens: 0 }, { id: "switch", modelSelection: { instanceId: "grokBuild", model: "grok-4.6" } });
+    breakdown = counted;
+    await render({ bot });
+    await press(trigger());
+    expect(words()).toContain("68% used");
+    fetched.mockImplementation(() => new Promise<Response>(() => {}));
+    await render({ bot: { ...bot, modelSelection: { instanceId: "opencodeGo", model: "deepseek" } } });
+    expect(words()).toContain("No reading yet");
+    expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    expect(requests().filter(([path]) => path.endsWith("/context"))).toHaveLength(2);
+  });
+
   it("drops the count and asks again when another branch of the conversation is picked", async () => {
     advancedMode();
     const bot = chat({ tokens: 12, window: 200_000 }, {

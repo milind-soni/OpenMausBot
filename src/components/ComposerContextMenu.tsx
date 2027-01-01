@@ -113,7 +113,8 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
     const switched = path.slot === slot && !messages.some((message) => message.id === path.leaf) && Boolean(bot?.messages.some((message) => message.id === path.leaf));
     setPath({ slot, leaf, switches: path.slot === slot ? path.switches + Number(switched) : 0 });
   }
-  const moment = `${messages.filter((message) => message.kind === "compaction").length}:${withheld}:${path.switches}`;
+  const model = bot?.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot?.modelSelection;
+  const moment = JSON.stringify([messages.filter((message) => message.kind === "compaction").length, withheld, path.switches, model?.instanceId, model?.model]);
   const [answer, setAnswer] = useState<{ slot: string; moment: string; breakdown: ContextBreakdown | null } | null>(null);
   useEffect(() => {
     if (!path.switches) return;

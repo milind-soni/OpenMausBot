@@ -18,6 +18,14 @@ export function newTaskIdentity(title: string, creationKey?: string) {
   return { threadId: newId(), title, createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
 }
 
+export function resetContextOnModelChange(task: TaskRecord, from: ModelSelection, to: ModelSelection): Partial<TaskRecord> {
+  if (from.instanceId === to.instanceId && from.model === to.model) return {};
+  return {
+    lastContextModel: undefined,
+    ...(task.usage?.context && { usage: { ...task.usage, context: undefined } }),
+  };
+}
+
 export function taskCountsAsBotUnread(task: Pick<TaskRecord, "unread" | "routineRunId" | "archivedAt">): boolean {
   return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
 }
