@@ -109,7 +109,7 @@ describe("a click on a bot's row or tile", () => {
   });
 
   it("selects first while threads are shown, as every thread opener does there", () => {
-    expect(opened(chief([work]), true)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "work" }]);
+    expect(opened(chief([work]), true)).toEqual([{ type: "select", id: "cos", keepPanel: true }, { type: "switchTask", botId: "cos", threadId: "work" }]);
   });
 
   it("lands on a thread a teammate's work is running in, and a second click comes back to the main chat", () => {

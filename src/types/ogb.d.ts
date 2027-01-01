@@ -565,6 +565,7 @@ const __APP_VERSION__: string;
       openHtmlInBrowser?(source: string, name: string): Promise<unknown>;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
+      openMessageMedia?(route?: string): Promise<boolean>;
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
       /** Opens a folder (never a file) in Finder or Explorer; "not-folder" means keep the page's own handling. */
       openFolder?(folderPath: string): Promise<"opened" | "not-folder" | "missing" | "invalid" | "failed">;

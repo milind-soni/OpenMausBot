@@ -119,7 +119,7 @@ test("My Cloud is read for the card only right after the Admin said just now tha
 
 test("main's places: My Cloud only while the person keeps this computer's bots here, a server only when it says it is theirs alone; never a team's Cloud", async () => {
   const handlers = new Map(), asked = [];
-  let keep = { shown: true, on: true, moved: false }, offered = new Set(["garage"]), journal = null, active = false, together = false;
+  let keep = { shown: true, on: true, moved: false }, offered = new Set(["garage"]), journal = null, active = false, together = false, all = true;
   const environments = [
     { id: "garage", kind: "remote", name: "Garage server", origin: "https://garage.example.test" },
     { id: "family", kind: "remote", name: "Family server", origin: "https://family.example.test" },
@@ -130,7 +130,7 @@ test("main's places: My Cloud only while the person keeps this computer's bots h
     localRequest: async () => Response.json(summary("Scout")),
     fetch: async (url) => { asked.push(new URL(url).origin); return Response.json(summary("Chief")); },
     environments: () => environments, cloud: () => ({ origin: "https://omb-u-1.fly.dev", asleep: false }),
-    oneHome: { journal: () => journal, keep: { state: () => keep, set: async (on) => { keep = { ...keep, on }; } } },
+    oneHome: { journal: () => journal, keep: { state: () => keep, set: async (on) => { keep = { ...keep, on }; }, takesAll: () => all } },
     ownHome: { owns: (place) => offered.has(place.id), offers: (place) => offered.has(place.id), start: async (id) => { active = true; asked.push(`start:${id}`); }, active: () => active,
       away: () => false, refresh: () => {} },
     dismissed: memory(), together: () => together, tell: () => {},
@@ -142,6 +142,10 @@ test("main's places: My Cloud only while the person keeps this computer's bots h
     together = false;
     await main.refresh({ force: true });
     assert.deepEqual(await handlers.get("two-places:state")({}), { suggest: { key: "cloud:https://omb-u-1.fly.dev", name: "My Cloud", kind: "cloud" } });
+    all = false;
+    await main.refresh({ force: true });
+    assert.equal(main.state().suggest?.key, "server:https://garage.example.test", "an account that may move single bots only has no one tap for all of them");
+    all = true;
     keep = { ...keep, stayed: true };
     await main.refresh({ force: true });
     assert.equal(main.state().suggest?.key, "server:https://garage.example.test", "bots taken as home in a profile are never offered to My Cloud: that would freeze the profile");

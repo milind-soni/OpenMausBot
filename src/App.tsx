@@ -52,6 +52,7 @@ import { closeFilePreview, previewHoldsChatSide, useFilePreview } from "@/lib/fi
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
 import { NotificationRail, NotificationsPanel } from "@/components/NotificationsPanel";
 import { useNotificationFeed } from "@/lib/notification-preferences";
+import { shareNotificationChoices } from "@/lib/notify";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { CliLoginCard } from "@/components/CliLoginCard";
 import { ExtensionLoginCard } from "@/components/ExtensionLoginCard";
@@ -166,7 +167,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const inboxPanel = useInboxPanel();
   const inboxShown = inboxPanel.open && (shell || inboxReady);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
-  useAiSwitchKeeper({ bots, dispatch });
+  useAiSwitchKeeper({ bots, groups, sidePanel: forkPanel, dispatch });
   const showThreads = useShowThreads();
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
@@ -223,6 +224,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const leaveFinder = useCallback(() => dismissFinder(true), [dismissFinder]);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch, leaveFinder);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, leaveFinder);
+  useEffect(() => shareNotificationChoices(), []);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);

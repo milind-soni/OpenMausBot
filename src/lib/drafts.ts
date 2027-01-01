@@ -4,6 +4,7 @@ import type { FollowUp } from "../../shared/follow-up.js";
 import type { BrowserPick } from "../../shared/browser-pick.js";
 import type { ScreenPick } from "../../shared/screen-pick.js";
 import type { DemonstrationPick } from "../../shared/demonstration.js";
+import type { ApprovalMode } from "../../shared/approval-mode.js";
 import { isAttachment, type Attachment } from "./composer-attachments.js";
 
 const KEY = "omb-drafts";
@@ -585,9 +586,12 @@ export function failedComposerSends(id: string): FailedComposerSend[] {
 
 /** A send the server has not confirmed, kept where a reload or a relaunch finds it. */
 type UnsentSend = FailedComposerSendInput & { draftId: string; sender: string | null };
-/** The blank chat a send was made in: its folder, the choices its conversation still needs, and the key that makes that
- * conversation once, whichever page asks for it. */
-export type UnsentNewChat = { projectId?: string; held: readonly object[]; key?: string };
+/** The blank chat a send was made in: its folder, the choices its conversation still needs, the key that makes that
+ * conversation once, whichever page asks for it, and the approval level the chat showed. */
+export type UnsentNewChat = { projectId?: string; held: readonly object[]; key?: string; level?: ApprovalMode };
+
+/** The blank chat of each send still waiting. A full or blocked store cannot lose it. */
+const blankChats = new Map<string, UnsentNewChat>();
 
 /** Who this page sends as; null until the server has said who is signed in. */
 let sender: string | null = null;
@@ -599,13 +603,13 @@ const heldBeforeSender = new Set<string>();
 export function showUnsentSendsOf(who: string): void {
   if (sender !== null) return;
   sender = who;
-  const stored = storedUnsentSends();
+  const saved = storedUnsentSends(), stored = saved.map((send) => withOwnKey(send, saved));
   for (const { draftId, ...send } of stored) {
     if (send.sender !== who) continue;
     failedSends.set(draftId, [...failedComposerSends(draftId), { ...send, id: send.sendId }]);
     publishFailedSends(draftId);
   }
-  if (heldBeforeSender.size) storeUnsentSends(stored.map((send) => heldBeforeSender.has(send.sendId) ? { ...send, sender: who } : send));
+  if (heldBeforeSender.size || stored.some((send, index) => send !== saved[index])) storeUnsentSends(stored.map((send) => heldBeforeSender.has(send.sendId) ? { ...send, sender: who } : send));
   for (const listener of senderListeners) listener();
 }
 
@@ -626,6 +630,14 @@ function storedUnsentSends(): UnsentSend[] {
   }
 }
 
+/** A key saved for blank chats in two folders names a conversation in only one of them, and nothing here says which. Each
+ * gets a key of its own, the same one on every page. */
+function withOwnKey(send: UnsentSend, saved: readonly UnsentSend[]): UnsentSend {
+  const { newChat } = send, key = newChat?.key;
+  if (!key || saved.every((other) => other.newChat?.key !== key || other.newChat.projectId === newChat.projectId)) return send;
+  return { ...send, newChat: { ...newChat, key: `${key}-${newChat.projectId ?? "none"}` } };
+}
+
 function storeUnsentSends(sends: UnsentSend[]): void {
   const kept = [...sends];
   while (kept.length > 1 && JSON.stringify(kept).length > UNSENT_MAX_CHARS) kept.shift();
@@ -636,6 +648,7 @@ function storeUnsentSends(sends: UnsentSend[]): void {
 }
 
 function dropUnsentSend(sendId: string): void {
+  blankChats.delete(sendId);
   const sends = storedUnsentSends();
   const kept = sends.filter((send) => send.sendId !== sendId);
   if (kept.length < sends.length) storeUnsentSends(kept);
@@ -659,20 +672,18 @@ export function holdUnsentSend(draftId: string, sent: FailedComposerSendInput): 
     followUp: sent.followUp,
     pointed: sent.pointed,
     commentIds: sent.commentIds,
-    newChat: sent.newChat ?? stored.find((send) => send.sendId === sent.sendId)?.newChat,
+    newChat: blankChats.get(sent.sendId) ?? sent.newChat,
   }]);
 }
 
 export function noteUnsentNewChat(sendId: string, newChat: UnsentNewChat): void {
+  blankChats.set(sendId, newChat);
   const stored = storedUnsentSends();
   if (stored.some((send) => send.sendId === sendId)) storeUnsentSends(stored.map((send) => send.sendId === sendId ? { ...send, newChat } : send));
 }
 
-/** The blank chat whose message still waits to be sent again beside this draft, or null when none does. */
-export function unsentNewChat(draftId: string): UnsentNewChat | null {
-  const [waiting] = failedComposerSends(draftId);
-  return waiting ? waiting.newChat ?? { held: [] } : null;
-}
+/** The blank chat of each message still waiting to be sent again beside this draft, oldest first. */
+export const unsentNewChats = (draftId: string) => failedComposerSends(draftId).map((waiting) => waiting.newChat);
 
 /** The server has this send: nothing offers to send it again. */
 export function confirmSend(sendId: string): void {
@@ -686,7 +697,7 @@ export function rememberFailedComposerSend(
   id: string,
   input: FailedComposerSendInput,
 ): FailedComposerSend {
-  const newChat = input.newChat ?? storedUnsentSends().find((send) => send.sendId === input.sendId)?.newChat;
+  const newChat = blankChats.get(input.sendId) ?? input.newChat;
   const failed = { ...input, newChat, id: `${Date.now().toString(36)}-${++failedSendSequence}` };
   failedSends.set(id, [...failedComposerSends(id), failed]);
   holdUnsentSend(id, failed);

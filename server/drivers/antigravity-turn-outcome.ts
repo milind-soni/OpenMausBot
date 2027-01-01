@@ -218,7 +218,7 @@ export async function watchAntigravityPromptOutcome(
   if (located === undefined) return typedOnly;
   let startIndex = -1;
   if (located.file !== undefined) {
-    if (located.file.info.size > ANTIGRAVITY_MAX_LOG_BYTES) return typedOnly;
+    if (located.file.info.size > BigInt(ANTIGRAVITY_MAX_LOG_BYTES)) return typedOnly;
     try {
       startIndex = readSteps(located.file.path, lastStepIndex) ?? -1;
     } catch {
@@ -231,7 +231,7 @@ export async function watchAntigravityPromptOutcome(
     // The same file as before the prompt, or one this prompt created, still unlinked.
     const after = await antigravityManagedPath(located.root, located.segments, "file").catch(() => undefined);
     let step: LastStep | undefined;
-    if (after !== undefined && sameAntigravityFile(identity, after.info) && after.info.size <= ANTIGRAVITY_MAX_LOG_BYTES) {
+    if (after !== undefined && sameAntigravityFile(identity, after.info) && after.info.size <= BigInt(ANTIGRAVITY_MAX_LOG_BYTES)) {
       try {
         step = readSteps(after.path, lastStepAfter(from));
       } catch {

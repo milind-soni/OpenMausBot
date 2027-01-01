@@ -37,6 +37,15 @@ describe("buildApplicationMenu", () => {
       }),
     );
 
+  it("only offers media copies on the Mac and sends an explicit preference", () => {
+    const openMedia = { checked: false, onToggle: vi.fn() };
+    const item = platform => build(platform, { openMedia })[0].submenu.find(entry => entry.id === "open-media");
+    expect(item("linux")).toBeUndefined();
+    expect(item("darwin")).toMatchObject({ type: "checkbox", checked: false });
+    item("darwin").click();
+    expect(openMedia.onToggle).toHaveBeenCalledWith(true);
+  });
+
   it.each(["darwin", "linux", "win32"])("lists a saved local environment by its folder, so switching servers never fails on %s", platform => {
     const onSwitch = vi.fn();
     const local = { id: "e1", kind: "local", name: "Work", dataDir: "/Users/me/.openmausbot-work" };

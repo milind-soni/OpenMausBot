@@ -31,6 +31,7 @@ import { McpAppsSwitch } from "./McpAppsSwitch";
 import { Switch } from "./SettingsPrimitives";
 import { ClaudeCodeSwitches } from "./ClaudeCodeSwitches";
 import { HostedMcpIcon } from "./HostedMcpIcon";
+import { WebhookReachNote } from "./automations/WebhookReachNote";
 import type { McpMessage } from "./McpResultBudgetField";
 import { McpServerEditor, type McpServerSubmission } from "./McpServerEditor";
 import { McpServerBotAccess } from "./McpServerBotAccess";
@@ -619,6 +620,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
       <details className="mt-1 text-[12px] text-ink-secondary">
         <summary className="cursor-pointer">{t("hostedMcp.access")}</summary>
         <p className="mt-2 leading-relaxed">{t(app.notice)}</p>
+        {"webhook" in app && <WebhookReachNote className="mt-2" />}
         {server
           ? <McpServerBotAccess server={server.name} disabled={pending} summary={server.botAccess} enabled={server.enabled} autoOpen={finishing === server.name} onChanged={() => void api("/api/mcp/servers").then((result) => { if (mounted.current) listed(result.servers); }).catch(() => {})} />
           : <p className="mt-2 leading-relaxed">{t("hostedMcp.accessConnectFirst")}</p>}
@@ -820,6 +822,7 @@ export function McpServersPanel({ embedded = false, hostedCards, hideHosted = fa
                   </div>
                   {hosted && <div className="mt-3 text-[12px] leading-relaxed text-ink-secondary">
                     <p>{t(hosted.notice)}</p>
+                    {"webhook" in hosted && <WebhookReachNote className="mt-2" />}
                   </div>}
                   <McpServerBotAccess server={server.name} disabled={locked} summary={server.botAccess} enabled={server.enabled} autoOpen={finishing === server.name} onChanged={() => void api("/api/mcp/servers").then((result) => { if (mounted.current) listed(result.servers); }).catch(() => {})} />
                   <McpAppsSwitch<McpServerListing> server={server} disabled={locked} onSaved={(next) => { loadGeneration.current += 1; listed(next); }} />{renderSignIn(server)}

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AppTrigger } from "../../shared/app-triggers.ts";
-import type { ConnectorScopes } from "../../shared/connector-scopes.ts";
+import { accountLimit, type ConnectorScopes } from "../../shared/connector-scopes.ts";
 import type { Notification } from "../../shared/notification.ts";
 import { clearSignedOut, markSignedOut } from "../routine-apps.ts";
 import { scriptThreadId } from "../routine-script-thread.ts";
@@ -35,7 +35,7 @@ function world() {
   const w = {
     dir, store, bot, now: NOON, apps: {} as Apps, complete: true, busy: false, stopped: false, ownChat: true, watched: [] as string[], readFails: false,
     automations: [] as AppTrigger[], routines: [] as Routine[], runs: [] as RoutineRun[], calls: [] as Array<PastCall & { app: string }>,
-    reads: 0, notified: [] as Notification[], settled: [] as string[], removed: [] as string[], gone: [] as string[], carried: [] as string[], wentOn: 0, wrote: 0, carryFails: 0,
+    reads: 0, notified: [] as Notification[], settled: [] as string[], removed: [] as string[], gone: [] as string[], carried: [] as string[], wentOn: 0, wrote: 0, carryFails: 0, routinesUnreadable: false,
   };
   const saw = (all = true) => signedOut.saw({ owner: "me", services: Object.fromEntries(Object.entries(w.apps).map(([app, accounts]) => [app, { accounts }])), complete: w.complete, all });
   const deps: SignedOutAppsDeps & SignedOutAppsPlace = {
@@ -45,6 +45,8 @@ function world() {
     calls: (since, app) => w.calls.filter((call) => call.app === app && call.at > since),
     automations: () => ({ list: () => w.automations, accountReplaced: async (app, from, to) => {
       if (w.carryFails) { w.carryFails -= 1; throw new Error("no answer"); }
+      const allowed = accountLimit(store.bot(bot.id)!.connectorScopes, app);
+      if (allowed && !allowed.includes(to.id)) return [];
       w.carried.push(`events ${app} ${from} ${to.id} ${to.alias ?? "-"}`);
       return [];
     } }),
@@ -55,7 +57,7 @@ function world() {
       runForThread: (threadId: string) => w.runs.findLast((run) => run.threadId === threadId) ?? null,
       setSignedOut: (id, app) => markSignedOut(w.routines, id, app, w.now).length > 0,
       clearSignedOut: (id, app, works) => clearSignedOut(w.routines, id, app, works).length > 0,
-      accountReplaced: (app, from, to) => { w.carried.push(`routines ${app} ${from} ${to}`); return []; },
+      accountReplaced: (app, from, to) => { if (w.routinesUnreadable) throw new Error("Saved routines could not be read."); w.carried.push(`routines ${app} ${from} ${to}`); return []; },
     }),
     checks: { readAs: (routineId, app) => w.routines.find((one) => one.id === routineId)?.accounts?.[app], accountReplaced: (app, from, to) => { w.carried.push(`checks ${app} ${from} ${to}`); } },
     mainThread: (botId) => store.bot(botId)?.threadId, threadBusy: () => w.busy, notify: (one) => { if (one) w.notified.push(one); },
@@ -515,6 +517,38 @@ describe("an account the person signed in to again", () => {
     expect(w.carried.filter((one) => one.startsWith("events"))).toEqual([]);
     await minutes(1);
     expect(w.carried.filter((one) => one.startsWith("events"))).toEqual(["events gmail ca_1 ca_new -"]);
+  });
+
+  it("takes along a bot that may use only chosen accounts, also when yet another account came before its automation could go", async () => {
+    const { w, store, bot, signOut, saw, minutes, onEvent } = world();
+    store.patchBot(bot.id, { connectorScopes: scopes({ gmail: "read" }, { gmail: ["ca_1"] }) });
+    onEvent("ca_1");
+    await signOut({ gmail: [active("ca_1")] }, { gmail: [expired("ca_1")] });
+    for (const [account, fails] of [[active("ca_2"), Infinity], [expired("ca_2"), Infinity], [active("ca_3"), 0]] as const) {
+      w.carryFails = fails;
+      w.apps = { gmail: [account] };
+      saw();
+      await minutes(1);
+    }
+    expect(store.bot(bot.id)!.connectorScopes).toEqual({ apps: { gmail: "read" }, accounts: { gmail: ["ca_3"] } });
+    expect(w.carried).toContain("events gmail ca_1 ca_3 -");
+  });
+
+  it("takes along what can go while the automations on a schedule can't be read, and those once they can", async () => {
+    const { w, signOut, saw, minutes, onEvent } = world();
+    onEvent("ca_1");
+    await signOut({ gmail: [active("ca_1")] }, { gmail: [expired("ca_1")] });
+    w.routinesUnreadable = true;
+    w.apps = { gmail: [active("ca_new")] };
+    saw();
+    await minutes(1);
+    expect(new Set(w.carried)).toEqual(new Set(["checks gmail ca_1 ca_new", "events gmail ca_1 ca_new -"]));
+    w.routinesUnreadable = false;
+    await minutes(1);
+    expect(w.carried).toContain("routines gmail ca_1 ca_new");
+    const { length } = w.carried;
+    await minutes(3);
+    expect(w.carried).toHaveLength(length);
   });
 
   it("removes the signed-out account from its own card first, and never one that works again", async () => {

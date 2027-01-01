@@ -50,12 +50,12 @@ export function isReadOnlyImageClaude(cli: string, prefix: string = imagePrefix(
 export interface AppCopy {
   /** The app installs the newer copy into its own folder, which goes first on PATH, instead of running `claude update`. */
   owns: (cli: string) => boolean;
-  reinstall: (cli: string, env: NodeJS.ProcessEnv) => Promise<void>;
+  reinstall: (cli: string, env: NodeJS.ProcessEnv, stopped?: () => boolean) => Promise<void>;
 }
 
 const appCopy: AppCopy = {
   owns: (cli) => isAppInstalledClaude(cli) || isReadOnlyImageClaude(cli),
-  reinstall: (cli, env) => installNpmEngine(CLAUDE_CODE_PACKAGE, { cli, env }),
+  reinstall: (cli, env, stopped) => installNpmEngine(CLAUDE_CODE_PACKAGE, { cli, env, stopped }),
 };
 
 function stderrOf(error: unknown): string {
@@ -108,10 +108,12 @@ export async function updateClaudeCli(
   env: NodeJS.ProcessEnv,
   execute: ExecCli = execCli,
   own: AppCopy = appCopy,
+  disabled: () => boolean = () => false,
 ): Promise<{ version: string }> {
+  if (disabled()) throw new Error("Claude is disabled, so it was not updated.");
   if (own.owns(cli)) {
     try {
-      await own.reinstall(cli, env);
+      await own.reinstall(cli, env, disabled);
       // The first copy in the app's folder only now joins PATH; the caller's PATH still finds the one it replaces.
       env = { ...env, PATH: augmentedPath() };
     } catch (error) {
@@ -131,6 +133,7 @@ export async function updateClaudeCli(
     }
   }
 
+  if (disabled()) throw new Error("Claude was disabled during the update, so its new version was not checked.");
   try {
     const stdout = await run(execute, cli, ["--version"], {
       env,

@@ -200,7 +200,9 @@ const TOOL_DEFINITIONS = [
       reason: { type: "string", maxLength: HANDOFF_REASON_MAX, description: `One-line reason shown as a chip, up to ${HANDOFF_REASON_MAX} characters.` },
       rework: { type: "boolean", description: "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task." },
       thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads." },
-      title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
+      title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." },
+      model_selection: { type: "string", description: 'With thread "new": its model from list_models, as JSON: {"instanceId":"codex","model":"gpt-5"}, plus effort or variant.' },
+      in_my_folder: { type: "boolean", description: "Default true." },
       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
       done_when: { type: "string", maxLength: HANDOFF_DONE_WHEN_MAX, description: `Required outcome, up to ${HANDOFF_DONE_WHEN_MAX} characters.` },
@@ -328,7 +330,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_models",
-    description: "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+    description: "Ids for start_thread or coordinate_bots model_selection, by engine; some have variants. current is yours. more matches search. unusable: why not; unavailable: how to connect. Copy exactly.",
     inputSchema: {
       type: "object",
       additionalProperties: false,

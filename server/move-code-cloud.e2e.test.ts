@@ -19,7 +19,7 @@ const dump = join(mkdtempSync(join(tmpdir(), "omb-code-turn-")), "turn.json");
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-code-${randomBytes(8).toString("hex")}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "MacBook Air" },
     cloudEngine: `process.env.FAKE_CLAUDE_DUMP = ${JSON.stringify(dump)};` });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
 }, hostTimeout(90_000));
 afterAll(async () => { await fx?.close(); rmSync(dirname(dump), { recursive: true, force: true }); });
 
@@ -165,6 +165,8 @@ it("Move everything after a bot came back with its code: it is live on My Cloud 
   put(mine, "here.txt", "here since\n");
   commit(mine, "here since");
   const before = [digest(src), digest(mine), state(theirs)];
+  await expect(async () => fx.call("cloud-send:move-everything", "local")).rejects.toThrow(/no My Cloud/);
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true, moves: true } };
   await fx.call("cloud-send:move-everything", "local");
   const phase = () => (existsSync(fx.journalFile) ? (JSON.parse(readFileSync(fx.journalFile, "utf8")) as { phase?: string } | null)?.phase : "");
   await expect.poll(async () => { await fx.oneHome.kick(); return phase(); }, { timeout: 200_000, interval: 500 }).toBe("done");

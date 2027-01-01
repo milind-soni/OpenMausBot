@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { planAccountLink, retryLabel } from "../../../shared/connector-account-link";
+import { nameInApp } from "../../../shared/connector-accounts";
 import { appEventStats, composioWebhook, pollEvents, presentCloudGrant, queueTestEvent, runHourly } from "./app-events";
 import {
   ACCOUNT_ID,
@@ -48,6 +49,8 @@ interface ComposioSession {
 interface ConnectedAccountSummary {
   id: string;
   alias?: string;
+  /** What the app itself calls the account. */
+  name?: string;
   status: string;
 }
 
@@ -562,14 +565,16 @@ async function decidingAccounts(env: Env, userId: string, project: AuthConfigMap
   ]);
 }
 
-async function verifySession(installation: InstallationRow, env: Env, ctx: ExecutionContext) {
+/** `listed`: the accounts of `user`, when the caller has just read them. Then they are not read again, which could take too
+ *  long to decide by. */
+async function verifySession(installation: InstallationRow, env: Env, ctx: ExecutionContext, listed?: { user: string; accounts: ConnectedAccountResponse[] | null }) {
   const known = await projectAuthConfigs(env, ctx);
   const project = known ?? {};
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const user = actingUser(installation);
     const [found, { accounts, failed }] = await Promise.all([
       installation.session_id ? getSession(env, installation.session_id) : null,
-      decidingAccounts(env, user, project),
+      listed?.accounts && listed.user === user ? { accounts: listed.accounts, failed: undefined } : decidingAccounts(env, user, project),
     ]);
     const own = found?.userId === user ? found : null;
     const names = chooseAuthConfigs(project, accounts, own?.authConfigs ?? {});
@@ -855,6 +860,8 @@ function summarizeAccounts(accounts: readonly ConnectedAccountResponse[], slugs:
       updatedAt: account.updated_at ?? "",
     };
     if (printableAliasSchema.safeParse(alias).success) summary.alias = alias;
+    const name = nameInApp(account.state?.val.displayName);
+    if (name) summary.name = name;
     const list = bySlug.get(slug) ?? [];
     list.push(summary);
     bySlug.set(slug, list);
@@ -863,9 +870,10 @@ function summarizeAccounts(accounts: readonly ConnectedAccountResponse[], slugs:
   return bySlug;
 }
 
-function publicAccount({ id, alias, status }: ConnectedAccountSummary): ConnectedAccountSummary {
+function publicAccount({ id, alias, name, status }: ConnectedAccountSummary): ConnectedAccountSummary {
   const account: ConnectedAccountSummary = { id, status };
   if (alias) account.alias = alias;
+  if (name) account.name = name;
   return account;
 }
 
@@ -1009,7 +1017,7 @@ async function authorize(
   const needed = names?.[app];
   if (needed && needed !== named?.[app]) {
     // Composio makes the new account under the auth config the Session names.
-    held = { session: await verifySession(installation, env, ctx), reused: false };
+    held = { session: await verifySession(installation, env, ctx, { user, accounts }), reused: false };
     if (actingUser(installation) !== user) return json({ error: CONNECTIONS_CHANGED }, 503);
   }
   // An account the Session cannot use may work at Composio and bring app events all the same. So it gives its label up,

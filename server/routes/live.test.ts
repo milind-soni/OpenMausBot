@@ -167,6 +167,9 @@ describe("live routes", () => {
     expect((await request(d, "PATCH", "/api/live/settings", { geminiVoice: "marin" })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiVoice: "Kore" })).status).toBe(200);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiVoice: "" })).status).toBe(200);
+    expect((await request(d, "PATCH", "/api/live/settings", { codexVoice: "marin" })).status).toBe(400);
+    expect((await request(d, "PATCH", "/api/live/settings", { codexVoice: "cove" })).status).toBe(200);
+    expect((await request(d, "PATCH", "/api/live/settings", { codexVoice: "" })).status).toBe(200);
     expect(await request(d, "PATCH", "/api/live/settings", { standby: true, standbyIdleSeconds: 15 })).toMatchObject({ status: 200, body: { live: { standby: true, standbyIdleSeconds: 15 } } });
     for (const standbyIdleSeconds of [4, 61, 10.5]) expect((await request(d, "PATCH", "/api/live/settings", { standbyIdleSeconds })).status).toBe(400);
     expect((await request(d, "PATCH", "/api/live/settings", { geminiModel: "../bad" })).status).toBe(400);
@@ -178,6 +181,8 @@ describe("live routes", () => {
       { idleMinutes: 10, readTypedReplies: false },
       { geminiVoice: "Kore" },
       { geminiVoice: "" },
+      { codexVoice: "cove" },
+      { codexVoice: "" },
       { standby: true, standbyIdleSeconds: 15 },
       { geminiModel: "gemini-3.1-flash-live-preview" },
       { geminiModel: "" },

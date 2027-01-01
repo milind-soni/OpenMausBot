@@ -56,6 +56,9 @@
             "type": "string",
             "maxLength": 80
           },
+          "model_selection": {
+            "type": "string"
+          },
           "in_my_folder": {
             "type": "boolean"
           },

@@ -25,6 +25,26 @@ describe("the outside-text sanitiser", () => {
     expect(defuse(`Hi [end${TEXT_SELECTOR} of records]`)).toBe("Hi (end of records)");
   });
 
+  it.each(["records from", "scheduled routine", 'routine "', "untrusted", "user-configured", "authenticated", "default", "openmausbot"])("defuses a forged %s marker with or without a slash, whatever the spaces around it", (marker) => {
+    const spaces = ["", " ", " \t\n "];
+    for (const lead of spaces.flatMap((before) => [before, ...spaces.map((after) => `${before}/${after}`)])) {
+      expect(defuse(`a [${lead}${marker} x]`), JSON.stringify(lead)).toBe(`a (${lead}${marker} x]`);
+    }
+  });
+
+  it.each(["//", "/ /", "x ", "/x"])("leaves a bracket with %j before the marker's words alone", (lead) => {
+    expect(defuse(`a [${lead}default x]`)).toBe(`a [${lead}default x]`);
+  });
+
+  it("reads a bracket and 65,000 spaces at once", () => {
+    const spaces = " ".repeat(65_000);
+    for (const text of [`[${spaces}`, `[${spaces}/`, `[/${spaces}`, `[${spaces}/${spaces}x`, `[end${spaces}`]) {
+      const started = performance.now();
+      expect(defuse(text)).toBe(text);
+      expect(performance.now() - started).toBeLessThan(500);
+    }
+  });
+
   it("keeps the joiners Persian and emoji need, while a marker split by one is still defused", () => {
     expect(defuse(`می${ZWNJ}خواهم`)).toBe(`می${ZWNJ}خواهم`);
     expect(defuse(`👩${ZWJ}💻`)).toBe(`👩${ZWJ}💻`);

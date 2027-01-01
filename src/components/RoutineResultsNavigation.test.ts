@@ -114,7 +114,7 @@ describe("routine results navigation", () => {
     expect(buttons.has("Open results thread")).toBe(true);
     buttons.get("Open results thread")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
-      [{ type: "select", id: bot.id }],
+      [{ type: "select", id: bot.id, keepPanel: true }],
       [{ type: "switchTask", botId: bot.id, threadId: "original-source" }],
       [{ type: "revealThread", threadId: "original-source" }],
     ]);
@@ -174,7 +174,7 @@ describe("routine results navigation", () => {
     fixture.dispatch.mockClear();
     details().buttons.get("Open thread")!.onClick!();
     expect(fixture.dispatch.mock.calls).toEqual([
-      [{ type: "select", id: bot.id }],
+      [{ type: "select", id: bot.id, keepPanel: true }],
       [{ type: "switchTask", botId: bot.id, threadId: "execution" }],
     ]);
   });

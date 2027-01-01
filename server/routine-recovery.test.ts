@@ -34,6 +34,9 @@ const DENIED = "One or more tool operations failed or were denied. See the tool 
 const NO_HOURS = "This month's cloud desktop hours are used up. See your plan on the Plan page.";
 type EventBody = RuntimeEvent extends infer E ? E extends RuntimeEvent ? Omit<E, "eventId" | "provider" | "threadId" | "createdAt"> : never : never;
 
+const model = (name: string) => ({ instanceId: name, model: "default" });
+const attempt = (failed: string, target: string) => ({ failed: model(failed), target: model(target), scope: "model" as const });
+
 function harness(extra: Partial<RoutineManagerOptions> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "omb-routine-recovery-"));
   dirs.push(dir);
@@ -479,6 +482,166 @@ describe("an unattended run only its owner can fix", () => {
     const next = await h.start(routine.id);
     limited(next.threadId!);
     expect(h.run(next.id).status).toBe("failed");
+  });
+
+  it("passes actual refusal scopes to both the selector and the next dispatch, isolated by run", async () => {
+    const selections: unknown[] = [], starts: unknown[] = [];
+    const h = harness({
+      limitBackup: (_botId, scope, _thread, history) => {
+        selections.push(history?.slice());
+        return { ...attempt(selections.length === 1 ? "primary" : "a", selections.length === 1 ? "a" : "b"), scope };
+      },
+      startTurn: async (...args) => { starts.push(args[7]); },
+    });
+    const routine = h.routine(), run = await h.start(routine.id);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "engine" });
+    await h.advance(20 * SECOND);
+    h.fail(run.threadId!, SIGNED_OUT, { stopReason: "auth_required" });
+    await h.advance(20 * SECOND);
+    const primary = { selection: model("primary"), scope: "engine" };
+    expect(selections).toEqual([[], [primary]]);
+    expect(starts).toEqual([undefined, [primary], [primary, { selection: model("a"), scope: "signed-out" }]]);
+    h.complete(run.threadId!);
+    await h.start(routine.id);
+    expect(starts).toHaveLength(4);
+    expect(starts.at(-1)).toBeUndefined();
+  });
+
+  it("persists backup refusal history (with provider facts and allowance models) across a restart while queued", async () => {
+    const seenHistory: unknown[] = [], seenLimitModels: unknown[] = [], starts: unknown[] = [];
+    const sonnet = { instanceId: "antigravity", model: "claude-sonnet-5-5" };
+    const opus = { instanceId: "antigravity", model: "claude-opus-5-5" };
+    const gemini = { instanceId: "antigravity", model: "gemini-4-argon" };
+    const codex = { instanceId: "codex", model: "gpt-6" };
+    const h = harness({
+      limitBackup: (_botId, scope, _thread, history, limitModels) => {
+        seenHistory.push(history?.slice());
+        seenLimitModels.push(limitModels);
+        if (seenHistory.length === 1) {
+          return { failed: sonnet, target: gemini, scope, driverKind: "antigravityAgent", models: [...(limitModels ?? [])] };
+        }
+        return { failed: gemini, target: codex, scope, driverKind: "antigravityAgent" };
+      },
+      startTurn: async (...args) => { starts.push(args[7]); },
+    });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Claude & GPT limit reached", {
+      stopReason: "quota", limit: "model", limitModels: [sonnet.model, opus.model],
+    });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit" });
+    // Restart while the backup retry is queued; the refusal history must survive and allow another backup hop.
+    h.manager.close();
+    h.restart();
+    await h.advance(20 * SECOND);
+    const firstRefusal = { selection: sonnet, scope: "model", driverKind: "antigravityAgent", models: [sonnet.model, opus.model] };
+    expect(starts.at(-1)).toEqual([firstRefusal]);
+
+    h.fail(run.threadId!, "Gemini limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    expect(seenHistory).toEqual([[], [firstRefusal]]);
+    expect(seenLimitModels).toEqual([[sonnet.model, opus.model], undefined]);
+    expect(starts.at(-1)).toEqual([firstRefusal, { selection: gemini, scope: "model", driverKind: "antigravityAgent" }]);
+
+    // A sibling model in the persisted allowance group cannot be selected as a new target.
+    const rejected = harness({
+      limitBackup: (_botId, scope, _thread, history) =>
+        history?.length ? { failed: gemini, target: opus, scope } : { failed: sonnet, target: gemini, scope, models: [sonnet.model, opus.model] },
+    });
+    const r2 = await rejected.start(rejected.routine().id);
+    rejected.fail(r2.threadId!, "Claude & GPT limit reached", { stopReason: "quota", limit: "model", limitModels: [sonnet.model, opus.model] });
+    await rejected.advance(20 * SECOND);
+    rejected.fail(r2.threadId!, "Gemini limit reached", { stopReason: "quota", limit: "model" });
+    expect(rejected.run(r2.id).status).toBe("failed");
+  });
+
+  it("steps past multiple exhausted backups and stops after partial output", async () => {
+    const gemini = { instanceId: "antigravity", model: "gemini-4-argon" }, sonnet = { ...gemini, model: "claude-sonnet-5-5" }, claude = { ...sonnet, instanceId: "claude" };
+    const targets = [{ failed: gemini, target: sonnet, scope: "model" as const }, { failed: sonnet, target: claude, scope: "model" as const }];
+    const partialTargets = [...targets];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const routine = h.routine();
+    const run = await h.start(routine.id);
+    h.fail(run.threadId!, "Gemini limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId]);
+
+    h.fail(run.threadId!, "Claude & GPT limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", retried: "usage_limit", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    expect(h.attempts).toEqual([run.threadId, run.threadId, run.threadId]);
+
+    h.complete(run.threadId!);
+    expect(h.run(run.id).status).toBe("completed");
+
+    const partial = harness({ limitBackup: () => partialTargets.shift() ?? null });
+    const partialRun = await partial.start(partial.routine().id);
+    partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    await partial.advance(20 * SECOND);
+    partial.event(partialRun.threadId!, { type: "item.completed", itemType: "assistant_text", text: "Already started replying" });
+    partial.fail(partialRun.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(partial.run(partialRun.id).status, "does not retry a second backup after partial output landed").toBe("failed");
+  });
+
+  it("keeps the backup chain when the first backup has to wait for a busy thread", async () => {
+    const targets = [attempt("primary", "a"), attempt("a", "b")];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    h.refuse(Object.assign(new Error(BUSY), { status: 409, code: "thread_busy" }));
+    await h.advance(20 * SECOND);
+    expect(h.run(run.id).attentionCode).toBe("routines.server.waitingToStart");
+    h.refuse(null);
+    await h.advance(ROUTINE_BUSY_RECHECK_MS);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id)).toMatchObject({ status: "queued", attentionCode: "routines.server.backupAi" });
+    await h.advance(20 * SECOND);
+    h.complete(run.threadId!);
+    expect(h.run(run.id).status).toBe("completed");
+    expect(h.started).toHaveLength(3);
+  });
+
+  it("can try a predicted backup when a different backup actually ran and refused", async () => {
+    const targets = [attempt("primary", "a"), attempt("b", "a")];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Primary limit reached", { stopReason: "quota", limit: "model" });
+    await h.advance(20 * SECOND);
+    h.fail(run.threadId!, "Backup B limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("queued");
+    await h.advance(20 * SECOND);
+    h.complete(run.threadId!);
+    expect(h.run(run.id).status).toBe("completed");
+  });
+
+  it.each([
+    { failed: "a", target: "primary" },
+    { failed: "a", target: "a" },
+    { failed: "primary", target: "b" },
+  ])("stops a backup loop after $failed fails with $target proposed next", async (next) => {
+    const targets = [attempt("primary", "a"), attempt(next.failed, next.target)];
+    const h = harness({ limitBackup: () => targets.shift() ?? null });
+    const run = await h.start(h.routine().id);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("queued");
+    await h.advance(20 * SECOND);
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("failed");
+  });
+
+  it("stops after four backup retries even when every new target is distinct", async () => {
+    let index = 0;
+    const h = harness({ limitBackup: () => attempt(String(index), String(++index)) });
+    const run = await h.start(h.routine().id);
+    for (let retry = 0; retry < 4; retry++) {
+      h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+      expect(h.run(run.id).status).toBe("queued");
+      await h.advance(20 * SECOND);
+    }
+    h.fail(run.threadId!, "Limit reached", { stopReason: "quota", limit: "model" });
+    expect(h.run(run.id).status).toBe("failed");
+    expect(h.started).toHaveLength(5);
   });
 
   it("starts a signed-out run once more on the backup the person chose, and fails it as before when there is none", async () => {

@@ -261,6 +261,12 @@ describe("scopes", () => {
     ] as const) expect(requiredScope(method, path), `${method} ${path}`).toBe("admin");
   });
 
+  it("keeps the lists that say whose accounts are connected, by address or login, an admin's, from a Team Cloud member too", () => {
+    for (const path of ["/api/connectors", "/api/connectors/connected", "/api/app-triggers/events"]) {
+      for (const member of [false, true]) expect(requiredScope("GET", path, { sharedComputers: true, perBotLocalVm: true }, member), path).toBe("admin");
+    }
+  });
+
   it("lets a desktop's own lending connector reach its device link only while lending is on, like its poll", () => {
     for (const path of ["/api/shared-computers/c1/poll", "/api/shared-computers/c1/link"]) {
       const method = path.endsWith("link") ? "GET" : "POST";

@@ -105,12 +105,17 @@ config that is switched off.
   Composio refuses it for good, as it can when an account is under an auth config that was deleted, the next try is an
   hour later, and an installation without a Session gets one that names the project's own.
 - Before a sign-in link is made, the Session is checked again when the accounts call for another auth config than it
-  names: whoever signs in again after an old account ran out does so under the project's own.
+  names: whoever signs in again after an old account ran out does so under the project's own. That check goes by the list
+  the sign-in has just read, so it does not wait for another one.
 - An account that works at Composio although the Session cannot use it gives its label up to a new sign-in, and is deleted,
-  only when the app asks for the link with `usable=1`: it was told that the account is signed out. For an app up to 0.1.227
+  only when the app asks for the link with `usable=1`: it was told that the account is signed out. While Composio is too
+  busy to move the Session to the auth config it should name, no account is taken for signed out. For an app up to 0.1.227
   the label is taken (409), as its automations on that account go on.
 - A Session goes on naming an auth config that the project switched off or deleted without a newer one for the same app,
   and nobody can then sign in to that app again. Add the new auth config before you take the old one away.
+- Keep an old auth config for as long as accounts are under it. Once it is deleted, the Session of someone whose account
+  still works under it goes on naming it, and Composio may refuse them another account of that app until they disconnect
+  the first.
 
 ## What an app is told about connected accounts
 
@@ -119,6 +124,12 @@ config that is switched off.
 auth config, or it is switched off) is `INACTIVE`, so that the app offers to connect it again. No account is judged while it
 is not known which auth configs the Session names, or in a project without auth configs of its own. Apps up to 0.1.227 do
 not send `usable=1`: they would offer a reconnect and then leave an automation on the old account.
+
+`name` is what the app itself calls the account, such as an address or a login, so that a person can tell two accounts
+without a label apart. It is Composio's `state.val.displayName`, which Composio fills in once the account works and can leave
+out. It is read only for an account where the person signed in at the app (OAuth), because Composio does not document what it is
+for a key. The same `state` holds the account's credentials: nothing else of it is read, and the broker neither stores nor logs
+a name. It is for display only: a call and a sign-in link take an id or a label (`alias`), and bots go by those.
 
 `complete` says whether Composio listed the person's accounts. When it did not, the answer is still a 200 with what the
 Session itself knows, and `complete: false` says that an account missing from it is not a sign-out. A sign-in link is then
