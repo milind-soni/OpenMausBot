@@ -129,7 +129,6 @@ interface UsageGroup {
   genOrder: number | null;
   parent: number;
   size: number;
-  owner: number;
 }
 
 function mergeMax(left: number | null, right: number | null): number | null {
@@ -169,7 +168,6 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
     target.isPrimary = target.isPrimary || source.isPrimary;
     target.stepOrder = mergeMax(target.stepOrder, source.stepOrder);
     target.genOrder = mergeMax(target.genOrder, source.genOrder);
-    target.owner = Math.min(target.owner, source.owner);
     target.size += source.size;
     source.parent = a;
     return a;
@@ -188,7 +186,6 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
       genOrder: candidate.source === "gen" ? index : null,
       parent: index,
       size: 1,
-      owner: index,
     });
     for (const key of candidate.keys) {
       const existing = identities.get(key);
@@ -200,26 +197,30 @@ export function summarizeAntigravityUsage(candidates: readonly AntigravityUsageC
   for (const [index, group] of groups.entries()) {
     if (group.parent === index) deduplicated.push(group);
   }
-  const allTimestamped = deduplicated.every((group) => group.timestampMs !== null);
-  const allInSteps = deduplicated.every((group) => group.stepOrder !== null);
-  const allInGen = deduplicated.every((group) => group.genOrder !== null);
+  const selectByTableOrder = (items: readonly UsageGroup[]): UsageGroup | undefined => {
+    if (items.length === 1) return items[0];
+    if (items.every((group) => group.stepOrder !== null)) {
+      return items.reduce((best, group) => (group.stepOrder! > best.stepOrder! ? group : best));
+    }
+    if (items.every((group) => group.genOrder !== null)) {
+      return items.reduce((best, group) => (group.genOrder! > best.genOrder! ? group : best));
+    }
+    return undefined;
+  };
   let last: UsageGroup | undefined;
   if (deduplicated.length === 1) {
     last = deduplicated[0];
-  } else if (allTimestamped) {
-    deduplicated.sort(
-      (a, b) =>
-        (a.timestampMs! - b.timestampMs!) ||
-        (Number(a.isPrimary) - Number(b.isPrimary)) ||
-        (allInSteps ? a.stepOrder! - b.stepOrder! : allInGen ? a.genOrder! - b.genOrder! : a.owner - b.owner),
-    );
-    last = deduplicated.at(-1);
-  } else if (allInSteps) {
-    deduplicated.sort((a, b) => a.stepOrder! - b.stepOrder!);
-    last = deduplicated.at(-1);
-  } else if (allInGen) {
-    deduplicated.sort((a, b) => a.genOrder! - b.genOrder!);
-    last = deduplicated.at(-1);
+  } else if (deduplicated.every((group) => group.timestampMs !== null)) {
+    let maxTimestamp = -Infinity;
+    for (const group of deduplicated) {
+      if (group.timestampMs! > maxTimestamp) maxTimestamp = group.timestampMs!;
+    }
+    const atMaxTimestamp = deduplicated.filter((group) => group.timestampMs === maxTimestamp);
+    const hasPrimaryAtMax = atMaxTimestamp.some((group) => group.isPrimary);
+    const topGroup = hasPrimaryAtMax ? atMaxTimestamp.filter((group) => group.isPrimary) : atMaxTimestamp;
+    last = selectByTableOrder(topGroup);
+  } else {
+    last = selectByTableOrder(deduplicated);
   }
   let input = 0;
   let cachedInput = 0;

@@ -327,6 +327,21 @@ describe("decodeAntigravityUsageBlob and summarizeAntigravityUsage", () => {
       ...decodeAntigravityUsageBlob(encodeGenMetadata({ uncachedInput: 800, rawOutput: 10, id11: "later-shared" }), false),
     ]);
     expect(orderedByGen).toEqual({ input: 900, output: 20, cachedInput: 0, contextTokens: 810 });
+
+    // Equal-timestamped calls with equal primary status in disjoint tables omit ambiguous contextTokens.
+    const equalTsDisjoint = summarizeAntigravityUsage([
+      ...decodeAntigravityUsageBlob(encodeStepMetadata({ uncachedInput: 800, rawOutput: 10, id11: "step-tie" }, [], 1_700_000_500_000), true),
+      ...decodeAntigravityUsageBlob(encodeGenMetadata({ uncachedInput: 100, rawOutput: 10, id11: "gen-tie" }, [], 1_700_000_500_000), false),
+    ]);
+    expect(equalTsDisjoint).toEqual({ input: 900, output: 20, cachedInput: 0 });
+    expect("contextTokens" in equalTsDisjoint!).toBe(false);
+
+    // Equal-timestamped retry (steps-only) vs primary (gen-only) still selects the primary call.
+    const equalTsRetryVsPrimary = summarizeAntigravityUsage([
+      ...decodeAntigravityUsageBlob(encodeStepMetadata(undefined, [{ uncachedInput: 50, rawOutput: 10, id12: "retry-tie" }], 1_700_000_500_000), true),
+      ...decodeAntigravityUsageBlob(encodeGenMetadata({ uncachedInput: 400, rawOutput: 25, id11: "primary-tie" }, [], 1_700_000_500_000), false),
+    ]);
+    expect(equalTsRetryVsPrimary).toEqual({ input: 450, output: 35, cachedInput: 0, contextTokens: 425 });
   });
 });
 
