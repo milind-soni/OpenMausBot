@@ -93,6 +93,23 @@ describe("Grok Build account", () => {
     ]);
   });
 
+  it("projects only picker metadata and prefers live windows over manifest estimates", async () => {
+    const items = [
+      { id: "auto-smart", parameters: [{ id: "optimize_for", values: [{ value: "cost" }, { value: "balanced" }] }] },
+      { id: "plus", variants: [{ params: [{ id: "context", value: "256k" }, { id: "reasoning_effort", value: "high" }] }] },
+      { id: "unknown-window", variants: [{ params: [{ id: "context", value: "full" }] }] },
+    ];
+    const models = await readGrokBuildModels("key_x", async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ items }) }));
+    expect(catalogFromModels(models, { default: "plus", options: [
+      { id: "plus", label: "Plus", contextWindow: 500_000 },
+      { id: "unknown-window", label: "Unknown", contextWindow: 128_000 },
+    ] })).toEqual({ default: "plus", options: [
+      { id: "auto-smart", label: "auto-smart", variants: [{ id: "cost", label: "Cost" }, { id: "balanced", label: "Balance" }] },
+      { id: "plus", label: "plus", contextWindow: 256_000 },
+      { id: "unknown-window", label: "unknown-window", contextWindow: 128_000 },
+    ] });
+  });
+
   it("says a refused key is a sign-out", async () => {
     const fetch = vi.fn(async () => ({ ok: false, status: 401, text: async () => "{}" }));
     await expect(readGrokBuildModels("key_x", fetch)).rejects.toMatchObject({ signedOut: true });

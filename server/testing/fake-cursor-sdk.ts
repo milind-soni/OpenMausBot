@@ -43,6 +43,8 @@ function keyFacts(options: { apiKey?: unknown }): Record<string, unknown> {
 function policyFacts(options: any): Record<string, unknown> {
   return {
     model: options.model?.id,
+    params: options.model?.params,
+    maxMode: options.model?.maxMode,
     cwd: options.local?.cwd,
     sandbox: options.local?.sandboxOptions?.enabled,
     autoReview: options.local?.autoReview,
@@ -141,7 +143,10 @@ class FakeAgent {
   async send(message: string | { text: string; images?: unknown[] }, options: any = {}) {
     const text = typeof message === "string" ? message : message.text;
     const images = typeof message === "string" ? 0 : message.images?.length ?? 0;
-    log({ call: "send", agentId: this.agentId, text, images, model: options.model?.id, mode: options.mode, mcpServers: Object.keys(options.mcpServers ?? {}) });
+    log({
+      call: "send", agentId: this.agentId, text, images, model: options.model?.id, params: options.model?.params,
+      maxMode: options.model?.maxMode, mode: options.mode, mcpServers: Object.keys(options.mcpServers ?? {}),
+    });
     if (options.model) this.model = options.model;
     return new FakeRun(this.agentId, text, options.onDelta);
   }
@@ -182,6 +187,9 @@ function simulateWindowsLogin(busyRenames: number, busyRemoves: number): void {
 }
 
 export const Cursor = {
+  models: {
+    async list() { return JSON.parse(process.env.FAKE_GROK_BUILD_MODELS ?? "[]"); },
+  },
   auth: {
     async login(options: { store?: { save(credentials: unknown): Promise<void> } | null; onLoginUrl?: (url: string) => void; openBrowser?: unknown; apiKeyName?: unknown }) {
       log({ call: "login", openBrowser: options.openBrowser, apiKeyName: options.apiKeyName, store: Boolean(options.store) });

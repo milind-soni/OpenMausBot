@@ -6,7 +6,9 @@ import { JsonlLocalAgentStore, type AgentOptions, type LocalAgentStore, type Mod
 
 import { ensureDirs } from "../../config.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
-import { AgentHost, type GrokBuildSdk } from "./agent-host.ts";
+import { acpVariantOption } from "../acp/config-options.ts";
+import { AgentHost, BridgeError, type GrokBuildSdk } from "./agent-host.ts";
+import { createIsolatedAgentStore } from "./agent-store.ts";
 
 const PLUS_CATALOG: ModelListItem[] = [
   {
@@ -24,6 +26,30 @@ const PLUS_CATALOG: ModelListItem[] = [
   },
 ];
 
+const effort = (value: string) => ({ id: "reasoning_effort", value });
+const context = (value: string) => ({ id: "context", value });
+const multi = "m_multi";
+const highMax = { id: multi, params: [effort("high"), context("1m")], maxMode: true };
+const routerSpeed = { id: "auto-smart", params: [{ id: "optimize_for", value: "speed" }] };
+const CATALOG: ModelListItem[] = [
+  ...PLUS_CATALOG,
+  { id: multi, displayName: "Multi", variants: [
+    { displayName: "Low", params: [effort("low"), context("256k")], isDefault: true },
+    { displayName: "High", params: [effort("high"), context("256k")] },
+    { displayName: "High Max", params: highMax.params, isMaxMode: true },
+  ] },
+  { id: "m_auto", displayName: "Auto" },
+  { id: "auto-smart", displayName: "Router", parameters: [
+    { id: "optimize_for", values: [{ value: "balanced" }, { value: "speed" }] },
+  ] },
+];
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 let scratch: string;
 
 beforeEach(() => {
@@ -34,7 +60,7 @@ afterEach(() => {
   removeTempDir(scratch);
 });
 
-function fakeSdk(list: () => Promise<ModelListItem[]>) {
+function fakeSdk(list: () => Promise<ModelListItem[]>, wait?: () => Promise<void>) {
   const created: AgentOptions[] = [];
   const sent: SendOptions[] = [];
   const listKeys: (string | undefined)[] = [];
@@ -45,7 +71,10 @@ function fakeSdk(list: () => Promise<ModelListItem[]>) {
     async reload() {},
     async send(_message: unknown, options: SendOptions) {
       sent.push(options);
-      return { id: "run-1", status: "finished", async wait() { return { id: "run-1", status: "finished" }; }, async cancel() {}, async *stream() {} };
+      return {
+        id: "run-1", status: "finished", async cancel() {}, async *stream() {},
+        async wait() { await wait?.(); return { id: "run-1", status: "finished" }; },
+      };
     },
   } as unknown as SDKAgent;
   const sdk: GrokBuildSdk = {
@@ -56,7 +85,7 @@ function fakeSdk(list: () => Promise<ModelListItem[]>) {
     },
     Cursor: { models: { async list(options) { listKeys.push(options?.apiKey); return list(); } } },
   };
-  return { sdk, created, sent, listKeys };
+  return { sdk, agent, created, sent, listKeys };
 }
 
 function host(sdk: GrokBuildSdk, defaultModel: string): AgentHost {
@@ -83,7 +112,7 @@ describe("AgentHost model selection", () => {
     const agents = host(fake.sdk, "composer-2.5");
     const sessionId = await agents.newSession(scratch, []);
     await agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
-    agents.setModel(sessionId, "composer-2.5-fast");
+    await agents.setModel(sessionId, "composer-2.5-fast");
     await agents.prompt(sessionId, [{ type: "text", text: "again" }]);
 
     expect(fake.created[0]?.model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "false" }] });
@@ -106,9 +135,10 @@ describe("AgentHost model selection", () => {
   it("leaves a model with several other variants, or one the list doesn't name, as the id alone", async () => {
     const fake = fakeSdk(async () => [...PLUS_CATALOG, { id: "gpt-6", displayName: "GPT 6", variants: [{ displayName: "low", params: [{ id: "reasoning_effort", value: "low" }] }, { displayName: "high", params: [{ id: "reasoning_effort", value: "high" }] }] }]);
     const agents = host(fake.sdk, "gpt-6");
-    const sessionId = await agents.newSession(scratch, []);
-    agents.setModel(sessionId, "default");
-    await agents.prompt(sessionId, [{ type: "text", text: "hi" }]);
+    await agents.newSession(scratch, []);
+    const unknown = host(fake.sdk, "default");
+    const sessionId = await unknown.newSession(scratch, []);
+    await unknown.prompt(sessionId, [{ type: "text", text: "hi" }]);
 
     expect(fake.created[0]?.model).toEqual({ id: "gpt-6" });
     expect(fake.sent[0]?.model).toEqual({ id: "default" });
@@ -225,4 +255,355 @@ it("gives a resumed session the selection it is loaded with, not the one it was 
   expect(resumed).toHaveLength(1);
   expect(resumed[0]).toMatchObject({ tools: ["read", "mcp"] });
   expect(closed).toBe(1);
+});
+
+describe("Grok Build session configuration", () => {
+  it("rejects invalid requests atomically and leaves the next prompt's full selection intact", async () => {
+    const fake = fakeSdk(async () => CATALOG);
+    const agents = host(fake.sdk, multi);
+    const id = await agents.newSession(scratch, []);
+    await agents.setMode(id, "plan");
+    await agents.setConfigOption(id, "thought_level", "context=1m,reasoning_effort=high");
+    const before = agents.state(id);
+    for (const [key, value] of [
+      ["bad", "high"], ["", "high"], ["mode", ""], [null, "low"], ["context", 1], ["mode", "turbo"],
+      ["model", "missing"], ["optimize_for", "speed"], ["reasoning_effort", "ultra"], ["reasoning_effort", "low"],
+      ["thought_level", "context=1m,reasoning_effort=low"], ["fast", "true"],
+    ]) {
+      await expect(agents.setConfigOption(id, key, value)).rejects.toMatchObject({ code: -32602 });
+      expect(agents.state(id)).toEqual(before);
+      await agents.prompt(id, []);
+      expect(fake.sent.at(-1)).toMatchObject({ model: highMax, mode: "plan" });
+    }
+    await expect(agents.setConfigOption("other", "mode", "agent")).rejects.toMatchObject({ code: -32602 });
+    await expect(agents.setModel(id, "missing")).rejects.toBeInstanceOf(BridgeError);
+    expect(agents.state(id)).toEqual(before);
+    await agents.setModel(id, "grok-4.7");
+    const plus = agents.state(id);
+    await expect(agents.setConfigOption(id, "optimize_for", "cost")).rejects.toMatchObject({ code: -32602 });
+    expect(agents.state(id)).toEqual(plus);
+  });
+
+  it.each(["set_model", "set_config_option"])("reconciles individual parameters, defaults and speed aliases through %s", async (method) => {
+    const fake = fakeSdk(async () => CATALOG);
+    const agents = host(fake.sdk, multi);
+    const id = await agents.newSession(scratch, []);
+    const select = (model: string) => method === "set_model" ? agents.setModel(id, model) : agents.setConfigOption(id, "model", model);
+    for (const [model, expected] of [
+      [multi, highMax],
+      ["grok-4.7", { id: "grok-4.7", params: PLUS_CATALOG[0].variants![0].params }],
+      ["composer-2.5-fast", { id: "composer-2.5", params: [{ id: "fast", value: "true" }] }],
+      ["composer-2.5", { id: "composer-2.5", params: [{ id: "fast", value: "false" }] }],
+      ["auto-smart", { id: "auto-smart", params: [{ id: "optimize_for", value: "balanced" }] }],
+    ] as const) {
+      await select(multi);
+      await agents.setConfigOption(id, "reasoning_effort", "high");
+      const max = await agents.setConfigOption(id, "context", "1m");
+      expect(acpVariantOption(max)?.currentValue).toBe("context=1m,reasoning_effort=high");
+      const reply = await select(model);
+      expect(reply.configOptions[0].currentValue).toBe(model);
+      await agents.prompt(id, []);
+      expect(fake.sent.at(-1)?.model).toEqual(expected);
+    }
+    await select(multi);
+    await agents.prompt(id, []);
+    expect(fake.sent.at(-1)?.model).toEqual({ id: multi, params: [effort("low"), context("256k")] });
+    await agents.setConfigOption(id, "thought_level", "context=1m,reasoning_effort=high");
+    await agents.setConfigOption(id, "context", "256k");
+    await agents.prompt(id, []);
+    expect(fake.sent.at(-1)?.model).toEqual({ id: multi, params: [effort("high"), context("256k")] });
+  });
+
+  it.each([
+    [highMax, "context=1m,reasoning_effort=high"],
+    [routerSpeed, "speed"],
+  ] as const)("seeds cold resume from the persisted document and preserves %j through a tool scope change", async (model, variant) => {
+    const fake = fakeSdk(async () => CATALOG);
+    const agents = host(fake.sdk, "m_auto");
+    const agentId = fake.agent.agentId;
+    const store = createIsolatedAgentStore(fake.sdk, join(scratch, "agents"), agentId);
+    const agent = { agentId, model, cwd: scratch, status: "idle" as const, createdAt: 1, updatedAt: 1 };
+    await store.agents.create({ agent });
+    await agents.loadSession(agentId, scratch, []);
+    expect(fake.created[0].model).toEqual(model);
+    expect(acpVariantOption(agents.state(agentId))?.currentValue).toBe(variant);
+    await agents.prompt(agentId, []);
+    expect(fake.sent.at(-1)?.model).toEqual(model);
+    await agents.setMode(agentId, "plan");
+    await agents.loadSession(agentId, scratch, []);
+    expect(fake.created).toHaveLength(1);
+    await agents.loadSession(agentId, scratch, [], { tools: ["read"] });
+    expect(fake.created[1]).toMatchObject({ model, tools: ["read"] });
+    expect(acpVariantOption(agents.state(agentId))?.currentValue).toBe(variant);
+    await agents.prompt(agentId, []);
+    expect(fake.sent.at(-1)).toMatchObject({ model, mode: "plan" });
+  });
+
+  it("restores the latest SDK run by turn number and gives unsent overrides priority on reload", async () => {
+    const fake = fakeSdk(async () => CATALOG);
+    const agents = host(fake.sdk, "m_auto");
+    const agentId = fake.agent.agentId;
+    const store = createIsolatedAgentStore(fake.sdk, join(scratch, "agents"), agentId);
+    const agent = { agentId, model: routerSpeed, cwd: scratch, status: "idle" as const, createdAt: 1, updatedAt: 1 };
+    await store.agents.create({ agent });
+    for (const [turnNumber, model] of [[2, highMax], [1, routerSpeed], [3, { id: "" }]] as const) {
+      await store.runs.create({ run: {
+        agentId, runId: "run-" + turnNumber, turnNumber, model, status: "finished", createdAt: turnNumber, updatedAt: turnNumber,
+      } });
+    }
+    await agents.loadSession(agentId, scratch, []);
+    expect(fake.created[0].model).toEqual(highMax);
+    await agents.setModel(agentId, "auto-smart");
+    await agents.setConfigOption(agentId, "optimize_for", "speed");
+    await agents.loadSession(agentId, scratch, [], { tools: [] });
+    expect(fake.created[1].model).toEqual(routerSpeed);
+  });
+
+  it("hydrates the model reported by the resumed agent", async () => {
+    const fake = fakeSdk(async () => CATALOG);
+    fake.sdk.Agent.resume = async () => Object.assign(fake.agent, { model: highMax });
+    const agents = host(fake.sdk, "m_auto");
+    const id = fake.agent.agentId;
+    await agents.loadSession(id, scratch, []);
+    expect(agents.state(id).configOptions.map(({ id, currentValue }) => [id, currentValue])).toEqual([
+      ["model", multi], ["mode", "agent"], ["thought_level", "context=1m,reasoning_effort=high"],
+      ["reasoning_effort", "high"], ["context", "1m"],
+    ]);
+    await agents.prompt(id, []);
+    expect(fake.sent[0].model).toEqual(highMax);
+  });
+
+  it("omits currentValue until selected on models without a default and keeps maxMode across resume without Max metadata", async () => {
+    const paramCatalog: ModelListItem[] = [
+      { id: "effort", displayName: "Effort", parameters: [{ id: "reasoning_effort", values: [{ value: "low" }, { value: "high" }] }] },
+      { id: "ctx", displayName: "Context", parameters: [{ id: "context", values: [{ value: "256k" }, { value: "1m" }] }] },
+    ];
+    const fake = fakeSdk(async () => paramCatalog);
+    const agents = host(fake.sdk, "effort");
+    const id = await agents.newSession(scratch, []);
+    expect(acpVariantOption(agents.state(id))).toEqual({
+      configId: "reasoning_effort", options: [{ id: "low", label: "Low" }, { id: "high", label: "High" }],
+    });
+    const resumeId = "resume-max-id";
+    const store = createIsolatedAgentStore(fake.sdk, join(scratch, "agents"), resumeId);
+    const saved = { id: "ctx", params: [context("1m")], maxMode: true };
+    const agent = { agentId: resumeId, model: saved, cwd: scratch, status: "idle" as const, createdAt: 1, updatedAt: 1 };
+    await store.agents.create({ agent });
+    fake.sdk.Agent.resume = async () => Object.assign(fake.agent, { agentId: resumeId, model: { id: "ctx", params: [context("1m")] } });
+    await agents.loadSession(resumeId, scratch, []);
+    await agents.prompt(resumeId, []);
+    expect(fake.sent.at(-1)?.model).toEqual(saved);
+  });
+
+  it("preserves an explicitly selected empty-parameter variant across reload and catalog refresh while keeping unselected variants unset", async () => {
+    const stdMax = (standardParams: Array<{ id: string; value: string }> = []): ModelListItem[] => [
+      {
+        id: "m_std",
+        displayName: "Standard or Max",
+        variants: [
+          { displayName: "Standard", params: standardParams },
+          { displayName: "Max", params: [context("1m")], isMaxMode: true },
+        ],
+      },
+      { id: "m_other", displayName: "Other" },
+    ];
+    let items = stdMax();
+    let seq = 0;
+    const fake = fakeSdk(async () => items);
+    fake.sdk.Agent.create = async (options) => ({ ...fake.agent, agentId: `agent-std-${++seq}`, model: options.model });
+    fake.sdk.Agent.resume = async (agentId) => ({ ...fake.agent, agentId, model: { id: "m_std" } });
+    const agents = host(fake.sdk, "m_std");
+    const unselected = await agents.newSession(scratch, []);
+    expect(acpVariantOption(agents.state(unselected))?.currentValue).toBeUndefined();
+    await agents.loadSession(unselected, scratch, [], { tools: ["read"] });
+    expect(acpVariantOption(agents.state(unselected))?.currentValue).toBeUndefined();
+
+    const id = await agents.newSession(scratch, []);
+    await agents.setConfigOption(id, "thought_level", "standard");
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("standard");
+    await agents.loadSession(id, scratch, [], { tools: ["read"] });
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("standard");
+
+    const helper = await agents.newSession(scratch, []);
+    items = [...stdMax(), { id: "m_new", displayName: "New" }];
+    await agents.setModel(helper, "m_new");
+    await agents.setMode(id, "plan");
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("standard");
+
+    items = [...stdMax([context("256k")]), { id: "m_newer", displayName: "Newer" }];
+    await agents.setModel(helper, "m_newer");
+    await agents.setMode(id, "agent");
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBeUndefined();
+  });
+
+  it("refreshes the cached model catalog once before rejecting an unknown model and retains existing options if refresh fails", async () => {
+    let calls = 0;
+    let seq = 0;
+    let items: ModelListItem[] = [{ id: "m_old", displayName: "Old" }];
+    let fail = false;
+    const fake = fakeSdk(async () => {
+      calls += 1;
+      if (fail) throw new Error("catalog offline");
+      return items;
+    });
+    fake.sdk.Agent.create = async (options) => ({ ...fake.agent, agentId: `agent-refresh-${++seq}`, model: options.model });
+    const agents = host(fake.sdk, "m_old");
+    const id = await agents.newSession(scratch, []);
+    expect(calls).toBe(1);
+
+    items = [{ id: "m_old", displayName: "Old" }, { id: "m_new", displayName: "New" }];
+    const switched = await agents.setModel(id, "m_new");
+    expect(calls).toBe(2);
+    expect(switched.configOptions[0].currentValue).toBe("m_new");
+    expect(switched.configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    const second = await agents.newSession(scratch, []);
+    expect(agents.state(second).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    expect(calls).toBe(2);
+
+    fail = true;
+    await expect(agents.setModel(id, "m_missing")).rejects.toMatchObject({ code: -32602 });
+    expect(calls).toBe(3);
+    expect(agents.state(id).configOptions[0].currentValue).toBe("m_new");
+    expect(agents.state(id).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    const third = await agents.newSession(scratch, []);
+    expect(agents.state(third).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    expect(calls).toBe(3);
+
+    fail = false;
+    items = [];
+    await expect(agents.setModel(id, "m_still_missing")).rejects.toMatchObject({ code: -32602 });
+    expect(calls).toBe(4);
+    expect(agents.state(id).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+    const fourth = await agents.newSession(scratch, []);
+    expect(agents.state(fourth).configOptions[0].options.map((option) => option.value)).toEqual(["m_old", "m_new"]);
+  });
+
+  it("distinguishes regular and Max variants that share parameters across selection and reload", async () => {
+    const pairCatalog: ModelListItem[] = [
+      {
+        id: "m_pair",
+        displayName: "Pair",
+        variants: [
+          { displayName: "Low", params: [effort("low")], isDefault: true },
+          { displayName: "High", params: [effort("high")] },
+          { displayName: "High", params: [effort("high")], isMaxMode: true },
+        ],
+      },
+    ];
+    let seq = 0;
+    const fake = fakeSdk(async () => pairCatalog);
+    fake.sdk.Agent.create = async (options) => ({ ...fake.agent, agentId: `agent-pair-${++seq}`, model: options.model });
+    fake.sdk.Agent.resume = async (agentId, options) => ({ ...fake.agent, agentId, model: options?.model });
+    const agents = host(fake.sdk, "m_pair");
+    const id = await agents.newSession(scratch, []);
+    expect(acpVariantOption(agents.state(id))?.options).toEqual([
+      { id: "low", label: "Low" },
+      { id: "high", label: "High" },
+      { id: "high-max", label: "High (Max)" },
+    ]);
+
+    await agents.setConfigOption(id, "reasoning_effort", "high");
+    await agents.loadSession(id, scratch, [], { tools: ["read"] });
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("high");
+    await agents.prompt(id, []);
+    expect(fake.sent.at(-1)?.model).toEqual({ id: "m_pair", params: [effort("high")] });
+
+    await agents.setConfigOption(id, "reasoning_effort", "high-max");
+    await agents.loadSession(id, scratch, [], { tools: [] });
+    expect(acpVariantOption(agents.state(id))?.currentValue).toBe("high-max");
+    await agents.prompt(id, []);
+    expect(fake.sent.at(-1)?.model).toEqual({ id: "m_pair", params: [effort("high")], maxMode: true });
+  });
+});
+
+describe("Grok Build configuration races", () => {
+  async function delayedCatalog() {
+    const reading = deferred<void>();
+    const catalog = deferred<ModelListItem[]>();
+    let first = true;
+    const fake = fakeSdk(async () => {
+      if (first) {
+        first = false;
+        throw new Error("offline");
+      }
+      reading.resolve();
+      return catalog.promise;
+    });
+    const agents = host(fake.sdk, multi);
+    const id = await agents.newSession(scratch, []);
+    return { agents, id, fake, reading: reading.promise, release: () => catalog.resolve(CATALOG) };
+  }
+
+  it("validates a queued effort against the model selected while discovery was pending", async () => {
+    const { agents, id, fake, reading, release } = await delayedCatalog();
+    const switching = agents.setConfigOption(id, "model", "m_auto");
+    await reading;
+    const effortChange = agents.setConfigOption(id, "reasoning_effort", "high");
+    release();
+    const selected = await switching;
+    await expect(effortChange).rejects.toMatchObject({ code: -32602 });
+    expect(agents.state(id)).toEqual(selected);
+    await agents.prompt(id, []);
+    expect(fake.sent[0].model).toEqual({ id: "m_auto" });
+  });
+
+  it("changes the next prompt's settings while an active run still holds its own snapshot", async () => {
+    const active = deferred<void>();
+    const gate = deferred<void>();
+    const fake = fakeSdk(async () => CATALOG, () => { active.resolve(); return gate.promise; });
+    const agents = host(fake.sdk, multi);
+    const id = await agents.newSession(scratch, []);
+    await agents.setConfigOption(id, "thought_level", "context=1m,reasoning_effort=high");
+    const running = agents.prompt(id, []);
+    await active.promise;
+    await agents.setMode(id, "plan");
+    await agents.setModel(id, "auto-smart");
+    await agents.setConfigOption(id, "optimize_for", "speed");
+    expect(fake.sent[0]).toMatchObject({ model: highMax, mode: "agent" });
+    gate.resolve();
+    await running;
+    await agents.prompt(id, []);
+    expect(fake.sent[1]).toMatchObject({ model: routerSpeed, mode: "plan" });
+  });
+
+  it("snapshots all settings together when a switch races prompt startup", async () => {
+    const { agents, id, fake, reading, release } = await delayedCatalog();
+    const starting = agents.prompt(id, []);
+    await reading;
+    const switching = agents.setModel(id, "composer-2.5-fast");
+    release();
+    await Promise.all([starting, switching]);
+    expect(fake.sent[0].model).toEqual({ id: multi, params: [effort("low"), context("256k")] });
+    await agents.prompt(id, []);
+    expect(fake.sent[1].model).toEqual({ id: "composer-2.5", params: [{ id: "fast", value: "true" }] });
+  });
+
+  it("rejects pending writes after close, even when the same id is reloaded", async () => {
+    const { agents, id, reading, release } = await delayedCatalog();
+    const switching = agents.setConfigOption(id, "model", "m_auto");
+    await reading;
+    agents.close(id);
+    release();
+    await expect(switching).rejects.toMatchObject({ code: -32602 });
+    expect(() => agents.state(id)).toThrow(/Unknown Grok Build session/);
+    await agents.loadSession(id, scratch, []);
+    expect(agents.model(id)).toBe(multi);
+  });
+
+  it("does not publish a resume that finished after close", async () => {
+    const fake = fakeSdk(async () => CATALOG);
+    const agents = host(fake.sdk, multi);
+    const id = await agents.newSession(scratch, []);
+    const resuming = deferred<void>();
+    const gate = deferred<SDKAgent>();
+    const close = vi.spyOn(fake.agent, "close");
+    fake.sdk.Agent.resume = async () => { resuming.resolve(); return gate.promise; };
+    const loading = agents.loadSession(id, scratch, [], { tools: ["read"] });
+    await resuming.promise;
+    agents.close(id);
+    gate.resolve(fake.agent);
+    await expect(loading).rejects.toMatchObject({ code: -32602 });
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(() => agents.model(id)).toThrow(/Unknown Grok Build session/);
+  });
 });

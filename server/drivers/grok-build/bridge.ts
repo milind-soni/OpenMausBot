@@ -119,17 +119,19 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
       case "authenticate":
         host.authenticate(params?._meta?.apiKey);
         return {};
-      case "session/new":
-        return { sessionId: await host.newSession(params?.cwd, params?.mcpServers, toolSelection(params)), models: { currentModelId: options.model, availableModels: [] } };
+      case "session/new": {
+        const sessionId = await host.newSession(params?.cwd, params?.mcpServers, toolSelection(params));
+        return { sessionId, ...host.state(sessionId) };
+      }
       case "session/load":
         await host.loadSession(params?.sessionId, params?.cwd, params?.mcpServers, toolSelection(params));
-        return { models: { currentModelId: host.model(params?.sessionId), availableModels: [] } };
+        return host.state(params?.sessionId);
       case "session/set_model":
-        host.setModel(params?.sessionId, params?.modelId);
-        return {};
+        return host.setModel(params?.sessionId, params?.modelId);
       case "session/set_mode":
-        host.setMode(params?.sessionId, params?.modeId);
-        return {};
+        return host.setMode(params?.sessionId, params?.modeId);
+      case "session/set_config_option":
+        return host.setConfigOption(params?.sessionId, params?.configId, params?.value);
       case "session/prompt":
         return host.prompt(params?.sessionId, params?.prompt);
       case "session/close":
