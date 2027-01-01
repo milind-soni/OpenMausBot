@@ -840,6 +840,7 @@ test("My Cloud going to sleep while fetching an avatar keeps the last list and r
   await settle();
   assert.equal(f.napped, 1);
   assert.equal(f.together.state("computer").other.state, "asleep");
+  assert.deepEqual(f.together.state("computer").other.bots.map(row => row.id), ["nova"]);
 });
 
 test("cloud bot rows publish before slow uncached avatars finish, and scope change stops queued fetches without contacting the new origin", async () => {
