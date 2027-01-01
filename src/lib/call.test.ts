@@ -72,7 +72,7 @@ describe("a call as the app's other windows know it", () => {
     expect(otherWindow.callOnElsewhere()).toBe(true);
     endCall("bot-a");
     expect(stored.has(KEY)).toBe(false);
-    vi.advanceTimersByTime(300);
+    // At once, with no time to pass: a reply landing now is the other window's to read.
     expect(otherWindow.callOnElsewhere()).toBe(false);
   });
 
@@ -86,6 +86,7 @@ describe("a call as the app's other windows know it", () => {
 
   it("leaves another window's call alone when this one's ends", async () => {
     startCall("bot-a");
+    vi.resetModules();
     const otherWindow = await import("./call");
     otherWindow.startCall("bot-b");
     endCall("bot-a");

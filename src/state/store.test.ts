@@ -3903,4 +3903,23 @@ describe("a chat's own window", () => {
       expect(ids(read)).toEqual(["s", "s2"]);
     });
   });
+
+  it("keeps what reached the page while that thread was being read again, across another snapshot", async () => {
+    await inOwnWindow((fresh) => {
+      const moved = snapshot(fresh.reducer, snapshot(fresh.reducer, fresh.initialState, onSide), onMain);
+      const reached = (threadId: string, message: ReturnType<typeof line>) => ({ type: "messageAdded", threadId, message } as never);
+      // A reply in the thread, and one in the bot's other conversation, wait beside the transcript the read is to replace.
+      const waiting = fresh.reducer(fresh.reducer(moved, reached("side", line("s2", 3))), reached("main", line("m2", 3)));
+      expect(ids(waiting)).toEqual(["s"]);
+      expect(Object.keys(waiting.backgroundThreadEvents).sort()).toEqual(["main", "side"]);
+      // A second snapshot moves the bot again: the awaited thread keeps its reply, the other conversation's goes.
+      const again = snapshot(fresh.reducer, waiting, onMain);
+      expect(Object.keys(again.backgroundThreadEvents)).toEqual(["side"]);
+      // Then the read lands with the page the server had before that reply.
+      const read = fresh.reducer(again, { type: "botPatched", bot: { ...again.bots[0]!, messages: [line("s", 2) as never] } });
+      expect(read.bots[0]).toMatchObject({ threadId: "side", awaitingThreadSnapshot: false });
+      expect(ids(read)).toEqual(["s", "s2"]);
+      expect(read.backgroundThreadEvents).toEqual({});
+    });
+  });
 });

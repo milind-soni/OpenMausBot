@@ -28,7 +28,7 @@ import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage
 import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt"; import { confirmSend } from "@/lib/drafts";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { readSavedState, type SavedOwner } from "./saved-state";
-import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, snapshotMovesChat, staysOnThread, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
+import { advancesSelection, awaitedBuffers, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, snapshotMovesChat, staysOnThread, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
 export { visibleMessages } from "./snapshot-navigation";
 export { awayFromMainThread, botOpensTo, markedThread, openBot, openBotRow, openBotThread, openRoomThread, openThread, visibleNotificationThread, type ThreadTarget } from "./thread-navigation";
 import type { TurnDigest } from "../../shared/digest";
@@ -859,14 +859,15 @@ function reduceApp(state: AppState, action: Action): AppState {
   switch (action.type) {
     case "hydrate": {
       const placed = keptPlaceBots(state.bots), selectedId = hydratedSelectedId(state.selectedId, [...action.bots, ...placed], action.groups, action.resumeId, action.home); // a bot open in place is My Cloud's
-      const hydrated = {
-        ...state, home: action.home ?? state.home,
-        bots: [...action.bots.map((sent) => {
+      const keptBots = [...action.bots.map((sent) => {
           const bot = sent.messages ? sent : { ...sent, messages: [] };
           const previous = state.bots.find((candidate) => candidate.id === bot.id);
           const stays = staysOnThread(previous, bot, action.navigationSince, state.transcriptGeneration, action.preserveNavigation === true, popoutAddress()), listed = withKnownRuns(openRunOf(previous, stays), bot);
           return keepBotNavigation(previous, previous ? { ...bot, tasks: mergeTaskStamps(previous.tasks, listed.tasks) } : listed, stays, action.taskIdsAtStart, snapshotMovesChat(previous, bot, popoutAddress()));
-        }), ...placed],
+        }), ...placed];
+      const hydrated = {
+        ...state, home: action.home ?? state.home,
+        bots: keptBots,
         groups: action.groups.map((group) => {
           const previous = state.groups.find((candidate) => candidate.id === group.id);
           const merged = previous ? { ...group, tasks: mergeTaskStamps(previous.tasks, group.tasks) } : group;
@@ -878,7 +879,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         computerControl: action.computerControl,
         selectedId,
         hydrated: true as const,
-        backgroundThreadEvents: {},
+        backgroundThreadEvents: awaitedBuffers(state.backgroundThreadEvents, keptBots),
         loadingOlder: {},
         transcriptGeneration: {},
         modelVariantSessions: {},

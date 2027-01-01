@@ -188,6 +188,13 @@ export function keepBotNavigation(previous: Bot | undefined, incoming: Bot, pres
   };
 }
 
+/** The frames a snapshot leaves buffered: those of a conversation still awaited once it is in, whose transcript a read
+ * still under way brings, so that what reached the page meanwhile is replayed on it. Every other buffer goes, the
+ * snapshot holding what was buffered for those conversations. */
+export function awaitedBuffers<T>(buffered: Readonly<Record<string, T>>, owners: readonly Pick<Bot, "threadId" | "awaitingThreadSnapshot">[]): Record<string, T> {
+  return Object.fromEntries(Object.entries(buffered).filter(([threadId]) => owners.some((owner) => owner.awaitingThreadSnapshot && owner.threadId === threadId)));
+}
+
 export function keepGroupNavigation(previous: Group | undefined, incoming: Group, preserve: boolean, taskIdsAtStart?: ReadonlySet<string>): Group {
   if (!preserve || !previous) return incoming;
   return {

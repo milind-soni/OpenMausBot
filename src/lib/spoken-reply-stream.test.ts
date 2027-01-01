@@ -432,17 +432,15 @@ describe("a Take-turns call elsewhere", () => {
   const state = { bots: [{ id: "bot", threadId: "t", speakReplies: true, voice: "vo" }], liveCall: null };
   afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
 
-  it("silences this window's read-aloud as a call on here does, and the end of it brings the voice back", async () => {
+  it("silences this window's read-aloud as a call on here does, and the moment that call ends the voice is this window's again", async () => {
+    let written: string | null = `${Date.now()}:another-page`;
     vi.stubGlobal("navigator", {});
-    vi.stubGlobal("localStorage", { getItem: (key: string) => key === "openmausbot.voiceCall.v1" ? String(Date.now()) : null });
+    vi.stubGlobal("localStorage", { getItem: () => written });
     vi.resetModules();
     const { speechOwner } = await import("./spoken-reply-stream");
     expect(speechOwner(state, "t")).toBeNull();
-    vi.stubGlobal("localStorage", { getItem: () => String(Date.now() - 10_000) });
-    vi.useFakeTimers();
-    try {
-      vi.advanceTimersByTime(1600);
-      expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo" });
-    } finally { vi.useRealTimers(); }
+    // The other window hangs up: a reply landing right then is not dropped for an answer kept from before.
+    written = null;
+    expect(speechOwner(state, "t")).toEqual({ botId: "bot", voiceId: "vo" });
   });
 });

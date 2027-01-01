@@ -14,7 +14,7 @@ const watchers = new Set<() => void>();
 // every window shares, every half second; a window that finds another page's time fresh reads nothing aloud
 // (spoken-reply-stream). A page closed mid-call writes no more, and its time goes stale by itself.
 const CALL_KEY = "openmausbot.voiceCall.v1", CALL_BEAT_MS = 500, PAGE = Math.random().toString(36).slice(2, 10);
-let beat: ReturnType<typeof setInterval> | undefined, seenElsewhere = false, seenAt = 0;
+let beat: ReturnType<typeof setInterval> | undefined;
 const callTime = (): [number, string] => {
   const [at, page] = (globalThis.localStorage?.getItem(CALL_KEY) ?? "").split(":");
   return [Number(at) || 0, page ?? ""];
@@ -37,18 +37,15 @@ function shareCall(on: boolean) {
   }
 }
 
-/** Whether a call is on in another window of the app: the shared time is fresh and is another page's. */
+/** Whether a call is on in another window of the app: the shared time is fresh and is another page's. Read each time,
+ * never kept: a reply that lands right after that call ends is still spoken. */
 export function callOnElsewhere(): boolean {
-  const now = Date.now();
-  if (now - seenAt < CALL_BEAT_MS / 2) return seenElsewhere;
-  seenAt = now;
   try {
     const [at, page] = callTime();
-    seenElsewhere = page !== PAGE && now - at < 3 * CALL_BEAT_MS;
+    return page !== "" && page !== PAGE && Date.now() - at < 3 * CALL_BEAT_MS;
   } catch {
-    seenElsewhere = false;
+    return false;
   }
-  return seenElsewhere;
 }
 
 function notify() {
