@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   augmentedPath,
   findCliCandidates,
+  findCliInNewTerminal,
   harnessHome,
   registerFallbackPathDir,
   registerPathDir,
@@ -103,6 +104,11 @@ describe("augmentedPath", () => {
 
       resetPathCache();
       expect(augmentedPath().split(delimiter)).toContain(rcOnlyBin);
+
+      mkdirSync(rcOnlyBin, { recursive: true });
+      writeFileSync(join(rcOnlyBin, "omb-rc-cli"), "");
+      expect(findCliCandidates("omb-rc-cli")).toEqual([join(rcOnlyBin, "omb-rc-cli")]);
+      expect(findCliInNewTerminal("omb-rc-cli")).toBe(process.platform === "linux" ? undefined : join(rcOnlyBin, "omb-rc-cli"));
     } finally {
       if (previousShell === undefined) delete process.env.SHELL;
       else process.env.SHELL = previousShell;
@@ -463,6 +469,30 @@ describe("augmentedPath", () => {
       else process.env.PATHEXT = previousExt;
       resetPathCacheForTests();
       rmSync(bin, { recursive: true, force: true });
+    }
+  });
+
+  it("finds Codex installed after launch on Windows by OpenAI's installer", () => {
+    const realPlatform = process.platform;
+    const previous = { LOCALAPPDATA: process.env.LOCALAPPDATA, PATHEXT: process.env.PATHEXT };
+    const localAppData = mkdtempSync(join(tmpdir(), "omb-localappdata-"));
+    try {
+      Object.defineProperty(process, "platform", { value: "win32" });
+      process.env.LOCALAPPDATA = localAppData;
+      process.env.PATHEXT = ".com;.exe;.bat;.cmd";
+      const codexBin = join(localAppData, "Programs", "OpenAI", "Codex", "bin");
+      mkdirSync(codexBin, { recursive: true });
+      writeFileSync(join(codexBin, "codex.exe"), "");
+      resetPathCacheForTests();
+      expect(findCliCandidates("codex").map((path) => path.toLowerCase())).toContain(join(codexBin, "codex.exe").toLowerCase());
+    } finally {
+      Object.defineProperty(process, "platform", { value: realPlatform });
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+      resetPathCacheForTests();
+      rmSync(localAppData, { recursive: true, force: true });
     }
   });
 

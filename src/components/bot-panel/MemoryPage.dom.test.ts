@@ -79,11 +79,11 @@ const autosave = async () => {
   await settle();
 };
 
-it("shows only Everywhere in the bot's main conversation, as plain text that saves itself", async () => {
+it("offers Memory by job and automatically saves Everywhere in the main conversation", async () => {
   await show(bot("main"));
   expect(field("thread")).toBeNull();
   expect(field("everywhere")?.value).toBe("- Prefers short replies.\n");
-  expect(host.querySelector("button")).toBeNull();
+  expect([...host.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Memory by job"]);
   await type("everywhere", "- Prefers short replies.\n- Works from Pune.\n");
   expect(puts).toEqual([]);
   await autosave();
@@ -131,5 +131,5 @@ it("keeps the one review a lent computer needs: someone else's change to memory,
   await act(async () => looked.click());
   await settle();
   expect(review).toBeNull();
-  expect(host.querySelectorAll("button")).toHaveLength(0);
+  expect([...host.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Memory by job"]);
 });

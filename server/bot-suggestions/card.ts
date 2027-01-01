@@ -25,7 +25,8 @@ const CUTS: ReadonlyArray<{ units(value: string): string[]; joint: string }> = [
   { units: segments("grapheme"), joint: "" },
 ];
 
-function column(value: string, depth = 0): Record<string, unknown> {
+/** A text of any length as nodes, its lines and empty lines kept. */
+export function column(value: string, depth = 0): Record<string, unknown> {
   const { units, joint } = CUTS[depth]!;
   const parts: string[] = [];
   for (const unit of units(value)) {
@@ -82,7 +83,7 @@ export function settledCard({ root: { confirm: _confirm, cancel: _cancel, ...kep
 const joined = (node: WidgetNode, depth = 0): string =>
   node.type === "Text" ? String(node.value) : childrenOf(node).map((child) => joined(child, depth + 1)).join(CUTS[depth]?.joint ?? "");
 
-/** The offer and the prepared text as they were written, without the card's own lines and buttons. */
+/** The texts as they were written, without the card's own small lines and buttons. For a suggestion: the offer and the prepared text. */
 export function suggestionWords(root: WidgetRoot | undefined): string {
   return childrenOf(root).filter((node) => node.type === "Text" || node.type === "Col").map((node) => joined(node)).filter(Boolean).join("\n\n");
 }

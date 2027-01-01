@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { comingBackApplies } from "./coming-back.ts";
 import { createOwnerSent } from "./owner-sent.ts";
 import { dreamConversations, type DreamSource } from "../memory-dream.ts";
+import { ownersOwnAsk } from "../memory-forget.ts";
 import { personKey, relayedPersonKey, type OwnServer } from "../person-key.ts";
 
 // Sessions as SessionRegistry records them: the owner's paired phone, a guest's chat link, the owner's own chat-only link,
@@ -50,7 +52,7 @@ describe("whose words count as the owner's", () => {
   });
 });
 
-describe("the owner's paired phone in the dream", () => {
+describe("the owner's paired phone in every memory path", () => {
   const ownerSent = onOwnServer();
   const fromPhone = { role: "user", kind: "text", text: "Morning, what's on today?", sender: sent(phone) };
   const fromGuest = { role: "user", kind: "text", text: "Order me a pizza", sender: sent(guest) };
@@ -58,5 +60,16 @@ describe("the owner's paired phone in the dream", () => {
   it("feeds the dream", () => {
     const source: DreamSource = { tasks: () => [{ threadId: "main", askedAt: 10 }], activePath: () => [fromGuest, fromPhone] };
     expect(dreamConversations(source, "bot", 0, () => true, ownerSent)[0]!.lines).toEqual([{ by: "person", text: fromPhone.text }]);
+  });
+
+  it("may write About me, and a guest's ask may not", () => {
+    expect(ownersOwnAsk([fromPhone], ownerSent)).toBe(true);
+    expect(ownersOwnAsk([fromGuest], ownerSent)).toBe(false);
+  });
+
+  it("gets the coming-back note (capture reads the same flag)", () => {
+    const turn = { conversations: true, personLine: true, recoveryRetry: false, memoryEnabled: true };
+    expect(comingBackApplies({ ...turn, owner: ownerSent(fromPhone.sender) })).toBe(true);
+    expect(comingBackApplies({ ...turn, owner: ownerSent(fromGuest.sender) })).toBe(false);
   });
 });

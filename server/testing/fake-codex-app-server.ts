@@ -64,7 +64,7 @@
 //   FAKE_CODEX_TEXT_ROUTES  `codex exec`: JSON {"marker": "reply"}; the first marker in the prompt picks the reply
 //   FAKE_CODEX_TEXT_REPLY  `codex exec` reply when no route matches (default "fake background answer")
 //   FAKE_CODEX_TEXT_LOG  `codex exec`: append {argv, cwd, prompt, env} per call
-//   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | exit | hang | tool | noisy
+//   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | signed-out | exit | hang | tool | noisy
 //   FAKE_CODEX_TEXT_REFUSE  `codex exec`: comma-separated models answered with the 400 a ChatGPT account gets for gpt-5.4-mini
 //   FAKE_CODEX_TEXT_BLOCK  `codex exec`: comma-separated models answered with the 403 OpenAI sends a region it does not serve
 //   FAKE_CODEX_CATALOG_FAILURES  the first N null-cursor model/list requests fail (count in FAKE_CODEX_STATE)
@@ -240,9 +240,10 @@ if (process.argv[2] === "exec") {
     event({ type: "turn.failed", error: { message } });
     process.exit(1);
   }
-  if (textMode === "fail") {
-    event({ type: "error", message: "unexpected status 401 Unauthorized" });
-    event({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } });
+  if (textMode === "fail" || textMode === "signed-out") {
+    const message = textMode === "fail" ? "unexpected status 401 Unauthorized" : "Your access token could not be refreshed. Please log out and sign in again.";
+    event({ type: "error", message });
+    event({ type: "turn.failed", error: { message } });
     process.exit(1);
   }
   if (textMode === "tool") {
@@ -766,7 +767,9 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       }
-      case "config/read":
+      case "config/read": {
+        const path = process.env.FAKE_CODEX_INSTRUCTIONS_FILE;
+        const instructions = path && existsSync(path) ? readFileSync(path, "utf8") : process.env.FAKE_CODEX_INSTRUCTIONS ?? null;
         logStartup("config/read");
         if (process.env.FAKE_CODEX_CONFIG_HOLD_FILE && existsSync(process.env.FAKE_CODEX_CONFIG_HOLD_FILE) && !msg.released) {
           const held = process.env.FAKE_CODEX_CONFIG_HOLD_FILE;
@@ -812,8 +815,7 @@ process.stdin.on("data", (chunk) => {
                     harmless_name: { env: { DISPLAY_LABEL: "innocuous-config-secret-7a9c" } },
                   },
                 }),
-              developer_instructions: process.env.FAKE_CODEX_INSTRUCTIONS_FILE && existsSync(process.env.FAKE_CODEX_INSTRUCTIONS_FILE)
-                ? readFileSync(process.env.FAKE_CODEX_INSTRUCTIONS_FILE, "utf8") : process.env.FAKE_CODEX_INSTRUCTIONS ?? null,
+              developer_instructions: instructions,
               shell_environment_policy: shellEnvironmentPolicy(),
               features: Object.fromEntries(process.argv.flatMap((arg, index) => {
                 const match = process.argv[index - 1] === "-c" ? /^features\.(\w+)=(true|false)$/.exec(arg) : null;
@@ -824,6 +826,7 @@ process.stdin.on("data", (chunk) => {
           },
         });
         break;
+      }
       case "thread/resume":
         dump();
         developerInstructions = msg.params?.developerInstructions ?? "";

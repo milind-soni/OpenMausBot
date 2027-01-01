@@ -9,6 +9,7 @@ import type { AppState } from "@/state/store";
 const sent = vi.hoisted(() => ({ calls: [] as Array<{ path: string; body: Record<string, unknown> | undefined }>, item: null as unknown, group: null as unknown, board: null as { items: unknown[]; you: string } | null }));
 vi.mock("@/state/api", async (original) => ({ ...await original<typeof import("@/state/api")>(), api: vi.fn(async (path: string, init?: RequestInit) => {
   sent.calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  if (path === "/api/workflows/decisions") return {decisions:[]};
   if (path === "/api/board") { if (sent.board) return sent.board; throw new Error("offline"); }
   return path.startsWith("/api/board/people") ? { people: [{ email: "bob@acme.test", name: "Bob" }] } : { item: sent.item, group: sent.group };
 }) }));
@@ -304,7 +305,7 @@ describe("the Work column", () => {
     await open({ text: "Pick a date" });
     expect(document.body.textContent).toContain("Everyone in Acme will see this.");
     await type("[data-work-form] select", "p:bob@acme.test");
-    expect(sent.calls.filter((call) => call.path !== "/api/board")).toEqual([]);
+    expect(sent.calls.filter((call) => call.path !== "/api/board" && call.path !== "/api/workflows/decisions")).toEqual([]);
     sent.item = { ...base, threadId: "made" };
     sent.group = { id: "all", name: "Everyone", defaultKind: "team" };
     await act(async () => (q("[data-work-form]") as HTMLFormElement).requestSubmit());

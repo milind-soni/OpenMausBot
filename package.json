@@ -125,7 +125,7 @@
     "@novnc/novnc": "1.7.0",
     "@resvg/resvg-js": "2.6.2",
     "@tanstack/react-virtual": "^3.14.13",
-    "@trycua/cua-driver": "0.63.3",
+    "@trycua/cua-driver": "0.88.1",
     "@winkfold/avatars": "2.5.0",
     "@xyflow/react": "13.0.3",
     "ag-grid-community": "36.2.0",

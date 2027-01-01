@@ -25,7 +25,8 @@ export interface RestartableServer {
   /** The webhook receiver's base URL. */
   hooksUrl: string;
   stop(): Promise<void>;
-  start(): Promise<void>;
+  /** With `clock`: started with its clock that far ahead. */
+  start(aheadMs?: number): Promise<void>;
   /** With `clock`: that long passes at once in the server, and every timer that falls due runs. */
   pass(ms: number): Promise<void>;
   /** Stop and delete the temporary home. */
@@ -53,9 +54,9 @@ export async function launchRestartableServer(options: { scripted?: boolean; clo
   const url = `http://127.0.0.1:${port}`;
   let child: ChildProcess | undefined;
 
-  const start = async () => {
+  const start = async (aheadMs = 0) => {
     const env = verificationServerEnvironment(options.env ?? process.env, dataDir, port);
-    Object.assign(env, options.cloud);
+    Object.assign(env, options.cloud, aheadMs ? { OMB_TEST_CLOCK_AHEAD: String(aheadMs) } : {});
     if (options.enterprise) Object.assign(env, { OMB_ENTERPRISE_DIR: options.enterprise.dir, OMB_LICENSE_KEY: options.enterprise.licenseKey });
     const log = openSync(logPath, "a", 0o600);
     child = spawn(process.execPath, [...(options.clock ? CLOCK : []), ...verificationServerArgs(env)], { cwd: ROOT, env, stdio: ["ignore", log, log, ...(options.clock ? ["ipc" as const] : [])] });

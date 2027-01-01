@@ -15,8 +15,8 @@ import { PHONE_JOB_TIMEOUT_MS, PHONE_SEND_TIMEOUT_MS, type PhoneJobs } from "./j
 import type { NotificationInbox, NotificationSearch } from "./notifications.ts";
 import type { PhoneRecord, PhoneRegistry } from "./registry.ts";
 import { phoneRpc, type PhoneRefusal, type PhoneTarget, type PhoneToolsList } from "./rpc.ts";
-import type { ReadLocation } from "./desktop-location.ts";
-import { phoneErrorResult, PHONE_TOOLS, type PhoneToolResult } from "./tools.ts";
+import { desktopLocationTool, type ReadLocation } from "./desktop-location.ts";
+import { DEVICE_TOOLS_ENV, phoneErrorResult, PHONE_TOOLS, type PhoneToolResult } from "./tools.ts";
 
 type TurnCapability = { botId: string; threadId: string; generation: string };
 
@@ -93,6 +93,11 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
     if (deps.desktopLocation && grants.location) return true;
     return phonesOf(owner).some((phone) => granted.some((cap) => allows(phone, cap)));
   };
+  const listed = (bot: PhoneBot, owner: string): string[] => {
+    const phones = phonesOf(owner);
+    const names = phones.length ? PHONE_TOOLS.filter(({ name }) => phoneAccess(bot, merged(phones), name).ok).map(({ name }) => name) : [];
+    return deps.desktopLocation && phoneAppsFor(bot).location ? [...names, desktopLocationTool.name] : names;
+  };
   const prompt = (bot: PhoneBot, owner: string | null) => (owner === null ? "" : phoneSystemPrompt(bot, phonesOf(owner).map(({ registration }) => registration)));
   /** The install owner's phones at the bot's current grants, independent of this turn. */
   const couldUse = (bot: PhoneBot, name: string): boolean => {
@@ -108,7 +113,7 @@ export function createPhoneHost(deps: PhoneHostDeps): PhoneHost {
       const token = mint();
       return {
         command: process.execPath, args: [SPAWNED_PROXIES.harnessMcp, PHONE_MCP_SERVER],
-        env: { ...AGENTS_NODE_FLAG, [harnessMcpTokenEnv("device")]: token, OMB_HARNESS_URL: harnessUrl },
+        env: { ...AGENTS_NODE_FLAG, [harnessMcpTokenEnv("device")]: token, OMB_HARNESS_URL: harnessUrl, [DEVICE_TOOLS_ENV]: listed(bot, owner!).join(",") },
       };
     },
     prompt,

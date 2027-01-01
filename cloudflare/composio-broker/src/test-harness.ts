@@ -366,6 +366,7 @@ export function brokerHarness(options: { migrations?: number } = {}) {
     CLOUD_GRANT_SECRET: CLOUD_GRANT_SECRET as string | undefined,
     STATS_TOKEN: STATS_TOKEN as string | undefined,
     CLOUD_ADMIN_URL: undefined as string | undefined,
+    FOLLOW_HASH_KEY: "follow-hash-test-key" as string | undefined,
     REGISTRATION_LIMITER: { limit: async (_options: { key: string }) => ({ success: limits.registration }) },
     LINK_LIMITER: { limit: async () => ({ success: limits.link }) },
     GROK_LINK: grokLinks.namespace,

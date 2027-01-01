@@ -204,15 +204,97 @@ describe("Companion account service", () => {
     const requestId = "44444444-4444-4444-8444-444444444444";
     const client = readyClient({
       requestOTP: vi.fn(async () => {
-        throw new ControlPlaneError("rate_limited", 429, requestId);
+        throw new ControlPlaneError("rate_limited", 429, requestId, 661_000);
       }),
     });
     const { service } = serviceFixture({ client });
 
     const request = service.requestCode("ada@example.com");
-    await expect(request).rejects.toThrow("Too many attempts were made");
+    await expect(request).rejects.toThrow("Too many attempts were made. Wait 12 minutes, then try again.");
     await expect(request).rejects.toThrow(`Reference: ${requestId}`);
     await expect(request).rejects.not.toThrow("Secure access could not be updated");
+  });
+
+  it("counts a refused code request's wait down, and says nothing once it is over", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 429, "", 900_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    const retryAt = now + 900_000;
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("Wait 15 minutes, then try again.");
+
+    const waitAt = async (left) => {
+      now = retryAt - left;
+      return service.state();
+    };
+    expect(await waitAt(599_000)).toMatchObject({ message: "Too many attempts were made. Wait 10 minutes, then try again.", retryAt });
+    expect(await waitAt(118_000)).toMatchObject({ message: "Too many attempts were made. Wait 2 minutes, then try again.", retryAt });
+    expect(await waitAt(38_000)).toMatchObject({ message: "Too many attempts were made. Wait 40 seconds, then try again.", retryAt });
+    for (const left of [0, -3 * 60 * 60_000]) {
+      const over = await waitAt(left);
+      expect(over).toMatchObject({ status: "signed-out", email: "ada@example.com" });
+      expect(over).not.toHaveProperty("message");
+      expect(over).not.toHaveProperty("retryAt");
+    }
+  });
+
+  it("never shows a longer wait than the service asked for when the clock is set back, and still counts down", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 429, "", 900_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("Wait 15 minutes");
+
+    now -= 3 * 60 * 60_000;
+    const retryAt = now + 900_000;
+    expect(await service.state()).toMatchObject({ message: "Too many attempts were made. Wait 15 minutes, then try again.", retryAt });
+    now += 600_000;
+    expect(await service.state()).toMatchObject({ message: "Too many attempts were made. Wait 5 minutes, then try again.", retryAt });
+    now += 300_000;
+    expect(await service.state()).not.toHaveProperty("message");
+  });
+
+  it("does not repeat a sign-in refusal whose wait was never stated", async () => {
+    const client = readyClient({
+      verifyOTP: vi.fn(async () => {
+        throw new ControlPlaneError("rate_limited", 403);
+      }),
+    });
+    const { service } = serviceFixture({ client });
+    await expect(service.verifyCode("ada@example.com", "12345678")).rejects.toThrow("Wait a few minutes, then try again.");
+    expect(await service.state()).not.toHaveProperty("message");
+  });
+
+  it("drops an ended wait from a secure address that could not be made", async () => {
+    let now = 1_700_000_000_000;
+    const client = readyClient({
+      ensureEndpoint: vi.fn(async () => {
+        throw new ControlPlaneError("endpoint_capacity", 503, "", 600_000);
+      }),
+    });
+    const { service } = serviceFixture({ client, now: () => now });
+    expect(await service.verifyCode("ada@example.com", "12345678")).toMatchObject({ status: "error", message: expect.stringContaining("Try again in 10 minutes") });
+    now += 600_000;
+    const over = await service.state();
+    expect(over).toMatchObject({ status: "error", problem: "busy" });
+    expect(over).not.toHaveProperty("message");
+  });
+
+  it("says the code was not sent when the email could not go out", async () => {
+    const client = readyClient({
+      requestOTP: vi.fn(async () => {
+        throw new ControlPlaneError("email_not_sent", 503);
+      }),
+    });
+    const { service } = serviceFixture({ client });
+
+    await expect(service.requestCode("ada@example.com")).rejects.toThrow("We could not send the code. Try again.");
   });
 
   it("does not classify local settled-state failures as request failures", async () => {
