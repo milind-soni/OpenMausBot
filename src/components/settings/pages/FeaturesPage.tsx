@@ -1,11 +1,13 @@
 import { useState } from "react";
 import type { LocaleKey } from "@/locales";
 import { t } from "@/lib/i18n";
-import { useFeature, type Feature } from "@/lib/use-feature";
+import { featureKnown, useFeature, type Feature } from "@/lib/use-feature";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../../SettingsPrimitives";
+import { AppWatchSetting } from "../AppWatchSetting";
 import { ExternalMemorySettings } from "../ExternalMemorySettings";
+import { SuggestionsSetting } from "../SuggestionsSetting";
 import { useSettingsShell } from "../settings-shell";
 
 const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
@@ -21,7 +23,7 @@ const COPY: Record<Feature, { title: LocaleKey; line: LocaleKey }> = {
 /** One switch kept in this place's config.json; shown once its server says it knows the switch. */
 function FeatureRow({ name }: { name: Feature }) {
   const on = useFeature(name);
-  const known = useStoreSelector((state) => typeof state.config?.features?.[name] === "boolean");
+  const known = useStoreSelector((state) => featureKnown(state.config, name));
   const dispatch = useStoreDispatch();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -59,6 +61,8 @@ export function FeaturesPage() {
           {!ctx.teamLayout && <FeatureRow name="threadTabs" />}
           <FeatureRow name="teamLayout" />
           <FeatureRow name="suggestedReplies" />
+          <SuggestionsSetting />
+          <AppWatchSetting />
           {!ctx.teamLayout && <FeatureRow name="automationCanvas" />}
           {ctx.advanced && <FeatureRow name="skillsLibrary" />}
           {!ctx.teamLayout && <FeatureRow name="promotions" />}

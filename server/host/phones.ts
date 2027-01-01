@@ -242,10 +242,21 @@ export function createPhones(deps: PhonesDeps) {
       return host.integration(bot, turnOwner({ botId: bot.id, ...turn }) ?? owner(), () => deps.mint(bot.id, turn), deps.harnessUrl);
     },
     /** A turn's phone parts: what it may use and where the person is, or why the owner's phone is not the turn's to use. */
-    promptParts(bot: PhoneBot, input: { mounted: boolean; offered: boolean; turn: Turn; place: PhonePlace }): PromptPart[] {
+    promptParts(bot: PhoneBot, input: { mounted: boolean; widgets?: boolean; offered: boolean; turn: Turn; place: PhonePlace }): PromptPart[] {
       const ownerKey = turnOwner(input.turn);
-      if (input.mounted && ownerKey !== null) return host.parts(bot, ownerKey, input.place);
-      return [{ id: "device", label: "Phone", text: input.offered ? host.withheld(bot, owner()) : "" }];
+      const parts = input.mounted && ownerKey !== null
+        ? host.parts(bot, ownerKey, input.place)
+        : [{ id: "device", label: "Phone", text: input.offered ? host.withheld(bot, owner()) : "" }];
+      if (input.place === "phone" && input.widgets) {
+        parts.push({
+          id: "phone-reports", label: "Reports on phones",
+          text: " For structured reports in this phone chat, prefer a native show_widget Card. " +
+            "For metrics use a Row of Cols, each with Caption then Title. For simple tables use Table with equal-length Table.Row children, " +
+            "each containing Table.Cell nodes. Set header:true on the first row with plain Text in each cell. " +
+            "Add Chart or Button as needed. Reserve show_html, when available, for custom layouts and interactions.",
+        });
+      }
+      return parts;
     },
     /** The bot settings preview: the owner's phone as a turn at the computer would see it. */
     previewParts(bot: PhoneBot, offered: boolean): PromptPart[] {

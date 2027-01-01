@@ -1,3 +1,4 @@
+import { BUTTON_TEXT, CONTROL_SELECTOR } from "./controls.ts";
 import { DriverError, messageOf } from "./errors.ts";
 import { callInWorld } from "./evaluate.ts";
 import type { FrameTree } from "./frames.ts";
@@ -7,15 +8,19 @@ import { parseRef, type NodeHandle, type RefTable } from "./refs.ts";
  * A selector names elements in the main frame, open shadow roots included:
  * CSS (optionally `css=`), `role=button[name="Save"]` (accessible role and exact
  * name; `name*=` matches part of it) or `text=Save` (`text="Save"` is exact).
+ * XPath (`xpath=//button` or `//button`) searches only the main document.
  * Refs from a snapshot reach iframes and closed shadow roots.
  */
-export type Selector = { engine: "css"; css: string } | { engine: "role"; role: string; name?: string; partial: boolean } | { engine: "text"; text: string; exact: boolean };
+export type Selector = { engine: "css"; css: string } | { engine: "xpath"; expression: string } | { engine: "role"; role: string; name?: string; partial: boolean } | { engine: "text"; text: string; exact: boolean; pointer?: boolean };
 
 const ROLE = /^role=([a-zA-Z]+)\s*(?:\[\s*name\s*(\*?)=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\s*\])?$/;
 
 export function parseSelector(input: string): Selector {
   const selector = input.trim();
   if (!selector) throw new DriverError("invalid-selector", "The selector is empty.");
+  if (selector.startsWith("xpath=") || selector.startsWith("//")) {
+    return { engine: "xpath", expression: selector.replace(/^xpath=/u, "") };
+  }
   if (selector.startsWith("role=")) {
     const match = ROLE.exec(selector);
     if (!match) throw new DriverError("invalid-selector", `Cannot read the role selector ${selector}. Write it as role=button[name="Save"].`);
@@ -38,16 +43,30 @@ const QUERY_CSS = `function (css) {
     for (const element of root.querySelectorAll(css)) found.push(element);
     for (const element of root.querySelectorAll("*")) if (element.shadowRoot) visit(element.shadowRoot);
   };
-  visit(this);
+  visit(document);
   return found.length === 1 ? found[0] : found.length;
 }`;
 
-const QUERY_TEXT = `function (text, exact) {
+const QUERY_XPATH = `function (expression) {
+  let result;
+  try {
+    result = document.evaluate(expression, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+  } catch {
+    return false;
+  }
+  if (result.snapshotLength !== 1) return result.snapshotLength;
+  const match = result.snapshotItem(0);
+  return match instanceof Element ? match : false;
+}`;
+
+const QUERY_TEXT = `function (text, exact, pointer) {
   const normal = (value) => value.replace(/\\s+/g, " ").trim();
   const wanted = exact ? normal(text) : normal(text).toLowerCase();
   const matches = (element) => {
-    if (element.checkVisibility && !element.checkVisibility()) return false;
-    const own = normal(element.innerText ?? element.textContent ?? "");
+    if (element.checkVisibility && !element.checkVisibility({ visibilityProperty: true })) return false;
+    const own = normal(element.matches('button,a[href],[role="button"],[role="link"]')
+      ? (${BUTTON_TEXT})(element)
+      : element.innerText ?? element.textContent ?? "");
     return exact ? own === wanted : own.toLowerCase().includes(wanted);
   };
   const found = [];
@@ -59,8 +78,15 @@ const QUERY_TEXT = `function (text, exact) {
       if (matches(element) && ![...element.children].some(matches)) found.push(element);
     }
   };
-  visit(this);
-  return found.length === 1 ? found[0] : found.length;
+  visit(document);
+  if (found.length !== 1) return found.length;
+  const label = found[0];
+  if (pointer) {
+    const owner = label.closest('${CONTROL_SELECTOR}');
+    if (owner && owner !== label && owner.matches('button, a[href], [role="button"], [role="link"]') &&
+        normal((${BUTTON_TEXT})(owner)) === normal(label.innerText ?? label.textContent ?? "")) return owner;
+  }
+  return label;
 }`;
 
 interface AXQueryNode {
@@ -81,17 +107,16 @@ async function queryRole(frames: FrameTree, selector: Extract<Selector, { engine
     .map((node) => node.backendDOMNodeId!);
 }
 
-/** Every match (CSS and text return a count instead of nodes when there is more than one). */
 async function query(frames: FrameTree, selector: Selector, frameId = frames.mainFrameId): Promise<{ count: number; backendNodeId?: number }> {
   if (selector.engine === "role") {
     const ids = [...new Set(await queryRole(frames, selector))];
     return { count: ids.length, ...(ids.length === 1 ? { backendNodeId: ids[0] } : {}) };
   }
-  const fn = selector.engine === "css" ? QUERY_CSS : QUERY_TEXT;
-  const args = selector.engine === "css" ? [selector.css] : [selector.text, selector.exact];
   let answer: Awaited<ReturnType<typeof callInWorld>>;
   try {
-    answer = await callInWorld(frames, frameId, fn, args);
+    if (selector.engine === "css") answer = await callInWorld(frames, frameId, QUERY_CSS, [selector.css]);
+    else if (selector.engine === "xpath") answer = await callInWorld(frames, frameId, QUERY_XPATH, [selector.expression]);
+    else answer = await callInWorld(frames, frameId, QUERY_TEXT, [selector.text, selector.exact, selector.pointer === true]);
   } catch (error) {
     if (selector.engine === "css" && /SyntaxError|not a valid selector/i.test(messageOf(error))) {
       throw new DriverError("invalid-selector", `${selector.css} is not a valid CSS selector.`);
@@ -99,6 +124,7 @@ async function query(frames: FrameTree, selector: Selector, frameId = frames.mai
     throw error;
   }
   const { session, result } = answer;
+  if (result.type === "boolean" && selector.engine === "xpath") throw new DriverError("invalid-selector", "Use an XPath expression that selects an element.");
   if (result.type === "number") return { count: Number(result.value) };
   if (!result.objectId) return { count: 0 };
   try {
@@ -114,8 +140,10 @@ export async function countSelector(frames: FrameTree, input: string): Promise<n
 }
 
 /** Exactly one element, or an error: an ambiguous selector never acts on the first match. */
-export async function resolveSelector(frames: FrameTree, input: string): Promise<NodeHandle> {
-  return resolveInFrame(frames, frames.mainFrameId, parseSelector(input), input);
+export async function resolveSelector(frames: FrameTree, input: string, { pointer = false } = {}): Promise<NodeHandle> {
+  const selector = parseSelector(input);
+  if (selector.engine === "text") selector.pointer = pointer;
+  return resolveInFrame(frames, frames.mainFrameId, selector, input);
 }
 
 export async function resolveFrameCss(frames: FrameTree, frameId: string, css: string): Promise<NodeHandle> {
@@ -134,9 +162,9 @@ async function resolveInFrame(frames: FrameTree, frameId: string, selector: Sele
 }
 
 /** A ref, or a selector that reads as one ("aria-ref=e5"), resolves through the tab's refs. */
-export async function resolveElement(frames: FrameTree, refs: RefTable, target: { ref?: string; selector?: string }): Promise<NodeHandle & { ref?: string }> {
+export async function resolveElement(frames: FrameTree, refs: RefTable, target: { ref?: string; selector?: string }, options?: { pointer?: boolean }): Promise<NodeHandle & { ref?: string }> {
   if (target.ref !== undefined) return refs.resolve(target.ref);
   if (target.selector === undefined) throw new DriverError("invalid-selector", "Name the element with a ref or a selector.");
   if (parseRef(target.selector)) return refs.resolve(target.selector);
-  return resolveSelector(frames, target.selector);
+  return resolveSelector(frames, target.selector, options);
 }

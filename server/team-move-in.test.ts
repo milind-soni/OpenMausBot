@@ -183,6 +183,9 @@ describe("what a move-in may write", () => {
     expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", resultsThreadId: "other-main" })).body, "never another bot's conversation").toMatchObject({ record: { resultsThreadId: "my-main" } });
     expect((await put("routine:r-other", { id: "r-other", botId: SCOUT, target: "bot" })).answer?.status, "another bot's routine id").toBe(403);
     expect((await put("routine:r-new", { id: "r-new", botId: OTHER, target: "bot" })).answer?.status).toBe(403);
+    expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", botIds: [SCOUT, OTHER] })).answer?.status, "never another bot's lane").toBe(403);
+    expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", botIds: ["other-bot-0003"] })).answer?.status, "never an unknown bot's lane").toBe(403);
+    expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "bot", botIds: [SCOUT] })).answer?.status, "its own bot alone is its one lane").toBeUndefined();
     expect((await put("routine:r-new", { id: "r-new", botId: SCOUT, target: "room-goal" })).answer?.status).toBe(403);
     expect((await put("call:c1", { id: "c1", botIds: [SCOUT] })).answer?.status).toBe(403);
     expect((await put("webhook:w1", { id: "w1", botId: SCOUT })).answer?.status).toBe(403);

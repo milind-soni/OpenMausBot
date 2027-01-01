@@ -15,6 +15,34 @@ interface StateFile {
 
 export type AppStateResult<T> = { ok: true; value: T } | { ok: false; status: 400 | 404 | 413; error: string };
 
+/** A page's state with one key set, or removed when `value` is undefined, within what a page may keep; the same object when
+ * nothing changes. */
+export function withStateValue(state: Record<string, unknown>, key: string, value: unknown): AppStateResult<Record<string, unknown>> {
+  if (!key || key.length > APP_LIMITS.pageStateKeyChars) return { ok: false, status: 400, error: `A state key is text of 1 to ${APP_LIMITS.pageStateKeyChars} characters.` };
+  const values = { ...state };
+  if (value === undefined) {
+    if (!Object.hasOwn(values, key)) return { ok: true, value: state };
+    delete values[key];
+  } else {
+    let text: string | undefined;
+    try { text = JSON.stringify(value); } catch { text = undefined; }
+    if (text === undefined) return { ok: false, status: 400, error: "A state value is anything JSON can hold." };
+    if (utf8Bytes(text) > APP_LIMITS.pageStateValueBytes) {
+      return { ok: false, status: 413, error: `A state value is at most ${APP_LIMITS.pageStateValueBytes} bytes as JSON.` };
+    }
+    if (!Object.hasOwn(values, key) && Object.keys(values).length >= APP_LIMITS.pageStateKeys) {
+      return { ok: false, status: 413, error: `A page keeps at most ${APP_LIMITS.pageStateKeys} keys; remove one first.` };
+    }
+    values[key] = JSON.parse(text) as unknown;
+  }
+  if (utf8Bytes(stateBody(values)) > APP_LIMITS.pageStateBytes) {
+    return { ok: false, status: 413, error: `A page keeps at most ${APP_LIMITS.pageStateBytes} bytes of state; remove something first.` };
+  }
+  return { ok: true, value: values };
+}
+
+const stateBody = (values: Record<string, unknown>) => JSON.stringify({ v: 1, values } satisfies StateFile);
+
 export class AppStates {
   private readonly dir: string;
 
@@ -52,34 +80,17 @@ export class AppStates {
   set(threadId: string, messageId: string, key: string, value: unknown): AppStateResult<null> {
     const file = this.file(threadId, messageId);
     if (!file) return { ok: false, status: 404, error: "That page is not in this conversation." };
-    if (!key || key.length > APP_LIMITS.pageStateKeyChars) return { ok: false, status: 400, error: `A state key is text of 1 to ${APP_LIMITS.pageStateKeyChars} characters.` };
-    const values = this.read(file);
-    if (value === undefined) {
-      if (!Object.hasOwn(values, key)) return { ok: true, value: null };
-      delete values[key];
-    } else {
-      let text: string | undefined;
-      try { text = JSON.stringify(value); } catch { text = undefined; }
-      if (text === undefined) return { ok: false, status: 400, error: "A state value is anything JSON can hold." };
-      if (utf8Bytes(text) > APP_LIMITS.pageStateValueBytes) {
-        return { ok: false, status: 413, error: `A state value is at most ${APP_LIMITS.pageStateValueBytes} bytes as JSON.` };
-      }
-      if (!Object.hasOwn(values, key) && Object.keys(values).length >= APP_LIMITS.pageStateKeys) {
-        return { ok: false, status: 413, error: `A page keeps at most ${APP_LIMITS.pageStateKeys} keys; remove one first.` };
-      }
-      values[key] = JSON.parse(text) as unknown;
-    }
-    const body = JSON.stringify({ v: 1, values } satisfies StateFile);
-    if (utf8Bytes(body) > APP_LIMITS.pageStateBytes) {
-      return { ok: false, status: 413, error: `A page keeps at most ${APP_LIMITS.pageStateBytes} bytes of state; remove something first.` };
-    }
-    if (Object.keys(values).length === 0) {
+    const before = this.read(file);
+    const next = withStateValue(before, key, value);
+    if (!next.ok) return next;
+    if (next.value === before) return { ok: true, value: null };
+    if (Object.keys(next.value).length === 0) {
       try { unlinkSync(file); } catch { /* never written */ }
       return { ok: true, value: null };
     }
     mkdirSync(join(this.dir, threadId), { recursive: true, mode: 0o700 });
     const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-    writeFileSync(temp, body, { mode: 0o600 });
+    writeFileSync(temp, stateBody(next.value), { mode: 0o600 });
     renameSync(temp, file);
     return { ok: true, value: null };
   }

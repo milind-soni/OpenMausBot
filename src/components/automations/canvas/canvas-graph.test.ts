@@ -26,11 +26,29 @@ describe("the canvas of an automation", () => {
     expect(runStates(run({ status: "running" }))).toEqual({ trigger: "done", bot: "running" });
     expect(runStates(run({ status: "completed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
     expect(runStates(run({ status: "completed", report: { state: "pending" } }))).toEqual({ trigger: "done", bot: "done", result: "running" });
-    expect(runStates(run({ status: "completed", report: { state: "quiet" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
+    expect(runStates(run({ status: "completed", threadId: "work", report: { state: "quiet" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
     expect(runStates(run({ status: "failed" }))).toEqual({ trigger: "done", bot: "failed", result: "skipped" });
     expect(runStates(run({ status: "failed", report: { state: "posted", threadId: "t", messageId: "m" } }))).toEqual({ trigger: "done", bot: "failed", result: "done" });
     expect(runStates(run({ status: "cancelled" }))).toEqual({ trigger: "done", bot: "skipped", result: "skipped" });
     expect(runStates(run({ status: "missed" }))).toEqual({ trigger: "skipped" });
+  });
+
+  it("ends at the trigger when a check found nothing new, since its bot never started", () => {
+    expect(runStates(run({ status: "completed", report: { state: "quiet" }, resultsThreadId: "chat" }))).toEqual({ trigger: "done" });
+  });
+
+  it("calls the results delivered in another chat only with a report of them there", () => {
+    const elsewhere = { status: "completed", threadId: "work", resultsThreadId: "chat", output: "Three stories" } as const;
+    expect(runStates(run(elsewhere))).toEqual({ trigger: "done", bot: "done" });
+    expect(runStates(run({ ...elsewhere, partial: true, error: "One source was down" }))).toEqual({ trigger: "done", bot: "partial" });
+    expect(runStates(run({ ...elsewhere, report: { state: "posted", threadId: "chat", messageId: "m" } }))).toEqual({ trigger: "done", bot: "done", result: "done" });
+  });
+
+  it("calls the results delivered with no report where the run's own conversation, the brief or a room holds them", () => {
+    const delivered = { trigger: "done", bot: "done", result: "done" };
+    expect(runStates(run({ threadId: "work", resultsThreadId: "work" }))).toEqual(delivered);
+    expect(runStates(run({ threadId: "work", resultsThreadId: "chat", deliver: "brief" }))).toEqual(delivered);
+    expect(runStates(run({ target: "room-goal", groupId: "room", threadId: "work", resultsThreadId: "chat" }))).toEqual(delivered);
   });
 
   it("asks for the person only when the run waits on them, not on a teammate's work", () => {

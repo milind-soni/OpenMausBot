@@ -4,6 +4,7 @@ import type { RequestOutcome, SendTurnInput } from "../../contracts.ts";
 import type { spawnCli } from "../../procs.ts";
 import { noticeFailure } from "../../chat-notices.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
+import type { SessionSlashCommand } from "../../../shared/runtime-events.ts";
 import { errorReplyFailure, type ErrorReplyFailure } from "../engine-errors.ts";
 import type { AcpConfig } from "./core.ts";
 import type { AcpDriverHooks } from "./driver-hooks.ts";
@@ -12,6 +13,7 @@ import type { AcpTurnSteering } from "./steer.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import type { ToolCallDetails } from "./tool-call-details.ts";
 import type { AcpToolTracker } from "./tool-items.ts";
+import type { AcpTurnObserver } from "./turn-observer.ts";
 
 export type AcpAskFinish = (
   behavior: string,
@@ -57,6 +59,7 @@ export interface AcpTurn {
   flushAssistantText: () => void;
   receiveModelVariants: (result: any) => void;
   steering?: AcpTurnSteering;
+  observer?: AcpTurnObserver;
 }
 
 export interface AcpSession {
@@ -89,6 +92,8 @@ export interface AcpSession {
   settledAt?: number;
   /** The slash commands the agent last advertised for this session. */
   commands?: ReadonlySet<string>;
+  /** The normalized slash commands the agent last advertised for this session. */
+  availableCommands?: readonly SessionSlashCommand[];
   fallbackNotice?: string;
   launchModel?: string;
   /** The effort the session runs: its process's launch argv's, or the last one configureSession applied. */
@@ -102,6 +107,34 @@ export function trackRunningTool(current: AcpTurn, update: { toolCallId?: unknow
   const status = update.status ?? defaultStatus;
   if (status === "completed" || status === "failed") current.runningTools.delete(update.toolCallId);
   else if (status === "pending" || status === "in_progress") current.runningTools.add(update.toolCallId);
+}
+
+const isToolSessionUpdate = (update: Record<string, any> | null | undefined): update is Record<string, any> =>
+  update?.sessionUpdate === "tool_call" || update?.sessionUpdate === "tool_call_update";
+
+/** Keeps `runningTools` and parent tool-end accounting accurate when `updateFilter` or `turnObserver`
+ * hides or rewrites a `tool_call`/`tool_call_update` before it reaches the parent feed switch. */
+export function trackSuppressedToolUpdate(
+  current: AcpTurn,
+  raw: Record<string, any>,
+  filtered: Record<string, any> | null,
+  observed: Record<string, any> | null,
+  trackFilteredTools: boolean,
+): void {
+  if (!isToolSessionUpdate(raw)) return;
+  if (!isToolSessionUpdate(filtered)) {
+    if (!trackFilteredTools) return;
+    if (raw.sessionUpdate === "tool_call") current.flushAssistantText();
+    trackRunningTool(current, raw, raw.sessionUpdate === "tool_call" ? "pending" : undefined);
+    if (raw.status === "completed" && (typeof raw.toolCallId !== "string" || !raw.toolCallId || !current.endedToolIds.has(raw.toolCallId))) {
+      if (typeof raw.toolCallId === "string" && raw.toolCallId) current.endedToolIds.add(raw.toolCallId);
+      trackToolEndShown(current.state);
+    }
+    return;
+  }
+  if (!isToolSessionUpdate(observed)) {
+    trackRunningTool(current, filtered, filtered.sessionUpdate === "tool_call" ? "pending" : undefined);
+  }
 }
 
 /** Adds a text chunk to the unsent reply and gives the text to stream. A chunk `read` names a failed model call is held

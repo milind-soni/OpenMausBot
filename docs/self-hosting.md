@@ -410,7 +410,7 @@ image and opening a desktop through it have not been run there yet.
 | `Reach    … https://… doesn't answer yet` (`--domain`) | DNS isn't pointing here yet, or ports 80 and 443 are closed. | Fix the A record and open the ports; the certificate follows. |
 | `--lan: this machine has no private network address…` | A VPS with only a public address. | Use `--public-url`, `--domain` or `--tailscale`. |
 | `tailscale: HTTPS certificates are off for this tailnet, so this server listens on http://…` | Tailscale can't serve HTTPS yet, so the server listens on its own tailnet address. It works, and only your tailnet reaches it. | For an `https://` address, turn on HTTPS certificates at https://login.tailscale.com/admin/dns, then run `serve --tailscale` again. |
-| `No MausBot server is running here. Start it: … serve` | `pair` found no server on this port. | Start it, or pass the server's `--port` and `--data-dir`. |
+| `No MausBot server answers on port … or from the data folder …` | `pair` found no server on this port or in this folder. | Add the server's `--port` or `--data-dir`, or start it. |
 | `Get a pairing code: openmausbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
 | "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), give the command an admin's token (`openmausbot pair --token-file FILE`), or pair from a signed-in admin's Settings. |
 
@@ -669,7 +669,7 @@ What the stack does, so you can adapt it:
 Update with `git pull && ./update.sh`: it copies the data aside, starts the
 stable version, and puts the old version and the data back if the new one
 does not come up healthy ([what it does, step by step](deploy-vps.md#update)).
-A build from source updates with `git pull && docker compose up -d --build`.
+A build from source updates with `git pull && docker compose up -d --build` (if `./update.sh` previously pinned `OMB_IMAGE` to a `@sha256:…` digest in `.env`, change `OMB_IMAGE` to a local tag such as `OMB_IMAGE=openmausbot:local` first, because Docker refuses a digest as a build tag).
 State (chats, routines, engine logins, paired sessions) is on the `data`
 volume; back that up.
 
@@ -681,6 +681,28 @@ across code changes. To pick up the current ones, rebuild with a new tag:
 ```sh
 docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) omb && docker compose up -d
 ```
+
+**Passing a GPU to the new browser engine (`browserEngine.engine: "chrome"`):**
+
+In `deploy/.env`, set `BROWSER_GPU=1` (so the image includes the GL/EGL/Vulkan loaders and Mesa DRI/Vulkan drivers), use a local image tag in `OMB_IMAGE` (not a `@sha256:…` digest pinned by `./update.sh`), and persist the GPU overlay in `COMPOSE_FILE` (if `.env` already sets `COMPOSE_FILE`, append `:compose.gpu.yaml` or `:compose.gpu-nvidia.yaml` to it):
+
+- **Intel / AMD (`/dev/dri`):** run `stat -c '%g' /dev/dri/renderD128` in your shell and write the printed number as `OMB_GPU_RENDER_GID=<number>` in `.env` (and `OMB_GPU_VIDEO_GID=<number>` if your host's video group GID differs from `44`), then set in `.env`:
+  ```sh
+  BROWSER_GPU=1
+  OMB_IMAGE=openmausbot:local
+  COMPOSE_FILE=docker-compose.yml:compose.gpu.yaml
+  ```
+- **NVIDIA (NVIDIA Container Toolkit):** set in `.env` (still requires `BROWSER_GPU=1` for the container's GL/EGL/Vulkan loaders):
+  ```sh
+  BROWSER_GPU=1
+  OMB_IMAGE=openmausbot:local
+  COMPOSE_FILE=docker-compose.yml:compose.gpu-nvidia.yaml
+  ```
+- Then build and start with:
+  ```sh
+  docker compose up -d --build
+  ```
+- Both overlays set `OMB_BROWSER_GPU=auto` (uses ANGLE EGL headless-safe rendering; override with `gl` or `vulkan`, or configure `browserEngine.gpu` in `config.json`). Keeping `OMB_IMAGE` and `COMPOSE_FILE` in `.env` ensures a later `docker compose up -d` keeps your GPU build and overlay instead of reverting to the published image. If no accessible GPU device is mounted, the server logs a warning and falls back to default rendering.
 
 ## Running on a container platform (Railway, Render, Kubernetes, Cloud Run)
 
@@ -979,9 +1001,18 @@ git clone https://github.com/milind-soni/OpenMausBot && cd OpenMausBot
 pnpm install
 
 # choose where data lives and start the server
+# (include OMB_COMPOSIO_BROKER_URL=https://mcp.mausbot.com to enable the MausBot MCP link)
 OMB_DATA_DIR="$HOME/.openmausbot" OMB_PORT=8799 \
+  OMB_COMPOSIO_BROKER_URL="https://mcp.mausbot.com" \
   node --experimental-strip-types server/index.ts
 ```
+
+When running directly from source, `OMB_COMPOSIO_BROKER_URL` must be a full
+`https://` (or loopback `http://`) URL such as `https://mcp.mausbot.com` for the
+**MausBot MCP** link to appear under **Settings → Import & export** (a bare
+hostname without the scheme is rejected). Source installs deliberately require
+an explicitly named service (see [docs/composio.md](composio.md)), whereas built
+installs and Docker images use the default service automatically.
 
 For something durable, let the CLI write the service for you:
 
@@ -1006,7 +1037,7 @@ rely on routines running unattended.
 
 ## Installing the engines without a terminal
 
-Engines whose installer is an npm package (Claude Code, Codex, OpenCode,
+Engines published as an npm package (Claude Code, Codex, OpenCode,
 MiniMax, pi) can be installed and updated from **Settings → AI → Providers** when
 npm is on the server's PATH. OMB runs `npm install -g` as its own user into
 `<data dir>/tools/npm`, so nothing needs sudo and nothing touches a global

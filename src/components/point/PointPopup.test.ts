@@ -253,3 +253,89 @@ describe("a recording in the Show and tell input", () => {
     expect(host.querySelector("[data-point-recording]")).toBeNull();
   });
 });
+
+describe("Show and tell capture destination choice", () => {
+  it("lets the user switch between main chat, one reused conversation, and a new conversation locally", async () => {
+    let created = 0;
+    const bots = { bots: [{ id: "scout", name: "Scout", mainThreadId: "main-1", tasks: [{ threadId: "main-1" }, { threadId: "quiet-1", quiet: true }] }] };
+    calls.answer = (path) => {
+      if (path.startsWith("/api/bots?")) return Promise.resolve(bots);
+      if (path.endsWith("/tasks")) return Promise.resolve({ task: { threadId: `new-${++created}` } });
+      return Promise.resolve({});
+    };
+    await settle();
+    await say({ kind: "reset", value: undefined });
+    await capture(1);
+    await type("reused first");
+    await send();
+    expect(JSON.parse(String(posts("/messages")[0]!.init!.body)).threadId).toBe("quiet-1");
+    expect(posts("/tasks")).toHaveLength(0);
+
+    await say({ kind: "reset", value: undefined });
+    await capture(2);
+    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-expanded][title]")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-point-destination="main"]')!.click(); });
+    await type("to main");
+    await send();
+    expect(JSON.parse(String(posts("/messages")[1]!.init!.body)).threadId).toBe("main-1");
+    expect(posts("/tasks")).toHaveLength(0);
+
+    await say({ kind: "reset", value: undefined });
+    await capture(3);
+    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-expanded][title]")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-point-destination="new"]')!.click(); });
+    await type("fresh one");
+    await send();
+    expect(JSON.parse(String(posts("/messages")[2]!.init!.body)).threadId).toBe("new-1");
+    expect(posts("/tasks")).toHaveLength(1);
+  });
+
+  it("reuses the bot's quiet conversation by default on self-hosted servers and supports main and new", async () => {
+    await act(async () => { root.unmount(); });
+    let created = 0;
+    const paired = {
+      scope: "c".repeat(64),
+      list: vi.fn(async () => [{
+        id: "scout", name: "Scout", mainThreadId: "remote-main",
+        tasks: [{ threadId: "remote-main" }, { threadId: "remote-quiet", quiet: true }],
+      }]),
+      create: vi.fn(async () => `remote-new-${++created}`),
+      send: vi.fn(async () => true),
+      cancel: vi.fn(),
+    };
+    const remoteBridge: PointCardBridge = {
+      paired,
+      listen: (callback) => { hear = callback; return () => { hear = null; }; },
+      close: vi.fn(), size: vi.fn(), mode: vi.fn(), drag: vi.fn(), look: vi.fn(), allowScreen: vi.fn(), openInApp: vi.fn(), dictate: vi.fn(),
+    };
+    root = createRoot(host);
+    await act(async () => { root.render(createElement(PointPopup, { bridge: remoteBridge })); });
+
+    await say({ kind: "visible", value: undefined });
+    await capture(10);
+    await type("remote reused");
+    await send();
+    expect(paired.create).not.toHaveBeenCalled();
+    expect(paired.send).toHaveBeenLastCalledWith(expect.objectContaining({ botId: "scout", threadId: "remote-quiet" }));
+
+    await say({ kind: "reset", value: undefined });
+    await say({ kind: "visible", value: undefined });
+    await capture(11);
+    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-expanded][title]")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-point-destination="main"]')!.click(); });
+    await type("remote main");
+    await send();
+    expect(paired.create).not.toHaveBeenCalled();
+    expect(paired.send).toHaveBeenLastCalledWith(expect.objectContaining({ botId: "scout", threadId: "remote-main" }));
+
+    await say({ kind: "reset", value: undefined });
+    await say({ kind: "visible", value: undefined });
+    await capture(12);
+    await act(async () => { host.querySelector<HTMLButtonElement>("button[aria-expanded][title]")!.click(); });
+    await act(async () => { host.querySelector<HTMLButtonElement>('[data-point-destination="new"]')!.click(); });
+    await type("remote new");
+    await send();
+    expect(paired.create).toHaveBeenCalledTimes(1);
+    expect(paired.send).toHaveBeenLastCalledWith(expect.objectContaining({ botId: "scout", threadId: "remote-new-1" }));
+  });
+});

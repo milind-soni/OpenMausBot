@@ -163,7 +163,7 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
   return {
     bootedAt,
     /** Every message the store appends; only failed-turn rows count. */
-    noteMessage(threadId: string, message: Pick<Message, "at" | "from"> & { tool?: Pick<NonNullable<Message["tool"]>, "name" | "ok" | "place" | "nameCode" | "setup"> }) {
+    noteMessage(threadId: string, message: Pick<Message, "at" | "from"> & { tool?: Pick<NonNullable<Message["tool"]>, "name" | "ok" | "place" | "nameCode" | "setup" | "trialCredit"> }) {
       const cause = message.tool?.ok === false ? failedTurnCause(message.tool.name) : null;
       if (cause === null) return;
       settle(threadId);
@@ -180,7 +180,7 @@ export function createCloudHealthLedger(options: { botOf?: (threadId: string) =>
       const fixed = fixedCode(cause);
       if (fixed) return record("turn", fixed, engine, message.at, botId, threadId);
       if (pending.size >= PENDING_CAP) settle(pending.keys().next().value as string);
-      pending.set(threadId, { at: message.at, botId, engine, fallback: cloudSignIn ? "auth" : classifiedCode(cause) });
+      pending.set(threadId, { at: message.at, botId, engine, fallback: cloudSignIn ? "auth" : message.tool?.trialCredit ? "quota" : classifiedCode(cause) });
     },
     noteEvent(event: RuntimeEvent) {
       if (event.type === "turn.started") {

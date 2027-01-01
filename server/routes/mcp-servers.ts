@@ -3,34 +3,42 @@ import { hostedWorkspaceConfiguration } from "../enterprise.ts";
 import { runsElsewhere, type McpConfig, type McpConfigDeps, type McpConfigResult } from "../host/mcp-config.ts";
 import { McpOAuthError, McpSignInError, mcpCallbackOrigin } from "../mcp-oauth.ts";
 import { isRemoteMcpServer, mcpServerBody, mcpServerNotFound, mcpServerServes, parseMcpServerMutation, parseMcpServersImport, parseStoredMcpServer, type StoredMcpServer, type StoredRemoteMcpServer } from "../mcp-registry.ts";
+import { createLongTests } from "../mcp-long-test.ts";
 import type { McpProbeResult } from "../mcp-probe.ts";
+import { startCheckTimeout } from "../mcp-start-time.ts";
 import { isVaultItemId } from "../vault/mcp-keys.ts";
 import { personKey } from "../person-key.ts";
+import { mcpSelectionAllows, mcpServerOnForBot, parseMcpAccessRequest, usesFixedMcpList } from "../../shared/mcp-bot-access.ts";
 import { toolBudgetOf } from "../tool-budgets.ts";
 import { fromPairedDevice, isLoopbackHost, isProxied, provesSameOrigin, requestOrigin, type RequestAuth } from "../request-auth.ts";
 import { createGoogleRoutes } from "./google-mcp.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import type { json } from "../harness/http.ts";
 import { sessionMember } from "./team-phone.ts";
+import type { McpBotAccess } from "../host/mcp-bot-access-host.ts";
+import { accessFailureBody, mcpAccessCaller, mcpAccessVisible, PAIRED_DEVICE_ACCESS, type McpServerAccessRouteDeps } from "./mcp-server-access.ts";
 
-type ListedMcpServer = { name: string; enabled: boolean; bot?: string; offFor?: readonly string[] };
+type ListedMcpServer = { name: string; enabled: boolean; bot?: string; optIn?: true; offFor?: readonly string[] };
 
 // Security: built field by field, never spread. The settings list carries commands, arguments and addresses that can
 // hold secrets, so phones get this, or pairedDeviceList, instead.
-function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null }) {
+function botMcpServers(listed: readonly ListedMcpServer[], bot: { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null }) {
   return listed.filter((server) => mcpServerServes(server, bot.id)).map((server) => ({
     name: server.name,
-    enabled: server.enabled,
-    on: server.enabled && (!bot.mcpServers || bot.mcpServers.includes(server.name)),
+    // The phone app (its bot settings, December 2026) starts a bot's own list from every server that is `enabled` here.
+    enabled: server.enabled && (usesFixedMcpList(bot) || mcpSelectionAllows(bot, server)),
+    on: mcpServerOnForBot(bot, server),
+    ...(server.optIn ? { optIn: true as const } : {}),
     ...(server.offFor?.includes(bot.id) ? { offFor: true as const } : {}),
   }));
 }
 
 /** Security: what a paired phone gets of the settings list. The rest (a command, its arguments, header names and an
- * address's path and query) can hold keys, so it is built field by field, never spread. */
-function pairedDeviceList<T extends object>(body: T): T | { servers: unknown[] } {
-  const servers = (body as { servers?: unknown }).servers;
-  if (!Array.isArray(servers)) return body;
+ * address's path and query) can hold keys, so it is built field by field, never spread. A test's answer comes without what
+ * the server printed. */
+function pairedDeviceList(body: object): object {
+  const { servers, output: _output, ...rest } = body as { servers?: unknown; output?: unknown };
+  if (!Array.isArray(servers)) return rest;
   return {
     servers: servers.map((server: { name: string; enabled: boolean; url?: string; auth?: string }) => ({
       name: server.name,
@@ -52,6 +60,8 @@ function typedAgain(fields: Record<string, unknown>, server: { headers?: Record<
   return Object.entries(server.headers ?? {}).every(([key, value]) => typed(headers[key], value)) && (server.oauth?.clientSecret === undefined || typed(oauth.clientSecret, server.oauth.clientSecret));
 }
 
+const STILL_STARTING = "It is still starting. The first start downloads it, which can take up to two minutes. Test it again in a moment.";
+
 /** A phone is shown only a server's origin, so an edit without the rest would silently drop what the person never saw. */
 function dropsUnseen(before: StoredRemoteMcpServer, after: StoredRemoteMcpServer): boolean {
   const from = new URL(before.url), to = new URL(after.url);
@@ -70,7 +80,7 @@ const vaultKeysOf = (body: unknown, ownsVault: boolean): string[] | undefined =>
 
 export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "sessions" | "mcpOAuth" | "teamConnections" | "cloudHome" | "fallbackPublicUrl" | "savedCustomDomain" | "appCatalog"> {
   config: McpConfig;
-  bot(id: string): { id: string; mcpServers?: readonly string[] | null } | null;
+  bot(id: string): { id: string; mcpServers?: readonly string[] | null; mcpOptIns?: readonly string[] | null } | null;
   /** Secrets as booleans, sign-in state attached. */
   mcpServerResponse(): { servers: readonly ListedMcpServer[] };
   /** Whose lent computers this request may test a server on; null: nobody's. */
@@ -80,6 +90,8 @@ export interface McpServerRouteDeps extends Pick<McpConfigDeps, "cfg" | "session
   /** Whoever may change servers here owns every Vault item (not a Team Cloud or a hosted workspace), so a server arriving
    * in a move may be given the items its `vault:<id>` keys name. */
   ownsVault?(): boolean;
+  /** Which bots a server is for: a server added with a choice of bots is saved with it, and removing one clears its grants. */
+  access?: Pick<McpBotAccess, "check" | "apply" | "read" | "summary"> & Pick<McpServerAccessRouteDeps, "levelOf" | "desktopManaged" | "record">;
   /** A Team Cloud, where the Google card is not offered (shared/google-mcp.ts). */
   teamCloud?: boolean;
   /** Who added a server and what Test found, for the team's connections (server/host/connection-health-host.ts). */
@@ -106,6 +118,7 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     return { auth: !key && (server.auth || state === "needs-sign-in") ? "needs-sign-in" : undefined };
   };
   const withServerDetails = <T,>(body: T, auth: RequestAuth): T => {
+    const visible = deps.access ? mcpAccessVisible(deps.access, auth) : undefined;
     const hasApps = deps.appCatalog?.hasApps;
     const servers = (body as { servers?: unknown }).servers;
     if (!Array.isArray(servers)) return body;
@@ -114,8 +127,9 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       ...body,
       servers: servers.map((server: { name?: unknown }) => {
         const known = typeof server?.name === "string" ? hasApps?.(server.name) : undefined;
+        const botAccess = typeof server?.name === "string" ? deps.access?.summary(server.name, { visible }) : null;
         return { ...server, ...(typeof server.name === "string" ? authFor(auth, server as { name: string }) : {}), scope: typeof server.name === "string" && personal.includes(server.name) ? "person" : "team",
-          ...(known === undefined ? {} : { hasApps: known }) };
+          ...(known === undefined ? {} : { hasApps: known }), ...(botAccess ? { botAccess } : {}) };
       }),
     };
   };
@@ -129,6 +143,13 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
     : send(res, result.status, { error: result.error, ...userErrorFields(result), ...(result.code ? { code: result.code } : {}) });
   // The Google card's own routes: its services are entries on this list, written through the same config.
   const google = createGoogleRoutes({ servers: () => cfg.mcpServers, config, mcpOAuth, teamCloud: deps.teamCloud === true });
+  const longTest = createLongTests<McpConfigResult>();
+  /** What a test that may download its server first runs, or null for one that answers within a request. */
+  const downloads = (name: string): string | null => {
+    const parsed = parseStoredMcpServer(name, cfg.mcpServers?.[name]);
+    if (!parsed.ok || isRemoteMcpServer(parsed.server) || parsed.server.runsOn || !startCheckTimeout(parsed.server)) return null;
+    return JSON.stringify([name, { ...parsed.server, enabled: false }]);
+  };
   return async (context) => {
     const { req, res, path, method, auth, json, readBody } = context;
     if (path.startsWith("/api/mcp/google")) return google(context);
@@ -162,15 +183,21 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       res.once("close", disconnect);
       try {
         const name = mcpTest[1]!;
-        const result = await config.test(name, {
-          signal: controller.signal,
-          person: (url) => {
-            const member = auth.kind === "session" ? sessionMember(auth.session) : null;
-            return member ? deps.teamConnections.people.connection(personKey({ id: "", email: member.member.email }), name, url) : null;
-          },
-          lender: deps.lender?.(auth) ?? null,
-        });
-        if ("body" in result && result.status === 200) void deps.connectionHealth?.tested(name, result.body as McpProbeResult).catch(() => {});
+        const test = async (signal: AbortSignal) => {
+          const tested = await config.test(name, {
+            signal,
+            person: (url) => {
+              const member = auth.kind === "session" ? sessionMember(auth.session) : null;
+              return member ? deps.teamConnections.people.connection(personKey({ id: "", email: member.member.email }), name, url) : null;
+            },
+            lender: deps.lender?.(auth) ?? null,
+          });
+          if ("body" in tested && tested.status === 200) void deps.connectionHealth?.tested(name, tested.body as McpProbeResult).catch(() => {});
+          return tested;
+        };
+        const long = downloads(name);
+        const result = long === null ? await test(controller.signal) : await longTest(long, controller.signal, test);
+        if (result === "pending") return json(res, 200, { ok: false, reason: "starting", error: STILL_STARTING });
         return answer(res, json, result, list);
       } finally {
         res.off("close", disconnect);
@@ -243,11 +270,29 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
       const parsed = parseMcpServerMutation(name, mcpServerBody(body));
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       if (pairedDevice && !isRemoteMcpServer(parsed.server)) return json(res, 403, { error: PAIRED_DEVICE_COMMAND });
+      if (pairedDevice && body?.access !== undefined) return json(res, 403, { error: PAIRED_DEVICE_ACCESS });
+      const chosen = body?.access === undefined || !deps.access ? null : parseMcpAccessRequest({ ...body.access, fingerprint: "-" });
+      if (chosen && !chosen.ok) return json(res, 400, { error: chosen.error });
+      const request = chosen?.ok ? chosen.value.request : null;
       const placed = deps.place ? await deps.place(parsed.server, auth) : { ok: true as const, server: parsed.server };
       if (!placed.ok) return json(res, 409, { error: placed.error });
-      const added = config.add(name, placed.server, vaultKeys(body));
+      if (auth.kind === "session" && !sessions.isLive(auth.session.id)) return json(res, 401, { error: "unauthorized: this session has expired or was revoked" });
+      const caller = request && deps.access ? mcpAccessCaller(deps.access, auth, req) : null;
+      if (request && caller && deps.access) {
+        // Before the row or any bot is written: the server as it will be saved, placement included, must be one bots can be chosen for.
+        const checked = deps.access.check(name, placed.server, request, caller);
+        if (!checked.ok) return json(res, checked.status, accessFailureBody(checked));
+      }
+      // Security: saved with its choice marked unfinished from the first write, so it cannot be turned on before every bot is where it was chosen to be.
+      const added = config.add(name, request ? { ...placed.server, ...(request.mode === "all" ? {} : { optIn: true as const }), accessPending: true } : placed.server, vaultKeys(body));
       if (added.status < 300) deps.connectionHealth?.added("mcp", name, auth.kind === "session" ? auth.session.email ?? null : null);
-      return answer(res, json, added, list);
+      if (added.status >= 300 || !request || !caller || !deps.access) return answer(res, json, added, list);
+      const saved = deps.access.apply(name, request, null, caller);
+      if (!saved.ok) {
+        const view = saved.view ?? (() => { const read = deps.access!.read(name, caller); return read.ok ? read.value : undefined; })();
+        return json(res, saved.status, { ...accessFailureBody(saved), ...(view ? { view } : {}), added: true, name });
+      }
+      return answer(res, json, { status: 201, body: { ...mcpServerResponse(), access: { written: saved.value.written, gains: saved.value.gains } } }, list);
     }
 
     // The {"mcpServers": {...}} block other agent tools write; imported servers stay disabled until enabled.
@@ -298,14 +343,15 @@ export function createMcpServerRoutes(deps: McpServerRouteDeps): RouteHandler {
         }
         return answer(res, json, key === "enabled" ? config.setEnabled(name, body.enabled) : config.setApps(name, body.apps), list);
       }
-      const { vaultKeys: _keys, ...fields } = (body ?? {}) as Record<string, unknown>;
+      const { vaultKeys: _keys, optIn: _flag, accessPending: _pending, requireSelectedOnly, ...fields } = (body ?? {}) as Record<string, unknown>;
+      if (requireSelectedOnly !== undefined && requireSelectedOnly !== true) return json(res, 400, { error: "requireSelectedOnly must be true." });
       const parsed = parseMcpServerMutation(name, fields, existing.server);
       if (!parsed.ok) return json(res, 400, { error: parsed.error });
       if (pairedDevice && !(isRemoteMcpServer(existing.server) && isRemoteMcpServer(parsed.server))) return json(res, 403, { error: PAIRED_DEVICE_COMMAND });
       // Security: a kept header, client secret or Vault pointer would follow a phone's new URL to a host it chose.
       if (pairedDevice && isRemoteMcpServer(existing.server) && isRemoteMcpServer(parsed.server) && (dropsUnseen(existing.server, parsed.server)
         || (parsed.server.url !== existing.server.url && !typedAgain(fields, parsed.server)))) return json(res, 403, { error: PAIRED_DEVICE_NEW_URL });
-      return answer(res, json, config.replace(name, parsed.server, vaultKeys(body)), list);
+      return answer(res, json, config.replace(name, parsed.server, vaultKeys(body), requireSelectedOnly), list);
     }
     return PASS;
   };

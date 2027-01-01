@@ -11,6 +11,8 @@ import { Host, Runtime, type Json } from "psychoscript";
 import { BROWSER_CONTROL_REFUSAL } from "../browser-runtime.ts";
 import { isPageChangeLine, PAGE_MOVED } from "../browser-tool-shape.ts";
 import { TRUNCATION_MARK } from "../mcp-trim.ts";
+import { parseSelector } from "./cdp/selectors.ts";
+import { agentBrowserSelector, agentBrowserText } from "./agent-selector.ts";
 import { PERSON_HOLDS_TAB } from "./pane/endpoint.ts";
 
 export const SCRIPT_TOOL = "agent_browser_script";
@@ -62,10 +64,7 @@ const REF = /^@?(e\d+)$/u;
 const tool = (name: string, args: Args = {}): Call => ({ tool: `agent_browser_${name}`, args });
 const given = (args: Args): Args => Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
 
-/** Playwright's `:has-text()`, which models reach for out of habit: neither engine's selectors read it as such. */
-const HAS_TEXT = /^([a-zA-Z][\w-]*|\*)?((?:[#.][\w-]+)*):has-text\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^"')]*))\s*\)$/u;
 const PLAYWRIGHT_ONLY = /:has-text\(|:text(?:-is|-matches)?\(|:visible\b|\s>>\s/u;
-const unescape = (text: string) => text.replace(/\\(.)/gu, "$1");
 
 /** Chrome takes a snapshot's ref as `ref`, anything else as a CSS, text= or role= `selector`. */
 function chromeTargetArg(target: string | undefined): Args {
@@ -76,57 +75,24 @@ function chromeTargetArg(target: string | undefined): Args {
   return { selector: target };
 }
 
-const UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-/** An XPath string literal for any text, quotes of both kinds included. */
-function xpathString(value: string): string {
-  if (!value.includes("\"")) return `"${value}"`;
-  if (!value.includes("'")) return `'${value}'`;
-  return `concat(${value.split("\"").map((part) => `"${part}"`).join(", '\"', ")})`;
-}
-/** Text that matches as Chrome's text= does: whitespace folded, exact when quoted, else any part in any (ASCII) case. */
-function textMatch(text: string, exact: boolean): string {
-  const normal = text.replace(/\s+/gu, " ").trim();
-  return exact ? `normalize-space(.)=${xpathString(normal)}` : `contains(translate(normalize-space(.), "${UPPER}", "${UPPER.toLowerCase()}"), ${xpathString(normal.replace(/[A-Z]/gu, (char) => char.toLowerCase()))})`;
-}
-const SHOWN = "not(ancestor-or-self::*[@hidden or @aria-hidden=\"true\" or contains(translate(@style, \" \", \"\"), \"display:none\")])";
-const NOT_CODE = "not(self::script or self::style or self::noscript or self::template)";
-
-/** What a text selector names on agent-browser, which reads CSS and xpath= but neither text= nor :has-text(): text=
- * the innermost shown element whose text matches (as on the Chrome engine), tag:has-text() each such tag holding it. */
-function agentBrowserText(target: string): { xpath: string; text: string; exact: boolean } | null {
-  const trimmed = target.trim();
-  if (trimmed.startsWith("text=")) {
-    const raw = trimmed.slice(5).trim();
-    const quoted = /^"((?:[^"\\]|\\.)*)"$/u.exec(raw) ?? /^'((?:[^'\\]|\\.)*)'$/u.exec(raw);
-    const text = quoted ? unescape(quoted[1]!) : raw;
-    if (!text) return null;
-    const match = textMatch(text, quoted !== null);
-    return { xpath: `xpath=//body//*[${NOT_CODE}][${match}][not(*[${match}])][${SHOWN}]`, text, exact: quoted !== null };
-  }
-  const has = HAS_TEXT.exec(trimmed);
-  if (!has) return null;
-  const text = unescape(has[3] ?? has[4] ?? has[5] ?? "").trim();
-  if (!text) return null;
-  const match = textMatch(text, false);
-  const [tag, rest] = [has[1], has[2] ?? ""];
-  if ((!tag || tag === "*") && !rest) return { xpath: `xpath=//body//*[${NOT_CODE}][${match}][not(*[${match}])][${SHOWN}]`, text, exact: false };
-  const narrowed = (rest.match(/[#.][\w-]+/gu) ?? []).map((part) => (part.startsWith("#")
-    ? `[@id=${xpathString(part.slice(1))}]`
-    : `[contains(concat(" ", normalize-space(@class), " "), ${xpathString(` ${part.slice(1)} `)})]`)).join("");
-  return { xpath: `xpath=//body//${tag || "*"}${narrowed}[${match}][${SHOWN}]`, text, exact: false };
-}
-
 const AGENT_BROWSER_SELECTORS = "Write a ref (e12), CSS, or text=Label for the element showing that text.";
 
 /** agent-browser takes both as `selector`, a ref written @e12; text= and tag:has-text() as the XPath they name. */
 function agentBrowserTargetArg(target: string | undefined): Args {
   if (target === undefined) return {};
-  const ref = REF.exec(target.trim());
-  if (ref) return { selector: `@${ref[1]}` };
-  const text = agentBrowserText(target);
-  if (text) return { selector: text.xpath };
-  if (target.trim().startsWith("role=") || target.trim().startsWith("text=") || PLAYWRIGHT_ONLY.test(target)) throw new Error(`The selector ${target} is not one this browser reads. ${AGENT_BROWSER_SELECTORS}`);
-  return { selector: target.trim().startsWith("css=") ? target.trim().slice(4) : target };
+  const selector = agentBrowserSelector(target);
+  if (selector === target && (target.trim().startsWith("role=") || target.trim().startsWith("text=") || PLAYWRIGHT_ONLY.test(target))) throw new Error(`The selector ${target} is not one this browser reads. ${AGENT_BROWSER_SELECTORS}`);
+  return { selector };
+}
+
+function agentPointerArg(target: string | undefined): Args {
+  if (target && agentBrowserText(target)) return { selector: target.trim() };
+  if (target?.trim().startsWith("role=")) {
+    try {
+      if (parseSelector(target).engine === "role") return { selector: target.trim() };
+    } catch {}
+  }
+  return agentBrowserTargetArg(target);
 }
 
 type Table = Record<string, (ask: Ask) => Call[]>;
@@ -186,13 +152,13 @@ function agentBrowserWait(ask: Ask): Call[] {
 /** The same functions on agent-browser. */
 const AGENT_BROWSER_CALLS: Table = {
   open: (ask) => [tool("open", { url: ask.url })],
-  click: (ask) => [tool("click", agentBrowserTargetArg(ask.target))],
+  click: (ask) => [tool("click", agentPointerArg(ask.target))],
   fill: (ask) => [tool("fill", { ...agentBrowserTargetArg(ask.target), text: ask.text }), ...(ask.submit ? [tool("press", { key: "Enter" })] : [])],
   type: (ask) => [tool("type", { ...agentBrowserTargetArg(ask.target), text: ask.text })],
   press: (ask) => [tool("press", { key: ask.key })],
   select: (ask) => [tool("select", { ...agentBrowserTargetArg(ask.target), values: ask.values })],
   check: (ask) => [tool(ask.on === false ? "uncheck" : "check", agentBrowserTargetArg(ask.target))],
-  hover: (ask) => [tool("hover", agentBrowserTargetArg(ask.target))],
+  hover: (ask) => [tool("hover", agentPointerArg(ask.target))],
   scroll: agentBrowserScroll,
   wait: agentBrowserWait,
   text: (ask) => [tool("get_text", agentBrowserTargetArg(ask.target ?? "body"))],

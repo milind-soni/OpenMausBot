@@ -27,7 +27,7 @@ import type { StandaloneAsset, StandaloneRelease } from "./contracts.ts";
 import { findCliCandidates, registerFallbackPathDir, resetPathCache } from "./env-path.ts";
 import { extractZip, safeArchivePath } from "./zip-archive.ts";
 
-export const STANDALONE_DOWNLOAD_TIMEOUT_MS = 20 * 60_000;
+export const STANDALONE_DOWNLOAD_TIMEOUT_MS = 6 * 60 * 60_000;
 const STALL_TIMEOUT_MS = 60_000;
 const PROBE_TIMEOUT_MS = 30_000;
 const MAX_REDIRECTS = 5;
@@ -134,6 +134,8 @@ export function standaloneEngineDir(engine: string, baseDir = DATA_DIR): string 
 // Versions made current while this server runs may have live processes; only a later server prunes them.
 const activeVersions = new Set<string>();
 const running = new Map<string, Promise<StandaloneInstalled>>();
+export interface StandaloneDownloadStep { phase: "downloading"; bytes: number; total: number }
+const downloading = new Map<string, StandaloneDownloadStep>();
 
 function inside(parent: string, child: string): boolean {
   const path = relative(parent, child);
@@ -219,6 +221,11 @@ function removeLeftover(path: string): void {
   else unlinkSync(path);
 }
 
+/** A download whose connection was cut, for the next attempt to continue: `file` names what the host was sending. */
+interface PartialDownload { path: string; file: string }
+/** By engine folder. Only this process continues one; the next start sweeps it. */
+const partials = new Map<string, PartialDownload>();
+
 /** An interrupted swap left the old folder aside with nothing in its place: it goes back. Anything else is removed. Only
  * for an engine folder that is a real folder; bin/ is swept only when it is one too, and only of plain files and links. */
 function sweepLeftovers(engineDir: string): void {
@@ -230,6 +237,7 @@ function sweepLeftovers(engineDir: string): void {
   }
   for (const name of names) {
     const path = join(engineDir, name);
+    if (partials.get(engineDir)?.path === path) continue;
     try {
       if (name.startsWith(OLD_PREFIX)) {
         const version = realDirectory(path) ? readRecord(path)?.version : undefined;
@@ -383,14 +391,22 @@ function httpRefusal(name: string, status: number): StandaloneInstallError {
   return Object.assign(new StandaloneInstallError(`${name} couldn't be downloaded. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadFailed", { name: name })));
 }
 
-/** Streams the asset to `destination` while hashing it; every hop must be HTTPS to a release host. */
-async function download(release: StandaloneRelease, asset: StandaloneAsset, destination: string, options: StandaloneInstallOptions): Promise<void> {
+function safetyCheckFailed(name: string): StandaloneInstallError {
+  return Object.assign(new StandaloneInstallError(`The ${name} download failed its safety check, so nothing was installed. Try again later.`), userErrorFields(userError("serverError.install.safetyCheck", { name: name })));
+}
+
+/** Streams the asset to `destination` while hashing it; every hop must be HTTPS to a release host. With `resumed` it
+ * continues the bytes already there, and answers false when they cannot become the pinned file. */
+async function download(release: StandaloneRelease, asset: StandaloneAsset, destination: string, options: StandaloneInstallOptions, progress: (bytes: number, total: number) => void, resumed?: PartialDownload): Promise<boolean> {
   const name = release.name;
   const cap = asset.approxBytes * 2;
   const tooLarge = () => Object.assign(new StandaloneInstallError(`The ${name} download was larger than expected, so it was stopped. Nothing was installed.`), userErrorFields(userError("serverError.install.downloadTooLarge", { name: name })));
   const controller = new AbortController();
   let timedOut = false;
   let stalled = false;
+  const from = resumed ? (await stat(destination)).size : 0;
+  let received = 0;
+  let file = "";
   const timer = setTimeout(() => {
     timedOut = true;
     controller.abort();
@@ -405,6 +421,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
     }, options.stallMs ?? STALL_TIMEOUT_MS);
     stallTimer.unref?.();
   };
+  progress(from, asset.approxBytes);
   try {
     let url = new URL(asset.url);
     let response: Response;
@@ -413,7 +430,7 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
         throw Object.assign(new StandaloneInstallError(`The ${name} download did not come from its official site, so it was stopped. Nothing was installed.`), userErrorFields(userError("serverError.install.unofficialDownload", { name: name })));
       }
       progressed();
-      response = await (options.fetchImpl ?? fetch)(url.href, { redirect: "manual", signal: controller.signal });
+      response = await (options.fetchImpl ?? fetch)(url.href, { redirect: "manual", signal: controller.signal, ...(resumed ? { headers: { range: `bytes=${from}-` } } : {}) });
       if (response.status < 300 || response.status >= 400) break;
       const location = response.headers.get("location");
       await response.body?.cancel().catch(() => {});
@@ -422,16 +439,30 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
       }
       url = new URL(location, url);
     }
+    const range = /^bytes (\d+)-\d+\/(\d+)$/u.exec(response.headers.get("content-range") ?? "");
+    const length = range?.[2] ?? response.headers.get("content-length");
+    file = `${response.headers.get("etag")} ${length}`;
+    const continues = response.status === 206 && Number(range?.[1]) === from && file === resumed?.file;
+    const busy = response.status >= 500 || response.status === 429;
+    if (resumed && !continues && !busy) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
     if (!response.ok || !response.body) {
       warn(release, `download answered HTTP ${response.status} from ${url.hostname}`);
       await response.body?.cancel().catch(() => {});
       throw httpRefusal(name, response.status);
     }
-    const declared = Number(response.headers.get("content-length") ?? Number.NaN);
+    const declared = Number(length ?? Number.NaN);
     if (Number.isFinite(declared) && declared > cap) throw tooLarge();
     const hash = createHash("sha256");
-    const handle = await open(destination, "wx", 0o600);
-    let received = 0;
+    if (resumed) {
+      for await (const chunk of createReadStream(destination)) hash.update(chunk as Buffer);
+      received = from;
+    }
+    partials.delete(dirname(destination));
+    const handle = await open(destination, resumed ? "a" : "wx", 0o600);
+    const total = Number.isFinite(declared) ? declared : asset.approxBytes;
     try {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         progressed();
@@ -439,19 +470,24 @@ async function download(release: StandaloneRelease, asset: StandaloneAsset, dest
         if (received > cap) throw tooLarge();
         hash.update(chunk);
         await writeAll(handle, chunk);
+        progress(received, total);
       }
     } finally {
       await handle.close();
     }
     if (hash.digest("hex") !== asset.sha256) {
-      throw Object.assign(new StandaloneInstallError(`The ${name} download failed its safety check, so nothing was installed. Try again later.`), userErrorFields(userError("serverError.install.safetyCheck", { name: name })));
+      if (resumed) return false;
+      throw safetyCheckFailed(name);
     }
+    return true;
   } catch (error) {
     if (error instanceof StandaloneInstallError) throw error;
+    const fromFileSystem = typeof (error as NodeJS.ErrnoException).code === "string";
+    if (!fromFileSystem && received > 0) partials.set(dirname(destination), { path: destination, file });
     if (timedOut) throw Object.assign(new StandaloneInstallError(`The ${name} download took too long and was stopped. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadTimeout", { name: name })));
     if (stalled) throw new StandaloneInstallError(`The ${name} download stopped partway. Check the internet connection and try again.`);
     // A file-system error (no space, a locked folder) is the caller's to describe; anything else is the network.
-    if (typeof (error as NodeJS.ErrnoException).code === "string") throw error;
+    if (fromFileSystem) throw error;
     warn(release, error instanceof Error && error.cause instanceof Error ? `${error.message}: ${error.cause.message}` : error);
     throw Object.assign(new StandaloneInstallError(`${name} couldn't be downloaded. Check the internet connection and try again.`), userErrorFields(userError("serverError.install.downloadFailed", { name: name })));
   } finally {
@@ -803,7 +839,8 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
   const engineDir = standaloneEngineDir(release.engine, options.baseDir);
   const versionDir = join(engineDir, release.version);
   const tag = randomUUID();
-  const archivePath = join(engineDir, `${DOWNLOAD_PREFIX}${tag}.part`);
+  const partial = partials.get(engineDir);
+  const archivePath = partial?.path ?? join(engineDir, `${DOWNLOAD_PREFIX}${tag}.part`);
   const staging = join(engineDir, `${STAGING_PREFIX}${tag}`);
   try {
     // Never through a link: the standalone folder, this engine's folder and its bin/ are real folders or nothing changes.
@@ -827,8 +864,16 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
       return installed;
     }
 
-    await download(release, asset, archivePath, options);
+    const fetchArchive = (resumed?: PartialDownload) => download(release, asset, archivePath, options, (bytes, total) => downloading.set(engineDir, { phase: "downloading", bytes, total }), resumed)
+      .finally(() => downloading.delete(engineDir));
+    if (!partial || !realFile(partial.path) || !(await fetchArchive(partial))) {
+      partials.delete(engineDir);
+      await rm(archivePath, { force: true });
+      await fetchArchive();
+    }
     await mkdir(staging, { mode: 0o700 });
+    // The download hashed the bytes as they arrived. The file could have been replaced on disk since.
+    if ((await hashFile(archivePath)) !== asset.sha256) throw safetyCheckFailed(release.name);
     await unpack(release, archivePath, staging, asset);
     const stagedProgram = executableIn(staging, asset.executable);
     if (!(await lstat(stagedProgram).catch(() => null))?.isFile()) {
@@ -837,7 +882,7 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
     if (process.platform !== "win32") await chmod(stagedProgram, 0o755);
     const programSha256 = await hashFile(stagedProgram);
     if (programSha256 !== asset.executableSha256) {
-      throw Object.assign(new StandaloneInstallError(`The ${release.name} download failed its safety check, so nothing was installed. Try again later.`), userErrorFields(userError("serverError.install.safetyCheck", { name: release.name })));
+      throw safetyCheckFailed(release.name);
     }
     if (signedHere(key, release) && !(await macSignerOk(stagedProgram, release, codesign))) {
       throw Object.assign(new StandaloneInstallError(`The downloaded ${release.name} is not signed by its maker, so nothing was installed.`), userErrorFields(userError("serverError.install.notSigned", { name: release.name })));
@@ -878,7 +923,7 @@ async function installOnce(release: StandaloneRelease, options: StandaloneInstal
     throw plainInstallError(release, asset, error);
   } finally {
     // Cleanup must never replace the real error.
-    await rm(archivePath, { force: true }).catch(() => {});
+    if (!partials.has(engineDir)) await rm(archivePath, { force: true }).catch(() => {});
     await removeDir(staging).catch(() => {});
   }
 }
@@ -893,7 +938,15 @@ export function installStandaloneEngine(release: StandaloneRelease, options: Sta
   return run;
 }
 
+/** Whether this build is being installed now, and how much of it has arrived while it downloads. */
+export function standaloneInstallProgress(release: StandaloneRelease, baseDir = DATA_DIR): { installing: boolean; step?: StandaloneDownloadStep } {
+  const key = standaloneEngineDir(release.engine, baseDir);
+  const step = downloading.get(key);
+  return { installing: running.has(key), ...(step ? { step } : {}) };
+}
+
 export function resetStandaloneStateForTests(): void {
   activeVersions.clear();
+  partials.clear();
   muslHost = undefined;
 }

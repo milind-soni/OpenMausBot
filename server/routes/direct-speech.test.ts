@@ -281,3 +281,47 @@ it.each(["session", "paired"])("sends the reviewed Quick ask only once for %s", 
   expect((await send(line)).status).toBe(403);
   expect(f.acceptDirectSend).toHaveBeenCalledTimes(1);
 });
+
+it("reports onlyYou on a single-owner server and invalidates the audience if another user joins", async () => {
+  let singleOwner = true;
+  const acceptDirectSend = vi.fn(async (input: DirectSendInput) => {
+    if (!input.remotePointAllowed?.()) throw new Error("not allowed");
+    return { ok: true, threadId: input.threadId, steered: true, message: { id: "sent" } };
+  });
+  const route = createBotMessageRoutes({
+    cloudHome: false,
+    ownsPointUpload: () => true,
+    store: { bot: () => ({ id: "ada", name: "Ada" }), taskByThread: () => ({}), groupByThread: () => undefined, activePath: () => [] },
+    DirectSendRefused: class extends Error {},
+    routines: () => null,
+    pointEnabled: () => true,
+    speechAllowed: () => true,
+    speechSingleOwner: () => singleOwner,
+    cloudGuestSendRefusal: () => null,
+    cloudThreadRefusal: () => "cannot edit",
+    acceptDirectSend,
+    messageSender: () => undefined,
+    usageTriggerFor: () => ({ kind: "owner" }),
+  } as unknown as BotMessageRouteDeps);
+  const post = async (extra = {}) => {
+    const json = vi.fn();
+    const body = { threadId: "thread", captureId: "call_123456789012", ...extra };
+    await route({
+      method: "POST", path: "/api/bots/ada/point-destination",
+      auth: { kind: "session", session: { id: "owner" }, via: "cookie" },
+      req: { headers: {} }, res: { setHeader: vi.fn() }, json, readBody: async () => body,
+    } as unknown as Parameters<typeof route>[0]);
+    return { status: json.mock.calls[0]?.[1] ?? 404, data: json.mock.calls[0]?.[2] };
+  };
+  const sole = await post();
+  expect(sole).toMatchObject({ status: 200, data: { people: [], onlyYou: true } });
+  const draft = { audience: sole.data.audience, text: "check this", pointed: [], attachments: [] };
+  expect((await post(draft)).status).toBe(202);
+  singleOwner = false;
+  const multi = await post();
+  expect(multi.status).toBe(200);
+  expect(multi.data.onlyYou).toBeUndefined();
+  expect(multi.data.audience).not.toBe(sole.data.audience);
+  expect((await post(draft)).status).toBe(409);
+  expect(acceptDirectSend.mock.calls[0]![0].remotePointAllowed?.()).toBe(false);
+});

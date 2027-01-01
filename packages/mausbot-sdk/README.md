@@ -1,6 +1,6 @@
 # @mausbot/sdk
 
-Put MausBot bots inside your own product. **[Set up the MausBot SDK](https://docs.openmausbot.com/docs/self-hosting/sdk-setup)** goes from an empty server to a bot that answers your backend. One customer works free, without a licence; you need a licence for the second customer and for your own brand.
+Put MausBot bots inside your own product. **[Set up the MausBot SDK](https://docs.openmausbot.com/docs/self-hosting/sdk-setup)** goes from an empty server to a bot that answers your backend. One customer works free, without a licence; you need a licence for the second customer and for your own brand. [Two plans](https://mausbot.com/enterprise#price) include one: MausBot SDK Starter for up to 5 customers, and MausBot SDK for up to 75. At the limit, servers from 0.1.215 refuse a new customer, and the ones you have keep working.
 
 ```sh
 npm install @mausbot/sdk

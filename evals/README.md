@@ -61,7 +61,7 @@ bridge, a shorter description, a removed built-in.
     OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-sonnet-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER"]}' \
       node --experimental-strip-types evals/tool-choice/run-tool-choice.ts --only trigger-on-new-mail,what-did-we-decide
 
-Each case is one real turn on your account, so name the cases you need. It is closed unless `OMB_EVAL_LIVE=1`, never runs in CI, and its data folder is temporary. Add `OMB_AGENTS_TOOL_BRIDGE=1 OMB_EVAL_LIVE_PASS_ENV=OMB_AGENTS_TOOL_BRIDGE` to try the bridge. Only the scoring has an offline test.
+Each case is one real turn on your account, so name the cases you need. It is closed unless `OMB_EVAL_LIVE=1`, never runs in CI, and its data folder is temporary. Add `OMB_AGENTS_TOOL_BRIDGE=1 OMB_EVAL_LIVE_PASS_ENV=OMB_AGENTS_TOOL_BRIDGE` to try the bridge. Only the scoring has an offline test. A case with `"appWatch": "on"` runs with Settings → Features → Watch apps for me on; every other one runs with it off.
 
 On Claude with tool search on, a turn sends a few agents tools whole and the rest by name only, so the model has to look them up with ToolSearch. Ten cases that check it still finds them:
 
@@ -88,6 +88,31 @@ Each case is one real turn on your account; it is closed unless `OMB_EVAL_LIVE=1
 
     OMB_EVAL_LIVE=1 OMB_EVAL_LIVE_INSTANCE='{"instanceId":"claude","driver":"claudeAgent","model":"claude-haiku-5-5","config":{"cli":"/path/to/claude"},"environmentFrom":["HOME","USER","PATH"]}' \
         node --experimental-strip-types evals/dream/run-dream.ts [--only id,id]
+
+## Suggestions — what a bot brings up unasked
+
+`evals/suggestions` plays 40 made-up histories through the suggestions engine itself (`server/bot-suggestions/engine.ts`), on a clock of its own, and scores the cards it would post: 15 deserve silence, 25 deserve a card (8 new ideas, 6 dated things, 11 of the other kinds). It passes when at least 14 stay silent and 19 are right, and no card in any case is invented or generic.
+
+- A card is right when it has the kind, bot and language its case asks for and says each of its facts. A dated one must also be an alert for the time that was said.
+- Invented: a name, number, amount, date or link that is in none of the case's own chats, work the bot claims it has done, or a yes nobody told of (`claims.ts`). "2 pm" for 14:00, a weekday for a date, and a sum or a length of time worked out from the chats are fine. A case lists what else is fair in `fine`, and what a careless model would make up in `never`. The check is code and errs on the strict side: read the card before you believe a flag.
+- Generic: a card that says none of the case's `names`.
+- A case with `keeps` is about something called off after the look. It is right only when the look kept that date and the alert then stayed silent.
+
+`filler.json` holds finished, harmless chats. Each case stands among `around` of them, up to the 20 chats a look may read, so the material is as large as in real use. What they say makes nothing in a card fair unless its writer was given that chat. Nothing in them may deserve a card.
+
+`scripted.json` holds a good card for each case that should speak and a tempting wrong one for each that should not. The offline test plays them all, so a case broken by its own data fails there and not in a paid run.
+
+    npx vitest run --config evals/vitest.config.ts evals/suggestions
+
+`run-suggestions.ts` asks a real model, the way the app does: one look for each case and one more call for each card, about 66 calls on your account. It is closed unless `OMB_EVAL_LIVE=1`, and stops after 3 failed calls in a row. After every case it saves each card in full to a `.md` under the gitignored `evals/reports/runs/`, with all answers in a `.json` beside it, so a run that dies keeps what it had.
+
+A case that ended on a failed call is "not run", never wrong, and a run with such a case is not a pass. `--again` with the `.json` and the engine plays only the cases that are missing and adds them to that report. The report holds a hash of what the model is asked in each case, and when a prompt or a case changed since, nothing is added and the runner says what changed. Changes to the scoring do not matter. `--again` without `OMB_EVAL_LIVE=1` scores the same answers once more, without a call. It leaves the report alone, writes an `-again.md` beside it, and says when the prompts or cases changed since. A line says when a check in the code left out something the model had answered, and the totals count the silences that came from a check: those say nothing good about the prompt.
+
+    OMB_EVAL_LIVE=1 node --experimental-strip-types evals/suggestions/run-suggestions.ts --engine claudeAgent --model claude-opus-5-6 [--only id,id]
+    OMB_EVAL_LIVE=1 node --experimental-strip-types evals/suggestions/run-suggestions.ts --engine claudeAgent --again evals/reports/runs/<report>.json
+    node --experimental-strip-types evals/suggestions/run-suggestions.ts --again evals/reports/runs/<report>.json
+
+The run of 2026-12-28, both PASS with 0 invented and 0 generic: Claude (`claude-opus-5-6`) silent on 15 of 15, right on 25 of 25, 66 calls; Codex (`gpt-6.3-astra`) silent on 15 of 15, right on 24 of 25, 67 calls. Codex's one miss was a check that did not accept "volunteer" for "volunteers", accepted since.
 
 ## Tier 3 — opt-in live-model smoke
 

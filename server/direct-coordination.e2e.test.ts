@@ -583,17 +583,18 @@ it("lets the opener list and close a thread \"new\" opened after it was archived
 }), 60_000);
 
 it("keeps a thread \"new\" opened open when a person wrote in it before its result came back", () => fixture(async f => {
-  const gate = join(f.dir, "person-wrote.gate");
+  const ready = join(f.dir, "person-wrote.ready"), gate = join(f.dir, "person-wrote.gate");
   f.plan[f.chief.id] = { turns: [
     { steps: [{ arguments: { bot_ids: [f.lead.id], message: "JOINED_BRIEF verify the CSV export yourself", thread: "new" } }], reply: "Opened a fresh thread" },
     { reply: "The fresh thread reported back" },
   ] };
-  f.plan[f.lead.id] = { turns: [{ gateFile: gate, reply: "JOINED_RESULT verified" }, { reply: "JOINED_RESULT noted" }] };
+  f.plan[f.lead.id] = { turns: [{ readyFile: ready, gateFile: gate, reply: "JOINED_RESULT verified" }, { reply: "JOINED_RESULT noted" }] };
   const leadTask = async (threadId: string) => (await f.api("/api/bots")).bots.find((bot: any) => bot.id === f.lead.id).tasks.find((task: any) => task.threadId === threadId);
   const stream = await openSse(`${f.session.info.url}/api/events`);
   await f.start();
   await expect.poll(() => f.nodes().find((node: any) => node.botId === f.lead.id)?.status, { timeout: 15_000 }).toBe("running");
   const child = f.nodes().find((node: any) => node.botId === f.lead.id);
+  await expect.poll(() => existsSync(ready), { timeout: 15_000 }).toBe(true);
   await f.api(`/api/bots/${f.lead.id}/messages`, { text: "Also check the header row while you are there.", threadId: child.threadId });
   await expect.poll(async () => (await f.messages(child.threadId)).some((message: any) => message.role === "user" && !message.peerAsk && message.text === "Also check the header row while you are there."), { timeout: 15_000 }).toBe(true);
   writeFileSync(gate, "go");

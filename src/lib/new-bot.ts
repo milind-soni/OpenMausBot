@@ -124,7 +124,7 @@ async function createNewBot(section: string | undefined, bots: readonly Bot[], t
         const moved = await request<{ bots?: Bot[] }>(`/api/sidebar-sections/bots?section=${encodeURIComponent(chosen.section)}`, { method: "PUT", body: JSON.stringify({ addBotIds: [bot.id], removeBotIds: [] }) });
         bot = moved.bots?.find((each) => each.id === bot.id) ?? bot;
       }
-      if (chosen?.visibility === "everyone") bot = (await request<{ bot?: Bot }>(`/api/bots/${bot.id}/access`, { method: "PUT", body: JSON.stringify({ everyone: "chat", people: {} }) })).bot ?? bot;
+      if (chosen?.visibility === "everyone") bot = (await request<{ bot?: Bot }>(`/api/bots/${bot.id}/access`, { method: "PATCH", body: JSON.stringify({ everyone: "chat" }) })).bot ?? bot;
     } catch (cause) {
       warnings.push(unreadable(cause) ? t("newBot.notShared", { name: bot.name }) : saidBy(cause));
     }

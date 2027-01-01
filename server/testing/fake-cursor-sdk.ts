@@ -2,7 +2,7 @@
 // by the Grok Build engine process under test. Scripted by environment variables:
 //   FAKE_GROK_BUILD_LOG        append one JSON line per call (never a key: only whether one was given, and its last 4)
 //   FAKE_GROK_BUILD_REPLY      the reply text (default "Hello from Grok Build"); "{prompt}" is replaced by the prompt
-//   FAKE_GROK_BUILD_TOOL       "shell" | "todos" | "mcp-image": one tool call before the reply
+//   FAKE_GROK_BUILD_TOOL       "shell" | "todos" | "mcp-image" | "task" | "background-task"
 //   FAKE_GROK_BUILD_FAIL       a send's run ends in this error message
 //   FAKE_GROK_BUILD_FAIL_CODE  with FAKE_GROK_BUILD_FAIL: the run error's code (the backend's, e.g. plan_required)
 //   FAKE_GROK_BUILD_AUTH_FAIL  "1": Agent.create throws the SDK's AuthenticationError
@@ -10,8 +10,9 @@
 //   FAKE_GROK_BUILD_STEER      "complete_delivered" | "revert_to_followup": what run.steer answers
 //   FAKE_GROK_BUILD_LOGIN_MS   how long the login waits before it mints its key (default 50)
 //   FAKE_GROK_BUILD_LOGIN_FAIL the login throws this message
-import { appendFileSync, existsSync } from "node:fs";
+import fs, { appendFileSync, existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
 
 type Delta = Record<string, unknown> & { type: string };
 
@@ -42,16 +43,41 @@ function keyFacts(options: { apiKey?: unknown }): Record<string, unknown> {
 function policyFacts(options: any): Record<string, unknown> {
   return {
     model: options.model?.id,
+    params: options.model?.params,
+    maxMode: options.model?.maxMode,
     cwd: options.local?.cwd,
     sandbox: options.local?.sandboxOptions?.enabled,
     autoReview: options.local?.autoReview,
     settingSources: options.local?.settingSources,
+    subagentInherit: options.local?.subagentInherit !== undefined,
     store: Boolean(options.local?.store?.rootDir),
     mcpServers: Object.keys(options.mcpServers ?? {}),
     tools: options.tools ?? null,
     disallowedTools: options.disallowedTools ?? null,
     envKeys: ["CURSOR_API_KEY", "GROK_BUILD_API_KEY"].filter((name) => process.env[name] !== undefined),
   };
+}
+
+function playTask(emit: (update: Delta) => void, isBackground: boolean): void {
+  const parent = { callId: "task-1", modelCallId: "m1" };
+  const task = { type: "task", args: {
+    description: "Read the brief", prompt: "Summarize the brief", subagentType: { kind: "explore" }, model: "auto",
+  } };
+  const nested = (taskUpdate: Delta) => emit({ type: "tool-call-delta", ...parent, taskUpdate });
+  emit({ type: "tool-call-started", ...parent, toolCall: task });
+  nested({ type: "text-delta", text: "Checking the file" });
+  const read = { type: "read", args: { path: "brief.md" } };
+  const child = { callId: "read-1", modelCallId: "m2" };
+  const result = { status: "success", value: { content: "draft", totalLines: 1, fileSize: 5 } };
+  nested({ type: "tool-call-started", ...child, toolCall: read });
+  nested({ type: "tool-call-completed", ...child, toolCall: { ...read, result } });
+  nested({ type: "partial-tool-call", ...child, toolCall: read });
+  const value = {
+    agentId: "child-id", isBackground, backgroundReason: isBackground ? "agentRequest" : "unspecified",
+    ...(!isBackground ? { resultSuffix: "Brief reviewed" } : {}),
+  };
+  emit({ type: "tool-call-completed", ...parent, toolCall: { ...task, result: { status: "success", value } } });
+  if (isBackground) nested({ type: "text-delta", text: "Background report" });
 }
 
 class FakeRun {
@@ -72,10 +98,19 @@ class FakeRun {
     await delay(5);
     emit({ type: "thinking-delta", text: "Thinking it over. " });
     const tool = process.env.FAKE_GROK_BUILD_TOOL;
-    if (tool === "shell") {
+    if (tool === "write") {
+      const call = { type: "write", args: { path: "/work/note.txt", fileText: "hello" } };
+      emit({ type: "partial-tool-call", callId: "w", modelCallId: "m1", toolCall: { type: "write", args: { ...call.args, fileText: "he" } } });
+      emit({ type: "tool-call-started", callId: "w", modelCallId: "m1", toolCall: call });
+      emit({ type: "tool-call-completed", callId: "w", modelCallId: "m1", toolCall: { ...call, result: { status: "success", value: {} } } });
+      emit({ type: "summary-started" });
+      emit({ type: "summary-completed" });
+    } else if (tool === "shell") {
       const call = { type: "shell", args: { command: "echo hi" } };
       emit({ type: "tool-call-started", callId: "call-1", modelCallId: "m1", toolCall: call });
       emit({ type: "tool-call-completed", callId: "call-1", modelCallId: "m1", toolCall: { ...call, result: { status: "success", value: { exitCode: 0, signal: "", stdout: "hi\n", stderr: "", executionTime: 1 } } } });
+    } else if (tool === "task" || tool === "background-task") {
+      playTask(emit, tool === "background-task");
     } else if (tool === "todos") {
       const call = { type: "updateTodos", args: { todos: [{ content: "Read the brief", status: "completed" }, { content: "Write the report", status: "inProgress" }] } };
       emit({ type: "tool-call-started", callId: "call-2", modelCallId: "m1", toolCall: call });
@@ -140,7 +175,10 @@ class FakeAgent {
   async send(message: string | { text: string; images?: unknown[] }, options: any = {}) {
     const text = typeof message === "string" ? message : message.text;
     const images = typeof message === "string" ? 0 : message.images?.length ?? 0;
-    log({ call: "send", agentId: this.agentId, text, images, model: options.model?.id, mode: options.mode, mcpServers: Object.keys(options.mcpServers ?? {}) });
+    log({
+      call: "send", agentId: this.agentId, text, images, model: options.model?.id, params: options.model?.params,
+      maxMode: options.model?.maxMode, mode: options.mode, mcpServers: Object.keys(options.mcpServers ?? {}),
+    });
     if (options.model) this.model = options.model;
     return new FakeRun(this.agentId, text, options.onDelta);
   }
@@ -162,7 +200,28 @@ export const Agent = {
   },
 };
 
+function simulateWindowsLogin(busyRenames: number, busyRemoves: number): void {
+  Object.defineProperty(process, "platform", { value: "win32" });
+  const rename = fs.renameSync;
+  const rm = fs.rmSync;
+  fs.chmodSync = () => { throw new Error("Unexpected chmod on Windows"); };
+  fs.renameSync = (from, to) => {
+    log({ call: "rename" });
+    if (busyRenames-- > 0) throw Object.assign(new Error("pending file busy"), { code: "EBUSY" });
+    rename(from, to);
+  };
+  fs.rmSync = (target, options) => {
+    log({ call: "rm" });
+    if (busyRemoves-- > 0) throw Object.assign(new Error("staged file busy"), { code: "EPERM" });
+    rm(target, options);
+  };
+  syncBuiltinESMExports();
+}
+
 export const Cursor = {
+  models: {
+    async list() { return JSON.parse(process.env.FAKE_GROK_BUILD_MODELS ?? "[]"); },
+  },
   auth: {
     async login(options: { store?: { save(credentials: unknown): Promise<void> } | null; onLoginUrl?: (url: string) => void; openBrowser?: unknown; apiKeyName?: unknown }) {
       log({ call: "login", openBrowser: options.openBrowser, apiKeyName: options.apiKeyName, store: Boolean(options.store) });
@@ -170,6 +229,9 @@ export const Cursor = {
       await delay(Number(process.env.FAKE_GROK_BUILD_LOGIN_MS ?? 50));
       if (process.env.FAKE_GROK_BUILD_LOGIN_FAIL) throw new NamedError("CursorSdkError", process.env.FAKE_GROK_BUILD_LOGIN_FAIL);
       const credentials = { version: 1, backendUrl: "https://api2.cursor.sh", apiKey: "key_fake_minted_9z9z", email: "person@example.com", apiKeyExpiresAtMs: Date.now() + 86_400_000, createdAtMs: Date.now() };
+      const busy = process.env.FAKE_GROK_BUILD_LOGIN_WIN32_BUSY;
+      const busyRm = process.env.FAKE_GROK_BUILD_LOGIN_WIN32_RM_BUSY;
+      if (busy || busyRm) simulateWindowsLogin(Number(busy ?? 0), Number(busyRm ?? 0));
       await options.store?.save(credentials);
       return { apiKey: credentials.apiKey, email: credentials.email, apiKeyExpiresAtMs: credentials.apiKeyExpiresAtMs };
     },

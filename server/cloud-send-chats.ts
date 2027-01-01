@@ -151,7 +151,7 @@ export function conversationSettings(store: Pick<ChatStore, "bot" | "group">, he
 
 /** Each stored attachment the conversations' rows name, with its size. */
 async function attachmentSizes(dataDir: string, heads: readonly ChatHead[]): Promise<Array<{ name: string; size: number }>> {
-  const names = attachmentNamesOf(new Set(heads.map((head) => head.threadId)), dataDir);
+  const names = await attachmentNamesOf(new Set(heads.map((head) => head.threadId)), dataDir);
   const out: Array<{ name: string; size: number }> = [];
   for (const name of names) {
     const info = await lstat(join(ATTACHMENTS_DIR, name)).catch(() => null);

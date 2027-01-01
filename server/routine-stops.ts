@@ -2,17 +2,18 @@
 import { clearScriptArgs } from "./routine-run-args.ts";
 import type { RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
-/** Cancels this routine's queued and waiting runs; returns them all, and the waiting ones apart. */
-export function cancelUnfinishedRuns(runs: readonly RoutineRun[], routineId: string, now: number, change: "paused" | "deleted") {
+/** Cancels this routine's queued and waiting runs; returns them all, and the waiting ones apart. `message`: what they
+ * say of it when they are not a routine's. */
+export function cancelUnfinishedRuns(runs: readonly RoutineRun[], routineId: string, now: number, change: "paused" | "deleted", message?: string) {
   const cancelled: RoutineRun[] = [];
   const waited: RoutineRun[] = [];
   for (const run of runs) {
     if (run.routineId !== routineId || (run.status !== "queued" && run.status !== "waiting" && !(run.target === "room-message" && run.status === "running"))) continue;
     if (run.status === "waiting" || run.status === "running") {
-      run.error = run.status === "running" ? `The routine was ${change} while the room was replying` : `The routine was ${change} while this run waited for you`;
+      run.error = message ?? (run.status === "running" ? `The routine was ${change} while the room was replying` : `The routine was ${change} while this run waited for you`);
       if (run.target === "room-goal") run.goalStatus = "stopped";
       waited.push(run);
-    } else if (change === "paused") run.error = "The routine was paused before this run started";
+    } else if (change === "paused") run.error = message ?? "The routine was paused before this run started";
     run.status = "cancelled";
     run.attention = undefined;
     run.finishedAt = now; clearScriptArgs(run);

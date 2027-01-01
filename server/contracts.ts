@@ -325,7 +325,7 @@ export interface ProviderAdapter {
   };
   /** Whether a turn reaches this URL server of integrations.custom by OpenMausBot's own plain connection (mcp-remote-proxy.ts),
    * so the app's own try of its address holds for the turn. Absent where the engine connects by itself, or where its own
-   * settings may name a proxy the app can't see. */
+   * settings may name a proxy the app can't see; Claude Code, which does both, says so only of a server it waited for in vain. */
   connectsUrlMcp?(name: string, server: RemoteMcpSpec): boolean;
   sendTurn(input: SendTurnInput): Promise<TurnStartResult>;
   interruptTurn(threadId: ThreadId, turnId?: TurnId): Promise<void>;
@@ -502,7 +502,9 @@ export interface EngineInstall {
 export function clientInstall(install: EngineInstall | undefined): EngineInstall | undefined {
   if (!install) return undefined;
   const { standalone: _pins, ...shown } = install;
-  return shown;
+  const windows = shown.command?.win32;
+  // PowerShell runs npm.ps1 for a bare `npm`, and Windows' default execution policy blocks every .ps1.
+  return windows ? { ...shown, command: { ...shown.command, win32: windows.replace(/^npm /, "npm.cmd ") } } : shown;
 }
 
 /** `${platform}-${arch}`, with `-musl` on a Linux without glibc. */
@@ -636,6 +638,7 @@ export interface DriverCreateInput<Config> {
 }
 
 export interface TextGenerationUsage {
+  modelUnconfirmed?: true;
   model: string;
   input?: number;
   output?: number;
@@ -745,6 +748,8 @@ export interface ProviderInstance {
   readonly readPlanUsage?: () => Promise<unknown>;
   /** Whether the plan lists this model at no charge, so it keeps running once the plan's allowance is used up. */
   readonly freeOfPlanLimit?: (model: string) => boolean;
+  /** The model a turn runs, and says it runs, in place of `model` while the engine's list lacks it; null when none stands in. */
+  standInModel?(model: string): string | null;
   readonly adapter: ProviderAdapter;
   /** `fresh`: something that can change the status happened, or a person asked again. An answer kept from before then does
    * not do. */
@@ -755,6 +760,8 @@ export interface ProviderInstance {
   openTextSession?(options: TextSessionOptions): TextSession;
   /** One-shot text for background steps only, on engines whose turns are whole agent processes; never for titles or compaction. */
   generateMemoryText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
+  /** Explicitly requested workflow comparisons only. Requires a pinned model, no tools, no session and no fallback. */
+  generateComparisonText?(prompt: string, options?: TextGenerationOptions): Promise<string>;
   /** Isolated, tool-free permission review; separate from generateText so no security capability is inferred from a generic helper. */
   reviewPermission?(prompt: string, signal?: AbortSignal): Promise<string>;
   dispose(): Promise<void>;

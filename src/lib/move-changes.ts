@@ -27,6 +27,10 @@ export function moveChangeText(line: MoveChangeLine, facts: Pick<MoveFacts, "fol
       if (line.reach === "lent") return t(many ? "cloudSend.changes.foldersLent" : "cloudSend.changes.folderLent", params);
       return t(many ? "cloudSend.changes.foldersHere" : "cloudSend.changes.folderHere", params);
     }
+    case "code":
+      return line.text;
+    case "reading":
+      return t("cloudSend.changes.readingCode");
     case "engine":
       return t("cloudSend.changes.engine", { engine: line.engine });
     case "commands":

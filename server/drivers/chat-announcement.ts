@@ -29,6 +29,10 @@ function endsWithAnnouncingSentence(reply: string): boolean {
   return ANNOUNCING_SENTENCE.test(last) && !WAITS_FOR_USER.test(last);
 }
 
+export function shouldNudge(policy: boolean | ((reply: string, guidance?: string) => boolean) | undefined, reply: string, guidance?: string): boolean {
+  return typeof policy === "function" ? policy(reply, guidance) : !!policy && announcesAction(reply);
+}
+
 export function announcesAction(text: string): boolean {
   const reply = text.trim().replace(/’/g, "'");
   if (!reply || reply.length > 4_000 || reply.includes("?")) return false;

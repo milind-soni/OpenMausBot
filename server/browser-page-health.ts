@@ -28,6 +28,13 @@ export interface HealthDelta {
 
 export type RelayRead = (command: Record<string, unknown>) => Promise<RelayAnswer | null>;
 
+export async function sampleHealth(read: RelayRead, transport: "local" | "remote") {
+  const messagesRead = read({ action: "console" });
+  const errorsRead = transport === "local" || (await messagesRead)?.success ? read({ action: "errors" }) : null;
+  const requestsRead = transport === "local" || (await errorsRead)?.success ? read({ action: "requests", status: "400-599" }) : null;
+  return Promise.all([messagesRead, errorsRead, requestsRead]);
+}
+
 const KEPT = 20;
 const KEPT_CHARS = 300;
 const SAMPLES = 3;
@@ -174,16 +181,14 @@ export class PageHealthReader {
   pageSite(session: string): string | null { return this.sessions.get(session)?.site ?? null; }
 
   /** Null when a read failed: unknown, never "nothing". */
-  async read(session: string, read: RelayRead, thread: string | null, fresh = false, botId?: string): Promise<HealthDelta | null> {
+  async read(session: string, read: RelayRead, thread: string | null, fresh = false, botId?: string, transport: "local" | "remote" = "local", pending?: ReturnType<typeof sampleHealth>): Promise<HealthDelta | null> {
     const state = this.state(session);
     if (fresh) {
       if (!state.console.ready) state.console = { ready: true, count: 0, tail: [] };
       if (!state.errors.ready) state.errors = { ready: true, count: 0, tail: [] };
     }
     const noting = !state.console.ready;
-    const consoleAnswer = await read({ action: "console" });
-    const errorsAnswer = consoleAnswer?.success ? await read({ action: "errors" }) : null;
-    const requestsAnswer = errorsAnswer?.success ? await read({ action: "requests", status: "400-599" }) : null;
+    const [consoleAnswer, errorsAnswer, requestsAnswer] = await (pending ?? sampleHealth(read, transport));
     if (!consoleAnswer?.success || !errorsAnswer?.success || !requestsAnswer?.success) return null;
     const messages = Array.isArray(consoleAnswer.data?.messages) ? consoleAnswer.data.messages : [];
     const errors = Array.isArray(errorsAnswer.data?.errors) ? errorsAnswer.data.errors : [];
@@ -222,10 +227,12 @@ export class PageHealthReader {
   }
 
   /** Also stops the engine holding request bodies. Errors cannot be cleared (the engine ignores it). */
-  async clear(session: string, read: RelayRead): Promise<void> {
+  async clear(session: string, read: RelayRead, transport: "local" | "remote" = "local"): Promise<void> {
     const state = this.state(session);
-    if ((await read({ action: "console", clear: true }))?.success) state.console = { ready: state.console.ready, count: 0, tail: [] };
-    await read({ action: "requests", clear: true });
+    const messages = read({ action: "console", clear: true });
+    if (transport === "remote") await messages;
+    const [cleared] = await Promise.all([messages, read({ action: "requests", clear: true })]);
+    if (cleared?.success) state.console = { ready: state.console.ready, count: 0, tail: [] };
   }
 
   visible(session: string, delta: HealthDelta): HealthDelta {

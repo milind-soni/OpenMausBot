@@ -32,6 +32,15 @@ describe("the learned-skill bench", () => {
     expect(live.assertions.length).toBeLessThan(scripted.assertions.length);
   });
 
+  it("loads notFor and sends each as a fresh chat", () => {
+    const triage = loadLearnedBenches().find((entry) => entry.id === "learned-feedback-triage")!;
+    expect(triage.notFor).toHaveLength(1);
+    const scenario = buildLearnedScenario(triage, "scripted");
+    expect(scenario.steps.filter((step) => step.kind === "send")).toHaveLength(2 + triage.freshChats.length + 1);
+    expect(scenario.assertions).toContainEqual(expect.objectContaining({ kind: "replyFormat", expect: "absent", threads: ["not-for-1"] }));
+    expect(buildLearnedScenario(bench, "scripted").assertions.filter((a) => a.kind === "replyFormat")).toHaveLength(1);
+  });
+
   it("reads the live switch and nothing else", () => {
     expect(parseLearnedBenchArgs(["--live", "--out", "/tmp/x"])).toEqual({ ok: true, live: true, outDir: "/tmp/x" });
     expect(parseLearnedBenchArgs(["--fixture", "x"])).toEqual({ ok: false, error: "unknown argument --fixture" });

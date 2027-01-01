@@ -97,6 +97,18 @@ describe("control-plane desktop client", () => {
     expect(timeoutSignal).toHaveBeenNthCalledWith(1, 3_000);
   });
 
+  it("tells a service that was given too little time from one that could not be reached", async () => {
+    const stopped = AbortSignal.abort();
+    for (const [fetchImpl, signal, timedOut] of [
+      [async () => { throw new TypeError("fetch failed"); }, new AbortController().signal, false],
+      [async (_url, init) => init.signal.throwIfAborted(), stopped, true],
+      [async () => new Response("{", { status: 200 }), stopped, true],
+    ]) {
+      const client = createControlPlaneClient({ baseURL: "https://accounts.openmausbot.com", fetchImpl, timeoutSignal: () => signal });
+      await expect(client.health()).rejects.toMatchObject({ code: "network_unavailable", timedOut });
+    }
+  });
+
   it("uses the signed Better Auth bearer header, never its raw JSON token", async () => {
     const fetchImpl = vi.fn(async (_url, init) => {
       expect(JSON.parse(init.body)).toEqual({

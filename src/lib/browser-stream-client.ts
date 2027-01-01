@@ -187,12 +187,9 @@ export async function uploadPreviewStreamFiles(
     credentials: chooser.credentials ? "include" : "omit",
   });
   if (!response.ok) {
-    const text = await response.text();
-    let message = text;
-    try {
-      message = (JSON.parse(text) as { error?: string }).error ?? text;
-    } catch {}
-    throw new Error(message || t("browser.page.uploadRefused"));
+    // Not the server's JSON (a proxy's HTML page): its words are not for the person.
+    const said = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(said?.error || t(response.status === 413 ? "error.plain.tooLarge" : "browser.page.uploadRefused"));
   }
 }
 

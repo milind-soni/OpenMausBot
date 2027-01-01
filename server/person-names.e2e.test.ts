@@ -2,7 +2,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { launchVerificationServer } from "../scripts/control-omb.ts";
+import { launchVerificationServer, runControlOmb } from "../scripts/control-omb.ts";
 
 describe("names people choose on a self-hosted server", () => {
   it("labels each signed-in person's lines with the name they chose, while the owner's computer keeps the profile's", async () => {
@@ -35,6 +35,8 @@ describe("names people choose on a self-hosted server", () => {
       for (const [headers, text] of [[grace, "from grace"], [guest, "from the guest"]] as const) {
         expect((await api("POST", `/api/bots/${bot.id}/messages`, { text }, headers)).status).toBe(202);
       }
+      const turn = await runControlOmb(["wait", "--bot", bot.id, "--task", bot.threadId, "--timeout", "30", "--url", fixture.info.url]);
+      expect(turn).toMatchObject({ status: "settled" });
       const lines = (await api("GET", `/api/threads/${bot.threadId}/messages?limit=50`)).body.messages as Array<{ text?: string; sender?: { name: string } }>;
       expect(lines.find((line) => line.text === "from grace")?.sender?.name).toBe("Grace Hopper");
       expect(lines.find((line) => line.text === "from the guest")?.sender?.name).toBe("Guest phone");

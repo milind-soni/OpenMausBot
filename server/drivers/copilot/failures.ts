@@ -28,11 +28,12 @@ function told({ message, remediation, url }: Told): string {
   return [message.trim(), remediation && REMEDIES[remediation], url && !message.includes(url) ? url : undefined].filter(Boolean).join(" ");
 }
 
-function kindOf({ errorType, errorCode, message }: DataOf<"session.error">): CopilotFailure {
+function kindOf({ errorType, errorCode, message, remediation, statusCode }: DataOf<"session.error">): CopilotFailure {
   if (errorCode === "no_account" || /session was not created with authentication info/i.test(message)) return "signed_out";
   if (errorType === "quota" || (errorType === "rate_limit" && errorCode?.startsWith("user_"))) return "usage_limit";
   if (errorType === "rate_limit") return "rate_limit";
-  return REFUSED_ACCOUNT.has(errorType) ? "account_refused" : "other";
+  if (!REFUSED_ACCOUNT.has(errorType)) return "other";
+  return errorType === "authentication" || remediation === "sign_in" || statusCode === 401 ? "login_refused" : "account_refused";
 }
 
 /** A hook that failed, or a copy of the conversation that could not be saved, leaves the turn running. */

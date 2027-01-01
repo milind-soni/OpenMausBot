@@ -9,7 +9,7 @@ import type { DuckDBConnection } from "@duckdb/node-api";
 import { afterAll, describe, expect, it, vi } from "vitest";
 
 import { DATA_LIMITS, DATA_RESULTS_SCHEMA } from "../../shared/data-surface.ts";
-import { CLOSE_DRAIN_MS, EXTENSION_INSTALL_TIMEOUT_MS, Lane, closeNames, createDataEngine, dataEngine, drainLanes, duckdbDirectory, instanceSettings, levenshtein, SMALL_BOX_DUCKDB_MIB, likePattern, loadExtensions, quoteIdentifier, type DataEngineOptions } from "./engine.ts";
+import { CLOSE_DRAIN_MS, EXTENSION_INSTALL_TIMEOUT_MS, Lane, closeNames, createDataEngine, dataEngine, drainLanes, duckdbDirectory, instanceSettings, levenshtein, SMALL_BOX_DUCKDB_MIB, filterCondition, loadExtensions, quoteIdentifier, type DataEngineOptions } from "./engine.ts";
 import { DataFailure, type BotDatabase, type DataEngine } from "./types.ts";
 import { DataSheetStore } from "./sheet.ts";
 import { planLoad } from "./tools.ts";
@@ -413,6 +413,17 @@ describe("a bot's database", () => {
     expect(bad.error.code).toBe("invalid_input");
   });
 
+  it("finds text in any case and every kind of column the way it is written", async () => {
+    const database = await e.forBot("filter-kinds");
+    await database.run(`CREATE TABLE kinds AS SELECT * FROM (VALUES
+      (1, 1e300::DOUBLE, DATE '0044-03-15 (BC)', [1, NULL], true, 'GROSSE Ärzte 100%'),
+      (2, 'nan'::DOUBLE, DATE '2024-02-29', [7], false, 'plain')) kinds(id, amount, day, parts, paid, note)`, bot);
+    const found = async (filter: string, filterColumn?: string) => (await database.page("kinds", { offset: 0, limit: 5, filter, filterColumn })).rows.map((row) => row[0]);
+    for (const filter of ["E+3", "(bc)", "null", "TRUE", "ärzte", "0%"]) expect(await found(filter), filter).toEqual([1]);
+    for (const filter of ["NAN", "2024-02", "[7]", "Plain"]) expect(await found(filter), filter).toEqual([2]);
+    expect(await found("plain", "amount")).toEqual([]);
+  });
+
   it("filters only the exact selected column before counting, sorting and paging", async () => {
     const database = await e.forBot("column-filter");
     await database.run(`CREATE TABLE entries AS SELECT range AS "order.id", CASE WHEN range % 2 = 0 THEN 'needle' ELSE 'other' END AS "customer ""label""", CASE WHEN range % 2 = 1 THEN 'needle' ELSE 'other' END AS notes FROM range(100)`, bot);
@@ -748,8 +759,12 @@ describe("lifecycle", () => {
 });
 
 describe("helpers", () => {
-  it("escapes LIKE wildcards in a person's filter text", () => {
-    expect(likePattern("a%b_c\\d")).toBe("%a\\%b\\_c\\\\d%");
+  it("reads number and date columns only for a filter one of them could hold", () => {
+    const columns = [["amount", "DOUBLE"], ["day", "DATE"], ["parts", "INTEGER[]"], ["name", "VARCHAR"]].map(([name, type]) => ({ name: name!, type: type! }));
+    const read = (filter: string) => columns.filter(({ name }) => filterCondition(columns, filter).includes(`"${name}"`)).map(({ name }) => name);
+    expect(read("Smith")).toEqual(["parts", "name"]);
+    for (const filter of ["12", "-1.5", "2024-02", "1e+", "NaN", "inf", "BC"]) expect(read(filter)).toEqual(["amount", "day", "parts", "name"]);
+    expect(filterCondition(columns.slice(0, 2), "Smith")).toBe("false");
   });
 
   it("measures edit distance and offers the nearest names first", () => {

@@ -71,7 +71,7 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
     // (oauth/<name>.lock) has to be one for every audience too.
     folders: ["credentials", "oauth"] },
   { env: "DSH_HOME", home: ".dsh", shared: [".credentials.yaml", ".env"], drivers: ["deepseekAgent"] },
-  { env: "FACTORY_HOME_OVERRIDE", home: "", shared: [".factory/auth.v2.file", ".factory/auth.v2.keyring", ".factory/settings.json"], drivers: ["droidAgent"] },
+  { env: "FACTORY_HOME_OVERRIDE", home: "", shared: [".factory/auth.v2.file", ".factory/auth.v2.loginkeychain", ".factory/auth.v2.keyring", ".factory/settings.json"], drivers: ["droidAgent"] },
   { env: "XDG_CONFIG_HOME", home: ".config", shared: ["muse/auth.json"], drivers: ["museCode"] },
   { env: "XDG_DATA_HOME", home: ".local/share", shared: ["opencode/auth.json"], drivers: ["opencodeGo"] },
   { env: "XDG_DATA_HOME", home: ".local/share", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },

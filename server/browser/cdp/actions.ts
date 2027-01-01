@@ -4,14 +4,17 @@
 // (third_party/t3-code/LICENSE).
 
 import type { CdpSession } from "./connection.ts";
+import { CHECK_STATE, type CheckState } from "./controls.ts";
 import type { Dialogs } from "./dialogs.ts";
-import { DriverError, isGone, messageOf } from "./errors.ts";
-import { callOnNode, resolveInWorld, valueInWorld } from "./evaluate.ts";
+import { DriverError, isGone } from "./errors.ts";
+import { callOnNode, valueInWorld } from "./evaluate.ts";
+import { EDITABLE, notEditable, replaceSelection } from "./field-edit.ts";
 import type { FrameTree } from "./frames.ts";
 import type { MouseButton, Mouse, Point } from "./input.ts";
 import type { Keyboard } from "./keyboard.ts";
 import type { NodeHandle, RefTable } from "./refs.ts";
 import { resolveElement } from "./selectors.ts";
+import { checkPress, hoverDelivered, targetPoint, type PointerGuard } from "./target-point.ts";
 
 export const DEFAULT_ACTION_TIMEOUT_MS = 15_000;
 const POLL_MS = 100;
@@ -55,123 +58,39 @@ function refuseErrorPage(context: PointerContext): void {
   }
 }
 
-function center(quad: number[]): Point {
-  return { x: (quad[0]! + quad[2]! + quad[4]! + quad[6]!) / 4, y: (quad[1]! + quad[3]! + quad[5]! + quad[7]!) / 4 };
-}
-
-function area(quad: number[]): number {
-  let sum = 0;
-  for (let i = 0; i < 8; i += 2) sum += quad[i]! * quad[(i + 3) % 8]! - quad[(i + 2) % 8]! * quad[i + 1]!;
-  return Math.abs(sum) / 2;
-}
-
-async function quads(handle: NodeHandle): Promise<number[][]> {
-  try {
-    const { quads: found } = await handle.session.send<{ quads: number[][] }>("DOM.getContentQuads", { backendNodeId: handle.backendNodeId });
-    return found.filter((quad) => area(quad) > 0.99);
-  } catch (error) {
-    if (/layout object|Could not compute content quads/i.test(messageOf(error))) return [];
-    throw error;
-  }
-}
-
-const sameQuads = (a: number[][], b: number[][]) => a.length === b.length && a.every((quad, i) => quad.every((value, j) => Math.abs(value - b[i]![j]!) < 0.5));
-
 const NEXT_FRAME = "new Promise((resolve) => { requestAnimationFrame(() => resolve(1)); setTimeout(() => resolve(0), 50); })";
 
-const RECEIVES = `function (hit, wantEnabled) {
-  const disabled = wantEnabled && (this.disabled === true || this.closest?.("fieldset[disabled]") != null || this.getAttribute?.("aria-disabled") === "true");
-  if (disabled) return { disabled: true, covering: null };
-  if (!hit) return { disabled: false, covering: null };
-  for (let node = hit; node; node = node.parentNode || node.host) if (node === this) return { disabled: false, covering: null };
-  const element = hit.nodeType === 1 ? hit : hit.parentElement;
-  if (!element) return { disabled: false, covering: "another element" };
-  const id = element.id ? "#" + element.id : "";
-  const classes = typeof element.className === "string" && element.className.trim() ? "." + element.className.trim().split(/\\s+/).slice(0, 2).join(".") : "";
-  const text = (element.innerText || element.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 40);
-  return { disabled: false, covering: "<" + element.tagName.toLowerCase() + id + classes + ">" + (text ? " \\"" + text + "\\"" : "") };
-}`;
-
-async function receivesClick(context: PointerContext, handle: NodeHandle, local: Point, wantEnabled: boolean): Promise<{ disabled: boolean; covering: string | null }> {
-  let hit: { backendNodeId: number; frameId: string } | null = null;
-  try {
-    // DOM.getNodeForLocation takes document coordinates; the quads were in the viewport.
-    const { cssLayoutViewport } = await handle.session.send<{ cssLayoutViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics");
-    hit = await handle.session.send<{ backendNodeId: number; frameId: string }>("DOM.getNodeForLocation", {
-      x: Math.round(local.x + cssLayoutViewport.pageX),
-      y: Math.round(local.y + cssLayoutViewport.pageY),
-      includeUserAgentShadowDOM: false,
-      ignorePointerEventsNone: false,
-    });
-  } catch (error) {
-    if (!/No node found at given location/i.test(messageOf(error))) throw error;
-    return { disabled: false, covering: "nothing (the point is outside the page)" };
-  }
-  if (hit.backendNodeId === handle.backendNodeId && !wantEnabled) return { disabled: false, covering: null };
-  const sameFrame = hit.frameId === handle.frameId;
-  return context.frames.inWorld(handle.frameId, async (session, contextId) => {
-    const objectId = await resolveInWorld(session, handle.backendNodeId, contextId);
-    const hitId = sameFrame && hit.backendNodeId !== handle.backendNodeId ? await resolveInWorld(session, hit.backendNodeId, contextId).catch(() => null) : null;
-    try {
-      const { result, exceptionDetails } = await session.send<{ result: { value?: { disabled: boolean; covering: string | null } }; exceptionDetails?: unknown }>("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: RECEIVES,
-        arguments: [hitId ? { objectId: hitId } : { value: null }, { value: wantEnabled }],
-        returnByValue: true,
-      }, { readOnly: true });
-      if (exceptionDetails || !result.value) return { disabled: false, covering: null };
-      // A hit in a frame this element hosts lands inside it.
-      if (!sameFrame && hit.backendNodeId !== handle.backendNodeId) {
-        const { node } = await handle.session.send<{ node: { nodeName?: string } }>("DOM.describeNode", { backendNodeId: handle.backendNodeId });
-        if (!/^I?FRAME$/i.test(node.nodeName ?? "")) return { disabled: result.value.disabled, covering: "an element in another frame" };
-      }
-      return result.value;
-    } finally {
-      void session.send("Runtime.releaseObject", { objectId }).catch(() => {});
-      if (hitId) void session.send("Runtime.releaseObject", { objectId: hitId }).catch(() => {});
-    }
-  });
-}
-
-/** Scrolled into view, visible, still for a frame, enabled and the top element at its centre; waits until then. */
-async function actionablePoint(context: PointerContext, handle: NodeHandle & { ref?: string }, deadline: number, { hitTest = true, wantEnabled = true } = {}): Promise<Point> {
-  let problem: DriverError = new DriverError("not-visible", "The element is not visible.");
+async function actionablePoint(context: PointerContext, handle: NodeHandle & { ref?: string }, deadline: number, options: { hitTest?: boolean; wantEnabled?: boolean; afterMove?: Point; guard?: PointerGuard } = {}): Promise<Point> {
+  const { afterMove } = options;
+  let scroll = !afterMove;
+  let triedCenter = false;
   for (;;) {
+    let delay = POLL_MS;
     try {
-      await handle.session.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: handle.backendNodeId }).catch((error: unknown) => {
-        if (isGone(error)) throw error;
-      });
-      const first = await quads(handle);
-      if (first.length) {
-        await valueInWorld(context.frames, handle.frameId, NEXT_FRAME, { awaitPromise: true });
-        const second = await quads(handle);
-        if (second.length && sameQuads(first, second)) {
-          const quad = second.reduce((best, candidate) => (area(candidate) > area(best) ? candidate : best));
-          const local = center(quad);
-          const offset = await context.frames.localRootOffset(handle.session);
-          const point = { x: local.x + offset.x, y: local.y + offset.y };
-          if (!hitTest) return point;
-          const receives = await receivesClick(context, handle, local, wantEnabled);
-          if (receives.disabled) problem = new DriverError("not-editable", "The element is disabled.");
-          else if (receives.covering) problem = new DriverError("covered", `The element is covered by ${receives.covering}, which would get the click.`, { covering: receives.covering });
-          else return point;
-        } else {
-          problem = new DriverError("not-visible", second.length ? "The element is still moving." : "The element is not visible.");
-        }
-      } else {
-        problem = new DriverError("not-visible", "The element is not visible.");
+      if (scroll) {
+        await handle.session.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: handle.backendNodeId }).catch((error: unknown) => {
+          if (isGone(error)) throw error;
+        });
       }
+      return await targetPoint(context.frames, handle, { ...options, waitForStable: !!afterMove || !options.guard || options.wantEnabled === false, preferred: afterMove });
     } catch (error) {
       if (isGone(error) || (error instanceof DriverError && error.code === "not-found")) throw gone(handle);
-      throw error;
+      if (!(error instanceof DriverError) || !["covered", "not-editable", "not-visible"].includes(error.code) || Date.now() >= deadline) throw error;
+      const motion = error.detail?.motionMs;
+      if (typeof motion === "number" && motion > 0) delay = Math.min(delay, motion);
+      if (error.code === "covered" && !triedCenter) {
+        triedCenter = true;
+        await callOnNode(context.frames, handle, 'function () { this.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" }); }');
+        continue;
+      }
     }
-    if (Date.now() >= deadline) throw problem;
-    await sleep(POLL_MS);
+    scroll = true;
+    await sleep(Math.min(delay, Math.max(0, deadline - Date.now())));
   }
 }
 
 /** Resolves when the action finishes, or as soon as it opens a dialog (which blocks it until answered). */
-async function untilDialog(context: PointerContext, action: Promise<void>): Promise<boolean> {
+export async function untilDialog(context: Pick<PointerContext, "dialogs">, action: Promise<void>): Promise<boolean> {
   const dialog = context.dialogs.nextOpen();
   try {
     const outcome = await Promise.race([action.then(() => "done" as const), dialog.opened.then(() => "dialog" as const)]);
@@ -195,7 +114,7 @@ async function inViewport(context: PointerContext, point: Point): Promise<Point>
 }
 
 /** Where to act: found, shown to people watching, then found again, since the page may have moved meanwhile. */
-async function pointAfterShowing(context: PointerContext, at: Point | (NodeHandle & { ref?: string }), deadline: number, phase: "move" | "click", pointer: PointerReporter | undefined, options: { wantEnabled?: boolean } = {}): Promise<Point> {
+async function pointAfterShowing(context: PointerContext, at: Point | (NodeHandle & { ref?: string }), deadline: number, phase: "move" | "click", pointer: PointerReporter | undefined, options: { wantEnabled?: boolean; guard?: PointerGuard } = {}): Promise<Point> {
   if ("x" in at) {
     await inViewport(context, at);
     await pointer?.(at, phase);
@@ -220,33 +139,64 @@ export interface PointerResult extends Point {
 }
 
 export async function click(context: ActionContext, target: Target, options: ClickOptions = {}): Promise<PointerResult> {
-  return clickAt(context, async () => isPoint(target) ? target : element(context, target), options);
+  return clickAt(context, async () => isPoint(target) ? target : resolveElement(context.frames, context.refs, target, { pointer: true }), options);
 }
 
-export async function clickAt(context: PointerContext, target: () => Promise<Point | NodeHandle>, { button = "left", clickCount = 1, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: ClickOptions = {}): Promise<PointerResult> {
+export async function withPressGuard<T>(
+  frames: FrameTree, dialogs: Dialogs, intercept: boolean, act: (guard: PointerGuard) => Promise<T>,
+): Promise<T> {
+  const guard: PointerGuard = { intercept };
+  try {
+    return await act(guard);
+  } finally {
+    if (intercept && guard.token && !dialogs.pending) await untilDialog({ dialogs }, checkPress(frames, guard)).catch(() => {});
+  }
+}
+
+export async function clickAt(context: PointerContext, target: () => Promise<Point | NodeHandle>, { button = "left", clickCount = 1, timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: ClickOptions = {}, checked?: boolean): Promise<PointerResult> {
   await context.bringToFront();
   refuseErrorPage(context);
-  const point = await pointAfterShowing(context, await target(), Date.now() + timeoutMs, "click", pointer);
-  const dialog = await untilDialog(context, context.mouse.click(point.x, point.y, { button, clickCount }));
-  return { x: point.x, y: point.y, dialog };
+  const at = await target();
+  const deadline = Date.now() + timeoutMs;
+  return withPressGuard(context.frames, context.dialogs, button === "left", async guard => {
+    if (checked !== undefined) guard.toggle = { checked };
+    let point = await pointAfterShowing(context, at, deadline, "click", pointer, { guard });
+    for (;;) {
+      if (await untilDialog(context, context.mouse.move(point.x, point.y))) return { ...point, dialog: true };
+      if ("x" in at) break;
+      const confirmed = await actionablePoint(context, at, deadline, { afterMove: point, guard });
+      if (!guard.retryMove && confirmed.x === point.x && confirmed.y === point.y) break;
+      if (Date.now() >= deadline) throw new DriverError("not-visible", "The element keeps moving under the pointer.");
+      point = confirmed;
+    }
+    if (guard.toggle?.satisfied) return { ...point, dialog: false };
+    for (let count = 1; count <= clickCount; count++) {
+      if (count > 1 && !("x" in at)) {
+        const same = await targetPoint(context.frames, at, { waitForStable: false, preferred: point, guard }).catch(() => null);
+        if (!same || guard.retryMove || same.x !== point.x || same.y !== point.y) {
+          throw new DriverError("execution", `Sent ${count - 1} click${count === 2 ? "" : "s"}, then stopped because the target changed. Take a new snapshot.`);
+        }
+      }
+      if (await untilDialog(context, context.mouse.clickHere(button, count))) return { ...point, dialog: true };
+      if (await untilDialog(context, checkPress(context.frames, guard))) return { ...point, dialog: true };
+    }
+    return { ...point, dialog: false };
+  });
 }
 
 export async function hover(context: ActionContext, target: Target, { timeoutMs = DEFAULT_ACTION_TIMEOUT_MS, pointer }: { timeoutMs?: number; pointer?: PointerReporter } = {}): Promise<Point> {
   await context.bringToFront();
-  const point = await pointAfterShowing(context, isPoint(target) ? target : await element(context, target), Date.now() + timeoutMs, "move", pointer, { wantEnabled: false });
-  await context.mouse.move(point.x, point.y);
-  return point;
+  const at = isPoint(target) ? target : await element(context, target);
+  const deadline = Date.now() + timeoutMs;
+  const guard: PointerGuard = {};
+  let point = await pointAfterShowing(context, at, deadline, "move", pointer, { wantEnabled: false, guard });
+  for (let moves = 0; ; moves++) {
+    if (await untilDialog(context, context.mouse.move(point.x, point.y))) return point;
+    if ("x" in at || await hoverDelivered(context.frames, at, guard)) return point;
+    if (moves === 2 || Date.now() >= deadline) throw new DriverError("not-visible", "The frame did not receive the hover.");
+    point = await actionablePoint(context, at, deadline, { wantEnabled: false, guard, afterMove: point });
+  }
 }
-
-const EDITABLE = `function () {
-  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-  const valueTypes = ["date", "datetime-local", "month", "time", "week"];
-  const isInput = this instanceof HTMLInputElement;
-  const type = isInput ? (this.type || "text").toLowerCase() : "";
-  const textControl = this instanceof HTMLTextAreaElement || (isInput && !nonText.includes(type));
-  if (!(textControl || this.isContentEditable) || this.disabled || this.readOnly) return null;
-  return { kind: isInput && valueTypes.includes(type) ? "value" : this.isContentEditable && !textControl ? "contenteditable" : "text" };
-}`;
 
 const FOCUSED = `function () {
   const root = this.getRootNode();
@@ -261,9 +211,7 @@ const SET_VALUE = `function (value) {
   return this.value;
 }`;
 
-const notEditable = () => new DriverError("not-editable", "The target is not an enabled text field, so no text was typed.");
-
-async function focusEditable(context: ActionContext, handle: NodeHandle & { ref?: string }): Promise<"text" | "value" | "contenteditable"> {
+async function editableKind(context: ActionContext, handle: NodeHandle & { ref?: string }) {
   let editable: { kind: "text" | "value" | "contenteditable" } | null;
   try {
     editable = await callOnNode<{ kind: "text" | "value" | "contenteditable" } | null>(context.frames, handle, EDITABLE, [], { readOnly: true });
@@ -272,9 +220,12 @@ async function focusEditable(context: ActionContext, handle: NodeHandle & { ref?
     throw error;
   }
   if (!editable) throw notEditable();
+  return editable.kind;
+}
+
+async function focusField(context: ActionContext, handle: NodeHandle) {
   await handle.session.send("DOM.focus", { backendNodeId: handle.backendNodeId });
   if (!(await callOnNode<boolean>(context.frames, handle, FOCUSED, [], { readOnly: true }))) throw notEditable();
-  return editable.kind;
 }
 
 /** Clears the field and inserts the text in one input event, as a paste would. */
@@ -282,15 +233,14 @@ export async function fill(context: ActionContext, target: Exclude<Target, Point
   await context.bringToFront();
   refuseErrorPage(context);
   const handle = await element(context, target);
-  const kind = await focusEditable(context, handle);
+  const kind = await editableKind(context, handle);
   // Date and time fields take no typed text: set them like a picker would (the events are untrusted).
   if (kind === "value") {
+    await focusField(context, handle);
     await callOnNode(context.frames, handle, SET_VALUE, [text]);
     return;
   }
-  await context.keyboard.press("ControlOrMeta+A");
-  await context.keyboard.press("Backspace");
-  if (text) await context.keyboard.insertText(text);
+  await replaceSelection(context.frames, handle, context.keyboard, text);
 }
 
 const FOCUSED_SOMEWHERE = `(() => {
@@ -303,8 +253,11 @@ const FOCUSED_SOMEWHERE = `(() => {
 export async function type(context: ActionContext, target: Exclude<Target, Point> | null, text: string): Promise<void> {
   await context.bringToFront();
   refuseErrorPage(context);
-  if (target) await focusEditable(context, await element(context, target));
-  else if (!(await valueInWorld<boolean>(context.frames, context.frames.mainFrameId, FOCUSED_SOMEWHERE))) {
+  if (target) {
+    const handle = await element(context, target);
+    await editableKind(context, handle);
+    await focusField(context, handle);
+  } else if (!(await valueInWorld<boolean>(context.frames, context.frames.mainFrameId, FOCUSED_SOMEWHERE))) {
     throw new DriverError("not-editable", "Nothing is focused to type into. Pass the field's ref, or click it first.");
   }
   const chars = [...text];
@@ -371,29 +324,24 @@ export async function select(context: ActionContext, target: Exclude<Target, Poi
   return { selected: await callOnNode<string[]>(context.frames, handle, SELECT_VALUES, [chosen.map((option) => option.value)]) };
 }
 
-const CHECK_STATE = `function () {
-  const role = (this.getAttribute && this.getAttribute("role")) || "";
-  if (this instanceof HTMLInputElement && (this.type === "checkbox" || this.type === "radio")) return { kind: this.type, checked: this.indeterminate ? "mixed" : this.checked };
-  if (["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"].includes(role)) {
-    const value = this.getAttribute("aria-checked");
-    return { kind: role.includes("radio") ? "radio" : "checkbox", checked: value === "mixed" ? "mixed" : value === "true" };
-  }
-  return null;
-}`;
+export async function needsToggle(frames: FrameTree, handle: NodeHandle, checked: boolean): Promise<boolean> {
+  const state = await callOnNode<CheckState>(frames, handle, CHECK_STATE, [], { readOnly: true });
+  if (!state) throw new DriverError("not-editable", "This element is not a checkbox, radio button or switch.");
+  if (state.checked === checked) return false;
+  if (!checked && state.kind === "radio") throw new DriverError("refused", "A radio button cannot be unchecked. Choose another option instead.");
+  return true;
+}
 
-type CheckState = { kind: "checkbox" | "radio"; checked: boolean | "mixed" } | null;
+export async function confirmToggle(frames: FrameTree, handle: NodeHandle, checked: boolean) {
+  const after = await callOnNode<CheckState>(frames, handle, CHECK_STATE, [], { readOnly: true });
+  if (after?.checked !== checked) throw new DriverError("execution", `Clicking did not ${checked ? "check" : "uncheck"} the element.`);
+}
 
-/** Clicks only when the state differs, then confirms the page took it. */
 export async function check(context: ActionContext, target: Exclude<Target, Point>, checked = true, options: { timeoutMs?: number } = {}): Promise<{ checked: boolean; changed: boolean }> {
   const handle = await element(context, target);
-  const state = await callOnNode<CheckState>(context.frames, handle, CHECK_STATE, [], { readOnly: true });
-  if (!state) throw new DriverError("not-editable", "This element is not a checkbox, radio button or switch.");
-  if (state.checked === checked) return { checked, changed: false };
-  if (!checked && state.kind === "radio") throw new DriverError("refused", "A radio button cannot be unchecked; choose another option instead.");
-  const ref = handle.ref ?? context.refs.refFor(handle);
-  await click(context, { ref }, options);
-  const after = await callOnNode<CheckState>(context.frames, handle, CHECK_STATE, [], { readOnly: true });
-  if (after?.checked !== checked) throw new DriverError("execution", `Clicking did not ${checked ? "check" : "uncheck"} the element.`);
+  if (!await needsToggle(context.frames, handle, checked)) return { checked, changed: false };
+  await clickAt(context, async () => handle, options, checked);
+  await confirmToggle(context.frames, handle, checked);
   return { checked, changed: true };
 }
 
@@ -409,8 +357,9 @@ export async function drag(context: ActionContext, from: Target, to: Target, { t
   refuseErrorPage(context);
   const deadline = Date.now() + timeoutMs;
   const source = isPoint(from) ? null : await element(context, from);
-  const start = await pointAfterShowing(context, source ?? (from as Point), deadline, "move", pointer);
+  let start = await pointAfterShowing(context, source ?? (from as Point), deadline, "move", pointer);
   const end = isPoint(to) ? await inViewport(context, to) : await actionablePoint(context, await element(context, to), deadline, { hitTest: false });
+  if (source && !isPoint(to)) start = await targetPoint(context.frames, source, { waitForStable: false, preferred: start });
   const sourceFrame = source?.frameId ?? context.frames.mainFrameId;
   const session = context.session;
   const intercepted: { data: Record<string, unknown> | null } = { data: null };
@@ -421,6 +370,10 @@ export async function drag(context: ActionContext, from: Target, to: Target, { t
   try {
     await valueInWorld(context.frames, sourceFrame, DRAG_PROBE, { readOnly: false });
     await context.mouse.move(start.x, start.y);
+    if (source) {
+      const hit = await targetPoint(context.frames, source, { waitForStable: false, preferred: start });
+      if (hit.x !== start.x || hit.y !== start.y) throw new DriverError("not-visible", "The drag source moved. Take a new snapshot.");
+    }
     await context.mouse.down();
     // Past Chrome's drag threshold, toward the target.
     const distance = Math.hypot(end.x - start.x, end.y - start.y);

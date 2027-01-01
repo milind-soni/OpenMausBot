@@ -13,9 +13,15 @@
 //
 // A hold that asks to lapse (`lapse`) lets the bot go on by itself unless it is held again within HOLD_LAPSE_MS: the
 // computer that runs a move may sleep half-way, and the bot then goes on working where it is. Only the hold of a bot
-// leaving My Cloud or a server of the person's own lapses, and such a place is the side that switches first, so before
-// its switch the bot is live there and nowhere else. A computer's hold, and a returning hold anywhere, never lapses: by
-// the time it would, the other side may already have switched, and letting go then would make two live copies, or none.
+// leaving a place another computer moves it from lapses, and such a place is the side that switches first, so before
+// its switch the bot is live there and nowhere else. A hold a computer's own app asks for, and a returning hold anywhere,
+// never lapses: by the time it would, the other side may already have switched, and letting go then would make two live
+// copies, or none. The two kinds never mix on a computer: while one holds a bot the other is refused, and a computer
+// elsewhere lets go only of a hold of its own kind.
+//
+// A computer's own app copies a bot ahead to My Cloud, live there, before it holds it here. So it says first which bots
+// it moves away (`leave`): from then on no other computer's move takes one of them or brings one here, and while another
+// computer's move holds one, the app's own waits (bots-leaving.ts).
 //
 // A server only its one owner signs in to holds and takes one bot too (`selfKind: "server"`), named `place-s<8 hex>` by
 // the key the bot link knows it by. A move with such a server at either end asks with states of its own
@@ -29,11 +35,14 @@
 import type { BotMovedTo } from "../shared/wire.ts";
 import { peerKey } from "./bot-link/protocol.ts";
 import type { AppTriggerManager } from "./app-triggers.ts";
+import type { BotsLeaving, Leaving } from "./bots-leaving.ts";
+import type { AppWatchEngine } from "./app-watch/engine.ts";
 import type { Arrivals, ArrivedFacts, MovedAutomation, StaysOnCloud } from "./move-back.ts";
 import type { RoutineManager } from "./routines.ts";
 import type { BotRecord, GroupRecord } from "./store.ts";
 import type { WaitManager } from "./waits.ts";
 import type { WebhookManager } from "./webhooks.ts";
+import { mcpSelectionAllows, usesFixedMcpList, type McpBotSelection } from "../shared/mcp-bot-access.ts";
 
 /** The "team" a bot moving from this computer to My Cloud goes to. */
 export const MY_CLOUD_TEAM = "my-cloud";
@@ -51,6 +60,8 @@ export const personalTeam = (id: string) => id === MY_CLOUD_TEAM || (id.startsWi
 export const NOT_ONE_OWNER = "Other people can sign in here, so bots don't move to or from this place.";
 /** How long a hold that asked to lapse holds without being asked again. */
 export const HOLD_LAPSE_MS = 30 * 60_000;
+/** A bot another computer was bringing here, and stopped half-way, holds this computer's own move back no longer than this. */
+export const ARRIVING_WAIT_MS = 24 * 60 * 60_000;
 
 export interface BotMovesDeps {
   store: { bot(id: string): BotRecord | null | undefined; patchBot(id: string, patch: Partial<BotRecord>): BotRecord | null;
@@ -58,24 +69,29 @@ export interface BotMovesDeps {
   routines(): Pick<RoutineManager, "listRoutines" | "update" | "removeForBot"> | null;
   webhooks(): Pick<WebhookManager, "list" | "update"> | null;
   appEvents(): Pick<AppTriggerManager, "list" | "update"> | null;
+  /** What bots watch and follow. A bot that is held or lives elsewhere hears nothing here, so a hold switches none of it off. */
+  appWatch?(): Pick<AppWatchEngine, "switchOff" | "leave" | "arrive" | "unpark" | "passedOn"> | null;
   waits(): Pick<WaitManager, "all" | "cancel"> | null;
   /** A turn or a routine run of this bot is going. */
   busy(botId: string): boolean;
   now?: () => number;
   /** What this server is: My Cloud (the default), one of the person's computers, or a server of their own. On a computer
-   * or a server what arrives keeps webhooks, app events and new command MCP servers off; only a computer's hold never
-   * lapses. */
+   * or a server what arrives keeps webhooks, app events and new command MCP servers off. */
   selfKind?: "computer" | "server" | "cloud";
   /** Nobody but its one owner can sign in here (own-home.ts takesMove). Read on every ask. */
   takesMove?(): boolean;
   /** This server's environment id: a move never names the place it is asked at. */
   self?: string;
   /** The MCP servers this server mounts for the bot, and which run a command here (move-back.ts mcpServersHere). */
-  mcp?(botId: string): { all: string[]; command: string[] };
+  mcp?(botId: string): { all: string[]; command: string[]; /** Every selected-only one, the switched-off ones too. */ optIn?: string[] };
   /** Where what each arrival did is kept (move-back.ts arrivalsFile). */
   arrivals?: Arrivals;
+  /** A bot is live here now, brought by a move. */
+  landed?(botId: string): void;
   /** What My Cloud keeps of the person's when this bot leaves it for a computer. */
   stays?(botId: string): StaysOnCloud;
+  /** On a computer: what its own app moves away. */
+  leaving?: BotsLeaving;
   /** How often lapsing holds are looked at; none: only when sweep() is called. */
   lapseCheckMs?: number;
   log?(line: string): void;
@@ -93,7 +109,7 @@ type Held = BotMovedTo & {
   /** A first arrival, made here already held (arrivalMark): stopped, it is the line of where it lives. */
   arrival?: true;
   /** What this place had of it before it came back: the MCP servers it used here (null: every one). */
-  had?: { mcp: string[] | null };
+  had?: { mcp: string[] | null; optIns?: string[] | null };
   /** The archived switch the move sent while it came back, set once it arrived. */
   archived?: boolean;
 };
@@ -101,7 +117,8 @@ type Held = BotMovedTo & {
  * write, with nothing here before it. */
 export function arrivalMark(team: Team, at: number): Held { return { team, state: "moving", at, back: true, arrival: true, had: { mcp: [] } }; }
 
-type HoldAnswer = { movedTo: Held } | { busy: string } | { refused: string; here?: true };
+/** `leaving`: where this computer's own app is moving the bot. */
+type HoldAnswer = { movedTo: Held } | { busy: string } | { refused: string; here?: true; leaving?: string };
 
 /** Why this bot takes no turn here, or null. */
 export function botMoveRefusal(bot: Pick<BotRecord, "name"> & { movedTo?: BotMovedTo; home?: BotRecord["home"] } | null | undefined): string | null {
@@ -187,7 +204,7 @@ export function createBotMoves(deps: BotMovesDeps) {
     if (held?.state === "moved") {
       if (held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       const { lapseAt: _lapse, ...kept } = held;
-      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: bot.mcpServers ? [...bot.mcpServers] : null } };
+      const next: Held = { ...kept, state: "moving", at: now(), back: true, had: held.had ?? { mcp: usesFixedMcpList(bot) ? [...bot.mcpServers] : null, optIns: bot.mcpOptIns ? [...bot.mcpOptIns] : null } };
       set(bot.id, next, { hidden: true });
       return { movedTo: next };
     }
@@ -205,14 +222,16 @@ export function createBotMoves(deps: BotMovesDeps) {
   function newCommandServers(bot: BotRecord, had: Held["had"]): string[] {
     if (!deps.mcp || !had) return [];
     const here = deps.mcp(bot.id);
-    const uses = (list: readonly string[] | null) => (list === null ? here.command : here.command.filter((name) => list.includes(name)));
-    const before = new Set(uses(had.mcp));
-    return uses(bot.mcpServers ?? null).filter((name) => !before.has(name));
+    const uses = (selection: McpBotSelection) => here.command.filter((name) => mcpSelectionAllows(selection, { name, optIn: here.optIn?.includes(name) === true }));
+    const before = new Set(uses({ mcpServers: had.mcp, mcpOptIns: had.optIns }));
+    return uses(bot).filter((name) => !before.has(name));
   }
   const switchOffServers = (bot: BotRecord, off: readonly string[]) => {
     if (!off.length) return;
     const gone = new Set(off);
-    deps.store.patchBot(bot.id, { mcpServers: (bot.mcpServers ?? deps.mcp?.(bot.id).all ?? []).filter((name) => !gone.has(name)) });
+    const { all = [], optIn = [] } = deps.mcp?.(bot.id) ?? {};
+    const kept = usesFixedMcpList(bot) ? bot.mcpServers : [...new Set([...all, ...optIn])].filter((name) => mcpSelectionAllows(bot, { name, optIn: optIn.includes(name) }));
+    deps.store.patchBot(bot.id, { mcpServers: kept.filter((name) => !gone.has(name)), ...(bot.mcpOptIns ? { mcpOptIns: undefined } : {}) });
   };
 
   /** What arriving does here, decided once and kept before any of it is done. */
@@ -245,8 +264,9 @@ export function createBotMoves(deps: BotMovesDeps) {
     //
     // For the engine that runs a move (slice B): holding again after a lapse is not a renewal but a new hold, with a new
     // `at`, and the bot may have worked in between; whenever the `at` it gets back changes, the move copies again before
-    // it switches. `lapse` is honoured only on My Cloud's hold of a bot leaving it (see the top of this file).
-    async hold(botId: string, team: Team, { lapse = false, back = false }: { lapse?: boolean; back?: boolean } = {}): Promise<HoldAnswer> {
+    // it switches.
+    // `elsewhere`: another computer asks (its hold lapses, so a lapsing hold on a computer always is one).
+    async hold(botId: string, team: Team, { lapse = false, back = false, elsewhere = lapse }: { lapse?: boolean; back?: boolean; elsewhere?: boolean } = {}): Promise<HoldAnswer> {
       const bot = deps.store.bot(botId);
       if (!bot) return { refused: "This bot is no longer here." };
       if (bot.defaultBot) return { refused: `${bot.name} stays here: everyone on a team gets their own.` };
@@ -254,10 +274,12 @@ export function createBotMoves(deps: BotMovesDeps) {
       // Past its time, a hold is let go of first: holding again is a new hold, with a new `at`.
       if (lapsed(movedOf(bot)) && ready(movedOf(bot)!.held ?? [])) await moves.release(botId);
       const held = movedOf(deps.store.bot(botId) ?? bot);
+      const away = elsewhere && selfKind === "computer" ? deps.leaving?.to(botId) : null;
+      if (away) return { refused: `${bot.name} is already moving to ${away}.`, leaving: away };
       if (back) return holdReturning(deps.store.bot(botId) ?? bot, held, team);
-      lapse &&= selfKind !== "computer";
       if (held?.back) return { refused: botMoveRefusal(bot)! };
       if (held?.state === "moved") return held.team.id === team.id ? { movedTo: held } : { refused: botMoveRefusal(bot)! };
+      if (held && selfKind === "computer" && lapse !== (held.lapseAt !== undefined)) return { refused: botMoveRefusal(bot)! };
       if (held && held.team.id !== team.id) return { refused: botMoveRefusal(bot)! };
       if (!held && deps.busy(botId)) return { busy: bot.name };
       const off = held?.held ?? [];
@@ -273,12 +295,31 @@ export function createBotMoves(deps: BotMovesDeps) {
       cancelWaits(botId);
       return { movedTo: movedOf(deps.store.bot(botId))! };
     },
+    /** Where this computer's own app is moving the bot, or null: another computer's move reads it before it begins. */
+    leaving: (botId: string): string | null => (selfKind === "computer" ? deps.leaving?.to(botId) ?? null : null),
+    /** This computer's own app says which bots one of its moves takes away, before that move copies anything; none, once
+     * it is over. Busy, naming the bot, while another computer's move holds one of them. Decided in one go with `hold`:
+     * whichever comes first is the only one. */
+    leave(leaving: Leaving): { ok: true } | { busy: string } {
+      const taken = leaving.bots.length ? (deps.store.bots ?? []).find((bot) => {
+        const held = movedOf(bot);
+        return held?.state === "moving" && !lapsed(held) && (leaving.bots === "all" || leaving.bots.includes(bot.id)) && (held.lapseAt !== undefined || (held.back === true && now() - held.at < ARRIVING_WAIT_MS));
+      }) : undefined;
+      if (taken) return { busy: taken.name };
+      deps.leaving?.set(leaving);
+      return { ok: true };
+    },
     /** The move stopped before the bot arrived: it is here again as it was, its automations back on. A bot that was coming
-     * back is the line of where it lives again, nothing of it switched on: it is live there. */
-    async release(botId: string): Promise<{ released: true } | { refused: string }> {
+     * back is the line of where it lives again, nothing of it switched on: it is live there. `own`: the hold the one who
+     * asks took, by the place it named and whether the bot was coming back; any other hold, or line, is left as it is.
+     * `elsewhere`: another computer asks, which holds a computer's bot only with a hold that lapses; one this computer's
+     * own app holds is left. */
+    async release(botId: string, own: { team: string; back: boolean } | null = null, { elsewhere = false }: { elsewhere?: boolean } = {}): Promise<{ released: true } | { refused: string }> {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held) return { released: true };
+      if (elsewhere && selfKind === "computer" && held.state === "moving" && !held.back && held.lapseAt === undefined) return { released: true };
+      if (own && (held.team.id !== own.team || (held.back === true) !== own.back)) return { released: true };
       if (held.state === "moved") return { refused: botMoveRefusal(bot)! };
       if (held.back) {
         // What it had here before stays known, so a later try still tells what is new here.
@@ -297,12 +338,18 @@ export function createBotMoves(deps: BotMovesDeps) {
       const bot = deps.store.bot(botId);
       const held = movedOf(bot);
       if (!bot || !held || held.back || held.team.id !== team.id || lapsed(held)) return { refused: "This bot is not moving to that team." };
+      const personal = personalTeam(team.id), watch = deps.appWatch?.();
       if (held.state !== "moved") {
-        if (personalTeam(team.id)) leaveRooms(botId); else deps.routines()?.removeForBot(botId);
+        if (personal) leaveRooms(botId); else deps.routines()?.removeForBot(botId);
         cancelWaits(botId);
+        // What an earlier move left waiting is old: only what stops now comes back.
+        watch?.unpark(botId);
         const { lapseAt: _lapse, ...kept } = held;
         set(botId, { ...kept, state: "moved", at: now() }, { hidden: true });
       }
+      // Each time it is asked: a stop right after the line was kept leaves this for the next time. It waits here for the
+      // way back until the other place brings its own: one that is too old, or that ended, brings none.
+      if (personal) watch?.switchOff(botId); else watch?.leave(botId);
       const stays = team.id.startsWith(COMPUTER_TEAM_PREFIX) ? deps.stays?.(botId) : undefined;
       return { movedTo: movedOf(deps.store.bot(botId))!, ...(stays ? { stays } : {}) };
     },
@@ -322,7 +369,9 @@ export function createBotMoves(deps: BotMovesDeps) {
       for (const routine of facts.on.routines) await switchTo(`routine:${routine.id}`, true);
       for (const hook of facts.on.webhooks) await switchTo(`webhook:${hook.id}`, true);
       for (const trigger of facts.on.appEvents) await switchTo(`app-event:${trigger.id}`, true);
+      deps.appWatch?.()?.arrive(botId);
       set(botId, undefined, { hidden: held.archived ?? false });
+      deps.landed?.(botId);
       return { arrived: facts };
     },
     /** My Cloud ended: a bot that moved there is here again as it was when it went, its automations left off. Only a line
@@ -335,6 +384,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       // A try to bring it back that stopped left the newer side's fields on its line: command servers it did not use here
       // before stay off.
       if (guarded) switchOffServers(bot, newCommandServers(bot, held.had));
+      deps.appWatch?.()?.arrive(botId);
       set(botId, undefined, { hidden: false });
       return { released: true };
     },
@@ -349,6 +399,7 @@ export function createBotMoves(deps: BotMovesDeps) {
       if (!personalTeam(held.team.id) || !personalTeam(team.id) || team.id === selfTeam) return { refused: "A line is pointed only at another place of your own." };
       if (held.team.id === team.id) return { movedTo: held };
       if (held.team.id !== from) return { refused: botMoveRefusal(bot)! };
+      deps.appWatch?.()?.passedOn(botId);
       set(botId, { ...held, team });
       return { movedTo: movedOf(deps.store.bot(botId))! };
     },

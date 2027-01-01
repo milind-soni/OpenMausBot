@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DATA_DIR } from "./config.ts";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, SendTurnInput } from "./contracts.ts";
 import { createAcpDriver, type AcpSupport } from "./drivers/acp/core.ts";
+import { GrokAgentDriver } from "./drivers/acp/grok.ts";
 import { acpModelCatalog, modelReadBeganAt } from "./drivers/acp/model-catalog.ts";
 import { createOpenCodeDriver } from "./drivers/acp/opencode-go.ts";
 import { keepOpenCodeModelsFresh } from "./drivers/acp/opencode-model-refresh.ts";
@@ -152,6 +153,31 @@ describe("startup model catalogs", () => {
       { id: "gpt-5.3", label: "GPT-5.3", effortLevels: ["low", "high"] },
       { id: "gpt-4o", label: "GPT-4o" },
     ]);
+  });
+
+  it("offers Extra high immediately when a fresh Grok cache predates per-model efforts", async () => {
+    seedBots();
+    const instanceId = "saved-grok-efforts";
+    writeStartupModelCache(instanceId, {
+      default: "local",
+      options: [
+        { id: "grok-4.6", label: "Grok 4.6", older: true },
+        { id: "grok-4.7", label: "Grok 4.7", contextWindow: 500_000 },
+        { id: "grok-4.5", label: "Grok 4.5" },
+        { id: "local", label: "Local", custom: true },
+      ],
+    });
+    const instance = await GrokAgentDriver.create({
+      instanceId, displayName: "Grok", enabled: true, environment: {}, config: GrokAgentDriver.defaultConfig(),
+    });
+    try {
+      expect(instance.startupModelRefresh).toBeUndefined();
+      expect(instance.models.default).toBe("local");
+      expect(instance.models.options.filter((option) => option.effortLevels?.includes("xhigh")).map((option) => option.id))
+        .toEqual(["grok-4.6", "grok-4.7"]);
+    } finally {
+      await instance.dispose();
+    }
   });
 
   it("does not wait for a slow refresh when a later start already has a catalog", async () => {

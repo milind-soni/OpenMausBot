@@ -226,6 +226,7 @@ describe("createWebhookRoomPost", () => {
     const group = { id: "room-1", threadId: "room-1-thread", name: "Ops", dm: false, memberIds: ["maus-1"], section: "Build" } as unknown as GroupRecord;
     const bot = { id: "maus-1", name: "Maus", color: "teal", section: "Build", voice: "voice-1" } as unknown as BotRecord;
     const appended: Array<{ threadId: string; message: Record<string, unknown> }> = [];
+    const off = new Set<string>();
     const store = {
       bot: (id: string) => (id === bot.id ? bot : undefined),
       group: (id: string) => (id === group.id ? group : undefined),
@@ -237,9 +238,10 @@ describe("createWebhookRoomPost", () => {
       cfg: cfg as never,
       roomTalks: (speaker, target): RoomTalksVerdict =>
         target.memberIds.includes(speaker.id) ? { ok: true } : { ok: false, problem: "not-member" },
+      off: (webhookId) => off.has(webhookId),
     });
     globalThis.fetch = fetchImpl;
-    return { group, appended, roomPost: roomPost!, roomMember: roomMember! };
+    return { group, appended, off, roomPost: roomPost!, roomMember: roomMember! };
   }
   const chatterbox = { tts: { provider: "chatterbox", baseUrl: "http://127.0.0.1:9", voice: "voice-1" } };
   const mp3 = (async () => new Response(new Uint8Array([0xff, 0xf1, 0xa0]), { status: 200, headers: { "content-type": "audio/mpeg" } })) as typeof fetch;
@@ -279,6 +281,26 @@ describe("createWebhookRoomPost", () => {
       expect(h.appended).toEqual([]);
       expect(stored()).toEqual([]);
     } finally {
+      restore();
+    }
+  });
+
+  it("posts nothing, as a paused webhook, when it went off during synthesis", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    try {
+      const h = host(chatterbox, (async () => {
+        await gate;
+        return mp3("http://fixture.invalid");
+      }) as typeof fetch);
+      const delivery = h.roomPost({ ...trigger, groupId: "room-1" } as WebhookTrigger, { text: "Deploy done", voiceNote: "deploy done", images: [image] });
+      h.off.add(trigger.id);
+      release();
+      await expect(delivery).rejects.toMatchObject({ status: 409, message: "This webhook is paused" });
+      expect(h.appended).toEqual([]);
+      expect(stored()).toEqual([]);
+    } finally {
+      release();
       restore();
     }
   });

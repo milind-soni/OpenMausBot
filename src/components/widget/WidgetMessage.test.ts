@@ -596,6 +596,53 @@ describe("pressing", () => {
     expect(button("Send feedback")!.disabled).toBe(false);
   });
 
+  describe("a card the server changes after a press", () => {
+    const card = (rev: number, ...children: unknown[]): Message => row({ type: "Card", id: "n1", title: "Dana can start", children } as unknown as WidgetRoot, { rev });
+    const SEND = { type: "Row", id: "n2", children: [{ type: "Button", id: "n3", label: "Send", onClickAction: { type: "watch.send" } }, { type: "Button", id: "n4", label: "Not now", onClickAction: { type: "watch.later" } }] };
+    const says = (value: string) => ({ type: "Text", id: "n5", value });
+    const said = () => all('[role="status"]').map((one) => one.textContent).join("");
+
+    it("keeps the keyboard in the card and says what is new in it", async () => {
+      mount(card(1, SEND));
+      button("Send")!.focus();
+      let answer!: (response: Response) => void;
+      fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { answer = resolve; }));
+      await press(button("Send")!);
+      expect([document.activeElement, button("Send")!.disabled, button("Send")!.getAttribute("aria-disabled")]).toEqual([button("Send"), false, "true"]);
+      await press(button("Send")!);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      mount(card(2, says("Sending…")));
+      expect([document.activeElement === find('[data-widget="w1"]'), said()]).toEqual([true, "Sending…"]);
+      await act(async () => { answer(reply(200, { ok: true })); });
+      mount(card(3, says("Sent")));
+      expect([document.activeElement === find('[data-widget="w1"]'), said()]).toEqual([true, "Sent"]);
+    });
+
+    it("leaves the keyboard on the button when nothing was sent", async () => {
+      fetchMock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
+      mount(card(1, SEND));
+      button("Send")!.focus();
+      await press(button("Send")!);
+      expect([document.activeElement === button("Send"), find('[role="alert"]')!.textContent]).toEqual([true, t("widget.sendFailed")]);
+    });
+
+    it("takes the keyboard from nobody who is elsewhere, and says nothing to who pressed nothing", async () => {
+      const elsewhere = document.body.appendChild(document.createElement("input"));
+      mount(card(1, SEND));
+      elsewhere.focus();
+      mount(card(2, says("Sent")));
+      expect([document.activeElement === elsewhere, said()]).toEqual([true, ""]);
+      elsewhere.remove();
+    });
+  });
+
+  it("gives a row of buttons room to a divider and, when it wraps, to the card's edge; a row of anything else stays as it was", () => {
+    const line = (id: string, ...children: unknown[]) => ({ type: "Row", id, children }), text = { type: "Text", id: "t", value: "a" }, one = (id: string) => ({ type: "Button", id, label: id, onClickAction: { type: "x" } });
+    mount(row({ type: "Card", id: "n1", children: [line("r1", one("a"), one("b")), { type: "Divider", id: "d1" }, line("r2", text), { type: "Divider", id: "d2" }, line("r3", text, text)] } as unknown as WidgetRoot));
+    expect(all<HTMLElement>('[role="separator"]').map(({ style }) => [style.marginTop, style.marginBottom])).toEqual([["8px", "0px"], ["0px", "0px"]]);
+    expect([button("a")!.parentElement!.className.includes("py-1"), all(".min-h-\\[44px\\]").filter((one) => one.className.includes("py-1")).length]).toEqual([true, 1]);
+  });
+
   it("says a press did not send when it got no answer, and sends it again under the same sendId", async () => {
     fetchMock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
     mount(row(sample("pullRequests")));

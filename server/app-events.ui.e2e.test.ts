@@ -62,6 +62,13 @@ it.skipIf(!ready)("sets one up from chat and from + New, shows its sentence and 
   const page = await browser.newPage({ viewport: { width: 1360, height: 860 }, deviceScaleFactor: 2 });
   page.on("dialog", (dialog: any) => dialog.accept());
   const shot = (name: string) => page.screenshot({ path: join(shots, name) });
+  await page.addInitScript(() => {
+    localStorage.setItem("omb-email-gate", "skipped");
+    for (const key of ["omb-analytics-opt-out", "omb-simple-mode-prompt", "grok-move-2026-11", "teams-2026-11b", "modelgo-offer-2026-11",
+      "whats-new-2026-11b", "whats-new-2026-11c", "whats-new-2026-12", "modelgo-offer-2026-12", "adplug-offer-2026-12"]) localStorage.setItem(key, "1");
+  });
+  const later = page.locator("[data-mausbot-welcome-later]");
+  await page.addLocatorHandler(later, () => later.click());
   await page.goto(fixture.info.url);
   await page.getByText("Scout", { exact: true }).first().waitFor();
   const skipTour = page.getByRole("button", { name: "Skip tour" });
@@ -77,7 +84,7 @@ it.skipIf(!ready)("sets one up from chat and from + New, shows its sentence and 
   await card.waitFor({ timeout: 30_000 });
   await expect.poll(() => card.textContent(), { timeout: 15_000 }).toContain("When you get an email from acme.com, Scout drafts a reply to the email");
   expect(await card.textContent()).not.toContain("event data");
-  expect(await card.textContent()).toContain("Checks every 15 minutes · waiting for the first email");
+  expect(await card.textContent()).toContain("Can take up to 15 minutes · waiting for the first email");
   await shot("chat-card-set-up.png");
 
   // 2. An email from Acme arrives at Composio; the card shows the run.
@@ -92,7 +99,8 @@ it.skipIf(!ready)("sets one up from chat and from + New, shows its sentence and 
   for (let index = 0; index < 3; index += 1) await broker.deliver(remoteId, { sender: "bo@acme.com", subject: `Order #${index}` });
   await api("POST", "/api/app-triggers/sync");
   await page.locator('[data-tour="nav-automations"]').first().click();
-  const row = page.locator("[data-automation]").first();
+  const watches = page.locator("[data-automation]").filter({ hasText: /(?:acme|globex)\.com/i });
+  const row = watches.filter({ hasText: /acme\.com/i });
   await row.waitFor({ timeout: 15_000 });
   await shot("automations-list.png");
   await row.locator("button").first().click();
@@ -124,22 +132,21 @@ it.skipIf(!ready)("sets one up from chat and from + New, shows its sentence and 
   await shot("new-app-event-editor.png");
   await editor.getByRole("button", { name: "Set it up" }).click();
   await expect.poll(async () => (await api("GET", "/api/app-triggers")).triggers.length, { timeout: 15_000 }).toBe(2);
-  await expect.poll(() => page.locator("[data-automation]").count(), { timeout: 10_000 }).toBe(2);
+  await expect.poll(() => watches.count(), { timeout: 10_000 }).toBe(2);
   expect(await page.locator("main").textContent()).toContain("When you get an email from globex.com about “invoice”, Scout files the invoice in the shared folder");
   await shot("automations-two.png");
 
   // 6. The Gmail connection expires: Needs you, with Reconnect.
   await broker.expire(gmail);
-  await expect.poll(() => page.locator('li[data-automation-status="needs-you"]').count(), { timeout: 40_000 }).toBe(2);
+  await expect.poll(() => watches.and(page.locator('[data-automation-status="needs-you"]')).count(), { timeout: 40_000 }).toBe(2);
   expect(await page.locator("main").textContent()).toContain("Gmail needs to be reconnected.");
   await shot("automations-needs-you.png");
 
   // 7. Delete from the panel.
-  const first = page.locator("[data-automation]").first();
-  await first.locator("button").first().click();
+  await row.locator("button").first().click();
   await page.locator('aside[aria-label="Automation"]').getByRole("button", { name: "Delete" }).click();
   await expect.poll(async () => (await api("GET", "/api/app-triggers")).triggers.length, { timeout: 10_000 }).toBe(1);
-  await expect.poll(() => page.locator("[data-automation]").count(), { timeout: 10_000 }).toBe(1);
+  await expect.poll(() => watches.count(), { timeout: 10_000 }).toBe(1);
   await shot("automations-after-delete.png");
   await page.close();
 }, 240_000);

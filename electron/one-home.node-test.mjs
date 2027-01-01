@@ -17,13 +17,13 @@ const reply = (status, body = {}) => ({ ok: status < 400, status, body });
  * the clock and its timers. `relaunch()` makes a new one-home over the same journal and server, as the app does after a
  * crash.
  */
-function world({ cloud = {}, switches = { "routine:r1": true, "routine:r2": false, "webhook:w1": true, "call:c1": true }, checks = [], moves = [], busy = [] } = {}) {
+function world({ cloud = {}, switches = { "routine:r1": true, "routine:r2": false, "webhook:w1": true, "call:c1": true }, checks = [], moves = [], busy = [], installation } = {}) {
   let journal = null, clock = 1_000_000, typedAt = 0;
   const timers = [];
   const w = {
     cloud: { origin: CLOUD, account: "acct-1", machine: CLOUD, ready: true, moves: true, ended: false, paid: false, ...cloud },
     server: { frozen: false, freezes: 0, unfreezes: 0, forgot: 0 },
-    passes: [], moveAsks: [], checked: 0, cloudCalls: [], localCalls: [], lent: [], phone: { paired: true, stopped: 0, started: 0 }, opened: [], restarted: 0, brought: [],
+    passes: [], leaving: [], taken: null, moveAsks: [], checked: 0, cloudCalls: [], localCalls: [], lent: [], phone: { paired: true, stopped: 0, started: 0 }, opened: [], restarted: 0, brought: [],
     again: null, version: "0.1.121",
     get journal() { return journal; },
     set journal(value) { journal = value; },
@@ -62,6 +62,7 @@ function world({ cloud = {}, switches = { "routine:r1": true, "routine:r2": fals
           },
           async unfreeze() { if (w.server.frozen) w.server.unfreezes++; w.server.frozen = false; },
           frozen: async () => w.server.frozen,
+          async leave(on) { w.leaving.push([on, w.passes.length]); return on && w.taken ? { busy: w.taken } : null; },
           async json(route) {
             if (route === "/api/cloud-connections") return { computer: { label: "MacBook Air" } };
             if (route.startsWith("/api/bots")) return { bots: [{ id: "b1", cwd: "/Users/p/code/shop" }, { id: "b2" }] };
@@ -88,6 +89,7 @@ function world({ cloud = {}, switches = { "routine:r1": true, "routine:r2": fals
         lastInput: () => typedAt,
         again: { bring: async () => { const next = w.again?.() ?? { later: 60_000 }; w.brought.push(next); return next; } },
         restart: () => { w.restarted++; },
+        ...(installation ? { installation: async () => installation } : {}),
         version: w.version,
         now: () => clock,
         timers: { set: (work, ms) => { const timer = { work, ms }; timers.push(timer); return timer; }, clear: (timer) => { const at = timers.indexOf(timer); if (at >= 0) timers.splice(at, 1); } },
@@ -110,7 +112,7 @@ test("a new buyer's move runs every phase and ends with home on My Cloud, this c
   assert.equal(w.checked, 1);
   assert.equal(w.server.frozen, true, "this computer's copy stays frozen for good");
   assert.deepEqual(w.switchedOn().sort(), ["/api/calendar-calls/c1", "/api/routines/r1", "/api/webhooks/w1"], "only what was on here, and nothing off");
-  assert.deepEqual(w.cloudCalls.find(([, route]) => route === "/api/cloud-send/arrived")?.[2], { v: 1, computer: "MacBook Air", webhooks: ["w1"] });
+  assert.deepEqual(w.cloudCalls.find(([, route]) => route === "/api/cloud-send/arrived")?.[2], { v: 1, computer: "MacBook Air", webhooks: ["w1"], bots: ["b1", "b2"] });
   assert.deepEqual(w.lent, [["/Users/p/code/shop"]], "lent once, with each bot's own project folder");
   assert.equal(w.phone.stopped, 0, "a phone paired here hears from the frozen copy where its bots went, and reaches a workspace of this computer's own once one is open");
   assert.deepEqual(w.opened, ["cloud"]);
@@ -122,6 +124,31 @@ test("a new buyer's move runs every phase and ends with home on My Cloud, this c
   assert.equal(w.lent.length, 1, "a relaunch lends nothing again");
   assert.equal(w.phone.stopped, 0);
   assert.equal(w.server.unfreezes, 0);
+});
+
+test("a bot another computer's move holds is waited for before anything is copied; then none may take one from here until this computer is home again", async () => {
+  const w = world();
+  w.taken = "Rover";
+  await w.home.kick();
+  assert.deepEqual([w.journal.phase, w.passes, w.server.freezes], ["copy", [], 0]);
+  w.taken = null;
+  await w.tick();
+  assert.equal(w.journal.phase, "done");
+  assert.deepEqual(w.leaving, [[true, 0], [true, 0], [true, 1]], "asked again just before this computer stops, and never taken back while home is My Cloud");
+  w.cloud.ended = true;
+  w.again = () => ({ deleted: true });
+  await w.tick();
+  assert.deepEqual([w.journal.phase, w.leaving.at(-1)[0]], ["back", false]);
+  // One held when the last copy is done waits too: it was on its way here, and goes with the rest.
+  const late = world({ busy: ["Scout"] });
+  await late.home.kick();
+  assert.equal(late.journal.phase, "wait");
+  late.taken = "Rover";
+  await late.tick();
+  assert.deepEqual([late.journal.phase, late.server.freezes, late.home.view().waitingFor], ["wait", 0, "Rover"]);
+  late.taken = null;
+  await late.tick();
+  assert.equal(late.journal.phase, "done");
 });
 
 test("a Cloud too old to take a move says My Cloud is updating, never that the move fails, and the move starts once it has", async () => {
@@ -441,7 +468,7 @@ test("when My Cloud ends after the move, this computer is home again at once, th
   assert.equal(w.restarted, 1, "the app opens again to finish the restore");
   await w.relaunch().kick();
   assert.deepEqual(w.localCalls.map(([method, route, body]) => [method, route, body]).sort(), [["PATCH", "/api/routines/r1", { enabled: true }], ["PATCH", "/api/routines/r9", { enabled: true }],
-    ["POST", "/api/cloud-send/home", { v: 1 }]], "and the bots whose webhooks moved say their address is here again");
+    ["POST", "/api/cloud-send/home", { v: 1, restore: w.journal.restoreId }]], "and the bots whose webhooks moved say their address is here again");
   assert.equal(w.journal.switchBack, undefined);
   assert.deepEqual(w.home.view(), { phase: "back" });
   w.home.seen();
@@ -600,6 +627,17 @@ test("a top-up after the move is done never sends workspace files, and a failed 
   assert.deepEqual(again.moveAsks.slice(-2), [{ final: true, files: false }, { final: true, files: false }]);
 });
 
+test("a wait longer than the longest is over: this computer's clock was set back since it began", async () => {
+  for (const [wait, went] of [[365 * 24 * 60 * 60_000, true], [FROZEN_RETRY_MAX_MS + 1, true], [FROZEN_RETRY_MAX_MS, false]]) {
+    const w = world();
+    await w.home.kick();
+    w.version = "0.1.122";
+    w.journal = { ...w.journal, retryAt: w.now() + wait };
+    await w.relaunch().kick();
+    assert.deepEqual([w.journal.version, w.journal.retryAt], went ? ["0.1.122", undefined] : ["0.1.121", w.now() + wait]);
+  }
+});
+
 test("one home reads the Admin's word: a ready Cloud the account may move to, and a held one that ended", () => {
   const state = (machine, extra = {}) => ({ status: "connected", account: { id: "acct-1" }, entitlement: { status: "active" }, machine, ...extra });
   assert.equal(oneHomeCloud({ status: "signed-out" }), null);
@@ -659,4 +697,30 @@ test("turning the switch back while the bots are on their way home is refused in
   assert.throws(() => home().keep(false), { message: "This computer's bots are on their way back. Try again once they're here." });
   const { t } = nativeText.createNativeText({ saved: "pt-br" });
   assert.throws(() => home(t).keep(false), { message: "Os bots deste computador estão voltando. Tente novamente quando eles chegarem." });
+});
+
+test("a bot that came back from My Cloud: its line there is held before the first pass, let go of when a pass fails, and live once this computer is frozen", async () => {
+  const w = world({ installation: "me" }), asked = [];
+  let line = { state: "moved", at: 1, team: { id: "computer-me", name: "MacBook Air" } };
+  w.cloudAnswer = (method, route) => {
+    if (route === "/api/bots?messages=0") return reply(200, { bots: [{ id: "b1", ...(line ? { movedTo: line } : {}) }] });
+    if (route !== "/api/bot-moves/b1" && route !== "/api/cloud-send/arrived") return null;
+    if (method === "GET") return reply(200, { movedTo: line });
+    const state = w.cloudCalls.at(-1)[2]?.state;
+    asked.push([state ?? `${method} ${route}`, w.passes.length, w.server.frozen]);
+    if (method === "DELETE") line = { ...line, state: "moved", back: undefined };
+    else if (state === "returning") line = { ...line, state: "moving", back: true };
+    else if (state === "arrived") line = null;
+    return reply(200);
+  };
+  w.failNext(new Error("My Cloud did not answer."));
+  await w.home.kick();
+  assert.deepEqual(asked, [["returning", 0, false], ["DELETE /api/bot-moves/b1", 1, false]]);
+  assert.equal(w.journal.lines, undefined);
+  asked.length = 0;
+  w.advance(HOUR);
+  await w.tick();
+  assert.equal(w.journal.phase, "done");
+  assert.deepEqual(asked, [["returning", 1, false], ["arrived", 3, true], ["POST /api/cloud-send/arrived", 3, true]]);
+  assert.equal(w.journal.lines, undefined);
 });

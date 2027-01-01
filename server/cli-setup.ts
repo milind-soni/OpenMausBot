@@ -8,36 +8,47 @@ import {
   DATA_DIR, instanceConfigs, loadConfig, parseStoredConfig, saveConfig,
   stripCredentialEnv, stripWorkspaceCredentialEnv, PROVIDER_CREDENTIAL_ENV, type AppConfig,
 } from "./config.ts";
-import type { InstanceConfig, ModelCatalog, ProviderSnapshot } from "./contracts.ts";
+import type { InstanceConfig, ModelCatalog, ProviderSnapshot, StandaloneRelease } from "./contracts.ts";
 import { acquireDataDirLease } from "./data-dir-lease.ts";
+import { registerStandaloneBinDirs, standaloneAssetFor } from "./engine-standalone.ts";
 import { augmentedPath, resetPathCache } from "./env-path.ts";
 import { resolveCli } from "./procs.ts";
-import { ProviderRegistry } from "./harness/registry.ts";
+import { ProviderRegistry, type InstallResult } from "./harness/registry.ts";
+import { OPENCODE_STANDALONE } from "./drivers/acp/opencode-release.ts";
 import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 import { commandFor } from "./cli-invocation.ts";
 import { defaultSetupIo, SetupCancelled, type SetupIo } from "./cli-prompts.ts";
-import { API_ENDPOINTS, fetchSetupModels, normalizeApiUrl, verifySetupCompletion } from "./cli-api-setup.ts";
+import { API_ENDPOINTS, ApiKeyDoubted, ApiKeyRefused, fetchSetupModels, normalizeApiUrl, verifySetupCompletion } from "./cli-api-setup.ts";
 
 type Inspection = { snapshot: ProviderSnapshot; models: ModelCatalog };
 interface SetupDependencies {
-  inspect(id: string, entry: InstanceConfig): Promise<Inspection>;
+  /** `freshModels` also has the program fetch its current model list. */
+  inspect(id: string, entry: InstanceConfig, freshModels?: boolean): Promise<Inspection>;
+  install(id: string, entry: InstanceConfig): Promise<InstallResult | false>;
   runCli(cli: string, args: string[], environment?: Record<string, string>): Promise<void>;
   models: typeof fetchSetupModels;
   verify: typeof verifySetupCompletion;
 }
 
-async function inspect(id: string, entry: InstanceConfig): Promise<Inspection> {
+async function withRegistry<T>(id: string, entry: InstanceConfig, use: (registry: ProviderRegistry) => Promise<T>): Promise<T> {
   const registry = new ProviderRegistry(BUILT_IN_DRIVERS);
   try {
     await registry.load({ [id]: entry });
-    const provider = registry.get(id);
-    if (!provider) throw new Error("This provider configuration could not be loaded. Check it in app Settings.");
-    const snapshot = await provider.snapshot();
-    return { snapshot, models: provider.models };
+    return await use(registry);
   } finally {
     await registry.disposeAll();
   }
 }
+
+const inspect: SetupDependencies["inspect"] = (id, entry, freshModels) => withRegistry(id, entry, async (registry) => {
+  const provider = registry.get(id);
+  if (!provider) throw new Error("This provider configuration could not be loaded. Check it in app Settings.");
+  if (freshModels) await registry.refreshModels(id);
+  const snapshot = await provider.snapshot();
+  return { snapshot, models: provider.models };
+});
+
+const install: SetupDependencies["install"] = (id, entry) => withRegistry(id, entry, (registry) => registry.installRuntime(id));
 
 /** Native CLIs own their OAuth flow; no tokens pass through our prompts. */
 export async function runSetupCli(cli: string, args: string[], environment: Record<string, string> = {}): Promise<void> {
@@ -71,7 +82,7 @@ export async function runSetupCli(cli: string, args: string[], environment: Reco
   resetPathCache();
 }
 
-const dependencies: SetupDependencies = { inspect, runCli: runSetupCli, models: fetchSetupModels, verify: verifySetupCompletion };
+const dependencies: SetupDependencies = { inspect, install, runCli: runSetupCli, models: fetchSetupModels, verify: verifySetupCompletion };
 
 function assertDataDir(dataDir: string): void {
   if (resolve(dataDir) !== resolve(DATA_DIR)) throw new Error("Setup data directory mismatch. Restart the CLI with --data-dir.");
@@ -139,7 +150,9 @@ interface NativeChoice {
   driver: string;
   label: string;
   cli: string;
-  pkg: string;
+  /** Its npm package, or the build the app downloads itself. */
+  pkg: string | StandaloneRelease;
+  /** One with neither `login` nor `key` needs no account. */
   login?: readonly string[];
   key?: { env: string; url: string };
   note?: string;
@@ -162,6 +175,7 @@ const NATIVE: readonly NativeChoice[] = [
     id: "deepseek", driver: "deepseekAgent", label: "DeepSeek Harness — DeepSeek API key", cli: "dsh", pkg: "@deepseek-ai/dsh",
     key: { env: "DEEPSEEK_API_KEY", url: "https://platform.deepseek.com/api_keys" },
   },
+  { id: "opencodeGo", driver: "opencodeGo", label: "OpenCode — free models, no account needed", cli: "opencode", pkg: OPENCODE_STANDALONE },
 ];
 
 const NATIVE_DRIVERS = new Set(NATIVE.map((n) => n.driver));
@@ -176,10 +190,25 @@ async function connectNative(
   let state = await look();
   if (state.snapshot.state !== "available") {
     if (cli !== choice.cli) throw new Error("Your custom CLI path is unavailable. Fix that path in Settings before running setup again.");
-    if (!await io.confirm(`${name} is not on this computer. Install it with npm install -g ${choice.pkg}?`, true)) throw new SetupCancelled();
-    await deps.runCli("npm", ["install", "-g", choice.pkg]);
+    if (typeof choice.pkg === "string") {
+      if (!await io.confirm(`${name} is not on this computer. Install it with npm install -g ${choice.pkg}?`, true)) throw new SetupCancelled();
+      await deps.runCli("npm", ["install", "-g", choice.pkg]);
+    } else {
+      const bytes = standaloneAssetFor(choice.pkg)?.approxBytes;
+      const size = bytes ? ` (${Math.round(bytes / 1_000_000)} MB)` : "";
+      if (!await io.confirm(`${name} is not on this computer. Download it now${size}?`, true)) throw new SetupCancelled();
+      const installed = await io.working(`Downloading ${name}${size}…`, () => deps.install(id, entry));
+      if (!installed) throw new Error(`${name} has no download for this computer.`);
+      if (installed !== true) entry.config = { ...rawObject(entry.config), cli: installed.useCli };
+    }
     state = await look();
     if (state.snapshot.state !== "available") throw new Error(`${name} is still unavailable. Check the installation output and try again.`);
+  }
+  const needsNoAccount = !choice.login && !choice.key;
+  if (needsNoAccount) {
+    // OpenCode 2.3.2 first lists the models it shipped with, some of them withdrawn since; the server offers only today's.
+    state = await io.working("Reading the list of models…", () => deps.inspect(id, entry, true));
+    if (!state.snapshot.authenticated) throw new Error(`${name} is installed, but its models could not be read. Check the internet connection, then try again.`);
   }
   const before = state.snapshot.authenticated;
   if (!before) {
@@ -209,7 +238,7 @@ async function connectNative(
   }
   const update = state.snapshot.update;
   if (update) io.log(`${update.title}: ${update.command ?? update.message}`);
-  io.log(`${before ? "You're signed in already" : "Signed in"}. The model itself is first used when you send a message.`);
+  io.log(`${needsNoAccount ? `${name} is ready` : before ? "You're signed in already" : "Signed in"}. The model itself is first used when you send a message.`);
   return state.models;
 }
 
@@ -222,13 +251,22 @@ export async function runSetup(
   const lease = acquireDataDirLease(options.dataDir);
   /** Something outside MausBot changed, and stays when setup is cancelled. */
   let elsewhere = false;
-  const { runCli } = deps;
-  deps = { ...deps, runCli: async (...args) => {
-    await io.outside(() => runCli(...args));
-    elsewhere = true;
-  } };
+  const { runCli, install } = deps;
+  deps = {
+    ...deps,
+    runCli: async (...args) => {
+      await io.outside(() => runCli(...args));
+      elsewhere = true;
+    },
+    install: async (...args) => {
+      const installed = await install(...args);
+      elsewhere = true;
+      return installed;
+    },
+  };
   try {
     checkStoredConfig(options.dataDir);
+    registerStandaloneBinDirs(options.dataDir, [OPENCODE_STANDALONE]);
     const cfg = loadConfig();
     const runtime = instanceConfigs(cfg);
     const existing = Object.entries(runtime).filter(([id, entry]) =>
@@ -290,11 +328,27 @@ export async function runSetup(
             key = (await io.secret(`API key for ${url} (hidden): `)).trim();
           }
           if (!key) throw new Error("An API key is required.");
+          const untilKeyAccepted = async <T>(check: () => Promise<T>): Promise<T> => {
+            for (;;) {
+              try { return await check(); }
+              catch (error) {
+                if (!(error instanceof ApiKeyDoubted)) throw error;
+                io.log(error.message, "problem");
+                if (reuse) io.log("A new key is saved as a new connection. Bots on this one keep the old key.");
+                const retyped = (await io.secret(error instanceof ApiKeyRefused
+                  ? "Paste the API key again, or press Enter to skip (hidden): "
+                  : "The key may still be right. Press Enter to move on, or paste the key again (hidden): ")).trim();
+                if (!retyped) throw error;
+                key = retyped;
+                reuse = false;
+              }
+            }
+          };
           let models: ModelCatalog["options"];
-          try { models = await io.working("Reading the list of models…", () => deps.models(url, key)); }
+          try { models = await untilKeyAccepted(() => io.working("Reading the list of models…", () => deps.models(url, key))); }
           catch (error) {
             if (error instanceof SetupCancelled) throw error;
-            io.log(error instanceof Error ? error.message : "Could not load this model catalog.", "problem");
+            if (!(error instanceof ApiKeyDoubted)) io.log(error instanceof Error ? error.message : "Could not load this model catalog.", "problem");
             if (!await io.confirm("Type the ID of a chat model instead?", false)) throw error;
             const manual = (await io.ask("Chat model ID: ")).trim();
             if (!manual) throw new Error("A model ID is required.");
@@ -305,8 +359,10 @@ export async function runSetup(
             ? cfg.defaultModelSelection?.model : previousModel;
           io.log("Pick a chat model. Ones for images, audio or embeddings can't reply here.");
           model = await chooseModel(io, { default: typeof preferredModel === "string" ? preferredModel : "", options: models });
-          if (!await io.confirm("Send one short test message? Your API provider may charge for this request.", true)) throw new SetupCancelled();
-          await io.working("Waiting for the test reply…", () => (routingProvider ? deps.verify(url, key, model.id, routingProvider) : deps.verify(url, key, model.id)));
+          await untilKeyAccepted(async () => {
+            if (!await io.confirm("Send one short test message? Your API provider may charge for this request.", true)) throw new SetupCancelled();
+            await io.working("Waiting for the test reply…", () => (routingProvider ? deps.verify(url, key, model.id, routingProvider) : deps.verify(url, key, model.id)));
+          });
           io.log("Test reply received.");
           // API additions never change the URL or key behind an existing bot, and a new instance inherits no global overrides.
           id = reuse && prior ? prior[0] : `api-${randomUUID().slice(0, 8)}`;
@@ -318,7 +374,7 @@ export async function runSetup(
         break;
       } catch (error) {
         if (error instanceof SetupCancelled) throw error;
-        io.log(error instanceof Error ? error.message : "This connection could not be set up.", "problem");
+        if (!(error instanceof ApiKeyDoubted)) io.log(error instanceof Error ? error.message : "This connection could not be set up.", "problem");
         io.log("Nothing was saved or changed.");
         const recovery = await io.choose("What next?", ["Try again", "Choose another AI or key", "Cancel setup"], 0);
         if (recovery === 2) throw new SetupCancelled();

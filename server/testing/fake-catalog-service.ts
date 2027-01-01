@@ -22,6 +22,8 @@ export interface FakeCatalogService {
   connected: Record<string, { connected: boolean; status: string }>;
   /** What the connected list says of itself; unset, it says nothing, as an older service does. */
   inventoryComplete?: boolean;
+  /** How a takeover of another user's connected apps is answered; "lost" drops the connection after the request arrived. */
+  adoption: "shared" | "has_connections" | "refused" | "garbled" | "failed" | "lost";
   /** Holds every answer until the returned function is called. */
   hold(): () => void;
   /** Resolves when the next request arrives. */
@@ -34,7 +36,7 @@ export async function startFakeCatalogService(): Promise<FakeCatalogService> {
   let arrived = () => {};
   const fake: Omit<FakeCatalogService, "url" | "close"> = {
     pages: [3, 3, 2], edition: 0, requests: { catalog: 0, connected: 0, status: 0 }, failPage: 0, dropPage: 0, garblePage: 0, totals: true, down: false,
-    connected: { gmail: { connected: true, status: "ACTIVE" } },
+    connected: { gmail: { connected: true, status: "ACTIVE" } }, adoption: "shared",
     hold() {
       let open = () => {};
       gate = new Promise<void>((resolve) => { open = () => { gate = null; resolve(); }; });
@@ -78,7 +80,13 @@ export async function startFakeCatalogService(): Promise<FakeCatalogService> {
       return res.end(JSON.stringify({ services: Object.fromEntries(asked.map((slug) => [slug, fake.connected[slug] ?? { connected: false, status: "not_connected" }])) }));
     }
     if (req.method === "POST" && url.pathname.endsWith("/authorize")) return res.end(JSON.stringify({ url: "https://connect.composio.dev/fake" }));
-    if (req.method === "POST" && url.pathname === "/v1/installation/adopt") return res.end(JSON.stringify({ shared: true }));
+    if (req.method === "POST" && url.pathname === "/v1/installation/adopt") {
+      if (fake.adoption === "lost") return void req.socket.destroy();
+      if (fake.adoption === "garbled") return res.end("<html>bad gateway</html>");
+      if (fake.adoption === "shared") return res.end(JSON.stringify({ shared: true }));
+      res.statusCode = { has_connections: 409, refused: 400, failed: 502 }[fake.adoption];
+      return res.end(JSON.stringify({ error: "not shared", ...(fake.adoption === "has_connections" ? { code: "has_connections" } : {}) }));
+    }
     if (req.method === "DELETE") return res.end(JSON.stringify({ removed: 1 }));
     res.statusCode = 404;
     return res.end(JSON.stringify({ error: "not found" }));

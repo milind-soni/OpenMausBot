@@ -52,6 +52,12 @@ describe("the browser input log", () => {
   it("names a bot's failure by a fixed code, whatever the engine wrote", () => {
     expect(botReason("Element not found: #pay-now. Verify the selector, role, or name is correct and the element exists in the DOM.")).toBe("target_not_found");
     expect(botReason("Unknown ref: e99")).toBe("target_not_found");
+    expect(botReason("The element is gone.")).toBe("target_not_found");
+    expect(botReason("The target changed. Take a fresh snapshot before acting.")).toBe("target_not_found");
+    expect(botReason("The action changed. Take a fresh snapshot and check the target before clicking.")).toBe("target_not_found");
+    expect(botReason("Multiple elements match. Use the @eN ref in the intended row.")).toBe("target_not_actionable");
+    expect(botReason("The element is still moving.")).toBe("target_not_actionable");
+    expect(botReason("A nested control would receive the click.")).toBe("target_not_actionable");
     expect(botReason("No element matches #inner.")).toBe("target_not_found");
     expect(botReason("Could not locate element with role=button name=Go")).toBe("target_not_found");
     expect(botReason("Element '#covered' is covered by <div#cover> at its click point, so the input would land on that element instead.")).toBe("target_not_actionable");

@@ -30,8 +30,8 @@ afterEach(async () => {
 
 const RETRY_CLOCK = { OMB_TEST_RETRY_CLOCK: "1" };
 
-async function server(env: NodeJS.ProcessEnv = {}) {
-  fixture = await launchVerificationServer({ ...process.env, ...RETRY_CLOCK, ...env });
+async function server(env: NodeJS.ProcessEnv = {}, providers: "codex"[] = []) {
+  fixture = await launchVerificationServer({ ...process.env, ...RETRY_CLOCK, ...env }, undefined, undefined, undefined, undefined, undefined, providers);
   const { url, dataDir, logPath } = fixture.info;
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(url + path, { method, headers: { "content-type": "application/json", origin: url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -40,13 +40,16 @@ async function server(env: NodeJS.ProcessEnv = {}) {
     return value;
   };
   const dump = join(dataDir, "claude-turn.json");
-  const engine = (mode: string, extra: Record<string, string> = {}) =>
-    writeFileSync(join(dataDir, "engine.json"), JSON.stringify({ FAKE_CLAUDE_MODE: mode, FAKE_CLAUDE_DUMP: dump, ...extra }));
+  /** `signedOutBot`: the one bot the engine refuses, whatever its mode for the others. */
+  const engine = (mode: string, extra: Record<string, string> = {}, signedOutBot?: string) =>
+    writeFileSync(join(dataDir, "engine.json"), JSON.stringify({ env: { FAKE_CLAUDE_MODE: mode, FAKE_CLAUDE_DUMP: dump, ...extra }, signedOutBot }));
   const wrapper = join(dataDir, "claude-scripted.mjs");
   writeFileSync(wrapper, [
     "#!/usr/bin/env node",
     'import { readFileSync } from "node:fs";',
-    `Object.assign(process.env, JSON.parse(readFileSync(${JSON.stringify(join(dataDir, "engine.json"))}, "utf8")));`,
+    'import { basename } from "node:path";',
+    `const { env, signedOutBot } = JSON.parse(readFileSync(${JSON.stringify(join(dataDir, "engine.json"))}, "utf8"));`,
+    'Object.assign(process.env, env, basename(process.cwd()) === signedOutBot ? { FAKE_CLAUDE_MODE: "not-logged-in" } : {});',
     `await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/fake-claude-cli.ts")).href)});`,
   ].join("\n"), { mode: 0o700 });
   engine("happy");
@@ -80,7 +83,7 @@ async function server(env: NodeJS.ProcessEnv = {}) {
   }, { timeout: hostTimeout(30_000) }).toBeGreaterThanOrEqual(turns);
   const prompts = async (threadId: string) => ((await api("GET", `/api/threads/${threadId}/messages?limit=200`)).messages as any[])
     .filter((message) => message.role === "user").map((message) => String(message.text ?? ""));
-  return { url, dataDir, logPath, api, bot, engine, dump, engineHas, engineAnnounced, routine, runs, run, runNow, notified, prompts };
+  return { url, dataDir, logPath, api, starter, bot, engine, dump, engineHas, engineAnnounced, routine, runs, run, runNow, notified, prompts };
 }
 
 it("never starts a routine again that the turn watchdog stopped as stalled: it fails at once, and its owner hears once", async () => {
@@ -270,6 +273,113 @@ it("never retries a signed-out engine, and tells the owner exactly once what to 
   ]);
   expect((await s.prompts(first.threadId ?? (await s.run(first.id)).threadId)).filter((text) => text.includes(ROUTINE_HEADER))).toHaveLength(1);
 }, hostTimeout(90_000));
+
+it.each(["room-message", "room-goal", "bot's own goal"] as const)("fails a %s of a signed-out bot on one start, tells the owner once, and runs again once it is signed in", async (kind) => {
+  const s = await server();
+  const requests = join(s.dataDir, "claude-requests.ndjson");
+  const sent = () => { try { return readFileSync(requests, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+  const { group } = await s.api("POST", "/api/groups", { name: "Standup", memberIds: [s.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: s.bot.id } } });
+  const { routine } = await s.api("POST", "/api/routines", { name: "Inbox brief", prompt: "Summarise my inbox.", botId: s.bot.id, enabled: false,
+    target: kind === "room-message" ? kind : "room-goal", ...(kind === "bot's own goal" ? {} : { groupId: group.id }),
+    schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
+  const ended = async () => {
+    const { id } = await s.runNow(routine.id);
+    await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(30_000) }).toMatch(/^(failed|completed)$/);
+    return s.run(id);
+  };
+  s.engine("not-logged-in", { FAKE_CLAUDE_PROMPTS: requests });
+  for (const starts of [1, 2, 3, 4]) {
+    const run = await ended();
+    expect(run).toMatchObject({ status: "failed", ownerCause: "signed_out", error: `${SIGN_IN} The AI said: “Not logged in · Please run /login”` });
+    expect(sent()).toBe(starts);
+  }
+  expect(s.notified()).toEqual([
+    expect.objectContaining({ kind: "routine-failed", title: "Inbox bot's routine failed", body: "Inbox brief: Inbox bot's AI is signed out. Sign in again in Settings → AI." }),
+  ]);
+  s.engine("happy", { FAKE_CLAUDE_REPLIES: JSON.stringify(['Done.\n<openmaus-goal>{"status":"completed","detail":"Done."}</openmaus-goal>']) });
+  expect(await ended()).toMatchObject({ status: "completed" });
+}, hostTimeout(120_000));
+
+it.each(["usage-limit", "not-logged-in"])("carries a room goal on with its bot's own backup in the run that meets %s", async (refusal) => {
+  const s = await server({}, ["codex"]);
+  const script = join(s.dataDir, "codex-script.json"), cli = join(s.dataDir, "codex-scripted.mjs");
+  writeFileSync(script, JSON.stringify({ "Summarise my inbox.": [{ say: 'Two need a reply.\n<openmaus-goal>{"status":"completed","detail":"Two need a reply."}</openmaus-goal>' }] }));
+  writeFileSync(cli, ["#!/usr/bin/env node", `Object.assign(process.env, { FAKE_STREAM_SCRIPT: ${JSON.stringify(script)}, FAKE_STREAM_CADENCE: "400:1" });`,
+    `await import(${JSON.stringify(pathToFileURL(join(process.cwd(), "server/testing/fake-codex-app-server.ts")).href)});`].join("\n"), { mode: 0o700 });
+  await s.api("PATCH", "/api/instances/codex", { cli });
+  const codex = async () => (await s.api("GET", "/api/instances")).instances.find((instance: any) => instance.instanceId === "codex");
+  await expect.poll(async () => (await codex())?.models.options.length, { timeout: hostTimeout(30_000) }).toBeGreaterThan(0);
+  await s.api("PATCH", `/api/bots/${s.bot.id}`, { fallback: [{ instanceId: "codex", model: (await codex()).models.default }] });
+  const { group } = await s.api("POST", "/api/groups", { name: "Standup", memberIds: [s.bot.id], setup: { bulletin: "", defaultResponder: { kind: "member", botId: s.bot.id } } });
+  const { routine } = await s.api("POST", "/api/routines", { name: "Inbox brief", prompt: "Summarise my inbox.", botId: s.bot.id, enabled: false,
+    target: "room-goal", groupId: group.id, schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
+  s.engine(refusal, { FAKE_CLAUDE_RATE_LIMIT: JSON.stringify({ status: "rejected", rateLimitType: "five_hour", resetsAt: Math.floor(Date.now() / 1000) + 3 * 3600 }) });
+  const { id } = await s.runNow(routine.id);
+  await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(30_000) }).toMatch(/^(failed|completed)$/);
+  expect(await s.run(id)).toMatchObject({ status: "completed", output: "Two need a reply." });
+  expect(s.notified().filter((notification) => notification.kind === "routine-failed")).toEqual([]);
+}, hostTimeout(120_000));
+
+it.each(["", ", for a routine made in a chat"])("tells the routine's owner once which bot of the room is signed out, that bot's notifications being off%s", async (made) => {
+  const s = await server();
+  const { bot: member } = await runControlOmb(["new-bot", "--name", "Numbers bot", "--url", s.url]) as any;
+  await s.api("PATCH", `/api/bots/${member.id}`, { notifications: false });
+  const { group } = await s.api("POST", "/api/groups", { name: "Standup", memberIds: [s.bot.id, member.id], setup: { bulletin: "", defaultResponder: { kind: "everyone" } } });
+  const { routine } = await s.api("POST", "/api/routines", { name: "Inbox brief", prompt: "@everyone Summarise my inbox.", botId: s.bot.id, enabled: false,
+    target: "room-message", groupId: group.id, schedule: { type: "cron", expression: "0 7 * * *", timeZone: "Europe/London" } });
+  if (made) {
+    await waitForExit(fixture!.child, { signal: "SIGTERM" });
+    const file = join(s.dataDir, "routines.json"), saved = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...saved, routines: saved.routines.map((one: object) => ({ ...one, sourceThreadId: s.bot.activeTaskId })) }));
+    const log = openSync(s.logPath, "a", 0o600), env = verificationServerEnvironment(RETRY_CLOCK, s.dataDir, Number(new URL(s.url).port));
+    restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
+    closeSync(log);
+    await expect.poll(() => fetch(`${s.url}/api/health`).then((response) => response.ok, () => false), { timeout: hostTimeout(20_000) }).toBe(true);
+    events!.close();
+    events = await openSse(`${s.url}/api/events`, { origin: s.url });
+  }
+  s.engine("happy", {}, member.id);
+  const refused = "Numbers bot's AI is signed out. Sign in again in Settings → AI.";
+  for (let run = 0; run < 4; run++) {
+    const { id } = await s.runNow(routine.id);
+    await expect.poll(async () => (await s.run(id))?.status, { timeout: hostTimeout(30_000) }).toBe("failed");
+    expect(await s.run(id)).toMatchObject({ ownerCause: "signed_out", error: `${refused} The AI said: “Not logged in · Please run /login”` });
+  }
+  expect(s.notified().filter((notification) => notification.kind === "routine-failed")).toEqual([
+    expect.objectContaining({ title: "Inbox bot's routine failed", body: `Inbox brief: ${refused}` }),
+  ]);
+}, hostTimeout(120_000));
+
+it("reports a signed-out bot to its Chief once: a later reminder reaches only the owner", async () => {
+  const s = await server();
+  await s.api("PATCH", `/api/bots/${s.starter.id}`, { chiefOfStaff: true });
+  const chiefAsked = async () => {
+    const chief = (await s.api("GET", "/api/bots")).bots.find((candidate: any) => candidate.id === s.starter.id);
+    const problems = chief.tasks.find((task: any) => task.title === "Problems to look at");
+    return problems ? (await s.prompts(problems.threadId)).length : 0;
+  };
+  const told = () => s.notified().filter((notification) => notification.kind === "routine-failed").map((notification) => notification.body);
+  s.engine("not-logged-in");
+  const { id: routineId } = await s.routine();
+  await s.runNow(routineId);
+  await expect.poll(chiefAsked, { timeout: hostTimeout(30_000) }).toBe(1);
+  expect(told()).toEqual([`Inbox brief: ${SIGN_IN}`]);
+
+  await waitForExit(fixture!.child, { signal: "SIGTERM" });
+  const file = join(s.dataDir, "routines.json"), saved = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify({ ...saved, ownerNotices: saved.ownerNotices.map((notice: object) => ({ ...notice, remindAt: 0 })) }));
+  const log = openSync(s.logPath, "a", 0o600);
+  const env = verificationServerEnvironment(RETRY_CLOCK, s.dataDir, Number(new URL(s.url).port));
+  restarted = spawn(process.execPath, verificationServerArgs(env), { cwd: process.cwd(), env, stdio: ["ignore", log, log] });
+  closeSync(log);
+  await expect.poll(() => fetch(`${s.url}/api/health`).then((response) => response.ok, () => false), { timeout: hostTimeout(20_000) }).toBe(true);
+  events!.close();
+  events = await openSse(`${s.url}/api/events`, { origin: s.url });
+  await s.runNow(routineId);
+  await expect.poll(told, { timeout: hostTimeout(30_000) }).toEqual([expect.stringMatching(/^Inbox brief: This bot could not run 2 times since /)]);
+  await new Promise((resolve) => setTimeout(resolve, 3_000));
+  expect(await chiefAsked()).toBe(1);
+}, hostTimeout(120_000));
 
 it("waits for a usage limit that says when it resets, instead of failing", async () => {
   const s = await server();

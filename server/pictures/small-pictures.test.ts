@@ -4,9 +4,10 @@ import { decode } from "jpeg-js";
 import { afterEach, expect, it, vi } from "vitest";
 
 const drawers = vi.hoisted(() => [] as import("node:child_process").ChildProcess[]);
+const spawnHook = vi.hoisted(() => ({ current: null as (() => never) | null }));
 vi.mock("node:child_process", async (load) => {
   const real = await load<typeof import("node:child_process")>();
-  return { ...real, spawn: (command: string, args: string[], options: import("node:child_process").SpawnOptions) => { const drawer = real.spawn(command, args, options); drawers.push(drawer); return drawer; } };
+  return { ...real, spawn: (command: string, args: string[], options: import("node:child_process").SpawnOptions) => { if (spawnHook.current) return spawnHook.current(); const drawer = real.spawn(command, args, options); drawers.push(drawer); return drawer; } };
 });
 import { noise, testPng } from "../testing/test-pictures.ts";
 import { SmallPictures } from "./small-pictures.ts";
@@ -15,7 +16,7 @@ const made: SmallPictures[] = [];
 const pictures = (sendOriginalAfterMs?: number, jobMaxMs?: number) => { const one = new SmallPictures(sendOriginalAfterMs, jobMaxMs); made.push(one); return one; };
 const copy = (from: SmallPictures, bytes: Buffer, side: 288 | 768 = 288) => from.of(bytes.length, async () => bytes, side);
 const photo = (tint: number) => testPng(700, 500, (x, y) => [noise(x, y) + tint, noise(y, x), 90]);
-afterEach(async () => { await Promise.all(made.splice(0).map((one) => one.close())); drawers.length = 0; });
+afterEach(async () => { spawnHook.current = null; await Promise.all(made.splice(0).map((one) => one.close())); drawers.length = 0; });
 
 it("draws each size once, in one process, however many ask and whenever", async () => {
   const small = pictures(60_000), bytes = photo(10);
@@ -106,4 +107,18 @@ it("holds no more than 64 MB of pictures: the rest go out as they are, without b
   expect(reads).toBe(2);
   expect((await Promise.all(held)).map((one) => one !== null)).toEqual([true, true]);
   expect(await heavy(30)).not.toBeNull();
+});
+
+it("does not cache null or retry spawning per queued picture when spawn throws", async () => {
+  const small = pictures(60_000), first = photo(10), second = photo(20), third = photo(30);
+  const p1 = copy(small, first), p2 = copy(small, second), p3 = copy(small, third);
+  await vi.waitFor(() => expect(drawers.length).toBe(1));
+  let calls = 0;
+  spawnHook.current = () => { calls += 1; throw new Error("spawn EAGAIN"); };
+  drawers[0]!.kill("SIGKILL");
+  expect(await Promise.all([p1, p2, p3])).toEqual([null, null, null]);
+  expect(calls).toBe(1);
+  spawnHook.current = null;
+  expect(await copy(small, second)).not.toBeNull();
+  expect(await copy(small, third)).not.toBeNull();
 });

@@ -101,7 +101,9 @@ export function WidgetButton({ actionRef, label, look, iconStart, iconEnd, block
     <button
       type="button"
       data-widget-ref={actionRef}
-      disabled={disabled || !widgetCanPress(form, entry)}
+      // Not the one just pressed: a disabled button loses the keyboard focus.
+      disabled={disabled || !(pending || widgetCanPress(form, entry))}
+      aria-disabled={pending || undefined}
       aria-busy={pending || undefined}
       aria-label={label ? undefined : entry?.label}
       title={[label, widgetActionUrl(entry)].filter(Boolean).join("\n") || undefined}

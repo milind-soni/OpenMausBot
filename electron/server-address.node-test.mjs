@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { allowedServerOrigin, isPrivateHost, pairingPageUrl, parseServerInput, plainHttpServerOrigins, readPairingCode, serverTransport, tailnetMismatch, vouchForPlainHttpServers } from "./server-address.mjs";
+import { allowedServerOrigin, isPrivateHost, pairingPageUrl, parseServerInput, plainHttpServerOrigins, readPairingCode, serverTransport, tailnetMismatch, preparePlainHttpServers } from "./server-address.mjs";
 
 const CODE = "ABCD-EFGH-JKLM";
 
@@ -25,6 +25,12 @@ test("isPrivateHost draws the line at the private ranges", () => {
   assert.equal(isPrivateHost("example"), true);
   assert.equal(isPrivateHost("example.com"), false);
   assert.equal(isPrivateHost(""), false);
+  assert.equal(isPrivateHost("::ffff:127.0.0.1"), true);
+  assert.equal(isPrivateHost("::ffff:7f00:1"), true);
+  assert.equal(isPrivateHost("::ffff:192.168.1.20"), true);
+  assert.equal(isPrivateHost("::ffff:c0a8:114"), true);
+  assert.equal(isPrivateHost("::ffff:8.8.8.8"), false);
+  assert.equal(isPrivateHost("::ffff:808:808"), false);
   assert.equal(allowedServerOrigin("http://192.168.1.20:8799"), true);
   assert.equal(allowedServerOrigin("http://maus.example.com"), false);
   assert.equal(allowedServerOrigin("https://maus.example.com"), true);
@@ -138,12 +144,21 @@ test("vouching keeps an origin already on the command line and adds nothing when
   };
   const servers = [{ id: "a", kind: "remote", origin: "http://192.168.1.20:8799" }];
   const fresh = commandLine();
-  vouchForPlainHttpServers(fresh, servers);
+  preparePlainHttpServers(fresh, servers);
   assert.equal(fresh.switches.get("unsafely-treat-insecure-origin-as-secure"), "http://192.168.1.20:8799");
   const given = commandLine("http://dev.lan:3000");
-  vouchForPlainHttpServers(given, servers);
+  preparePlainHttpServers(given, servers);
   assert.equal(given.switches.get("unsafely-treat-insecure-origin-as-secure"), "http://dev.lan:3000,http://192.168.1.20:8799");
   const none = commandLine();
-  vouchForPlainHttpServers(none, [{ id: "c", kind: "remote", origin: "https://maus.example.com" }]);
-  assert.equal(none.switches.size, 0);
+  preparePlainHttpServers(none, [{ id: "c", kind: "remote", origin: "https://maus.example.com" }]);
+  assert.equal(none.switches.has("unsafely-treat-insecure-origin-as-secure"), false);
+});
+
+test("live streams and slow requests never use up the connections to this computer's server or a plain http one", () => {
+  const switches = new Map();
+  preparePlainHttpServers({ getSwitchValue: (name) => switches.get(name) ?? "", appendSwitch: (name, value) => switches.set(name, value) }, [
+    { id: "a", kind: "remote", origin: "http://192.168.1.20:8799" },
+    { id: "b", kind: "remote", origin: "https://maus.example.com" },
+  ]);
+  assert.equal(switches.get("ignore-connections-limit"), "127.0.0.1,localhost,192.168.1.20");
 });

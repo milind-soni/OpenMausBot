@@ -967,7 +967,7 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
     async function askedWithSkill(name: string, approvalMode: "ask" | "edits", toolCall: (stagedFile: string, profile: string) => object) {
       const fake = cli(), instanceId = `antigravity-cli-skill-${name}`, profile = antigravityProfileDirectory(instanceId);
       // Where the turn will stage it: the folder is named after the skill's content.
-      const stagedFile = stageAntigravitySkills({ threadId: "before", text, skillFiles }, profile, true).skillFiles![0]!;
+      const stagedFile = (await stageAntigravitySkills({ threadId: "before", text, skillFiles }, profile, true)).skillFiles![0]!;
       rmSync(join(profile, "omb-skills"), { recursive: true, force: true });
       for (const [folder, file] of [[join("omb-skills", "b".repeat(64)), "SKILL.md"], ["antigravity-acp", "acp_token.json"]] as const) {
         mkdirSync(join(profile, folder), { recursive: true });
