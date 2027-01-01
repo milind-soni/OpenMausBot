@@ -325,7 +325,7 @@ describe("readAntigravityDaemonCsrfToken", () => {
     }
   });
 
-  it("rejects invalid ports, mismatched httpPort, malformed JSON, invalid header tokens, oversize files, and FIFOs", async () => {
+  it("distinguishes incomplete JSON from invalid ports, non-object JSON, mismatched httpPort, bad tokens, oversize files, and FIFOs", async () => {
     const profile = tempDir();
     await expect(readAntigravityDaemonCsrfToken(profile, 0)).resolves.toEqual({ status: "invalid" });
     await expect(readAntigravityDaemonCsrfToken(profile, 65_536)).resolves.toEqual({ status: "invalid" });
@@ -335,7 +335,13 @@ describe("readAntigravityDaemonCsrfToken", () => {
     await expect(readAntigravityDaemonCsrfToken(profile, 43210)).resolves.toEqual({ status: "invalid" });
 
     writeDaemonCsrfFile(profile, 43211, "{broken");
-    await expect(readAntigravityDaemonCsrfToken(profile, 43211)).resolves.toEqual({ status: "invalid" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43211)).resolves.toEqual({ status: "incomplete" });
+
+    writeDaemonCsrfFile(profile, 43216, "");
+    await expect(readAntigravityDaemonCsrfToken(profile, 43216)).resolves.toEqual({ status: "incomplete" });
+
+    writeDaemonCsrfFile(profile, 43217, "[]");
+    await expect(readAntigravityDaemonCsrfToken(profile, 43217)).resolves.toEqual({ status: "invalid" });
 
     writeDaemonCsrfFile(profile, 43212, { csrfToken: "" });
     await expect(readAntigravityDaemonCsrfToken(profile, 43212)).resolves.toEqual({ status: "invalid" });
@@ -502,6 +508,107 @@ describe("waitForAntigravityProfileMcpServers", () => {
 
       await expect(outcomePromise).resolves.toEqual({ status: "ready", settledServers: ["slow"] });
       expect(receivedHeaders).toEqual([undefined, expectedToken]);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries post-401 daemon CSRF discovery when the file starts empty or truncated and succeeds once completed", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+    writeDaemonCsrfFile(profile, 43210, "");
+
+    const expectedToken = "completed-csrf-token";
+    const receivedHeaders: Array<string | undefined> = [];
+    const fetchSpy = vi.fn<typeof fetch>(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const token = headers.get("x-codeium-csrf-token") ?? undefined;
+      receivedHeaders.push(token);
+      if (token !== expectedToken) {
+        return {
+          ok: false,
+          status: 401,
+          body: { cancel: vi.fn().mockResolvedValue(undefined) } as unknown as ReadableStream<Uint8Array>,
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_READY" }],
+        }),
+      } as Response;
+    });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const outcomePromise = waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      });
+
+      const afterFirstDelay = await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      expect(receivedHeaders).toEqual([undefined]);
+
+      writeDaemonCsrfFile(profile, 43210, '{"httpPort":43210,"csrfToken":"');
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[1]!, afterFirstDelay);
+      expect(receivedHeaders).toEqual([undefined]);
+
+      writeDaemonCsrfFile(profile, 43210, { httpPort: 43210, csrfToken: expectedToken });
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[1]!);
+
+      await expect(outcomePromise).resolves.toEqual({ status: "ready", settledServers: ["slow"] });
+      expect(receivedHeaders).toEqual([undefined, expectedToken]);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports unauthenticated invalid when an incomplete CSRF file never finishes before discovery retries exhaust", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+    writeDaemonCsrfFile(profile, 43210, "{broken");
+
+    const fetchSpy = vi.fn<typeof fetch>(async () => ({
+      ok: false,
+      status: 401,
+      body: { cancel: vi.fn().mockResolvedValue(undefined) } as unknown as ReadableStream<Uint8Array>,
+    }) as Response);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const outcomePromise = waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      });
+
+      let seen = 0;
+      for (const delay of ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS) {
+        seen = await waitForScheduledTimeout(setTimeoutSpy, delay, seen);
+        await vi.advanceTimersByTimeAsync(delay);
+      }
+
+      await expect(outcomePromise).resolves.toEqual({
+        status: "unauthenticated",
+        httpStatus: 401,
+        tokenState: "invalid",
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
     } finally {
       setTimeoutSpy.mockRestore();
       vi.useRealTimers();

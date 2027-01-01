@@ -397,6 +397,7 @@ async function resolveVerifiedLogDirectory(
 export type AntigravityCsrfTokenRead =
   | { status: "ok"; token: string }
   | { status: "missing" }
+  | { status: "incomplete" }
   | { status: "invalid" };
 
 // Security: `<profile>/antigravity-acp` is mounted rw inside the bot box, so every directory segment
@@ -413,11 +414,16 @@ export async function readAntigravityDaemonCsrfToken(
   const read = await readBoundedRegularFile(candidate, ANTIGRAVITY_DAEMON_INFO_MAX_BYTES, true);
   if (read.status !== "ok") return { status: read.status };
 
-  const parsed = parseJsonRecord(read.text);
-  if (!parsed) return { status: "invalid" };
-  if (parsed.httpPort !== undefined && parsed.httpPort !== port) return { status: "invalid" };
+  let parsedValue: unknown;
+  try {
+    parsedValue = JSON.parse(read.text);
+  } catch {
+    return { status: "incomplete" };
+  }
+  if (!isRecord(parsedValue)) return { status: "invalid" };
+  if (parsedValue.httpPort !== undefined && parsedValue.httpPort !== port) return { status: "invalid" };
 
-  const rawToken = parsed.csrfToken !== undefined ? parsed.csrfToken : parsed.csrf_token;
+  const rawToken = parsedValue.csrfToken !== undefined ? parsedValue.csrfToken : parsedValue.csrf_token;
   if (
     typeof rawToken !== "string"
     || rawToken.length === 0
@@ -617,6 +623,7 @@ async function discoverLogPort(
 type DaemonCsrfDiscovery =
   | { status: "ok"; token: string }
   | { status: "missing" }
+  | { status: "incomplete" }
   | { status: "invalid" }
   | { status: "aborted" }
   | { status: "timeout" };
@@ -627,11 +634,12 @@ async function discoverDaemonCsrfToken(
   deadline: number,
   signal?: AbortSignal,
 ): Promise<DaemonCsrfDiscovery> {
+  let lastPendingStatus: "missing" | "incomplete" = "missing";
   for (let attempt = 0; attempt <= ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS.length; attempt += 1) {
     if (signal?.aborted) return { status: "aborted" };
     const remaining = deadline - Date.now();
     if (remaining <= 0) return { status: "timeout" };
-    const read = await raceWithDeadline<DaemonCsrfDiscovery>(
+    const read = await raceWithDeadline<AntigravityCsrfTokenRead | { status: "timeout" }>(
       readAntigravityDaemonCsrfToken(profileDirectory, port),
       remaining,
       signal,
@@ -640,13 +648,14 @@ async function discoverDaemonCsrfToken(
     if (signal?.aborted) return { status: "aborted" };
     if (read.status === "timeout" || deadline - Date.now() <= 0) return { status: "timeout" };
     if (read.status === "ok" || read.status === "invalid") return read;
+    lastPendingStatus = read.status;
     const nextDelay = ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[attempt];
-    if (nextDelay === undefined) return { status: "missing" };
+    if (nextDelay === undefined) return { status: lastPendingStatus };
     const waitRemaining = deadline - Date.now();
     if (waitRemaining <= 0) return { status: "timeout" };
     await sleepAbortable(Math.min(nextDelay, waitRemaining), signal);
   }
-  return { status: "missing" };
+  return { status: lastPendingStatus };
 }
 
 function parseSettledServerNames(body: unknown): Set<string> | null {
@@ -719,7 +728,7 @@ export async function waitForAntigravityProfileMcpServers({
   if (deadline - Date.now() <= 0) return { status: "timeout" };
 
   let csrfState: AntigravityCsrfTokenRead = initialTokenRead;
-  let retriedAfterMissing401 = false;
+  let retriedAfterPending401 = false;
   const url = `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`;
 
   for (let attempt = 0; ; attempt += 1) {
@@ -776,8 +785,8 @@ export async function waitForAntigravityProfileMcpServers({
 
     if (failedStatus !== undefined) {
       if (failedStatus === 401) {
-        if (csrfState.status === "missing" && !retriedAfterMissing401) {
-          retriedAfterMissing401 = true;
+        if ((csrfState.status === "missing" || csrfState.status === "incomplete") && !retriedAfterPending401) {
+          retriedAfterPending401 = true;
           const discovered = await discoverDaemonCsrfToken(profileDirectory, port, deadline, signal);
           if (discovered.status === "aborted") return { status: "aborted" };
           if (discovered.status === "timeout") return { status: "timeout" };
@@ -788,13 +797,17 @@ export async function waitForAntigravityProfileMcpServers({
           return {
             status: "unauthenticated",
             httpStatus: 401,
-            tokenState: discovered.status === "invalid" ? "invalid" : "missing",
+            tokenState: discovered.status === "missing" ? "missing" : "invalid",
           };
         }
         return {
           status: "unauthenticated",
           httpStatus: 401,
-          tokenState: csrfState.status === "ok" ? "rejected" : csrfState.status,
+          tokenState: csrfState.status === "ok"
+            ? "rejected"
+            : csrfState.status === "missing"
+              ? "missing"
+              : "invalid",
         };
       }
       return {
