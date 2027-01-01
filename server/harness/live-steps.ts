@@ -137,10 +137,22 @@ const ENV_LINE = /^((?:export |declare -x |set )?[A-Za-z_][A-Za-z0-9_]*=).+$/;
 
 /** The last lines a command printed, as a person would read them: no escape codes, a progress bar at its latest state. */
 export function outputTail(output: string, botId?: string): string[] {
-  const text = stripVTControlCharacters(output).split(/\r?\n/)
+  let inPem: string | null = null;
+  const lines = stripVTControlCharacters(output).split(/\r?\n/)
     .map((line) => (line.split("\r").filter((part) => part.trim()).pop() ?? "").replace(/\p{Cc}/gu, "").trim())
-    .join("\n");
-  return redactSecretsInPrefix(text, botId).split("\n")
+    .map((line) => {
+      if (inPem === null) {
+        const env = ENV_LINE.exec(line);
+        if (env) {
+          const pem = trackOpenPem(null, "", line);
+          inPem = pem.open;
+          return pem.open ? `${env[1]}…\n${pem.open}` : `${env[1]}…`;
+        }
+      }
+      inPem = trackOpenPem(inPem, "", line).open;
+      return line;
+    });
+  return redactSecretsInPrefix(lines.join("\n"), botId).split("\n")
     .filter(Boolean)
     .slice(-TAIL_LINES)
     .map((line) => {
@@ -301,11 +313,8 @@ export class LiveSteps {
     call.tailSentAt = this.now();
     const cleanOutput = stripVTControlCharacters(call.output);
     const bridged = bridgePemPrefix(call.openPemHeader, call.pemCarry, cleanOutput);
-    const base = bridged
-      ? `${bridged}${cleanOutput}`
-      : call.openEnvPrefix && call.output
-        ? `${call.openEnvPrefix}${call.output}`
-        : call.output;
+    const withBridge = bridged ? `${bridged}${cleanOutput}` : call.output;
+    const base = call.openEnvPrefix && withBridge ? `${call.openEnvPrefix}${withBridge}` : withBridge;
     const raw = call.openPemHeader ? `${call.openPemHeader}\n${base}` : base;
     const tail = outputTail(raw, this.opts.botForThread?.(call.frame.threadId));
     const noticed = this.now() - call.startedAt >= (this.opts.noticeMs?.() ?? quietNoticeMs());

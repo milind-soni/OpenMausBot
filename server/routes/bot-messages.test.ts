@@ -488,6 +488,32 @@ describe("POST /api/threads/:id/respond skill batches", () => {
       botId: f.bot.id, threadId: f.threadId, requestId: "batch", behavior: "allow", decisions, reviewedSha256ByStage,
     }));
   });
+
+  it("returns 409 when a question answer is rejected while keeping 200 for denied requests", async () => {
+    const answerRequest = vi.fn(async () => "rejected" as const);
+    const f = await fixture({
+      requestBehavior: (value: unknown) => value === "allow" || value === "deny" || value === "answer" ? value : null,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      resolveAndSendTrust: () => false,
+      harnessCardOutcome: async () => null,
+      botForThread: () => null,
+      answerRequest,
+    });
+    f.store.appendMessage(f.threadId, {
+      role: "bot", kind: "options",
+      card: { title: "Your bot has a question", subtitle: "Pick a key", options: ["«redacted 35 chars»", "Cancel"], requestId: "req-ambig", requestType: "question" },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "«redacted 35 chars»" })).toEqual({
+      status: 409,
+      body: { error: "The provider did not accept that answer. Try an offered option." },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "deny" })).toEqual({
+      status: 200,
+      body: { ok: true, outcome: "rejected" },
+    });
+  });
 });
 
 describe("a line answered again to the same send", () => {

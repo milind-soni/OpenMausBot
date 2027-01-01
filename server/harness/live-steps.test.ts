@@ -225,6 +225,7 @@ describe("LiveSteps: a long call's sign of life", () => {
 
   it("preserves PEM header detection when a header is split across chunks after a >16 KB newline-free prefix", () => {
     const header = "-----BEGIN PRIVATE KEY-----";
+    const lastFor = (itemId: string) => offered.filter((event) => event.itemId === itemId).at(-1)!;
     const splitPoints = [8, 10, 11, 18, 22];
     splitPoints.forEach((splitAt, idx) => {
       const id = `c-pem-split-${idx}`;
@@ -236,8 +237,28 @@ describe("LiveSteps: a long call's sign of life", () => {
       out(`${header.slice(splitAt)}\nMIIEfixturematerial${idx}\n-----END PRIVATE KEY-----\n`);
       clock += TAIL_FRAME_MS;
       vi.advanceTimersByTime(TAIL_FRAME_MS);
-      expect(JSON.stringify(last().tail ?? [])).not.toContain(`MIIEfixturematerial${idx}`);
+      expect(JSON.stringify(lastFor(id).tail ?? [])).not.toContain(`MIIEfixturematerial${idx}`);
     });
+
+    steps.announce(steps.observe(bash("cat config.env", "c-env-pem"), false));
+    const envOut = (text: string, whole = false) =>
+      steps.output({ ...base("claudeAgent", { itemId: "c-env-pem" }), type: "item.output", itemType: "tool", text, whole } as Extract<RuntimeEvent, { type: "item.output" }>);
+    envOut(`CONFIG=${"!".repeat(17_000)}-----BEGIN`, true);
+    clock += TAIL_FRAME_MS;
+    envOut(" PRIVATE KEY-----MIIEinline-----END PRIVATE KEY-----opaque-config-secret\n");
+    clock += TAIL_FRAME_MS;
+    vi.advanceTimersByTime(TAIL_FRAME_MS);
+    expect(lastFor("c-env-pem").tail).toEqual(["CONFIG=…"]);
+    expect(JSON.stringify(lastFor("c-env-pem").tail)).not.toContain("MIIEinline");
+    expect(JSON.stringify(lastFor("c-env-pem").tail)).not.toContain("opaque-config-secret");
+
+    envOut(`CONFIG=${"!".repeat(17_000)}-----BEGIN`, true);
+    clock += TAIL_FRAME_MS;
+    envOut(" PRIVATE KEY-----\nMIIEmultilineBody\n");
+    clock += TAIL_FRAME_MS;
+    vi.advanceTimersByTime(TAIL_FRAME_MS);
+    expect(JSON.stringify(lastFor("c-env-pem").tail)).not.toContain("MIIEmultilineBody");
+    expect(lastFor("c-env-pem").tail).toEqual(["-----BEGIN PRIVATE KEY-----", expect.stringMatching(/^«redacted \d+ chars»$/)]);
   });
 
   it("forgets a call when it ends, and everything when its turn ends", async () => {
