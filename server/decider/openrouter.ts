@@ -105,8 +105,13 @@ export function chatRequestBody(state: unknown, questions: Record<string, Decide
   };
 }
 
+export function reasoningBudget(effort?: DeciderReasoning): number {
+  return effort === "high" ? 4096 : effort === "medium" ? 2048 : effort === "low" ? 1024 : 0;
+}
+
 export function openrouterRequestBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string, reasoning?: DeciderReasoning) {
-  return { ...chatRequestBody(state, questions, model), ...reasoningParams(reasoning, "openrouter"), provider: { require_parameters: true } };
+  const chat = chatRequestBody(state, questions, model);
+  return { ...chat, max_tokens: chat.max_tokens + reasoningBudget(reasoning), ...reasoningParams(reasoning, "openrouter"), provider: { require_parameters: true } };
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

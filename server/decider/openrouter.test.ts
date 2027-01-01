@@ -73,6 +73,8 @@ describe("the OpenRouter request on the wire", () => {
     for (const [reasoning, effort] of [["off", "none"], ["low", "low"], ["medium", "medium"], ["high", "high"]] as const) {
       expect((await sent({ ...ON.decider, reasoning })).reasoning).toEqual({ effort });
     }
+    expect(openrouterRequestBody(STATE, { answer: { type: "choice", ...QUESTION } }, "m/x", "high").max_tokens)
+      .toBeGreaterThan(openrouterRequestBody(STATE, { answer: { type: "choice", ...QUESTION } }, "m/x", "off").max_tokens);
     for (const reasoning of ["default", undefined] as const) expect(await sent({ ...ON.decider, reasoning })).not.toHaveProperty("reasoning");
     const decisions = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({
       answers: { answer: { type: "choice", choice: "theo", confidence: 0.9, probabilities: { maya: 0.16, theo: 0.84 } } },

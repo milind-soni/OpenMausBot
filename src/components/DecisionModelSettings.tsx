@@ -274,12 +274,12 @@ export function DecisionModelSettings() {
   const keyLabel = t(COPY[provider].keyLabel);
   // The effort a chat model is asked for: extraction on OpenRouter is one whatever decides, and a custom gateway's model only when its protocol is chat.
   // The other protocols have no such setting, and neither has a server that does not say it.
-  const effort = decider?.reasoning !== undefined && (provider === "openrouter" || decider.api === "chat") ? (
+  const effort = decider?.reasoning !== undefined && (provider === "openrouter" || decider.provider === "openrouter" || decider.api === "chat") ? (
     <SettingRow title={t("decider.reasoning.label")} subtitle={t("decider.reasoning.detail")}>
       <Select
         data-testid="decider-reasoning"
         value={decider.reasoning}
-        onChange={(event) => void patch({ reasoning: event.target.value })}
+        onChange={(event) => { setVerdict(null); void patch({ reasoning: event.target.value }); }}
         disabled={switching || !state.config}
         aria-label={t("decider.reasoning.label")}
       >
