@@ -8,7 +8,7 @@ import type { TaskRoutingDefaults, TaskTierName } from "../../shared/model-routi
 import { BackupChooser } from "./bot-panel/BackupAis";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "./SettingsPrimitives";
-import { applyTaskRoutingDefaultToBots, type TaskRoutingDefaultChange } from "./task-routing-defaults";
+import { applyTaskRoutingDefaultAfterSave, createTaskRoutingDefaultsSaver, type TaskRoutingDefaultChange } from "./task-routing-defaults";
 
 const TIERS = [
   ["free", "botPanel.model.taskRouting.free"],
@@ -21,27 +21,29 @@ export function TaskRoutingDefaultsSettings() {
   const [draft, setDraft] = useState<TaskRoutingDefaults | null>(null);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<{ next: TaskRoutingDefaults; change: TaskRoutingDefaultChange } | null>(null);
-  const queued = useRef<TaskRoutingDefaults | null>(null);
-  const saving = useRef(false);
+  const write = useRef<(next: TaskRoutingDefaults) => Promise<void>>(async () => {});
+  write.current = async (next) => {
+    try {
+      dispatch({ type: "configStatus", config: await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ taskRoutingDefaults: next }) }) });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+      throw cause;
+    }
+  };
+  const saver = useRef<ReturnType<typeof createTaskRoutingDefaultsSaver> | null>(null);
+  saver.current ??= createTaskRoutingDefaultsSaver((next) => write.current(next));
   const value = draft ?? state.config?.taskRoutingDefaults ?? {};
   const pickerBot = state.bots[0] ?? ({ name: "", color: "green", modelSelection: { instanceId: "", model: "" } } as Bot);
   const save = async (next: TaskRoutingDefaults) => {
     setDraft(next);
     setError("");
-    queued.current = next;
-    if (saving.current) return;
-    saving.current = true;
     try {
-      while (queued.current) {
-        const body = queued.current;
-        queued.current = null;
-        dispatch({ type: "configStatus", config: await api<ConfigStatus>("/api/config", { method: "PUT", body: JSON.stringify({ taskRoutingDefaults: body }) }) });
-      }
-      setDraft(null);
+      const ok = await saver.current!(next);
+      if (ok) setDraft(null);
+      return ok;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      saving.current = false;
+      return false;
     }
   };
   const ask = (next: TaskRoutingDefaults, change: TaskRoutingDefaultChange) => {
@@ -52,7 +54,7 @@ export function TaskRoutingDefaultsSettings() {
     if (!pending) return;
     const { next, change } = pending;
     setPending(null);
-    void save(next).then(() => applyTaskRoutingDefaultToBots(state.bots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body })));
+    void applyTaskRoutingDefaultAfterSave(save(next), state.bots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
   };
   const setTier = (tier: TaskTierName, selection: TaskRoutingDefaults[TaskTierName] | undefined) => {
     const next = { ...value };
