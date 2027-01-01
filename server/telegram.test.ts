@@ -119,7 +119,9 @@ it.each([["private", 20], ["group", 8]] as const)("bounds %s bursts and restores
   const ids = calls.map(call => call[2]);
   expect(new Set(ids).size).toBe(limit);
   telegram.stop();
+  const result = vi.spyOn(chat, "result");
   telegram.start();
+  await expect.poll(() => result.mock.calls[0]?.[3].map(item => item.id)).toEqual(ids);
   const restored = disk.load()!;
   const route = direct ? restored.members[0]! : restored.groups[0]!;
   expect(route.pending.map(item => item.id)).toEqual(ids);
