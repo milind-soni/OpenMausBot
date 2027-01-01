@@ -456,13 +456,14 @@ test("only the bot is written there: every other write is refused before it is s
   const id = ROVER.id;
   const ok = [["POST", "/api/bots", { id }], ["PATCH", `/api/bots/${id}`, { soul: "x" }], ["POST", `/api/bots/${id}/skill-template`, {}], ["DELETE", `/api/bots/${id}/skills/notes`, undefined],
     ["PUT", "/api/cloud-send/kind", { key: `bot:${id}` }], ["PUT", "/api/cloud-send/kind", { key: "routine:r1" }], ["PUT", "/api/cloud-send/kind", { key: "webhook:w1" }],
+    ["PUT", "/api/cloud-send/kind", { key: `app-watch:${id}` }],
     ["POST", "/api/cloud-send/memory", { bot: id, files: [] }], ["POST", "/api/cloud-send/memory", { about: { learned: [], removed: [] }, teams: [] }],
     ["POST", `/api/cloud-send/files?path=workspaces/${id}/a.txt&size=1`, null], ["POST", "/api/cloud-send/chats", {}], ["POST", "/api/cloud-send/chats/attachment/abc.png", null], ["GET", "/api/logins", undefined]];
   for (const [method, route, body] of ok) assert.equal(botOnlyRefusal(id, method, route, body), null, `${method} ${route}`);
   const never = [["POST", "/api/logins", { site: "x" }], ["POST", "/api/vault/secrets", {}], ["POST", "/api/logins/1password", { token: "t" }], ["PUT", "/api/logins/1password/items", {}],
     ["PATCH", "/api/config", { openai: { apiKey: "k" } }], ["PUT", "/api/cloud-connections/held-keys", {}], ["POST", "/api/cloud-connections/connected-apps", {}], ["PUT", "/api/cloud-connections/email", {}],
     ["POST", "/api/mcp/servers", {}], ["PUT", "/api/mcp/servers/x", {}], ["POST", "/api/cloud-send/arrived", {}], ["POST", "/api/cloud-send/verify-secrets", {}],
-    ["POST", "/api/bots", { id: "another" }], ["PATCH", "/api/bots/another", {}], ["PUT", "/api/cloud-send/kind", { key: "app-event:e1" }], ["PUT", "/api/cloud-send/kind", { key: "call:c1" }],
+    ["POST", "/api/bots", { id: "another" }], ["PATCH", "/api/bots/another", {}], ["PUT", "/api/cloud-send/kind", { key: "app-event:e1" }], ["PUT", "/api/cloud-send/kind", { key: "call:c1" }], ["PUT", "/api/cloud-send/kind", { key: "app-watch:another" }],
     ["POST", "/api/cloud-send/memory", { bot: "another" }], ["POST", "/api/cloud-send/memory", { about: { learned: ["likes tea"], removed: [] }, teams: [] }],
     ["POST", "/api/cloud-send/files?path=workspaces/another/a.txt", null], ["DELETE", `/api/bots/${id}`, undefined]];
   for (const [method, route, body] of never) assert.ok(botOnlyRefusal(id, method, route, body), `${method} ${route}`);
@@ -483,10 +484,10 @@ test("the source is read as the bot alone: nothing of the person's is listed, an
     if (route.startsWith("/api/cloud-send/manifest")) return json(200, { items: [{ kind: "bot", key: "bot:rover-1" }, { kind: "secret", key: "secret:s1" }], learned: ["likes tea"], forgotten: ["x"], teams: [{ section: "Sales" }], connections: ["key:openai"],
       automations: [{ key: "routine:r1", on: true }, { key: "app-event:e1", on: true }], conversations: [{ threadId: "t1" }] });
     return json(200, { v: 1, items: [{ kind: "bot", key: "bot:rover-1" }, { kind: "skill", key: "skill:a" }, { kind: "routine", key: "routine:r1" }, { kind: "webhook", key: "webhook:w1" }, { kind: "library-skill", key: "library-skill:x" },
-      { kind: "login", key: "login:shop" }, { kind: "secret", key: "secret:s1" }, { kind: "1password", key: "1password" }, { kind: "setting", key: "setting:profile" }, { kind: "app-event", key: "app-event:e1" }, { kind: "call", key: "call:c1" }] });
+      { kind: "login", key: "login:shop" }, { kind: "secret", key: "secret:s1" }, { kind: "1password", key: "1password" }, { kind: "setting", key: "setting:profile" }, { kind: "app-event", key: "app-event:e1" }, { kind: "call", key: "call:c1" }, { kind: "app-watch", key: "app-watch:rover-1" }] });
   } });
   const summary = await (await read("/api/cloud-send?move=1&scope=s")).json();
-  assert.deepEqual(summary.items.map((item) => item.kind), ["bot", "skill", "routine", "webhook", "library-skill"]);
+  assert.deepEqual(summary.items.map((item) => item.kind), ["bot", "skill", "routine", "webhook", "library-skill", "app-watch"]);
   const connections = await (await read("/api/cloud-connections")).json();
   assert.deepEqual(connections, { computer: { environmentId: LAPTOP_ENV, label: "Work laptop" }, connections: [], engines: [], commands: [] });
   const manifest = await (await read("/api/cloud-send/manifest?scope=s")).json();

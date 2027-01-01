@@ -127,6 +127,7 @@ export const SETTINGS_PLACES = [
   {"id":"team-layout","path":"Settings → Features → Simple team layout","words":["team layout","sidebar","earlier layout"],"only":"a team's or a self-hosted server's Settings, for admins"},
   {"id":"suggested-replies","path":"Settings → Features → Suggested replies","words":["suggestions","autocomplete","next reply","tab"]},
   {"id":"bot-suggestions","path":"Settings → Features → Suggestions from your bots","words":["suggestions","proactive","bot suggestions","bots speak up"],"only":"a personal install or a personal Cloud"},
+  {"id":"app-watch","path":"Settings → Features → Watch apps for me","words":["watch my inbox","watch gmail","email alerts","stop watching"],"only":"a personal install or a personal Cloud"},
   {"id":"promotions","path":"Settings → Features → Promotional messages","words":["ads","offers","upgrade messages","sponsor"],"teamAdvanced":true},
   {"id":"automation-canvas","path":"Settings → Features → Automation canvas","words":["canvas","workflow","workflows","automations","nodes"],"teamAdvanced":true},
   {"id":"apps","path":"the Apps panel (Connect apps, at the bottom of the sidebar)","teamPath":"Apps (the round button beside the person's name, at the foot of the list)","words":["apps","gmail","slack","calendar","notion","connect app","integrations"]},

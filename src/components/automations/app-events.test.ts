@@ -104,7 +104,7 @@ describe("app events, set up by the person", () => {
     await vi.waitFor(() => expect(container.querySelector('select[aria-label="App"]')).not.toBeNull());
     expect(fixture.api).toHaveBeenCalledWith("/api/app-triggers/events?botId=bot-a");
     expect([...container.querySelectorAll('select[aria-label="App"] option')].map((option) => option.textContent)).toEqual(["Gmail"]);
-    expect(container.textContent).toContain("Checks for new ones every 15 minutes.");
+    expect(container.textContent).toContain("Can take up to 15 minutes to arrive.");
     type(container.querySelector('input[placeholder="acme.com"]') as HTMLInputElement, "acme.com");
     type(container.querySelector("textarea") as HTMLTextAreaElement, "Draft a reply.");
     flushSync(() => button(container, "Set it up").click());

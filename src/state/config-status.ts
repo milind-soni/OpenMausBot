@@ -87,8 +87,8 @@ export interface ConfigStatus {
   /** Per-call ceiling (minutes) for a bot's MCP tools. Absent from servers
    * older than the setting; read it with mcpCallTimeoutMinutes(). */
   mcp?: { callTimeoutMinutes: number };
-  /** Workspace defaults for new bots; absent effort = no level is sent. */
-  newBots?: { effort?: EffortLevel };
+  /** Workspace defaults for new bots; absent effort = no level is sent. `instanceId`: the AI someone chose for them. */
+  newBots?: { effort?: EffortLevel; instanceId?: string };
   /** The engines the server itself runs or gives out: the helper, and the saved model for new bots. Ids only. */
   reliedOnEngines?: string[];
   /** This Cloud is on the Starter plan, as the Admin last said; absent or false otherwise. */
@@ -165,6 +165,8 @@ export interface ConfigStatus {
     api?: "chat" | "decisions" | "systemone";
     /** The custom endpoint's base URL (the person's own setting, not a secret); custom only. */
     baseUrl?: string;
+    /** How hard a chat model thinks before it answers; `default` sends no level. Absent on an older server. */
+    reasoning?: "default" | "off" | "low" | "medium" | "high";
     configured: boolean;
     keySource?: "own" | "shared";
     sharedKey?: boolean;
@@ -224,7 +226,7 @@ export interface ConfigStatus {
   /** What a paired phone calls this computer; "" uses the default. */
   computerName?: string;
   /** Opt-in flags. Absent means off. */
-  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; teamLayout?: boolean; automationCanvas?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; suggestions?: import("../../shared/suggestion-level").SuggestionLevel };
+  features?: { skillAuthoring: boolean; skillReview?: boolean; skillReviewSteps?: number; showToolCalls?: boolean; browser?: boolean; sharedComputers?: boolean; claudeUserMcp?: boolean; continueAfterLimit?: boolean; skillsLibrary?: boolean; shareLearnedSkills?: "off" | "ask" | "auto"; roomMemoryCapture?: boolean; savedSteps?: boolean; savedStepsHere?: boolean; usbPhoneTakeover?: boolean; skillBurger?: boolean; threadTabs?: boolean; teamLayout?: boolean; automationCanvas?: boolean; roomFeed?: boolean; roomFeedSince?: number; suggestedReplies?: boolean; promotions?: boolean; suggestions?: import("../../shared/suggestion-level").SuggestionLevel; appWatch?: "off" | "on" };
   /** First-run progress: whether the welcome tour was finished and which
    * one-time hints were dismissed. Server-owned so it follows the workspace. */
   onboarding?: OnboardingStatus;
@@ -241,6 +243,8 @@ export interface ConfigStatus {
   cloudHome?: boolean;
   /** A shared hosted workspace. Absent on a single-owner install. */
   hostedWorkspace?: boolean;
+  /** Signed-in admin on a self-hosted server that exposes its own MausBot MCP link through the web UI. */
+  mcpLink?: boolean;
   /** A server of one person's own that can lend a routine their computer, when they tick it on the routine. Absent
    * everywhere else. */
   routineLending?: boolean;

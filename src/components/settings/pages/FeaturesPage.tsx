@@ -5,6 +5,7 @@ import { featureKnown, useFeature, type Feature } from "@/lib/use-feature";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { SettingRow, SettingsGroup, SettingsRows, Switch } from "../../SettingsPrimitives";
+import { AppWatchSetting } from "../AppWatchSetting";
 import { ExternalMemorySettings } from "../ExternalMemorySettings";
 import { SuggestionsSetting } from "../SuggestionsSetting";
 import { useSettingsShell } from "../settings-shell";
@@ -61,6 +62,7 @@ export function FeaturesPage() {
           <FeatureRow name="teamLayout" />
           <FeatureRow name="suggestedReplies" />
           <SuggestionsSetting />
+          <AppWatchSetting />
           {!ctx.teamLayout && <FeatureRow name="automationCanvas" />}
           {ctx.advanced && <FeatureRow name="skillsLibrary" />}
           {!ctx.teamLayout && <FeatureRow name="promotions" />}

@@ -32,6 +32,12 @@ export class DriverError extends Error {
   }
 }
 
+export class UnconfirmedInput extends DriverError {
+  constructor(action: "field edit" | "pointer press") {
+    super("timeout", `The browser did not confirm the ${action}. Check the page before retrying.`, { unanswered: true });
+  }
+}
+
 /** An error the browser answered a command with. */
 export class CdpProtocolError extends Error {
   readonly method: string;

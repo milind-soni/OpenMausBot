@@ -1,7 +1,7 @@
 // Per-agent isolated JSONL stores with cross-process directory locking and read-only migration from legacy flat stores.
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
   AgentOptions,
@@ -12,6 +12,7 @@ import type {
   LocalAgentStoreRunEvents,
   LocalAgentStoreRuns,
 } from "@cursor/sdk";
+import { isWindowsSharingRace, retryWindowsSharing, rmSyncWithRetry, sleep } from "./fs-retry.ts";
 
 export type GrokBuildStore = NonNullable<NonNullable<AgentOptions["local"]>["store"]>;
 export type JsonlStoreCtor = new (rootDir: string) => GrokBuildStore;
@@ -84,10 +85,6 @@ function parseLockRecord(raw: string): { pid: number; token: string } | null {
   }
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-}
-
 async function serializeInProcess<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const previous = inProcessLocks.get(key) ?? Promise.resolve();
   const current = previous.catch(() => {}).then(fn);
@@ -100,11 +97,6 @@ async function serializeInProcess<T>(key: string, fn: () => Promise<T>): Promise
   }
 }
 
-/** Windows refuses to open or create a name whose last handle is still closing; the holder is releasing it. */
-function isWindowsSharingRace(code: string | undefined): boolean {
-  return process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY");
-}
-
 function isStaleLock(raw: string, mtimeMs: number, unreadableStaleMs: number): boolean {
   if (Date.now() - mtimeMs > DEFAULT_HELD_STALE_MS) return true;
   const record = parseLockRecord(raw);
@@ -113,13 +105,27 @@ function isStaleLock(raw: string, mtimeMs: number, unreadableStaleMs: number): b
   return !isProcessAlive(record.pid);
 }
 
+async function readStaleLock(path: string, unreadableStaleMs: number): Promise<string | undefined> {
+  const [raw, { mtimeMs }] = await Promise.all([readFile(path, "utf8"), stat(path)]);
+  return isStaleLock(raw, mtimeMs, unreadableStaleMs) ? raw : undefined;
+}
+
+function lockDisappeared(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "ENOENT") return true;
+  if (isWindowsSharingRace(code)) return false;
+  throw error;
+}
+
 async function releaseOwnedLock(path: string, token: string): Promise<void> {
-  ownedLockTokens.delete(token);
   try {
-    const raw = await readFile(path, "utf8");
-    if (parseLockRecord(raw)?.token === token) await unlink(path);
+    await retryWindowsSharing(10, async () => {
+      const raw = await readFile(path, "utf8");
+      if (parseLockRecord(raw)?.token === token) await unlink(path);
+    });
   } catch {
-    // Ignore unlock errors so callers never mask the locked operation's outcome.
+  } finally {
+    ownedLockTokens.delete(token);
   }
 }
 
@@ -127,22 +133,30 @@ async function releaseOwnedLock(path: string, token: string): Promise<void> {
  * Serializes stale `.lock` removal behind a short-lived exclusive `.lock.reap` guard so two concurrent waiters
  * inspecting the same dead lock cannot have the second waiter unlink the first waiter's newly acquired live lock.
  */
-async function tryReclaimStaleLock(lockPath: string, reapPath: string, expectedRaw: string, unreadableStaleMs: number): Promise<boolean> {
+async function tryReclaimStaleLock(lockPath: string, reapPath: string, unreadableStaleMs: number): Promise<boolean> {
+  let expectedRaw: string | undefined;
+  try {
+    expectedRaw = await readStaleLock(lockPath, unreadableStaleMs);
+  } catch (error) {
+    return lockDisappeared(error);
+  }
+  if (expectedRaw === undefined) return false;
+
   const reapToken = `${process.pid}:reap:${randomUUID()}`;
   ownedLockTokens.add(reapToken);
   try {
     await writeFile(reapPath, JSON.stringify({ pid: process.pid, token: reapToken, at: Date.now() }), { flag: "wx", mode: 0o600 });
   } catch (error) {
     ownedLockTokens.delete(reapToken);
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (isWindowsSharingRace(code)) return false;
+    if (code !== "EEXIST") throw error;
     try {
-      const [reapRaw, { mtimeMs }] = await Promise.all([readFile(reapPath, "utf8"), stat(reapPath)]);
-      if (isStaleLock(reapRaw, mtimeMs, unreadableStaleMs)) {
-        const currentReapRaw = await readFile(reapPath, "utf8");
-        if (currentReapRaw === reapRaw) await unlink(reapPath);
-      }
+      const reapRaw = await readStaleLock(reapPath, unreadableStaleMs);
+      if (reapRaw !== undefined && await readFile(reapPath, "utf8") === reapRaw) await unlink(reapPath);
     } catch (inspectError) {
-      if ((inspectError as NodeJS.ErrnoException).code !== "ENOENT") throw inspectError;
+      const inspectCode = (inspectError as NodeJS.ErrnoException).code;
+      if (inspectCode !== "ENOENT" && !isWindowsSharingRace(inspectCode)) throw inspectError;
     }
     return false;
   }
@@ -153,8 +167,7 @@ async function tryReclaimStaleLock(lockPath: string, reapPath: string, expectedR
     await unlink(lockPath);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return true;
-    throw error;
+    return lockDisappeared(error);
   } finally {
     await releaseOwnedLock(reapPath, reapToken);
   }
@@ -185,27 +198,18 @@ export async function withDirectoryLock<T>(
       } catch (error) {
         ownedLockTokens.delete(token);
         const code = (error as NodeJS.ErrnoException).code;
+        let retryImmediately = false;
         if (code === "ENOENT") {
           await mkdir(resolvedDir, { recursive: true, mode: 0o700 });
-          continue;
-        }
-        if (code === "EEXIST") {
-          try {
-            const [raw, { mtimeMs }] = await Promise.all([readFile(lockPath, "utf8"), stat(lockPath)]);
-            if (isStaleLock(raw, mtimeMs, unreadableStaleMs) && await tryReclaimStaleLock(lockPath, reapPath, raw, unreadableStaleMs)) {
-              continue;
-            }
-          } catch (inspectError) {
-            const inspectCode = (inspectError as NodeJS.ErrnoException).code;
-            if (inspectCode === "ENOENT") continue;
-            if (!isWindowsSharingRace(inspectCode)) throw inspectError;
-          }
+          retryImmediately = true;
+        } else if (code === "EEXIST") {
+          retryImmediately = await tryReclaimStaleLock(lockPath, reapPath, unreadableStaleMs);
         } else if (!isWindowsSharingRace(code)) {
           throw error;
         }
 
+        if (!retryImmediately && Date.now() < deadline) await sleep(10 + Math.floor(Math.random() * 25));
         if (Date.now() >= deadline) throw new Error(`Timed out waiting for agent store lock in ${resolvedDir}`);
-        await sleep(10 + Math.floor(Math.random() * 25));
       }
     }
 
@@ -392,7 +396,7 @@ async function readOrCorrupt<T>(fn: () => Promise<T>): Promise<T> {
 
 /**
  * The SDK's `checkpoints.get` parses the whole shared file per blob, so an agent's blobs are copied in one pass over
- * `checkpoints.ndjson` in the SDK's own row shape (`@cursor/sdk` 1.5.3).
+ * `checkpoints.ndjson` in the SDK's own row shape (`@cursor/sdk` 1.7.0).
  */
 async function legacyCheckpointLines(legacyDir: string, agentId: string): Promise<string[]> {
   let raw: string;
@@ -467,6 +471,16 @@ async function copyLegacyAgent(
   await staging.agents.create({ agent: legacyDoc });
 }
 
+async function commitMigration(stagingDir: string, dir: string): Promise<void> {
+  await retryWindowsSharing(8, async () => {
+    try {
+      await rename(stagingDir, dir);
+    } catch (error) {
+      if (!existsSync(join(dir, "agents.ndjson"))) throw error;
+    }
+  });
+}
+
 /**
  * Prepares an isolated store before `Agent.resume(agentId, ...)`: lazily migrates an intact legacy record from `storeDir`
  * without touching the legacy files, and verifies `latestCheckpoint.rootBlobId` exists so corrupted sessions fail in
@@ -498,16 +512,15 @@ export async function prepareResumeStore(
       mkdirSync(byAgentRoot, { recursive: true, mode: 0o700 });
       const stagingDir = join(byAgentRoot, `.migrating-${agentDirKey(agentId)}-${process.pid}-${randomUUID().slice(0, 8)}`);
       mkdirSync(stagingDir, { recursive: true, mode: 0o700 });
-      const staging = new sdk.JsonlLocalAgentStore(stagingDir) as unknown as LocalAgentStore;
       try {
+        const staging = new sdk.JsonlLocalAgentStore(stagingDir) as unknown as LocalAgentStore;
         await copyLegacyAgent(legacy, storeDir, staging, stagingDir, legacyDoc);
-        try {
-          renameSync(stagingDir, dir);
-        } catch (renameError) {
-          if (!existsSync(join(dir, "agents.ndjson"))) throw renameError;
-        }
+        await commitMigration(stagingDir, dir);
       } finally {
-        rmSync(stagingDir, { recursive: true, force: true });
+        try {
+          rmSyncWithRetry(stagingDir, { recursive: true });
+        } catch {
+        }
       }
       doc = await readOrCorrupt(() => isolated.agents.get({ agentId }));
     }

@@ -255,9 +255,11 @@ export function createCloudSend(deps: {
   send(options?: { keys?: string[] | null; force?: string[]; reason?: string; final?: boolean; files?: boolean }): Promise<CloudSendOutcome>;
   /** `scope`: only the bots a move of some of them carries. `stopped`: the person stopped the move, so a check waiting for My Cloud ends now. */
   check(options?: { scope?: string; stopped?(): boolean; copy?: boolean }): Promise<CloudMoveCheck>;
-  /** Each automation a move carried ("routine:<id>", "call:<id>", "webhook:<id>", "app-event:<id>") and whether it was
+  /** Each automation a move carried ("routine:<id>", "call:<id>", "webhook:<id>", "app-event:<id>", "app-watch:<bot>") and whether it was
    * on here when it went. */
   switches(): Record<string, boolean>;
+  /** The same, and for each bot sent there what it began to watch there: what may come home. */
+  bringsHome(): Record<string, boolean>;
   forCopy(origin?: string | null): { off: Record<string, "you" | "removed">; sent: string[]; chats: Record<string, unknown>; moved: number };
   setItem(key: string, on: boolean): CloudSendSnapshot;
   dismiss(signature: string): CloudSendSnapshot;

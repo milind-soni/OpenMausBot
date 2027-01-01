@@ -52,7 +52,9 @@ export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { 
 /** "suggested-reply": the composer's next-line suggestion, only ever on the bot's own engine's smallest model. */
 /** "meeting-director": the one model that runs a live room meeting, on the room's own engine. */
 /** "suggestion": what a bot brings up unprompted. It reads private chats, so only the bot's own account and model. */
-export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director" | "suggestion";
+/** "app-watch": whether something in a connected app matters, and the message about it. Reads strangers' text and private chats: no tools,
+ * and only the bot's own account and model. */
+export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director" | "suggestion" | "app-watch";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "generateComparisonText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
@@ -131,10 +133,13 @@ function ownCall(job: SideJob, instance: SideJobInstance): TextCall | undefined 
   return call?.bind(instance);
 }
 
+/** Only ever on the bot's own account and chosen model: no smaller model, no helper. */
+const OWN_MODEL_ONLY: ReadonlySet<SideJob> = new Set(["meeting-route", "meeting-director", "suggestion", "app-watch"]);
+
 /** A turn or a person is waiting on these, or the caller already holds a slot. */
 const NEVER_QUEUED: ReadonlySet<SideJob> = new Set(["compaction", "representative", "status-reply", "thread-title", "side-question", "meeting-route", "meeting-director"]);
-/** A person sees these soon (a new bot's suggestions card): they wait ahead of memory upkeep and skill review. */
-const SEEN_SOON: ReadonlySet<SideJob> = new Set(["chat-feedback", "setup-suggestions", "quick-actions", "skill-burger", "suggested-reply"]);
+/** A person sees these soon (a new bot's suggestions card, a mail that matters): they wait ahead of memory upkeep and skill review. */
+const SEEN_SOON: ReadonlySet<SideJob> = new Set(["chat-feedback", "setup-suggestions", "quick-actions", "skill-burger", "suggested-reply", "app-watch"]);
 
 function memoryModelFailure(error: unknown): MemoryModelFailure {
   if (error instanceof DOMException && error.name === "TimeoutError") return "timeout";
@@ -193,7 +198,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || job === "meeting-route" || job === "meeting-director" || job === "suggestion" ? bot.id : undefined;
+      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || OWN_MODEL_ONLY.has(job) ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
       const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
@@ -387,7 +392,7 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       };
     }
     if (job === "suggested-reply") return lightText(bot, own, trigger);
-    if (job === "meeting-route" || job === "meeting-director" || job === "suggestion") {
+    if (OWN_MODEL_ONLY.has(job)) {
       const selected = ownModelSelection(bot, own);
       const call = ownCall(job, own);
       if (!selected || !call) return null;

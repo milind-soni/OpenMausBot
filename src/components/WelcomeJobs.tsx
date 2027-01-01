@@ -10,6 +10,8 @@ import { useStoreSelector } from "@/state/store-select";
 import { goals, goalTeam, type Goal } from "@/lib/goal-roles";
 
 type Starter = { id: string; icon: LucideIcon; title: LocaleKey; hint: LocaleKey; start: LocaleKey; files?: boolean };
+/** A card as it is drawn, its words read. One the bot's owner wrote is plain text; its start goes into the message box with a space after it, for the person to finish. */
+type ShownStarter = { id: string; icon: LucideIcon; title: string; hint: string; start: string; files?: boolean; own?: true };
 const comparison: Starter = {
   id: "compare", icon: Images, title: "chat.welcome.compare", hint: "chat.welcome.compareHint", start: "chat.welcome.compareStart", files: true,
 };
@@ -22,7 +24,14 @@ const notes: Starter = {
 const computer: Starter = {
   id: "computer", icon: FolderOpen, title: "chat.welcome.downloads", hint: "chat.welcome.downloadsHint", start: "chat.welcome.downloadsStart",
 };
-const startText = (starter: Starter) => t(starter.start) + (starter === notes ? "\n\n" : "");
+const read = (starter: Starter): ShownStarter => ({ ...starter, title: t(starter.title), hint: t(starter.hint), start: t(starter.start) });
+const startText = (starter: ShownStarter) => starter.start + (starter.id === "notes" ? "\n\n" : starter.own ? " " : "");
+
+/** The cards the bot's owner wrote for it: one with no title or no start is left out, and four at most, as the server takes them. */
+function ownCards(starters: Bot["starters"]): ShownStarter[] {
+  return (starters ?? []).filter((starter) => starter.title.trim() && starter.start.trim()).slice(0, 4)
+    .map((starter, index) => ({ id: `own-${index}`, icon: MessagesSquare, title: starter.title, hint: starter.hint ?? "", start: starter.start, own: true }));
+}
 
 const goalIcons = {
   business: [LayoutDashboard, Route, Mail, MessagesSquare],
@@ -50,8 +59,9 @@ export function WelcomeJobs({ bot, hasComputer, intro = false }: { bot: Bot; has
   const compare: Starter = screenshots ? comparison : {
     ...comparison, icon: ReceiptText, title: "chat.welcome.compareText", hint: "chat.welcome.compareTextHint", files: false,
   };
-  const starters = (!intro && specialistTasks(bot)) || [compare, ...(files ? [duplicates] : []), notes, ...(hasComputer ? [computer] : [])];
-  const start = (event: MouseEvent<HTMLButtonElement>, starter: Starter) => {
+  const own = intro ? [] : ownCards(bot.starters);
+  const starters: ShownStarter[] = own.length ? own : ((!intro && specialistTasks(bot)) || [compare, ...(files ? [duplicates] : []), notes, ...(hasComputer ? [computer] : [])]).map(read);
+  const start = (event: MouseEvent<HTMLButtonElement>, starter: ShownStarter) => {
     const composer = event.currentTarget.closest("main")?.querySelector('[data-tour="composer"]');
     const field = composer?.querySelector("textarea");
     if (!field || field.disabled) return;
@@ -67,7 +77,7 @@ export function WelcomeJobs({ bot, hasComputer, intro = false }: { bot: Bot; has
   return (
     <div className="@container flex w-full min-w-0 flex-col gap-2">
       {intro ? (
-        <button type="button" data-starter={compare.id} className="ui-button self-start" onClick={(event) => start(event, compare)}>
+        <button type="button" data-starter={compare.id} className="ui-button self-start" onClick={(event) => start(event, read(compare))}>
           <compare.icon size={16} aria-hidden="true" />
           {t(compare.title)}
         </button>
@@ -79,8 +89,8 @@ export function WelcomeJobs({ bot, hasComputer, intro = false }: { bot: Bot; has
                 className="group/starter flex min-w-0 items-start gap-3 rounded-xl border border-hairline bg-menu px-4 py-3 text-start transition-colors hover:border-ink/30 hover:bg-ink/[0.03] active:bg-ink/[0.06] focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none">
                 <starter.icon size={16} aria-hidden="true" className="mt-0.5 shrink-0 text-ink-secondary" />
                 <span className="min-w-0">
-                  <span className="block text-[14px] font-medium leading-5 text-ink">{t(starter.title)}</span>
-                  <span className="mt-1 block text-[13px] leading-[18px] text-ink-secondary">{t(starter.hint)}</span>
+                  <span className="block text-[14px] font-medium leading-5 text-ink">{starter.title}</span>
+                  {starter.hint && <span className="mt-1 block text-[13px] leading-[18px] text-ink-secondary">{starter.hint}</span>}
                 </span>
               </button>
             </li>

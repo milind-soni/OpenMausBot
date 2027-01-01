@@ -93,6 +93,40 @@ routines:
     expect(team.warnings).toEqual([]);
   });
 
+  it("reads a bot's cards, its own or the defaults', tidied, and leaves them alone once one had a key taken out", () => {
+    const team = loadTeamFile(file(`version: 1
+defaults:
+  computer: off
+  starters: [{ title: "What's pending?", hint: The task list, start: "What's pending?" }]
+bots:
+  - name: Chief
+  - name: Doer
+    starters:
+      - { title: " Show the list ", start: "Show the list " }
+      - { title: "Do task number", start: "Do task number" }
+  - name: Quiet
+    starters: []
+  - name: Redacted
+    starters: [{ title: "Check", start: "Check «redacted 12 chars» now" }]
+`));
+    expect(team.bots.map((bot) => bot.starters)).toEqual([
+      [{ title: "What's pending?", hint: "The task list", start: "What's pending?" }],
+      [{ title: "Show the list", start: "Show the list" }, { title: "Do task number", start: "Do task number" }],
+      [],
+      undefined,
+    ]);
+    expect(team.warnings).toEqual(['bot "Redacted": a card has a secret taken out («redacted …»), so its cards are left as they are']);
+  });
+
+  it("refuses a card that cannot be held, naming where it is", () => {
+    const cards = (starters: string) => refused(`version: 1\nbots:\n  - name: Chief\n    starters: ${starters}\n`);
+    expect(cards('[{ title: One, start: Go, text: old }]')).toMatchObject({ message: expect.stringMatching(/: bots\[0\]\.starters\[0\]: unknown field "text"$/), exitCode: 2 });
+    expect(cards('[{ title: One }, { title: Two, start: Go }, { title: Three, start: Go }, { title: Four, start: Go }, { title: Five, start: Go }]'))
+      .toMatchObject({ message: expect.stringMatching(/: bots\[0\]\.starters: a bot brings at most 4 cards$/), exitCode: 2 });
+    expect(cards('[{ title: "Two\\nlines", start: Go }]')).toMatchObject({ message: expect.stringMatching(/: bots\[0\]\.starters\[0\]\.title: a starter's title must fit on one line$/), exitCode: 2 });
+    expect(cards('"card"')).toMatchObject({ message: expect.stringMatching(/: bots\[0\]\.starters: /), exitCode: 2 });
+  });
+
   it("reads a working folder by the rules of the system it is written for, never this computer's", () => {
     // Applied from a Windows laptop to a Linux sandbox, or the other way: the folder is the server's.
     const team = loadTeamFile(file(JSON.stringify({ version: 1, bots: [

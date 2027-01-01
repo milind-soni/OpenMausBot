@@ -42,7 +42,7 @@ export function appStatusParts(trigger: AppTrigger, hasRun: boolean): string[] {
   return parts;
 }
 
-/** The chat card's line before the first run: "Checks every 15 minutes · waiting for the first email". */
+/** The chat card's line before the first run: "Can take up to 15 minutes · waiting for the first email". */
 export function appWaitingLine(trigger: AppTrigger): string {
   const line = appStatusParts(trigger, false).join(" · ");
   return line.charAt(0).toLocaleUpperCase() + line.slice(1);

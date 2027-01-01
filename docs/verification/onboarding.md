@@ -65,6 +65,10 @@ While a bot on the person's own computer has no AI, a line above its message box
 once the server gives the bot an AI. MausBot's unanswered intro offers the same itself, so the line waits for the first
 message there.
 
+A new bot never moves off the AI saved for new bots by itself. While that AI is signed out or not ready, the line names
+it and offers its sign-in or setup, and **Use … for …** when another AI is ready. Pressing that moves this bot only; the
+saved default stays. The refused send says the same, so the terminal and the phone get it too.
+
 ## Organization row, hosted beats and member note (Sep 23 2026)
 
 What each first-run surface depends on, and how it was checked:

@@ -1,7 +1,8 @@
 import { SUGGESTION_LEVELS } from "../../shared/suggestion-level.ts";
+import { isRealTime } from "../ai-answer.ts";
 import { zonedInstant } from "../host/check-back-time.ts";
 import { validZone } from "../host/check-plan.ts";
-import { isRealTime, localTime } from "./prompts.ts";
+import { localTime } from "./prompts.ts";
 import type { SuggestionRow, SuggestionState } from "./state.ts";
 import type { SuggestionLevel } from "./types.ts";
 
@@ -21,13 +22,13 @@ const MISSES_A_STEP = 3;
 const ROOM: Record<SuggestionLevel, number> = { off: 0, fewer: 2, normal: 1, more: 3 };
 
 /** A full hour of the person's clock, `days` after the local day `at` falls on. */
-function clock(at: number, days: number, hour: number, zone: string | undefined): number {
+export function clock(at: number, days: number, hour: number, zone: string | undefined): number {
   const [year, month, day] = localTime(zone)(at).date.split("-").map(Number) as [number, number, number];
   return zonedInstant({ year, month, day: day + days, hour, minute: 0 }, validZone(zone) ?? "UTC");
 }
 
 /** `at`, or the next 9:00 when it is outside the hours. */
-function withinHours(at: number, zone: string | undefined): number {
+export function withinHours(at: number, zone: string | undefined): number {
   const { time } = localTime(zone)(at);
   return time < OPENS ? clock(at, 0, 9, zone) : time >= CLOSES ? clock(at, 1, 9, zone) : at;
 }

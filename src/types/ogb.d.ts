@@ -406,6 +406,8 @@ const __APP_VERSION__: string;
         enable(): Promise<LinuxLocalControlStatus>;
         disable(): Promise<LinuxLocalControlStatus>;
         retry(): Promise<LinuxLocalControlStatus>;
+        permissionPrompts?(): Promise<{ disabled: boolean }>;
+        setPermissionPromptsDisabled?(disabled: boolean): Promise<{ disabled: boolean }>;
       };
       /** Arms one user-initiated display capture request from this frame. */
       beginScreenPreviewIntent(): boolean;

@@ -741,6 +741,8 @@ services:
       OMB_MAX_WORKSPACE_BOTS:
       # "service": programs on this server, bots' commands and this server's own openmausbot command included, must sign in.
       OMB_LOOPBACK_TRUST:
+      # Hardware GPU acceleration for the new Chrome engine ("auto", "gl", "vulkan", or empty/off).
+      OMB_BROWSER_GPU:
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
       interval: 30s

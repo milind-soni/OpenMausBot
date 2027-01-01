@@ -41,9 +41,9 @@ describe("an app-event automation in plain words", () => {
     expect(automationSentence(hook!, "Scout")).toBe("When your sales form sends something, Scout drafts a follow-up");
   });
 
-  it("says it checks every 15 minutes and waits for the first email, then shows the last run", () => {
-    expect(statusLine(automation(), NOW)).toBe("On · checks every 15 minutes · waiting for the first email");
-    expect(statusLine(automation({ lastEventAt: NOW - 60_000 }, [run("completed", NOW - 60_000)]), NOW)).toMatch(/^On · last ran today .+ · checks every 15 minutes$/);
+  it("says it can take up to 15 minutes and waits for the first email, then shows the last run", () => {
+    expect(statusLine(automation(), NOW)).toBe("On · can take up to 15 minutes · waiting for the first email");
+    expect(statusLine(automation({ lastEventAt: NOW - 60_000 }, [run("completed", NOW - 60_000)]), NOW)).toMatch(/^On · last ran today .+ · can take up to 15 minutes$/);
     expect(statusLine(automation({ delivery: "instant", event: "SLACK_X" }), NOW)).toBe("On · waiting for the first one");
   });
 

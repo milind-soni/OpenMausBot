@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { ControlPlaneError } from "./control-plane-client.mjs";
+import { ControlPlaneError, createControlPlaneClient } from "./control-plane-client.mjs";
 import {
   COMPANION_ACCOUNT_CLEANUP_PENDING_FIELD,
   COMPANION_ACCOUNT_EMAIL_FIELD,
@@ -198,6 +198,78 @@ describe("Companion account service", () => {
 
     await expect(service.state()).resolves.toMatchObject({ available: false });
     await expect(service.state()).resolves.toEqual({ available: true, status: "signed-out" });
+  });
+
+  describe("when the service answers, but only after the health check's limit", () => {
+    const answer = (body, headers) => new Response(JSON.stringify(body), { headers });
+    const ANSWERS = {
+      "/api/auth/email-otp/send-verification-otp": () => answer({ success: true }),
+      "/api/auth/sign-in/email-otp": () => answer({ user: { id: "user-1", email: "ada@example.com" } }, { "set-auth-token": ACCOUNT_TOKEN }),
+      "/v1/installations/self": () => answer({ installation: { id: INSTALLATION_ID, clientInstanceId: UUID } }),
+      "/v1/installations": () => answer({ installations: [], installation: { id: INSTALLATION_ID, clientInstanceId: UUID }, credential: INSTALLATION_CREDENTIAL }),
+      "/v1/installations/self/endpoint": () => answer({ endpoint: { url: ENDPOINT }, connectorToken: CONNECTOR_TOKEN }),
+    };
+    /** The real client: every health check runs out of time, and `silent` paths do too while they are listed. */
+    const slowService = () => {
+      const silent = new Set(["/healthz"]);
+      const asked = [];
+      const client = createControlPlaneClient({
+        baseURL: "https://accounts.openmausbot.com",
+        timeoutSignal: () => new AbortController().signal,
+        fetchImpl: async (url, init) => {
+          const { pathname } = new URL(url);
+          asked.push(pathname);
+          if (!silent.has(pathname)) return ANSWERS[pathname]();
+          Object.defineProperty(init.signal, "aborted", { value: true });
+          throw init.signal.reason;
+        },
+      });
+      return { client, silent, asked };
+    };
+
+    it("still offers the sign-in, sends the code and accepts it", async () => {
+      const { client } = slowService();
+      const { service } = serviceFixture({ client });
+
+      await expect(service.state()).resolves.toEqual({ available: true, status: "signed-out" });
+      await expect(service.requestCode("ada@example.com")).resolves.toEqual({ available: true, status: "signed-out", email: "ada@example.com" });
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "ready", endpoint: ENDPOINT });
+    });
+
+    it("accepts the same code again after a check of it ran out of time, without a new email", async () => {
+      const verify = "/api/auth/sign-in/email-otp";
+      const { client, silent, asked } = slowService();
+      silent.add(verify);
+      const { service } = serviceFixture({ client });
+
+      await expect(service.verifyCode("ada@example.com", "12345678")).rejects.toThrow("could not reach its secure connection service");
+      await expect(service.state()).resolves.toMatchObject({ available: true, status: "signed-out", email: "ada@example.com" });
+      silent.delete(verify);
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "ready" });
+      expect(asked).not.toContain("/api/auth/email-otp/send-verification-otp");
+    });
+
+    it("tries a timed-out address again soon, once, then waits as long as for a service that is down", async () => {
+      const { client, silent } = slowService();
+      silent.add("/v1/installations/self/endpoint");
+      const timers = manualTimers();
+      const { service } = serviceFixture({
+        client,
+        autoRecover: true,
+        random: () => 0.5,
+        setTimer: timers.setTimer,
+        clearTimer: timers.clearTimer,
+      });
+
+      await expect(service.verifyCode("ada@example.com", "12345678")).resolves.toMatchObject({ status: "error", problem: "unreachable" });
+      expect(timers.delays()).toEqual([60_000]);
+      timers.fire();
+      await vi.waitFor(() => expect(timers.delays()).toEqual([20 * 60_000]));
+      silent.delete("/v1/installations/self/endpoint");
+      timers.fire();
+      await vi.waitFor(async () => expect(await service.state()).toMatchObject({ status: "ready", endpoint: ENDPOINT }));
+      expect(timers.delays()).toEqual([]);
+    });
   });
 
   it("shows a specific rate-limit message instead of the generic secure-access error", async () => {

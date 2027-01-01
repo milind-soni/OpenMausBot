@@ -36,6 +36,8 @@ export interface ConnectorRouteDeps {
   /** Whether work may start here now with nobody asking for it. */
   mayCarryOn(): boolean;
   routineHoldsConnections(change: "added" | "removed"): void;
+  /** One account of an app was removed here, or all of them. */
+  accountsRemoved(app: string, accountId?: string): void;
   connectionHealth: {
     added(kind: "app", slug: string, email: string | null): boolean;
     removed(kind: "app", slug: string): void;
@@ -159,6 +161,7 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       const own = await deps.settingsApps.remove(auth, m[1]!);
       if (own) return json(res, own.status, own.body);
       const removed = await composio.removeAccount(cfg, m[1]!, m[2]!);
+      deps.accountsRemoved(m[1]!, m[2]!);
       deps.routineHoldsConnections("removed");
       return json(res, 200, removed);
     }
@@ -167,6 +170,7 @@ export function createConnectorRoutes(deps: ConnectorRouteDeps): RouteHandler {
       const own = await deps.settingsApps.remove(auth, m[1]!);
       if (own) return json(res, own.status, own.body);
       const removed = await composio.removeService(cfg, m[1]!);
+      deps.accountsRemoved(m[1]!);
       deps.routineHoldsConnections("removed");
       deps.connectionHealth.removed("app", m[1]!);
       deps.record?.(auth, { category: "config", action: "app.remove", target: { kind: "app", id: m[1]! } });

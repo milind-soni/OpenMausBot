@@ -10,7 +10,7 @@ import { boatCreateRecoverySnapshot, retireDeletedBoatCreate } from "../boat-cre
 import { boatDeletionSnapshot } from "../boat-delete-journal.ts";
 import { newlyChoosesOwnChrome, OWN_CHROME_REFUSAL } from "../bot-browser-profile.ts";
 import { browserEngineStatus, browserSessionId } from "../browser-engine.ts";
-import { botBrowser, browserEngineKind } from "../browser/config.ts";
+import { botBrowser, browserEngineKind, browserGpuMode } from "../browser/config.ts";
 import type { BrowserCleanupCoordinator, BrowserCleanupRequest } from "../browser-lifecycle-cleanup.ts";
 import { finalizeBrowserCleanupMutation, requireBrowserCleanupAcknowledged } from "../browser-lifecycle-cleanup.ts";
 import type { BrowserLive } from "../browser-live.ts";
@@ -121,6 +121,8 @@ export interface ConfigRouteDeps {
   configStatus(): ConfigStatus;
   /** A save named `features.suggestions`, from the desktop, a phone or a bot. */
   suggestionsSaved(): void;
+  /** The same for `features.appWatch`: off stops every read, trigger and alert at once. */
+  appWatchSaved(): void;
   /** A page read the server's settings: it is open, for the daily check-in. */
   opened?(): void;
   /** What this caller is shown: a client sees configured-or-not only; on a Team Cloud the profile is the caller's own. */
@@ -278,8 +280,10 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
         }
       }
       const disablingBuiltInBrowser = patch.features?.browser === false && builtInBrowserEnabled(cfg);
+      const nextBrowserGpu = patch.browserEngine?.gpu === null ? browserGpuMode({}) : patch.browserEngine?.gpu;
       const switchingBrowserEngine = (patch.browserEngine?.engine !== undefined && patch.browserEngine.engine !== browserEngineKind(cfg))
-        || (patch.browserEngine?.browser !== undefined && patch.browserEngine.browser !== botBrowser(cfg));
+        || (patch.browserEngine?.browser !== undefined && patch.browserEngine.browser !== botBrowser(cfg))
+        || (nextBrowserGpu !== undefined && nextBrowserGpu !== browserGpuMode(cfg));
       // A profile newly set to My Chrome (MausBot) where it can't work would only fail on each turn: refused here instead.
       const mausbotNow = (patch.browserProfiles ?? []).find((profile) => profile.browser === "mausbot" && cfg.browserProfiles?.find((current) => current.id === profile.id)?.browser !== "mausbot");
       if (mausbotNow && deps.mausbotAvailable?.() !== true) {
@@ -750,6 +754,7 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       localVmModeChanged?.();
       postiz?.configSaved(patch);
       if (patch.features?.suggestions !== undefined) deps.suggestionsSaved();
+      if (patch.features?.appWatch !== undefined) deps.appWatchSaved();
       composioSaved?.();
       // A saved key reaches an engine through the environment its status read uses, often with no reload.
       if (patchMayChangeEngineStatus(patch)) registry.forgetSnapshots();
