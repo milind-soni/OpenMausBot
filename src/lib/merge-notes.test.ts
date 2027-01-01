@@ -14,6 +14,7 @@ describe("mergeNotes", () => {
     ["keeps a side's order around a line both added", "- a\n", "- a\n- first\n- x\n", "- a\n- x\n- last\n", "- a\n- first\n- x\n- last\n"],
     ["starts from an empty file", "", "- mine\n", "- bot\n", "- bot\n- mine\n"],
     ["keeps the bot's new line in notes the person cleared", "- a\n", "", "- a\n- bot\n", "- bot\n"],
+    ["matches lines of a file with Windows line endings", "- a\r\n- b\r\n", "- a\n- b\n- mine\n", "- a\r\n- b changed\r\n", "- a\n- b changed\n- mine\n"],
   ])("%s", (_name, base, mine, theirs, merged) => {
     expect(mergeNotes(base, mine, theirs).text).toBe(merged);
   });

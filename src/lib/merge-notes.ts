@@ -1,4 +1,4 @@
-const linesOf = (text: string): string[] => (text === "" ? [] : text.replace(/\n$/, "").split("\n"));
+const linesOf = (text: string): string[] => (text === "" ? [] : text.replace(/\r?\n$/, "").split(/\r?\n/));
 
 /** For each line of `base`, the line of `next` that is still the same one, or -1. */
 function keptLines(base: readonly string[], next: readonly string[]): number[] {
