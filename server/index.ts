@@ -260,7 +260,7 @@ import {
   queueSteeredMessage, noteQueuedMessage,
   restoreSteeredMessages,
 } from "./steer-queue.ts"; import { createDoneNotice } from "./done-notice.ts";
-import { cancelMeetingLines, channelQueueRecoveryPending, reportedQueueFailure, restoreChannelMessages, type ChannelQueueItem } from "./channel-queue.ts"; import { createRoomQueueDrain, pendingRoomReplies } from "./host/room-queue-drain.ts";
+import { cancelMeetingLines, channelQueueRecoveryPending, reportedQueueFailure, restoreChannelMessages, type ChannelQueueItem } from "./channel-queue.ts"; import { createRoomQueueDrain, createRoomReplyJournal, pendingRoomReplies } from "./host/room-queue-drain.ts";
 import { createMeetingHost, type MeetingPlanner } from "./meeting-host.ts"; import { meetingTurnNote } from "./meeting-turn.ts"; import { meetingOpenItems, meetingOpenItemsPrompt } from "./meeting-open-items.ts"; import { MEETING_REFUSAL } from "./meeting-fence.ts"; import { meetingItemSources } from "./host/meeting-item-sources.ts"; import { copyRoomPick, pointedResponders, roomPickBots, takeRoomPick, undeliveredPickBots, type RoomPick } from "./room-pointed.ts";
 import {
   directSendKey, sendFingerprint,
@@ -3440,6 +3440,7 @@ type GroupTurnOperation = {
 
 // Wider than busyBotId (setup and queued responders too), so polling clients never mistake a handoff for completion.
 const groupTurnOperations = new Map<string, Set<GroupTurnOperation>>();
+const roomReplyJournal = createRoomReplyJournal();
 const groupSpeakers = new Map<string, RoomSpeaker>();
 const roomSetupEngines = createRoomSetupEngines();
 const roomSpeakers = createRoomSpeakers({
@@ -4344,6 +4345,7 @@ function cancelGroupTurnOperations(
     coordinator.cancelRoom(groupId, threadId);
   }
   roomMemberLock.releaseThread(threadId);
+  if (!companyShutdown) roomReplyJournal.cancel(threadId);
   for (const operation of groupTurnOperations.get(groupId) ?? []) {
     if (operation.threadId !== threadId) continue;
     operation.cancelled = true;
@@ -10507,14 +10509,12 @@ function startGroupTurn(
       apply: (next) => { store.retitleGroupTask(groupId, threadId, title, next); } });
   }
 
-  const operation = beginGroupTurnOperation(
-    groupId,
-    threadId,
-    goalCoordinator || autoRoute || meetingLine?.route ? [] : responders.map((responder) => responder.id),
-  );
+  const initialBots = goalCoordinator || autoRoute || meetingLine?.route ? [] : responders.map((responder) => responder.id);
+  const operation = beginGroupTurnOperation(groupId, threadId, initialBots);
+  const passPlan = queuedGroup?.[0]?.roomResume?.round ?? (single ? 1 : roomTurnsPerMember(group));
   operation.roomSourceId = message.id;
   if (drainOnStopEnabled() && channelMode === "chat" && !meetingId && !options.scheduled && !options.routineRunId) {
-    operation.pendingReplies = pendingRoomReplies(groupId, threadId, message, text, autoRoute ? undefined : responders, options);
+    operation.pendingReplies = pendingRoomReplies(groupId, threadId, message, text, autoRoute ? undefined : responders, options, passPlan);
   }
   if (options.routineRunId) operation.routineRunId = options.routineRunId; if (meetingId) { operation.meeting = routableMembers.filter(m => !m.home).map(m => m.name); }
   // Only a person's own chat line; cloudHomeLendingRefusal still proves it is the owner's.
@@ -10583,7 +10583,13 @@ function startGroupTurn(
       if (!single && !group.dm && !CLOUD_TEAM && operation.personStarted && message.origin === "client" && !message.fromApp && group.memberIds.length === 2 && round.every(m => !m.home)) {
         operation.batches = roomBatchHandoff(text, round.map(m => m.id), group.turnsPerMember);
       }
-      let spoken = new Set<string>(); const passes = roomRoundPasses(round, single ? 1 : roomTurnsPerMember(store.group(groupId)), (next) => { spoken = next; if (round.length > 1) operation.line = { pending: round.map(responder => responder.id) }; advanceLine(undefined); });
+      let spoken = new Set<string>();
+      const passes = roomRoundPasses(round, passPlan, (next, pass) => {
+        operation.pendingReplies?.beginPass(pass);
+        spoken = next;
+        if (round.length > 1) operation.line = { pending: round.map(responder => responder.id) };
+        advanceLine(undefined);
+      });
       const skillAuthoringClaim = { claimed: false };
       if (round.length > 1) operation.line = { pending: round.map(responder => responder.id) };
       const advanceLine = (current: string | undefined) => {
@@ -10605,12 +10611,7 @@ function startGroupTurn(
         let proceed: boolean;
         try {
           proceed = await runGroupMemberTurn(
-            groupId,
-            threadId,
-            responder.id,
-            0,
-            spoken,
-            undefined,
+            groupId, threadId, responder.id, 0, spoken, undefined,
             options.routineRunId ? (error) => { operation.routineFailure = error; operation.routineFailedBot = groupSpeakers.get(threadId)?.botId ?? responder.id; } : undefined,
             () => operation.cancelled,
             () => groupProviderHandshakeStarted(operation),
@@ -10622,8 +10623,8 @@ function startGroupTurn(
         } finally {
           if (stamp && routedRoomReplies.get(threadId) === stamp) routedRoomReplies.delete(threadId);
         }
-        operation.pendingReplies?.dispatched(responder.id);
         if (!proceed) break;
+        operation.pendingReplies?.dispatched(responder.id);
       }
       if (!operation.cancelled) speaking?.after?.();
       if (options.routineRunId && !ran && !operation.cancelled && !operation.routineFailure) operation.routineFailure = "The scheduled message reached no responder: every bot it addresses stayed busy or was unavailable.";
@@ -11840,7 +11841,7 @@ ROUTES.push(createChannelRoutes({ admitSpeech: speechRegistration?.admitSpeech, 
   groupWithThread,
   updateChannel,
   groupIsWorking,
-  groupThreadIsWorking, draining: drainOnStop.draining,
+  groupThreadIsWorking, draining: drainOnStop.draining, savedRoomReplyThreads: roomReplyJournal.threads,
   readCursor,
   pageSize,
   messagePage,
@@ -14213,7 +14214,7 @@ drainPause = () => {
   routines?.stop(); calendarCalls?.stop(); botWaits.stop(); checkBacks.stop(); teamBoard.stop(); proactive.stop();
   for (const operations of groupTurnOperations.values()) for (const op of operations) {
     if (op.cancelled || !op.pendingReplies) continue;
-    try { op.pendingReplies.save(op.queuedQueueIds, op.pick); }
+    try { roomReplyJournal.save(op.pendingReplies, op.queuedQueueIds, op.pick); }
     catch (error) { console.warn("Could not save pending room replies", error); }
   }
 };

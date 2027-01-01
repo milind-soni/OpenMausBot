@@ -12,26 +12,65 @@ import type { Message, Store } from "../store.ts";
 import { queuedTurnTrigger, type UsageTrigger } from "../usage-ledger.ts";
 import type { MeetingState } from "../room-meetings.ts";
 import type { RoomPick } from "../room-pointed.ts";
+import type { RoomRoundProgress } from "../room-round-turns.ts";
 
 export function pendingRoomReplies(groupId: string, threadId: string, message: Message, text: string,
-  responders: readonly { id: string }[] | undefined, options: { trigger?: UsageTrigger; mentions?: string[]; widgetBotId?: string }) {
-  let pending = responders && new Set(responders.map((bot) => bot.id));
+  responders: readonly { id: string }[] | undefined, options: { trigger?: UsageTrigger; mentions?: string[]; widgetBotId?: string },
+  plan: number | RoomRoundProgress = 1) {
+  const turns = typeof plan === "number" ? plan : plan.turns;
+  let pass = typeof plan === "number" ? 1 : plan.pass;
+  const dispatched = new Set<string>(typeof plan === "number" ? [] : plan.dispatched);
+  let roster = responders?.map((bot) => bot.id);
   return {
-    routed(bots: readonly { id: string }[]) { pending = new Set(bots.map((bot) => bot.id)); },
-    dispatched(botId: string) { pending?.delete(botId); },
+    routed(bots: readonly { id: string }[]) { roster = bots.map((bot) => bot.id); },
+    beginPass(next: number) {
+      if (next !== pass) dispatched.clear();
+      pass = next;
+    },
+    dispatched(botId: string) { dispatched.add(botId); },
     save(queueIds?: string[], pick?: RoomPick) {
-      if (pending?.size === 0) return;
-      const blocks = Object.entries(pick?.blocks ?? {}).filter(([id]) => !pending || pending.has(id));
+      const pending = roster?.filter((id) => !dispatched.has(id));
+      if (roster?.length === 0 || (pass === turns && pending?.length === 0)) return;
+      const blocks = Object.entries(pick?.blocks ?? {}).filter(([id]) => !pending || pending.includes(id));
       const payload: ChannelQueueItem = {
         id: newId(), text, queuedAt: Date.now(), mode: "chat", sender: message.sender,
         replyToId: message.replyToId, trigger: options.trigger, mentions: options.mentions,
         widgetBotId: options.widgetBotId, widgetPress: message.widgetPress,
         ...(pick && blocks.length ? { pointed: { refs: pick.refs, blocks: Object.fromEntries(blocks) } } : {}),
         ...(message.via === "api" ? { via: "api" } : {}),
-        roomResume: { messageId: message.id, queueIds, responderIds: pending && [...pending] },
+        roomResume: {
+          messageId: message.id, queueIds, responderIds: turns > 1 ? roster : pending,
+          ...(turns > 1 ? { round: { turns, pass, dispatched: [...dispatched] } } : {}),
+        },
       };
       saveChatFollowup({ id: payload.id, kind: "channel", ownerId: groupId, threadId, payload });
       if (pick) for (const [id] of blocks) delete pick.blocks[id];
+      return { groupId, threadId, id: payload.id };
+    },
+  };
+}
+
+export function createRoomReplyJournal() {
+  const saved = new Map<string, { groupId: string; ids: string[] }>();
+  return {
+    save(replies: ReturnType<typeof pendingRoomReplies>, queueIds?: string[], pick?: RoomPick) {
+      const row = replies.save(queueIds, pick);
+      if (!row) return;
+      const entry = saved.get(row.threadId);
+      saved.set(row.threadId, { groupId: row.groupId, ids: [...entry?.ids ?? [], row.id] });
+    },
+    threads(groupId: string): string[] {
+      return [...saved.entries()].filter(([, entry]) => entry.groupId === groupId).map(([threadId]) => threadId);
+    },
+    cancel(threadId: string) {
+      const entry = saved.get(threadId);
+      if (!entry) return;
+      try {
+        settleChatFollowups(entry.ids, null);
+        saved.delete(threadId);
+      } catch (error) {
+        console.warn("Could not retire saved room replies", error);
+      }
     },
   };
 }
