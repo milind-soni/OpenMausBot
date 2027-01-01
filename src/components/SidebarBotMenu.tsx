@@ -96,8 +96,8 @@ export function BotContextMenu({
   const store = useStoreRef();
   const dispatch = useStoreDispatch();
   const { capabilities } = useDesktopCapabilities();
-  const { bot, deleting, engine, visibleBotCount, selectedIsBot, config } = useStoreSelector((state) => {
-    if (!shown) return { bot: undefined, deleting: false, engine: undefined, visibleBotCount: 0, selectedIsBot: false, config: undefined };
+  const { bot, deleting, engine, visibleBotCount, selectedIsBot, onScreen, config } = useStoreSelector((state) => {
+    if (!shown) return { bot: undefined, deleting: false, engine: undefined, visibleBotCount: 0, selectedIsBot: false, onScreen: false, config: undefined };
     const found = state.bots.find((b) => b.id === shown.botId);
     return {
       bot: found,
@@ -105,6 +105,7 @@ export function BotContextMenu({
       engine: found ? state.instances.find((instance) => instance.instanceId === found.modelSelection.instanceId) : undefined,
       visibleBotCount: state.bots.filter((candidate) => !candidate.hidden).length,
       selectedIsBot: found ? state.selectedId === found.id : false,
+      onScreen: found ? state.activeView === "chat" && state.selectedId === found.id : false,
       config: state.config,
     };
   }, sameFields);
@@ -255,7 +256,7 @@ export function BotContextMenu({
   const openInWindow = () => openWindow ? item(
     <AppWindowMac size={16} className="text-ink-secondary" />,
     t("sidebar.bot.openWindow"),
-    () => openWindow(botWindowThread(bot, showThreads, selectedIsBot), bot.id),
+    () => openWindow(botWindowThread(bot, showThreads, onScreen), bot.id),
   ) : null;
   // The menu stays until the folder is open, so a folder that isn't there can say so where it was asked for.
   const openFolder = async () => {

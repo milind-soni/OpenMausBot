@@ -5,17 +5,17 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Bot, Task } from "@/state/store";
+import type { AppState, Bot, Task } from "@/state/store";
 import { setThreadsUnfolded } from "@/lib/thread-fold-preferences";
 
-const fixture = vi.hoisted(() => ({ advanced: false, bots: [] as Bot[], chatWindows: false, open: null as ReturnType<typeof vi.fn> | null }));
+const fixture = vi.hoisted(() => ({ activeView: "chat" as AppState["activeView"], advanced: false, bots: [] as Bot[], chatWindows: false, open: null as ReturnType<typeof vi.fn> | null, selectedId: "" }));
 vi.mock("./DesktopCapabilities", async (original) => ({
   ...await original<typeof import("./DesktopCapabilities")>(),
   useDesktopCapabilities: () => ({ capabilities: { chatWindows: fixture.chatWindows }, ready: true }),
 }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, api: async () => ({}), useStore: () => ({ state: { ...original.initialState, bots: fixture.bots, config: {} }, dispatch: vi.fn() }) };
+  return { ...original, api: async () => ({}), useStore: () => ({ state: { ...original.initialState, bots: fixture.bots, config: {}, activeView: fixture.activeView, selectedId: fixture.selectedId }, dispatch: vi.fn() }) };
 });
 vi.mock("@/lib/session", async (importOriginal) => ({ ...await importOriginal<typeof import("@/lib/session")>(), readSessionState: async () => ({ kind: "loopback" }) }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, readAdvancedMode: () => fixture.advanced, setAdvancedMode: vi.fn() }));
@@ -46,6 +46,8 @@ beforeEach(() => {
   root = createRoot(host);
   fixture.bots = [research()];
   fixture.advanced = false;
+  fixture.activeView = "chat";
+  fixture.selectedId = "";
   fixture.chatWindows = false;
   fixture.open = vi.fn().mockResolvedValue(true);
   vi.stubGlobal("ogb", { chatPopout: { open: fixture.open } });
@@ -82,10 +84,24 @@ it("opens the conversation the bot's row opens: its main one in Simple mode whil
   botMenu(true);
   flushSync(() => itemNamed(LABEL)!.click());
   expect(fixture.open).toHaveBeenLastCalledWith("openmausbot://thread/deck?bot=research");
+  fixture.open!.mockClear();
   fixture.bots = [research({ switchingTo: "deck" })];
   botMenu(true);
   flushSync(() => itemNamed(LABEL)!.click());
-  expect(fixture.open).toHaveBeenLastCalledWith("openmausbot://thread/deck?bot=research");
+  expect(fixture.open).toHaveBeenCalledTimes(1);
+  expect(fixture.open).toHaveBeenCalledWith("openmausbot://thread/deck?bot=research");
+});
+
+it("sees the bot on screen as its row does: selected, with the chats in sight", () => {
+  fixture.chatWindows = true;
+  // Simple mode: the bot is on a conversation its row is marked for, its main chat being another one.
+  fixture.bots = [research({ threadId: "deck", mainThreadId: "pricing", tasks: [task("pricing", "Competitor pricing", 1), { ...task("deck", "Board deck", 2), unread: true }] })];
+  fixture.selectedId = "research";
+  const opened = () => { botMenu(false); fixture.open!.mockClear(); flushSync(() => itemNamed(LABEL)!.click()); return fixture.open!.mock.calls.at(-1)?.[0]; };
+  // On screen, its row opens the main chat; with another view in sight the bot is off screen, and its row the marked one.
+  expect(opened()).toBe("openmausbot://thread/pricing?bot=research");
+  fixture.activeView = "files";
+  expect(opened()).toBe("openmausbot://thread/deck?bot=research");
 });
 
 it("a browser, or an older app without the capability, offers no window even with a bridge", () => {
