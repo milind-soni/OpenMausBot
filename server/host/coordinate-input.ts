@@ -15,6 +15,7 @@ const input = z.object({
   amend: z.boolean().optional(),
   inMyFolder: z.boolean().optional(),
   done_when: z.string().trim().max(1000).optional(), answers: z.string().trim().min(1).max(128).optional(), files: handoffFilesSchema,
+  modelSelection: z.unknown().optional(),
 });
 
 export function parseCoordinateInput(body: unknown) {
@@ -26,5 +27,5 @@ export function parseCoordinateInput(body: unknown) {
 export function invalidCoordinateAmendment(call: z.infer<typeof input>, senderId: string, directChief: () => boolean): boolean {
   return Boolean(call.amend && (!directChief() || call.botIds.length !== 1 || call.botIds[0] === senderId
     || call.thread === "standing" || call.thread === "new" || call.consult || call.rework || call.reply !== "resume"
-    || call.answers || call.files?.length || call.done_when || call.inMyFolder || call.title));
+    || call.answers || call.files?.length || call.done_when || call.inMyFolder || call.title || (call.modelSelection !== undefined && call.modelSelection !== null)));
 }
