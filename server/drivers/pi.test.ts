@@ -575,17 +575,18 @@ describe("PiDriver turns (fake CLI)", () => {
       expect(shown.slice(0, 2)).toEqual([3, 0]);
     });
 
-    it("republishes unchanged commands when the shared store evicted them or the host asks for them again", async () => {
+    it("republishes unchanged commands when the shared store evicted them and clears stale host commands even after local eviction", async () => {
       const cache = createPiCommandCache(2);
       expect(cache.shouldEmit("t1", listed)).toBe(true);
-      expect(cache.shouldEmit("t1", listed)).toBe(false);
       expect(cache.shouldEmit("t2", listed)).toBe(true);
-      expect(cache.shouldEmit("t3", listed)).toBe(true);
-      // t1 was evicted once 2 other threads published; revisiting it emits again.
-      expect(cache.shouldEmit("t1", listed)).toBe(true);
+      // A suppressed revisit of t1 must not reorder eviction ahead of downstream stores: t1 is still evicted on t3, not t2.
       expect(cache.shouldEmit("t1", listed)).toBe(false);
-      // Empty list never emits when nothing was cached.
-      expect(cache.shouldEmit("t-empty", [], true)).toBe(false);
+      expect(cache.shouldEmit("t3", listed)).toBe(true);
+      expect(cache.shouldEmit("t2", [])).toBe(true);
+      // Revisiting evicted t1 emits again; a forced empty clear for a locally evicted thread still emits when host holds stale commands.
+      expect(cache.shouldEmit("t1", listed)).toBe(true);
+      expect(cache.shouldEmit("t-empty", [], { force: true })).toBe(false);
+      expect(cache.shouldEmit("t-stale", [], { clearIfMissing: true })).toBe(true);
 
       const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
       await send("hello");
@@ -593,7 +594,7 @@ describe("PiDriver turns (fake CLI)", () => {
       expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(1);
       const cursor = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
       const { turnId } = await instance.adapter.sendTurn({
-        threadId, text: "after eviction", resumeCursor: cursor, republishCommands: true,
+        threadId, text: "after eviction", resumeCursor: cursor, sessionCommandsStored: false,
         system: "Standing rules.\n\nMemory: likes quiet hours.", systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
       });
       await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
