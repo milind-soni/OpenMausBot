@@ -390,7 +390,7 @@ export function installOneHome({ localRequest: anyServer, clean = null, account,
       freeze: async (origin) => freezeAnswer(await local.call("POST", "/api/move/freeze", { cloud: origin })),
       leave: async (on) => leaveAnswer(await local.call("POST", "/api/move/leaving", { who: "cloud", to: t("cloudSetup.myCloud"), bots: on ? "all" : [] })),
       async unfreeze(options) {
-        const got = await onOwnCopy(() => local.call("DELETE", "/api/move/freeze", options?.automations === "off" ? { automations: "off" } : undefined));
+        const got = await onOwnCopy(() => local.call("DELETE", "/api/move/freeze", options));
         if (!got.ok) throw Object.assign(new Error("OpenMausBot on this computer could not go on again."), { status: got.status });
       },
       frozen: async () => (await local.json("/api/move/freeze"))?.frozen === true,

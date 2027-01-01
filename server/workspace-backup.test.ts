@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createServer as createNetServer } from "node:net";
 import { gzipSync } from "node:zlib";
 import { Header } from "tar";
+import { createWatchState, type WatchData } from "./app-watch/state.ts";
 import { browserProfilesRoot } from "./browser-engine.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
@@ -38,6 +39,16 @@ const RUNTIME_LIVE_ROW: Assignment = {
 delete (RUNTIME_LIVE_ROW as { outcome?: unknown }).outcome;
 delete (RUNTIME_LIVE_ROW as { finishedAt?: unknown }).finishedAt;
 delete (RUNTIME_LIVE_ROW as { question?: unknown }).question;
+const WATCH_ROW = { botId: "bot", threadId: "thread", app: "gmail", accountId: "ca_1" };
+const FOLLOW_ROW = { ...WATCH_ROW, id: "follow", subjectId: "t1", to: ["dana@x.com"], title: "Offer", startedAt: 5_000 };
+const APP_WATCH: WatchData = {
+  version: 1, watches: [{ ...WATCH_ROW, id: "on", state: "on", rules: [] }, { ...WATCH_ROW, id: "stopped", state: "stopped", rules: [] }], followed: [FOLLOW_ROW],
+  items: [{ happening: { eventId: "e1", app: "gmail", accountId: "ca_1", itemId: "m1", subjectId: "t1", from: "Dana", title: "Re: Offer", preview: "Yes", at: 6_000 }, stage: "waiting", since: 6_000 }],
+  checks: [], cards: [], sending: { id: "s1", botId: "bot", threadId: "thread", title: "Dana answered", urgent: true, items: ["m1"], answered: ["follow"], offered: [] },
+  sent: [{ id: "p1", botId: "bot", threadId: "thread", at: 5_000, own: true, mail: { app: "gmail", to: ["eli@x.com"], subject: "Lunch" } }],
+  offers: [{ id: "o1", botId: "bot", threadId: "thread", accounts: [{ app: "gmail", accountId: "ca_1", name: "me@x.com" }] }],
+  botSent: [{ key: "k0", at: 5_000 }], lost: ["ca_1"], seen: ["m1"], gone: [], arriving: [], took: [], counts: {},
+};
 const scratch: string[] = [];
 function directory(): string {
   const path = mkdtempSync(join(tmpdir(), "omb-bk-"));
@@ -62,6 +73,7 @@ function fixture(root: string): DatabaseSync {
     deleted: [{ at: 1, webhook: { id: "gone", endpointId: "gone-endpoint", secretHash: "c".repeat(64), sealedSecret: "sealed-deleted-secret" } }] });
   json(join(root, "calendar-calls.json"), { version: 1, calls: [{ id: "call", nextRunAt: 100 }] });
   json(join(root, "app-triggers.json"), { version: 1, pollerId: "poller-source-0001", cursor: 4, triggers: [{ id: "trigger", botId: "bot", enabled: true }], attempts: [], deleted: [] });
+  json(join(root, "app-watch.json"), APP_WATCH);
   json(join(root, "delegations.json"), { thread: [{ id: "pending" }] });
   const runtime = openRuntimeStore(join(root, "runtime.db"));
   try {
@@ -157,6 +169,33 @@ describe("encrypted full workspace backups", () => {
     expect(readFileSync(join(target, "notes.md"), "utf8")).toBe("kept");
     expect(existsSync(join(target, "waits.json"))).toBe(false);
     expect(readFileSync(join(result.safetyCopyPath!, "data", "waits.json"), "utf8")).toBe(here);
+  });
+
+  it("a restore keeps this computer's own place at the connected-apps service: with another's, events are skipped or not read", async () => {
+    const source = directory();
+    json(join(source, "app-triggers.json"), { version: 1, pollerId: "poller-source-0001", cursor: 40, triggers: [{ id: "trigger", botId: "bot", enabled: true }], attempts: [], deleted: [], watched: { triggers: { "gmail:a": "ti_source" }, lost: [] } });
+    const exported = await createWorkspaceBackup(source, { password: PASSWORD });
+    const restored = async (own?: object) => {
+      const target = directory();
+      if (own) json(join(target, "app-triggers.json"), { version: 1, triggers: [], attempts: [], deleted: [], ...own });
+      commitPendingWorkspaceRestore(target, (await stageWorkspaceBackup(target, exported.path, { password: PASSWORD })).id);
+      expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+      return readJson(join(target, "app-triggers.json"));
+    };
+    const own = { pollerId: "poller-target-0001", cursor: 7, watched: { triggers: { "gmail:a": "ti_target" }, lost: ["b"] } };
+    expect(await restored(own)).toMatchObject({ ...own, triggers: [{ id: "trigger", enabled: false }] });
+    // A damaged one here never makes the restored one unreadable.
+    for (const damaged of [{ ...own, pollerId: 7 }, { ...own, cursor: "7" }, { ...own, cursor: -1 }]) {
+      const after = await restored(damaged);
+      expect(after).toMatchObject({ cursor: 0, pollerId: expect.stringMatching(/^[A-Za-z0-9_-]{8,64}$/) });
+      expect(after).not.toHaveProperty("watched");
+    }
+    expect(await restored({ ...own, watched: { triggers: ["ti_target"] } })).toMatchObject({ pollerId: own.pollerId, cursor: 7 });
+    const fresh = await restored();
+    expect(fresh).toMatchObject({ cursor: 0, triggers: [{ id: "trigger", enabled: false }] });
+    expect(fresh.pollerId).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
+    expect(fresh.pollerId).not.toBe("poller-source-0001");
+    expect(fresh).not.toHaveProperty("watched");
   });
 
   it("stops the export's worker when its signal does, leaving no backup behind", async () => {
@@ -278,6 +317,13 @@ describe("encrypted full workspace backups", () => {
       expect(readJson(join(target, "webhooks.json")).webhooks[0].secretHash).not.toBe("a".repeat(64));
       expect(readJson(join(target, "calendar-calls.json")).calls[0].nextRunAt).toBeNull();
       expect(readJson(join(target, "app-triggers.json")).triggers).toEqual([{ id: "trigger", botId: "bot", enabled: false }]);
+      // The bots stop watching and following as well, and nothing that waited is told from the restored copy.
+      const { sending: _sending, ...watching } = APP_WATCH;
+      const restoredWatching = { ...watching, watches: [{ ...WATCH_ROW, id: "on", state: "stopped", rules: [] }, { ...WATCH_ROW, id: "stopped", state: "stopped", rules: [] }], followed: [{ ...FOLLOW_ROW, closed: true }], items: [], sent: [], lost: [],
+        // What was on waits for a move home to switch it on; nothing else does.
+        gone: expect.any(Array), arriving: [{ botId: "bot", at: expect.any(Number), record: expect.objectContaining({ enabled: true }) }] };
+      expect(readJson(join(target, "app-watch.json"))).toEqual(restoredWatching);
+      expect(createWatchState(join(target, "app-watch.json"), () => FOLLOW_ROW.startedAt).get()).toEqual(restoredWatching);
       expect(readJson(join(target, "delegations.json"))).toEqual({});
       expect(existsSync(join(target, "runtime.db-wal"))).toBe(false);
       const restoredRuntime = new DatabaseSync(join(target, "runtime.db"), { readOnly: true });

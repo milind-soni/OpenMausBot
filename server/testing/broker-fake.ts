@@ -46,6 +46,8 @@ export interface BrokerFake {
   mcpCalls: Array<{ user: string; method: string; tool?: string; slugs?: string[] }>;
   /** Google Calendar event resources of a Composio user's primary calendar, as its multi-execute tool answers them. */
   calendarEvents: Record<string, unknown[]>;
+  /** A fake-connected-apps.ts address: it then answers every app tool call the broker relays. */
+  toolsFrom?: string;
   /** Today's queued count for an installation, set directly, to reach the daily limit without 500 deliveries. */
   setQueuedToday(installationId: string, queued: number): void;
   cloudMachine(installationId: string): string | null;
@@ -100,6 +102,7 @@ export async function startBrokerFake(): Promise<BrokerFake> {
       const slugs = Array.isArray(rpc.params?.arguments?.tools) ? rpc.params.arguments.tools.map((item) => String(item?.tool_slug ?? "")) : [];
       mcpCalls.push({ user, method: rpc.method ?? "", ...(rpc.params?.name ? { tool: rpc.params.name } : {}), ...(slugs.length ? { slugs } : {}) });
       const reply = (result: unknown) => Response.json({ jsonrpc: "2.0", id: rpc.id ?? null, result }, { headers: { "mcp-session-id": `mcp-${user}` } });
+      if (rpc.method === "tools/call" && fake.toolsFrom) return realFetch(`${fake.toolsFrom}/v1/mcp`, { method: "POST", body: raw });
       const calendar = rpc.method === "tools/call" ? calendarAnswer(user, rpc.params) : undefined;
       if (calendar) return reply(calendar);
       if (rpc.method === "tools/call") return reply({ content: [{ type: "text", text: JSON.stringify({ tool: rpc.params?.name, user, accounts: activeAccounts(user).map((account) => account.id) }) }] });
@@ -155,7 +158,7 @@ export async function startBrokerFake(): Promise<BrokerFake> {
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   let accounts = 0;
   const userFor = (installationId: string) => `omb_${installationId.replaceAll("-", "")}`;
-  return {
+  const fake: BrokerFake = {
     url,
     harness,
     install: () => harness.install(),
@@ -200,4 +203,5 @@ export async function startBrokerFake(): Promise<BrokerFake> {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
+  return fake;
 }

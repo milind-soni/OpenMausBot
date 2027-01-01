@@ -5,7 +5,7 @@ import type { EmailDraftCardData, EmailDraftEdit } from "../shared/email-draft.t
 import type { ConnectorCall } from "../shared/outbound.ts";
 import { RelayResponseTooLarge } from "./composio-relay-body.ts";
 import {
-  createDraftGuard, createEmailDraftRoutes, draftCardFrom, DraftRefused, showDraftAnswer, showDraftCard,
+  createDraftGuard, createEmailDraftPresses, createEmailDraftRoutes, draftCardFrom, DraftRefused, showDraftAnswer, showDraftCard,
   type DraftCardStore, type DraftConnection, type EmailDraftRouteDeps,
 } from "./email-draft-card.ts";
 import type { RequestAuth } from "./request-auth.ts";
@@ -190,10 +190,10 @@ function setup(over: Partial<EmailDraftRouteDeps> = {}, connection: DraftConnect
   const card: EmailDraftCardData = draftCardFrom([createCall], created(), "bot-1")!;
   const row = showDraftCard(store, "t1", card)!;
   const checked: ConnectorCall[][] = [];
-  const route = createEmailDraftRoutes({
+  const route = createEmailDraftRoutes(createEmailDraftPresses({
     store, guard, sees: () => true, inRoom: () => false, mayChat: () => true,
     connection: async (_auth, _bot, calls) => { checked.push(calls); return connection; }, ...over,
-  });
+  }));
   return { store, row, route, checked, guard };
 }
 
@@ -430,6 +430,45 @@ describe("POST /api/email-draft", () => {
     expect(errorKey(sent)).toBe("serverError.emailDraft.sendUnknown");
   });
 
+  const UNKNOWN = "serverError.emailDraft.sendUnknown", REFUSED = "serverError.emailDraft.refused";
+  it.each([
+    ["Request timed out (504)", UNKNOWN], ["Message sent, but reading it back failed: 403", UNKNOWN], ["403 Forbidden", REFUSED],
+  ])("after a send that Gmail answers with %s it says %s, however the service passes that on", async (error, says) => {
+    const connection = (wrap: (slug: string, id: unknown) => Record<string, unknown>): DraftConnection => ({
+      ok: true,
+      relay: async (payload, _session, _signal, beforeSend) => {
+        const frame = payload as { id?: unknown; method: string; params?: { arguments?: { tools?: Array<{ tool_slug: string }> } } };
+        if (frame.method === "initialize") return { status: 200, bytes: new Uint8Array(), transportSessionId: "s1" };
+        const slug = frame.params!.arguments!.tools![0]!.tool_slug;
+        if (slug === "GMAIL_SEND_DRAFT") beforeSend?.();
+        return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(slug === "GMAIL_SEND_DRAFT" ? wrap(slug, frame.id) : answer(slug, heldAnswer(shownDraft), frame.id))) };
+      },
+    });
+    const response = { successful: false, error };
+    const whole = (isError: boolean) => (tool_slug: string, id: unknown) =>
+      ({ jsonrpc: "2.0", id, result: { isError, content: [{ type: "text", text: JSON.stringify({ successful: false, error, data: { results: [{ tool_slug, response }] } }) }] } });
+    const keys = [];
+    for (const wrap of [(slug: string, id: unknown) => answer(slug, response, id), whole(false), whole(true)]) {
+      const { row, route, store } = setup({}, connection(wrap));
+      const { context, sent } = request({ threadId: "t1", messageId: row.id, ...send });
+      await route(context);
+      keys.push(errorKey(sent));
+      expect(store.rows[0]!.emailDraft?.sentAt).toBeUndefined();
+    }
+    expect(keys).toEqual([says, says, says]);
+  });
+
+  it("reports what a Send sent, with Gmail's answer, and neither a Save nor a refused Send", async () => {
+    const told: unknown[] = [];
+    const reports = { sent: (...what: unknown[]) => { told.push(what); } };
+    for (const [press, ok] of [[save, true], [send, false], [send, true]] as const) {
+      const { row, route } = setup(reports, relayed(() => (ok ? { successful: true, data: { id: "m-1", threadId: "th-9" } } : { successful: false, error: "no" })).connection);
+      const { context } = request({ threadId: "t1", messageId: row.id, ...press });
+      await route(context);
+    }
+    expect(told).toEqual([["bot-1", "t1", expect.objectContaining({ ...shownDraft, draftId: "r-123", account: "ca_work" }), { id: "m-1", threadId: "th-9" }]]);
+  });
+
   it("leaves the card unsent when Gmail refuses the send", async () => {
     const { connection } = relayed(() => ({ successful: false, error: "Requested entity was not found." }));
     const { store, row, route } = setup({}, connection);
@@ -607,7 +646,7 @@ describe("POST /api/email-draft", () => {
     const rowA = showDraftCard(store, "tA", card)!;
     const rowB = showDraftCard(store, "tB", card)!;
     const { connection, ran, gmail } = relayed(() => ({ successful: true, data: { id: "r-123" } }));
-    const route = createEmailDraftRoutes({ store, guard: createDraftGuard(), sees: () => true, inRoom: () => false, mayChat: () => true, connection: async () => connection });
+    const route = createEmailDraftRoutes(createEmailDraftPresses({ store, guard: createDraftGuard(), sees: () => true, inRoom: () => false, mayChat: () => true, connection: async () => connection }));
     const fromB = request({ threadId: "tB", messageId: rowB.id, action: "save", base: shownDraft, draft: { ...shownDraft, to: ["ana@example.com", "dan@example.com"] } });
     await route(fromB.context);
     expect(fromB.sent.status).toBe(200);
