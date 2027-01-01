@@ -146,13 +146,50 @@ export function elicitationForm(request: Pick<ElicitationContext, "message" | "r
   };
 }
 
-export function userInputQuestion(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): AskQuestion {
-  const labels = [...new Set((request.choices ?? []).map(asLabel).filter(Boolean))].slice(0, MAX_OPTIONS);
-  return {
+export interface CopilotUserInput {
+  question: AskQuestion;
+  /** Maps a unique displayed choice label back to its original value; null when the label is ambiguous. */
+  answer(raw: string): { answer: string; wasFreeform: boolean } | null;
+}
+
+export function userInputPrompt(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): CopilotUserInput {
+  const byLabel = new Map<string, Set<string>>();
+  for (const choice of request.choices ?? []) {
+    const label = asLabel(choice);
+    if (!label) continue;
+    let originals = byLabel.get(label);
+    if (!originals) {
+      if (byLabel.size >= MAX_OPTIONS) continue;
+      originals = new Set<string>();
+      byLabel.set(label, originals);
+    }
+    originals.add(choice);
+  }
+  const labels = [...byLabel.keys()];
+  const question: AskQuestion = {
     question: asShown(request.question),
     options: labels.map((label) => ({ label })),
     ...(labels.length && request.allowFreeform === false ? { custom: false as const } : {}),
   };
+  const exactChoices = new Set(request.choices ?? []);
+  return {
+    question,
+    answer: (raw) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return { answer: "The user skipped this question.", wasFreeform: true };
+      const mapped = byLabel.get(trimmed);
+      if (mapped) {
+        if (mapped.size === 1) return { answer: [...mapped][0]!, wasFreeform: false };
+        if (exactChoices.has(trimmed)) return { answer: trimmed, wasFreeform: false };
+        return null;
+      }
+      return { answer: trimmed, wasFreeform: !exactChoices.has(trimmed) };
+    },
+  };
+}
+
+export function userInputQuestion(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): AskQuestion {
+  return userInputPrompt(request).question;
 }
 
 const ALLOW = "Allow";

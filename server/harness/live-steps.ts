@@ -3,7 +3,7 @@
 import { stripVTControlCharacters } from "node:util";
 
 import { classifyQuiet, quietNoticeMs, quietTickMs, sampleProcessTree, type ProcessSample } from "../drivers/acp/quiet-status.ts";
-import { redactSecretsInText } from "../redact.ts";
+import { redactSecretsInPrefix } from "../../shared/redact.ts";
 import { toolStep } from "../step-summary.ts";
 import { newId, type RuntimeEvent } from "../contracts.ts";
 import type { StepQuiet } from "../../shared/turn-progress.ts";
@@ -16,11 +16,48 @@ export const TAIL_FRAME_MS = 1_000;
 const TAIL_LINES = 2;
 const TAIL_LINE_MAX = 160;
 const OUTPUT_KEPT = 8 * 1024;
+const OUTPUT_MAX = OUTPUT_KEPT * 2;
+const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/g;
+
+function trimCut(output: string): number {
+  const target = output.length - OUTPUT_KEPT;
+  if (target <= 0) return 0;
+  const prevNl = output.lastIndexOf("\n", target);
+  if (prevNl >= 0 && output.length - (prevNl + 1) <= OUTPUT_MAX) return prevNl + 1;
+  if (prevNl < 0 && output.length <= OUTPUT_MAX) return 0;
+  const nextNl = output.indexOf("\n", target);
+  if (nextNl >= 0 && nextNl - target <= OUTPUT_KEPT) return nextNl + 1;
+  return target;
+}
+
+function trackOpenPem(current: string | null, dropped: string): string | null {
+  const clean = stripVTControlCharacters(dropped);
+  let open = current;
+  let pos = 0;
+  while (pos < clean.length) {
+    if (open === null) {
+      PEM_BEGIN_RE.lastIndex = pos;
+      const match = PEM_BEGIN_RE.exec(clean);
+      if (!match) break;
+      open = match[0];
+      pos = PEM_BEGIN_RE.lastIndex;
+    } else {
+      PEM_END_RE.lastIndex = pos;
+      const match = PEM_END_RE.exec(clean);
+      if (!match) break;
+      open = null;
+      pos = PEM_END_RE.lastIndex;
+    }
+  }
+  return open;
+}
 
 interface Call {
   frame: ProgressEvent;
   startedAt: number;
   output: string;
+  openPemHeader: string | null;
   outputAt: number | null;
   quiet?: StepQuiet;
   tail?: string[];
@@ -50,7 +87,7 @@ export function outputTail(output: string, botId?: string): string[] {
   const text = stripVTControlCharacters(output).split(/\r?\n/)
     .map((line) => (line.split("\r").filter((part) => part.trim()).pop() ?? "").replace(/\p{Cc}/gu, "").trim())
     .join("\n");
-  return redactSecretsInText(text, botId).split("\n")
+  return redactSecretsInPrefix(text, botId).split("\n")
     .filter(Boolean)
     .slice(-TAIL_LINES)
     .map((line) => {
@@ -115,7 +152,7 @@ export class LiveSteps {
     } else {
       if (existing) this.drop(existing);
       calls.set(event.itemId, {
-        frame, startedAt: this.now(), output: "", outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
+        frame, startedAt: this.now(), output: "", openPemHeader: null, outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
       });
       this.timer ??= setInterval(() => void this.tick(), this.opts.tickMs?.() ?? quietTickMs());
       this.timer.unref?.();
@@ -140,10 +177,15 @@ export class LiveSteps {
   output(event: OutputEvent): void {
     const call = event.itemId ? this.threads.get(event.threadId)?.get(event.itemId) : undefined;
     if (!call || !event.text || call.frame.activity !== "command") return;
+    if (event.whole) call.openPemHeader = null;
     const output = event.whole ? event.text : call.output + event.text;
-    call.output = output.length > OUTPUT_KEPT
-      ? redactSecretsInText(output, this.opts.botForThread?.(event.threadId)).slice(-OUTPUT_KEPT)
-      : output;
+    const cut = trimCut(output);
+    if (cut > 0) {
+      call.openPemHeader = trackOpenPem(call.openPemHeader, output.slice(0, cut));
+      call.output = output.slice(cut);
+    } else {
+      call.output = output;
+    }
     call.outputAt = this.now();
     if (call.tailTimer) return;
     const wait = call.tailSentAt + TAIL_FRAME_MS - this.now();
@@ -161,7 +203,8 @@ export class LiveSteps {
   private sendTail(call: Call): void {
     if (!this.tracked(call)) return;
     call.tailSentAt = this.now();
-    const tail = outputTail(call.output, this.opts.botForThread?.(call.frame.threadId));
+    const raw = call.openPemHeader ? `${call.openPemHeader}\n${call.output}` : call.output;
+    const tail = outputTail(raw, this.opts.botForThread?.(call.frame.threadId));
     const noticed = this.now() - call.startedAt >= (this.opts.noticeMs?.() ?? quietNoticeMs());
     const quiet: StepQuiet | undefined = noticed && call.outputAt !== null ? { kind: "output", at: call.outputAt } : call.quiet;
     if (tail.join("\n") === call.tail?.join("\n") && sameQuiet(quiet, call.quiet)) return;

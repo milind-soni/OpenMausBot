@@ -6,13 +6,15 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { isOutboundTool } from "../../shared/outbound.ts";
 import { asksAPerson, autoVerdict } from "../auto-approve.ts";
 import { EVENTS_DIR, ensureDirs } from "../config.ts";
+import { partialProviderFailure, type PartialProviderFailure } from "../drivers/partial-provider-failure.ts";
+import { parseGroupGoalDecision } from "../group-goal-run.ts";
 import { providerRequestTool } from "../provider-tool-allow.ts";
 import { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK, mask } from "../redact.ts";
 import { runtimeRequestCardFields } from "../request-card.ts";
 import type { RuntimeEvent } from "../contracts.ts";
 import { makeFakeDriver } from "../testing/fake-driver.ts";
 import { EventBus, eventLogLimits } from "./bus.ts";
-import { requestForPolicy, requestWithNativeCommand } from "./event-redaction.ts";
+import { nativeAssistantText, requestForPolicy, requestWithNativeCommand, safeGoalReply } from "./event-redaction.ts";
 import { publicReplyEvent } from "./public-reply.ts";
 
 const QUEUE_LIMIT = 4096;
@@ -1055,5 +1057,65 @@ describe("EventBus status-line progress", () => {
     await bus.flush();
     const logged = readFileSync(join(EVENTS_DIR, "out.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line).type);
     expect(logged).toEqual(["item.started"]);
+  });
+
+  it("preserves partialProviderFailure in memory across EventBus redaction without writing it to disk", async () => {
+    const bus = new EventBus();
+    const seen: Array<RuntimeEvent & { [partialProviderFailure]?: PartialProviderFailure }> = [];
+    bus.subscribe((event) => seen.push(event));
+    const done = {
+      ...testEvent({ threadId: "partial", type: "turn.completed", ok: false, stopReason: "provider unavailable" }),
+      [partialProviderFailure]: 503 as const,
+    };
+    bus.publish(done);
+    await bus.flush();
+    expect(seen).toHaveLength(1);
+    expect(seen[0]![partialProviderFailure]).toBe(503);
+    const logged = readFileSync(join(EVENTS_DIR, "partial.ndjson"), "utf8");
+    expect(logged).not.toContain("partialProviderFailure");
+  });
+
+  it("preserves session.commands names under word masks while still redacting descriptions and input hints", async () => {
+    onTestFinished(addHeldWordScrubber((text) => text.replaceAll("review", HELD_SECRET_MASK)));
+    const bus = new EventBus();
+    const seen: RuntimeEvent[] = [];
+    bus.subscribe((event) => seen.push(event));
+    bus.publish(testEvent({
+      threadId: "cmds",
+      type: "session.commands",
+      commands: [{ name: "review", description: "Run review on PR", input: { hint: "review scope" } }],
+    } as Partial<RuntimeEvent>));
+    await bus.flush();
+    expect(seen).toMatchObject([{
+      type: "session.commands",
+      commands: [{ name: "review", description: `Run ${HELD_SECRET_MASK} on PR`, input: { hint: `${HELD_SECRET_MASK} scope` } }],
+    }]);
+  });
+
+  it("keeps native openmaus-goal decisions parseable under word masks and PEM blocks while redacting delivered text and detail", async () => {
+    onTestFinished(addHeldWordScrubber((text) => text.replaceAll("completed", HELD_SECRET_MASK)));
+    const bus = new EventBus(undefined, undefined, undefined, () => "bot-1");
+    const seen: Array<Extract<RuntimeEvent, { type: "item.completed"; itemType: "assistant_text" }>> = [];
+    bus.subscribe((event) => {
+      if (event.type === "item.completed" && event.itemType === "assistant_text") seen.push(event);
+    });
+    const pem = "-----BEGIN PRIVATE KEY-----\\nsecret-body\\n-----END PRIVATE KEY-----";
+    bus.publish(testEvent({
+      threadId: "goal-1",
+      type: "item.completed",
+      itemType: "assistant_text",
+      text: `All completed.\n<openmaus-goal>{"status":"completed","detail":"Checked ${pem}"}</openmaus-goal>`,
+    } as Partial<RuntimeEvent>));
+    await bus.flush();
+    expect(seen).toHaveLength(1);
+    const delivered = seen[0]!;
+    expect(delivered.text).not.toContain("secret-body");
+    expect(delivered.text).toContain(HELD_SECRET_MASK);
+    const reply = safeGoalReply(nativeAssistantText(delivered), delivered.text, "bot-1");
+    const parsed = parseGroupGoalDecision(reply);
+    expect(parsed.decision?.status).toBe("completed");
+    expect(parsed.decision?.detail).toContain("«redacted");
+    expect(parsed.decision?.detail).not.toContain("secret-body");
+    expect(parsed.visibleText).toBe(`All ${HELD_SECRET_MASK}.`);
   });
 });

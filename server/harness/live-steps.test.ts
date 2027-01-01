@@ -166,6 +166,32 @@ describe("LiveSteps: a long call's sign of life", () => {
     expect(JSON.stringify(last().tail)).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123");
   });
 
+  it("keeps credentials spanning chunks past 8 KB masked and preserves PEM masking when BEGIN scrolls off", () => {
+    steps.announce(steps.observe(bash("cat secrets", "c-stream"), false));
+    const out = (text: string) => steps.output({ ...base("claudeAgent", { itemId: "c-stream" }), type: "item.output", itemType: "tool", text } as Extract<RuntimeEvent, { type: "item.output" }>);
+    const prefix = "sk-" + "x".repeat(24);
+    const suffix = "-continuation-material";
+    out("log line\n".repeat(1_000) + prefix);
+    expect(last().tail).toEqual(["log line", `«redacted ${prefix.length} chars»`]);
+    out(suffix + "\n");
+    clock += TAIL_FRAME_MS;
+    vi.advanceTimersByTime(TAIL_FRAME_MS);
+    expect(last().tail).toEqual(["log line", `«redacted ${(prefix + suffix).length} chars»`]);
+    expect(JSON.stringify(last().tail)).not.toContain("continuation-material");
+
+    out("-----BEGIN PRIVATE KEY-----\n" + "MIIEsecretkeyline\n".repeat(600));
+    clock += TAIL_FRAME_MS;
+    vi.advanceTimersByTime(TAIL_FRAME_MS);
+    expect(JSON.stringify(last().tail)).not.toContain("MIIEsecretkeyline");
+    expect(last().tail).toEqual(["-----BEGIN PRIVATE KEY-----", expect.stringMatching(/^«redacted \d+ chars»$/)]);
+
+    out("-----END PRIVATE KEY-----\nall done\n");
+    clock += TAIL_FRAME_MS;
+    vi.advanceTimersByTime(TAIL_FRAME_MS);
+    expect(JSON.stringify(last().tail)).not.toContain("MIIEsecretkeyline");
+    expect(last().tail).toEqual(["-----END PRIVATE KEY-----", "all done"]);
+  });
+
   it("forgets a call when it ends, and everything when its turn ends", async () => {
     steps.announce(steps.observe(bash("python3 scrape.py", "a"), false));
     steps.announce(steps.observe(bash("python3 other.py", "b"), false));

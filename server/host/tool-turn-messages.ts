@@ -1,5 +1,6 @@
 import type { LiveStep } from "../../shared/turn-progress.ts";
 import type { WireMessage } from "../../shared/wire.ts";
+import { nativeToolIdentity } from "../harness/event-redaction.ts";
 import { redactSecretsInText } from "../redact.ts";
 
 type ToolActivity = NonNullable<WireMessage["tool"]>;
@@ -83,6 +84,10 @@ export function startToolActivity(
 ): void {
   if (event.itemType !== "tool") return;
   const name = host.bridgedTitle(event.threadId, event.title ?? "tool", event.input);
+  const native = nativeToolIdentity(event);
+  const canonicalName = native
+    ? host.bridgedTitle(event.threadId, native.title ?? "tool", native.input)
+    : name;
   const message = pushMessage({
     role: "bot",
     kind: "activity",
@@ -93,11 +98,11 @@ export function startToolActivity(
       summary: event.summary,
       input: event.input === undefined ? undefined : host.scrub(event.input, botId),
       itemId: event.itemId ?? event.eventId,
-      ...host.whose(event.threadId, name, event.input),
+      ...host.whose(event.threadId, canonicalName, event.input),
     },
     turnId,
   });
-  if (event.itemId) host.turnMessages.start(event.threadId, turnId, event.itemId, message.id, event.providerInstanceId, name);
+  if (event.itemId) host.turnMessages.start(event.threadId, turnId, event.itemId, message.id, event.providerInstanceId, canonicalName);
 }
 
 /** Patches an in-flight tool activity message in place when delayed tool details arrive on `item.updated`. */
@@ -118,7 +123,11 @@ export function applyToolItemUpdate(
   const existing = messageId ? host.messagesFor(event.threadId).find((m) => m.id === messageId)?.tool : undefined;
   if (!messageId || !existing) return;
   const rawName = event.title !== undefined ? host.bridgedTitle(event.threadId, event.title, event.input ?? existing.input) : undefined;
-  const whose = host.whose(event.threadId, rawName ?? existing.name, event.input ?? existing.input);
+  const native = nativeToolIdentity(event);
+  const canonicalName = event.title !== undefined
+    ? host.bridgedTitle(event.threadId, native?.title ?? event.title, native?.input ?? event.input ?? existing.input)
+    : undefined;
+  const whose = host.whose(event.threadId, canonicalName ?? rawName ?? existing.name, event.input ?? existing.input);
   const tool = patchToolActivity(
     existing,
     {
@@ -130,7 +139,7 @@ export function applyToolItemUpdate(
     },
     botId,
   );
-  if (rawName !== undefined) host.turnMessages.promoteToolName?.(event.threadId, turnId, event.itemId, rawName);
+  if (canonicalName !== undefined) host.turnMessages.promoteToolName?.(event.threadId, turnId, event.itemId, canonicalName);
   host.patchMessage(event.threadId, messageId, { tool });
 }
 
