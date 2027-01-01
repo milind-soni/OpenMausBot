@@ -1,7 +1,7 @@
 // Grok Build through OpenMausBot's ACP runtime: the real engine process (bridge.ts) on a fake `@cursor/sdk`.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -371,17 +371,31 @@ describe("Grok Build engine", () => {
     const previous = process.env.OMB_ACP_SHARED_RECYCLE_MS;
     process.env.OMB_ACP_SHARED_RECYCLE_MS = "200";
     const gate = join(scratch, "summarize.gate");
+    const turnGate = join(scratch, "turn.gate");
+    const firstCwd = join(scratch, "thread-1");
+    const secondCwd = join(scratch, "thread-2");
+    mkdirSync(firstCwd);
+    mkdirSync(secondCwd);
+    const pidDuring = async (threadId: string, cwd: string, text: string, extra: Record<string, unknown> = {}) => {
+      try { unlinkSync(turnGate); } catch {}
+      const sent = instance!.adapter.sendTurn({ threadId, text, cwd, approvalMode: "full", model: "composer-2.5", ...extra });
+      await expect.poll(() => instance!.adapter.enginePid?.(threadId)).toBeGreaterThan(0);
+      const pid = instance!.adapter.enginePid!(threadId);
+      writeFileSync(turnGate, "go");
+      const { turnId } = await sent;
+      await recorder!.until((event) => event.turnId === turnId && event.type === "turn.completed", 20_000);
+      return { turnId, pid };
+    };
     try {
-      await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_SUMMARIZE_GATE: gate });
-      await turn("keep this");
-      const other = await instance!.adapter.sendTurn({ threadId: "thread-2", text: "other", cwd: scratch, approvalMode: "full", model: "composer-2.5" });
-      await recorder!.until((event) => event.turnId === other.turnId && event.type === "turn.completed", 20_000);
-      const reset = await instance!.adapter.sendTurn({ threadId: "thread-1", text: "again", cwd: scratch, approvalMode: "full", model: "composer-2.5", sessionReset: true });
-      await recorder!.until((event) => event.turnId === reset.turnId && event.type === "turn.completed", 20_000);
+      await start({ CURSOR_API_KEY: "key_from_settings_ab12", FAKE_GROK_BUILD_GATE: turnGate, FAKE_GROK_BUILD_SUMMARIZE_GATE: gate });
+      const first = await pidDuring("thread-1", firstCwd, "keep this");
+      const other = await pidDuring("thread-2", secondCwd, "other");
+      expect(other.pid).toBe(first.pid);
       const started = recorder!.events.find((event) => event.threadId === "thread-2" && event.type === "session.started");
       const session = started && "sessionId" in started && typeof started.sessionId === "string" ? started.sessionId : "";
       const pending = instance!.adapter.compactSession!("thread-2", { session });
       await expect.poll(() => log().some((entry) => entry.call === "summarize")).toBe(true);
+      await pidDuring("thread-1", firstCwd, "again", { sessionReset: true });
       await new Promise((resolve) => setTimeout(resolve, 600));
       writeFileSync(gate, "go");
       await expect(pending).resolves.toMatchObject({ ok: true });

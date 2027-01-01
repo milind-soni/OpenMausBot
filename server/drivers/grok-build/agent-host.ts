@@ -427,9 +427,9 @@ export class AgentHost {
       if (starting.cancelled) await run.cancel().catch(() => {});
       const streamed = (async () => {
         for await (const message of run.stream()) for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId as string, acp);
-      })();
+      })().catch(() => {});
       const reply = await this.finish(sessionId as string, session, run);
-      await streamed.catch(() => {});
+      await streamed;
       return reply;
     });
   }
@@ -502,9 +502,9 @@ export class AgentHost {
     }
     const streamed = (async () => {
       for await (const message of run.stream()) if (message.type === "summary") for (const acp of streamMessageUpdates(message)) this.options.notify(sessionId, acp);
-    })();
+    })().catch(() => {});
     const reply = await this.finish(sessionId, session, run);
-    await streamed.catch(() => {});
+    await streamed;
     return reply;
   }
 

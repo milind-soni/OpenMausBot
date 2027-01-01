@@ -78,6 +78,7 @@ export function createAcpCompactSession(deps: {
     try {
       if (native()) {
         for (const method of COMPACT_METHODS) {
+          if (options.signal?.aborted) return fail("stopped");
           try {
             return succeed(await session.acp.request(method, { sessionId }, COMPACT_TIMEOUT_MS));
           } catch (error) {
@@ -87,7 +88,8 @@ export function createAcpCompactSession(deps: {
           }
         }
       }
-      if (!advertisesCompact(session.commands) && !native()) return fail("this agent does not compact its own session");
+      if (options.signal?.aborted) return fail("stopped");
+      if (!advertisesCompact(session.commands)) return fail("this agent does not compact its own session");
       return succeed(await session.acp.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "/compact" }] }, COMPACT_TIMEOUT_MS));
     } catch (error) {
       return fail(options.signal?.aborted ? "stopped" : error instanceof Error ? error.message : "compaction failed");

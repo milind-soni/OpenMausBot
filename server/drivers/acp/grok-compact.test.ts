@@ -1,5 +1,5 @@
 // Grok CLI native compaction: Compact now asks the kept session, and an auto-compact notice becomes context.compacted.
-import { chmodSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,7 +12,7 @@ import { removeTempDir } from "../../testing/cleanup.ts";
 import { GrokAgentDriver } from "./grok.ts";
 
 const FAKE_CLI = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "testing", "fake-acp-cli.ts");
-const FAKE_ENV = ["FAKE_ACP_COMPACT", "FAKE_ACP_AUTO_COMPACT", "FAKE_ACP_RPC_APPEND_FILE", "FAKE_ACP_PROMPT_LOG", "FAKE_ACP_DUMP", "FAKE_ACP_DUMP_PROMPT", "FAKE_ACP_COMPACT_GATE", "FAKE_ACP_COMPACT_STOP"];
+const FAKE_ENV = ["FAKE_ACP_COMPACT", "FAKE_ACP_AUTO_COMPACT", "FAKE_ACP_AUTO_COMPACT_FILE", "FAKE_ACP_RPC_APPEND_FILE", "FAKE_ACP_PROMPT_LOG", "FAKE_ACP_DUMP", "FAKE_ACP_DUMP_PROMPT", "FAKE_ACP_COMPACT_GATE", "FAKE_ACP_COMPACT_STOP"];
 
 describe("Grok CLI native compaction", () => {
   let instance: ProviderInstance;
@@ -111,8 +111,10 @@ describe("Grok CLI native compaction", () => {
   it("resents the full prompt after manual and automatic compaction", async () => {
     process.env.FAKE_ACP_COMPACT = "1";
     const dump = join(scratch, "prompt");
+    const autoFile = join(scratch, "auto-compact");
     process.env.FAKE_ACP_DUMP = dump;
     process.env.FAKE_ACP_DUMP_PROMPT = "1";
+    process.env.FAKE_ACP_AUTO_COMPACT_FILE = autoFile;
     await create();
     const promptOf = () => (JSON.parse(readFileSync(dump + ".prompt.json", "utf8")) as Array<{ text?: string }>).map((block) => block.text ?? "").join("\n");
     const send = async (threadId: string, text: string) => {
@@ -132,11 +134,15 @@ describe("Grok CLI native compaction", () => {
     await expect(instance.adapter.compactSession!("t-receipt", { session: startedSession(first.turnId) })).resolves.toMatchObject({ ok: true });
     expect((await send("t-receipt", "third")).prompt).toContain("Standing rules.");
 
-    process.env.FAKE_ACP_AUTO_COMPACT = "1";
-    const auto = await send("t-auto-receipt", "grow");
-    expect(auto.prompt).toContain("Standing rules.");
+    const primed = await send("t-auto-receipt", "grow");
+    expect(primed.prompt).toContain("Standing rules.");
+    expect((await send("t-auto-receipt", "again")).prompt).toBe("again");
+    writeFileSync(autoFile, "1");
+    const auto = await send("t-auto-receipt", "compact");
     expect(recorder.events.filter((event) => event.turnId === auto.turnId && event.type === "context.compacted")).toHaveLength(1);
-    process.env.FAKE_ACP_AUTO_COMPACT = "0";
-    expect((await send("t-auto-receipt", "after")).prompt).toContain("Standing rules.");
+    expect(startedSession(auto.turnId)).toBe(startedSession(primed.turnId));
+    const after = await send("t-auto-receipt", "after");
+    expect(after.prompt).toContain("Standing rules.");
+    expect(startedSession(after.turnId)).toBe(startedSession(auto.turnId));
   });
 });

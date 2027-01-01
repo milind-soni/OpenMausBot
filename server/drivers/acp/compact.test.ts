@@ -23,12 +23,13 @@ describe("ACP compaction notices", () => {
 });
 
 describe("ACP compactSession", () => {
-  const session = (request: (method: string) => Promise<unknown>, send: (obj: unknown) => void = () => {}) => ({
+  const session = (request: (method: string) => Promise<unknown>, send: (obj: unknown) => void = () => {}, commands: Iterable<string> = ["compact"]) => ({
     sessionId: "s1",
     closing: false,
     dead: false,
     current: null,
-    commands: new Set(["compact"]),
+    compacting: false,
+    commands: new Set(commands),
     acp: { request: (method: string) => request(method), send },
   });
 
@@ -63,5 +64,45 @@ describe("ACP compactSession", () => {
       stopIdle() {},
     });
     await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "stopped" });
+  });
+
+  it("does not start a fallback compact request after Stop", async () => {
+    const methods: string[] = [];
+    let rejectFirst: ((error: unknown) => void) | undefined;
+    const held = session((method) => {
+      methods.push(method);
+      if (method === "_x.ai/compact_conversation") return new Promise((_, reject) => { rejectFirst = reject; });
+      return Promise.resolve({});
+    });
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+    });
+    const abort = new AbortController();
+    const pending = compact("t1", { session: "s1", signal: abort.signal });
+    await expect.poll(() => methods).toEqual(["_x.ai/compact_conversation"]);
+    abort.abort();
+    rejectFirst?.({ code: -32601 });
+    await expect(pending).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(methods).toEqual(["_x.ai/compact_conversation"]);
+  });
+
+  it("does not send /compact to a session that does not advertise compact", async () => {
+    const methods: string[] = [];
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", session(async (method) => {
+        methods.push(method);
+        throw { code: -32601 };
+      }, () => {}, [])]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+    });
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "this agent does not compact its own session" });
+    expect(methods).toEqual(["_x.ai/compact_conversation", "x.ai/compact_conversation"]);
   });
 });

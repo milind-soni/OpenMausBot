@@ -57,6 +57,7 @@
 //   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request; notifications omit id
 //   FAKE_ACP_COMPACT_GATE  hold a compact request until this file exists, or until session/cancel
 //   FAKE_ACP_COMPACT_STOP  stopReason returned by a compact request (default empty ack / end_turn)
+//   FAKE_ACP_AUTO_COMPACT_FILE  a turn emits Grok's auto-compact completion while this file exists
 //   FAKE_ACP_RPC_FAILURE_FILE  JSON-RPC error for session/prompt; once read the process stays poisoned
 //   FAKE_ACP_RPC_FAILURE_METHOD  initialize, authenticate, session/new or session/prompt (default)
 //   FAKE_ACP_RPC_FAILURE_GATE  hold the error until this file exists
@@ -1734,7 +1735,7 @@ function handle(msg: any) {
         void compactHold(msg).then((held) => { if (!held) result(msg.id, process.env.FAKE_ACP_COMPACT_STOP ? { stopReason: process.env.FAKE_ACP_COMPACT_STOP } : { stopReason: "end_turn" }); });
         return;
       }
-      if (process.env.FAKE_ACP_AUTO_COMPACT === "1") {
+      if (process.env.FAKE_ACP_AUTO_COMPACT === "1" || (process.env.FAKE_ACP_AUTO_COMPACT_FILE && existsSync(process.env.FAKE_ACP_AUTO_COMPACT_FILE))) {
         out({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: msg.params?.sessionId,
           update: { sessionUpdate: "auto_compact_completed", tokens_after: 12_000 } } });
       }
