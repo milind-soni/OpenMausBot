@@ -28,7 +28,7 @@ import {
   type SkillFolderFile,
 } from "./skill-folder.ts";
 import { librarySkillDirectory, readSkillLibraryIndex, skillsLibraryRoot } from "./skill-library.ts";
-import { entryExistsWithoutFollowing } from "./skill-storage.ts";
+import { directoryEntryState, entryExistsWithoutFollowing, readReviewedSkillMd } from "./skill-storage.ts";
 import { skillUsageFor } from "./skill-usage.ts";
 import { listSkills, readSkillFile, scanSkillText, type SkillListing } from "./skills.ts";
 import { ownSkillFiles } from "./skill-side-files.ts";
@@ -323,6 +323,9 @@ function rewriteSkillNameInFrontmatter(text: string, nextName: string): string {
   return `${fm[1]}name: ${nextName}${eol}${fm[2]}${fm[3]}${text.slice(fm[0].length)}`;
 }
 
+const skillMdTooLarge = (text: string): { error: string } | null =>
+  Buffer.byteLength(text, "utf8") > SKILL_FILE_MAX_BYTES ? { error: `SKILL.md is larger than ${SKILL_FILE_MAX_BYTES / 1024} KB.` } : null;
+
 export function createWorkspaceSkill(input: {
   name: string;
   description?: string;
@@ -372,6 +375,8 @@ export function installWorkspaceSkillFolder(input: {
     }
     name = uniqueWorkspaceName(name, index);
     skillMd = rewriteSkillNameInFrontmatter(skillMd, name);
+    const oversized = skillMdTooLarge(skillMd);
+    if (oversized) return oversized;
   }
 
   const sideFiles = prepared.files;
@@ -435,6 +440,8 @@ export function updateWorkspaceSkill(
       try {
         const raw = readFileSync(join(fromDir, "SKILL.md"), "utf8");
         const nextMd = rewriteSkillNameInFrontmatter(raw, nextName);
+        const oversized = skillMdTooLarge(nextMd);
+        if (oversized) return oversized;
         renameSync(fromDir, toDir);
         writeFileAtomic(join(toDir, "SKILL.md"), nextMd, { mode: 0o600 });
         const nextEntry: WorkspaceEntry = { ...entry, name: nextName, sha256: sha256Hex(nextMd) };
@@ -492,10 +499,14 @@ export function duplicateWorkspaceSkill(
   const nextName = uniqueWorkspaceName(name, index, "-copy");
   const fromDir = workspaceSkillDir(name, dataDir);
   const toDir = workspaceSkillDir(nextName, dataDir);
+  let copied = false;
   try {
-    cpSync(fromDir, toDir, { recursive: true, force: false, errorOnExist: true });
-    const raw = readFileSync(join(toDir, "SKILL.md"), "utf8");
+    const raw = readFileSync(join(fromDir, "SKILL.md"), "utf8");
     const nextMd = rewriteSkillNameInFrontmatter(raw, nextName);
+    const oversized = skillMdTooLarge(nextMd);
+    if (oversized) return oversized;
+    cpSync(fromDir, toDir, { recursive: true, force: false, errorOnExist: true });
+    copied = true;
     writeFileAtomic(join(toDir, "SKILL.md"), nextMd, { mode: 0o600 });
     const nextEntry: WorkspaceEntry = {
       ...entry,
@@ -510,7 +521,7 @@ export function duplicateWorkspaceSkill(
     writeWorkspaceIndex(index, dataDir);
     return workspaceItemFromEntry(nextEntry, dataDir);
   } catch (error) {
-    rmSync(toDir, { recursive: true, force: true });
+    if (copied) rmSync(toDir, { recursive: true, force: true });
     return { error: `Could not duplicate skill: ${error instanceof Error ? error.message : String(error)}` };
   }
 }
@@ -629,6 +640,8 @@ export function writeWorkspaceSkillFile(
   const dir = workspaceSkillDir(name, dataDir);
   if (rel === "SKILL.md") {
     const normalized = rewriteSkillNameInFrontmatter(content, name);
+    const oversized = skillMdTooLarge(normalized);
+    if (oversized) return oversized;
     const parsed = parseSkillMd(normalized);
     if ("error" in parsed) return parsed;
     writeFileAtomic(join(dir, "SKILL.md"), normalized, { mode: 0o600 });
@@ -828,10 +841,27 @@ export interface WorkspaceSkillBot {
 
 /** `disable-model-invocation: true` in the skill's SKILL.md: only a person runs it, as `/name`. */
 // Read on its own, not through parseSkillMd: a linked SKILL.md may leave out the name and description the scanner fills in.
-const modelOff = (file: string): { disableModelInvocation?: true } => {
-  const text = readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8");
-  return text && isTruthyFrontmatterFlag(readSkillFrontmatter(text)?.fields["disable-model-invocation"]) ? { disableModelInvocation: true } : {};
-};
+const modelOffText = (text: string | null | undefined): { disableModelInvocation?: true } =>
+  text && isTruthyFrontmatterFlag(readSkillFrontmatter(text)?.fields["disable-model-invocation"]) ? { disableModelInvocation: true } : {};
+
+const modelOff = (file: string): { disableModelInvocation?: true } =>
+  modelOffText(readFileNoFollow(file, SKILL_FILE_MAX_BYTES)?.toString("utf8"));
+
+const WORKSPACE_CHANGED_WARNING = "stored skill files changed after review — enablement is blocked";
+
+function readIntactWorkspaceSkillMd(name: string, entry: WorkspaceEntry, dataDir: string): string | null {
+  if (!isSkillName(name)) return null;
+  const root = workspaceSkillsRoot(dataDir);
+  const folder = workspaceSkillDir(name, dataDir);
+  if ([root, join(root, "skills"), folder].some((dir) => directoryEntryState(dir) !== "directory")) return null;
+  const skillMd = readReviewedSkillMd(folder, entry.sha256);
+  if (skillMd === null) return null;
+  const sideFiles = entry.files.filter((filePath) => filePath !== "SKILL.md");
+  if (entry.filesSha256) {
+    return sideFiles.length > 0 && skillFolderDigest(folder, sideFiles, { remember: false }) === entry.filesSha256 ? skillMd : null;
+  }
+  return sideFiles.length === 0 ? skillMd : null;
+}
 
 export function workspaceSkillsForBot(
   bot: WorkspaceSkillBot,
@@ -845,12 +875,14 @@ export function workspaceSkillsForBot(
   for (const name of Object.keys(index).sort()) {
     if (seen.has(name)) continue;
     const entry = index[name]!;
-    if (!entry.enabled || !skillAppliesToBot(normalizeSkillScope(entry.scope), bot, entry.botOff, bot.deviceIds)) continue;
+    if (!skillInScopeForBot(normalizeSkillScope(entry.scope), bot, bot.deviceIds)) continue;
+    seen.add(name);
+    if (!entry.enabled || entry.botOff.includes(bot.id)) continue;
+    const skillMd = readIntactWorkspaceSkillMd(name, entry, dataDir);
+    if (skillMd === null) continue;
     const folder = workspaceSkillDir(name, dataDir);
     const file = join(folder, "SKILL.md");
-    if (!existsSync(file)) continue;
-    seen.add(name);
-    out.push({ name, description: entry.description, folder, file, ...modelOff(file) });
+    out.push({ name, description: entry.description, folder, file, ...modelOffText(skillMd) });
   }
 
   const linked = scanLinkedFolderItems(dataDir);
@@ -879,7 +911,9 @@ export function workspaceSkillListingsForBot(
     const scope = normalizeSkillScope(entry.scope);
     if (!skillInScopeForBot(scope, bot, bot.deviceIds)) continue;
     seen.add(name);
-    const enabled = entry.enabled && !entry.botOff.includes(bot.id);
+    const skillMd = readIntactWorkspaceSkillMd(name, entry, dataDir);
+    const intact = skillMd !== null;
+    const enabled = intact && entry.enabled && !entry.botOff.includes(bot.id);
     out.push({
       name,
       description: entry.description,
@@ -888,12 +922,12 @@ export function workspaceSkillListingsForBot(
       source: scope.allBots ? entry.source : scope.departments.includes(bot.section?.trim() ?? "") ? `${bot.section} · ${entry.source}` : entry.source,
       sha256: entry.sha256,
       importedAt: entry.importedAt,
-      warnings: entry.warnings,
+      warnings: intact ? entry.warnings : [...entry.warnings, WORKSPACE_CHANGED_WARNING],
       skippedFiles: [],
       origin: "all-bots",
       ...(scope.allBots ? { allBots: true as const } : {}),
       workspaceId: `ws:${name}`,
-      ...modelOff(join(workspaceSkillDir(name, dataDir), "SKILL.md")),
+      ...modelOffText(skillMd),
     });
   }
 
@@ -927,11 +961,12 @@ export function readWorkspaceSkillForBot(
   name: string,
   dataDir: string = DATA_DIR,
 ): string | null {
-  const match = workspaceSkillsForBot(bot, new Set(), dataDir).find((skill) => skill.name === name);
-  if (match) return readFileNoFollow(match.file, SKILL_FILE_MAX_BYTES)?.toString("utf8") ?? null;
   const entry = readWorkspaceIndex(dataDir)[name];
-  if (entry && skillInScopeForBot(normalizeSkillScope(entry.scope), bot, bot.deviceIds)) return readFileNoFollow(join(workspaceSkillDir(name, dataDir), "SKILL.md"), SKILL_FILE_MAX_BYTES)?.toString("utf8") ?? null;
-  return null;
+  if (entry && skillInScopeForBot(normalizeSkillScope(entry.scope), bot, bot.deviceIds)) {
+    return readIntactWorkspaceSkillMd(name, entry, dataDir);
+  }
+  const match = workspaceSkillsForBot(bot, new Set(), dataDir).find((skill) => skill.name === name);
+  return match ? readFileNoFollow(match.file, SKILL_FILE_MAX_BYTES)?.toString("utf8") ?? null : null;
 }
 
 export function toggleWorkspaceSkillForBot(
