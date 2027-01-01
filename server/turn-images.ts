@@ -85,6 +85,9 @@ function attachmentTagCandidates(text: string): TagCandidate[] {
 
 export function withoutAttachmentTags(text: string): string {
   if (!text.includes("<attached-")) return text;
+  const paragraphs = text.split("\n\n");
+  while (paragraphs.length && ATTACHMENT_TAG.exec(paragraphs.at(-1)!)?.[3] !== undefined) paragraphs.pop();
+  text = paragraphs.join("\n\n");
   const parts: string[] = [];
   let cursor = 0;
   for (const { start, end } of attachmentTagCandidates(text)) {
