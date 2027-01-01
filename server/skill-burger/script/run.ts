@@ -43,8 +43,8 @@ export type ScriptOutcome =
   | { status: "cancelled" }
   | { status: "waiting"; waiting: Waiting[]; snapshot: Uint8Array };
 
-/** One call's outcome in the journal: what it was asked (as a hash) and what came of it. */
-export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string } | { asked: string; job: JobStarted };
+/** One call's journal entry: what it was asked (as a hash) and either its outcome, a running job, or an open ask. */
+export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string } | { asked: string; job: JobStarted } | { asked: string; open: true };
 /** How a job ended, as the host answers its wait. */
 export type JobEnd = JobFinished | Extract<JobStatus, { state: "lost" }>;
 export type Journal = Map<string, JournalEntry>;
@@ -208,6 +208,8 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       if (type === "job") {
         if (known && "job" in known) data.request = { ...record(data.request), ...known.job };
         else if (!known) await startJob(data, options, AbortSignal.any([call.signal, AbortSignal.timeout(stepTimeout)]));
+      } else if (!known) {
+        journal.set(data.slot, { asked: data.asked, open: true });
       }
       asked.set(data.key, data);
       return data;

@@ -340,6 +340,40 @@ describe("run_workflow with a script skill", () => {
     expect(calls).toEqual([{ kind: "file", what: "note", input: "hello" }]);
   });
 
+  it("replays past an open ask started before an interrupted sibling step", async () => {
+    const runs = createScriptRuns(tempRoot());
+    const burgers = createScriptBurgers(runs);
+    const { exec, calls } = fakeExecutors();
+    const stop = new AbortController();
+    const file = exec.file;
+    exec.file = async (input) => {
+      stop.abort();
+      return file(input);
+    };
+    const source = `await ask.ai("first", { prompt: "p" })
+      return await Promise.all([
+        ask.ai("next", { prompt: "q" }),
+        step.file("save", { path: "a", content: "b" }).catch(() => "caught"),
+      ])`;
+    const turn = (signal = new AbortController().signal) => ({ botId: "b1", threadId: "t1", exec, signal, publish() {} });
+    const { run } = await burgers.start({ name: "parallel", source }, turn());
+    expect(await burgers.resume(runs.claim(run, "b1")!, "go", turn(stop.signal))).toMatchObject({ ok: true, status: "cancelled" });
+    const replay = await burgers.resume(runs.claim(run, "b1")!, "", turn());
+    expect(replay).toMatchObject({
+      ok: true,
+      status: "needs_input",
+      steps: [{ id: "first#1", state: "done" }, { id: "save#1", state: "failed" }],
+      requiresInput: { type: "ai_step", step: "next" },
+    });
+    expect(await burgers.resume(runs.claim(run, "b1")!, "answered", turn())).toMatchObject({
+      ok: true,
+      status: "ok",
+      output: ["answered", "caught"],
+    });
+    expect(calls).toEqual([{ kind: "file", what: "a", input: "b" }]);
+    expect(runs.has(run)).toBe(false);
+  });
+
   it("runs by name, hands the bot each judgement in the envelope it knows, and finishes with every step done once", async () => {
     const { post, calls, events } = await routes();
     const first = await post(RUN_PATH, { name: "triage", args: { query: "label:support" } });

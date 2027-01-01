@@ -50,7 +50,12 @@ function rows(turn: ScriptTurn, run: string, name: string): ScriptEvents {
 
 /** What the run did, in order, as the envelope lists steps. */
 function stepsOf(journal: Journal): RunEnvelope["steps"] {
-  return [...journal.entries()].map(([slot, entry]) => ({ id: slot, label: slot.replace(/#\d+$/, ""), state: !("ok" in entry) ? "handed" as const : entry.ok ? "done" as const : "failed" as const }));
+  const steps: RunEnvelope["steps"] = [];
+  for (const [slot, entry] of journal.entries()) {
+    if ("open" in entry) continue;
+    steps.push({ id: slot, label: slot.replace(/#\d+$/, ""), state: "job" in entry ? "handed" : entry.ok ? "done" : "failed" });
+  }
+  return steps;
 }
 
 const ERROR_TYPES: Record<string, NonNullable<RunEnvelope["error"]>["type"]> = { TimeoutExceeded: "timeout", StepFailed: "step_failed" };
