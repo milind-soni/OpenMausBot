@@ -306,6 +306,8 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  * on only through the same question the icon's menu asks (lending-dialogs.mjs). `napped()`: My Cloud answered that it
  * is going to sleep. `shown()`: the place whose page the window shows; "waking" for this app's own screen while My Cloud
  * wakes, "other" for any other place or screen, null while a page loads.
+ * `openChat(botId, threadId)`: a chat of this computer's page in a window of its own (chat-popout-windows.mjs), false
+ * when main has none to open; a bot of this computer clicked on My Cloud's page goes there and that page stays.
  * `focused()`: the window is the one the person is using: in front, and the screen not locked. `openPlace(home)`: main's
  * own switch to that place, waking My Cloud as opening it always does. `send`: to the page on screen. `changed()`: the
  * list or the switch changed, so a page that draws it asks again. `address(home, botId)`: the address the link between
@@ -325,7 +327,7 @@ const needsSignIn = (response) => response?.status === 401 || response?.status =
  * remains is a Cloud that fell asleep in the seconds since the Admin answered; one that only agreed to sleep answers so
  * itself and is left alone. Rows are kept for the Cloud and account they came from, and dropped the moment either changes.
  */
-export function createPlacesTogether({ pref, cloud, powerChecked, computer, local, cloudFetch, napped = () => {}, address = () => null, shown, focused, openPlace, send, changed, turnedOn = () => {}, commands = null, inPlace = null, own: ownDeps = null, links = null, now = Date.now,
+export function createPlacesTogether({ pref, cloud, powerChecked, computer, local, cloudFetch, napped = () => {}, address = () => null, shown, focused, openPlace, openChat = null, send, changed, turnedOn = () => {}, commands = null, inPlace = null, own: ownDeps = null, links = null, now = Date.now,
   setTimer = setInterval, clearTimer = clearInterval, later = setTimeout, cancelLater = clearTimeout, startQuietMs = START_QUIET_MS }) {
   /** What each place gave last: its rows, when, and how the last read went. */
   const kept = new Map();
@@ -796,7 +798,9 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
     scopeChanged: sameScope,
     /** The link between the two places came, went or changed hands: rows on screen get their addresses again. */
     linkChanged() { if (active() && kept.size > 0) tell(); },
-    /** A row's click: the other place opens at that bot. Only a bot main listed itself, for this Cloud and account, opens. */
+    /** A row's click: the other place opens at that bot. Only a bot main listed itself, for this Cloud and account, opens.
+     * A bot of this computer, on My Cloud's page, opens in a window of its own and that page stays; with no window to
+     * open, the window switches to this computer's page as every other click does. */
     open(asking, botId, key = "cloud") {
       sameScope();
       // A bot of a server of the person's own: the window goes to that server's page, which opens that bot once it has
@@ -810,6 +814,7 @@ export function createPlacesTogether({ pref, cloud, powerChecked, computer, loca
       if (!active()) return false;
       const home = otherHome(asking), row = kept.get(home)?.bots.find((bot) => bot.id === botId);
       if (!row) return false;
+      if (home === "computer" && openChat?.(row.id, row.threadId)) return true;
       go(home, "desktop-notifications:open", { botId: row.id, threadId: row.threadId }, OPEN_WAIT_MS);
       return true;
     },
