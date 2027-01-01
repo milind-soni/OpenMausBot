@@ -55,6 +55,7 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
   if (!session) return null;
   const { lifetime, current } = session;
   const attempts = {};
+  const remembered = new Set();
   let sending, confirmed;
   const recipients = new Map();
   let generation = new AbortController();
@@ -166,7 +167,7 @@ export async function signedInPicker({ page, origin, selected, signal, title, pa
       try {
         const signedIn = await target(draft.botId, draft.threadId, AbortSignal.any([delivery, attempt.signal]));
         if (!signedIn || signedIn.signal.aborted) return false;
-        const consent = createPointConsent({ signedIn, parent, dialog, t, attempts });
+        const consent = createPointConsent({ signedIn, parent, dialog, t, attempts, remember: remembered });
         if (!await consent.send(page, draft) || signedIn.signal.aborted || !current()) return false;
         const { threadId, captureId } = attempts.last;
         confirmed = { botId: draft.botId, threadId, captureId, delivery };

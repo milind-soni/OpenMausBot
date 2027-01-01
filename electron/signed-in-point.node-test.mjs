@@ -530,3 +530,32 @@ test("picker replies belong to the confirmed send and expire on close or refresh
   assert.equal(reads, 7);
   owner.abort();
 });
+
+test("picker remembers Always allow for this server until the audience changes", async () => {
+  const { options, owner } = fixture();
+  const { page, botId, threadId } = options;
+  const send = page.session.fetch;
+  let onlyYou = true;
+  page.session.fetch = async (url, init) => {
+    if (init.method === "GET") return Response.json({ bots: [{ id: botId, name: "Ada", tasks: [{ threadId }] }] });
+    if (url.endsWith("/point-destination") && !JSON.parse(init.body).attachments) {
+      return Response.json({ botId, threadId, people: [], ...(onlyYou ? { onlyYou: true } : {}), name: "Ada", audience: (onlyYou ? "a" : "b").repeat(64) });
+    }
+    return send(url, init);
+  };
+  let prompts = 0;
+  const picker = await signedInPicker({ ...options, parent: {}, t: key => key, dialog: {
+    async showMessageBox() {
+      prompts++;
+      return { response: prompts === 1 ? 2 : 1 };
+    },
+  } });
+  await picker.list();
+  assert.equal(await picker.send({ botId, threadId, deliveryId: "d1", text: "first", pictures: [] }, owner.signal), true);
+  assert.equal(await picker.send({ botId, threadId, deliveryId: "d2", text: "second", pictures: [] }, owner.signal), true);
+  assert.equal(prompts, 1);
+  onlyYou = false;
+  assert.equal(await picker.send({ botId, threadId, deliveryId: "d3", text: "third", pictures: [] }, owner.signal), true);
+  assert.equal(prompts, 2);
+  owner.abort();
+});
