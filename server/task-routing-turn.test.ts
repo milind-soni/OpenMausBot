@@ -32,6 +32,56 @@ const base = {
 };
 
 describe("resolveTaskRoutedTurn", () => {
+  it("does not retry an attempted model, even if its hold expired", async () => {
+    const result = await resolveTaskRoutedTurn({ ...base, text: "thanks!", attempted: [tiers.free, tiers.advanced] });
+    expect(result.selection?.model).toBe(tiers.daily.model);
+    expect(result.stepEscalate).toBeUndefined();
+    await expect(resolveTaskRoutedTurn({ ...base, text: "thanks!", attempted: Object.values(tiers) })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("respects holds that arrive during classification, including for a later tool step", async () => {
+    let held = false;
+    const result = await resolveTaskRoutedTurn({
+      ...base, text: "thanks!", limited: selection => held && selection.model !== tiers.daily.model,
+      config: { decider: { enabled: true, key: "tsk_test", jobs: { turnModel: true } } },
+      decider: { choose: vi.fn(async () => { held = true; return { ok: false }; }) } as unknown as Pick<Decider, "choose">,
+    });
+    expect(result.selection?.model).toBe(tiers.daily.model);
+    expect(result.stepEscalate).toBeUndefined();
+    await expect(resolveTaskRoutedTurn({ ...base, text: "debug", limited: () => true })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("skips a chat-only replacement for a workspace engine and respects model policy", async () => {
+    const result = await resolveTaskRoutedTurn({
+      ...base, text: "thanks!", tiers: { ...tiers, free: { ...tiers.free, instanceId: "chat" } },
+      engines: id => id === "chat" ? { ...engine, driverKind: "openai-compat" } as ProviderInstance : engine,
+      eligible: selection => selection.model !== tiers.advanced.model,
+    });
+    expect(result.selection?.model).toBe(tiers.daily.model);
+    expect(result.stepEscalate).toBeUndefined();
+  });
+
+  it("sees failures before any assistant text and recognises short deep requests", async () => {
+    const failed = await resolveTaskRoutedTurn({
+      ...base, text: "retry", path: [{ id: "a", role: "bot", kind: "activity", turnSucceeded: false }],
+    });
+    expect(failed.taskRoute?.reason).toBe("failure");
+    expect((await resolveTaskRoutedTurn({ ...base, text: "prove this theorem" })).taskRoute?.tier).toBe("advanced");
+  });
+
+  it("counts documents and does not copy an unrelated model's effort", async () => {
+    const result = await resolveTaskRoutedTurn({ ...base, text: 'hi <attached-file path="doc.pdf" />', fallback: { ...base.fallback, effort: "high" } });
+    expect(result.route.tier).toBe("complex");
+    expect(result.route.effort).not.toBe("high");
+  });
+
+  it("does not send images to a native text-only DeepSeek model", async () => {
+    const result = await resolveTaskRoutedTurn({
+      ...base, images: 1, text: "look", tiers: { ...tiers, free: { ...tiers.free, model: "deepseek-official/deepseek-v4-flash" } },
+    });
+    expect(result.taskRoute?.tier).toBe("daily");
+  });
+
   it("leaves a bot that has not opted in on today's route", async () => {
     expect(await resolveTaskRoutedTurn({ ...base, enabled: false, text: "thanks!" })).toEqual({ route });
   });

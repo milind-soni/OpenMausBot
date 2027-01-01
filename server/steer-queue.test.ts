@@ -61,6 +61,7 @@ function fakeStore(bots: BotRecord[]): SteerStore & { messages: Message[] } {
   let nextId = 0;
   return {
     messages,
+    messagesFor: () => messages,
     bot: (id) => bots.find((b) => b.id === id) ?? null,
     appendMessage: (threadId, message) => {
       const full: Message = { id: `m${(nextId += 1)}-${threadId}`, at: Date.now(), ...message };
@@ -118,6 +119,44 @@ describe("steer-queue module", () => {
     drainSteeredMessages(store, run);
     expect(run.mock.calls[0][2]).toBe(prompt);
     expect(store.messages[0].text).toBe(prompt);
+  });
+
+  it("keeps changes tied to separate requests ahead of ordinary work after restart", () => {
+    const bot = fakeBot("bot-restore-edits", "thread-restore-edits", false);
+    const store = fakeStore([bot]);
+    const run = vi.fn();
+    queueSteeredMessage(bot.id, bot.threadId, "independent work");
+    for (const id of ["a", "b"]) {
+      store.messages.push({ id, at: 1, role: "user", kind: "text", text: "request " + id });
+      queueSteeredMessage(bot.id, bot.threadId, "change " + id, { modification: true, originalRequestId: id });
+    }
+    restoreSteeredMessages();
+    for (let i = 0; i < 3; i++) drainSteeredMessages(store, run);
+    const prompts = run.mock.calls.map(call => call[2]);
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).toContain("request a");
+    expect(prompts[0]).not.toContain("change b");
+    expect(prompts[1]).toContain("request b");
+    expect(prompts[2]).toBe("independent work");
+  });
+
+  it("continues a modification with the original request and the ordered changes", () => {
+    const bot = fakeBot("bot-modification-drain", "thread-modification-drain", false);
+    const store = fakeStore([bot]);
+    store.messages.push({ id: "orig", at: 1, role: "user", kind: "text", text: "draft the launch note" });
+    queueSteeredMessage(bot.id, bot.threadId, "use the staging URL", { modification: true, originalRequestId: "orig" });
+    queueSteeredMessage(bot.id, bot.threadId, "keep it under 80 words", { modification: true, originalRequestId: "orig" });
+    store.messages.push({ id: "other", at: 2, role: "user", kind: "text", text: "unrelated task" });
+    const run = vi.fn();
+    drainSteeredMessages(store, run);
+    expect(run.mock.calls[0][2]).not.toContain("unrelated task");
+    expect(run.mock.calls[0][3].steered).toBeUndefined();
+    expect(store.messages.slice(2).map((message) => message.text))
+      .toEqual(["use the staging URL", "keep it under 80 words"]);
+    expect(run.mock.calls[0][2]).toContain("draft the launch note");
+    expect(run.mock.calls[0][2]).toContain("1. use the staging URL");
+    expect(run.mock.calls[0][2]).toContain("2. keep it under 80 words");
+    expect(run.mock.calls[0][2]).toContain("later one wins");
   });
 
   // After a crash the first coordinator read opens the job runtime, whose restart changes drain the queue from inside it.

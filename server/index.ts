@@ -76,7 +76,7 @@ import { imageGenerationReady } from "./image-generation.ts"; import { configure
 import { createImageToolRoutes } from "./routes/image-tools.ts"; import { createEngineImages, EngineImageRefused } from "./engine-images.ts"; import { createMeetingsHost } from "./host/meetings-host.ts"; import { meetingsUnavailablePrompt } from "./meetings/prompt.ts";
 import { createImageSettingsRoutes } from "./routes/image-settings.ts"; import { createVideoToolRoutes } from "./routes/video-tools.ts"; import { createMediaRouter } from "./media-router.ts"; import { createMediaModelRoutes } from "./routes/media-models.ts"; import { createSpeechToolRoutes } from "./routes/speech-tools.ts"; import { createVideoSettingsRoutes, videoGenStatus } from "./routes/video-settings.ts"; import { createVideoProviders } from "./video-generation.ts";
 import { fitsOnOneLine } from "./bot-profile.ts"; import { createBotFields } from "./create-bot-fields.ts";
-import { checkedDirectRoute } from "./turn-route.ts"; import { routeTurnHoldingSlot, noteTaskRouteLimit, noteTaskRouteTurnLimit, taskRouteMayRetry, taskRouteRetryAvailable } from "./task-routing-begin.ts"; import type { TaskRouteTurn } from "./task-routing-turn.ts"; import { taskModelLimited } from "./task-routing-limits.ts"; import { chooseImageRoute } from "./image-route-turn.ts"; import { QuickModelFallback } from "./quick-model-fallback.ts"; import { COMPUTER_JOURNAL_PATH, automatedRequest, createSavedSteps, personRequest, savedStepsEnabled } from "./saved-steps/saved-steps.ts";
+import { checkedDirectRoute } from "./turn-route.ts"; import { routeTurnHoldingSlot, noteTaskRouteLimit, noteTaskRouteTurnLimit, taskRouteMayRetry, taskRouteRetryAvailable } from "./task-routing-begin.ts"; import type { TaskRouteTurn } from "./task-routing-turn.ts"; import { chooseImageRoute } from "./image-route-turn.ts"; import { QuickModelFallback } from "./quick-model-fallback.ts"; import { COMPUTER_JOURNAL_PATH, automatedRequest, createSavedSteps, personRequest, savedStepsEnabled } from "./saved-steps/saved-steps.ts";
 import { groupTurnCwd } from "./room-cwd.ts";
 import { RoomTurnDeadline, RoomTurnStallRegistry, effectiveRoomTurnTimeoutMinutes, parseConversationTurnTimeout, roomTurnTimeoutMessage } from "./room-turn-timeout.ts";
 import { roomTurnEnd, type RoomClaimEnd } from "./room-turn-end.ts";
@@ -95,7 +95,7 @@ import { createCardAnswering } from "./card-answering.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { atLeast } from "../shared/bot-access.ts";
 import { captureSpeechTarget, refuseSpeech } from "./direct-speech.ts";
-import { DirectSendRefused, createDirectDelivery, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
+import { DirectSendRefused, createDirectDelivery, priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts"; import { endedTurnModificationReceipt, modificationSteerPrompt, modificationSource, personBusySendIsModification } from "./task-modification.ts";
 import { finishedWithoutSummaryLine, ROOM_SUMMARY_REASK, roomTurnNarrationIds, roomTurnReply } from "./room-reply.ts";
 import { chosenPlace, pickComputer } from "./computer-selection.ts";
 import * as boat from "./boat.ts"; import { keyHint, keyStatus, nestedKeyStatus, withoutKeyHints } from "./key-hint.ts";
@@ -6949,9 +6949,9 @@ async function acceptDirectSend(
           followUp: chiefInbox ? "queue" : followUp, ownTurn: instance?.adapter.capabilities.agentsMcp === true && isTurnCommand(text),
         });
         // A chosen wait (queue, or restart's Stop) is never cut short by person-first.
-        const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined;
+        const chose = busyAdmission.action === "queue" ? busyAdmission.chose : undefined, asModification = personBusySendIsModification(followUp, chose, chiefInbox, personsOwn, isTurnCommand(text)), modification = asModification ? modificationSource(store.activePath(threadId)) : undefined;
         if (busyAdmission.action === "steer" && instance?.adapter.steer) {
-          const prompt = withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId));
+          const prompt = (asModification ? modificationSteerPrompt : String)(withAttachmentContents(lead + personPrompt(threadId, sender, promptWithReply(promptWithDataContext(steerInput.text, dataContext), replyTo, userNameFor(threadId))), !supportsWorkspaceFiles(instance.driverKind) || guestDrivenTurns.has(threadId)));
           if (speech && (!stillCurrent() || carriesImages)) refuseSpeech();
           const steer = instance.adapter.steer.bind(instance.adapter);
           delivered = await sendDirectSteer({ ...input, typedAt }, () => steerInput.images.length > 0 && instance.adapter.capabilities.steerImages
@@ -6977,7 +6977,7 @@ async function acceptDirectSend(
               current: stillCurrent,
               requeue: confirmed ? (note) => void queueSteeredMessage(current.id, threadId, text, {
                 prompt: note ? `${queuedPrompt}\n\n${note}` : queuedPrompt, rowId: message.id, first: true, queuedAt: message.at,
-                replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, tagAnswers, aheadOfOthers: runOwners.askerFirst(threadId),
+                replyToId: replyTo?.id, dataContext, sender, trigger, via, callId, mentions, tagAnswers, aheadOfOthers: runOwners.askerFirst(threadId), ...modification,
               }) : undefined,
             });
           }
@@ -6985,6 +6985,7 @@ async function acceptDirectSend(
         }
         if (speech) refuseSpeech();
         if (!current.busy) {
+          if (asModification) { const queued = queueSteeredMessage(botId, threadId, text, { replyToId: replyTo?.id, sendId, dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, mentions, tagAnswers, prompt: queuedPrompt, sender, trigger, via, callId, typedAt, first: true, ...modification }); drainQueuedSends(); return endedTurnModificationReceipt(threadId, queued, store.messagesFor(threadId).find((row) => row.queueId === queued.id)); }
           return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, false, typedAt);
         }
         const priority = personsOwn && stillCurrent();
@@ -6997,12 +6998,12 @@ async function acceptDirectSend(
           trigger,
           via,
           callId,
-          first: priority || chose === "restart", aheadOfOthers: runOwners.askerFirst(threadId),
+          first: priority || chose === "restart", aheadOfOthers: runOwners.askerFirst(threadId), ...modification,
         });
         if (priority && !chose && !chiefInbox) personFirst.wait(threadId, { alone: isTurnCommand(text), note: (note) => noteQueuedMessage(threadId, queued.id, note),
           current: () => stillCurrent() && isSteeredMessageQueued(botId, threadId, queued.id) }); // deleted from the queue, it waits no more
         if (chose === "restart") await restartForPerson(botId, threadId, trigger);
-        return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, ...(busyAdmission.action === "queue" && busyAdmission.blockedBy === "images" ? { blockedBy: "images" as const } : {}) };
+        return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, ...(busyAdmission.action === "queue" && busyAdmission.blockedBy === "images" ? { blockedBy: "images" as const } : {}), ...(asModification ? { modification: true as const } : {}) };
       }
       return startOrQueueDirectMessage(botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, false, typedAt);
     },
@@ -7278,7 +7279,7 @@ async function beginTurn(
   else if (opts?.automationSource === undefined && !opts?.commsDepth && !opts?.cardContinuation) clearUnattended(threadId);
   const task = store.taskByThread(bot.id, threadId);
   if (!task) throw Object.assign(new Error("no such task"), { status: 404 });
-  const resolvedImages = extractTurnImages(text), imageRoute = chooseImageRoute(bot, opts?.attemptedRecoveryModels?.length ? { modelSelection: bot.modelSelection } : task, resolvedImages.images.length, imageRouteTurnHost, approvalModeFor(bot)); let turnSelection = imageRoute.selection; const routeInput = { enabled: bot.taskRouting === true, pinned: task.modelSelection !== undefined, imageRoute: turnSelection !== bot.modelSelection, fallback: turnSelection, route: { tier: null, model: turnSelection.model, effort: turnSelection.effort, variant: turnSelection.variant }, tiers: bot.taskRoutingTiers, engines: (id: string) => registry.get(id) ?? undefined, text: resolvedImages.text, images: resolvedImages.images.length, videos: resolvedImages.videos?.length, contextTokens: task.usage?.context?.tokens, path: store.activePath(threadId), messageId: "", config: cfg, decider, limited: (selection: typeof turnSelection) => taskModelLimited(selection) || Boolean(limitTakeover.heldAtStart(bot, selection, true)) }; const routed: TaskRouteTurn = bot.taskRouting === true ? await routeTurnHoldingSlot(directTurnDispatchClaims, { id: randomUUID(), botId, threadId, phase: "setup", instanceId: turnSelection.instanceId }, routeInput) : { route: routeInput.route }; if (routed.selection) turnSelection = routed.selection; const taskRoute = routed.taskRoute, stepEscalate = routed.stepEscalate;
+  const resolvedImages = extractTurnImages(text), imageRoute = chooseImageRoute(bot, opts?.attemptedRecoveryModels?.length ? { modelSelection: bot.modelSelection } : task, resolvedImages.images.length, imageRouteTurnHost, approvalModeFor(bot)); let turnSelection = imageRoute.selection; const routeInput = { enabled: bot.taskRouting === true, pinned: task.modelSelection !== undefined, imageRoute: turnSelection !== bot.modelSelection, fallback: turnSelection, route: { tier: null, model: turnSelection.model, effort: turnSelection.effort, variant: turnSelection.variant }, tiers: bot.taskRoutingTiers, engines: (id: string) => registry.get(id) ?? undefined, text, images: resolvedImages.images.length, videos: resolvedImages.videos?.length, contextTokens: task.usage?.context?.tokens, path: store.activePath(threadId), messageId: "", config: cfg, decider, attempted: opts?.attemptedRecoveryModels, eligible: (selection: typeof turnSelection, engine: ProviderInstance) => supportsApprovalMode(selection, approvalModeFor(bot)) && !engineSwitchNeedsAsk(approvalModeFor(bot), bot.modelSelection, selection) && !policyModelRefusal(engine) && !teamConnections.tierModelRefusal(threadId, opts?.sender?.id, { driverKind: engine.driverKind, name: engineName(engine.instanceId) }, selection.model), limited: (selection: typeof turnSelection) => Boolean(limitTakeover.heldAtStart(bot, selection, true)) }; const routed: TaskRouteTurn = bot.taskRouting === true ? await routeTurnHoldingSlot(directTurnDispatchClaims, { id: randomUUID(), botId, threadId, phase: "setup", instanceId: turnSelection.instanceId }, routeInput) : { route: routeInput.route }; if (routed.selection) turnSelection = routed.selection; const taskRoute = routed.taskRoute, stepEscalate = routed.stepEscalate;
   const plan = turnSurfacePlan(bot, opts?.runOn, threadId), instance = registry.get(turnSelection.instanceId), onTurnEngine = { ...bot, modelSelection: turnSelection };
   if (!instance) {
     if (removedComputerInstanceIds(cfg.instances).has(turnSelection.instanceId)) void retryComputerEngineMove();

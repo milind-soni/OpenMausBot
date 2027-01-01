@@ -574,7 +574,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
    * not know it ignore it. */
   routedBy?: { provider: "jev" | "workersai" | "openrouter" | "custom" | "gemini"; probability: number };
   /** On a conversational bot's user line: the picker label of the quick model its reply ran on. */
-  quickModel?: string; /** Auto (task-routed): which tier and model ran this turn and why. */ taskRoute?: { model: string; tier?: "free" | "daily" | "advanced" | "pin"; effort?: string; reason: "free" | "free-limit" | "daily-limit" | "task-advanced" | "failure" | "capability" | "pin"; probability?: number };
+  quickModel?: string; /** Auto (task-routed): which tier and model ran this turn and why. */ taskRoute?: { model: string; tier?: "free" | "daily" | "advanced" | "pin"; effort?: EffortLevel; reason: "free" | "free-limit" | "daily-limit" | "task-advanced" | "failure" | "capability" | "pin"; probability?: number };
   /** On a "Sent to" hand-off row: the done_when the sender set, redacted, so the chip can show what counts as finished. */
   doneWhen?: string; /** On a Check before done line that sent the answer back for fixing: that round, so a client can fold the answer it replaced. */ checkRound?: number; /** On its closing line, always (empty when nothing changed): what the fixes changed, shown folded under it. */ checkChanges?: string;
   /** Set on the user-role line another bot delivered into this bot's own
@@ -917,7 +917,7 @@ export type SteerQueueReason = "capacity" | "group-turn";
 
 /** Pending steer-queue chips, as `queuedSteerSnapshot` emits them and the `bot.queued` frame carries them: threadId → queued items. */
 export type BotQueuedMessages = Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; /** The reason in plain words, shown as it is. */ why?: string;
-  /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender }>>;
+  /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender; /** Waiting to change the task already running, rather than to start a new one after the turn. */ modification?: true }>>;
 
 /** Skills library browse surface: one row per library entry, with the bots currently assigned to it. Version is null for locally imported skills. */
 export interface SkillsLibrarySkillWire {

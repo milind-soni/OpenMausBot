@@ -34,10 +34,9 @@ export interface ChooseTierResult {
 }
 
 export function heuristicWork(signals: TurnSignals, previousFailed = false): TaskWorkTier {
-  if (previousFailed) return "deep";
+  if (previousFailed || DEEP_ASK.test(signals.text) || signals.text.length > 800) return "deep";
   if (signals.attachments > 0) return signals.text.length > 280 ? "deep" : "balanced";
   if (classifyTurn(signals) === "simple") return "light";
-  if (DEEP_ASK.test(signals.text) || signals.text.length > 800) return "deep";
   return "balanced";
 }
 
@@ -55,11 +54,11 @@ function capable(slot: TierSlot, input: ChooseTierInput): boolean {
   return true;
 }
 
-function firstOpen(input: ChooseTierInput, names: readonly TaskTierName[], allowLimited: boolean): TierSlot | undefined {
+function firstOpen(input: ChooseTierInput, names: readonly TaskTierName[]): TierSlot | undefined {
   for (const name of names) {
     const slot = input.tiers[name];
     if (!slot) continue;
-    if (!allowLimited && slot.limited) continue;
+    if (slot.limited) continue;
     if (!capable(slot, input)) continue;
     return slot;
   }
@@ -92,17 +91,13 @@ export function chooseTaskTier(input: ChooseTierInput): ChooseTierResult | undef
   if (input.pinned) return { name: "pin", selection: input.pinned, reason: "pin" };
   const escalate = input.needsAdvanced || input.failed;
   if (escalate) {
-    const advanced = firstOpen(input, ["advanced", "daily", "free"], false) ?? firstOpen(input, ["advanced", "daily", "free"], true);
+    const advanced = firstOpen(input, ["advanced", "daily", "free"]);
     if (!advanced) return undefined;
     const reason: TaskRouteReason = input.failed ? "failure" : "task-advanced";
     return { name: advanced.name, selection: advanced.selection, reason, facts: advanced.facts };
   }
-  const start = firstOpen(input, TASK_TIER_ORDER, false);
+  const start = firstOpen(input, TASK_TIER_ORDER);
   if (start) return { name: start.name, selection: start.selection, reason: reasonForStart(start, input), facts: start.facts };
-  const held = firstOpen(input, TASK_TIER_ORDER, true);
-  if (!held) return undefined;
-  const reason: TaskRouteReason = held.name === "daily" ? "free-limit" : held.name === "advanced" ? "daily-limit" : "capability";
-  return { name: held.name, selection: held.selection, reason, facts: held.facts };
 }
 
 export function effortForWork(work: TaskWorkTier, levels: readonly EffortLevel[] | undefined, fixed?: EffortLevel): EffortLevel | undefined {

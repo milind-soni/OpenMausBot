@@ -2,7 +2,7 @@
 
 export type DirectSendReceipt =
   | { kind: "message"; threadId: string; message: unknown }
-  | { kind: "queued"; threadId: string; queueId: string; reason?: "capacity" | "group-turn"; blockedBy?: "images" }
+  | { kind: "queued"; threadId: string; queueId: string; reason?: "capacity" | "group-turn"; blockedBy?: "images"; modification?: true }
   | { kind: "missing" };
 
 export function readDirectSendReceipt(body: unknown): DirectSendReceipt {
@@ -14,6 +14,7 @@ export function readDirectSendReceipt(body: unknown): DirectSendReceipt {
     queueId?: unknown;
     reason?: unknown;
     blockedBy?: unknown;
+    modification?: unknown;
   };
   if (receipt.message && typeof receipt.threadId === "string") {
     return { kind: "message", threadId: receipt.threadId, message: receipt.message };
@@ -25,6 +26,7 @@ export function readDirectSendReceipt(body: unknown): DirectSendReceipt {
       queueId: receipt.queueId,
       ...(receipt.reason === "capacity" || receipt.reason === "group-turn" ? { reason: receipt.reason } : {}),
       ...(receipt.blockedBy === "images" ? { blockedBy: "images" as const } : {}),
+      ...(receipt.modification === true ? { modification: true as const } : {}),
     };
   }
   return { kind: "missing" };
@@ -36,7 +38,7 @@ export type SteerQueuedReceipt =
   | { kind: "missing" };
 
 type Notice = { type: "notice"; notice: { kind: "steer-images" | "note"; botName: null; text?: string; threadId: string } };
-type Dispatch = (action: { type: string; threadId?: string; message?: unknown; sendId?: string; queueId?: string; text?: string; reason?: string }) => void;
+type Dispatch = (action: { type: string; threadId?: string; message?: unknown; sendId?: string; queueId?: string; text?: string; reason?: string; modification?: true }) => void;
 
 export function applyDirectSendReceipt(input: {
   body: unknown; sendId: string; text: string; followUp?: string; held: string;
@@ -48,7 +50,7 @@ export function applyDirectSendReceipt(input: {
     input.dispatch({ type: "forkPanelMessage", threadId: receipt.threadId, message: receipt.message });
   } else if (receipt.kind === "queued") {
     input.dispatch({ type: "optimisticMessageRemoved", threadId: receipt.threadId, sendId: input.sendId });
-    input.dispatch({ type: "pendingQueued", threadId: receipt.threadId, queueId: receipt.queueId, text: input.text, reason: receipt.reason });
+    input.dispatch({ type: "pendingQueued", threadId: receipt.threadId, queueId: receipt.queueId, text: input.text, reason: receipt.reason, ...(receipt.modification ? { modification: true as const } : {}) });
     if (receipt.blockedBy === "images") input.notice({ type: "notice", notice: { kind: "steer-images", botName: null, threadId: receipt.threadId } });
     else if (input.followUp === "steer") input.notice({ type: "notice", notice: { kind: "note", botName: null, text: input.held, threadId: receipt.threadId } });
   } else if (!input.arrived()) input.missing();

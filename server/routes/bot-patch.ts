@@ -684,6 +684,15 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.autoApprove = requestedApprovalMode === "auto";
       }
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
+      if (targetSelection && patch.taskRoutingTiers) {
+        const from = registry.get(targetSelection.instanceId);
+        for (const tier of Object.values(patch.taskRoutingTiers)) {
+          const to = registry.get(tier.instanceId);
+          if (!from || !to || to.enabled === false || recoveryCapabilityError({ driverKind: from.driverKind, capabilities: from.adapter.capabilities }, { driverKind: to.driverKind, capabilities: to.adapter.capabilities }) ||
+            !supportsApprovalMode(tier, requestedApprovalMode) || engineSwitchNeedsAsk(requestedApprovalMode, targetSelection, tier))
+            return json(res, 400, { error: "Choose a task routing model that supports this bot's workspace, tools and approval mode." });
+        }
+      }
       if (normalizedSelection && movedTask) {
         const mode = approvalModeFor(movedTask);
         if (mode === "custom" &&

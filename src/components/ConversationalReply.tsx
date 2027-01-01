@@ -73,7 +73,7 @@ export function QuickModelNote({ model, route }: { model?: string; route?: TaskR
   if (route) {
     const reason = t(TASK_ROUTE_REASON[route.reason] ?? "chat.taskRoute.free");
     const tier = route.tier ? t(TASK_ROUTE_TIER[route.tier] ?? "botPanel.model.taskRouting.free") : "";
-    const effort = route.effort ? ` · ${route.effort}` : "";
+    const effort = route.effort ? ` · ${t(`model.effort.${route.effort}` as LocaleKey)}` : "";
     const sure = route.probability !== undefined ? ` · ${Math.round(route.probability * 100)}%` : "";
     return <div data-task-route className="mt-1 text-[11px] text-ink-tertiary">{t("chat.taskRoute", { model: route.model, tier, effort, reason })}{sure}</div>;
   }

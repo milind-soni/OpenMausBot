@@ -1,5 +1,6 @@
 import type { TaskRouteReceipt, TaskRoutingTiers, TaskTierName } from "../shared/model-routing.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
+import { recoveryCapabilityError } from "./automatic-recovery.ts";
 import type { AppConfig } from "./config.ts";
 import type { ModelSelection, ProviderInstance } from "./contracts.ts";
 import type { Decider } from "./decider/index.ts";
@@ -18,7 +19,7 @@ export interface TaskRouteTurn {
 }
 
 function previousFailed(path: readonly Pick<Message, "role" | "kind" | "turnSucceeded" | "turnTerminal">[]): boolean {
-  const reply = path.findLast((line) => line.role === "bot" && line.kind === "text" && line.turnTerminal);
+  const reply = path.findLast((line) => line.role === "bot" && (line.turnTerminal || line.turnSucceeded !== undefined));
   return reply?.turnSucceeded === false;
 }
 
@@ -29,7 +30,7 @@ export async function resolveTaskRoutedTurn(input: {
   fallback: ModelSelection;
   route: RouteResult;
   tiers?: TaskRoutingTiers;
-  engines: (instanceId: string) => Pick<ProviderInstance, "models" | "adapter" | "driverKind" | "enabled"> | undefined;
+  engines: (instanceId: string) => ProviderInstance | undefined;
   text: string;
   images: number;
   videos?: number;
@@ -38,26 +39,16 @@ export async function resolveTaskRoutedTurn(input: {
   messageId: string;
   config: AppConfig;
   decider: Pick<Decider, "choose">;
+  attempted?: readonly Pick<ModelSelection, "instanceId" | "model">[];
+  eligible?: (selection: ModelSelection, engine: ProviderInstance) => boolean;
   limited?: (selection: ModelSelection) => boolean;
   signal?: AbortSignal;
 }): Promise<TaskRouteTurn> {
   const keep: TaskRouteTurn = { route: input.route };
   if (!input.enabled || input.pinned || input.imageRoute) return keep;
-  const tiers: Partial<Record<TaskTierName, TierSlot>> = {};
-  for (const name of ["free", "daily", "advanced"] as const) {
-    const selection = input.tiers?.[name];
-    if (!selection) continue;
-    const engine = input.engines(selection.instanceId);
-    if (!engine || engine.enabled === false) continue;
-    tiers[name] = {
-      name, selection,
-      facts: slotFacts(engine.models, selection, input.images > 0),
-      limited: input.limited?.(selection) ?? taskModelLimited(selection),
-    };
-  }
-  if (!tiers.free && !tiers.daily && !tiers.advanced) return keep;
+  if (!input.tiers?.free && !input.tiers?.daily && !input.tiers?.advanced) return keep;
   const signals = { ...turnEffortMessage(input.text), priorTurnUsedTools: priorTurnUsedTools(input.path, input.messageId) };
-  signals.attachments = input.images + (input.videos ?? 0);
+  signals.attachments = Math.max(signals.attachments, input.images + (input.videos ?? 0));
   const failed = previousFailed(input.path);
   let work = heuristicWork(signals, failed);
   let probability: number | undefined;
@@ -68,16 +59,41 @@ export async function resolveTaskRoutedTurn(input: {
       probability = decided.probability;
     }
   }
-  const pick = chooseTaskTier({
-    tiers, needsVision: input.images > 0, needsTools: work !== "light" || signals.priorTurnUsedTools,
+  const primary = input.engines(input.fallback.instanceId);
+  const tiers: Partial<Record<TaskTierName, TierSlot>> = {};
+  for (const name of ["free", "daily", "advanced"] as const) {
+    const selection = input.tiers[name];
+    if (!selection) continue;
+    const engine = input.engines(selection.instanceId);
+    if (!engine || engine.enabled === false || input.eligible?.(selection, engine) === false) continue;
+    if (selection.instanceId !== input.fallback.instanceId && (!primary || recoveryCapabilityError(
+      { driverKind: primary.driverKind, capabilities: primary.adapter.capabilities },
+      { driverKind: engine.driverKind, capabilities: engine.adapter.capabilities },
+    ))) continue;
+    if (input.attempted?.some(tried => tried.instanceId === selection.instanceId && tried.model === selection.model)) continue;
+    tiers[name] = {
+      name, selection,
+      facts: slotFacts(engine.models, selection, input.images > 0),
+      limited: taskModelLimited(selection) || Boolean(input.limited?.(selection)),
+    };
+  }
+  const requirements = {
+    tiers, needsVision: input.images > 0, needsTools: work !== "light" || signals.priorTurnUsedTools || failed,
     contextTokens: input.contextTokens, needsAdvanced: work === "deep" || (input.contextTokens ?? 0) > 120_000, failed,
-  });
-  if (!pick) return keep;
+  };
+  const pick = chooseTaskTier(requirements);
+  if (!pick) {
+    if (input.attempted?.length || taskModelLimited(input.fallback) || input.limited?.(input.fallback)) {
+      throw Object.assign(new Error("No task routing model is available. Try again later or choose another model."), { status: 409 });
+    }
+    return keep;
+  }
   const engine = input.engines(pick.selection.instanceId);
   const levels = engine ? offeredEffortLevels(engine, pick.selection.model) : undefined;
-  const effort = effortForWork(failed || work === "deep" ? "deep" : work, levels, pick.selection.effort ?? input.fallback.effort);
-  const advanced = tiers.advanced;
-  const stepEscalate = engine?.adapter.capabilities.sessionModelSwitch === "in-session" && advanced && advanced.selection.instanceId === pick.selection.instanceId && advanced.selection.model !== pick.selection.model
+  const sameModel = pick.selection.instanceId === input.fallback.instanceId && pick.selection.model === input.fallback.model;
+  const effort = effortForWork(failed || work === "deep" ? "deep" : work, levels, pick.selection.effort ?? (sameModel ? input.fallback.effort : undefined));
+  const advanced = chooseTaskTier({ ...requirements, needsTools: true, needsAdvanced: true });
+  const stepEscalate = engine?.adapter.capabilities.sessionModelSwitch === "in-session" && advanced?.name === "advanced" && advanced.selection.instanceId === pick.selection.instanceId && advanced.selection.model !== pick.selection.model
     ? advanced.selection.model : undefined;
   return {
     route: { tier: work === "light" ? "simple" : "complex", model: pick.selection.model, effort, variant: pick.selection.variant, quickModel: undefined },

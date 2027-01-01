@@ -15,7 +15,7 @@ export interface ModelRouteFacts {
 export interface TaskRouteReceipt {
   model: string;
   tier?: TaskTierName | "pin";
-  effort?: string;
+  effort?: import("./wire.ts").EffortLevel;
   reason: TaskRouteReason;
   probability?: number;
 }

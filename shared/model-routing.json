@@ -38,6 +38,9 @@
     "grok-4.6": { "tier": "balanced", "vision": true, "tools": true, "reasoning": 2, "coding": 2, "inputPerMillion": 2, "outputPerMillion": 6 }
   },
   "aliases": {
+    "deepseek-official/deepseek-flash": "deepseek-flash",
+    "deepseek-official/deepseek-v4-flash": "deepseek-v4-flash",
+    "deepseek-official/deepseek-v4-pro": "deepseek-v4-pro",
     "claude-haiku-4-5-20251001": "claude-haiku-4-5",
     "anthropic/claude-haiku-4.5": "claude-haiku-4-5",
     "anthropic/claude-sonnet-5": "claude-sonnet-5",
