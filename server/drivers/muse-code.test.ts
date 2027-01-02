@@ -75,6 +75,12 @@ describe("Muse Code driver", () => {
     expect(museToolStart({ itemId: "i2", kind: "subagent", status: "inProgress", objective: "Review the diff" }).title).toBe("Review the diff");
   });
 
+  it.each(["verified", "pending", "unknown"])("keeps a compact long tool receipt (%s)", result => {
+    const saved = museToolOutput({ itemId: "verify", kind: "toolCall", status: "completed", visibleOutput: JSON.stringify({ padding: "x".repeat(5000), result }) });
+    expect(saved.output?.length).toBe(4000);
+    expect(saved.resultReceipt).toBe(result === "unknown" ? "uncertain" : result);
+  });
+
   it("turns Muse's questions into card questions keyed by Muse's ids", () => {
     const parsed = museQuestions([
       { id: "q1", header: "City", question: "Which city?", options: [{ label: "Pune" }, { label: "Mumbai" }], selection: { mode: "single" } },
