@@ -8,6 +8,7 @@ import type { SendTurnInput } from "../contracts.ts";
 import { cloudRole } from "../bot-box/detect.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { MESSAGE_FILE_MAX_BYTES } from "../message-file.ts";
+import { toolResult } from "../tool-result-receipt.ts";
 import { augmentedPath } from "../env-path.ts";
 import { mcpCommandEnvironment } from "../mcp-environment.ts";
 import { cloudHomeConfigured } from "../cloud-home.ts";
@@ -47,7 +48,7 @@ export interface ChatToolDefinition {
   type: "function";
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }
-export interface ChatToolResult { text: string; ok: boolean; images?: ChatImagePart[] }
+export interface ChatToolResult { text: string; ok: boolean; images?: ChatImagePart[]; resultReceipt?: ReturnType<typeof toolResult> }
 /** How a call is shown and granted. A grant names the exact tool on the server as launched; the
  * person's own computer never gets a session-wide one. */
 export interface ChatToolCallView { title: string; /** mcp__<server>__<tool>: the name a saved grant knows it by. */ permissionTool?: string; input: Record<string, unknown>; ask: boolean; grant?: string }
@@ -907,8 +908,7 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       if (signal.aborted || callSignal.aborted) throw aborted();
       if (!object(result) || !Array.isArray(result.content) || (result.isError !== undefined && typeof result.isError !== "boolean")) throw new Error("MCP tool returned an invalid result; execution outcome may be uncertain");
       observers.get(tool.server)?.returned({ name: tool.name, arguments: args }, result);
-      const parts: string[] = [];
-      const images: ChatImagePart[] = [];
+      const parts: string[] = [], images: ChatImagePart[] = [];
       let unsupported = 0;
       for (const item of result.content) {
         if (!object(item) || typeof item.type !== "string" || (item.type === "text" && typeof item.text !== "string")) throw new Error("MCP tool returned invalid content; execution outcome may be uncertain");
@@ -918,10 +918,10 @@ export async function mountChatTools(integrations: SendTurnInput["integrations"]
       }
       if (result.structuredContent !== undefined) parts.push(JSON.stringify(result.structuredContent));
       if (unsupported) parts.unshift(`[${unsupported} unsupported MCP content item(s) omitted. The operation may have taken effect, but its full result cannot be represented; inspect its state before retrying.]`);
-      const body = parts.join("\n") || (images.length ? "Screenshot captured." : "(empty result)");
+      const body = parts.join("\n") || (images.length ? "Screenshot captured." : "(empty result)"), resultReceipt = toolResult(result);
       const hint = tool.builtInBrowser ? loopbackNavigationHint(tool.name, args, body) : "";
-      return { text: await savedOrBounded(body, chatToolName(tool.server, tool.name), resultFolder, scrub) + hint, ok: result.isError !== true && unsupported === 0,
-        ...(images.length ? { images } : {}) };
+      return { text: await savedOrBounded(body, chatToolName(tool.server, tool.name), resultFolder, scrub) + hint,
+        ok: result.isError !== true && unsupported === 0, ...(images.length ? { images } : {}), resultReceipt };
     } catch (error) {
       const reason = error instanceof Error ? error.message : "MCP transport failed; execution outcome may be uncertain";
       if (tool.readOnly === true && !tool.required && reason === REQUEST_TIMED_OUT && !signal.aborted && !callSignal.aborted) {

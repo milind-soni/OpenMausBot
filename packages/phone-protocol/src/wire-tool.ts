@@ -1,9 +1,12 @@
 import type { PlaceRow } from "./place-view.ts";
 import type { ServerToolText } from "./server-text.ts";
 
+export type ToolResultReceipt = "verified" | "failed" | "blocked" | "pending" | "uncertain" | "partial";
+
 /** An activity chip serialized beside a transcript line. */
 export interface WireTool extends ServerToolText {
   name: string; ok?: boolean; spoken?: string; setup?: boolean; terminal?: boolean; summary?: string; input?: string; output?: string;
+  resultReceipt?: ToolResultReceipt;
   /** What the call works on, as its live status said it: the chip's and the "Now" card's specific words. `whose`: the person whose own app or MCP server the call used. */
   step?: import("./turn-progress.ts").LiveStep; whose?: { person: string; app: string };
   /** error rows: the installed Claude Code is too old for the model, and

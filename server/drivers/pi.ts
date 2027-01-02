@@ -8,7 +8,7 @@ import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, wr
 import { describeSpawnFailure, spawnCli, killCliTree } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import { deletePromptSplitReceipt, writePromptSplitReceipt } from "./prompt-split.ts";
-import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -366,13 +366,17 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             return;
           }
           case "tool_execution_end": {
+            const result = evt.result as { details?: { resultReceipt?: unknown } } | undefined;
+            const resultReceipt = (["verified", "failed", "blocked", "pending", "uncertain", "partial"] as const).find(value => value === result?.details?.resultReceipt);
             emit({
               ...base(threadId, turnId),
               type: "item.completed",
               itemType: "tool",
               itemId: evt.toolCallId,
               ok: !evt.isError,
-              output: toolDetailPreview(evt.result),
+              ...(result?.details && Object.hasOwn(result.details, "resultReceipt")
+                ? { output: JSON.stringify({ result: toolDetailPreview(evt.result) }), ...(resultReceipt ? { resultReceipt } : {}) }
+                : toolResultPreview(evt.result)),
             });
             return;
           }

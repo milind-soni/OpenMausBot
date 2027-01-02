@@ -125,6 +125,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.independent) node.independent = true;
   if (a.reviewDeferred) node.reviewDeferred = true;
   if (a.pendingAmendments?.length) node.hasPendingAmendments = true;
+  if (a.requester.kind === "routine_run") node.routineRunId = a.requester.runId;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
   if (a.sourceMessageId !== undefined) node.sourceMessageId = a.sourceMessageId;

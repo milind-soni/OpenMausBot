@@ -27,6 +27,7 @@ export interface FailurePause extends ReturnType<typeof cancelUnfinishedRuns> { 
  * nothing; an owner-account or lent-computer refusal ends the count, and so does a completed run or a check that found
  * nothing new since the last failure. A change or turning it on again clears it in `update`. */
 export function pauseForFailures(routine: Routine, runs: readonly RoutineRun[], run: RoutineRun, now: number, limit = failurePauseLimit()): FailurePause | undefined {
+  if (["pending", "partial", "unknown", "needs_input"].includes(run.businessResult ?? "")) return undefined;
   if (limit === 0 || !routine.enabled || run.createdAt < routine.updatedAt) return undefined;
   if (run.ownerCause !== undefined || run.lendingRefused === true) { delete routine.failedInRow; return undefined; }
   if (run.startedAt == null) return undefined;

@@ -48,7 +48,7 @@ import { augmentedPath } from "../env-path.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts"; import { movePrivateConfigs, sweepPrivateConfigs } from "../mcp-private-config.ts"; import { assertPipes, codexLaunchFailure, codexTurnStart } from "./codex-launch-failed.ts"; import { redactSecretsInText } from "../redact.ts";
 import { appendNative } from "./native.ts";
 import { mayAnswerAlone } from "./auto-approve-gate.ts"; import { permissionLaunchCwd, shellRequest } from "./permission-command.ts";
-import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
 import { codexDeveloperInstructions, codexInstructionLimit, codexSandboxNote, codexTurnInstructions, noteCodexCompaction, syncCodexInstructions } from "./codex-instructions.ts";
 import { rosterContextNote, volatileContextNote, withContextNote } from "./prompt-split.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
@@ -997,7 +997,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 itemType: "tool",
                 itemId: item.id,
                 ok: item.status !== "failed" && item.status !== "declined",
-                output: toolDetailPreview(item.type === "commandExecution" ? { output: item.aggregatedOutput, exitCode: item.exitCode } : item.type === "mcpToolCall" ? item.error ?? item.result : item.type === "fileChange" ? item.changes : item.action),
+                ...toolResultPreview(item.type === "commandExecution" ? { output: item.aggregatedOutput, exitCode: item.exitCode } : item.type === "mcpToolCall" ? item.error ?? item.result : item.type === "fileChange" ? item.changes : item.action),
               });
               if (item.type === "mcpToolCall" && !isOwnScreenTool(item.server, item.tool, ownScreen)) {
                 for (const img of extractMcpImages(item.result)) {

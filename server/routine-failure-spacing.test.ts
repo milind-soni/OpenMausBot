@@ -59,6 +59,15 @@ describe("failed runs in a row", () => {
     expect(failureSpacing({ id: "other", updatedAt: 0 }, three)).toBeNull();
   });
 
+  it("keeps verified completions as a reset and ignores only unresolved results", () => {
+    const rows = [failed("a", 100), { ...completed("ok", 200), businessResult: "verified" }, failed("b", 300), failed("c", 400, { businessResult: "verified" })];
+    expect(failedRuns(routine, rows).map(run => run.id)).toEqual(["c", "b"]);
+    expect(failureSpacing(routine, rows)).toBeNull();
+    for (const businessResult of ["pending", "partial", "unknown", "needs_input"]) {
+      expect(failedRuns(routine, [...rows, failed("unresolved", 500, { businessResult })]).map(run => run.id)).toEqual(["c", "b"]);
+    }
+  });
+
   it("do not count a run that never started work", () => {
     const rows = [failed("a", 100), failed("b", 200), failed("paused", 300, { startedAt: undefined })];
     expect(failedRuns(routine, rows).map((run) => run.id)).toEqual(["b", "a"]);
@@ -198,6 +207,16 @@ describe("a routine whose runs keep failing for many runs in a row", () => {
     expect(failInTurn(routine, [failed("c", 300)], [failed("c", 300)])).toMatchObject({ alert: { switchedOff: true } });
     expect(routine).toMatchObject({ enabled: false, pausedForFailures: { runs: 3 } });
     expect(routine.failedInRow).toBeUndefined();
+  });
+
+  it("counts a verified result rejected by its consumer, but not an unresolved result", () => {
+    const current = routineRow();
+    failInTurn(current, [failed("a", 100), failed("b", 200)]);
+    for (const businessResult of ["pending", "partial", "unknown", "needs_input"]) {
+      expect(failInTurn(current, [failed("unresolved", 300, { businessResult })])).toBeUndefined();
+      expect(current.failedInRow?.runs).toBe(2);
+    }
+    expect(failInTurn(current, [failed("rejected", 400, { businessResult: "verified" })])).toMatchObject({ alert: { switchedOff: true } });
   });
 
   it("does not let a run from before a change count or end the count, whenever it finishes", () => {

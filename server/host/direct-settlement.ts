@@ -30,6 +30,7 @@ type ResultDeps = {
   rows: (node: HandoffView) => Message[]; cards: (node: HandoffView) => Array<{ id: string; waits: string }>;
   stopCards: (threadId: string, ids: ReadonlySet<string>) => void; verified: (botId: string, threadId: string) => void;
   computerFreeNote: string;
+  resultFailure?: (node: HandoffView, outcome: DirectTurnOutcome) => string | undefined;
 };
 
 /** Prepare the result of a direct coordination turn, including its parked cards and computer seat. */
@@ -49,7 +50,11 @@ export function prepareHostTurnResult(node: HandoffView | undefined, generation:
     const { okToolCalls: _unknown, ...evidence } = result.evidence ?? {};
     return { ...result, evidence, cap: { note: d.computerFreeNote } };
   }
-  if (result.cap || result.stalled || !cards.length) return result;
+  if (result.cap || result.stalled) return result;
+  if (!cards.length) {
+    const problem = result.ok && d.resultFailure?.(node, result);
+    return problem ? { ...result, ok: false, stalled: true, text: problem } : result;
+  }
   d.parkedNodesToReconcile.add(node.id);
   return { ...result, cards: { question: `Waiting on the person: ${cards.map(card => card.waits).join("; ")}`, ids: cards.map(card => card.id) } };
 }
