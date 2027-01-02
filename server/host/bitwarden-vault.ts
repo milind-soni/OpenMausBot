@@ -414,18 +414,16 @@ export class BitwardenLogins implements VaultProvider {
       const key = check(await this.run(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], { BW_PASSWORD: credentials.password })).trim();
       if (!key) throw new BitwardenProblem(LOCKED, "unreadable");
       const after = await this.run(["status"], { BW_SESSION: key });
-      if (after.code === 0) {
-        const info = this.statusOf(after.stdout);
-        if (info.status === "locked" || info.status === "unauthenticated") {
-          if (attempt === 0) continue;
-          throw new BitwardenProblem(LOCKED, "unreadable", { relock: true });
-        }
-        if (generation === this.generation) this.account = info.userEmail ?? undefined;
+      ensureCurrent();
+      const info = this.statusOf(check(after));
+      if (info?.status === "locked" || info?.status === "unauthenticated") {
+        if (attempt === 0) continue;
+        throw new BitwardenProblem(LOCKED, "unreadable", { relock: true });
       }
-      if (generation === this.generation) {
-        this.session = { key, credentials: credentialKey(credentials) };
-        this.signedInAs = credentials.clientId;
-      }
+      if (info?.status !== "unlocked") throw new BitwardenProblem(UNREADABLE, "unreadable");
+      this.account = info.userEmail ?? undefined;
+      this.session = { key, credentials: credentialKey(credentials) };
+      this.signedInAs = credentials.clientId;
       return key;
     }
   }

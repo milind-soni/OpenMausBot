@@ -706,6 +706,23 @@ describe("Bitwarden through its command line tool", () => {
     expect(unsupported.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 2, hiddenPasswords: 0 } });
   });
 
+  it.each([
+    { code: 1, timedOut: false, stdout: '{"status":"unlocked"}' },
+    { code: 0, timedOut: true, stdout: '{"status":"unlocked"}' },
+    { code: 0, timedOut: false, stdout: "invalid" },
+    { code: 0, timedOut: false, stdout: "null" },
+    { code: 0, timedOut: false, stdout: '{"status":"unknown"}' },
+  ])("rejects an unverified session before sync: %j", async result => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => args[0] === "status" && env?.BW_SESSION
+        ? { ...result, stderr: "" } : fake.run(args, env),
+    });
+    await expect(vault.refresh(CREDENTIALS)).rejects.toThrow();
+    expect(fake.calls.some(call => call.startsWith("sync"))).toBe(false);
+  });
+
   it("does not retry an expired unlock after the account is cleared", async () => {
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
     const vault: BitwardenLogins = new BitwardenLogins({
