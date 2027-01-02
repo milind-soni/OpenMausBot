@@ -57,4 +57,19 @@ describe("redactSecretsInText: credentials inside credentials", () => {
     expect(out).not.toContain("abcdefgh");
     expect(out).not.toContain("MIIEvQ");
   });
+
+  it("masks a provider key after a quoted private key block, the quoted span cut at the block's end", () => {
+    for (const text of [
+      `password="prefix-AAAA-----BEGIN PRIVATE KEY-----\\nMIIE-----END PRIVATE KEY-----${KEY}"`,
+      `--password "prefix-AAAA-----BEGIN PRIVATE KEY-----\\nMIIE-----END PRIVATE KEY-----${KEY}"`,
+      `X_KEY="prefix-AAAA-----BEGIN PRIVATE KEY-----\\nMIIE-----END PRIVATE KEY-----${KEY}"`,
+    ]) {
+      const out = redactSecretsInText(text);
+      expect(out).not.toContain(KEY);
+      expect(out).not.toContain("prefix-AAAA");
+      expect(out).not.toContain("MIIE");
+      expect(out).toContain("-----BEGIN PRIVATE KEY-----");
+      expect(redactSecretsInText(out)).toBe(out);
+    }
+  });
 });
