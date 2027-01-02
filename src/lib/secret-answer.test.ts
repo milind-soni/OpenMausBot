@@ -35,6 +35,7 @@ describe("maySecretAnswer", () => {
     expect(asks("Which code style should the project use?", "The one from our other project, please.")).toBe(false);
     expect(asks("Which phrase should the headline use?", "Plain words win, every single time.")).toBe(false);
     expect(asks("How many words should the backup page have?", "About 200, so that it fits on one screen.")).toBe(false);
+    expect(asks("How should we restore WordPress?", "From last night's copy, then update the plugins.")).toBe(false);
     expect(asks("Who takes care of security at the event?", "Cy, with two people from the venue.")).toBe(false);
     expect(asks("What are the key points?", "Price, then how long it takes, then who does it.")).toBe(false);
     expect(asks("What is the password?", "")).toBe(false);

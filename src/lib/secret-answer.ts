@@ -6,7 +6,7 @@ const ASKS_A_SECRET = new RegExp([
   "passw(?:or[dt]|d)", "pass ?(?:code|phrase|key)s?", "secret", "credential", "(?:api|access|private|secret|licen[cs]e|recovery)[-_ ]?keys?", "(?:api|access|auth\\w*|bearer|refresh|bot|session)[-_ ]tokens?",
   "\\b(?:2fa|otp|totp|cvv|cvc|pins?|ssn|cpf)\\b", "two[- ]factor", "card (?:number|details)",
   "(?:one[- ]time|verification|security|sign[- ]?in|log[- ]?in|auth\\w*|confirmation|recovery|backup|pairing|sms|digit)[- ]codes?",
-  "(?:seed|recovery|backup|wallet|restore)[- ](?:\\w+[- ])?(?:phrases?|words?)", "(?:12|24|twelve|twenty[- ]four)[- ]words?\\b", "mn[eé]m[oó]ni", "social security",
+  "(?:seed|recovery|backup|wallet|restore)[- ](?:\\w+[- ])?(?:phrases?|words?)\\b", "(?:12|24|twelve|twenty[- ]four)[- ]words?\\b", "mn[eé]m[oó]ni", "social security",
   "(?:seed|wiederherstellungs)[- ]?(?:phrase|wörter)", "frase (?:de |di )?(?:recuperación|recuperação|recupero|semilla|semente|seed)", "phrase (?:de )?(?:récupération|secrète)", "herstel(?:zin|woorden)", "fraz\\S* (?:odzyskiwania|seed)",
   "kurtarma (?:ifade|kelime)", "cụm từ (?:khôi phục|hạt giống)", "frasa (?:pemulihan|benih|seed)", "фраз\\S* (?:восстановления|відновлення)", "(?:сид|seed)[- ]?фраз", "мнемон", "助记词", "助記詞", "(?:リカバリー|シード|復元)・?フレーズ", "ニーモニック",
   "(?:복구|시드) ?(?:구문|문구)", "니모닉", "عبارة (?:ال)?(?:استرداد|استعادة)", "(?:रिकवरी|सीड) ?(?:फ़्रेज़|फ्रेज)", "วลี(?:กู้คืน|ช่วยจำ)",
