@@ -8,6 +8,7 @@ import { childEnv } from "../testing/omb-env.ts";
 import { ToolResults } from "../tool-results.ts";
 import { waitForExit } from "../testing/cleanup.ts";
 import { fullInputSchema } from "./agents-catalog.ts";
+import { agentsMcp } from "./agents-mcp.ts";
 
 const PROXY = join(dirname(fileURLToPath(import.meta.url)), "agents-proxy.ts");
 const TOKEN = "test-comms-token";
@@ -1708,6 +1709,22 @@ describe("agents-proxy MCP surface", () => {
     sessionSearchResponse = { hits: [], memoryHits: [] };
     const empty = await callTool("session_search", { query: "nothing like this" });
     expect(empty.result.content[0].text).toContain('Nothing of yours matches "nothing like this" — no earlier conversation and no memory file.');
+
+    const noMemoryMcp = agentsMcp({
+      OMB_HARNESS_URL: `http://127.0.0.1:${stubPort}`,
+      OMB_BOT_ID: "bot-asker",
+      OMB_THREAD_ID: "thread-asker-routine",
+      OMB_COMMS_TOKEN: TOKEN,
+      OMB_MEMORY_ENABLED: "0",
+    });
+    const noMemoryEmpty = await noMemoryMcp({
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: { name: "session_search", arguments: { query: "nothing like this" } },
+    }) as { result: { content: Array<{ text: string }> } };
+    expect(noMemoryEmpty.result.content[0]!.text).toContain('Nothing of yours matches "nothing like this" — no earlier conversation. Try fewer or different words; every word must appear.');
+    expect(noMemoryEmpty.result.content[0]!.text).not.toContain("memory file");
 
     const missing = await callTool("session_search", {});
     expect(missing.result.isError).toBe(true);
