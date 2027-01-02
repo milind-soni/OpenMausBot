@@ -101,6 +101,8 @@ interface RuntimeOptions<Config> {
   includeUsageInCompleted?: boolean;
   noBodyError?: string;
   retryScale?: number;
+  /** Asks again after a reply that went silent for `timeoutMs`. Unset ends the turn there: the service may still be working on it and bill it. */
+  retriesAfterSilence?: boolean;
   tools?: boolean;
   computerUse?: boolean;
   /** A text-only model keeps the computer and browser tools but never receives a screenshot or attachment. */
@@ -668,7 +670,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
               }
               // Never resend once this call streamed (the person already saw or heard it). The request holds the results of the steps that ran, so sending it again repeats none of them.
               const truncation = error instanceof StreamTruncatedError;
-              if (abort.signal.aborted || streamed || error instanceof RuntimeNoticeError || error instanceof CustomHeaderError || (!truncation && ((error instanceof ChatProtocolError && verdict.reason !== "stream_cut") || !verdict.transient)) || attempt >= RETRY_MAX_ATTEMPTS - 1 || chatRetryDelay(error, attempt) === NO_TRY_IN_TIME) throw error;
+              if (abort.signal.aborted || streamed || error instanceof RuntimeNoticeError || error instanceof CustomHeaderError || (error instanceof StreamIdleTimeout && !options.retriesAfterSilence) || (!truncation && ((error instanceof ChatProtocolError && verdict.reason !== "stream_cut") || !verdict.transient)) || attempt >= RETRY_MAX_ATTEMPTS - 1 || chatRetryDelay(error, attempt) === NO_TRY_IN_TIME) throw error;
               const delayMs = chatRetryDelay(error, attempt++);
               emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs, reason: truncation ? "stream_truncated" : verdict.reason });
               await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;

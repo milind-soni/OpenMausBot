@@ -289,11 +289,11 @@ export function providerRetryDelay(status: number, headers: Headers, now = Date.
   if (status !== 429 && status !== 503) return undefined;
   const millis = headers.get("retry-after-ms")?.trim();
   const seconds = headers.get("retry-after")?.trim();
-  if (status === 429 && (Number(seconds) * 1_000 > RETRY_AFTER_MAX_MS * (RETRY_MAX_ATTEMPTS - 1)
+  const named = millis && /^\d+(?:\.\d+)?$/.test(millis) ? Number(millis)
+    : seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1_000 : undefined;
+  if (status === 429 && ((named ?? 0) > RETRY_AFTER_MAX_MS * (RETRY_MAX_ATTEMPTS - 1)
     || headers.get("x-ratelimit-limit-req-minute")?.trim() === "0")) return NO_TRY_IN_TIME;
-  const asked = millis && /^\d+(?:\.\d+)?$/.test(millis) ? Number(millis)
-    : seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1_000
-      : seconds && /^[A-Za-z]/.test(seconds) ? Date.parse(seconds) - now : NaN;
+  const asked = named ?? (seconds && /^[A-Za-z]/.test(seconds) ? Date.parse(seconds) - now : NaN);
   return Number.isFinite(asked) && asked >= 0 ? Math.min(Math.ceil(asked), RETRY_AFTER_MAX_MS) : undefined;
 }
 

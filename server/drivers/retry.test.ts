@@ -388,6 +388,9 @@ describe("providerRetryDelay", () => {
   it("names a 429 that no try can get past", () => {
     expect(providerRetryDelay(429, headers({ "retry-after": "120" }), now)).toBe(RETRY_AFTER_MAX_MS);
     expect(providerRetryDelay(429, headers({ "retry-after": "121" }), now)).toBe(NO_TRY_IN_TIME);
+    expect(providerRetryDelay(429, headers({ "retry-after-ms": "120000" }), now)).toBe(RETRY_AFTER_MAX_MS);
+    expect(providerRetryDelay(429, headers({ "retry-after-ms": "121000" }), now)).toBe(NO_TRY_IN_TIME);
+    expect(providerRetryDelay(429, headers({ "retry-after-ms": "1500", "retry-after": "121" }), now)).toBe(1_500);
     expect(providerRetryDelay(429, headers({ "x-ratelimit-limit-req-minute": "0" }), now)).toBe(NO_TRY_IN_TIME);
     expect(providerRetryDelay(429, headers({ "x-ratelimit-limit-req-minute": "60" }), now)).toBeUndefined();
   });

@@ -1,7 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RuntimeEvent } from "../contracts.ts";
+import type { ProviderDriver, RuntimeEvent } from "../contracts.ts";
+import { CerebrasDriver } from "./cerebras.ts";
+import { GreenferenceDriver } from "./greenference.ts";
+import { GrokDriver } from "./grok.ts";
+import { GroqDriver } from "./groq.ts";
+import { MetaDriver } from "./meta.ts";
+import { MinimaxDriver } from "./minimax.ts";
+import { MistralDriver } from "./mistral.ts";
+import { ModelgoDriver } from "./modelgo.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
+
+// undici's own fetch is out of reach of a stubbed global one.
+vi.mock("./openai-chat-fetch.ts", async (load) => ({ ...await load<typeof import("./openai-chat-fetch.ts")>(), fetchPastLimit: (url: string, init: RequestInit) => fetch(url, init) }));
 
 const answer = () => new Response('data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}\n\n'
   + 'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}\n\n',
@@ -86,5 +97,37 @@ describe("a provider's Retry-After", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(turn.requests()).toBe(1);
     await turn.instance.dispose();
+  });
+});
+
+describe("a service that takes a request and then says nothing", () => {
+  it.each([
+    ["Groq", GroqDriver, "GROQ_API_KEY", 1],
+    ["Mistral", MistralDriver, "MISTRAL_API_KEY", 1],
+    ["Cerebras", CerebrasDriver, "CEREBRAS_API_KEY", 1],
+    ["MiniMax", MinimaxDriver, "MINIMAX_API_KEY", 1],
+    ["Meta", MetaDriver, "META_API_KEY", 1],
+    ["Greenference", GreenferenceDriver, "GREENFERENCE_API_KEY", 1],
+    ["ModelGo", ModelgoDriver, "MODELGO_API_KEY", 1],
+    ["Grok", GrokDriver, "FIXTURE_KEY", 3],
+    ["an OpenAI-compatible address", OpenAICompatDriver, "FIXTURE_KEY", 3],
+  ] as const)("is asked as often as before: %s", async (_name, listed, key, tries) => {
+    const driver = listed as ProviderDriver<unknown>;
+    let requests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
+      if (!String(url).endsWith("/chat/completions")) return new Response("", { status: 404 });
+      requests += 1;
+      return new Promise<Response>((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true }));
+    }));
+    const instance = await driver.create({ instanceId: "silent", displayName: "Silent", enabled: true,
+      config: driver.decodeConfig({ url: "https://silent.example/v1", apiKeyEnv: key, model: "silent-1" }), environment: { [key]: "secret" } });
+    const events: RuntimeEvent[] = [];
+    instance.adapter.onEvent((event) => events.push(event));
+    await instance.adapter.sendTurn({ threadId: "thread", text: "hi", model: "silent-1" });
+    for (let minutes = 0; minutes < 40 && events.at(-1)?.type !== "turn.completed"; minutes++) await vi.advanceTimersByTimeAsync(60_000);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+    expect(requests).toBe(tries);
+    expect(events.filter((event) => event.type === "turn.retrying")).toHaveLength(tries - 1);
+    await instance.dispose();
   });
 });
