@@ -488,6 +488,7 @@ import { isScriptThread } from "./routine-script-thread.ts";
 import { connectorAccessDecision, describeConnectorScopes } from "../shared/connector-scopes.ts";
 import { bindThreadLogCapProvider, exitPastStuckLogs, threadLogCapOrDefault } from "./thread-log-rotation.ts";
 import { prepareHostTurnResult, settleDirectRoot } from "./host/direct-settlement.ts";
+import { routineResultCheck } from "./host/result-check.ts";
 import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { cookieKeptFromOtherPorts, ownAddressMatcher } from "./platform/app-admin.ts"; import { pairCommand } from "./cli-invocation.ts"; import { createCustomersRoutes } from "./routes/customers.ts"; import { tenantsUsedHere } from "./license-tenants.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
 import { addressFor } from "./webhook-address.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
@@ -1943,8 +1944,12 @@ function reconcileParkedNode(node: HandoffView): boolean {
 const directCoordinationCards = (node: HandoffView) => unclaimedReviewCards(node, resumableCards(node.threadId, node.createdAt, node.groupId ? node.botId : undefined), () => coordinator.active());
 
 function hostTurnResult(node: HandoffView | undefined, generation: string, outcome: DirectTurnOutcome): DirectTurnOutcome {
-  return prepareHostTurnResult(node, generation, outcome, { computerParks, parkedSeats, parkedNodesToReconcile, rows: turnRows, cards: directCoordinationCards, stopCards, verified: (botId, threadId) => signInSettle.verified(botId, threadId), computerFreeNote: COMPUTER_FREE_NOTE });
+  return prepareHostTurnResult(node, generation, outcome, { computerParks, parkedSeats, parkedNodesToReconcile, rows: turnRows, cards: directCoordinationCards, stopCards, verified: (botId, threadId) => signInSettle.verified(botId, threadId), computerFreeNote: COMPUTER_FREE_NOTE, resultFailure: (node, result) => {
+    const run = node.routineRunId && !node.parentId && !node.groupId && !runtimeWorkPending(node.threadId) && routines?.runById(node.routineRunId);
+    return run && run.threadId === node.threadId ? checkRoutineResult?.(run, result.turnId)?.text : undefined;
+  } });
 }
+const checkRoutineResult = routineResultCheck(process.env.OMB_VERIFY_ROUTINES, thread => store.activePath(thread), !(CLOUD_HOME || HOSTED_WORKSPACE || workspaceTeam()));
 
 function settleDirectCoordination(generation: string | undefined, settled: DirectTurnOutcome) {
   if (!generation || (directCoordinationSettlers.has(generation) && peerLimitResend.hold(generation, settled))) return; const outcome = stoppedHandoffs.settle(generation, settled); // a hand-off given up before its outcome arrived; a held one waits for its resend on the backup AI
@@ -6211,7 +6216,7 @@ bus.subscribe((event: RuntimeEvent) => {
           const displayName = existing?.name ?? "tool";
           canonicalToolName = entry?.toolName ?? displayName;
           store.patchMessage(event.threadId, messageId, {
-            tool: { ...existing, name: displayName, ok: event.ok, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output, eventBotId), ...mcpToolProblem(canonicalToolName, event.ok, event.output, cfg.mcpServers ?? {}, threadLanguage(event.threadId)) },
+            tool: { ...existing, name: displayName, ok: event.ok, resultReceipt: event.resultReceipt, output: event.output === undefined ? undefined : scrubHeldSecrets(event.output, eventBotId), ...mcpToolProblem(canonicalToolName, event.ok, event.output, cfg.mcpServers ?? {}, threadLanguage(event.threadId)) },
           }); void connectionHealth.toolStep({ threadId: event.threadId, generation: activeInternalGenerationByThread.get(event.threadId), tool: canonicalToolName, ok: event.ok, output: event.output }).catch(() => {}); noteToolStep(bot?.id ?? speaker?.botId, canonicalToolName, Object.keys(cfg.mcpServers ?? {}));
         }
         if (bot) { // Only computer tools change the screen, and each capture competes with the agent for the Boat's command endpoint.
@@ -8472,7 +8477,7 @@ routines = new RoutineManager({
   launchId: DESKTOP_MANAGED && /^[\w-]{1,100}$/.test(process.env.OMB_DESKTOP_LAUNCH_ID ?? "")
     ? process.env.OMB_DESKTOP_LAUNCH_ID : undefined,
   skipStartupRuns: (startedFromSleep = Boolean(CLOUD_HOME) && wokeFromSleep(DATA_DIR)), prepareRun: (run, signal) => runComputers.prepare(run, signal), preparing: RUN_COMPUTER_LINES.waking, // a Cloud home waking from a sleep it was stopped for
-  hasPendingDelegations: runtimeWorkPending, waitsOnPerson: (threadId) => coordinator.awaitingAnswer(threadId), refusedHandoff: takeRefusedRun, handedOffWorkLive: (threadId) => coordinator.outstandingFor(threadId).length > 0,
+  hasPendingDelegations: runtimeWorkPending, waitsOnPerson: (threadId) => coordinator.awaitingAnswer(threadId), finalFailure: (thread, run, turn) => takeRefusedRun(thread) ?? checkRoutineResult?.(run, turn) ?? null, handedOffWorkLive: (threadId) => coordinator.outstandingFor(threadId).length > 0,
   routineTurn: (threadId) => directRequestOwners.get(threadId)?.automation !== undefined, personTurn: (threadId) => directRequestOwners.get(threadId)?.origin?.kind === "user" && threadBusy(store.botByThread(threadId)?.id ?? "", threadId), home: { machine: CLOUD_HOME?.machineId, cloud: CLOUD_HOME !== null }, turnLive: (run) => runTurnLive(run, (threadId) => ({ busy: threadBusy(run.botId, threadId), settling: settlingTurns.has(threadId), queued: queuedThreadPosition(run.botId, threadId) !== null, pending: runtimeWorkPending(threadId) || coordinator.activeDirect(threadId), parked: store.taskByThread(run.botId, threadId)?.activity === "parked.computer" })),
   botState: unattendedDispatchState, messages: { goesBefore: (botId, ms) => botApi.messages.goesBefore(botId, ms), runStarted: (botId) => botApi.messages.runStarted(botId) }, barred: CLOUD_TEAM ? (id) => profileEditRight.barred(id) || (!threadStarters.waiting && teamRoutines.homeClosed(id)) : undefined, endBarredWebhooks: () => webhooks.endBarred(), waits: (id) => threadStarters.waiting && teamRoutines.usesClosed(id), botPresent: (botId) => { const bot = store.bot(botId); return Boolean(bot && !bot.home); }, teamComputer: (botId) => { const bot = store.bot(botId); return Boolean(bot && inheritedTeamComputer(bot)); }, pausedText: (botId, run) => botHolds.text(botId, threadLanguage(store.bot(botId)?.threadId ?? "")) ?? (run ? starterRoutineWake?.refusal(run) ?? appTriggers.runRefusal(run) : null), /* the Starter limit only as the owner's options say: a routine wakes its bot (host/starter-routine-wake.ts) */ held: (botId) => botHolds.held(botId), capSkip: (botId, routineId) => usageCapGate.routineSkip(botId, routineId), capText: (botId, trigger) => usageCapGate.runText(botId, trigger, threadLanguage(store.bot(botId)?.threadId ?? "")),
   goalState: (groupId, coordinatorBotId, target) => {

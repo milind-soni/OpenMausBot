@@ -47,6 +47,7 @@ export type { LegacyThreadResolver };
 export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
 export interface HandoffView {
+  routineRunId?: string;
   id: string;
   rootId: string;
   parentId?: string;

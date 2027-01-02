@@ -1,6 +1,12 @@
 // Redacted before it is cut: a key sliced in half would slip past the shapes redaction knows.
 import { MAX_QUESTION_TEXT } from "../shared/ask-question.ts";
 import { HELD_SECRET_MASK, redactSecrets, redactSecretsInText } from "./redact.ts";
+import { toolResult } from "./tool-result-receipt.ts";
+
+export function toolResultPreview(value: unknown) {
+  const resultReceipt = toolResult(value);
+  return { output: toolDetailPreview(value), ...(resultReceipt ? { resultReceipt } : {}) };
+}
 
 export function toolDetailPreview(value: unknown): string | undefined {
   if (value === undefined) return undefined;
