@@ -1,3 +1,4 @@
+import type { Coordinator } from "../coordinator.ts";
 import type { WireMessage as Message } from "../../shared/wire.ts";
 import { guardedRequestPath, requestNeedsInput } from "../guarded-requests.ts";
 import { slimMessage } from "./message-pages.ts";
@@ -7,6 +8,24 @@ type RequestTurn = { messageId?: string; turnId: string | null; stopped?: boolea
 
 export function ownsBusyReply(owner: Pick<RequestTurn, "messageId" | "reportAnchor" | "stopped"> | undefined, source: string, busy: () => boolean): boolean {
   return !!owner && !owner.stopped && (owner.reportAnchor?.messageId ?? owner.messageId) === source && busy();
+}
+
+export function pendingDirectReply(
+  threadId: string, source: string | undefined, coordinator: Pick<Coordinator, "active">,
+  owner: Parameters<typeof ownsBusyReply>[0], getBot: () => { id: string } | null | undefined,
+  busy: (botId: string, threadId: string) => boolean,
+): boolean {
+  // A resumed root may finish before checkpointing and the final idle notification.
+  if (source && ownsBusyReply(owner, source, () => {
+    const bot = getBot();
+    return !!bot && busy(bot.id, threadId);
+  })) return true;
+  return coordinator.active().some(node => {
+    if (node.parentId || node.groupId || node.threadId !== threadId) return false;
+    if (source !== undefined && node.sourceMessageId !== source) return false;
+    return node.status === "waiting" || node.status === "resume" || node.status === "queued" ||
+      (source !== undefined && node.status === "running");
+  });
 }
 
 export function resumedReportAnchor(activePath: Message[], nodeId: string, messageId: string): ReportAnchor | undefined {
