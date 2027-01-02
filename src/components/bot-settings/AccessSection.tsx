@@ -244,8 +244,8 @@ let connectorToolsCache: { at: number; services: Record<string, ToolListing[]> }
 let connectorToolsRequest: Promise<Record<string, ToolListing[]>> | null = null;
 const CONNECTOR_TOOLS_CACHE_MS = 60_000;
 
-function preloadConnectorTools(force = false): Promise<Record<string, ToolListing[]>> {
-  if (!force && connectorToolsCache && Date.now() - connectorToolsCache.at < CONNECTOR_TOOLS_CACHE_MS) {
+function preloadConnectorTools(): Promise<Record<string, ToolListing[]>> {
+  if (connectorToolsCache && Date.now() - connectorToolsCache.at < CONNECTOR_TOOLS_CACHE_MS) {
     return Promise.resolve(connectorToolsCache.services);
   }
   if (connectorToolsRequest) return connectorToolsRequest;
@@ -421,16 +421,16 @@ function ConnectorToolsGrants({
                           </button>
                         )}
                       </div>
-                      {toolsError ? (
+                      {toolsError || (tools !== null && serviceTools.length === 0) ? (
                         <div className="mt-2 text-[12px] text-ink-secondary">
-                          {t("botAccess.grants.loadError")}{" "}
+                          {toolsError ? t("botAccess.grants.loadError") : t("botAccess.grants.noListing")}{" "}
                           <button
                             type="button"
                             className="underline"
                             onClick={() => {
+                              connectorToolsCache = null;
                               setToolsError(null);
                               setTools(null);
-                              void preloadConnectorTools(true).then(() => undefined).catch(() => undefined);
                             }}
                           >
                             {t("botAccess.grants.retry")}
@@ -438,8 +438,6 @@ function ConnectorToolsGrants({
                         </div>
                       ) : tools === null ? (
                         <div className="mt-2 text-[12px] text-ink-secondary">{t("botAccess.grants.loading")}</div>
-                      ) : serviceTools.length === 0 ? (
-                        <div className="mt-2 text-[12px] text-ink-secondary">{t("botAccess.grants.noListing")}</div>
                       ) : (
                         <>
                           <div className="mt-2 flex flex-wrap gap-1.5">
