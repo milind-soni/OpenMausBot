@@ -180,6 +180,11 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     return { outcome: "done" };
   };
 
+  const foldIdle = async (target: WarmSummaryTarget, signal: AbortSignal): Promise<WarmSummaryOutcome> =>
+    await deps.fold(target, signal)
+      ? { ok: true }
+      : { ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true };
+
   const compactCodexWhenIdle = async (target: WarmSummaryTarget, control: { signal: AbortSignal }): Promise<WarmSummaryOutcome> => {
     if (!deps.enabled() || deps.compactAtSet()) return { ok: false, reason: "automatic compaction is off", nothingToDo: true };
     const { threadId, botId, instanceId } = target;
@@ -194,6 +199,15 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     const result = await compactInPlace(target, session, check, control.signal, "idle compaction");
     if (result.outcome === "done") return { ok: true };
     if (result.outcome === "stale") return { ok: false, reason: result.reason ?? "the conversation moved on while compacting", nothingToDo: true };
+    if (result.reason === "no kept Codex process holds this session" || result.reason === "the Codex process was closed before the compaction") {
+      if (!deps.enabled() || deps.compactAtSet()) return { ok: false, reason: "automatic compaction is off", nothingToDo: true };
+      const now = check.selectionNow();
+      if (control.signal.aborted || !check.current() || now?.instanceId !== instanceId || now.model !== selection.model ||
+          store.taskByThread(botId, threadId)?.resumeCursors[instanceId] !== session || !check.resumes(session)) {
+        return { ok: false, reason: "the conversation moved on while compacting", nothingToDo: true };
+      }
+      return foldIdle(target, control.signal);
+    }
     return { ok: false, reason: result.reason ?? "the engine did not compact the conversation" };
   };
 
@@ -242,7 +256,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
         if (stale) return { ok: false, reason: `${stale.reason} (after waiting for a free slot)`, retry: stale.retry };
         if (plan.way === "native") return native(target, control);
         if (plan.way === "codex-idle") return compactCodexWhenIdle(target, control);
-        return await deps.fold(target, control.signal) ? { ok: true } : { ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true };
+        return foldIdle(target, control.signal);
       }, { signal: control.signal, urgent: control.awaited, onWait: () => { waited = true; } });
     },
     waiting: ({ threadId }) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: COMPACTION_STARTED_LINE, ok: true } }); },

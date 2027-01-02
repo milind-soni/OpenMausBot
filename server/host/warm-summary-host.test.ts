@@ -496,15 +496,47 @@ describe("Codex idle compaction", () => {
     expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
   });
 
+  it.each(["no kept Codex process holds this session", "the Codex process was closed before the compaction"])(
+    "folds once if compaction never started because %s", async (reason) => {
+      const f = setup({ nativeCompactAt: () => 244_800 },
+        { codex: true, tokens: 150_000, inPlace: async () => ({ ok: false, reason }) });
+      f.finishTurn();
+      await f.advance(WARM_SUMMARY_IDLE_MS);
+      expect(f.fold).toHaveBeenCalledTimes(1);
+      expect(f.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+      expect(f.bookEngineCompact).not.toHaveBeenCalled();
+      expect(f.appended).toEqual([]);
+      expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
+    });
+
+  it.each(["model", "disabled", "busy", "session", "resumption"])("skips the idle fallback after a change to %s", async (change) => {
+    let missing = false;
+    const changed = (field: string) => missing && field === change;
+    const f = setup({
+      nativeCompactAt: () => 244_800, enabled: () => !changed("disabled"),
+      currentSelection: () => ({ instanceId: "codex", model: changed("model") ? "new-model" : "m" }),
+      threadBusy: () => changed("busy"), resumes: () => !changed("resumption"),
+    }, { codex: true, tokens: 150_000, inPlace: async () => {
+      missing = true;
+      if (change === "session") f.task.resumeCursors.codex = "new-session";
+      return { ok: false, reason: "no kept Codex process holds this session" };
+    } });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(missing).toBe(true);
+    expect(f.fold).not.toHaveBeenCalled();
+    expect(f.appended).toEqual([]);
+  });
+
   it("releases the held Codex process when the engine cannot compact, without writing to the conversation", async () => {
     const f = setup({ nativeCompactAt: () => 244_800 },
-      { codex: true, tokens: 150_000, inPlace: async () => ({ ok: false, reason: "no kept Codex process holds this session" }) });
+      { codex: true, tokens: 150_000, inPlace: async () => ({ ok: false, reason: "compaction interrupted after start" }) });
     f.finishTurn();
     await f.advance(WARM_SUMMARY_IDLE_MS);
     expect(f.appended).toEqual([]);
     expect(f.task.lastContextModel).toBe("codex:m");
     expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
-    expect(f.host.state("t1")?.last?.outcome).toBe("failed: no kept Codex process holds this session");
+    expect(f.host.state("t1")?.last?.outcome).toBe("failed: compaction interrupted after start");
   });
 });
 
