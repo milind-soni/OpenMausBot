@@ -466,7 +466,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           asks,
           runningTools: new Set(),
           unkeyedToolIds: [],
-          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(),
+          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(process.platform === "linux" || process.platform === "darwin"),
           interruptTimer: null, stopQuietWatch: null,
           observer: createAcpTurnObserver(support.turnObserver, { instanceId, env, turn: cliTurn, sessionId: () => session.sessionId, emit: (event) => emit({ ...base(threadId, turnId), ...event }) }),
           flushAssistantText,

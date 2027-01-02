@@ -162,6 +162,7 @@ describe("AgentHost run updates", () => {
     const fake = fakeSdk(async () => PLUS_CATALOG);
     const notify = vi.fn();
     const agents = host(fake.sdk, "grok-4.7", notify);
+    fake.agent.summarize = vi.fn();
     const id = await agents.newSession(scratch, []);
     fake.agent.send = async (_, options) => {
       options?.local?.onConnectionStateChange?.({ state: "connected" });

@@ -97,10 +97,10 @@ export function createAcpCompactSession(deps: {
       let requestTimer: ReturnType<typeof setTimeout> | undefined;
       let cancelTimer: ReturnType<typeof setTimeout> | undefined;
       let onAbort: (() => void) | undefined;
-      const arm = (ms: number, slot: "request" | "cancel") => new Promise<"timeout" | "unconfirmed">((resolve) => {
-        const timer = setTimeout(() => resolve(slot === "request" ? "timeout" : "unconfirmed"), ms);
+      const arm = <T extends "timeout" | "unconfirmed">(ms: number, slot: T) => new Promise<T>((resolve) => {
+        const timer = setTimeout(() => resolve(slot), ms);
         timer.unref?.();
-        if (slot === "request") requestTimer = timer;
+        if (slot === "timeout") requestTimer = timer;
         else cancelTimer = timer;
       });
       const aborted = options.signal
@@ -113,7 +113,7 @@ export function createAcpCompactSession(deps: {
       try {
         const first = await Promise.race([
           settled,
-          arm(envMs("OMB_ACP_COMPACT_TIMEOUT_MS", COMPACT_TIMEOUT_MS), "request"),
+          arm(envMs("OMB_ACP_COMPACT_TIMEOUT_MS", COMPACT_TIMEOUT_MS), "timeout"),
           ...(aborted ? [aborted] : []),
         ]);
         if (first !== "timeout" && first !== "abort") {
@@ -124,7 +124,7 @@ export function createAcpCompactSession(deps: {
         if (first === "timeout") cancel();
         const confirmed = await Promise.race([
           settled,
-          arm(envMs("OMB_ACP_COMPACT_CANCEL_MS", COMPACT_CANCEL_MS), "cancel"),
+          arm(envMs("OMB_ACP_COMPACT_CANCEL_MS", COMPACT_CANCEL_MS), "unconfirmed"),
         ]);
         if (confirmed === "unconfirmed") {
           await deps.retire?.(threadId);

@@ -64,6 +64,9 @@ function isTerminalStatus(status: string): boolean {
 
 /** Tracks started ACP tool items so follow-up tool_call_update payloads enrich without downgrading or repeating after completion. */
 export class AcpToolTracker {
+  private readonly readWorkspace: boolean;
+  constructor(readWorkspace = true) { this.readWorkspace = readWorkspace; }
+
   private readonly shown = new Map<string, AcpToolDetailFields>();
   private readonly statuses = new Map<string, string>();
   private readonly diskReadAttempted = new Set<string>();
@@ -82,7 +85,7 @@ export class AcpToolTracker {
     const base = acpToolDetailFields(fields);
     const diff = captureAcpEditDiff(fields, {
       cwd,
-      allowDiskRead: !terminal,
+      allowDiskRead: this.readWorkspace && !terminal,
       status: effectiveStatus,
       onDiskRead: () => this.diskReadAttempted.add(itemId),
     });
@@ -124,7 +127,7 @@ export class AcpToolTracker {
           : candidate.title;
     let diff = previous.diff;
     if (diff === undefined && effectiveStatus !== "failed") {
-      const allowDiskRead = effectiveStatus === "pending" && !this.diskReadAttempted.has(itemId);
+      const allowDiskRead = this.readWorkspace && effectiveStatus === "pending" && !this.diskReadAttempted.has(itemId);
       const captured = captureAcpEditDiff(fields, {
         cwd,
         allowDiskRead,

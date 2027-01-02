@@ -382,6 +382,7 @@ export class AgentHost {
   }
 
   private advertiseCompact(sessionId: string): void {
+    if (typeof this.sessions.get(sessionId)?.agent.summarize !== "function") return;
     this.options.notify(sessionId, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Summarize the conversation" }] });
   }
 
@@ -595,11 +596,18 @@ export class AgentHost {
         this.checkSession(sessionId, session);
         return { stopReason: "cancelled" };
       }
-      return await this.finish(sessionId, session, run, starting);
+      const streamed = (async () => {
+        for await (const event of run.stream()) {
+          if (starting.cancelled || this.sessions.get(sessionId) !== session) break;
+          if (event.type === "summary") for (const update of streamMessageUpdates(event)) this.options.notify(sessionId, update);
+        }
+      })().catch(() => {});
+      const reply = await this.finish(sessionId, session, run, starting);
+      await streamed;
+      return reply;
     } finally {
       if (session.starting === starting) session.starting = null;
     }
-
   }
 
   /** A run the SDK started from a queued message: only its stream reports it. */

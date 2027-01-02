@@ -266,6 +266,12 @@ describe("ACP pre-edit diff e2e", () => {
     const multiStart = started.find((e) => e.itemId === "tc-multi");
     expect(multiStart?.diff).toBeDefined();
     expect(multiStart?.diff?.path).toBe("src/app.ts");
+    if (process.platform !== "linux" && process.platform !== "darwin") {
+      expect(multiStart?.diff?.located).toBe(false);
+      expect(started.find((e) => e.itemId === "tc-new")?.diff).toBeUndefined();
+      expect(updated.find((e) => e.itemId === "tc-delayed")?.diff?.added).toBe(1);
+      return;
+    }
     expect(multiStart?.diff?.located).toBeUndefined();
     expect(multiStart?.diff?.added).toBe(3);
     expect(multiStart?.diff?.removed).toBe(2);
