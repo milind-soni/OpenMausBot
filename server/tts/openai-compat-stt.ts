@@ -4,6 +4,7 @@ import { userErrorThrown } from "../user-errors.ts";
 import { recordingName, TRANSCRIBE_TIMEOUT_MS, transcribeFailure, type RecordingMime } from "./audio-refused.ts";
 
 export const DEFAULT_STT_MODEL = "whisper-1";
+export const OPENAI_STT_MODEL = "gpt-transcribe";
 const MAX_JSON_BYTES = 256 * 1024;
 
 export interface OpenAiCompatSttOptions {
@@ -16,6 +17,24 @@ export interface OpenAiCompatSttOptions {
 export function apiRoot(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(/\/+$/, "");
   return /\/v1$/i.test(trimmed) ? trimmed : `${trimmed}/v1`;
+}
+
+/** Default model when sttModel is omitted. OpenAI retires whisper-1 on 2027-02-26 in favor of gpt-transcribe. */
+export function defaultSttModel(baseUrl: string): string {
+  try {
+    const { protocol, hostname } = new URL(baseUrl.trim());
+    if ((protocol === "http:" || protocol === "https:") && hostname.toLowerCase().replace(/\.$/, "") === "api.openai.com") {
+      return OPENAI_STT_MODEL;
+    }
+  } catch {
+    // Fall back to the generic OpenAI-compatible default.
+  }
+  return DEFAULT_STT_MODEL;
+}
+
+/** OpenAI's gpt-transcribe family expects `languages[]` rather than the legacy singular `language` field. */
+function usesLanguagesArray(model: string): boolean {
+  return /^gpt-transcribe(?:-|$)/i.test(model);
 }
 
 async function readBoundedText(response: Response, max: number): Promise<string> {
@@ -58,12 +77,13 @@ export async function transcribe(
   options: OpenAiCompatSttOptions,
   signal: AbortSignal = AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
 ): Promise<string> {
+  const model = options.model?.trim() || defaultSttModel(options.baseUrl);
   const form = new FormData();
   form.append("file", new Blob([audio as Uint8Array<ArrayBuffer>], { type: mime }), recordingName(mime));
-  form.append("model", options.model?.trim() || DEFAULT_STT_MODEL);
+  form.append("model", model);
   form.append("response_format", "json");
   const language = options.language?.trim();
-  if (language) form.append("language", language);
+  if (language) form.append(usesLanguagesArray(model) ? "languages[]" : "language", language);
 
   const headers: Record<string, string> = { accept: "application/json" };
   const key = options.key?.trim();

@@ -1322,6 +1322,7 @@
   "voice.stt.serverPlaceholder": "http://127.0.0.1:8000/v1",
   "voice.stt.model": "Speech-to-text model",
   "voice.stt.modelPlaceholder": "whisper-1",
+  "voice.stt.modelHelp": "Leave blank for whisper-1 on local servers, or gpt-transcribe on api.openai.com.",
   "voice.stt.key": "Speech-to-text API key (optional)",
   "voice.stt.keyPlaceholder": "Optional API key (leave blank for keyless local servers)",
   "voice.stt.keySaved": "API key saved",

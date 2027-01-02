@@ -39,6 +39,18 @@ function sttOrigin(url: string): string | null {
   }
 }
 
+/** True when the STT base URL points at OpenAI's API host, whose default model is gpt-transcribe. */
+export function isOpenAiSttUrl(baseUrl: string): boolean {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const { protocol, hostname } = new URL(trimmed);
+    return (protocol === "http:" || protocol === "https:") && hostname.toLowerCase().replace(/\.$/, "") === "api.openai.com";
+  } catch {
+    return false;
+  }
+}
+
 /** True when a Bearer API key would be sent over unencrypted http:// to a non-loopback host. */
 export function isInsecureRemoteSttKey(baseUrl: string, hasKey: boolean): boolean {
   if (!hasKey) return false;
@@ -175,13 +187,14 @@ export function SpeechToTextServerPanel() {
           onChange={(e) => { setError(null); setModelDraft(e.target.value); }}
           onKeyDown={(e) => e.key === "Enter" && dirty && void saveCompatServer()}
           disabled={saving}
-          placeholder={t("voice.stt.modelPlaceholder")}
+          placeholder={isOpenAiSttUrl(urlDraft) ? "gpt-transcribe" : t("voice.stt.modelPlaceholder")}
           aria-label={t("voice.stt.model")}
           autoComplete="off"
           spellCheck={false}
           className={cn(KEY_FIELD, "w-auto min-w-[min(100%,9rem)] flex-1")}
         />
       </div>
+      <p className="text-[12px] leading-4 text-ink-secondary">{t("voice.stt.modelHelp")}</p>
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="password"

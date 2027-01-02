@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HEAR_LANGUAGES, isInsecureRemoteSttKey, languageOptions } from "./VoiceHearingSetting";
+import { HEAR_LANGUAGES, isInsecureRemoteSttKey, isOpenAiSttUrl, languageOptions } from "./VoiceHearingSetting";
 
 describe("languageOptions", () => {
   it("offers the listed languages once each", () => {
@@ -27,5 +27,17 @@ describe("isInsecureRemoteSttKey", () => {
     expect(isInsecureRemoteSttKey("http://localhost:5124", true)).toBe(false);
     expect(isInsecureRemoteSttKey("http://[::1]:5124", true)).toBe(false);
     expect(isInsecureRemoteSttKey("https://stt.example.com/v1", true)).toBe(false);
+  });
+});
+
+describe("isOpenAiSttUrl", () => {
+  it("matches OpenAI's API host only", () => {
+    expect(isOpenAiSttUrl("https://api.openai.com")).toBe(true);
+    expect(isOpenAiSttUrl("https://api.openai.com/v1")).toBe(true);
+    expect(isOpenAiSttUrl("https://API.OPENAI.COM./v1/")).toBe(true);
+    expect(isOpenAiSttUrl("http://127.0.0.1:8000/v1")).toBe(false);
+    expect(isOpenAiSttUrl("https://api.openai.com.example.com/v1")).toBe(false);
+    expect(isOpenAiSttUrl("https://not-api.openai.com/v1")).toBe(false);
+    expect(isOpenAiSttUrl("")).toBe(false);
   });
 });
