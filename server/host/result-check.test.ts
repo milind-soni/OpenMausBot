@@ -2,9 +2,28 @@ import { describe, expect, it } from "vitest";
 import { toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
 import { toolResult } from "../tool-result-receipt.ts";
 import { isRuntimeEvent } from "../thread-events.ts";
-import { toolReceipt } from "./result-check.ts";
+import { createClaudeSubagents, handleClaudeUserFrame } from "../drivers/claude-subagents.ts";
+import type { RoutineRun } from "../routines.ts";
+import type { Message } from "../store.ts";
+import { routineResultCheck, toolReceipt } from "./result-check.ts";
 
 describe("tool result receipts", () => {
+  it("checks legacy scheduled runs but leaves manual and webhook runs alone", () => {
+    const run = { routineId: "job", target: "bot", threadId: "thread", resultTurnId: "turn", createdAt: 10 } as RoutineRun;
+    const check = routineResultCheck("routine:job=verify", () => []);
+    expect(check?.(run)).toMatchObject({ status: "failed" });
+    expect(check?.({ ...run, manual: true })).toBeUndefined();
+    expect(check?.({ ...run, triggerSource: "webhook" })).toBeUndefined();
+  });
+
+  it.each(["verified", "pending", "unknown"])("keeps the raw Claude receipt before shortening (%s)", result => {
+    const events: Array<Message["tool"]> = [];
+    handleClaudeUserFrame({ frame: { message: { content: [{ type: "tool_result", tool_use_id: "call", content: JSON.stringify({ padding: "x".repeat(300_000), result }) }] } },
+      subagents: createClaudeSubagents(() => {}), ownScreenToolIds: new Set(), emit: event => events.push(event) });
+    expect(events[0]?.output).toMatch(/preview shortened|large content omitted/);
+    expect(toolReceipt(events[0])).toBe(result === "unknown" ? "uncertain" : result);
+  });
+
   it.each(["completed", "pending", "failed", "unknown", "missing_data"])("reads one MCP receipt (%s)", status => {
     const receipt = { status, verified: status === "completed" };
     const expected = status === "completed" ? "verified" : status === "unknown" ? "uncertain" : status === "missing_data" ? "blocked" : status;

@@ -18,7 +18,7 @@ export function routineResultCheck(settings: string | undefined, path: (thread: 
   if (!tools.size) return;
   return (run: RoutineRun, turnId = run.resultTurnId) => {
     const tool = tools.get(run.routineId);
-    if (!tool || run.target !== "bot" || run.manual || run.triggerSource !== "schedule") return;
+    if (!tool || run.target !== "bot" || run.manual || (run.triggerSource ?? "schedule") !== "schedule") return;
     try {
       const last = turnId && run.threadId ? path(run.threadId).findLast(row =>
         row.turnId === turnId && row.at >= (run.startedAt ?? run.createdAt) &&

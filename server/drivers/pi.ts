@@ -8,7 +8,7 @@ import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, wr
 import { describeSpawnFailure, spawnCli, killCliTree } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import { deletePromptSplitReceipt, writePromptSplitReceipt } from "./prompt-split.ts";
-import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -372,7 +372,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               itemType: "tool",
               itemId: evt.toolCallId,
               ok: !evt.isError,
-              output: toolDetailPreview(evt.result),
+              ...toolResultPreview(evt.result),
             });
             return;
           }

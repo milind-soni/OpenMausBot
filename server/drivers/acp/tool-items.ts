@@ -1,5 +1,5 @@
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
-import { commandSummary, toolDetailPreview, toolTitleSummary } from "../../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolResultPreview, toolTitleSummary } from "../../tool-summary.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
 export interface AcpToolDetailFields {
@@ -87,7 +87,7 @@ export class AcpToolTracker {
 }
 
 export type AcpToolEndEvent = { type: "item.completed" } & (
-  | { itemType: "tool"; itemId: string | undefined; ok: boolean; output?: string }
+  | ({ itemType: "tool"; itemId: string | undefined; ok: boolean } & ReturnType<typeof toolResultPreview>)
   | { itemType: "assistant_image"; data: string; fromTool: true }
   | { itemType: "assistant_image"; data: string; alt: string }
 );
@@ -120,7 +120,7 @@ export function acpToolEndEvents(
     ? madeImages.map((data) => ({ type: "item.completed", itemType: "assistant_image", data, alt: "Generated image" }))
     : (ownScreen ? [] : toolResultImages(update)).map((img) => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true }));
   return [
-    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", output: toolDetailPreview(update.rawOutput ?? update.content) },
+    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", ...toolResultPreview(update.rawOutput ?? update.content) },
     ...imageEvents,
   ];
 }

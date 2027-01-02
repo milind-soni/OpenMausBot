@@ -36,7 +36,7 @@ export function failureSpacingLimits(env: NodeJS.ProcessEnv = process.env): Fail
  * a run failed only on the owner's AI account (signed out, out of credit, a usage limit) or on a routine not confirmed
  * for the lent computer: that ends a streak and any spacing it began, since the cause changed. */
 export function failedRuns<T extends Outcome>(routine: Spaced, runs: readonly T[]): T[] {
-  const outcomes = outcomesNewestFirst(runs.filter(run => !run.businessResult || run.businessResult === "failed"), routine.id);
+  const outcomes = outcomesNewestFirst(runs.filter(run => !["pending", "partial", "unknown", "needs_input"].includes(run.businessResult ?? "")), routine.id);
   const end = outcomes.findIndex((run) => run.status !== "failed" || run.createdAt < routine.updatedAt || run.ownerCause !== undefined || run.lendingRefused === true);
   return (end < 0 ? outcomes : outcomes.slice(0, end)).filter((run) => run.startedAt != null);
 }
