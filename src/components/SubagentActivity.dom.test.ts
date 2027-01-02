@@ -193,6 +193,13 @@ describe("subagent activity", () => {
       expect(fetchMock).toHaveBeenCalledTimes(4);
       expect(host.textContent).toContain("Could not load subagent activity");
       expect(host.textContent).toContain("Slow response");
+      fetchMock.mockRejectedValueOnce(new Error("different message"));
+      await act(async () => { root.render(createElement(ToolActivity, {
+        tool: { name: "Agent" },
+        source: { threadId: "th-1", messageId: "msg-tool-1" },
+        subagents: [{ ...updated, messageId: "msg-sub-2" }],
+      })); });
+      expect(host.textContent).not.toContain("Slow response");
     } finally {
       vi.unstubAllGlobals();
     }
