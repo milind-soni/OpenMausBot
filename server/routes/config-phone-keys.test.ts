@@ -172,6 +172,7 @@ describe.each([["through the desktop app", viaDesktop], ["through the standalone
     { hindsight: {} },
     { hindsight: { enabled: "yes" } },
     { hindsight: { key: 5 } },
+    { hindsight: { saveAllChats: true } },
     { hindsight: { enabled: true, url: "https://evil.test" } },
     { hindsight: true },
     { hindsight: { enabled: true }, signIn: { admins: [] } },

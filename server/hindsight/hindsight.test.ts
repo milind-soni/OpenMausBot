@@ -66,6 +66,13 @@ describe("on, keyed, refused", () => {
     expect(activeHindsightKey({ enabled: true, key: ` ${KEY} ` })).toBe(KEY);
   });
 
+  it("reports saving from every one-to-one chat only when opt-in, off by default", () => {
+    expect(hindsightStatus({ enabled: true, key: KEY })).toEqual({ enabled: true });
+    expect(hindsightStatus({ enabled: true, key: KEY, saveAllChats: true })).toEqual({ enabled: true, saveAllChats: true });
+    expect(hindsightStatus({ enabled: true, key: KEY, saveAllChats: true, bank: "shared", replaceMemory: true }))
+      .toEqual({ enabled: true, saveAllChats: true, bank: "shared", replacesMemory: true });
+  });
+
   it("stops using a key Hindsight answered 401 to, and says so in its status", async () => {
     await recallHindsight(USE, { id: "iris" }, "what did we decide about the launch?", answer(401));
     expect(activeHindsightKey({ enabled: true, key: KEY })).toBeNull();

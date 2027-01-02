@@ -105,7 +105,7 @@ export function useBotMessageMenu({
   onToggleRaw: () => void;
   onRegenerate?: () => void;
   pin?: PinAction;
-  reply?: { author: string; at: number };
+  reply?: { author: string; at: number; text?: string };
 }): MessageMenuItem[] {
   const speak = useSpeakAction({ text, botId, messageId, voiceId, playbackRate, tts, localVoice });
   const watch = useContext(ChangeAlertContext);
@@ -145,7 +145,7 @@ export function useBotMessageMenu({
       key: "download",
       icon: <Download {...ACTION_ICON} />,
       label: t("chat.export.download"),
-      onSelect: () => downloadMarkdownTranscript(replyFilename(reply.author, reply.at), formatReplyMarkdown({ text, ...reply })),
+      onSelect: () => downloadMarkdownTranscript(replyFilename(reply.author, reply.at), formatReplyMarkdown({ text: reply.text ?? text, author: reply.author, at: reply.at })),
     });
   }
   if (onFinding && onTeach && text) items.push({key:"finding",icon:<CircleCheck {...ACTION_ICON}/>,label:t("finding.open"),onSelect:onFinding,idleOnly:true});

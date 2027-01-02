@@ -630,6 +630,63 @@ describe("Store", () => {
     } finally { database.close(); }
   });
 
+  it("counts a late follower turn without restoring the previous default's context", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const id = bot.threadId;
+    const dispatched = store.projectBotForTask(bot.id, id)!.modelSelection;
+    const context = { tokens: 500, window: 10000, selection: dispatched };
+    store.addTaskUsage(bot.id, id, { input: 50, costUsd: 1, context });
+    expect(store.taskByThread(bot.id, id)?.lastContextModel).toBe(`${dispatched.instanceId}:${dispatched.model}`);
+    store.applyModelDefault(bot.id, { ...dispatched, model: "new" });
+    const usage = store.addTaskUsage(bot.id, id, { input: 30, output: 10, costUsd: 2, context });
+    expect(usage).toMatchObject({ input: 80, output: 10, costUsd: 3, turns: 2 });
+    expect(usage?.context).toBeUndefined();
+    expect(store.taskByThread(bot.id, id)?.lastContextModel).toBeUndefined();
+  });
+
+  it("drops the old model's context on a thread switch without losing settled usage", () => {
+    const grok = { instanceId: "grokBuild", model: "grok-4.6" };
+    const store = new Store(() => grok);
+    const bot = store.createBot();
+    const id = bot.threadId;
+    const context = { tokens: 390940, window: 500000 };
+    const usage = store.addTaskUsage(bot.id, id, { input: 1200, output: 300, costUsd: 1, context });
+    store.patchTask(bot.id, id, { lastContextModel: "grokBuild:grok-4.6" });
+    store.switchTaskModel(bot.id, id, { ...grok, variant: "low" }, false, false);
+    expect(store.taskByThread(bot.id, id)?.usage?.context).toEqual(context);
+    const deepseek = { instanceId: "opencodeGo", model: "opencode-go/deepseek-v4.1-flash" };
+    const switched = store.switchTaskModel(bot.id, id, deepseek, false, false)!;
+    expect(switched.usage).toEqual({ ...usage, context: undefined });
+    expect(switched.lastContextModel).toBeUndefined();
+    expect(new Store(selection).taskByThread(bot.id, id)!.usage?.context).toBeUndefined();
+    const next = { tokens: 57980, window: 1000000 };
+    expect(store.addTaskUsage(bot.id, id, { costUsd: null, context: next })?.context).toEqual(next);
+  });
+
+  it("drops the context when the bot changes providers but keeps the model name", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    store.addTaskUsage(bot.id, bot.threadId, { costUsd: null, context: { tokens: 500, window: 10000 } });
+    store.patchBot(bot.id, { modelSelection: { ...selection(), instanceId: "spare" } });
+    expect(store.activeTask(bot.id)!.usage?.context).toBeUndefined();
+  });
+
+  it.each(["follow", "patch"])("clears context only for threads that move with the bot default or return to it via %s", (method) => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const pinned = store.createTask(bot.id)!;
+    store.switchTaskModel(bot.id, pinned.threadId, { ...selection(), model: "other" }, false, false);
+    const context = { tokens: 500, window: 10000 };
+    for (const task of store.tasks(bot.id)) store.addTaskUsage(bot.id, task.threadId, { costUsd: null, context });
+    store.applyModelDefault(bot.id, { ...selection(), model: "new" });
+    expect(store.tasks(bot.id).find((task) => !task.modelSelection)!.usage?.context).toBeUndefined();
+    expect(store.taskByThread(bot.id, pinned.threadId)!.usage?.context).toEqual(context);
+    if (method === "follow") store.followBotModel(bot.id, [pinned.threadId]);
+    else store.patchTask(bot.id, pinned.threadId, { modelSelection: undefined });
+    expect(store.taskByThread(bot.id, pinned.threadId)!.usage?.context).toBeUndefined();
+  });
+
   it("commits a confirmed model switch once, moving followers safely and rolling back failed writes", () => {
     const store = new Store(selection, undefined, (instanceId) => ({ claude: "claudeAgent", codex: "codex" })[instanceId]);
     const bot = store.createBot();

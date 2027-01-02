@@ -651,6 +651,16 @@ describe("POST /api/bots/:id/context", () => {
     expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: counted } });
   });
 
+  it("drops a count when the model changes on the same provider while counting", async () => {
+    const { registry, reached, answer } = engine();
+    const { store, bot, context, threadId } = await fixture({ registry });
+    const reading = context();
+    await reached;
+    store.switchTaskModel(bot.id, threadId, { ...sonnet, model: "opus" }, false, false);
+    answer(counted);
+    expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: null } });
+  });
+
   it("drops a count the engine returns after the person started fresh while it was counting", async () => {
     const { registry, reached, answer } = engine();
     const { store, bot, context, threadId } = await fixture({ registry });
