@@ -145,6 +145,24 @@ describe("the bots' browser tools", () => {
     expect(status.tabs.find((tab) => tab.tab === "t2")?.openedBy).toBe("t1");
   });
 
+  it("refuses a coordinate click when a resize puts another button at the same point during the pointer animation", async () => {
+    const { service, call, text, target, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/swap" });
+    const page = [...backend.chrome.pages.values()].find((candidate) => candidate.url.endsWith("/swap"))!;
+    const viewer = await service.attachViewer(target, { owner: "local-owner", canOperate: true, maxWidth: 1280, maxHeight: 1280 }, (output) => {
+      if (output.type === "frame") output.ack();
+      if (output.type !== "pointer" || output.phase !== "move") return;
+      page.emulated = { width: 800, height: 800 };
+      [page.elements[0]!.box, page.elements[1]!.box] = [page.elements[1]!.box, page.elements[0]!.box];
+    });
+    const result = await call("agent_browser_click", { x: 200, y: 150 });
+    await viewer.close();
+    expect(page.text).not.toContain("clicked");
+    expect(backend.chrome.sent.some(({ method, params }) => method === "Input.dispatchMouseEvent" && params.type === "mousePressed")).toBe(false);
+    expect(result.isError).toBe(true);
+    expect(text(result)).toContain("Take a new screenshot");
+  });
+
   it("aims a click where its element is once the pointer people watch has moved there, not where it was before", async () => {
     const { service, call, text, target, backend } = setup();
     const opened = text(await call("agent_browser_open", { url: "https://example.com/swap" }));

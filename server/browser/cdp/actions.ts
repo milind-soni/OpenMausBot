@@ -104,11 +104,22 @@ export async function untilDialog(context: Pick<PointerContext, "dialogs">, acti
 /** Shown to people watching before the agent's pointer acts there; the action waits for it. */
 export type PointerReporter = (point: Point, phase: "move" | "click") => Promise<void>;
 
+function viewportSize(context: PointerContext) {
+  return valueInWorld<[number, number]>(context.frames, context.frames.mainFrameId, "[innerWidth, innerHeight]").catch(() => null);
+}
+
 /** A point the bot passed, refused outside the viewport as it is now: a person's panel can resize it between two calls. */
-async function inViewport(context: PointerContext, point: Point): Promise<Point> {
-  const size = await valueInWorld<[number, number]>(context.frames, context.frames.mainFrameId, "[innerWidth, innerHeight]").catch(() => null);
+async function inViewport(context: PointerContext, point: Point, show?: () => Promise<void>): Promise<Point> {
+  const size = await viewportSize(context);
   if (size && (point.x >= size[0] || point.y >= size[1])) {
     throw new DriverError("refused", `${Math.round(point.x)},${Math.round(point.y)} is outside the page's viewport, which is ${size[0]}x${size[1]} CSS pixels now. Take a new screenshot and aim inside it.`);
+  }
+  if (show) {
+    await show();
+    const current = await viewportSize(context);
+    if (!size || !current || current[0] !== size[0] || current[1] !== size[1]) {
+      throw new DriverError("refused", "The page size could not be confirmed after moving the pointer. Take a new screenshot and aim again.");
+    }
   }
   return point;
 }
@@ -116,9 +127,7 @@ async function inViewport(context: PointerContext, point: Point): Promise<Point>
 /** Where to act: found, shown to people watching, then found again, since the page may have moved meanwhile. */
 async function pointAfterShowing(context: PointerContext, at: Point | (NodeHandle & { ref?: string }), deadline: number, phase: "move" | "click", pointer: PointerReporter | undefined, options: { wantEnabled?: boolean; guard?: PointerGuard } = {}): Promise<Point> {
   if ("x" in at) {
-    await inViewport(context, at);
-    await pointer?.(at, phase);
-    return at;
+    return inViewport(context, at, pointer && (() => pointer(at, phase)));
   }
   const point = await actionablePoint(context, at, deadline, options);
   if (!pointer) return point;
