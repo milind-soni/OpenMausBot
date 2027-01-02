@@ -311,17 +311,19 @@ export interface ReadMessage extends MessageSummary {
   attachments: Array<{ filename: string; contentType: string; size: number; savedTo?: string }>;
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /** A file name that stays inside the folder, from a name a stranger wrote. */
 export function safeAttachmentName(raw: string | undefined, index: number): string {
-  const clean = basename((raw ?? "").replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").trim();
+  const clean = basename((raw ?? "").replaceAll("\\", "/")).replace(/[^\p{L}\p{M}\p{N}._ -]+/gu, "_").trim();
   let name = "", bytes = 0;
-  for (const character of Array.from(clean).reverse()) {
-    const size = Buffer.byteLength(character);
-    if (name.length + character.length > 120 || bytes + size > 252) break;
-    name = character + name;
+  for (const { segment } of Array.from(GRAPHEMES.segment(clean)).reverse()) {
+    const size = Buffer.byteLength(segment);
+    if (name.length + segment.length > 120 || bytes + size > 252) break;
+    name = segment + name;
     bytes += size;
   }
-  return name.replace(/^[.\s]+/u, "") || `attachment-${index + 1}`;
+  return name.replace(/^[.\s\p{M}]+/u, "") || `attachment-${index + 1}`;
 }
 
 /** Security: `folder` is the server's own and read-only in the box, so a bot can't plant a link in it, and the file is

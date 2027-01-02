@@ -48,6 +48,7 @@ import { mergeCompleteConnectorStatus, mergeCurrentConnectorStatus, onlyLatestCo
 import { openBotSettings } from "./bot-panel/panel-link";
 import { openKeySettings } from "./keys/key-focus";
 import { lacksAdminScope } from "@/lib/admin-scope";
+import { localDesktopPage } from "./onboarding/welcome-viewer";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { botAppScope } from "@/lib/bot-app-access";
 import { AppGrantPrompt, botsForApps, useAppGrants } from "./AppGrantPrompt";
@@ -95,10 +96,14 @@ export function connectorSetupNotice(state: {
   stale: boolean;
   setup: ConnectorSetup | undefined;
   remoteClient: boolean;
+  localDesktop: boolean;
 }): { key: LocaleKey; tone: "info" | "warning" } | null {
   if (state.configured || state.stale) return null;
   if (state.setup === "needs-setup") {
     return { key: state.remoteClient ? "connectors.setupNeededRemote" : "connectors.setupNeeded", tone: "info" };
+  }
+  if (state.setup === "service-unavailable" && state.localDesktop && !state.remoteClient) {
+    return { key: "connectors.desktopUnavailable", tone: "warning" };
   }
   return { key: state.setup === "service-retrying" ? "connectors.serviceRetrying" : "connectors.notConfigured", tone: "warning" };
 }
@@ -461,7 +466,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const messaging = category === "omb-messaging" && filter === "all" && !searching;
   const showTelegram = telegram.status && (listing === "all" || (listing === "connected" && telegram.status.state === "connected"))
     && (!category || searching || messaging) && matchesCatalogSearch("Telegram MausBot messaging " + t("telegram.section") + " " + t("telegram.description"), search);
-  const setupNotice = messaging || (showTelegram && (searching || listing === "connected")) ? null : connectorSetupNotice({ configured, stale, setup, remoteClient });
+  const setupNotice = messaging || (showTelegram && (searching || listing === "connected")) ? null : connectorSetupNotice({ configured, stale, setup, remoteClient, localDesktop: localDesktopPage() });
   const chooseFilter = (next: AppsFilter) => {
     setCategory(null);
     if (next === "mcp") {

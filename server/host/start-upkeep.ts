@@ -42,6 +42,7 @@ export function startUpkeep(deps: StartUpkeepDeps): void {
       threadId: task.threadId,
       closedAt: task.closedBy?.at ?? null,
       archivedAt: task.archivedAt ?? null,
+      snoozedUntil: task.snoozedUntil,
       unread: task.unread === true,
       busy: deps.busy(bot.id, task.threadId),
       openDirectHandoff: deps.openDirectHandoff(task.threadId),

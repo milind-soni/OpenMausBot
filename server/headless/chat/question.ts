@@ -54,6 +54,10 @@ export class Question implements Card {
     this.turned = to;
   }
 
+  get resize(): Card["resize"] {
+    return this.drawn ? undefined : "taller";
+  }
+
   private get question(): AskQuestion | undefined {
     return this.questions[this.page];
   }
@@ -177,7 +181,7 @@ export class Question implements Card {
     const height = lines.length <= room ? lines.length : room - 1;
     this.drawn = height > 0;
     if (!this.drawn) return [];
-    const shown = this.reader.show(lines, height, this.moved ? chosen : undefined);
+    const shown = this.reader.show(lines, height, this.moved ? chosen : undefined, "keep");
     this.moved = false;
     const { above, below } = this.reader.hidden;
     return cardPanel([...head, ...[...gap, ...shown, ...(lines.length > height ? [[span(below ? `↓ ${below} more` : `↑ ${above} above`, theme.muted)]] : [])].map((line) => indented(line, indent))], look);

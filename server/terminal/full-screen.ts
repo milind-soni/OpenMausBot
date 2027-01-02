@@ -39,6 +39,8 @@ const ENDS = ["SIGTERM", "SIGHUP", "SIGINT"] as const;
 
 export interface FullScreenEvents {
   input(input: Input): void;
+  invalidate(): void;
+  painted(frame: Frame, columns: number, rows: number): void;
   /** Draw everything again: the window changed size, or the person came back to it. */
   redraw(): void;
   /** The terminal is gone. */
@@ -83,6 +85,7 @@ export class FullScreen {
   }
 
   private enter(): void {
+    this.events.invalidate();
     this.isOpen = true;
     this.keyboard.setRawMode?.(true);
     this.keyboard.resume();
@@ -94,6 +97,7 @@ export class FullScreen {
   private leave(): void {
     if (!this.isOpen) return;
     this.isOpen = false;
+    this.events.invalidate();
     clearTimeout(this.timer);
     this.terminal.write(LEAVE);
     try {
@@ -131,14 +135,24 @@ export class FullScreen {
 
   /** Something else wrote on the screen. */
   repaint(): void {
+    this.events.invalidate();
     this.painter.forget();
     this.events.redraw();
   }
 
   draw(frame: Frame): void {
     if (!this.isOpen) return;
-    const bytes = this.painter.paint(frame, this.terminal.columns(), this.terminal.rows(), this.terminal.depth);
-    if (bytes) this.terminal.write(bytes);
+    const columns = this.terminal.columns();
+    const rows = this.terminal.rows();
+    const bytes = this.painter.paint(frame, columns, rows, this.terminal.depth);
+    try {
+      if (bytes) this.terminal.write(bytes);
+    } catch (error) {
+      this.painter.forget();
+      this.events.invalidate();
+      throw error;
+    }
+    this.events.painted(frame, columns, rows);
   }
 
   title(words: string): void {
@@ -149,6 +163,7 @@ export class FullScreen {
   }
 
   private readonly onData = (bytes: string): void => {
+    if (!this.isOpen) return;
     clearTimeout(this.timer);
     for (const input of this.reader.feed(bytes)) this.take(input);
     if (this.reader.waiting) this.timer = setTimeout(() => { for (const input of this.reader.settle()) this.take(input); }, this.reader.waiting === "paste" ? LOST_PASTE_MS : ESCAPE_MS);
@@ -168,10 +183,10 @@ export class FullScreen {
     // Shades of the ground need more than the sixteen colours.
     if (ground !== undefined && this.terminal.depth >= 8) this.theme = themeOn(ground, ink ?? (luminance(ground) > 0.4 ? 0x1f1f1f : 0xe4e4e4));
     this.answered();
-    this.events.redraw();
+    this.repaint();
   }
 
-  private readonly onResize = (): void => { this.events.redraw(); };
+  private readonly onResize = (): void => { this.repaint(); };
   private readonly onGone = (): void => { this.events.gone(); };
   private readonly onContinue = (): void => {
     process.off("SIGCONT", this.onContinue);

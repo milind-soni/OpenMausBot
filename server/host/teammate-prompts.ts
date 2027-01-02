@@ -29,6 +29,16 @@ export interface TeammatePromptDeps {
   now?(): number;
 }
 
+/** Persisted text for a coordinate_bots request: a blank line keeps leading Markdown block syntax at column 0. */
+export function coordinateRequestMessage(recipientNames: readonly (string | undefined)[], body: string): string {
+  const mentions = recipientNames.map((name) => `@${name || "Teammate"}`).join(" ");
+  const cleaned = body.replace(/^(?:\r?\n)+/, "");
+  if (!mentions) return cleaned;
+  if (!cleaned.trim()) return mentions;
+  if (/^\p{L}[^\r\n]*$/u.test(cleaned)) return `${mentions} ${cleaned}`;
+  return `${mentions}\n\n${cleaned}`;
+}
+
 /** What a coordinate_bots call tells the bot to do next. */
 export function coordinateResultMessage(reply: "none" | "poll" | "resume", answeredOnly: boolean,
   outcomes: readonly PeerDeliveryOutcome[]): string {
