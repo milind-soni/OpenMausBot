@@ -11,23 +11,31 @@ import { onSessionEnded } from "./session-ended";
 
 /** `card`: the card's own answers. `inbox`: the inbox panel's. `own`: the person's answer to a question a bot decided. */
 export type AnswerPart = "card" | "inbox" | "own";
-/** `mail` and `block`: an edit of a Gmail draft's card or of text to reuse. `message`: of a sent message. */
-export type EditPart = "mail" | "block" | "message";
+/** `mail` and `block`: an edit of a Gmail draft's card or of text to reuse. `message`: of a sent message. `reply`: a reply
+ * to a line of the inbox. */
+export type EditPart = "mail" | "block" | "message" | "reply";
 /** A conversation of another place carries that place in its id. `id`: the question's request, or the message the card is. */
 export interface DraftSpot { threadId: string; id: string; part: AnswerPart | EditPart }
 
 export const MAX_KEPT_DRAFTS = 200;
-const kept = new Map<string, DraftSpot & { value: unknown }>();
+const kept = new Map<string, DraftSpot & { value: unknown; refusal?: string }>();
 const onTheirWay = new Map<string, DraftSpot & { send: symbol }>();
+type OnRefused = (value: unknown, reason: string | undefined) => void;
+const waiting = new Map<string, Set<OnRefused>>();
 const keyOf = ({ threadId, id, part }: DraftSpot) => JSON.stringify([threadId, id, part]);
 
 export const keptDraft = (spot: DraftSpot): unknown => kept.get(keyOf(spot))?.value;
 
-export function keepDraft(spot: DraftSpot, value: unknown): void {
+/** Why the last text sent from that spot was refused, until the next one is sent. */
+export const keptRefusal = (spot: DraftSpot): string | undefined => kept.get(keyOf(spot))?.refusal;
+
+export const keepDraft = (spot: DraftSpot, value: unknown): void => keep(spot, value, keptRefusal(spot));
+
+function keep(spot: DraftSpot, value: unknown, refusal: string | undefined): void {
   const key = keyOf(spot);
   kept.delete(key);
-  if (value === undefined) return;
-  kept.set(key, { ...spot, value });
+  if (value === undefined && refusal === undefined) return;
+  kept.set(key, { ...spot, value, refusal });
   if (kept.size > MAX_KEPT_DRAFTS) kept.delete(kept.keys().next().value!);
 }
 
@@ -39,14 +47,28 @@ export function forgetSent(spot: DraftSpot, sent: unknown): void {
 
 /** Forgets a text that is being sent. Call the result when it is refused: true once the text is kept again. It stays
  * forgotten after a newer send or newer words there, and after everything of that conversation or account was forgotten. */
-export function sendDraft(spot: DraftSpot, value: unknown): () => boolean {
+export function sendDraft(spot: DraftSpot, value: unknown): (reason?: string) => boolean {
   const key = keyOf(spot), send = Symbol();
   kept.delete(key);
   onTheirWay.set(key, { ...spot, send });
+  return (reason) => {
+    if (onTheirWay.get(key)?.send !== send) return false;
+    const newer = kept.has(key);
+    if (!newer) keep(spot, value, reason);
+    else if (reason) keep(spot, keptDraft(spot), reason);
+    for (const listener of waiting.get(key) ?? []) listener(newer ? undefined : value, reason);
+    return !newer;
+  };
+}
+
+/** Hears when a text sent from that spot was refused, for an editor opened there meanwhile. `value`: the text, or undefined
+ * when newer words are kept there. Silent once everything of that conversation or account was forgotten. */
+export function onSendRefused(spot: DraftSpot, listener: OnRefused): () => void {
+  const key = keyOf(spot), listeners = waiting.get(key) ?? new Set();
+  waiting.set(key, listeners.add(listener));
   return () => {
-    if (onTheirWay.get(key)?.send !== send || kept.has(key)) return false;
-    keepDraft(spot, value);
-    return true;
+    listeners.delete(listener);
+    if (!listeners.size && waiting.get(key) === listeners) waiting.delete(key);
   };
 }
 

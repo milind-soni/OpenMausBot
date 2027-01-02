@@ -1,11 +1,16 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
+import { holdsCredential } from "../../../shared/redact";
+import { useKeepDraft } from "@/hooks/use-keep-draft";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
+import { keptDraft, keptRefusal, onSendRefused, sendDraft, type DraftSpot } from "@/lib/kept-drafts";
+import { isTechnicalError } from "@/lib/plain-error";
+import { ApiError } from "@/state/api";
 import type { Bot } from "@/state/store";
 import { refreshInbox, replyToInboxRow, settleInboxRow } from "@/state/inbox";
-import { ASK_QUIET_ANSWER, AskReply } from "../AskCard";
+import { ASK_QUIET_ANSWER, AskError, AskReply } from "../AskCard";
 import { ELEVATED_CARD } from "../elevated";
 import { pendingApprovals, PendingApprovalActions, PendingApprovalPanel } from "../PendingApproval";
 import { ConnectorCard } from "../ConnectorCard";
@@ -76,15 +81,29 @@ function DoneButton({ view, row }: AnswerProps) {
 }
 
 function ReplyAnswer(props: AnswerProps) {
-  const { view, row, asker } = props;
-  const [reply, setReply] = useState("");
+  const { view, row, threadId, asker } = props;
+  const spot: DraftSpot | null = threadId ? { threadId, id: row.id, part: "reply" } : null;
+  const [reply, setReply] = useState(() => (spot ? keptDraft(spot) as string | undefined : undefined) ?? "");
+  const keepable = reply && !holdsCredential(reply) ? reply : undefined;
+  useKeepDraft(threadId ?? undefined, row.id, "reply", keepable);
   const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState<string | null>(() => (spot && keptRefusal(spot)) ?? null);
+  useEffect(() => threadId ? onSendRefused({ threadId, id: row.id, part: "reply" }, (text, reason) => {
+    setReply((now) => now || ((text as string | undefined) ?? ""));
+    setFailed(reason ?? null);
+  }) : undefined, [threadId, row.id]);
   const send = async (text: string) => {
     if (sending) return;
     setSending(true);
+    setFailed(null);
+    const refused = spot && sendDraft(spot, keepable); // whoever comes back meanwhile must not find it in the box and send it twice
     try {
       await replyToInboxRow(view, row, text);
       setReply("");
+    } catch (error) {
+      const reason = error instanceof ApiError && !isTechnicalError(error.message) ? error.message : t("ask.error");
+      refused?.(reason);
+      setFailed(reason);
     } finally {
       setSending(false);
     }
@@ -95,6 +114,7 @@ function ReplyAnswer(props: AnswerProps) {
     <div className="space-y-2">
       <AskReply label={prompt} placeholder={prompt} color={asker?.color} value={reply} onChange={setReply}
         onSend={(text) => void send(text)} sending={sending} multiline />
+      {failed && <AskError>{failed}</AskError>}
       {row.replyPrivate && <p data-inbox-reply-private className="text-[12px] leading-4 text-ink-secondary">{t("inbox.reply.cantPost", { name: row.from.name })}</p>}
       <DoneButton {...props} />
     </div>
