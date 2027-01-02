@@ -179,13 +179,13 @@ export function createMeetings(deps: MeetingDeps) {
   }
 
   /** Each utterance the computer sent back, transcribed here in order and its words handed back. */
-  function transcribe(record: MeetingRecord, computer: MeetingComputer, chunk: { start: number; b64: string }): void {
+  function transcribe(record: MeetingRecord, computer: MeetingComputer, chunk: Extract<MeetingEvent, { type: "audio" }>): void {
     const source = deps.speech(record);
     if (source.kind !== "chunks") return;
     const next = (chains.get(record.id) ?? Promise.resolve()).then(async () => {
       let words: HeardWord[] = [];
       try {
-        words = await source.transcribe(Buffer.from(chunk.b64, "base64"));
+        words = await source.transcribe(Buffer.from(chunk.b64, "base64"), chunk.ms);
         problem(record, undefined);
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
