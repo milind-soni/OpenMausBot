@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Mikrofon ayarlarında sistem varsayılanını seçin veya diliniz için uyumlu bir Windows konuşma tanıma paketi yükleyin.",
   "cloudSuggestion.result": "Bilgisayarın kapalıyken de çalışsın mı? Bu botu ve rutinlerini Cloud’a taşıyabilirsin.",
   "cloudSuggestion.phone": "Telefonun bu bilgisayara bağlanıyor. Cloud ile bilgisayarın kapalıyken de botlarını kullanabilirsin.",
   "server.routines.personalReset": "Team Cloud kişisel Claude limitinizin ne zaman sıfırlandığını algılayamaz. Bir saat seçin.",
@@ -8731,7 +8732,7 @@
   "voice.hearLanguage": "Konuştuğunuz dil",
   "voice.hearLanguage.help": "ElevenLabs'a tahmin etmek yerine hangi dili beklemesi gerektiğini söyler.",
   "voice.microphone": "Mikrofon",
-  "voice.microphone.help": "Aramalar ve dikte bu mikrofondan dinler. Masaüstü uygulamasının kendi konuşma tanıması ve konuşma kısayolu şimdilik yalnızca sistemin varsayılan mikrofonunu kullanır.",
+  "voice.microphone.help": "Aramalar ve dikte bu mikrofondan dinler.",
   "voice.microphone.default": "Sistem varsayılanı",
   "voice.microphone.unnamed": "Mikrofon {n}",
   "voice.microphone.notConnected": "Seçilen mikrofon (bağlı değil)",

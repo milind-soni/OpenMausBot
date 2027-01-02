@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Choose System default in Microphone settings or install a compatible Windows speech pack for your language.",
   "cohort.open": "Campaign review",
   "cohort.shared": "The room can see the brief, shortlist and totals. Use only approved findings and pseudonymous customer IDs.",
   "cohort.private": "This review is private to you for this bot. Use pseudonymous customer IDs.",
@@ -1758,7 +1759,7 @@
   "voice.hearLanguage": "Language you speak",
   "voice.hearLanguage.help": "Tells ElevenLabs which language to expect instead of guessing it.",
   "voice.microphone": "Microphone",
-  "voice.microphone.help": "Calls and dictation listen through this microphone. The desktop app's own speech recognition and the talk shortcut use only the system default for now.",
+  "voice.microphone.help": "Calls and dictation listen through this microphone.",
   "voice.microphone.default": "System default",
   "voice.microphone.unnamed": "Microphone {n}",
   "voice.microphone.notConnected": "Chosen microphone (not connected)",

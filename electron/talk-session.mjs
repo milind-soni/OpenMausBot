@@ -16,6 +16,8 @@ export const TALK_TEXT = Object.freeze({
 });
 
 const SPEECH_PROBLEMS = new Map([
+  ["microphone-denied", TALK_TEXT.permission],
+  ["microphone-missing", TALK_TEXT.unavailable],
   ["speech-not-authorized", TALK_TEXT.permission],
   ["mic-failed", TALK_TEXT.unavailable],
   ["recognizer-unavailable", TALK_TEXT.unavailable],
@@ -33,7 +35,7 @@ const SERVER_NOTICES = new Map([
 ]);
 
 const SERVER_NOTICE_KEYS = new Map([["server-down", "native.talk.openMausBot"], ["starting", "native.talk.starting"], ["no-mausbot", "native.talk.setUpFirst"], ["moved", "native.talk.movedToCloud"]]);
-const SPEECH_KEYS = new Map([["speech-not-authorized", "native.talk.permissions"], ["mic-failed", "native.talk.unavailable"], ["recognizer-unavailable", "native.talk.unavailable"], ["dictation-disabled", "native.talk.dictationOff"], ["helper-build-failed", "native.talk.unavailable"], ["helper-start-failed", "native.talk.unavailable"], ["unsupported-platform", "native.talk.unavailable"]]);
+const SPEECH_KEYS = new Map([["microphone-denied", "native.talk.permissions"], ["microphone-missing", "native.talk.unavailable"], ["speech-not-authorized", "native.talk.permissions"], ["mic-failed", "native.talk.unavailable"], ["recognizer-unavailable", "native.talk.unavailable"], ["dictation-disabled", "native.talk.dictationOff"], ["helper-build-failed", "native.talk.unavailable"], ["helper-start-failed", "native.talk.unavailable"], ["unsupported-platform", "native.talk.unavailable"]]);
 
 const UNDER_WAY = new Set(["listening", "sending", "thinking"]);
 

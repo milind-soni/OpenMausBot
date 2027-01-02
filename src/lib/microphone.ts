@@ -61,6 +61,7 @@ export function chooseMicrophone(id: string): void {
     }
   } catch {
   }
+  globalThis.window?.ogb?.speechInput?.(id);
   notify();
 }
 

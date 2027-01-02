@@ -16,7 +16,7 @@ import { createVoiceModels } from "./voice-models.mjs";
 import skins from "./skin-overlay.cjs";
 import { createTalkPanel } from "./talk-panel.mjs";
 import { createTalkServer } from "./talk-server.mjs";
-import { pageOf, windowOf } from "./place-page.mjs";
+import { pageOf, placePage, placePageIsLocal, windowOf } from "./place-page.mjs";
 import { createTalkSession } from "./talk-session.mjs";
 import { createCallPresence, createTalkShortcut, TALK_SHORTCUT_UNAVAILABLE } from "./talk-shortcut.mjs";
 
@@ -33,7 +33,7 @@ export const pointAtMenu = () => pointMenu();
  * the same terms as the talk shortcut: `privacySettings(pane)` opens a System Settings pane, `openExternal(url)` a web
  * link in the person's browser, `systemPreferences` is Electron's.
  */
-export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, roomSpeech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
+export function installTalk({ MessageChannelMain, dialog, ipcMain, localOnly, localOrHome, BrowserWindow, appleSpeech, windowsSpeech = false, speech, roomSpeech, language = () => "", packaged, devUrl, nativeImage, iconPath, openLink, reveal, log, fetch = globalThis.fetch, t = nativeText.englishText.t,
   privacySettings = () => false, openExternal = () => {}, systemPreferences = null, platform = process.platform, systemVersion = () => process.getSystemVersion?.() ?? "", resourcesPath = process.resourcesPath, pointerHelper = null, userData = null }) {
   const room = appleSpeech && platform === "darwin" && roomSpeech ? installRoomSpeech({ ...roomSpeech, ipcMain, speech, nativeImage, t }) : null;
   const callPresence = createCallPresence();
@@ -43,6 +43,44 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   let checkDestination = () => {};
   let shortcut = null, session = null, panel = null, theme = null;
 
+  // Shortcuts have no requesting window. Keep the local page's current choice even while hidden.
+  let shortcutInput = "";
+  const cloudInputs = new WeakMap();
+  const withInput = (options, id, page) => {
+    if (id === "") return options;
+    const frame = page?.mainFrame;
+    return { ...options, input: (send, lost) => {
+      if (!id || !frame || page.isDestroyed() || page.mainFrame !== frame) throw new Error("Microphone page unavailable");
+      const { port1, port2 } = new MessageChannelMain();
+      const close = () => {
+        port1.removeListener("close", lost);
+        port1.postMessage("stop");
+        port1.close();
+      };
+      let flushed;
+      close.flush = done => {
+        flushed = done;
+        port1.postMessage("flush");
+      };
+      close.flow = command => port1.postMessage(command);
+      port1.on("close", lost);
+      port1.on("message", ({ data }) => {
+        if (data === "flushed" && flushed) return flushed();
+        if (data === "microphone-denied") return lost(data);
+        if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > 4096 || data.byteLength % 2) return lost();
+        send(Buffer.from(data));
+      });
+      port1.start();
+      try {
+        page.postMessage("speech:capture", id, [port2]);
+      } catch (error) {
+        close();
+        throw error;
+      }
+      return close;
+    } };
+  };
+
   ipcMain.handle("speech:start", localOnly("speech:start", (event, options) => {
     const win = windowOf(event.sender);
     if (!win) return;
@@ -51,7 +89,8 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       return;
     }
     // The app's language setting picks what Windows listens for; a page never names it.
-    const { language: _page, ...asked } = options ?? {};
+    const { language: _page, microphoneId, input: _input, ...rest } = options ?? {};
+    const asked = withInput(rest, microphoneId ?? "", event.sender);
     const chosen = language();
     const request = chosen ? { ...asked, language: chosen } : asked;
     return voice ? voice.start(win, request, callPresence.has(event.sender)) : speech.start(win, request);
@@ -79,6 +118,11 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
   };
   ipcMain.on?.("point-and-ask:picker", event => { event.returnValue = point?.allowsPicker(event) === true; });
   ipcMain.on?.("point-and-ask:cloud", event => { event.returnValue = point?.allows(event) === true; });
+  ipcMain.handle("speech:input", pointOnly("speech:input", (event, id) => {
+    if (typeof id !== "string" || point?.allowsPicker(event)) return;
+    if (point?.allows(event)) cloudInputs.set(event.senderFrame, id);
+    else shortcutInput = id;
+  }));
   ipcMain.handle("point-and-ask:state", pointOnly("point-and-ask:state", () => point?.state() ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("point-and-ask:set", pointOnly("point-and-ask:set", (_event, change) => point?.set(change?.enabled, change?.pointScope) ?? POINT_AND_ASK_UNAVAILABLE));
   ipcMain.handle("local-voice", localOnly("local-voice", (_event, ask) => voice?.act(String(ask?.action ?? ""), typeof ask?.id === "string" ? ask.id : null) ?? null));
@@ -102,6 +146,21 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
       const helperPath = pointerHelper ?? pointerHelperPath({ packaged, resourcesPath, build: developmentPointerHelper });
       // Development only, with holds simulated: recordings are copies of an audio file and the mic is never opened.
       const mic = !packaged && process.env.OMB_POINT_SIMULATED === "1" && process.env.OMB_POINT_VOICE_FILE ? fileRecorder(process.env.OMB_POINT_VOICE_FILE, speech) : speech;
+      const shortcutMic = (recorder, cloudPage = null) => {
+        const chosen = () => cloudPage ? cloudInputs.get(cloudPage.mainFrame) ?? "" : shortcutInput;
+        return {
+          ...recorder,
+          micStatus: () => {
+            if (chosen() === "") return recorder.micStatus?.();
+            const status = systemPreferences?.getMediaAccessStatus("microphone");
+            return status === "granted" ? "authorized" : status;
+          },
+          start: (owner, options) => {
+            const page = cloudPage ?? (placePageIsLocal() ? placePage() : null);
+            recorder.start(owner, withInput(options, chosen(), page));
+          },
+        };
+      };
       if (platform === "darwin" && userData) {
         const canLoad = pointerSupported(systemVersion());
         const voiceHelper = createPointerHelper({ spawn, binary: helperPath, args: ["--voice-only"], log,
@@ -122,7 +181,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
               return createPointAndAsk({ BrowserWindow, screen, ...destination, paired, t, log, packaged, helperPath,
                 isTrusted: () => systemPreferences?.isTrustedAccessibilityClient(false) === true,
                 openAccessibility: () => privacySettings("accessibility"), openScreenRecording: () => privacySettings("screen"), openExternal,
-                localVoice: voice, speech: mic, voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged),
+                localVoice: voice && shortcutMic(voice, destination.cloudPage), speech: shortcutMic(mic, destination.cloudPage), voiceInUse: () => callPresence.active(), changed: logged("menu", menuChanged),
                 permissionPromptsDisabled: () => macPermissionPrompts?.disabled() === true });
             },
           });
@@ -169,7 +228,7 @@ export function installTalk({ dialog, ipcMain, localOnly, localOrHome, BrowserWi
         }
         session = createTalkSession({
           // The installed local model hears the talk shortcut too, through the same Speech helper's mic.
-          speech: voice ?? speech,
+          speech: shortcutMic(voice ?? speech),
           server: {
             prepare: () => destination.server.prepare(),
             ask: options => destination.server.ask(options),

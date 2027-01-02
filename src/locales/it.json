@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Scegli il microfono predefinito del sistema o installa un pacchetto di riconoscimento vocale di Windows compatibile con la tua lingua.",
   "cloudSuggestion.result": "Vuoi che funzioni anche a computer spento? Puoi spostare questo bot e le sue routine su Cloud.",
   "cloudSuggestion.phone": "Il telefono si collega a questo computer. Con Cloud puoi usare i bot anche quando il computer è spento.",
   "server.routines.personalReset": "Team Cloud non può rilevare quando si azzera il tuo limite personale di Claude. Scegli un orario.",
@@ -1138,7 +1139,7 @@
   "voice.hearLanguage": "Lingua che parli",
   "voice.hearLanguage.help": "Indica a ElevenLabs quale lingua aspettarsi invece di indovinarla.",
   "voice.microphone": "Microfono",
-  "voice.microphone.help": "Chiamate e dettatura ascoltano da questo microfono. Il riconoscimento vocale proprio dell'app desktop e la scorciatoia per parlare per ora usano solo il microfono predefinito di sistema.",
+  "voice.microphone.help": "Chiamate e dettatura ascoltano da questo microfono.",
   "voice.microphone.default": "Predefinito di sistema",
   "voice.microphone.unnamed": "Microfono {n}",
   "voice.microphone.notConnected": "Microfono scelto (non collegato)",

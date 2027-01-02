@@ -1,4 +1,9 @@
 {
+  "voice.microphone.missing": "De gekozen microfoon is niet aangesloten. Sluit deze aan of kies een andere microfoon in Instellingen en probeer het opnieuw.",
+  "voice.microphone.windowsPack": "Kies Systeemstandaard bij de microfooninstellingen of installeer een compatibel Windows-spraakpakket voor je taal.",
+  "voice.microphone.help": "Gesprekken en dicteren gebruiken deze microfoon.",
+  "voice.microphone.default": "Systeemstandaard",
+  "voice.microphone": "Microfoon",
   "cloudSuggestion.result": "Wil je dat dit ook werkt als je computer uitstaat? Je kunt deze bot en zijn routines naar de Cloud verplaatsen.",
   "cloudSuggestion.phone": "Je telefoon maakt verbinding met deze computer. Met de Cloud kun je je bots ook gebruiken als deze computer uitstaat.",
   "server.routines.personalReset": "Team Cloud kan niet zien wanneer je persoonlijke Claude-limiet wordt gereset. Kies een tijdstip.",

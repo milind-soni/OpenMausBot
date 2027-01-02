@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Choisissez le micro par défaut du système ou installez un pack de reconnaissance vocale Windows compatible avec votre langue.",
   "cloudSuggestion.result": "Vous voulez que cette tâche continue quand votre ordinateur est éteint ? Vous pouvez déplacer ce bot et ses routines vers le Cloud.",
   "cloudSuggestion.phone": "Votre téléphone se connecte à cet ordinateur. Avec le Cloud, vous pouvez utiliser vos bots même quand il est éteint.",
   "server.routines.personalReset": "Team Cloud ne peut pas détecter la réinitialisation de votre limite Claude personnelle. Choisissez une heure.",
@@ -3392,7 +3393,7 @@
   "voice.libraryHint": "En choisir une l'ajoute à vos voix.",
   "voice.adding": "Ajout en cours…",
   "voice.microphone": "Micro",
-  "voice.microphone.help": "Les appels et la dictée écoutent par ce micro. La reconnaissance vocale propre à l'app de bureau et le raccourci pour parler utilisent pour l'instant uniquement le micro par défaut du système.",
+  "voice.microphone.help": "Les appels et la dictée écoutent par ce micro.",
   "voice.microphone.default": "Par défaut du système",
   "voice.microphone.unnamed": "Micro {n}",
   "voice.microphone.notConnected": "Micro choisi (non connecté)",

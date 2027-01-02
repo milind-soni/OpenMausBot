@@ -430,12 +430,13 @@ const __APP_VERSION__: string;
         subscribe(key: string, report: (status: "sent" | "busy" | "address" | "ended", reason?: string) => void): () => void;
       };
       meetingAccess?(): Promise<"mic" | "speech" | "dictation" | "ready" | null>;
+      speechInput?(id: string): void;
       /** Calls supply endpointMs. Default Mac meetings can also use measured quiet.
        * Decisions retain the full pause. Manual dictation omits both settings.
        * `talkOver`: one session for the whole meeting, which also hears the person while a bot's voice plays
        * (`playing`). It ends with `no-echo-cancel` where this Mac cannot take that voice out of the microphone, and with
        * `audio-changed` when the sound device changed under it. */
-      speechStart(options?: { endpointMs?: number; meetingNames?: string[]; meetingPause?: "conversation" | "decision"; talkOver?: boolean; playing?: boolean }): Promise<void>;
+      speechStart(options?: { microphoneId?: string; endpointMs?: number; meetingNames?: string[]; meetingPause?: "conversation" | "decision"; talkOver?: boolean; playing?: boolean }): Promise<void>;
       /** Tells a `talkOver` session whether a bot's voice is playing; false when no such session is on. */
       speechTurn?(turn: { playing: boolean; meetingPause?: "conversation" | "decision" }): Promise<boolean>;
       speechStop(): Promise<void>;

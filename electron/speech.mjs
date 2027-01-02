@@ -14,6 +14,7 @@ import {
   watchFile,
   writeFileSync,
 } from "node:fs";
+import { Socket } from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { app } from "electron";
@@ -83,6 +84,72 @@ function speechTarget(target) {
   };
 }
 
+// Begin only after the helper has authorized recognition and can consume PCM.
+// A late port message must never reach another session, even if its file descriptor was reused.
+function selectedInput(session, input, getStream) {
+  if (typeof input !== "function") return;
+  let closed = false, close, deadline;
+  session.closeInput = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(deadline);
+    close?.();
+  };
+  const lost = reason => {
+    if (closed || child !== session) return;
+    stopSpeech(session.owner);
+    session.target.end({ code: 1, reason: reason === "microphone-denied" ? reason : "microphone-missing" });
+  };
+  let finishing = false, paused = false, pending = 0, onDrained;
+  const written = error => {
+    if (error) return lost();
+    if (--pending === 0) onDrained?.();
+  };
+  session.finishInput = () => {
+    if (closed || finishing) return;
+    finishing = true;
+    const complete = () => {
+      if (closed || child !== session) return;
+      try {
+        session.finish();
+        session.closeInput();
+      } catch { lost(); }
+    };
+    const flushed = () => {
+      if (closed || child !== session) return;
+      if (pending) onDrained = complete;
+      else complete();
+    };
+    deadline = setTimeout(lost, 3000);
+    if (!close?.flush) return flushed();
+    try { close.flush(flushed); } catch { lost(); }
+  };
+  const flow = command => {
+    if (!closed && !finishing && child === session) close?.flow?.(command);
+  };
+  session.ready = () => {
+    if (closed || close || child !== session) return;
+    try {
+      close = input(bytes => {
+        if (closed || child !== session) return;
+        try {
+          const stream = getStream(lost);
+          pending++;
+          if (!stream.write(bytes, written) && !paused) {
+            paused = true;
+            flow("pause");
+            stream.once("drain", () => {
+              paused = false;
+              flow("resume");
+            });
+          }
+        } catch { lost(); }
+      }, lost);
+    } catch { lost(); }
+  };
+  return lost;
+}
+
 /** One helper line at a time: transcripts reach the page only while this session is current; the end says why it stopped. */
 function speechLines(speechSession, sink) {
   let transcript = createSpeechTranscript();
@@ -94,6 +161,21 @@ function speechLines(speechSession, sink) {
       if (!line) return;
       try {
         const parsed = JSON.parse(line);
+        if (parsed.pcmReady === true) {
+          speechSession.ready?.();
+          return;
+        }
+        if (parsed.pcmFinish === true) {
+          if (child === speechSession) speechSession.finishInput?.();
+          return;
+        }
+        if (parsed.pcmDone === true) {
+          if (child === speechSession) {
+            if (process.platform === "win32") speechSession.finishInput?.();
+            else speechSession.closeInput?.();
+          }
+          return;
+        }
         if (typeof parsed.error === "string") reportedError = parsed.error;
         if (parsed.fresh === true) {
           transcript = createSpeechTranscript();
@@ -131,7 +213,7 @@ const SPEECH_LANGUAGE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/i;
 const languageArgs = (language) => typeof language === "string" && SPEECH_LANGUAGE.test(language) ? ["-Language", language] : [];
 
 // The script is read from the app (inside the asar archive when packaged) and run from a session folder PowerShell can open.
-function startWindowsSpeech(sink, endpointMs, language) {
+function startWindowsSpeech(sink, endpointMs, language, input) {
   let sessionDir;
   let script;
   try {
@@ -152,6 +234,7 @@ function startWindowsSpeech(sink, endpointMs, language) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    speechSession.closeInput?.();
     forgetWindow();
     // Windows can still hold the script open for a moment (a virus scan): a folder left in temp must not stop the end.
     try {
@@ -170,7 +253,7 @@ function startWindowsSpeech(sink, endpointMs, language) {
     // stdin is the helper's lifeline too: when this app is gone the pipe closes and the helper exits.
     proc = spawn(
       windowsPowerShell(),
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-EndpointMs", String(endpointMs), ...languageArgs(language)],
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-EndpointMs", String(endpointMs), ...languageArgs(language), ...(input ? ["-PcmInput"] : [])],
       { stdio: ["pipe", "pipe", "ignore"], windowsHide: true },
     );
   } catch {
@@ -179,8 +262,12 @@ function startWindowsSpeech(sink, endpointMs, language) {
   }
   speechSession.proc = proc;
   speechSession.stop = () => proc.kill();
-  speechSession.finish = () => proc.stdin.write("finish\n");
-  proc.stdin.on("error", () => {});
+  const lost = selectedInput(speechSession, input, () => proc.stdin);
+  speechSession.finish = () => {
+    if (!input) proc.stdin.write("finish\n");
+    else if (!proc.stdin.writableEnded) proc.stdin.end();
+  };
+  proc.stdin.on("error", lost ?? (() => {}));
   let buf = "";
   proc.stdout.setEncoding("utf8");
   proc.stdout.on("data", (chunk) => {
@@ -259,10 +346,16 @@ export function startSpeech(target, options = {}) {
     ? Math.min(5_000, Math.max(250, Math.round(requested)))
     : 0;
   if (process.platform === "win32") {
-    startWindowsSpeech(sink, endpointMs, options?.language);
+    startWindowsSpeech(sink, endpointMs, options?.language, options?.input);
+    return;
+  }
+  // Talk-over needs the native input node for voice processing. An external stream cannot use that node.
+  if (options?.input && endpointMs && Array.isArray(options.meetingNames) && options.talkOver === true) {
+    sink.end({ code: 2, reason: "no-echo-cancel" });
     return;
   }
   const args = endpointMs ? ["--endpoint-ms", String(endpointMs)] : [];
+  if (options?.input) args.push("--pcm-input");
   if (typeof options?.record === "string" && path.isAbsolute(options.record)) {
     args.push("--record", options.record, ...(options.recordOnly ? ["--record-only"] : []), ...(options.recordLong ? ["--record-long"] : []), ...(options.onDeviceOnly ? ["--on-device-only"] : []));
   }
@@ -312,6 +405,16 @@ export function startSpeech(target, options = {}) {
     turn: turnPath ? (turn) => writeFileSync(turnPath, turnState(turn)) : null,
     owner: sink.owner, target: sink,
   };
+  let pipe;
+  selectedInput(speechSession, options?.input, lost => {
+    if (!pipe) {
+      // The FIFO doubles as the helper lifeline. Keep it open after the final PCM write.
+      pipe = new Socket({ fd: lifeline, readable: false, writable: true });
+      lifeline = undefined;
+      pipe.on("error", lost);
+    }
+    return pipe;
+  });
   child = speechSession;
   const forgetWindow = sink.whenGone(() => stopSpeech(sink.owner));
   let buf = "";
@@ -338,6 +441,8 @@ export function startSpeech(target, options = {}) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    speechSession.closeInput?.();
+    pipe?.destroy();
     if (lifeline !== undefined) closeSync(lifeline);
     forgetWindow();
     unwatchFile(outputPath, drain);
@@ -365,6 +470,7 @@ export function startSpeech(target, options = {}) {
         } finally {
           closeSync(reader);
         }
+        watchFile(outputPath, { interval: 50, persistent: false }, drain);
         const proc = spawn(
           "/usr/bin/open",
           [
@@ -388,7 +494,7 @@ export function startSpeech(target, options = {}) {
           { stdio: "ignore" },
         );
         speechSession.proc = proc;
-        watchFile(outputPath, { interval: 50, persistent: false }, drain);
+        drain();
         proc.on("close", (code) => {
           drain();
           cleanup();
@@ -413,6 +519,7 @@ export function stopSpeech(owner) {
   if (!ownedBy(owner)) return;
   const speechSession = child;
   child = null;
+  speechSession.closeInput?.();
   if (!speechSession.proc) {
     speechSession.cleanup();
     return;
@@ -425,6 +532,7 @@ export function stopSpeech(owner) {
 export function finishSpeech(owner) {
   if (!ownedBy(owner)) return;
   try {
-    child.finish();
+    if (child.finishInput) child.finishInput();
+    else child.finish();
   } catch {}
 }

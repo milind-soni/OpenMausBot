@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Trong phần cài đặt micrô của ứng dụng, chọn “Mặc định hệ thống” hoặc cài gói nhận dạng giọng nói Windows tương thích với ngôn ngữ của bạn.",
   "cloudSuggestion.result": "Bạn muốn tác vụ này chạy ngay cả khi máy tính tắt? Bạn có thể chuyển bot này và các tác vụ định kỳ sang Cloud.",
   "cloudSuggestion.phone": "Điện thoại kết nối với máy tính này. Với Cloud, bạn có thể dùng bot ngay cả khi máy tính tắt.",
   "server.routines.personalReset": "Team Cloud không thể xác định khi nào hạn mức Claude cá nhân của bạn được đặt lại. Hãy chọn giờ.",
@@ -5577,7 +5578,7 @@
   "voice.libraryHint": "Khi bạn chọn một giọng, giọng đó sẽ được thêm vào giọng nói của bạn.",
   "voice.adding": "Đang thêm…",
   "voice.microphone": "Micrô",
-  "voice.microphone.help": "Cuộc gọi và đọc chính tả nghe qua micrô này. Tính năng nhận dạng giọng nói riêng của ứng dụng máy tính và phím tắt để nói hiện chỉ dùng micrô mặc định của hệ thống.",
+  "voice.microphone.help": "Cuộc gọi và đọc chính tả nghe qua micrô này.",
   "voice.microphone.default": "Mặc định hệ thống",
   "voice.microphone.unnamed": "Micrô {n}",
   "voice.microphone.notConnected": "Micrô đã chọn (chưa kết nối)",

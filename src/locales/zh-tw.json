@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "請在應用程式的麥克風設定中選擇「系統預設」，或安裝支援你所用語言的 Windows 語音辨識套件。",
   "cloudSuggestion.result": "想在電腦關機後也能執行嗎？你可以將這個機器人和它的排程移到雲端。",
   "cloudSuggestion.phone": "手機連線到這台電腦。使用雲端後，即使電腦關機，你也能使用機器人。",
   "server.routines.personalReset": "Team Cloud 無法偵測個人 Claude 用量上限何時重設。請選擇具體時間。",
@@ -11794,7 +11795,7 @@
   "voice.hearLanguage": "你使用的語言",
   "voice.hearLanguage.help": "告知 ElevenLabs 預期的語言，避免系統自動猜測。",
   "voice.microphone": "麥克風",
-  "voice.microphone.help": "通話和聽寫會透過這支麥克風收音。桌面應用程式本身的語音辨識和說話快速鍵目前只使用系統預設麥克風。",
+  "voice.microphone.help": "通話和聽寫會透過這支麥克風收音。",
   "voice.microphone.default": "系統預設",
   "voice.microphone.unnamed": "麥克風 {n}",
   "voice.microphone.notConnected": "所選麥克風（未連接）",

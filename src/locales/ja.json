@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "マイク設定でシステムの既定を選ぶか、言語に対応する Windows 音声認識パックをインストールしてください。",
   "cloudSuggestion.result": "パソコンの電源を切っても実行したいですか？このボットとルーチンをクラウドに移せます。",
   "cloudSuggestion.phone": "スマートフォンはこのパソコンに接続します。クラウドなら、パソコンの電源を切ってもボットを使えます。",
   "server.routines.personalReset": "Team Cloud では個人の Claude の利用上限がリセットされる時刻を検出できません。時刻を指定してください。",
@@ -1120,7 +1121,7 @@
   "voice.hearLanguage": "話す言語",
   "voice.hearLanguage.help": "言語を推測させる代わりに、どの言語で話すかを ElevenLabs に伝えます。",
   "voice.microphone": "マイク",
-  "voice.microphone.help": "通話と音声入力はこのマイクで聞き取ります。デスクトップアプリ自体の音声認識と話すショートカットは、今のところシステムのデフォルトのマイクだけを使います。",
+  "voice.microphone.help": "通話と音声入力はこのマイクで聞き取ります。",
   "voice.microphone.default": "システムのデフォルト",
   "voice.microphone.unnamed": "マイク {n}",
   "voice.microphone.notConnected": "選択したマイク（未接続）",

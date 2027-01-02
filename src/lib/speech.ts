@@ -50,14 +50,14 @@ function serverHears(capabilities: DesktopCapabilities, config: ConfigStatus | n
 type End = Parameters<Parameters<SpeechBridge["onSpeechEnd"]>[0]>[0];
 const helperEndListeners = new Set<(info: End) => void>();
 
-/** The desktop app's helper hears only the computer's default microphone, so while another one is chosen it stops
- * before listening rather than hear a different microphone. The choice is read at each start, so a call that keeps
- * this bridge follows a choice made after it began, either way. */
+/** Older desktops cannot take an exact input. Keep their guard even when the page updates first. */
 function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge {
   return {
     // Not async: the helper's own promise is handed back untouched, so its session number arrives no later.
     speechStart(options) {
-      if (!chosenMicrophone()) return helper.speechStart(options);
+      const microphoneId = chosenMicrophone();
+      if (!microphoneId) return helper.speechStart(options);
+      if (helper.speechInput) return helper.speechStart({ ...options, microphoneId });
       const info: End = { code: 1, reason: "microphone-choice", message: t("voice.microphone.helperUnsupported") };
       for (const listener of Array.from(helperEndListeners)) listener(info);
       return Promise.resolve();
@@ -67,7 +67,12 @@ function helperWhileMicChosen(helper: NonNullable<Window["ogb"]>): SpeechBridge 
     onSpeechTranscript: (listener) => helper.onSpeechTranscript(listener),
     onSpeechEnd: (listener) => {
       helperEndListeners.add(listener);
-      const off = helper.onSpeechEnd(listener);
+      const off = helper.onSpeechEnd((info) => {
+        if (info.reason === "microphone-choice") listener({ ...info, message: t("voice.microphone.windowsPack") });
+        else if (info.reason === "microphone-denied") listener({ ...info, message: t("call.live.micBlocked") });
+        else if (info.reason === "microphone-missing") listener({ ...info, message: t("voice.microphone.missing") });
+        else listener(info);
+      });
       return () => {
         helperEndListeners.delete(listener);
         off();

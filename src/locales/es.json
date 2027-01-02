@@ -1,4 +1,5 @@
 {
+  "voice.microphone.windowsPack": "Elige Predeterminado del sistema en los ajustes del micrófono o instala un paquete de reconocimiento de voz de Windows compatible con tu idioma.",
   "cloudSuggestion.result": "¿Quieres que se ejecute con el ordenador apagado? Puedes mover este bot y sus rutinas a Cloud.",
   "cloudSuggestion.phone": "Tu teléfono se conecta a este ordenador. Con Cloud puedes usar tus bots incluso cuando esté apagado.",
   "server.routines.personalReset": "Team Cloud no puede detectar cuándo se restablece tu límite personal de Claude. Elige una hora.",
@@ -6312,7 +6313,7 @@
   "voice.libraryHint": "Al elegir una, se añade a tus voces.",
   "voice.adding": "Añadiendo…",
   "voice.microphone": "Micrófono",
-  "voice.microphone.help": "Las llamadas y el dictado escuchan por este micrófono. El reconocimiento de voz propio de la app de escritorio y el atajo para hablar usan por ahora solo el micrófono predeterminado del sistema.",
+  "voice.microphone.help": "Las llamadas y el dictado escuchan por este micrófono.",
   "voice.microphone.default": "Predeterminado del sistema",
   "voice.microphone.unnamed": "Micrófono {n}",
   "voice.microphone.notConnected": "Micrófono elegido (no conectado)",
