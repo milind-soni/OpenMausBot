@@ -157,6 +157,7 @@ function deviceSignIn(): DeviceSignIn {
 export const GROK_BUILD_SUPPORT: AcpSupport = {
   driverKind: GROK_BUILD_DRIVER,
   displayName: DISPLAY_NAME,
+  nativeCompaction: true,
   get models() { return currentEngineCatalog("grokBuild"); },
   // A name for Settings only: the engine process is always this app's own runtime (resolveCommand).
   defaultCli: "grok-build",

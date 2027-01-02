@@ -1,7 +1,7 @@
 import { useSharedClock } from "@/lib/shared-clock";
 import { memo, useEffect, useRef, useState, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, Monitor, MoreHorizontal, Pin, PinOff, RefreshCw, Star, TextCursorInput, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BellOff, Brain, Check, ChevronRight, CircleCheck, CircleDashed, Clock, Clock3, FolderInput, Link2, Link2Off, Loader2, Monitor, MoreHorizontal, PanelRightOpen, Pin, PinOff, RefreshCw, Star, TextCursorInput, Trash2 } from "lucide-react";
 import type { Action, AppState, Bot, BotProject, InstanceInfo, Task } from "@/state/store";
 import { threadOwnModel, ThreadModelMark } from "./BotModelBadge";
 import { api } from "@/state/store";
@@ -13,6 +13,7 @@ import { intlLocale, t } from "@/lib/i18n";
 import { nextRename } from "@/lib/rename";
 import { imeComposing } from "@/lib/send-key";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
 import { isTickable, opensRowMenuFromKey } from "@/lib/bulk-select";
 import { threadLinkServer, threadRefUrl, threadWebRefUrl } from "@/lib/thread-refs";
 import { copyText } from "@/lib/copy-text";
@@ -206,7 +207,7 @@ export function mainThreadFirst<T extends { threadId: string }>(tasks: T[], main
 }
 
 /** Default list shows each routine's newest run only; older runs stay under "Show all". The first rows it keeps are the newest by `sort`. */
-export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string, openLimit = 6, sort: SidebarThreadSort = "recent"): T[] {
+export function visibleSidebarThreads<T extends ThreadRowTask>(tasks: T[], activeId: string, query = "", folders: BotProject[] = [], showAll = false, routineRuns: readonly Pick<RoutineRun, "routineId" | "threadId" | "createdAt">[] = [], mainId?: string, openLimit = 5, sort: SidebarThreadSort = "recent"): T[] {
   const needle = query.trim().toLowerCase();
   if (needle) {
     return tasks.filter((task) => task.title.toLowerCase().includes(needle) || folders.some((folder) => folder.id === task.projectId && folder.name.toLowerCase().includes(needle)));
@@ -293,6 +294,7 @@ export function threadRowActions(botId: string, dispatch: Dispatch<Action>) {
     onSnooze: (task: { threadId: string }, snoozedUntil: number | null) => dispatch({ type: "updateTask", botId, threadId: task.threadId, patch: { snoozedUntil } }),
     onLink: (task: { threadId: string }, link: string | null) => dispatch({ type: "updateTask", botId, threadId: task.threadId, patch: { link } }),
     onMemory: () => openBotSettings(dispatch, "memory", { botId }),
+    onOpenBeside: (task: { threadId: string }) => dispatch({ type: "openForkPanel", kind: "bot", ownerId: botId, threadId: task.threadId, focusComposer: true, beside: true }),
   };
 }
 
@@ -319,6 +321,8 @@ type ThreadRowProps = {
   onSetClosed?: (task: ThreadRowTask, closed: boolean) => void;
   /** Opens the bot's memory for this conversation, once the row has opened it. */
   onMemory?: (task: ThreadRowTask) => void;
+  /** Opens the conversation in the side panel. Left out for the one the chat already shows. */
+  onOpenBeside?: (task: ThreadRowTask) => void;
   selectMode?: boolean;
   checked?: boolean;
   onToggleSelect?: (task: ThreadRowTask, shiftKey: boolean) => void;
@@ -352,7 +356,7 @@ function SetMainThreadItem({ main, onPick }: { main: boolean; onPick: () => void
   return <button type="button" disabled={main} title={main ? t("sidebar.bot.simple.isMainThread") : undefined} onClick={onPick} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40"><Star size={16} />{t("sidebar.bot.simple.setMainThread")}</button>;
 }
 
-export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, current, folders, onSelect, onRename, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, activityLabel: liveActivity, now, selectMode = false, checked = false, onToggleSelect, panel = false, preview, place, main = false, inArchive = false, subagentMessages, draggable = false, defaultModel, instances }: ThreadRowProps) {
+export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, current, folders, onSelect, onRename, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, onOpenBeside, activityLabel: liveActivity, now, selectMode = false, checked = false, onToggleSelect, panel = false, preview, place, main = false, inArchive = false, subagentMessages, draggable = false, defaultModel, instances }: ThreadRowProps) {
   const activityLabel = useHeldText(liveActivity);
   // Simple mode's menu keeps what a person needs for a conversation; Advanced adds the rest.
   const advanced = useAdvancedMode();
@@ -380,7 +384,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
   const openMenu = (x: number, y: number) => setMenu(threadMenuAt(x, y));
   const startRename = () => { if (task.sharedChat) return; finishing.current = false; setDraft(task.title); setRenaming(true); setMenu(null); };
   const menuSheet = useThreadRowMenu({ task, displayTitle, ownerId, folders, main, menu, setMenu, actionRef, onStartRename: startRename, onSelect, onRegenerateTitle, onDelete, onMove,
-    onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory });
+    onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, onOpenBeside });
   const finishRename = (save: boolean) => {
     if (finishing.current) return;
     finishing.current = true;
@@ -455,6 +459,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow({ task, ownerId, 
         {updatedLabel && !panel && <time dateTime={new Date(updatedAt).toISOString()} className="shrink-0 tabular-nums text-[12px] font-medium leading-4 text-ink-secondary">{updatedLabel}</time>}
         {markers}
       </span>}
+      {!selectMode && !panel && !renaming && onOpenBeside && <button type="button" data-thread-open-beside="" aria-label={t("task.openBesideNamed", { title: displayTitle })} title={t("task.openBeside")}
+        onClick={() => onOpenBeside(task)}
+        className="flex h-6 w-0 shrink-0 items-center justify-center overflow-hidden rounded text-ink-secondary opacity-0 hover:bg-raised hover:text-ink focus-visible:w-6 focus-visible:opacity-100 group-hover/thread:w-6 group-hover/thread:opacity-100 max-md:hidden touch:w-6 touch:opacity-70">
+        <PanelRightOpen size={13} aria-hidden="true" className="rtl:-scale-x-100" />
+      </button>}
       {!selectMode && <button ref={actionRef} type="button" aria-label={t("task.actions", { title: displayTitle })} aria-expanded={Boolean(menu)}
         onClick={(event) => { if (menu) { setMenu(null); return; } const rect = event.currentTarget.getBoundingClientRect(); openMenu(rect.left, rect.bottom); }}
         className={cn("mr-0.5 flex size-6 shrink-0 items-center justify-center rounded text-ink-secondary opacity-0 hover:bg-raised hover:text-ink focus-visible:opacity-100 group-hover/thread:opacity-100 max-md:opacity-70 touch:opacity-70", panel && "absolute end-1.5 top-1.5 me-0")}>
@@ -472,7 +481,7 @@ export const threadMenuAt = (x: number, y: number): ThreadMenuAt =>
   ({ left: Math.max(8, Math.min(x, window.innerWidth - 228)), top: Math.max(8, Math.min(y, window.innerHeight - 230)) });
 
 type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "main" | "onRegenerateTitle" | "onDelete" | "onMove" | "onArchive" | "onPin" | "onSetMain"
-  | "onSnooze" | "onLink" | "onRefreshPermissions" | "onSetClosed" | "onMemory"> & {
+  | "onSnooze" | "onLink" | "onRefreshPermissions" | "onSetClosed" | "onMemory" | "onOpenBeside"> & {
   menu: ThreadMenuAt | null;
   setMenu: Dispatch<SetStateAction<ThreadMenuAt | null>>;
   /** The control that opened the menu: a click on it is not a click outside, and focus returns to it. */
@@ -487,8 +496,9 @@ type ThreadMenuProps = Pick<ThreadRowProps, "task" | "ownerId" | "folders" | "ma
 };
 
 /** A thread row's menu and its delete confirmation, for every list that draws a thread with its actions. */
-export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = false, menu, setMenu, actionRef, onStartRename, onSelect, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, extra, deletable = true }: ThreadMenuProps): ReactNode {
+export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = false, menu, setMenu, actionRef, onStartRename, onSelect, onRegenerateTitle, onDelete, onMove, onArchive, onPin, onSetMain, onSnooze, onLink, onRefreshPermissions, onSetClosed, onMemory, onOpenBeside, extra, deletable = true }: ThreadMenuProps): ReactNode {
   const advanced = useAdvancedMode();
+  const wide = useMediaQuery(SIDEBAR_INLINE, true);
   const [publicUrl, setPublicUrl] = useState<string | null>(null);
   useEffect(() => {
     setPublicUrl(null);
@@ -542,13 +552,14 @@ export function useThreadRowMenu({ task, displayTitle, ownerId, folders, main = 
     {menuMotion.shown && menuMotion.value && createPortal(<div ref={menuRef} data-thread-overlay role="group" aria-label={t("task.actions", { title: displayTitle })} style={menuMotion.value}
       className={cn("fixed z-50 max-h-[calc(100vh-16px)] w-[220px] overflow-y-auto", MENU_SHEET, menuMotion.className)} {...menuMotion.exitProps}
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenu(null); actionRef.current?.focus(); } }}>
+      {wide && onOpenBeside && <button type="button" onClick={() => { setMenu(null); onOpenBeside(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover max-md:hidden"><PanelRightOpen size={16} className="rtl:-scale-x-100" />{t("task.openBeside")}</button>}
       {advanced && <button type="button" onClick={copyLink} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")}</button>}
       {advanced && webLink && <button type="button" onClick={() => { setMenu(null); void copyText(webLink); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Link2 size={16} />{t("task.copyLink")} (HTTP{webLink.startsWith("https:") ? "S" : ""})</button>}
       {!task.sharedChat && <button type="button" onClick={onStartRename} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><TextCursorInput size={16} />{t("task.renameAria")}</button>}
       {onMemory && <button type="button" data-thread-memory="" onClick={() => { setMenu(null); onSelect?.(task); onMemory(task); }} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover"><Brain size={16} />{t("memory.title")}</button>}
       {advanced && <ShareRowItems botId={ownerId} task={task} onPicked={() => setMenu(null)} />}
       {advanced && onRegenerateTitle && !task.sharedChat && <button type="button" disabled={regenerating} aria-busy={regenerating} onClick={regenerateTitle} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[14px] leading-[18px] text-ink hover:bg-menu-hover disabled:opacity-40">{regenerating ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}{regenerating ? t("task.regeneratingTitle") : t("task.regenerateTitle")}</button>}
-      {advanced && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>
+      {advanced && !main && onMove && Boolean(folders?.length) && <label className="block rounded-md px-2 py-1.5 text-[13px] text-ink"><span className="mb-1 flex items-center gap-2 text-ink-secondary"><FolderInput size={16} />{t("folder.move")}</span>
         <Select size="sm" className="w-full" aria-label={t("folder.moveNamed", { title: task.title })} value={folders?.some((folder) => folder.id === task.projectId) ? task.projectId : ""}
           onChange={(event) => { onMove(task, event.target.value || null); setMenu(null); }}>
           <option value="">{t("folder.none")}</option>{folders?.map((folder) => <option key={folder.id} value={folder.id}>{folder.emoji ? `${folder.emoji} ` : ""}{folder.name}</option>)}

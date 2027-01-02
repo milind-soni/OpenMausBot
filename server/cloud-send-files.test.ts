@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -237,6 +237,7 @@ describe("My Cloud takes a file", () => {
     for (const name of ["lib/table/row.ts", "lib/plan.md"]) expect((await send({ ...file(`workspaces/b1/${name}`, "one"), offset: 0 }, "one")).status).toBe(201);
     expect(await was()).toEqual([]);
     renameSync(at("lib/table"), at("lib/Table")); renameSync(at("lib/plan.md"), at("lib/other.md"));
+    appendFileSync(join(data, "move-files", "b1.ndjson"), (JSON.stringify(["obsolete", sha("old")]) + "\n").repeat(1_100));
     const renamed = [["workspaces/b1/lib/Table/row.ts", "workspaces/b1/lib/table/row.ts"]];
     expect(await was()).toEqual(renamed);
     // Said on every pass of the way out, and no more once it stands there under its new name.

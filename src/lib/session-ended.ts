@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { forgetCachedInventory } from "./connected-apps-cache";
 import { readSessionState } from "./session";
 import { forgetSharedSession } from "./session-reuse";
 
@@ -15,6 +16,7 @@ export function noteRefusedRequest(): void {
   checking = readSessionState().then((state) => {
     if (state.kind !== "unauthenticated") return;
     ended = true;
+    forgetCachedInventory();
     try { sessionStorage.setItem(ENDED_KEY, "1"); } catch { }
     for (const listener of listeners) listener();
   }).finally(() => { checking = null; });
@@ -29,11 +31,13 @@ export function sessionEnded(): boolean {
   return ended;
 }
 
+export function onSessionEnded(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function useSessionEnded(): boolean {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, sessionEnded, sessionEnded);
+  return useSyncExternalStore(onSessionEnded, sessionEnded, sessionEnded);
 }
 
 /** This tab saw its session end before it reloaded: the pairing page says so. */

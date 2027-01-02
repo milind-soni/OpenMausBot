@@ -37,8 +37,9 @@ afterEach(() => {
 });
 
 describe("a flipped folder loads its records from the files and its threads from rows", () => {
-  it("reads 3 and writes 2, and a flipped folder found with an older marker gets marker 3 again", () => {
-    expect(DATA_FORMAT).toEqual({ writes: 2, reads: 3 });
+  it("still reads format 3 and restores its marker on a flipped folder with an older marker", () => {
+    expect(DATA_FORMAT.writes).toBe(2);
+    expect(DATA_FORMAT.reads).toBeGreaterThanOrEqual(3);
     const dir = makeDir();
     seedFlipped(dir);
     writeFileSync(join(dir, DATA_FORMAT_FILE), JSON.stringify({ format: 2, writtenBy: "0.1.199", writtenAt: "2026-12-08T00:00:00Z" }));

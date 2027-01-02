@@ -52,6 +52,7 @@ import { closeFilePreview, previewHoldsChatSide, useFilePreview } from "@/lib/fi
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
 import { NotificationRail, NotificationsPanel } from "@/components/NotificationsPanel";
 import { useNotificationFeed } from "@/lib/notification-preferences";
+import { shareNotificationChoices } from "@/lib/notify";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { CliLoginCard } from "@/components/CliLoginCard";
 import { ExtensionLoginCard } from "@/components/ExtensionLoginCard";
@@ -108,6 +109,7 @@ import { usePresence } from "@/hooks/use-presence"; import { useFeature } from "
 import { ChatNotice } from "@/components/ChatErrorBanner";
 import { loadingLine } from "@/lib/app-loading";
 import { useAiSwitchKeeper } from "@/lib/ai-switch";
+import { followKeptDrafts } from "@/lib/kept-drafts";
 import { useSessionEnded } from "@/lib/session-ended";
 import { PairPage } from "./pair/PairPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
@@ -116,11 +118,14 @@ import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
 import { followUnsentSender } from "@/lib/unsent-sender";
 import { replaceUrl } from "@/lib/replace-url";
+import { ownChatFailedToOpen, ownChatWaitEnded, popoutAddress, popoutChat } from "@/lib/chat-popout";
+import { productName } from "@/lib/brand";
 import { api } from "@/state/api";
 
 function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const store = useStoreRef();
   const dispatch = store.dispatch;
+  const popout = popoutAddress();
   const {
     config, bots, groups, notifications, forkPanel, hydrated, connected, cloudAdd,
     activeView, directPeer, selectedId, newChat, pluginsOpen, settingsOpen, notificationsOpen,
@@ -166,7 +171,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const inboxPanel = useInboxPanel();
   const inboxShown = inboxPanel.open && (shell || inboxReady);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
-  useAiSwitchKeeper({ bots, dispatch });
+  useAiSwitchKeeper({ bots, groups, sidePanel: forkPanel, dispatch });
   const showThreads = useShowThreads();
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
@@ -223,6 +228,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const leaveFinder = useCallback(() => dismissFinder(true), [dismissFinder]);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch, leaveFinder);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, leaveFinder);
+  useEffect(() => shareNotificationChoices(), []);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
@@ -244,11 +250,31 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const loading = loadingLine({ connected, hydrated: hydrated === true, developer: import.meta.env.DEV });
   const group = groups.find((g) => g.id === selectedId);
   const bot = group ? undefined : (bots.find((b) => b.id === selectedId) ?? bots[0]);
+  // A chat's own window is named for the chat it was opened for, from its first moment.
+  const ownChat = popout ? popoutChat() : null;
+  const ownBot = ownChat ? bots.find((candidate) => candidate.id === ownChat.bot) : undefined;
   const chatBot = useMemo(() => bot && newChatBot(bot, newChat), [bot, newChat]);
   // A switch to a conversation still being read keeps the chat on screen until it lands (hooks/use-switch-hold).
   const drawnChat = usePrefetchedSwitch(chatBot);
   useReadAhead(store.state);
   const shownChat = useSwitchHold(activeView === "chat" ? drawnChat : undefined, (id) => bots.find((held) => held.id === id)) ?? drawnChat;
+  // Until a chat's own window shows the chat it was opened for, it draws no other chat: not the one the page loaded on,
+  // nor the one a switch still being read keeps on screen. The chat ends the wait, and so does its bot saying it is gone,
+  // or the page's switch to it failing: the window then shows the chat its bot has, with what went wrong.
+  const drawn = shownChat ?? bot;
+  const reachedOwnChat = useRef(false);
+  const switching = (ownBot ?? bot)?.switchingTo;
+  const ownChatUnreachable = notice?.kind === "thread-gone" || notice?.kind === "bot-gone" || (ownChatFailedToOpen() && switching === undefined);
+  const waitingForOwnChat = ownChat !== null && !reachedOwnChat.current && !ownChatUnreachable && !(drawn?.threadId === ownChat.thread && drawn.switchingTo === undefined);
+  useEffect(() => {
+    if (waitingForOwnChat) return;
+    reachedOwnChat.current = true;
+    if (ownChat !== null) ownChatWaitEnded();
+  }, [waitingForOwnChat, ownChat]);
+  // A chat's own window is named for the chat it was opened for from its first moment, then for the chat it shows.
+  useEffect(() => {
+    if (popout) document.title = [waitingForOwnChat ? ownBot?.name : (group?.name ?? bot?.name), productName()].filter(Boolean).join(" · ");
+  }, [popout, waitingForOwnChat, group?.name, ownBot?.name, bot?.name]);
   const { open: drawerOpen, show: openDrawer, hide: hideDrawer, leave: leaveDrawer, noteAction: noteDrawerAction, back: drawerBack, backSteps: drawerBackSteps } = useBotListDrawer({ selectedId, botThread: chatBot?.threadId, groupThread: group?.threadId,
     view: `${activeView} ${directPeer ?? ""}`, pluginsOpen, settingsOpen });
   const closeDrawer = useCallback(() => { hideDrawer(); menuButtonRef.current?.focus(); }, [hideDrawer]);
@@ -491,7 +517,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const framed = windowFramed(capabilities);
   const memberApps = Boolean(team) && viewer?.canSave === false;
   // The sidebar is on screen, so its update button is too. In Simple that button is the one; the top bar leaves its own out.
-  const sidebarShown = !calendarFocus && (sidebarInline || drawerOpen);
+  const sidebarShown = !popout && !calendarFocus && (sidebarInline || drawerOpen);
   const lines = <>
     <CloudAsleepStrip />
     <LiveConnectionStrip connected={connected} hydrated={hydrated === true} brief={shell} />
@@ -517,7 +543,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       <LazyPublishTemplateHost />
       {!framed && strips}
       <div className="relative flex min-h-0 flex-1 overflow-x-clip">
-      {!calendarFocus && <button
+      {!popout && !calendarFocus && <button
         type="button"
         ref={menuButtonRef}
         data-under-panels=""
@@ -541,7 +567,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       {/* A framed window: the sidebar sits on the frame with the top bar and the rail, one field in one colour, and the
           chat or page sits in a rounded card beside it. The sidebar and the frame share a colour, so a card around the
           sidebar too would round corners nobody can see. The card runs to the window's right and bottom edges. */}
-      {!calendarFocus && (shell ? <TeamSidebar ready={listReady} open={drawerOpen} onClose={closeDrawer} onLeave={leaveDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
+      {!popout && !calendarFocus && (shell ? <TeamSidebar ready={listReady} open={drawerOpen} onClose={closeDrawer} onLeave={leaveDrawer} collapseToIcons={collapseSidebar} /> : <Sidebar
         collapseToIcons={collapseSidebar}
         besidePanel={sidebarBesidePanel}
         open={drawerOpen}
@@ -551,7 +577,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}
       <div className={framed ? "relative flex min-h-0 flex-1 overflow-x-clip" : "contents"}>
-      {team && <DirectMessages teamId={team.id} active={activeView === "direct" && !(shell && pluginsOpen)} />}
+      {team && !popout && <DirectMessages teamId={team.id} active={activeView === "direct" && !(shell && pluginsOpen)} />}
       {shell && pluginsOpen ? <AppsPage /> : shell && activeView === "team" ? <TeamPage /> : activeView === "team-bots" && team ? <TeamBotDirectory /> : activeView === "direct" && team ? null : activeView === "team-map" ? (
         <TeamMapPage />
       ) : activeView === "files" ? (
@@ -583,6 +609,8 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         <CloudIntent />
       ) : firstRun === "sign-in" ? (
         <CloudEngineSignIn />
+      ) : waitingForOwnChat ? (
+        <main data-own-chat-waiting className="relative flex h-full min-w-0 flex-1 flex-col bg-app" />
       ) : group && roomFeed ? (
         feedThreadFull ? <ForkPanel full /> : <RoomFeedView key={group.id} group={group} />
       ) : group ? (
@@ -652,7 +680,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
       )}
       <CommandPalette onOpenChange={setPaletteOpen} />
       {/* Blink resolves -webkit-app-region in DOM order, so this no-drag twin after the headers cuts the drawer button back out. */}
-      {!calendarFocus && <span
+      {!popout && !calendarFocus && <span
         aria-hidden
         data-drawer-button-no-drag
         style={captionChrome.noDragStyle}
@@ -692,6 +720,7 @@ function Application() {
     initAnalytics();
   }, []);
   useEffect(followUnsentSender, []);
+  useEffect(followKeptDrafts, []);
   const viewer = useWelcomeViewer();
   return (
     <DesktopCapabilitiesProvider>

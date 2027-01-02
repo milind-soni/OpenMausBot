@@ -16,7 +16,9 @@ const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("./bot-archive", () => ({ announceArchiveNotice }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
+  const flushBotPatches = vi.fn(async () => null);
   return { ...original, useStore: () => ({
+    flushBotPatches,
     state: { ...original.initialState, bots: [bot], instances: [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
     }] },
@@ -374,7 +376,7 @@ describe("the / menu in the composer", () => {
     flushSync(() => root.render(createElement(Composer, { bot: started })));
     const input = fill("/new ship the notes");
     press(input, "Enter");
-    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "newTask", botId: bot.id });
+    expect(dispatch).toHaveBeenNthCalledWith(1, { type: "newTask", botId: bot.id, left: { held: [] } });
     expect(dispatch).toHaveBeenNthCalledWith(2, expect.objectContaining({
       type: "send", botId: bot.id, threadId: newChatThreadId(bot.id), text: "ship the notes", mode: "chat",
     }));

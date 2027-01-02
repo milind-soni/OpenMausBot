@@ -892,7 +892,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       openThread(dispatch, { botId: "runner", threadId: "detached-thread" }, { bots: [...named, { id: "runner", name: "Runner", threadId: "runner-thread", tasks: [] }], groups }, true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -912,7 +912,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       expect(openThread(dispatch, { botId: "bot-1", threadId: "detached-thread" }, { bots: named, groups }, true)).toBe(true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -1007,7 +1007,7 @@ describe("notification routing", () => {
 
     it("opens a thread a notification names as before while threads are shown", () => {
       expect(followed("later-chat", true)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "later-chat" },
       ]);
     });
@@ -3859,5 +3859,67 @@ describe("fleet order from the server", () => {
   it("ignores ids it does not know and leaves an unchanged order alone", () => {
     expect(ids(reducer(hydrated, { type: "botsOrdered", botIds: ["ghost", "b", "a"] }))).toEqual(["b", "a", "c", "d"]);
     expect(reducer(hydrated, { type: "botsOrdered", botIds: ["a", "b", "c", "d"] })).toBe(hydrated);
+  });
+});
+
+describe("a chat's own window", () => {
+  const tasks = [{ threadId: "main", title: "Main", createdAt: 1 }, { threadId: "side", title: "Side", createdAt: 2 }];
+  const onMain = { id: "scout", threadId: "main", name: "Scout", tasks, messages: [{ id: "m", role: "user", kind: "text", text: "On main", at: 1 }] } as never as Bot;
+  const line = (id: string, at: number) => ({ id, role: "user", kind: "text", text: id, at });
+  const onSide = { ...onMain, threadId: "side", messages: [line("s", 2)] } as never as Bot;
+  // The server's copy once a reply landed in that thread while the page was away.
+  const sideWithReply = { ...onSide, messages: [line("s", 2), line("s2", 3)] } as never as Bot;
+  const snapshot = (reduce: typeof reducer, state: AppState, bot: Bot) => reduce(state, { type: "hydrate", bots: [bot], groups: [], computerControl: {} });
+  const ids = (state: AppState) => state.bots[0]?.messages.map((message) => message.id);
+  const inOwnWindow = async (run: (fresh: typeof import("./store")) => void) => {
+    window.history.replaceState(window.history.state, "", "/?thread=side&bot=scout&popout=1");
+    vi.resetModules();
+    try { await run(await import("./store")); } finally {
+      window.history.replaceState(window.history.state, "", "/");
+      vi.resetModules();
+    }
+  };
+
+  it("takes a fresh transcript of the thread it shows, as the main window does", async () => {
+    expect(ids(snapshot(reducer, snapshot(reducer, initialState, onSide), sideWithReply))).toEqual(["s", "s2"]);
+    await inOwnWindow((fresh) => {
+      const again = snapshot(fresh.reducer, snapshot(fresh.reducer, fresh.initialState, onSide), sideWithReply);
+      expect(again.bots[0]).toMatchObject({ threadId: "side" });
+      expect(ids(again)).toEqual(["s", "s2"]);
+    });
+  });
+
+  it("keeps the thread it shows when the snapshot moves the bot to another, where the main window follows, and reads it again", async () => {
+    expect(snapshot(reducer, snapshot(reducer, initialState, onSide), onMain).bots[0]).toMatchObject({ threadId: "main" });
+    await inOwnWindow(async (fresh) => {
+      const again = snapshot(fresh.reducer, snapshot(fresh.reducer, fresh.initialState, onSide), onMain);
+      expect(again.bots[0]).toMatchObject({ threadId: "side", awaitingThreadSnapshot: true });
+      expect(ids(again)).toEqual(["s"]);
+      const { awaitedChat } = await import("./awaited-chat");
+      expect(awaitedChat(again)).toMatchObject({ id: "scout", threadId: "side" });
+      // The read lands as a patch of the same thread: the bot is no longer waiting.
+      const read = fresh.reducer(again, { type: "botPatched", bot: { ...again.bots[0]!, messages: sideWithReply.messages } });
+      expect(read.bots[0]).toMatchObject({ threadId: "side", awaitingThreadSnapshot: false });
+      expect(ids(read)).toEqual(["s", "s2"]);
+    });
+  });
+
+  it("keeps what reached the page while that thread was being read again, across another snapshot", async () => {
+    await inOwnWindow((fresh) => {
+      const moved = snapshot(fresh.reducer, snapshot(fresh.reducer, fresh.initialState, onSide), onMain);
+      const reached = (threadId: string, message: ReturnType<typeof line>) => ({ type: "messageAdded", threadId, message } as never);
+      // A reply in the thread, and one in the bot's other conversation, wait beside the transcript the read is to replace.
+      const waiting = fresh.reducer(fresh.reducer(moved, reached("side", line("s2", 3))), reached("main", line("m2", 3)));
+      expect(ids(waiting)).toEqual(["s"]);
+      expect(Object.keys(waiting.backgroundThreadEvents).sort()).toEqual(["main", "side"]);
+      // A second snapshot moves the bot again: the awaited thread keeps its reply, the other conversation's goes.
+      const again = snapshot(fresh.reducer, waiting, onMain);
+      expect(Object.keys(again.backgroundThreadEvents)).toEqual(["side"]);
+      // Then the read lands with the page the server had before that reply.
+      const read = fresh.reducer(again, { type: "botPatched", bot: { ...again.bots[0]!, messages: [line("s", 2) as never] } });
+      expect(read.bots[0]).toMatchObject({ threadId: "side", awaitingThreadSnapshot: false });
+      expect(ids(read)).toEqual(["s", "s2"]);
+      expect(read.backgroundThreadEvents).toEqual({});
+    });
   });
 });

@@ -8,9 +8,13 @@
 //   FAKE_GROK_BUILD_AUTH_FAIL  "1": Agent.create throws the SDK's AuthenticationError
 //   FAKE_GROK_BUILD_GATE       the run waits until this file exists before it finishes
 //   FAKE_GROK_BUILD_STEER      "complete_delivered" | "revert_to_followup": what run.steer answers
+//   FAKE_GROK_BUILD_AUTO_SUMMARY  "1": a send streams summary messages; onDelta does not see them
+//   FAKE_GROK_BUILD_SUMMARIZE_GATE  summarize waits until this file exists, or until the run is cancelled
+//   FAKE_GROK_BUILD_SUMMARIZE_CANCELLED  "1": summarize finishes as cancelled
 //   FAKE_GROK_BUILD_LOGIN_MS   how long the login waits before it mints its key (default 50)
 //   FAKE_GROK_BUILD_LOGIN_FAIL the login throws this message
 import fs, { appendFileSync, existsSync } from "node:fs";
+const steeredWords = (text: string) => text.replace(/\[OpenMausBot: this is a modification of the task already in progress,[^\]]*\]\n\n/u, "");
 import { randomUUID } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 
@@ -84,19 +88,44 @@ class FakeRun {
   readonly id = `run-${randomUUID()}`;
   readonly agentId: string;
   status: "running" | "finished" | "error" | "cancelled" = "running";
-  private cancelled = false;
+  cancelled = false;
   private steered: string[] = [];
   private finished: Promise<Record<string, unknown>>;
+  private readonly streamed: unknown[] = [];
+  private readonly streamWait: Array<() => void> = [];
+  private streamEnded = false;
 
   constructor(agentId: string, text: string, onDelta: ((args: { update: Delta }) => void) | undefined) {
     this.agentId = agentId;
-    this.finished = this.play(text, onDelta);
+    this.finished = this.play(text, onDelta).finally(() => {
+      this.streamEnded = true;
+      for (const wake of this.streamWait.splice(0)) wake();
+    });
+  }
+
+  private pushStream(message: unknown): void {
+    this.streamed.push(message);
+    for (const wake of this.streamWait.splice(0)) wake();
   }
 
   private async play(text: string, onDelta: ((args: { update: Delta }) => void) | undefined): Promise<Record<string, unknown>> {
     const emit = (update: Delta) => onDelta?.({ update });
     await delay(5);
+    if (text === "" && onDelta === undefined) {
+      this.pushStream({ type: "summary", agent_id: this.agentId, run_id: this.id, status: "running" });
+      if (this.cancelled || process.env.FAKE_GROK_BUILD_SUMMARIZE_CANCELLED === "1") {
+        this.status = "cancelled";
+        return { id: this.id, status: "cancelled" };
+      }
+      this.pushStream({ type: "summary", agent_id: this.agentId, run_id: this.id, status: "completed" });
+      this.status = "finished";
+      return { id: this.id, status: "finished", result: "summary" };
+    }
     emit({ type: "thinking-delta", text: "Thinking it over. " });
+    if (process.env.FAKE_GROK_BUILD_AUTO_SUMMARY === "1") {
+      this.pushStream({ type: "summary", agent_id: this.agentId, run_id: this.id, status: "running" });
+      this.pushStream({ type: "summary", agent_id: this.agentId, run_id: this.id, status: "completed" });
+    }
     const tool = process.env.FAKE_GROK_BUILD_TOOL;
     if (tool === "write") {
       const call = { type: "write", args: { path: "/work/note.txt", fileText: "hello" } };
@@ -153,11 +182,18 @@ class FakeRun {
   async steer(text: string) {
     log({ call: "steer", text });
     const outcome = process.env.FAKE_GROK_BUILD_STEER ?? "revert_to_followup";
-    if (outcome === "complete_delivered") this.steered.push(text);
+    if (outcome === "complete_delivered") this.steered.push(steeredWords(text));
     return outcome;
   }
 
-  async *stream() {}
+  async *stream() {
+    let index = 0;
+    while (true) {
+      while (index < this.streamed.length) yield this.streamed[index++];
+      if (this.streamEnded) return;
+      await new Promise<void>((resolve) => this.streamWait.push(resolve));
+    }
+  }
   supports() { return true; }
   unsupportedReason() { return undefined; }
   onDidChangeStatus() { return () => {}; }
@@ -181,6 +217,13 @@ class FakeAgent {
     });
     if (options.model) this.model = options.model;
     return new FakeRun(this.agentId, text, options.onDelta);
+  }
+
+  async summarize() {
+    log({ call: "summarize", agentId: this.agentId });
+    const gate = process.env.FAKE_GROK_BUILD_SUMMARIZE_GATE;
+    if (gate) while (!existsSync(gate)) await delay(20);
+    return new FakeRun(this.agentId, "", undefined);
   }
 
   close() { log({ call: "close", agentId: this.agentId }); }

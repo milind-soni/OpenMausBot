@@ -3,7 +3,7 @@
 // bundle, then runs the server unchanged. Copied, not bundled: bundling would
 // inline index.js.
 import module from "node:module";
-import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, unlink, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, rmSync, stat, unlink, utimesSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
@@ -11,6 +11,12 @@ const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
 // it. enableCompileCache does not set NODE_COMPILE_CACHE, so they inherit
 // nothing from this.
 delete process.env.OMB_SERVER_COMPILE_CACHE;
+// libuv reads the size as its first task is queued. Programs the server starts must not inherit the desktop's.
+if (process.env.OMB_DESKTOP_POOL_SIZE) {
+  stat(import.meta.filename, () => {});
+  delete process.env.UV_THREADPOOL_SIZE;
+}
+delete process.env.OMB_DESKTOP_POOL_SIZE;
 
 let enabled = false;
 if (cacheRoot) {

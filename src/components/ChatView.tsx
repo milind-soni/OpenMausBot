@@ -190,7 +190,7 @@ const Bubble = memo(function Bubble({
     viewRaw,
     onFinding: () => setTeaching("finding"), onRepeat: () => setTeaching("repeat"), onExplain: () => setTeaching("why"), onTeach: (!team || privateChat) && onReply && canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
     onToggleRaw: () => setViewRaw((raw) => !raw),
-    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
+    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at, text: fixListOpen === undefined ? stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }) : splitChangeList(stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }), fixListOpen, { preserveIndentation: true }).answer },
     pin: !pinnable ? undefined : {
       pinned,
       onToggle: () => dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } }),
@@ -359,7 +359,7 @@ const Bubble = memo(function Bubble({
               {message.steered && (!shell || message.steerUnconfirmed) && (
                 <SteerNote message={message} continued={steerContinued} />
               )}
-              {message.quickModel && <QuickModelNote model={message.quickModel} />}
+              {(message.quickModel || message.taskRoute) && <QuickModelNote model={message.quickModel} route={message.taskRoute} />}
               <UserLineNote message={message} />
               {(collapsible || expanded) && (
                 <button onClick={() => setExpanded(!expanded)} className="mt-1 text-[13px] text-ink-secondary hover:text-ink">
@@ -971,7 +971,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : paused ? <BotPaused bot={bot} /> : limit && !bot.busy ? <TeamLimit /> : (
-      <Composer
+      <Composer inPanel={inForkPanel}
         key={bot.threadId}
         bot={profile} welcome={welcome}
         replyTo={replyTo}

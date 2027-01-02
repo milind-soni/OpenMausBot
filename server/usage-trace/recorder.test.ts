@@ -20,7 +20,7 @@ const dataDir = () => {
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
 let serial = 0;
-function event(threadId: string, turnId: string | undefined, ms: number, body: Record<string, unknown>, provider = "claude"): RuntimeEvent {
+function event(threadId: string, turnId: string | undefined, ms: number, body: Record<string, unknown>, provider = "claudeAgent"): RuntimeEvent {
   return { eventId: `e${++serial}`, provider, threadId, ...(turnId ? { turnId } : {}), createdAt: new Date(T0 + ms).toISOString(), ...body } as RuntimeEvent;
 }
 const started = (thread: string, turn: string, ms: number, provider?: string) => event(thread, turn, ms, { type: "turn.started" }, provider);
@@ -135,6 +135,23 @@ describe("trace recorder", () => {
     recorder.dispatching("writer", { node: "node-b" });
     recorder.dispatching("writer");
     expect(run("w4-after-a-send-that-never-started")).not.toHaveProperty("parent");
+  });
+
+  it("counts the engine's compactions in a turn and says when the turn ran on a rebuilt session", () => {
+    const recorder = createTraceRecorder({ dataDir: dataDir() });
+    recorder.observe(started("bot", "t1", 0));
+    recorder.observe(event("bot", "t1", 50, { type: "session.started", sessionId: "s1", rebuilt: true }));
+    recorder.observe(event("bot", "t1", 100, { type: "context.compacted" }));
+    recorder.observe(event("bot", "t1", 200, { type: "context.compacted" }));
+    recorder.observe(completed("bot", "t1", 300));
+    expect(recorder.settle("bot")).toMatchObject({ compactions: 2, rebuilt: true });
+
+    recorder.observe(started("bot", "t2", 400));
+    recorder.observe(event("bot", "t2", 450, { type: "session.started", sessionId: "s1" }));
+    recorder.observe(completed("bot", "t2", 500));
+    const plain = recorder.settle("bot");
+    expect(plain).not.toHaveProperty("compactions");
+    expect(plain).not.toHaveProperty("rebuilt");
   });
 
   it("closes a tool still open at the turn's end, keeps one span per engine id, and says why a turn failed", async () => {

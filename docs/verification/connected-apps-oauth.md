@@ -35,3 +35,22 @@ deployment acceptance test.
 No live OAuth, provider keys, user data, Safari/Brave compatibility, or hosted
 broker deployment is claimed. The normal Electron external-browser path is
 covered by the focused helper test.
+
+## An app its provider signed out
+
+```sh
+pnpm exec vitest run server/signed-out-apps.e2e.test.ts
+```
+
+A real isolated server with the scripted engine runs against the broker's own
+Worker code with a fake Composio behind it. A Gmail account goes to `EXPIRED`
+and the test checks that the person is told once, in the chat of the bot that
+needs it; that the app-event automation and the routine both show what they
+wait for; that **Reconnect** on the card removes the old account; and that the
+automation, the routine and the bot's account limit go on with the new account,
+up to an email event that runs. The server looks once a minute and tells people
+by day only, so the test takes about 80 seconds and sets a time zone where it
+is midday.
+
+It does not show why a provider ends a sign-in, and it says nothing about the
+live connected-apps service.

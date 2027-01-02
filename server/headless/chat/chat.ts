@@ -18,7 +18,7 @@ import { elapsed } from "../view.ts";
 import type { Queued, Workspace } from "../workspace.ts";
 import type { Card, Said } from "./card.ts";
 import { COMMANDS, commandIn, commandNamed, type CommandName } from "./commands.ts";
-import { composerLines } from "./composer.ts";
+import { layoutComposer } from "./composer.ts";
 import { Conversation } from "./conversation.ts";
 import { centred, ends, faceOf, hintLine, quieted, sidebarLines } from "./draw.ts";
 import { keysPanel } from "./keys-panel.ts";
@@ -255,8 +255,22 @@ export class Chat {
     for (const pane of this.panes.values()) if (!isNew(pane.place) && pane.conversation.state !== "loading") this.load(pane);
   }
 
+  private pending: { frame: Screenful; columns: number; rows: number; card: Card } | undefined;
+
+  invalidate(): void {
+    this.pending = undefined;
+    this.turnedTo?.invalidate?.();
+  }
+
+  painted(frame: Screenful, columns: number, rows: number): void {
+    const pending = this.pending;
+    if (pending?.frame !== frame || pending.columns !== columns || pending.rows !== rows || pending.card !== this.turnedTo) return this.invalidate();
+    pending.card.painted?.();
+  }
+
   input(input: Input, now = Date.now()): void {
     if (input.kind === "focus") {
+      this.invalidate();
       this.watching = input.here;
       if (input.here) this.read();
       return;
@@ -273,6 +287,7 @@ export class Chat {
   }
 
   private key(key: Key, now: number): void {
+    if (key.ctrl || key.alt) this.invalidate();
     this.read();
     const asked = this.again && now < this.again.until ? this.again.to : undefined;
     this.again = undefined;
@@ -477,7 +492,7 @@ export class Chat {
       this.say(`${this.about?.name} waits for your answer in MausBot first`, true);
       return;
     }
-    this.post(pane, { text: message, mentions: draft.mentions, followUp: resolveFollowUp({ running, alternate: other, canSteer: steers }) });
+    this.post(pane, { text: message, mentions: draft.mentions, followUp: place.room && running && !steers ? "queue" : resolveFollowUp({ running, alternate: other, canSteer: steers }) });
   }
 
   /** Sends a line; what was written for it comes back when it does not go through. */
@@ -602,6 +617,7 @@ export class Chat {
 
   /** What the whole window shows. */
   frame(columns: number, rows: number, theme: Theme, now = Date.now()): Screenful {
+    this.pending = undefined;
     if (this.again && now >= this.again.until) this.again = undefined;
     if (this.notice && now >= this.notice.until) this.notice = undefined;
     const tick = Math.floor(now / FACE_MS);
@@ -610,7 +626,11 @@ export class Chat {
     const list = aside ? sidebarLines(sidebarRows(this.host.work, this.place, now), { columns: aside, watching: this.watching !== false, height: rows, above: rows < AIRY ? 0 : 1, theme, tick, label: this.host.label }) : [];
     const lines = Array.from({ length: rows }, (_, at): Line => [...(list[at] ?? []), ...(main.lines[at] ?? [])]);
     const top = this.switcher?.draw(columns, rows, theme, now, tick) ?? (this.showsKeys ? keysPanel(columns, rows, theme) : undefined);
-    if (!top) return { rows: lines, cursor: main.cursor && { row: main.cursor.row, column: aside + main.cursor.column } };
+    if (!top) {
+      const frame = { rows: lines, cursor: main.cursor && { row: main.cursor.row, column: aside + main.cursor.column } };
+      if (this.watching !== false && this.turnedTo?.kind === "approval") this.pending = { frame, columns, rows, card: this.turnedTo };
+      return frame;
+    }
     const [row, column] = [Math.max(0, Math.floor((rows - top.lines.length) * 0.25)), Math.floor((columns - top.width) / 2)];
     return { rows: lines.map((line, at) => { const back = quieted(line, theme); return top.lines[at - row] ? over(back, column, top.lines[at - row]!) : back; }),
       cursor: top.cursor && { row: row + top.cursor.row, column: column + top.cursor.column } };
@@ -623,28 +643,29 @@ export class Chat {
     const width = Math.min(WIDEST, columns);
     const margin = Math.floor((columns - width) / 2);
     const inset = (line: Line): Line => (margin && line.length ? [span(" ".repeat(margin)), ...line] : line);
-    const hints = this.hints(width, theme, going, now);
+    const hints = () => this.hints(width, theme, going, now);
     if (!pane || !about) {
       const words: Line[] = [[span("No bots yet", theme.strong)], [span("Make one with openmausbot new-bot NAME, or in MausBot", theme.muted)]];
-      return { lines: [...fill(centred(words, columns, rows - 1), rows - 1), inset(hints)] };
+      return { lines: [...fill(centred(words, columns, rows - 1), rows - 1), inset(hints())] };
     }
     const tight = rows < TIGHT;
     const gap: Line[] = rows < AIRY ? [] : [[]];
     this.typingColumns = Math.max(1, width - 5);
-    const box = composerLines(pane.draft, { columns: width, theme, tight, most: tight ? 3 : Math.max(3, Math.min(10, Math.floor(rows / 4))), placeholder: this.placeholder(pane, about, going),
+    const box = layoutComposer(pane.draft, { columns: width, theme, tight, most: tight ? 3 : Math.max(3, Math.min(10, Math.floor(rows / 4))),
       commands: [...COMMANDS.filter(({ name }) => commandNamed(name, pane.place.room)).map(({ name }) => name), ...(pane.draft.editor.text.startsWith("/") ? this.skills.of(pane.place, now).map(({ name }) => name) : [])],
       names: ["everyone", ...this.host.work.bots.map((bot) => String(bot.name))] });
     const queued = going.queued.slice(0, tight ? 1 : MOST_QUEUED).map(({ text, why }, at): Line => ends([span(" ↳ ", theme.muted), span(redactSecretsInText(oneLineOf(typed({ text }).text)))],
       [span(`  ${why ?? (at === MOST_QUEUED - 1 && going.queued.length > MOST_QUEUED ? `and ${going.queued.length - MOST_QUEUED} more` : "queued")} `, theme.muted)], width));
     const head = [...gap, ...this.header(about, columns, theme, tick)];
-    const others = head.length + gap.length + queued.length + 1 + box.lines.length + 1;
+    const others = head.length + gap.length + queued.length + 1 + box.height + 1;
     const card = asked.card?.draw({ columns: width, most: rows - others - (asked.card.focused || tight ? 1 : LEAST_ABOVE), theme, tight, ...this.askerOf(pane, asked, about),
       place: asked.open.length > 1 ? `${asked.at + 1} of ${asked.open.length}` : "" }) ?? [];
-    const foot = [...gap, ...queued, this.status(pane, about, going, card.length > 0, width, theme, now, tick), ...card, ...box.lines, hints].map(inset);
+    const composer = box.lines(this.placeholder(pane, about, going));
+    const foot = [...gap, ...queued, this.status(pane, about, going, width, theme, now, tick), ...card, ...composer, hints()].map(inset);
     const height = Math.max(1, rows - head.length - foot.length);
     const lines = [...head, ...this.transcript(pane, about, { columns: width, height, theme, now, elsewhere: card.length ? asked.open.map((message) => String(message.card.requestId)) : [] }).map(inset), ...foot].slice(-rows);
-    const boxAt = rows - 1 - box.lines.length;
-    const menu = this.menu.draw(pane.draft, pane.place, width, theme, now, tick, boxAt - 4);
+    const boxAt = rows - 1 - box.height;
+    const menu = this.turnedTo?.kind === "approval" ? [] : this.menu.draw(pane.draft, pane.place, width, theme, now, tick, boxAt - 4);
     menu.forEach((line, at) => { lines[boxAt - menu.length + at] = inset(line); });
     return { lines, ...(asked.card?.focused ? {} : { cursor: { row: boxAt + box.cursor.row, column: margin + box.cursor.column } }) };
   }
@@ -690,14 +711,14 @@ export class Chat {
     if (!place.room && wait?.kind === "approval") return "Answer the approval in MausBot to continue";
     if (running) {
       const who = bot?.name ?? name;
-      if (!steers) return place.room ? `${who} is working. Enter queues your message` : `${who} is working. Sends when this turn finishes`;
+      if (!steers) return place.room ? `${who} is working. Enter queues your message` : `${who} is working. Enter changes the running task`;
       return queued.length ? `${who} is working. Enter sends the queued message into the running turn` : `${who} is working. Enter sends this into the running turn`;
     }
     return conversation.state === "ready" && !conversation.shown.length && !place.room ? `Ask ${name} anything` : `Message ${name}`;
   }
 
   /** What the bot does right now, above the line where the person types. */
-  private status(pane: Pane, about: Listed, { running, bot, since, asked: { card }, wait }: Going, drawn: boolean, columns: number, theme: Theme, now: number, tick: number): Line {
+  private status(pane: Pane, about: Listed, { running, bot, since, asked: { card }, wait }: Going, columns: number, theme: Theme, now: number, tick: number): Line {
     const { task } = this;
     const { work } = this.host;
     const { room, owner, threadId } = pane.place;
@@ -707,7 +728,13 @@ export class Chat {
     const quiet = (words: string, style = theme.muted): Line => ends([span(" "), span(words, style)], newer, columns);
     if (this.stopping === threadId) return quiet("Stopping…");
     if (!running || task?.activity === "waiting-on-you" || card?.kind === "approval") {
-      if (card) return quiet(drawn ? "" : "Make this window taller to answer", theme.warn);
+      if (card) {
+        if (!card.resize) return quiet("");
+        const hint = `Make this window ${card.resize}`;
+        const full = `${hint} to answer`;
+        const message = [span(" "), span(full.length < columns ? full : hint, theme.warn)];
+        return ends(message, lineWidth(message) + lineWidth(newer) <= columns ? newer : [], columns);
+      }
       if (wait) return quiet(`${wait.botId ? work.speaker(wait.botId).name : about.name} is waiting for your answer in MausBot`, theme.warn);
     }
     if (running) {
@@ -734,7 +761,7 @@ export class Chat {
     const asks = card && !card.sending ? card : undefined;
     const answers = asks?.takesWords && (!place?.room || answering);
     const keys: Array<[string, string]> = asks?.focused ? asks.hints() : listed ? [["↑↓", "choose"], ["Enter", listed === "names" ? "add" : "run"], ["Tab", "complete"], ["Esc", "close"]] : draft && !draft.empty
-      ? [...(answers ? [["Enter", "answer"], ...asks!.hints()] : asks && !place?.room ? asks.hints() : !running ? [["Enter", "send"]] : steers ? [["Enter", "send now"], ["Tab", "send after this turn"]] : [["Enter", "queue"]]) as Array<[string, string]>, ["Ctrl+J", "new line"], ["Ctrl+C", "clear"]]
+      ? [...(answers ? [["Enter", "answer"], ...asks!.hints()] : asks && !place?.room ? asks.hints() : !running ? [["Enter", "send"]] : steers ? [["Enter", "send now"], ["Tab", "send after this turn"]] : place?.room ? [["Enter", "queue"]] : [["Enter", "change task"], ["Tab", "queue"]]) as Array<[string, string]>, ["Ctrl+J", "new line"], ["Ctrl+C", "clear"]]
       : [...(asks?.hints() ?? []), ...(running ? [["Esc", "stop"]] as Array<[string, string]> : []), ["/", "commands"], ["Ctrl+K", "go to"], ["Ctrl+T", "new"], ["Ctrl+O", this.showSteps ? "fold steps" : "show steps"], ["F1", "all keys"]];
     return ends([span(" "), ...hintLine(keys, width - lineWidth(right) - 1, theme)], right, width);
   }

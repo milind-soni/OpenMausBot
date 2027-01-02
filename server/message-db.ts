@@ -8,8 +8,10 @@ import { peerProvenanceAuthor, type WorkOrigin } from "./peer-provenance.ts";
 import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { Message } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
+import type { RoomRoundProgress } from "./room-round-turns.ts";
 import { BOT_TEXT_MESSAGE_INDEXES_SQL } from "./message-db-bot-text-indexes.ts";
 import { GOAL_MESSAGE_INDEXES_SQL } from "./message-db-goals.ts";
+import { readMessageBySendIdOn, readThreadAppMessagesOn, SEND_PRECHECK_INDEXES_SQL } from "./message-db-send-precheck.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attentionSelect } from "./message-db-attention.ts";
@@ -79,6 +81,7 @@ function open(): DatabaseSync {
     ${GOAL_MESSAGE_INDEXES_SQL}
     -- For the periodic scans, whose WHERE clauses no index above repeats.
     CREATE INDEX IF NOT EXISTS messages_app ON messages(at) WHERE kind = 'app';
+    ${SEND_PRECHECK_INDEXES_SQL}
     CREATE INDEX IF NOT EXISTS messages_routine_asks ON messages(at) WHERE ${ROUTINE_ASK};
     CREATE INDEX IF NOT EXISTS messages_open_rescue ON messages(at) WHERE kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL;
     CREATE INDEX IF NOT EXISTS messages_open_subagent ON messages(at) WHERE ${OPEN_SUBAGENT};
@@ -191,11 +194,13 @@ function transaction<T>(fn: (database: DatabaseSync) => T): T {
 
 export interface FollowupPayload {
   text: string;
+  roomResume?: { messageId: string; responderIds?: string[]; queueIds?: string[]; round?: RoomRoundProgress };
   directSteer?: true;
   prompt?: string;
   replyToId?: string;
   sendId?: string;
   dataContext?: Message["dataContext"];
+  telegramReplyContext?: string;
   reason?: SteerQueueReason;
   blockedBy?: "images";
   unattended?: boolean;
@@ -210,6 +215,9 @@ export interface FollowupPayload {
   origin?: WorkOrigin;
   queuedAt?: number; typedAt?: number;
   rowId?: string; mentions?: string[]; widgetPress?: Message["widgetPress"]; tagAnswers?: true; meetingId?: string;
+  /** The person sent this as a change to the task already running, not as a new task for after the turn. */
+  modification?: true;
+  originalRequestId?: string;
 }
 export type FollowupStatus = "pending" | "dispatching" | "interrupted" | "cancelled";
 export interface ChatFollowup {
@@ -384,6 +392,8 @@ export function readMessage(threadId: string, messageId: string): Message | null
   const row = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?").get(threadId, messageId);
   return row ? rowToMessage(row as { json: string }) : null;
 }
+export function readMessageBySendId(threadId: string, sendId: string): Message | null { return readMessageBySendIdOn(prepared, threadId, sendId); }
+export function readThreadAppMessages(threadId: string): Message[] { return readThreadAppMessagesOn(prepared, threadId); }
 
 export interface ThreadTailRows extends ThreadRows {
   hasMore?: boolean;
@@ -567,12 +577,12 @@ export function threadsWithCardsSince(since: number): string[] {
 }
 
 /** Successful tool calls after a time whose row mentions `word` (case-insensitive), newest last. */
-export function successfulCallsMentioning(since: number, word: string): Array<{ at: number; name: string; input: string | null }> {
+export function successfulCallsMentioning(since: number, word: string): Array<{ at: number; threadId: string; name: string; input: string | null }> {
   return prepared(
-    `SELECT at, json_extract(json, '$.tool.name') AS name, ${MULTI_EXECUTE_INPUT} FROM messages ` +
+    `SELECT at, thread_id AS threadId, json_extract(json, '$.tool.name') AS name, ${MULTI_EXECUTE_INPUT} FROM messages ` +
     `INDEXED BY messages_work_at WHERE ${WORK_KINDS} AND kind = 'activity' AND at > ? AND json LIKE ? ESCAPE '\\' ` +
     "AND json_extract(json, '$.tool.ok') = 1 ORDER BY at",
-  ).all(since, `%${word.replace(/[\\%_]/g, "\\$&")}%`) as Array<{ at: number; name: string; input: string | null }>;
+  ).all(since, `%${word.replace(/[\\%_]/g, "\\$&")}%`) as Array<{ at: number; threadId: string; name: string; input: string | null }>;
 }
 
 /** Who sent each request: the fields that tell a person's line from another bot's, the API's or a relay's. */

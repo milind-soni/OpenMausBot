@@ -76,7 +76,7 @@ export function createAppSuggestions(deps: AppSuggestionDeps) {
   deps.store.onChange((change) => {
     if (change.type !== "message") return;
     const card = change.message.connector;
-    if (card && card.source !== "mcp" && card.status !== "connected" && !card.resumeKey.startsWith(FIRST_HOUR_OFFER_KEY)) noteWanted(card.slug);
+    if (card && card.source !== "mcp" && card.status !== "connected" && !card.signedOut && !card.resumeKey.startsWith(FIRST_HOUR_OFFER_KEY)) noteWanted(card.slug);
   });
 
   const everyoneBots = () => deps.store.bots.filter((bot) => !bot.hidden && !bot.movedTo);

@@ -130,6 +130,10 @@ describe("placeState", () => {
     expect(placeState(facts({ place: "off" })).state).toBe("off");
     expect(placeState(facts({ place: "browser" })).state).toBe("browser");
     expect(placeState(facts({ place: "browser", browserOn: false })).state).toBe("browser-off");
+    expect(placeState(facts({ place: "browser", browserOn: false, browserProblem: "The browser isn't installed" })).state).toBe("browser-off");
+    expect(placeView(facts({ place: "browser", browserProblem: "The browser isn't installed" }))).toMatchObject({
+      state: "browser-unavailable", line: "The browser isn't installed", action: null,
+    });
     expect(placeState(facts({ place: "browser", engine: { name: "X", computer: true, browser: false, signedIn: true } })).state).toBe("browser-cannot");
     expect(placeState(facts({ place: "local", local: { ready: false, reason: "Not yet." } }))).toEqual({
       state: "local-unavailable", params: { bot: "Scout", reason: "Not yet." },

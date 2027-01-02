@@ -422,7 +422,7 @@ test("production wiring: main answers this computer's page, My Cloud's own page 
   const calls = [];
   localOrigin.setLocalOrigin(LOCAL);
   const sent = [], window = name => ({ isDestroyed: () => name === "closed", webContents: { send: (...message) => sent.push([name, ...message]) } });
-  const windows = [window("team"), window("home"), window("closed")];
+  const windows = [window("team"), window("home"), window("closed")], chatWindows = [window("chat")];
   let switched = async id => { calls.push(["switch", id]); }, loads = true, broadcasts = 0;
   const context = vm.createContext({
     registerDesktopPrefs: value => { options = value; }, jsonFile: file => ({ read: () => file, write: () => {} }), ipcMain: {}, updatesConsent: null, cloudAccount: "the client",
@@ -431,7 +431,7 @@ test("production wiring: main answers this computer's page, My Cloud's own page 
     navigateMainWindow: async url => { calls.push(["navigate", url]); return loads; },
     senderIsLocal: localOrigin.isLocalSender, workspaceSenderAllowed: environments.workspaceSenderAllowed,
     mainWindow: { webContents: contents }, environmentsState: { environments: [{ id: "vps", name: "VPS", origin: VPS }], activeId: "vps" },
-    appWindows: () => windows, BrowserWindow: { getAllWindows: () => windows }, chromeRail: { send: (...told) => sent.push(["rail", ...told]) },
+    appWindows: () => windows, chatPopoutWindows: () => chatWindows, BrowserWindow: { getAllWindows: () => windows }, chromeRail: { send: (...told) => sent.push(["rail", ...told]) },
     rendererOrigin: () => LOCAL, cloudAccountRestored: async () => calls.push("restored"), cloudOffersReady: async () => { calls.push("offers"); return true; },
     cloudPageAsking: event => event.verifiedCloud ? "cloud" : null,
     serverReady: true, LOCAL_ID: "local", switchEnvironment: id => switched(id),
@@ -456,7 +456,7 @@ test("production wiring: main answers this computer's page, My Cloud's own page 
   assert.equal(await options.cloudOffered(), true);
   assert.deepEqual(calls, ["restored", "offers"]);
   options.languageChanged("en", windows[0].webContents);
-  assert.deepEqual(sent, [["home", "desktop-language:changed", "en"], ["rail", "desktop-language:changed", "en"]], "every other open window hears the pick, and the window's rail");
+  assert.deepEqual(sent, [["home", "desktop-language:changed", "en"], ["chat", "desktop-language:changed", "en"], ["rail", "desktop-language:changed", "en"]], "every other open window hears the pick, a chat's own windows too, and the window's rail");
   options.onLanguage("pt-br"); options.onLanguage("en");
   assert.deepEqual(calls.slice(2), [["language", "pt-br"], "relabel", "talk relabel", ["language", "en"]], "main draws its native surfaces again only when the words change");
   options.onShown("de", {}); options.onShown("de", contents); options.onShown("en", contents);
@@ -545,4 +545,14 @@ test("Settings reads and changes the window's frame on any page of the window; o
   assert.deepEqual(await handlers.get("window-frame:set")({}, false), { on: false, restart: false }, "no window yet");
   asking = null;
   assert.throws(() => handlers.get("window-frame:set")({}, true), /only available in this app's window/);
+});
+
+test("media clicks require explicit opt-in and keep the choice across launches", () => {
+  let saved = { openMedia: "true" };
+  const load = () => createDesktopPrefs({ read: () => saved, write: next => { saved = next; } });
+  assert.equal(load().openMedia(), false);
+  load().setOpenMedia(true);
+  assert.equal(load().openMedia(), true);
+  load().setOpenMedia(false);
+  assert.equal(load().openMedia(), false);
 });

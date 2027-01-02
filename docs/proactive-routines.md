@@ -46,8 +46,9 @@ desktop, headless and on a Cloud.
   to stop or change it. Sections:
   1. **Needs you**: emails waiting on a reply, failed or missed routines,
      meetings that clash, an app that can't be read ("Couldn't read Gmail ·
-     Reconnect Gmail in Connected apps"), a signed-out AI, a usage limit, a
-     question a bot is waiting on;
+     Reconnect Gmail in Connected apps"; one that is signed out has a message
+     of its own and is no reason for a brief), a signed-out AI, a usage limit,
+     a question a bot is waiting on;
   2. **Your day**: today's meetings, with Join for an https meeting link;
   3. **Important emails**: what the watch picked, each with a one-line why,
      **Draft a reply**, **Open in Gmail** and **Dismiss**;
@@ -75,7 +76,10 @@ there is no brief at all. Its row says
    here but signed out, or outside the bot's limit, is never swapped for
    another: the check shows "Reconnect it in Connected apps". A choice naming
    no account here (it came with a move or a restore) counts as none, and moves
-   and team backups leave `accounts` out. The person's own address is read
+   and team backups leave `accounts` out. An app the person is signed out of is
+   trouble too, never "nothing new": when the bot may use no other account of
+   the app these checks read, and when no app is left for the check (Gmail or
+   Outlook for `mail`). The person's own address is read
    again whenever the Gmail account in use changes. Where an app has another
    account, the run is told the account id to name, and OpenMausBot refuses its
    calls to that app that name none or another (its id or its alias); the

@@ -27,9 +27,12 @@ function mount(request: typeof fetch) {
   vi.stubGlobal("fetch", request);
   vi.stubGlobal("window", {});
   let dispatch!: Dispatch<Action>;
-  function Capture() { dispatch = useStore().dispatch; return null; }
+  let flushBotPatches!: ReturnType<typeof useStore>["flushBotPatches"];
+  function Capture() { ({ dispatch, flushBotPatches } = useStore()); return null; }
   renderToStaticMarkup(createElement(StoreProvider, null, createElement(Capture)));
   return {
+    flushBotPatches,
+    switchModel: (updateBotDefault: boolean) => dispatch({ type: "setModel", botId: "bot", threadId: "thread", selection: { instanceId: "fake", model: "next" }, updateBotDefault }),
     profile: () => dispatch({ type: "updateBot", botId: "bot", patch: { title: "Updated" } }),
     update: () => dispatch({ type: "updateTask", botId: "bot", threadId: "thread", patch: { approvalMode: "auto" } }),
     move: () => dispatch({ type: "updateTask", botId: "bot", threadId: "thread", patch: { projectId: null } }),
@@ -101,6 +104,20 @@ describe("a message after a settings change the server does not answer", () => {
     answer();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(sent).toEqual([]);
+  });
+
+  it.each(["thread", "follower"])("waits for a pending model save before counting context for a %s", async (threadId) => {
+    initialState.bots = [{ ...bot, messages: [] }];
+    const save = deferred();
+    const controls = mount(() => save.promise);
+    controls.switchModel(threadId === "follower");
+    const count = vi.fn();
+    const pending = controls.flushBotPatches("bot", threadId).then(count);
+    await flush();
+    expect(count).not.toHaveBeenCalled();
+    save.resolve(response({ bot }));
+    await pending;
+    expect(count).toHaveBeenCalledOnce();
   });
 
   it("names the settings as the reason, and keeps the server's words when it refused the change", async () => {

@@ -16,6 +16,7 @@ import { openInboxWork } from "@/state/inbox";
 import { RoomTopicsDrawer } from "./room-feed/RoomTopicsDrawer";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
 import { useTeamShell } from "@/lib/team-shell";
+import { postTitle, wordsOf } from "./team/post-title";
 import { ROUND_BUTTON } from "./team/look";
 import { TeamHeader } from "./team/TeamHeader";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
@@ -95,10 +96,12 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     turnStartedAt, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
   const fork = !beside || Boolean(task?.origin);
   const replies = shell && !fork && Boolean(group);
+  const first = replies ? panel.messages.find((message) => message.text) : undefined;
   const label = replies ? t("room.feed.replies") : fork ? t("chat.forkPanel") : t("room.thread.panel");
   const close = () => {
     if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
     dispatch({ type: "closeForkPanel" });
+    if (replies) restoreFeedFocus(panel.threadId);
   };
   const roomThread = beside && !fork && Boolean(group);
   const inPlace = full && roomThread;
@@ -136,7 +139,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
       />}
       {replies ? (
         <TeamHeader end={<button type="button" data-thread-close="" aria-label={t("room.replies.close")} title={t("room.replies.close")} className={ROUND_BUTTON} onClick={close}><X size={16} aria-hidden="true" /></button>}>
-          <h2 data-replies-heading="" className="truncate text-[15px] leading-5 text-ink">{label}</h2>
+          <h2 data-replies-heading="" dir="auto" className="truncate text-[15px] leading-5 text-ink">{(first?.text && postTitle(task?.title, wordsOf({ text: first.text }, first.role === "bot"))) || label}</h2>
         </TeamHeader>
       ) : beside ? (
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">
@@ -147,7 +150,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
             className="ui-icon-button shrink-0" onClick={() => setTopicsOver(topicsOpen ? null : panel.threadId)}><MessagesSquare size={16} aria-hidden="true" /></button>}
           {!fork && group && groupTask ? <ThreadPanelHeading group={group} task={groupTask} messages={panel.messages} working={Boolean(openedGroup?.working || openedGroup?.busyBotId)} work={work} onClose={close}
             roomShown={!inPlace && roomShown} /> : <div className="min-w-0 flex-1">
-            <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{fork ? task?.title ?? label : label}</h2>
+            <h2 dir="auto" title={task?.title} className="truncate text-[15px] font-semibold leading-5 text-ink">{task?.title ?? label}</h2>
             <p dir="auto" className="truncate text-[12px] leading-4 text-ink-secondary">{group ? groupDisplayName(group) : bot?.name}</p>
           </div>}
           {!inPlace && <button type="button" aria-label={fork ? t("chat.closeForkPanel") : t("room.thread.close")} title={fork ? t("chat.closeForkPanel") : t("room.thread.close")}
@@ -170,7 +173,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
           : panel.loadFailed ? <div className="flex items-center gap-3 p-4 text-sm text-ink-secondary">
             <span>{t("chat.forkUnavailable")}</span>
             <button type="button" className="rounded px-2 py-1 text-ink hover:bg-raised"
-              onClick={() => dispatch({ type: "openForkPanel", kind: panel.kind, ownerId: panel.ownerId, threadId: panel.threadId, focusComposer: panel.focusComposer })}>
+              onClick={() => dispatch({ type: "openForkPanel", kind: panel.kind, ownerId: panel.ownerId, threadId: panel.threadId, focusComposer: panel.focusComposer, beside: panel.beside })}>
               {t("chat.retry")}
             </button>
           </div>
@@ -183,4 +186,23 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
       {topicsOpen && group && <RoomTopicsDrawer group={group} work={works} selected={panel.threadId} trigger={topicsRef} onPick={pickTopic} onClose={closeTopics} />}
     </aside>
   );
+}
+
+function restoreFeedFocus(threadId: string) {
+  const selector = `[data-feed-thread="${CSS.escape(threadId)}"] [data-feed-replies]`;
+  requestAnimationFrame(() => {
+    const initial = document.activeElement;
+    if (initial !== document.body && !initial?.closest("[data-room-feed-composer]")) return;
+    const observer = new MutationObserver(restore);
+    const timeout = setTimeout(() => observer.disconnect(), 3000);
+    function restore() {
+      const target = document.querySelector<HTMLElement>(selector);
+      if (!target && document.activeElement === initial) return;
+      observer.disconnect();
+      clearTimeout(timeout);
+      if (document.activeElement === initial) target?.focus();
+    }
+    observer.observe(document.body, { subtree: true, childList: true });
+    restore();
+  });
 }

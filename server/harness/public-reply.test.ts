@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { RuntimeEvent } from "../contracts.ts";
 import { addHeldSecretScrubber, HELD_SECRET_MASK, redactSecretsInText } from "../redact.ts";
+import { redactRuntimeEvent } from "./event-redaction.ts";
 import { formatCompletedReply, publicReplyEvent, savedReplyText, wantsJsonOnly } from "./public-reply.ts";
 
 const words = (delta: string): RuntimeEvent =>
@@ -21,8 +22,8 @@ describe("a reply as it goes out", () => {
     const remove = addHeldSecretScrubber((text, botId) => botId === "owner" ? text.replaceAll("apple", HELD_SECRET_MASK) : text);
     try {
       const completed = { ...words(""), type: "item.completed", itemType: "assistant_text", text: "The word is apple." } as RuntimeEvent;
-      const own = publicReplyEvent(completed, undefined, "owner");
-      const other = publicReplyEvent(completed, undefined, "other");
+      const own = publicReplyEvent(redactRuntimeEvent(completed, "owner"));
+      const other = publicReplyEvent(redactRuntimeEvent(completed, "other"));
       expect(own.type === "item.completed" && own.itemType === "assistant_text" && own.text).toBe(`The word is ${HELD_SECRET_MASK}.`);
       expect(other.type === "item.completed" && other.itemType === "assistant_text" && other.text).toBe("The word is apple.");
     } finally { remove(); }

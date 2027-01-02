@@ -91,6 +91,22 @@ describe("thread event log retention", () => {
     for (const each of cases) expect(await logsExist(each.threadId)).toBe(true);
   });
 
+  it("keeps both logs until a timed snooze expires or an activity snooze clears", async () => {
+    const { sweepThreadEventLogs } = await freshSweep();
+    const timed = candidate({ threadId: "timed", archivedAt: now - 40 * DAY_MS, snoozedUntil: now + DAY_MS });
+    const activity = candidate({ threadId: "activity", closedAt: now - 40 * DAY_MS, snoozedUntil: 0 });
+    await writeLogs(timed.threadId);
+    await writeLogs(activity.threadId);
+
+    expect(sweepThreadEventLogs([timed, activity], 30, now)).toBe(0);
+    expect(await logsExist(timed.threadId)).toBe(true);
+    expect(await logsExist(activity.threadId)).toBe(true);
+    expect(sweepThreadEventLogs([timed, activity], 30, now + DAY_MS)).toBe(1);
+    expect(await logsExist(timed.threadId)).toBe(false);
+    expect(await logsExist(activity.threadId)).toBe(true);
+    expect(sweepThreadEventLogs([{ ...activity, snoozedUntil: undefined }], 30, now + DAY_MS)).toBe(1);
+  });
+
   it("counts a swept thread once and tolerates missing files", async () => {
     const { sweepThreadEventLogs } = await freshSweep();
     const old = candidate({ threadId: "old", closedAt: now - 31 * DAY_MS });

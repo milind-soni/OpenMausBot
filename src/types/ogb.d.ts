@@ -45,6 +45,9 @@ const __APP_VERSION__: string;
     /** The page draws the window's frame: false once the person turned it off. Absent on an older app, whose window
      * draws it. */
     windowFrame?: boolean;
+    /** This computer's chat can open in a window of its own (chatPopout): false on a remote server's page, absent on an
+     * older app. */
+    chatWindows?: boolean;
     screenPreview: {
       available: boolean;
       interaction: "direct" | "portal-picker" | "none";
@@ -501,6 +504,12 @@ const __APP_VERSION__: string;
         openWindow(id: string): Promise<boolean>;
         openChat(link: string): Promise<boolean>;
       };
+      /** A chat of this computer's page in a window of its own (openmausbot://thread/<id>?bot=<id>): the chat without the
+       * sidebar, the same chat link the page opens. True once the window is open or already was; absent in a browser and on
+       * a remote server's page. */
+      chatPopout?: {
+        open(link: string): Promise<boolean>;
+      };
       /** The desktop shell's app-menu Preferences… item was activated; open
        * app Settings. Every server's page in the window receives it, and the
        * bridge is absent in the browser. "cloud" is the
@@ -565,6 +574,7 @@ const __APP_VERSION__: string;
       openHtmlInBrowser?(source: string, name: string): Promise<unknown>;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
+      openMessageMedia?(route?: string): Promise<boolean>;
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
       /** Opens a folder (never a file) in Finder or Explorer; "not-folder" means keep the page's own handling. */
       openFolder?(folderPath: string): Promise<"opened" | "not-folder" | "missing" | "invalid" | "failed">;

@@ -44,9 +44,19 @@ describe("the address", () => {
     const address = webhookAddress(kept, "hook-1", "https://acme.example.com/");
     expect(address).toMatchObject({ url: `https://acme.example.com/hooks/wh_abc/${SECRET}`, endpoint: "https://acme.example.com/hooks/wh_abc", bearer: SECRET });
     expect(address).toMatchObject({ note: expect.stringContaining("never repeat it in chat, notes, files or messages to other bots") });
-    expect(JSON.stringify(address)).not.toContain("only apps running on it");
-    expect(JSON.stringify(webhookAddress(kept, "hook-1", "http://127.0.0.1:8800"))).toContain("This address is on this computer, so only apps running on it can reach it.");
+    expect(JSON.stringify(address)).not.toContain("cannot reach it");
     expect(webhookAddress(kept, "missing", "http://127.0.0.1:8800")).toBeNull();
+  });
+
+  it.each([
+    ["http://127.0.0.1:8800", "scripts and apps on the computer running OpenMausBot"],
+    ["http://192.168.1.20:8800", "devices on the same network as the computer running OpenMausBot"],
+  ])("at %s, tells the bot that no outside service reaches it, and never to set GitHub up with it", (base, senders) => {
+    const address = webhookAddress(kept, "hook-1", base);
+    if (!address || "unavailable" in address) throw new Error("Expected an available address");
+    expect(address.note).toContain(`Only ${senders} can send to this address. GitHub, Stripe and other services on the internet cannot reach it`);
+    expect(address.note).toContain("MausBot Cloud");
+    expect(address.note).not.toContain("Payload URL");
   });
 
   it("says so, and how the person gets it, when an app already holds an address from before addresses were kept", () => {

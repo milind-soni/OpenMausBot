@@ -33,4 +33,20 @@ describe("splitChangeList", () => {
   it("leaves an answer with no list exactly as written", () => {
     expect(splitChangeList("  Plain answer with a <b>tag</b>.\n")).toEqual({ answer: "  Plain answer with a <b>tag</b>.\n", changes: "" });
   });
+
+  it("can preserve leading code indentation when stripping change lists", () => {
+    const raw = "    if ready:\n        run()\n\n<what-changed>\n- fixed\n</what-changed>";
+    expect(splitChangeList(raw, false, { preserveIndentation: true })).toEqual({
+      answer: "    if ready:\n        run()",
+      changes: "- fixed",
+    });
+    expect(splitChangeList(raw)).toEqual({
+      answer: "if ready:\n        run()",
+      changes: "- fixed",
+    });
+    expect(splitChangeList("- second\n</what-changed>\n    if ready:\n        run()\n", true, { preserveIndentation: true })).toEqual({
+      answer: "    if ready:\n        run()",
+      changes: "- second",
+    });
+  });
 });

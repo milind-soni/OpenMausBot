@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { launchVerificationServer, verificationServerEnvironment } from "../scripts/control-omb.ts";
+import { HELD_SECRET_MASK } from "./redact.ts";
 import { waitForExit } from "./testing/cleanup.ts";
 import { openSse, type SseRecorder } from "./testing/sse.ts";
 
@@ -81,6 +82,24 @@ it("denies a never-list command a grant would have allowed, at a saved command a
     stream = await openSse(`${url}/api/events`);
     const socket = await start(bot);
     const wipe = "rm -rf /";
+
+    const secret = "sk-" + "x".repeat(24);
+    const word = "fixture-private-word";
+    await api("POST", "/api/vault/masked/words", { value: word, bots: [bot.id] }, 201);
+    const sensitive = await ask(socket, `echo ${word} ${secret}`);
+    const opened = await stream.until(frame => frame.kind === "runtime" && frame.event?.type === "request.opened" && frame.event.requestId === sensitive.id);
+    expect(opened.event.summary).toContain("«redacted");
+    expect(opened.event.summary).toContain(HELD_SECRET_MASK);
+    expect(JSON.stringify(opened)).not.toContain(word);
+    expect(JSON.stringify(opened)).not.toContain(secret);
+    expect(opened.event).not.toHaveProperty("command");
+    expect(opened.event).not.toHaveProperty("commandLine");
+    const prompt = await stream.until(frame => frame.message?.card?.requestId === sensitive.id);
+    expect(prompt.message.card.subtitle).toBe(opened.event.summary);
+    expect(JSON.stringify(prompt)).not.toContain(word);
+    expect(prompt.message.card).not.toHaveProperty("commandAllowlist");
+    await api("POST", `/api/threads/${bot.threadId}/respond`, { requestId: sensitive.id, behavior: "deny" });
+    expect(await sensitive.reply).toMatchObject({ behavior: "deny" });
 
     // Off by default. A person answers the card and saves the command; the
     // saved command then answers the next request, exactly as before.

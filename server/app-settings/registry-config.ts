@@ -14,7 +14,8 @@ import { parseSocks5Proxy } from "../browser/egress/policy.ts";
 import { CONFIG_PATCH_FIELDS as F, MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../config.ts";
 import { DEFAULT_MAX_TURN_TOOL_CALLS, MAX_MAX_TURN_TOOL_CALLS, maxTurnToolCalls, MIN_MAX_TURN_TOOL_CALLS, TEAMMATE_SKILLS_MODES, teammateSkillsMode } from "../config-switches.ts";
 import { deciderConfigSchema } from "../decider/config.ts";
-import { display, withoutKeys, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
+import type { BotRecord } from "../store.ts";
+import { display, withoutKeys, type BatchWriteResult, type BotSkillStateSnapshot, type RegistryDeps, type SettingEntry, type Where, type WritableSpec } from "./registry.ts";
 
 /** Security: what a bot or card reads of a section never carries a key, token, secret or password field.
  * connectorTools is keyed by app names and holds only tool names. */
@@ -27,7 +28,7 @@ const nonEmpty = <T extends z.ZodType<object>>(schema: T) => schema.refine((valu
 type BrowserProfileChange = { id?: string; name: string; browser?: "chrome" | "mausbot" };
 const imageSlot = z.object({ provider: z.enum(IMAGE_PROVIDERS), model: z.string().trim().max(200).optional() }).strict();
 
-export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "bots" | "call" | "read" | "paused" | "suggestions">, writable: (spec: WritableSpec) => SettingEntry): SettingEntry[] {
+export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "bots" | "call" | "read" | "paused" | "suggestions" | "botSkillState">, writable: (spec: WritableSpec) => SettingEntry): SettingEntry[] {
   const cfg = deps.cfg;
   /** A setting saved with PUT /api/config; `says` is the applied card's line, else it shows before → after. */
   const section = <V,>(spec: { id: string; label: string; help: string; where: Where; synonyms: string[]; value: z.ZodType<V>; allowed: string;
@@ -50,6 +51,109 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
   /** The bots a Starter Cloud's limit counts that are awake now, as POST /api/starter/awake takes them. */
   const awakeNow = () => { const paused = deps.paused(); return deps.bots().filter((bot) => botsTowardLimit([bot]) === 1 && !bot.chiefOfStaff && !paused.includes(bot.id)).map((bot) => bot.id); };
   const botName = (id: string) => deps.bots().find((bot) => bot.id === id)?.name;
+  const skillBotId = z.string().regex(/^[\w-]{1,120}$/);
+  const skillList = z.array(z.string().min(1).max(64)).max(200);
+  const botSkillsSingleSchema = withoutKeys(z.object({ botId: skillBotId, skills: skillList }).strict());
+  const botSkillsBulkSchema = z.object({
+    botIds: z.union([z.literal("all"), z.array(skillBotId).min(1).max(200)]),
+    skills: skillList,
+  }).strict();
+  const botSkillsAssignmentsSchema = z.object({
+    assignments: z.array(botSkillsSingleSchema).min(1).max(200)
+      .refine((items) => new Set(items.map((item) => item.botId)).size === items.length, "assignments lists a botId more than once"),
+  }).strict();
+  const botSkillsSchema = withoutKeys(z.union([botSkillsSingleSchema, botSkillsBulkSchema, botSkillsAssignmentsSchema]));
+  type BotSkillsChange = z.infer<typeof botSkillsSchema>;
+  type BotSkillsSnapshot = { botId: string; skills: string[]; state: BotSkillStateSnapshot };
+  type BotSkillsRestore = { restore: BotSkillsSnapshot[] };
+  const isSkillsSnapshot = (value: unknown): value is BotSkillsSnapshot =>
+    Boolean(value && typeof value === "object" && "botId" in value && "skills" in value && "state" in value);
+  const isSkillsRestore = (value: unknown): value is BotSkillsRestore =>
+    Boolean(value && typeof value === "object" && "restore" in value && Array.isArray((value as { restore?: unknown }).restore));
+  const formatBots = (bots: readonly { name: string }[]) => (
+    bots.length <= 3 ? `${bots.length} bots (${bots.map((one) => one.name).join(", ")})` : `${bots.length} bots`
+  );
+  const dedupRefusals = (reasons: readonly string[]) => [...new Set(reasons)].join(" ");
+  const singleSkillsChange = (name: string, skills: readonly string[]) =>
+    skills.length ? `Give ${name} the library skills ${skills.join(", ")}` : `Take every library skill from ${name}`;
+  const writeBotSkills = (botId: string, skills: readonly string[]) =>
+    deps.call("skills", "PUT", `/api/bots/${encodeURIComponent(botId)}/skills-library`, { skills });
+  const readSkillState = (botId: string): BotSkillStateSnapshot => {
+    const live = deps.botSkillState?.read(botId);
+    return live
+      ? { optOuts: [...live.optOuts].sort(), chiefChoices: Object.fromEntries(Object.entries(live.chiefChoices).sort(([a], [b]) => a.localeCompare(b))) }
+      : { optOuts: [], chiefChoices: {} };
+  };
+  const snapshotBotSkills = (one: BotRecord): BotSkillsSnapshot => ({
+    botId: one.id,
+    skills: [...(one.assignedSkills ?? [])],
+    state: readSkillState(one.id),
+  });
+  const botSkillsMatchSnapshot = (one: BotRecord, snap: BotSkillsSnapshot): boolean =>
+    JSON.stringify(one.assignedSkills ?? []) === JSON.stringify(snap.skills)
+    && (!deps.botSkillState || JSON.stringify(readSkillState(one.id)) === JSON.stringify(snap.state));
+  const restoreSingleBotSkills = async (item: BotSkillsSnapshot): Promise<string | null> => {
+    const one = deps.bots().find((candidate) => candidate.id === item.botId);
+    if (!one) return `No bot has the id ${item.botId}. Use list_bots for the ids.`;
+    const refusal = await writeBotSkills(one.id, item.skills);
+    if (refusal) return refusal;
+    if (deps.botSkillState) {
+      try {
+        deps.botSkillState.restore(one.id, item.state);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+    }
+    return null;
+  };
+  /** Reverts any partial live mutation (in-memory assignments or skill-state files) left by a failed PUT; returns true if still diverged. */
+  const rollbackIfDiverged = async (one: BotRecord, prior: BotSkillsSnapshot): Promise<boolean> => {
+    if (botSkillsMatchSnapshot(one, prior)) return false;
+    if (JSON.stringify(one.assignedSkills ?? []) !== JSON.stringify(prior.skills)) {
+      await writeBotSkills(one.id, prior.skills);
+    }
+    if (deps.botSkillState) {
+      try {
+        deps.botSkillState.restore(one.id, prior.state);
+      } catch {}
+    }
+    return !botSkillsMatchSnapshot(one, prior);
+  };
+  const resolveSkillTargets = (change: BotSkillsChange): { items: Array<{ bot: BotRecord; skills: string[] }>; uniform?: string[] } | { refusal: string } => {
+    if ("botId" in change) {
+      const one = deps.bots().find((candidate) => candidate.id === change.botId);
+      return one ? { items: [{ bot: one, skills: change.skills }], uniform: change.skills } : { refusal: `No bot has the id ${change.botId}. Use list_bots for the ids.` };
+    }
+    if ("botIds" in change) {
+      if (change.botIds === "all") {
+        const all = deps.bots();
+        return all.length ? { items: all.map((one) => ({ bot: one, skills: change.skills })), uniform: change.skills } : { refusal: "There are no bots to change." };
+      }
+      const items: Array<{ bot: BotRecord; skills: string[] }> = [];
+      for (const id of new Set(change.botIds)) {
+        const one = deps.bots().find((candidate) => candidate.id === id);
+        if (!one) return { refusal: `No bot has the id ${id}. Use list_bots for the ids.` };
+        items.push({ bot: one, skills: change.skills });
+      }
+      return { items, uniform: change.skills };
+    }
+    const items: Array<{ bot: BotRecord; skills: string[] }> = [];
+    for (const entry of change.assignments) {
+      const one = deps.bots().find((candidate) => candidate.id === entry.botId);
+      if (!one) return { refusal: `No bot has the id ${entry.botId}. Use list_bots for the ids.` };
+      items.push({ bot: one, skills: entry.skills });
+    }
+    return { items };
+  };
+  const summarizeSkillsBatch = (applied: ReadonlyArray<{ bot: BotRecord; skills: string[] }>, uniform?: string[]) => {
+    if (applied.length === 1) return singleSkillsChange(applied[0]!.bot.name, applied[0]!.skills);
+    if (uniform !== undefined) {
+      return uniform.length
+        ? `Give ${formatBots(applied.map((one) => one.bot))} the library skills ${uniform.join(", ")}`
+        : `Take every library skill from ${formatBots(applied.map((one) => one.bot))}`;
+    }
+    return `Update library skills for ${formatBots(applied.map((one) => one.bot))}`;
+  };
 
   return [
     section({
@@ -59,11 +163,18 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       says: ({ enabled, backup }) => (enabled && backup ? `Set ${backup.instanceId} / ${backup.model} as the default backup for bots without their own backup list` : "Turn off automatic recovery"),
     }),
     section({
+      id: "ai.taskRoutingDefaults", label: "Auto routing defaults", help: "The free, daily and advanced models, and whether Auto is on, for every bot that has not set its own. Ids come from list_models.", where: "routing",
+      synonyms: ["task routing", "auto routing", "free model", "daily model", "advanced model", "routing defaults"],
+      value: F.taskRoutingDefaults.unwrap(), allowed: '{"enabled"?:true|false,"free"?,"daily"?,"advanced"?:{"instanceId","model"}} from list_models; omit a tier to leave it empty',
+      current: () => cfg().taskRoutingDefaults ?? {}, patch: (taskRoutingDefaults) => ({ taskRoutingDefaults }),
+      says: (defaults) => `Set Auto routing defaults${defaults.enabled === true ? " with Auto on" : defaults.enabled === false ? " with Auto off" : ""}`,
+    }),
+    section({
       id: "ai.routing", label: "Decision and extraction", help: "The small model that decides who answers in rooms and sorts the inbox (Jev, OpenRouter or the person's custom endpoint). Its keys, and a custom endpoint's address, are set only in Settings.", where: "routing",
       synonyms: ["decision", "extraction", "routing", "who answers", "jev", "openrouter", "workers ai", "cloudflare", "custom endpoint", "system one"],
       // Security: a decider endpoint's address is where its saved key goes, so only the person sets it.
       value: nonEmpty(withoutKeys(deciderConfigSchema.omit({ key: true, openrouterKey: true, workersAiToken: true, customKey: true, customBaseUrl: true, baseUrl: true, openrouterBaseUrl: true, workersAiBaseUrl: true }).strict())),
-      allowed: `{"enabled"?,"provider"?:"jev"|"openrouter"|"custom"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","reasoning"?:"off"|"low"|"medium"|"high"|"default","jobs"?:{"roomRouting"?,"inboxTriage"?,"meetingRouting"?},"timeouts"?:{"roomRoutingMs"?,"turnEffortMs"?},"workersAiAccountId"?}. Each timeout is a whole number from ${MIN_DECIDER_TIMEOUT_MS} to ${MAX_DECIDER_TIMEOUT_MS} milliseconds. "reasoning" is the level a chat model is asked to think at; "default" sends none. Only the user sets an endpoint's address: a custom endpoint's in Settings, the others in config.json.`,
+      allowed: `{"enabled"?,"provider"?:"jev"|"openrouter"|"custom"|"off","openrouterModel"?,"openrouterApi"?:"chat"|"decisions","customModel"?,"customApi"?:"systemone"|"decisions"|"chat","reasoning"?:"off"|"low"|"medium"|"high"|"default","jobs"?:{"roomRouting"?,"inboxTriage"?,"meetingRouting"?,"turnModel"?},"timeouts"?:{"roomRoutingMs"?,"turnEffortMs"?},"workersAiAccountId"?}. Each timeout is a whole number from ${MIN_DECIDER_TIMEOUT_MS} to ${MAX_DECIDER_TIMEOUT_MS} milliseconds. "reasoning" is the level a chat model is asked to think at; "default" sends none. Only the user sets an endpoint's address: a custom endpoint's in Settings, the others in config.json.`,
       current: (change) => {
         const decider = cfg().decider ?? {};
         if (!change?.timeouts) return decider;
@@ -251,11 +362,89 @@ export function configEntries(deps: Pick<RegistryDeps, "cfg" | "saveConfig" | "b
       write: ({ name, ...change }: LibraryChange) => deps.call("skills", "PATCH", `/api/skills-library/${name}`, change),
     }),
     writable({
-      id: "bots.skills", label: "A bot's library skills", help: "Which library skills one bot uses. Send the full list.", where: "bot-settings", synonyms: ["skills", "assign skills", "bot skills"],
-      value: z.object({ botId: z.string().regex(/^[\w-]{1,120}$/), skills: z.array(z.string().min(1).max(64)).max(200) }).strict(), allowed: '{"botId","skills":[names]}', read: () => "",
-      current: ({ botId }: { botId: string }) => { const bot = deps.bots().find((one) => one.id === botId); return bot ? { botId, skills: bot.assignedSkills ?? [] } : undefined; },
-      describe: ({ botId, skills }: { botId: string; skills: string[] }) => { const name = botName(botId); return name ? { change: skills.length ? `Give ${name} the library skills ${skills.join(", ")}` : `Take every library skill from ${name}` } : { refusal: `No bot has the id ${botId}. Use list_bots for the ids.` }; },
-      write: ({ botId, skills }: { botId: string; skills: string[] }) => deps.call("skills", "PUT", `/api/bots/${encodeURIComponent(botId)}/skills-library`, { skills }),
+      id: "bots.skills", label: "A bot's library skills",
+      help: "Which library skills one or more bots use. Send the full list for one bot, one list for several bots, or per-bot assignments.",
+      where: "bot-settings", synonyms: ["skills", "assign skills", "bot skills"],
+      value: botSkillsSchema,
+      allowed: '{"botId","skills":[names]}, {"botIds":[...]|"all","skills":[names]} or {"assignments":[{"botId","skills":[names]}]}',
+      read: () => "",
+      current: (change: BotSkillsChange) => {
+        if (!("botId" in change)) return undefined;
+        const one = deps.bots().find((candidate) => candidate.id === change.botId);
+        return one ? snapshotBotSkills(one) : undefined;
+      },
+      describe: (change: BotSkillsChange) => {
+        const resolved = resolveSkillTargets(change);
+        if ("refusal" in resolved) return resolved;
+        return { change: summarizeSkillsBatch(resolved.items, resolved.uniform) };
+      },
+      write: async (change: BotSkillsChange | BotSkillsSnapshot | BotSkillsRestore) => {
+        if (isSkillsRestore(change)) {
+          const errors: string[] = [];
+          const remaining: BotSkillsSnapshot[] = [];
+          for (const item of change.restore) {
+            const refusal = await restoreSingleBotSkills(item);
+            if (refusal) {
+              errors.push(refusal);
+              remaining.push(item);
+            }
+          }
+          change.restore.splice(0, change.restore.length, ...remaining);
+          return errors.length ? dedupRefusals(errors) : null;
+        }
+        if (isSkillsSnapshot(change)) return restoreSingleBotSkills(change);
+        if (!("botId" in change)) return "Name a botId, botIds or assignments.";
+        const one = deps.bots().find((candidate) => candidate.id === change.botId);
+        const prior = one ? snapshotBotSkills(one) : undefined;
+        const refusal = await writeBotSkills(change.botId, change.skills);
+        if (refusal && one && prior) await rollbackIfDiverged(one, prior);
+        return refusal;
+      },
+      writeBatch: async (change: BotSkillsChange): Promise<BatchWriteResult> => {
+        const resolved = resolveSkillTargets(change);
+        if ("refusal" in resolved) return { refusal: resolved.refusal, change: "", before: undefined };
+        const applied: Array<{ bot: BotRecord; skills: string[] }> = [];
+        const restores: BotSkillsSnapshot[] = [];
+        const diverged: BotRecord[] = [];
+        const skipped: Array<{ botId: string; name: string; reason: string }> = [];
+        for (const { bot: one, skills } of resolved.items) {
+          const prior = snapshotBotSkills(one);
+          const refusal = await writeBotSkills(one.id, skills);
+          if (refusal) {
+            const stillDiverged = await rollbackIfDiverged(one, prior);
+            if (stillDiverged) {
+              restores.push(prior);
+              diverged.push(one);
+            }
+            skipped.push({ botId: one.id, name: one.name, reason: refusal });
+            continue;
+          }
+          applied.push({ bot: one, skills });
+          restores.push(prior);
+        }
+        if (!applied.length && !restores.length) {
+          return { refusal: dedupRefusals(skipped.map((item) => item.reason)), change: "", before: undefined };
+        }
+        const summary = applied.length
+          ? summarizeSkillsBatch(applied, resolved.uniform)
+          : `Update library skills for ${formatBots(diverged)} (save failed)`;
+        return {
+          change: summary,
+          before: { restore: restores },
+          ...(skipped.length ? { skipped } : {}),
+        };
+      },
+      undoTag: (before) => {
+        const items = isSkillsRestore(before)
+          ? before.restore
+          : isSkillsSnapshot(before)
+            ? [before]
+            : [];
+        return JSON.stringify(items.map((item) => {
+          const one = deps.bots().find((candidate) => candidate.id === item.botId);
+          return [item.botId, one ? [...(one.assignedSkills ?? [])] : null, one && deps.botSkillState ? readSkillState(one.id) : null];
+        }));
+      },
     }),
   ];
 }

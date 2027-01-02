@@ -454,6 +454,55 @@ describe("routine editor", () => {
     expect(onSaved).toHaveBeenCalledOnce();
   });
 
+  it("shows a routine's pause-after-firing reason with its date in the drawer and list", () => {
+    const at = Date.parse("2026-12-29T09:05:00Z");
+    const paused: Routine = { ...routine, enabled: false, nextRunAt: null, pauseAfterFiring: true, pausedAfterFiringAt: at };
+    fixture.state = { ...fixture.state!, routines: [paused] };
+    const { html } = details(routineItem(paused));
+    expect(html).toContain("Paused after firing on");
+    expect(html).toContain("data-routine-paused-reason");
+    const pageHtml = markup(createElement(RoutinesPage, { onBack: vi.fn(), onOpenRoom: vi.fn() }));
+    expect(pageHtml).toContain("Paused after firing on");
+    expect(pageHtml).toContain("data-automation-paused-reason");
+  });
+
+  it("offers Pause after firing once off by default, saves the switch, and hides it for one-time routines", () => {
+    const props = {
+      seed: { kind: "routine" as const, at: Date.now() + 3_600_000, durationMinutes: 30, botIds: [bot.id], routine },
+      bots: [bot], onClose: vi.fn(), onSavedCall: vi.fn(),
+    };
+    const withPause: Routine = { ...routine, pauseAfterFiring: true };
+    expect(editor(routine)).toMatch(/<input type="checkbox" aria-label="Pause after firing once"(?![^>]*checked)[^>]*>/);
+    expect(editor(withPause)).toMatch(/<input type="checkbox" aria-label="Pause after firing once"[^>]*checked[^>]*>/);
+    expect(editor({ ...routine, schedule: { type: "once", at: Date.now() + 3_600_000 } })).not.toContain("Pause after firing once");
+    fixture.values = [];
+    const option = (tree: Node[]) => tree.find((node) => named("RoutineOptionCheckbox")(node) && node.props.label === "Pause after firing once");
+    let tree = capture(() => EventEditor(props));
+    expect(option(tree)).toBeDefined();
+    expect(option(tree)!.props.checked).toBe(false);
+    (option(tree)!.props.onChange as (checked: boolean) => void)(true);
+    tree = capture(() => EventEditor(props));
+    expect(option(tree)!.props.checked).toBe(true);
+    click(buttons(tree).get("Save"));
+    const [path, init] = fixture.api.mock.calls.at(-1) as unknown as [string, { method: string; body: string }];
+    expect([path, init.method]).toEqual([`/api/routines/${routine.id}`, "PATCH"]);
+    expect(JSON.parse(init.body)).toMatchObject({ pauseAfterFiring: true });
+    fixture.values = [];
+    const savedProps = { ...props, seed: { ...props.seed, routine: withPause } };
+    tree = capture(() => EventEditor(savedProps));
+    (option(tree)!.props.onChange as (checked: boolean) => void)(false);
+    tree = capture(() => EventEditor(savedProps));
+    click(buttons(tree).get("Save"));
+    const [, off] = fixture.api.mock.calls.at(-1) as unknown as [string, { body: string }];
+    expect(JSON.parse(off.body)).toMatchObject({ pauseAfterFiring: false });
+  });
+
+  it("hides Pause after firing once for limit-reset and brief delivery routines", () => {
+    expect(editor({ ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "once", at: null } })).not.toContain("Pause after firing once");
+    expect(editor({ ...routine, schedule: { type: "limit_reset", engine: "test", repeat: "every_reset", at: null } })).not.toContain("Pause after firing once");
+    expect(editor({ ...routine, deliver: "brief" })).not.toContain("Pause after firing once");
+  });
+
   it("hides Remember the last run for a one-time routine", () => {
     expect(editor()).not.toContain("Remember the last run");
   });

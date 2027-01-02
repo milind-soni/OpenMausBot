@@ -80,6 +80,7 @@ function parse(raw) {
     ...(typeof record.talkShortcut === "boolean" ? { talkShortcut: record.talkShortcut } : {}),
     ...(isTalkKey(record.talkKey) ? { talkKey: record.talkKey } : {}),
     ...(typeof record.windowFrame === "boolean" ? { windowFrame: record.windowFrame } : {}),
+    ...(record.openMedia === true ? { openMedia: true } : {}),
     ...(isZoomStep(record.zoom) ? { zoom: record.zoom } : {}),
     ...(typeof record.autoUpdates === "boolean" ? { autoUpdates: record.autoUpdates } : {}),
     ...(Object.keys(quickAsks).length ? { quickAsks } : {}) };
@@ -206,6 +207,8 @@ export function createDesktopPrefs({ read, write }) {
       const windowFrame = on !== false;
       if ((current().windowFrame !== false) !== windowFrame) save({ ...current(), windowFrame });
     },
+    openMedia: () => current().openMedia === true,
+    setOpenMedia(enabled) { save({ ...current(), openMedia: enabled === true }); },
     /** null until the person zooms the window from the app. */
     zoom: () => current().zoom ?? null,
     setZoom(zoom) {

@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { spokenConsent } from "../shared/call-consent.ts";
 import { LIVE_COPY, liveCardKind, liveStepLabel } from "../shared/live-approval.ts";
-import { botCallVoice, clampAppend, commentaryChunks, geminiLiveVoice, LiveTranscript, SpokenLines } from "../shared/live-call.ts";
+import { botCallVoice, clampAppend, commentaryChunks, codexLiveVoice, geminiLiveVoice, LiveTranscript, SpokenLines } from "../shared/live-call.ts";
+import { personWait } from "../shared/person-wait.ts";
 import { signInWaits } from "../shared/sign-in-request.ts";
 import type { LiveCallRecord, LiveCallState, LiveClient, LiveCodexProgressFrame, LiveElevenLabsTransport, LiveEndReason, LiveFishTransport, LiveGeminiTransport, LiveProvider } from "../shared/wire.ts";
 import { chatNotice } from "./chat-notices.ts";
@@ -76,7 +77,7 @@ export interface LiveCallDeps {
   codexProgress?(frame: LiveCodexProgressFrame, caller: RequestAuth): void;
   /** `endpoint` null, or a `setupProblem`, refuses the call with that message (409). */
   /** `verbatim`: a call whose client asks for it only hears, and the bot's replies are spoken by the client. */
-  settings(botId?: string): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; readTypedReplies: boolean; idleMinutes: number; standby?: boolean; standbyIdleSeconds?: number; verbatim?: boolean };
+  settings(botId?: string): { key: string; endpoint: LiveEndpoint | null; setupProblem?: string | null; provider?: LiveProvider; voice: string; geminiVoice?: string; codexVoice?: string; readTypedReplies: boolean; idleMinutes: number; standby?: boolean; standbyIdleSeconds?: number; verbatim?: boolean };
   /** The called bot's own Live call voice, used over the app's when it is the call provider's. */
   botVoice?(botId: string): string | undefined;
   /** Why this caller may not hold a call through Azure OpenAI; null when they may. Required, so no wiring can leave it out. */
@@ -239,7 +240,8 @@ export class LiveCallController {
     if (settings.setupProblem || !endpoint || (!key && endpoint.provider !== "codex")) throw new LiveSessionError(settings.setupProblem || LIVE_NEEDS_KEY, 409);
     if (relayed !== relayedProvider(endpoint.provider)) throw new LiveSessionError(settings.setupProblem || LIVE_NEEDS_KEY, 409);
     const botVoice = this.deps.botVoice?.(input.botId);
-    const voice = endpoint.provider === "codex" ? "juniper" : relayed === "gemini" ? geminiLiveVoice(botCallVoice(botVoice, settings.geminiVoice, true))
+    const voice = endpoint.provider === "codex" ? codexLiveVoice(botCallVoice(botVoice, settings.codexVoice, "codex"))
+      : relayed === "gemini" ? geminiLiveVoice(botCallVoice(botVoice, settings.geminiVoice, true))
       : relayed ? FISH_AGENT_VOICE : liveVoice(botCallVoice(botVoice, settings.voice, false));
     const verbatim = Boolean(input.verbatim && settings.verbatim && endpoint.provider === "gemini" && (input.client === "desktop" || input.client === "web"));
     const call = this.newCall(input, key, endpoint, voice, verbatim);
@@ -831,7 +833,7 @@ export class LiveCallController {
   private onSetupCard(call: Call, message: Message): void {
     const { connector, secret, signIn } = message;
     const waiting = message.kind === "connector"
-      ? Boolean(connector && connector.status !== "connected" && !connector.dismissed && !connector.resumed)
+      ? personWait(message) !== null
       : message.kind === "signin"
         ? Boolean(signIn && signInWaits(signIn))
         : Boolean(secret && !secret.provided && !secret.dismissed && !secret.superseded && !secret.resumed);

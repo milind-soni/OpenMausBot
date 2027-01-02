@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { BotRecord } from "../store.ts";
 import { LONG_WAIT_MS, waitedWords } from "./long-waits.ts";
-import { coordinateResultMessage, createAsksActingPerson, createTeammatePrompts, type TeammatePromptDeps } from "./teammate-prompts.ts";
+import { coordinateRequestMessage, coordinateResultMessage, createAsksActingPerson, createTeammatePrompts, type TeammatePromptDeps } from "./teammate-prompts.ts";
 
 vi.mock("../peer-roster.ts", () => ({ canManage: () => true }));
 
@@ -57,6 +57,32 @@ describe("what a coordinate_bots call tells its sender", () => {
   it("leaves resume and poll messages alone", () => {
     expect(coordinateResultMessage("resume", false, ["queued"])).not.toContain("Queued one way");
     expect(coordinateResultMessage("poll", false, ["queued"])).toContain("assignment_status");
+  });
+});
+
+describe("persisted coordinate_bots request text", () => {
+  it("separates auto-prepended mentions from the brief with a blank line so block Markdown stays at column 0", () => {
+    expect(coordinateRequestMessage(["Engineer"], "### Summary\n- Check the migration")).toBe(
+      "@Engineer\n\n### Summary\n- Check the migration",
+    );
+    expect(coordinateRequestMessage(["Engineer", "QA"], "- [ ] Run tests\n- [ ] Check logs")).toBe(
+      "@Engineer @QA\n\n- [ ] Run tests\n- [ ] Check logs",
+    );
+    expect(coordinateRequestMessage([undefined], "---\nDetails")).toBe("@Teammate\n\n---\nDetails");
+  });
+
+  it("keeps plain requests inline and starts Markdown on its own line", () => {
+    expect(coordinateRequestMessage(["QA"], "Review the export")).toBe("@QA Review the export");
+    expect(coordinateRequestMessage(["QA"], "Résumé")).toBe("@QA Résumé");
+    for (const body of ["1. Test", "    code", "A | B\n---|---\n1 | 2", "Title\n==="]) {
+      expect(coordinateRequestMessage(["QA"], body)).toBe("@QA\n\n" + body);
+    }
+  });
+
+  it("avoids stacking extra blank lines and handles empty bodies or recipient lists", () => {
+    expect(coordinateRequestMessage(["Engineer"], "\n\n> Quoted context")).toBe("@Engineer\n\n> Quoted context");
+    expect(coordinateRequestMessage(["Engineer"], "   ")).toBe("@Engineer");
+    expect(coordinateRequestMessage([], "### Summary")).toBe("### Summary");
   });
 });
 

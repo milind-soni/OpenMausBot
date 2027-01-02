@@ -303,6 +303,13 @@ FAKE_CLAUDE_REPLIES='[["I will build it now.","Done."]]' FAKE_CLAUDE_STREAM_CADE
 FAKE_CLAUDE_TOOL_CALLS='[]' node --experimental-strip-types scripts/control-omb.ts ui launch --mode happy
 ```
 
+A reply the server holds back until it is checked (a goal lead's turn, a Chief's
+review of a fresh thread's result) counts too: while it is written, `/api/events`
+carries an `item.updated` frame at most every 15 seconds, with none of its words.
+With a long reply, `FAKE_CLAUDE_STREAM_CADENCE=12:200` and a message sent with
+`"mode": "goal"`, three minutes of writing show no silence text. `kill -STOP` on the
+fake engine shows it about two minutes later.
+
 ## A reply as it streams
 
 The bot's words appear as they arrive, keyed by the id the server streams each

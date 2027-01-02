@@ -37,6 +37,7 @@ describe("what a summary keeps", () => {
       card("Old question", "", { expired: true }), card("Stopped", "", { stopped: true }), line("user", "hi")];
     const instructions = summaryInstructions(messages);
     expect(instructions).toContain("every question still waiting for an answer");
+    expect(instructions).toContain("quote each one they did not withdraw, word for word");
     expect(instructions).toContain('Questions waiting for the person: "Which port?: 9000 or 9001".');
     expect(instructions).not.toContain("Deploy now?");
     expect(instructions).not.toContain("Old question");
@@ -45,15 +46,16 @@ describe("what a summary keeps", () => {
   });
 });
 
-/** A host over an in-memory conversation with a Claude-like engine. */
-function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?: number; native?: boolean; room?: boolean; onCompact?: () => void; inPlace?: (threadId: string, input: { botId?: string; session: string; model?: string | null; selectionNow?: () => { instanceId: string; model: string | null } | undefined; signal?: AbortSignal }) => Promise<EngineCompactResult> } = {}) {
+/** A host over an in-memory conversation with a Claude-like engine, or a Codex-like one when `codex` is set. */
+function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?: number; native?: boolean; room?: boolean; codex?: boolean; onCompact?: () => void; inPlace?: (threadId: string, input: { botId?: string; session: string; model?: string | null; selectionNow?: () => { instanceId: string; model: string | null } | undefined; signal?: AbortSignal }) => Promise<EngineCompactResult> } = {}) {
   let now = 5_000_000;
+  const instanceId = options.codex ? "codex" : "claude";
   const timers: Array<{ at: number; fn: () => void; cancelled: boolean }> = [];
   const messages: Message[] = [line("user", "build the page"), line("bot", "built it"), line("user", "make the title bold"),
     line("bot", "done, it is bold now"), line("user", "and the subtitle?"), line("bot", "the subtitle is bold too")];
-  const task = { threadId: "t1", resumeCursors: { claude: "live-session" } as Record<string, unknown>, lastInstanceId: "claude", lastContextModel: "claude:m" as string | undefined,
+  const task = { threadId: "t1", resumeCursors: { [instanceId]: "live-session" } as Record<string, unknown>, lastInstanceId: instanceId, lastContextModel: `${instanceId}:m` as string | undefined,
     usage: { input: 10, output: 5, turns: 1, costUsd: null, context: { tokens: 270_000, window: 272_000 } as { tokens: number; window: number } | undefined },
-    handedMessages: { claude: { session: "live-session", config: "cfg", ids: [] } } as Record<string, HandedState> };
+    handedMessages: { [instanceId]: { session: "live-session", config: "cfg", ids: [] } } as Record<string, HandedState> };
   const appended: Message[] = [];
   const store = {
     taskByThread: (botId: string, threadId: string) => (botId === "b1" && threadId === "t1" ? task : undefined),
@@ -68,25 +70,30 @@ function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?:
   const compactCalls: Array<{ threadId: string; instructions: string; session?: string }> = [];
   let compactResult: IdleCompactResult = { ok: true, session: "fork-session", sessionBefore: "live-session", input: 4, cacheRead: 150_000, cacheWrite: 40, output: 2_400, costUsd: 0.2, model: "claude-opus-5-5" };
   const holds: Array<{ threadId: string; until: number | null }> = [];
+  const holdSession = vi.fn();
+  const defaultInPlace = async (_threadId: string, _input: { botId?: string; session: string; model?: string | null; selectionNow?: () => { instanceId: string; model: string | null } | undefined; signal?: AbortSignal }): Promise<EngineCompactResult> => ({ ok: true, usage: null, model: null });
   const adapter = {
-    ...(options.inPlace ? { compactSession: vi.fn(options.inPlace) } : {}),
-    cacheKeepWarm: {
+    ...(options.codex || options.inPlace ? { compactSession: vi.fn(options.inPlace ?? defaultInPlace) } : {}),
+    ...(options.codex ? { holdSession } : { cacheKeepWarm: {
       ...(options.native === false ? {} : { compact: vi.fn(async (threadId: string, input: { instructions: string; session?: string }) => {
         compactCalls.push({ threadId, ...input });
         options.onCompact?.();
         return compactResult;
       }) }),
       hold: (threadId: string, until: number | null) => { holds.push({ threadId, until }); return true; },
-    },
+    } }),
   };
   const book = vi.fn();
   const bookEngineCompact = vi.fn();
   const fold = vi.fn(async () => true);
   const deps: WarmSummaryHostDeps = {
     store: store as unknown as WarmSummaryHostDeps["store"],
-    instance: (id) => (id === "claude" ? { adapter } : undefined),
+    instance: (id) => (id === instanceId ? { driverKind: options.codex ? "codex" : "claudeAgent", adapter } : undefined),
     enabled: () => true,
     nativeCompactAt: () => 200_000,
+    compactAtSet: () => false,
+    currentSelection: () => ({ instanceId, model: "m" }),
+    resumes: () => true,
     busy: () => false,
     memoryShort: () => false,
     queued: () => false,
@@ -119,8 +126,8 @@ function setup(overrides: Partial<WarmSummaryHostDeps> = {}, options: { tokens?:
     now = until;
     for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
   };
-  const finishTurn = () => host.turnCompleted({ threadId: "t1", botId: "b1", instanceId: "claude" }, { ok: true, contextTokens: options.tokens ?? 150_000 });
-  return { host, task, messages, appended, compactCalls, holds, book, bookEngineCompact, adapter, fold, advance, finishTurn,
+  const finishTurn = () => host.turnCompleted({ threadId: "t1", botId: "b1", instanceId }, { ok: true, contextTokens: options.tokens ?? 150_000 });
+  return { host, task, messages, appended, compactCalls, holds, holdSession, book, bookEngineCompact, adapter, fold, advance, finishTurn,
     setCompactResult: (result: IdleCompactResult) => { compactResult = result; }, now: () => now };
 }
 
@@ -376,6 +383,160 @@ describe("warm summaries for a Claude conversation", () => {
     const g = setup();
     g.host.sawThread("t1");
     expect(g.holds).toEqual([{ threadId: "t1", until: g.now() + PRESENCE_HOLD_MS }]);
+  });
+});
+
+describe("Codex idle compaction", () => {
+  const target = { threadId: "t1", botId: "b1", instanceId: "codex" };
+  const ok = (usage: { input: number; output: number; cachedInput: number } | null = { input: 90, output: 10, cachedInput: 30 }): EngineCompactResult =>
+    ({ ok: true, usage, model: null });
+
+  it("compacts a long idle Codex conversation in place after about three minutes, on the same session", async () => {
+    const compactSession = vi.fn(async () => ok());
+    const f = setup({ nativeCompactAt: () => 244_800 }, { codex: true, tokens: 150_000, inPlace: compactSession });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS - 1);
+    expect(compactSession).not.toHaveBeenCalled();
+    expect(f.holdSession).toHaveBeenCalledWith("t1", expect.any(Number));
+    await f.advance(1);
+    expect(compactSession).toHaveBeenCalledWith("t1", { botId: "b1", session: "live-session", model: "m", selectionNow: expect.any(Function), signal: expect.any(AbortSignal) });
+    expect(f.task.resumeCursors.codex).toBe("live-session");
+    expect(f.task.handedMessages.codex).toEqual({ session: "live-session", config: "cfg", ids: [] });
+    expect(f.task.lastContextModel).toBeUndefined();
+    expect(f.task.usage.context).toBeUndefined();
+    expect(f.appended).toEqual([{ role: "bot", kind: "compaction", engineCompaction: true }]);
+    expect(f.bookEngineCompact).toHaveBeenCalledWith(target, { ok: true, usage: { input: 90, output: 10, cachedInput: 30 }, model: "m" });
+    expect(f.fold).not.toHaveBeenCalled();
+    expect(f.book).not.toHaveBeenCalled();
+    expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
+  });
+
+  it("waits for min(100k, half Codex's compaction point), as Claude does", async () => {
+    const below = setup({ nativeCompactAt: () => 244_800 }, { codex: true, tokens: 99_999, inPlace: vi.fn() });
+    below.finishTurn();
+    await below.advance(WARM_SUMMARY_IDLE_MS * 2);
+    expect(below.adapter.compactSession).not.toHaveBeenCalled();
+    expect(below.fold).not.toHaveBeenCalled();
+    expect(below.holdSession).not.toHaveBeenCalled();
+
+    const lower = setup({ nativeCompactAt: () => 100_000 }, { codex: true, tokens: 49_999, inPlace: vi.fn() });
+    lower.finishTurn();
+    await lower.advance(WARM_SUMMARY_IDLE_MS);
+    expect(lower.adapter.compactSession).not.toHaveBeenCalled();
+
+    const atHalf = setup({ nativeCompactAt: () => 100_000 }, { codex: true, tokens: 50_000, inPlace: async () => ok() });
+    atHalf.finishTurn();
+    await atHalf.advance(WARM_SUMMARY_IDLE_MS);
+    expect(atHalf.adapter.compactSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves Codex to the harness fold when context.compactAt is set", async () => {
+    const compactSession = vi.fn();
+    const f = setup({ nativeCompactAt: () => 244_800, compactAtSet: () => true }, { codex: true, tokens: 150_000, inPlace: compactSession });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(compactSession).not.toHaveBeenCalled();
+    expect(f.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+  });
+
+  it("accepts idle compaction when a different thread starts work", async () => {
+    let elsewhere = false;
+    const f = setup({ nativeCompactAt: () => 244_800, busy: () => elsewhere, threadBusy: () => false },
+      { codex: true, tokens: 150_000, inPlace: async () => { elsewhere = true; return ok(); } });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.appended).toHaveLength(1);
+  });
+
+  it("discards an idle compaction when the model changes while Codex compacts", async () => {
+    let model = "m";
+    const f = setup({ nativeCompactAt: () => 244_800, currentSelection: () => ({ instanceId: "codex", model }) },
+      { codex: true, tokens: 150_000, inPlace: async () => { model = "other"; return ok({ input: 5, output: 1, cachedInput: 0 }); } });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.appended).toEqual([]);
+    expect(f.task.lastContextModel).toBe("codex:m");
+    expect(f.task.usage.context).toEqual({ tokens: 270_000, window: 272_000 });
+    expect(f.bookEngineCompact).toHaveBeenCalledTimes(1);
+    expect(f.host.state("t1")?.last?.outcome).toMatch(/^skipped: the conversation moved on while compacting/);
+  });
+
+  it("discards an idle compaction when the conversation moved to another session meanwhile", async () => {
+    let f!: ReturnType<typeof setup>;
+    f = setup({ nativeCompactAt: () => 244_800 },
+      { codex: true, tokens: 150_000, inPlace: async () => { f.task.resumeCursors.codex = "moved"; return ok(); } });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.appended).toEqual([]);
+    expect(f.task.resumeCursors.codex).toBe("moved");
+    expect(f.task.lastContextModel).toBe("codex:m");
+    expect(f.host.state("t1")?.last?.outcome).toMatch(/^skipped: the conversation moved on while compacting/);
+  });
+
+  it("aborts and waits for an idle compaction in progress before the next turn starts", async () => {
+    let release!: () => void;
+    let signal!: AbortSignal;
+    const compactSession = vi.fn((_threadId: string, input: { signal?: AbortSignal }) => new Promise<EngineCompactResult>((resolve) => {
+      signal = input.signal!;
+      input.signal!.addEventListener("abort", () => { release = () => resolve({ ok: false, reason: "stopped" }); }, { once: true });
+    }));
+    const f = setup({ nativeCompactAt: () => 244_800 }, { codex: true, tokens: 150_000, inPlace: compactSession });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(compactSession).toHaveBeenCalledTimes(1);
+    let settled = false;
+    const turn = f.host.beforeTurn("t1").then((outcome) => { settled = true; return outcome; });
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+    expect(signal.aborted).toBe(true);
+    expect(settled).toBe(false);
+    release();
+    expect(await turn).toBe("abandoned");
+    expect(f.appended).toEqual([]);
+    expect(f.task.resumeCursors.codex).toBe("live-session");
+    expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
+  });
+
+  it.each(["no kept Codex process holds this session", "the Codex process was closed before the compaction"])(
+    "folds once if compaction never started because %s", async (reason) => {
+      const f = setup({ nativeCompactAt: () => 244_800 },
+        { codex: true, tokens: 150_000, inPlace: async () => ({ ok: false, reason }) });
+      f.finishTurn();
+      await f.advance(WARM_SUMMARY_IDLE_MS);
+      expect(f.fold).toHaveBeenCalledTimes(1);
+      expect(f.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+      expect(f.bookEngineCompact).not.toHaveBeenCalled();
+      expect(f.appended).toEqual([]);
+      expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
+    });
+
+  it.each(["model", "disabled", "busy", "session", "resumption"])("skips the idle fallback after a change to %s", async (change) => {
+    let missing = false;
+    const changed = (field: string) => missing && field === change;
+    const f = setup({
+      nativeCompactAt: () => 244_800, enabled: () => !changed("disabled"),
+      currentSelection: () => ({ instanceId: "codex", model: changed("model") ? "new-model" : "m" }),
+      threadBusy: () => changed("busy"), resumes: () => !changed("resumption"),
+    }, { codex: true, tokens: 150_000, inPlace: async () => {
+      missing = true;
+      if (change === "session") f.task.resumeCursors.codex = "new-session";
+      return { ok: false, reason: "no kept Codex process holds this session" };
+    } });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(missing).toBe(true);
+    expect(f.fold).not.toHaveBeenCalled();
+    expect(f.appended).toEqual([]);
+  });
+
+  it("releases the held Codex process when the engine cannot compact, without writing to the conversation", async () => {
+    const f = setup({ nativeCompactAt: () => 244_800 },
+      { codex: true, tokens: 150_000, inPlace: async () => ({ ok: false, reason: "compaction interrupted after start" }) });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.appended).toEqual([]);
+    expect(f.task.lastContextModel).toBe("codex:m");
+    expect(f.holdSession).toHaveBeenLastCalledWith("t1", null);
+    expect(f.host.state("t1")?.last?.outcome).toBe("failed: compaction interrupted after start");
   });
 });
 

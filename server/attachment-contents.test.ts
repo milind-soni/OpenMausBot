@@ -66,7 +66,8 @@ describe("withAttachmentContents", () => {
   });
 
   it.each([
-    ["a PDF, which it has no reader for", "11111111-2222-4333-8444-555555555555.pdf", true],
+    ["a picture, which the engine may be shown itself", PNG, true],
+    ["a video, which the engine may be shown itself", "11111111-2222-4333-8444-555555555555.mp4", true],
     ["a file outside the uploads folder", "../elsewhere.txt", false],
     ["a name the upload store never writes", "notes.txt", true],
   ])("adds nothing for %s", (_label, name, create) => {

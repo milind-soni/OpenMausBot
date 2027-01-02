@@ -7,7 +7,7 @@ import type { SessionRecord } from "./sessions.ts";
 
 const owner: RequestAuth = { kind: "loopback", scopes: ["admin", "client"] };
 const session = (id: string): RequestAuth => ({ kind: "session", session: { id } as SessionRecord, via: "cookie", scopes: ["client"] });
-const grant = { threadId: "t1", messageId: "m1", path: "/work/clip.mp4" };
+const grant = { threadId: "t1", messageId: "m1", path: "/work/clip.mp4", canonicalPath: "/work/clip.mp4", mime: "video/mp4" };
 
 describe("MessageMediaLinks", () => {
   it("gives the grant back only to the viewer who asked, on the same message", () => {
@@ -64,8 +64,8 @@ describe("MessageMediaLinks", () => {
     expect(capped(undefined)).toEqual({ kind: "none" });
   });
 
-  it("links audio as well as video, and nothing else", () => {
-    for (const mime of ["video/mp4", "video/quicktime", "audio/mpeg", "audio/mp4", "audio/flac"]) expect(STREAMABLE_MEDIA_MIMES.has(mime), mime).toBe(true);
-    for (const mime of ["text/html", "image/png", "application/pdf"]) expect(STREAMABLE_MEDIA_MIMES.has(mime), mime).toBe(false);
+  it("links audio, video and supported raster images only", () => {
+    for (const mime of ["video/mp4", "video/quicktime", "audio/mpeg", "audio/mp4", "audio/flac", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif"]) expect(STREAMABLE_MEDIA_MIMES.has(mime), mime).toBe(true);
+    for (const mime of ["text/html", "image/svg+xml", "image/tiff", "application/pdf"]) expect(STREAMABLE_MEDIA_MIMES.has(mime), mime).toBe(false);
   });
 });

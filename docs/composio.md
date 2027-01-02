@@ -10,7 +10,7 @@ OpenMausBot uses one Composio key and one reusable Composio Session: a project k
 4. Open **Connected apps** and choose Gmail, GitHub, Slack, or another service. Enter a unique label such as `work` or `personal`, then finish the authorization in your normal browser.
 5. To connect another account for the same app, choose **Add account**, give it a unique label, and finish the second authorization in your browser.
 
-The Connected tab lists every account separately. **Disconnect** revokes only the account named on that row. OpenMausBot asks for a label for every new account and configures Composio to require explicit selection when more than one account could run a tool; a new OAuth flow never silently becomes the default for an existing connection.
+The Connected tab lists every account separately, by the label you gave it. An account without a label goes by its name in the app, such as its email address or login, where you signed in at the app and Composio knows one, and by its Composio ID otherwise. With more than one account of an app, its ID is beside that name, because bots go by labels and IDs. **Disconnect** removes only the account named on that row and withdraws its permission at the provider (see [Removing an account](#removing-an-account) for Google). OpenMausBot asks for a label for every new account and configures Composio to require explicit selection when more than one account could run a tool; a new OAuth flow never silently becomes the default for an existing connection.
 
 The desktop app validates the key before saving it. The key is encrypted using Electron's operating-system-backed `safeStorage`; the local JSON configuration stores only the non-secret Composio user and Session identifiers.
 
@@ -44,7 +44,9 @@ the desktop, a headless server and a Cloud alike:
    run is saved, and a redelivered event is recognised by its id, so each event runs once.
 4. The server compares its automations with the service at start and every 15 minutes (hourly while all are
    paused) and fixes any difference by itself: a lost copy is made again, an unwanted one is removed, on/off is
-   matched. An expired connection shows as **Needs you** with **Reconnect**.
+   matched. An expired connection shows as **Needs you** with **Reconnect**. Composio ties a trigger to one connected
+   account and signing in again makes another, so after **Reconnect** the automation gets a new trigger on the new
+   account and goes on with that (see [When a provider signs an app out](#when-a-provider-signs-an-app-out)).
 
 | | Desktop | Paid Cloud |
 | --- | --- | --- |
@@ -80,7 +82,7 @@ A default project API key works without additional configuration. For a least-pr
 - **Toolkits:** read
 - **Connected accounts:** read and write
 
-Connected-account write access is required so **Disconnect** can revoke the upstream provider grant before removing the connection.
+Connected-account write access is required so **Disconnect** can remove the connection and withdraw the provider's permission.
 
 ## Running from source
 
@@ -238,7 +240,7 @@ whose status Composio did not report). While no account works, an alias-less
 retry gets a unique `omb-retry-…` alias and leaves the other accounts alone.
 Asking again for a label held only by an account that is not active (for
 example an `INITIATED` sign-in that was abandoned, or a `FAILED` or `EXPIRED`
-one) revokes and deletes that account, then links a new one under the same
+one) deletes that account, then links a new one under the same
 label; a label an active account holds is still refused with 409. The
 five-usable-account limit remains; the account being replaced does not count
 toward it. Managed installations need the updated broker as well as the
@@ -253,6 +255,53 @@ connected account), OpenMausBot adds a note telling the bot to call
 `COMPOSIO_MANAGE_CONNECTIONS`, which shows the person a reconnect card. That
 tool stays available to a bot with no app grants, and a failed `tools/list` is
 retried once and then answered with the last list the connection service gave.
+
+## When a provider signs an app out
+
+A provider can end a sign-in at any time: the person changed a password or withdrew the permission, or the provider's
+own limit was reached. Composio then lists the account as `EXPIRED` (or `REVOKED`, `INACTIVE`, `FAILED`), and only the
+person can sign in again. OpenMausBot keeps a record of the accounts it has seen working (`connected-accounts.json` in
+the data folder: ids, labels, states and times, never a credential), so it knows one that stopped working from one that
+never worked.
+
+- **Who is told.** One message, in the person's own chat with the bot that needs the account: one whose automation uses
+  it, else the bot that last used it in the past 35 days. It has a **Reconnect** card. When the account has no label and
+  another one of the app works, or when more than three are signed out at once, it is one line that points to **Apps**
+  instead. A brief that is there for something else says it too, in one row. An app that nothing uses is not mentioned.
+  Each time an account is signed out it is said once, by day, and only after a read of the accounts less than 15 minutes
+  old says so. Nothing waits for the answer: the bot goes on with everything else.
+- **Automations.** One that can't do its work without the account shows **Needs you** with **Reconnect**. That ends by
+  itself when the app works again. When the account an app-event automation used is gone and another account of the app
+  works, the automation asks for another account instead, and its editor lists the ones to choose from.
+- **Reconnect.** Composio makes another account for every new sign-in. When the person signs in to the same app again
+  under the same label, everything set up on the old account goes on with the new one: app-event automations (with a new
+  trigger), the account chosen for a routine, a bot's limit to certain accounts, and what a routine's checks had already
+  read. Disconnecting a working account and connecting it again within an hour counts as the same, and so does a
+  reconnect on another computer that shares these apps (a desktop and My Cloud). A signed-out account that is removed has
+  an hour too, unless the person began to sign in again; after that what followed it is forgotten. An account with
+  another label is another account, and nothing moves to it.
+- **How it is noticed.** From any read of the accounts, from an app that refuses a call for want of a sign-in, and from
+  an app-event trigger that stopped. With an automation switched on and nothing else reading the accounts, they are read
+  about every six hours.
+
+A list of accounts that could not be read whole never counts as a sign-out. On a Team Cloud and a hosted workspace
+nobody is messaged: an app there can belong to someone else. With a key that may not list connected accounts
+(see [Scoped key permissions](#scoped-key-permissions)) sign-outs are not noticed: only the bot whose call is refused
+says so.
+
+## Removing an account
+
+**Disconnect**, **Reconnect** and the removal of a signed-out account delete it at Composio (an account of a Composio user
+that OpenMausBot did not make is only hidden here, see
+[Apps already connected in your Composio project](#apps-already-connected-in-your-composio-project)). Only an account that works
+also has its permission withdrawn at the provider (`revoke_on_delete=true`), since a signed-out one has none left.
+
+Google withdraws everything a person allowed one Google project, in all of its apps
+([docs](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)). Composio does not say whether
+its Google apps share a project, so while another Google app of the same person works (Gmail, Calendar, Drive, Docs,
+Sheets, YouTube…), a Google account is deleted and its permission is left in place. The last one is withdrawn. To
+withdraw the permission sooner, remove the app at
+[myaccount.google.com/connections](https://myaccount.google.com/connections).
 
 ## Renderer-neutral connection inventory
 
@@ -271,14 +320,14 @@ GET /api/connectors/connected
       "pending": false,
       "status": "ACTIVE",
       "accounts": [
-        { "id": "ca_123", "alias": "work", "status": "ACTIVE" }
+        { "id": "ca_123", "alias": "work", "name": "ada@example.com", "status": "ACTIVE" }
       ]
     }
   }
 }
 ```
 
-This operation cursor-paginates both the Session toolkit state and the user's connected accounts directly. It merges no-auth toolkits and the Session-selected account with the full multi-account inventory, without deriving service slugs from marketplace cards, so account visibility is independent of catalog ordering and pagination. If a scoped project key can read the Session but cannot list raw connected accounts, the response safely falls back to the Session-selected and no-auth toolkit inventory rather than making those services appear disconnected. The managed broker provides the same behavior and response at `GET /v1/connectors/connected`; the local server adds the normal `configured: false` empty response when no connection service is configured. Responses expose only connected-account IDs, user-supplied aliases, and lifecycle status—never project keys, broker tokens, provider tokens, or write-only authorization fields.
+This operation cursor-paginates both the Session toolkit state and the user's connected accounts directly. It merges no-auth toolkits and the Session-selected account with the full multi-account inventory, without deriving service slugs from marketplace cards, so account visibility is independent of catalog ordering and pagination. If a scoped project key can read the Session but cannot list raw connected accounts, the response safely falls back to the Session-selected and no-auth toolkit inventory rather than making those services appear disconnected. The managed broker provides the same behavior and response at `GET /v1/connectors/connected`; the local server adds the normal `configured: false` empty response when no connection service is configured. Responses expose only connected-account IDs, user-supplied aliases, each account's name in its app where Composio knows one (`name`, for display: calls take an ID or an alias), and lifecycle status—never project keys, broker tokens, provider tokens, or write-only authorization fields.
 
 The existing scoped `GET /api/connectors?services=gmail,slack` operation remains available for lightweight post-OAuth polling and backward compatibility.
 

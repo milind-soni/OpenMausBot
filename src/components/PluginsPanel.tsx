@@ -14,6 +14,7 @@ import { reserveConnectionPage, type PendingAuthorization } from "@/lib/connecto
 import { mcpSignInLink } from "@/lib/mcp-sign-in";
 import { pollConnector } from "@/lib/connector-poll";
 import { connectorConnect } from "@/lib/product-events";
+import { accountTitle, type NamedAccount } from "../../shared/connector-account-link";
 import { managedConnectorUnavailableReason } from "../../shared/connector-availability";
 import { isConnectorToolGrantShape } from "@/lib/connector-grants";
 import {
@@ -47,6 +48,7 @@ import { mergeCompleteConnectorStatus, mergeCurrentConnectorStatus, onlyLatestCo
 import { openBotSettings } from "./bot-panel/panel-link";
 import { openKeySettings } from "./keys/key-focus";
 import { lacksAdminScope } from "@/lib/admin-scope";
+import { localDesktopPage } from "./onboarding/welcome-viewer";
 import { SavedKeysReset } from "./SavedKeysReset";
 import { botAppScope } from "@/lib/bot-app-access";
 import { AppGrantPrompt, botsForApps, useAppGrants } from "./AppGrantPrompt";
@@ -61,12 +63,10 @@ export { preloadConnectedApps, type ConnectorInventory } from "@/lib/connected-a
 
 const connectedOnlyCard = (slug: string): ToolkitCard => ({ slug, label: composioAppName(slug), blurb: "", logo: null, domain: null });
 
-export function disconnectAccountConfirmation(
-  service: string,
-  account: { id: string; alias?: string },
-) {
-  const identity = account.alias ? `“${account.alias}” (${account.id})` : `“${account.id}”`;
-  return t("connectors.disconnectConfirm", { identity, service });
+export function disconnectAccountConfirmation(service: string, account: NamedAccount) {
+  const title = accountTitle(account, []), rest = [account.name, account.id].filter((one) => one && one !== title);
+  const identity = `“${title}”${rest.length ? ` (${rest.join(", ")})` : ""}`;
+  return t("connectors.disconnectOnlyConfirm", { identity, service });
 }
 
 export function botsWithLimitedServiceTools(bots: Bot[], instances: InstanceInfo[], slug: string): Bot[] {
@@ -96,10 +96,14 @@ export function connectorSetupNotice(state: {
   stale: boolean;
   setup: ConnectorSetup | undefined;
   remoteClient: boolean;
+  localDesktop: boolean;
 }): { key: LocaleKey; tone: "info" | "warning" } | null {
   if (state.configured || state.stale) return null;
   if (state.setup === "needs-setup") {
     return { key: state.remoteClient ? "connectors.setupNeededRemote" : "connectors.setupNeeded", tone: "info" };
+  }
+  if (state.setup === "service-unavailable" && state.localDesktop && !state.remoteClient) {
+    return { key: "connectors.desktopUnavailable", tone: "warning" };
   }
   return { key: state.setup === "service-retrying" ? "connectors.serviceRetrying" : "connectors.notConfigured", tone: "warning" };
 }
@@ -363,11 +367,13 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
 
   /** A first connection from this app's open form, on a Team Cloud where it can be the admin's own: who it is for. */
   const whomFor = (slug: string) => teamName !== null && ownAppsPossible() && aliasSlug === slug && !hasActiveConnection(status[slug]) && !status[slug]?.accounts?.length;
+  /** An answer about this app that was asked for before now no longer counts. */
+  const outdate = (slug: string) => { statusGenerations.current.set(slug, (statusGenerations.current.get(slug) ?? 0) + 1); };
   const connect = async (slug: string, alias?: string, replacing?: ConnectorAccount) => {
     if (busySlug || opening.current) return;
     const launch = reserveConnectionPage();
     opening.current = launch;
-    statusGenerations.current.set(slug, (statusGenerations.current.get(slug) ?? 0) + 1);
+    outdate(slug);
     setBusySlug(slug);
     setError(null);
     if (replacing) reconnecting.current.add(slug);
@@ -419,6 +425,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   };
 
   const disconnectAccount = (slug: string, accountId: string) => {
+    outdate(slug);
     setBusySlug(slug);
     api(`/api/connectors/${slug}/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" })
       .then(() => refreshStatus([slug]))
@@ -459,7 +466,7 @@ export function PluginsPanel({ paged = false }: { paged?: boolean } = {}) {
   const messaging = category === "omb-messaging" && filter === "all" && !searching;
   const showTelegram = telegram.status && (listing === "all" || (listing === "connected" && telegram.status.state === "connected"))
     && (!category || searching || messaging) && matchesCatalogSearch("Telegram MausBot messaging " + t("telegram.section") + " " + t("telegram.description"), search);
-  const setupNotice = messaging || (showTelegram && (searching || listing === "connected")) ? null : connectorSetupNotice({ configured, stale, setup, remoteClient });
+  const setupNotice = messaging || (showTelegram && (searching || listing === "connected")) ? null : connectorSetupNotice({ configured, stale, setup, remoteClient, localDesktop: localDesktopPage() });
   const chooseFilter = (next: AppsFilter) => {
     setCategory(null);
     if (next === "mcp") {

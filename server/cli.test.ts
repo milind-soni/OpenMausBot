@@ -67,6 +67,8 @@ describe("openmausbot command line", () => {
     expect(parseArgs(["pair", "--public-url", "mini.example"], {})).toEqual({ error: "--public-url must start with https:// (or http:// on your own network)" });
     expect(parseArgs(["serve", "--bogus"], {})).toEqual({ error: 'unknown argument "--bogus"' });
     expect(parseArgs(["serve", "--tunnel"], {})).toMatchObject({ command: "serve", tunnel: true });
+    expect(parseArgs(["serve", "--drain-on-stop"], {})).toMatchObject({ command: "serve", drainOnStop: true });
+    expect(parseArgs(["service", "install", "--drain-on-stop"], {})).toMatchObject({ command: "service", serviceAction: "install", drainOnStop: true });
     expect(parseArgs(["setup", "--data-dir", "/tmp/cli-setup"], {})).toMatchObject({ command: "setup", dataDir: resolve("/tmp/cli-setup") });
     expect(parseArgs(["start", "--port", "8125", "--no-pair"], {})).toMatchObject({ command: "start", port: 8125, pair: false });
     expect(parseArgs(["login", "--email", "a@b.test"], {})).toMatchObject({ command: "login", email: "a@b.test" });
@@ -141,6 +143,22 @@ describe("openmausbot command line", () => {
       expect(out).not.toContain(qrToString(link));
       expect(out).not.toContain(invite);
       expect(pairingBlock({ ...base, inviteUrl: invite, phone: "ios" })).toContain(qrToString(link));
+    });
+
+    it("keeps a phone pairing code out of the browser when the app refuses a raw tailnet IP", () => {
+      const phone = { ...base, chatOnly: true, phone: "ios" as const };
+      const raw = "http://100.101.102.103:8799/pair#code=ABCD-EFGH-JKLM";
+      const out = pairingBlock({ ...phone, link: raw });
+      expect(out).toContain("pair the browser and use up this code");
+      expect(out).toContain("npx openmausbot pair --phone");
+      expect(out).toContain("--public-url");
+      expect(out).not.toContain(raw);
+      expect(out).not.toContain(qrToString(raw));
+      const named = raw.replace("100.101.102.103", "mini.tail.ts.net");
+      const ready = pairingBlock({ ...phone, link: named });
+      expect(ready).toContain(qrToString(named));
+      expect(ready).toContain("scan this with the MausBot app");
+      expect(ready).not.toContain("your camera");
     });
 
     it("still gives the camera a QR for an address the phone app refuses, and says what the app needs", () => {
@@ -752,6 +770,8 @@ describe("serve readiness wait", () => {
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "  5m " })).toBe(300_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "120000" })).toBe(120_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "90" })).toBe(60_000);
+    expect(serveReadyTimeoutMs({ OMB_DRAIN_ON_STOP: "1" })).toBe(600_000);
+    expect(serveReadyTimeoutMs({ OMB_DRAIN_ON_STOP: "1", OMB_SERVE_READY_TIMEOUT_MS: "2m" })).toBe(120_000);
   });
 
   it("waits half an hour while a restore is waiting to be installed", async () => {

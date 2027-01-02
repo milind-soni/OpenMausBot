@@ -49,7 +49,7 @@ describe("nothingRan", () => {
 });
 
 /** One bot on Claude with Codex as its backup, and a thread whose rows the test sets. */
-function fixture(rows: Message[] = [], overrides: Partial<PeerLimitResendDeps<Opts, Outcome>> = {}, stopReason = "error") {
+function fixture(rows: Message[] = [], overrides: Partial<PeerLimitResendDeps<Opts, Outcome>> = {}, stopReason = "error", task: Record<string, unknown> = { cwd: "/work" }) {
   const bot = { id: "helper", threadId: "t1", modelSelection: { instanceId: "claude", model: "opus" } };
   const engine = (instanceId: string, driverKind: string) => ({ instanceId, driverKind, displayName: driverKind, enabled: true, adapter: { capabilities: {} } });
   let generation: string | undefined = "gen-1";
@@ -59,7 +59,7 @@ function fixture(rows: Message[] = [], overrides: Partial<PeerLimitResendDeps<Op
   const appended: Message[] = [];
   const deps = {
     store: {
-      botByThread: () => bot, projectBotForTask: () => bot, taskByThread: () => ({ cwd: "/work" }),
+      botByThread: () => bot, projectBotForTask: () => bot, taskByThread: () => task,
       activePath: () => rows, appendMessage: (_threadId: string, row: Message) => { appended.push(row); return row; }, switchTaskModel,
     },
     registry: { get: (id: string) => id === "codex" ? engine("codex", "codex") : engine("claude", "claude") },
@@ -138,6 +138,31 @@ describe("peer limit resend", () => {
     await flush();
     expect(startTurn).toHaveBeenCalledTimes(1);
     expect(settle).not.toHaveBeenCalled();
+  });
+
+  it("does not resend a picked hand-off on a backup AI while the thread still runs on its picked model", async () => {
+    const picked = { instanceId: "claude", model: "opus" };
+    const task = { cwd: "/work", modelSelection: picked, openedBy: { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: picked } };
+    const { resend, startTurn, switchTaskModel, failed } = fixture([ask, failure], {}, "error", task);
+    resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "Check the build", opts: { coordination: { id: "child" } }, userMessage: ask, latestUser: "ask-1" });
+    expect(resend.ended(failed, "gen-1", false)).toBeUndefined();
+    expect(resend.hold("gen-1", { ok: false, text: "limit" })).toBe(false);
+    expect(resend.resend("t1")).toBe(false);
+    await flush();
+    expect(switchTaskModel).not.toHaveBeenCalled();
+    expect(startTurn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the resend when a person moved the picked thread to another model", async () => {
+    const picked = { instanceId: "claude", model: "opus" };
+    const task = { cwd: "/work", modelSelection: { instanceId: "claude", model: "sonnet" }, openedBy: { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: picked } };
+    const { resend, startTurn, failed } = fixture([ask, failure], {}, "error", task);
+    resend.track({ generation: "gen-1", botId: "helper", threadId: "t1", text: "Check the build", opts: { coordination: { id: "child" } }, userMessage: ask, latestUser: "ask-1" });
+    resend.ended(failed, "gen-1", false);
+    expect(resend.hold("gen-1", { ok: false, text: "limit" })).toBe(true);
+    expect(resend.resend("t1")).toBe(true);
+    await flush();
+    expect(startTurn).toHaveBeenCalledTimes(1);
   });
 
   it("never resends after a tool call, or for a sign-out or any other failure", () => {

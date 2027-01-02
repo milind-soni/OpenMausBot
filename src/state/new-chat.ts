@@ -1,17 +1,19 @@
 import type { Dispatch } from "react";
-import { noteNewChatLanding, noteUnsentNewChat, unsentNewChat } from "@/lib/drafts";
+import { noteNewChatLanding, noteUnsentNewChat, unsentNewChats, type UnsentNewChat } from "@/lib/drafts";
 import { isBotLimitRefusal } from "@/lib/bot-limit";
 import { randomUuid } from "@/lib/random-uuid";
 import { isNoAiRefusal } from "./chat-error";
 import { optimisticUserMessage } from "./optimistic-send";
 import type { Action, AppState, Bot, Message, ModelSelection } from "./store";
 import { rememberOwnChat, teamChats } from "./team-chats";
+import { approvalModeFor, levelWithin, threadApproval, type ApprovalMode } from "../../shared/approval-mode";
 
 /** The first message sent in a blank chat, drawn at once while its conversation is made; `failed` when that could not be. */
 export type NewChatPending = { message: Message; failed?: string };
 /** A blank new chat with one bot: shown in place of its open conversation and made into one by the first send. */
 export type NewChat = { session: number; botId: string; projectId?: string; held: HeldAction[]; pending?: NewChatPending };
 type HeldAction = Extract<Action, { type: "setModel" } | { type: "updateTask" }>;
+type SendAction = Extract<Action, { type: "send" }>;
 const heldModel = (action: HeldAction) => action.type === "setModel" ? action.selection : action.patch.modelSelection;
 const resetsApproval = (action: HeldAction) => action.type === "setModel" ? action.resetApprovalToAsk : action.patch.resetApprovalToAsk;
 
@@ -41,14 +43,16 @@ const THREAD_PREFIX = "new-chat-";
 export const newChatThreadId = (botId: string) => `${THREAD_PREFIX}${botId}`;
 export const isNewChatThread = (threadId: unknown): threadId is string => typeof threadId === "string" && threadId.startsWith(THREAD_PREFIX);
 
-const unsentIn = (botId: string) => unsentNewChat(`bot:${botId}:${newChatThreadId(botId)}`);
+const unsentIn = (botId: string) => unsentNewChats(`bot:${botId}:${newChatThreadId(botId)}`);
+/** The folder a blank chat belongs to; none once the person has deleted that folder. */
+const folderOf = (bot: Pick<Bot, "projects">, chat?: UnsentNewChat) => bot.projects?.find((project) => project.id === chat?.projectId)?.id;
 
 /** Opens the bot's blank chat again, as it was left, when a message sent there still waits to be sent; false when none does. */
 export function reopenUnsentNewChat(dispatch: (action: Action) => void, bot: Pick<Bot, "id" | "projects">): boolean {
-  const left = unsentIn(bot.id);
-  if (!left) return false;
-  dispatch({ type: "newTask", botId: bot.id, projectId: bot.projects?.find((project) => project.id === left.projectId)?.id });
-  for (const action of left.held as HeldAction[]) dispatch(action);
+  const waiting = unsentIn(bot.id);
+  if (!waiting.length) return false;
+  const left = waiting.at(-1);
+  dispatch({ type: "newTask", botId: bot.id, projectId: folderOf(bot, left), left });
   return true;
 }
 
@@ -64,11 +68,10 @@ export function reduceNewChat(state: AppState, action: Action): [state: AppState
     return [{ ...state, newChat: action.pending ? { ...rest, pending: action.pending } : rest }, true];
   }
   if (action.type === "newTask" && action.cwd === undefined) {
-    if (open?.botId !== action.botId) return [{ ...state, newChat: { session: action.blankChat ?? 0, botId: action.botId, projectId: action.projectId, held: [] } }, false];
-    if (open.projectId === action.projectId) return [state, false];
+    if (open?.botId === action.botId && open.projectId === action.projectId) return [state, false];
     // Another folder is a blank chat of its own: the conversation made ahead for the last one, or still being made by its
-    // first send, stays out of it.
-    return [{ ...state, newChat: { session: action.blankChat ?? open.session, botId: action.botId, projectId: action.projectId, held: open.held } }, false];
+    // first send, stays out of it, and so do the choices made there.
+    return [{ ...state, newChat: { session: action.blankChat ?? 0, botId: action.botId, projectId: action.projectId, held: (action.left?.held ?? []) as HeldAction[] } }, false];
   }
   if ("threadId" in action && isNewChatThread(action.threadId)) {
     const held = open && action.threadId === newChatThreadId(open.botId) && (action.type === "setModel" || action.type === "updateTask");
@@ -96,6 +99,11 @@ export function newChatBot(bot: Bot, open: NewChat | null | undefined): Bot {
   return shown;
 }
 
+const levelShown = (bot: Bot | undefined, chat: NewChat): ApprovalMode => bot ? approvalModeFor(newChatBot(bot, chat)) : "ask";
+const looser = (now: ApprovalMode, sentUnder: ApprovalMode) => now !== "ask" && !levelWithin(now, sentUnder);
+/** Every engine takes Ask, and no level is stricter. */
+const askFirst = (botId: string, threadId: string): HeldAction => ({ type: "updateTask", botId, threadId, patch: { approvalMode: "ask" } });
+
 /** A first message that could not start its conversation is no longer waiting: the chat stops showing it as on its way,
  * and it is still no message to edit, branch from or answer again. */
 const unsentMessageId = (message: Message) => `optimistic-unsent-${message.sendId ?? message.id}`;
@@ -106,7 +114,7 @@ type Effects = {
   dispatch: Dispatch<Action>;
   /** `key`: the blank chat's own, so making its conversation twice (ahead, then at the send) makes one. `task` is that
    * conversation; `bot` shows whichever one is the bot's active one, which another device may have changed. */
-  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot; task?: { threadId: string }; replacementApplied?: true }>;
+  create: (botId: string, projectId: string | undefined, key: string, replacement?: ModelSelection) => Promise<{ bot: Bot; task?: { threadId: string } & Pick<Bot, "approvalMode" | "autoApprove">; replacementApplied?: true }>;
   /** Makes the conversation ahead, kept out of the lists until it has a message; answers null where the server does not. */
   prepare: (botId: string, projectId: string | undefined, key: string) => Promise<{ prepared?: string | null }>;
   /** Removes a conversation made ahead that its blank chat never sent into. */
@@ -120,13 +128,22 @@ type Effects = {
 /** The store's effects for the blank chat, answering true for an action they took. While a bot's blank chat is open, a
  * send to the conversation it covers goes into the blank chat too. The first send makes the conversation, once per blank
  * chat however many arrive while it is being made, then each is sent into it. The conversation opens only if the person
- * is still in that blank chat when it is made. A Live call started in the blank chat makes it the same way. */
+ * is still in that blank chat when it is made. A Live call started in the blank chat makes it the same way.
+ *
+ * A message sent again carries the blank chat it was written in (`newChat`) and goes into that one: the open blank chat
+ * when it is the same, else one never shown, so what is open and typed there stays as it is.
+ *
+ * Security: no message runs at a looser approval level than the chat showed when it was sent. A conversation found
+ * looser is set to Ask before the message, which waits for that to be saved. */
 export function createNewChat(effects: Effects) {
-  const making = new Map<number, Promise<string>>(), heldWhileMaking = new Map<number, HeldAction[]>();
+  const making = new Map<number, Promise<{ threadId: string; level: ApprovalMode }>>(), heldWhileMaking = new Map<number, HeldAction[]>();
   const keys = new Map<number, string>(), prepared = new Map<number, { botId: string; threadId: Promise<string | null> }>();
-  const firstSends = new Map<number, Extract<Action, { type: "send" }>>(), failed = new Set<number>();
+  const firstSends = new Map<number, SendAction>(), failed = new Set<number>();
   let sessions = 0;
+  const botOf = (botId: string) => effects.state().bots.find((bot) => bot.id === botId);
   const keyOf = (session: number) => keys.get(session) ?? keys.set(session, randomUuid()).get(session)!;
+  /** The blank chat whose conversation is being made with `key`: another message for it waits for that one. */
+  const beingMade = (key?: string) => key ? [...making.keys()].find((session) => keys.get(session) === key) : undefined;
   /** A blank chat left without a send: the conversation it made ahead goes. */
   const leftBehind = () => {
     const open = effects.state().newChat?.session;
@@ -185,7 +202,8 @@ export function createNewChat(effects: Effects) {
           if (Object.keys(patch).length) effects.dispatch({ ...action, patch, threadId });
         }
       });
-      return threadId;
+      const at = threadApproval(task ?? bot.tasks?.find((each) => each.threadId === threadId) ?? {}, bot);
+      return { threadId, level: levelShown({ ...bot, ...at }, { ...open, held: all }) };
     });
     making.set(open.session, made);
     void made.finally(() => {
@@ -195,58 +213,23 @@ export function createNewChat(effects: Effects) {
     }).catch(() => {});
     return made;
   };
-  const run = (action: Action): boolean => {
-    if (action.type === "newTask" && action.cwd === undefined) {
-      effects.navigated(action.botId);
-      const waitingKey = unsentIn(action.botId)?.key;
-      effects.rawDispatch({ ...action, blankChat: ++sessions });
-      if (waitingKey) keys.set(sessions, waitingKey);
-      focusComposer();
-      return true;
-    }
-    const state = effects.state(), open = state.newChat;
-    if (action.type === "prepareNewChat" || action.type === "retryNewChat") {
-      if (open?.botId !== action.botId) return true;
-      if (action.type === "retryNewChat") {
-        const first = firstSends.get(open.session);
-        if (first && open.pending?.failed) { failed.delete(open.session); run({ ...first, threadId: state.bots.find((bot) => bot.id === first.botId)?.threadId }); }
-        return true;
-      }
-      if (!making.has(open.session) && !prepared.has(open.session) && !open.pending) {
-        prepared.set(open.session, { botId: open.botId, threadId: effects.prepare(open.botId, open.projectId, keyOf(open.session)).then((answer) => answer.prepared ?? null, () => null) });
-      }
-      return true;
-    }
-    const intoBlank = action.type === "send" && open?.botId === action.botId && action.threadId === state.bots.find((bot) => bot.id === action.botId)?.threadId;
-    if (!intoBlank && !("threadId" in action && isNewChatThread(action.threadId))) return false;
-    const conversationFor = (botId: string) => open?.botId === botId ? making.get(open.session) ?? make(open) : null;
-    if (action.type === "makeNewChat") {
-      const made = conversationFor(action.botId);
-      if (!made) action.onError?.();
-      else made.then((threadId) => effects.settled(action.botId, threadId).then(() => action.onMade(threadId)))
-        .catch((error: unknown) => {
-          action.onError?.();
-          effects.showError(error);
-        });
-      return true;
-    }
-    if (action.type !== "send") {
-      effects.rawDispatch(action);
-      const after = effects.state().newChat;
-      if (after && heldWhileMaking.has(after.session)) heldWhileMaking.set(after.session, after.held);
-      return true;
-    }
-    const made = conversationFor(action.botId);
-    if (!made || !open) {
-      action.onError?.();
-      return true;
-    }
-    const sending = { ...action, startedAt: Date.now(), sendId: action.sendId ?? randomUuid() };
-    noteUnsentNewChat(sending.sendId, { projectId: open.projectId, held: open.held, key: keyOf(open.session) });
-    const first = !open.pending || open.pending.failed ? sending : null;
+  /** The conversation `chat` stands for, no looser than the chat shows now. */
+  const conversation = (chat: NewChat) => {
+    const shown = levelShown(botOf(chat.botId), chat);
+    return (making.get(chat.session) ?? make(chat)).then(({ threadId, level }) => {
+      if (looser(level, shown)) effects.dispatch(askFirst(chat.botId, threadId));
+      return threadId;
+    });
+  };
+  const sendInto = (chat: NewChat, action: SendAction) => {
+    const made = conversation(chat);
+    const newChat = { projectId: chat.projectId, held: chat.held, key: keyOf(chat.session), level: levelShown(botOf(chat.botId), chat) };
+    const sending = { ...action, threadId: newChatThreadId(chat.botId), newChat, startedAt: Date.now(), sendId: action.sendId ?? randomUuid() };
+    noteUnsentNewChat(sending.sendId, newChat);
+    const first = effects.state().newChat?.session === chat.session && (!chat.pending || chat.pending.failed) ? sending : null;
     if (first) {
-      firstSends.set(open.session, first);
-      effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: optimisticUserMessage(first.text, first.sendId) } });
+      firstSends.set(chat.session, first);
+      effects.rawDispatch({ type: "newChatPending", session: chat.session, pending: { message: optimisticUserMessage(first.text, first.sendId) } });
     }
     made.then((threadId) => {
       noteNewChatLanding(sending.sendId, threadId);
@@ -254,15 +237,77 @@ export function createNewChat(effects: Effects) {
     }, (error: unknown) => {
       const still = effects.state().newChat;
       // A refusal the app explains elsewhere (the bot limit, no AI to answer) gives the message back as before.
-      if (first && still?.session === open.session && still.pending?.message.sendId === first.sendId && !isBotLimitRefusal(error) && !isNoAiRefusal(error)) {
-        failed.add(open.session);
-        effects.rawDispatch({ type: "newChatPending", session: open.session, pending: { message: still.pending.message, failed: error instanceof Error ? error.message : String(error) } });
+      if (first && still?.session === chat.session && still.pending?.message.sendId === first.sendId && !isBotLimitRefusal(error) && !isNoAiRefusal(error)) {
+        failed.add(chat.session);
+        effects.rawDispatch({ type: "newChatPending", session: chat.session, pending: { message: still.pending.message, failed: error instanceof Error ? error.message : String(error) } });
         return;
       }
-      if (first && still?.session === open.session) effects.rawDispatch({ type: "newChatPending", session: open.session, pending: null });
+      if (first && still?.session === chat.session) effects.rawDispatch({ type: "newChatPending", session: chat.session, pending: null });
       effects.showError(error);
-      sending.onError?.(still?.session !== open.session);
+      sending.onError?.(still?.session !== chat.session);
     });
+  };
+  /** The blank chat a waiting message was written in, as it was left. */
+  const asLeft = (session: number, botId: string, left: UnsentNewChat): NewChat => {
+    if (left.key) keys.set(session, left.key);
+    const bot = botOf(botId), chat = { session, botId, projectId: bot && folderOf(bot, left), held: left.held as HeldAction[] };
+    return left.level && looser(levelShown(bot, chat), left.level) ? { ...chat, held: [...chat.held, askFirst(botId, newChatThreadId(botId))] } : chat;
+  };
+  /** Sends a waiting message again. False when its conversation exists, which takes it as any other. */
+  const sendAgain = (action: SendAction, left: UnsentNewChat): boolean => {
+    const bot = botOf(action.botId), chat = asLeft(beingMade(left.key) ?? ++sessions, action.botId, left);
+    const sentUnder = left.level ?? levelShown(bot, chat);
+    if (!isNewChatThread(action.threadId)) {
+      const task = bot?.tasks?.find((each) => each.threadId === action.threadId);
+      if (bot && task && looser(approvalModeFor(threadApproval(task, bot)), sentUnder)) effects.dispatch(askFirst(bot.id, task.threadId));
+      return false;
+    }
+    const open = effects.state().newChat, own = open?.botId === action.botId && keyOf(open.session) === left.key;
+    if (own && looser(levelShown(bot, open), sentUnder)) run(askFirst(action.botId, action.threadId));
+    sendInto(own ? effects.state().newChat! : chat, action);
+    return true;
+  };
+  const run = (action: Action): boolean => {
+    const state = effects.state(), open = state.newChat;
+    if (action.type === "newTask" && action.cwd === undefined) {
+      const bot = botOf(action.botId);
+      const waiting = action.left ?? (bot && unsentIn(bot.id).findLast((each) => each && folderOf(bot, each) === action.projectId));
+      const left = waiting && !beingMade(waiting.key) ? asLeft(++sessions, action.botId, waiting) : undefined;
+      effects.navigated(action.botId);
+      effects.rawDispatch({ ...action, blankChat: left?.session ?? ++sessions, left });
+      focusComposer();
+      return true;
+    }
+    if (action.type === "prepareNewChat" || action.type === "retryNewChat") {
+      if (open?.botId !== action.botId) return true;
+      if (action.type === "retryNewChat") {
+        const first = firstSends.get(open.session);
+        if (first && open.pending?.failed) { failed.delete(open.session); run(first); }
+        return true;
+      }
+      if (!making.has(open.session) && !prepared.has(open.session) && !open.pending) {
+        prepared.set(open.session, { botId: open.botId, threadId: effects.prepare(open.botId, open.projectId, keyOf(open.session)).then((answer) => answer.prepared ?? null, () => null) });
+      }
+      return true;
+    }
+    if (action.type === "send" && action.newChat) return sendAgain(action, action.newChat);
+    const intoBlank = action.type === "send" && !action.inPanel && open?.botId === action.botId && action.threadId === botOf(action.botId)?.threadId;
+    if (!intoBlank && !("threadId" in action && isNewChatThread(action.threadId))) return false;
+    if (action.type !== "send" && action.type !== "makeNewChat") {
+      effects.rawDispatch(action);
+      const after = effects.state().newChat;
+      if (after && heldWhileMaking.has(after.session)) heldWhileMaking.set(after.session, after.held);
+      return true;
+    }
+    if (open?.botId !== action.botId) action.onError?.();
+    else if (action.type === "send") sendInto(open, action);
+    else {
+      conversation(open).then((threadId) => effects.settled(action.botId, threadId).then(() => action.onMade(threadId)))
+        .catch((error: unknown) => {
+          action.onError?.();
+          effects.showError(error);
+        });
+    }
     return true;
   };
   return (action: Action): boolean => {

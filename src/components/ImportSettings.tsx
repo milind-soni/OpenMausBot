@@ -2,7 +2,7 @@
 // and MCP servers another AI tool keeps on this computer.
 import { BookOpen, Check, ChevronDown, Info, Loader2, Plug } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { SettingRow, SettingsLook, SettingsMark, SettingsRows, Switch } from "./SettingsPrimitives";
+import { SettingRow, SettingsLook, SettingsMark, SettingsRows } from "./SettingsPrimitives";
 
 import { track } from "@/lib/analytics";
 import { cn } from "@/lib/cn";
@@ -47,13 +47,14 @@ export function ImportRow({ icon, label, summary, hint, sources, checked, disabl
 }) {
   if (useContext(SettingsLook)) {
     return (
-      <div className="flex items-center gap-6 py-2">
+      <label className="flex items-center gap-6 py-2">
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-center gap-1.5 text-[13px] leading-5 text-ink"><SourceMarks sources={sources} />{label}</span>
           <span className="text-[12px] leading-4 text-ink-secondary">{summary}</span>
         </span>
-        <Switch checked={checked} disabled={disabled} aria-label={label} onClick={() => onChange(!checked)} />
-      </div>
+        <input type="checkbox" className="size-4 shrink-0 accent-[var(--color-accent)]" checked={checked} disabled={disabled}
+          aria-label={label} onChange={(event) => onChange(event.target.checked)} />
+      </label>
     );
   }
   return (
@@ -93,6 +94,12 @@ export interface AiAppsImportViewProps {
   /** Settings' error line: Try again (look or bring again) and Skip (put the failure away) */
   onRetry?: () => void;
   onSkip?: () => void;
+}
+
+function selectedImport(detection: SetupDetection, chosen: AiAppsImportViewProps["chosen"]) {
+  const skills = chosen.skills && detection.skills.length > 0;
+  const tools = chosen.tools && detection.tools.length > 0;
+  return skills || tools ? { ...(skills && { skills: true }), ...(tools && { tools: true }) } : null;
 }
 
 export function AiAppsImportView({ local, detection, chosen, status, result, onChoose, onBring, onRetry, onSkip }: AiAppsImportViewProps) {
@@ -147,7 +154,8 @@ export function AiAppsImportView({ local, detection, chosen, status, result, onC
           )}
         </div>
         {status === "failed" && <p role="alert" className="mt-3 text-[13px] text-danger">{t("onboarding.import.error")}</p>}
-        <button onClick={onBring} disabled={working || !(chosen.skills || chosen.tools)} className={cn(buttonClass, !settings && "mt-3")}>
+        {settings && detection.skills.length > 0 && <p className="text-[12px] leading-4 text-ink-secondary">{t("settings.import.skillsOnce")}</p>}
+        <button onClick={onBring} disabled={working || !selectedImport(detection, chosen)} className={cn(buttonClass, !settings && "mt-3")}>
           {working && <Loader2 size={14} className="animate-spin" />}
           {working ? t("onboarding.import.bringing") : t("onboarding.import.bring")}
         </button>
@@ -202,8 +210,8 @@ function AiAppsImport({ client, local }: { client: SetupImportClient; local: boo
 
   const bring = async () => {
     if (!detection || status === "working") return;
-    const request = { ...(chosen.skills && detection.skills.length ? { skills: true } : {}), ...(chosen.tools && detection.tools.length ? { tools: true } : {}) };
-    if (!request.skills && !request.tools) return;
+    const request = selectedImport(detection, chosen);
+    if (!request) return;
     setStatus("working");
     try {
       const brought = await client.apply(request);

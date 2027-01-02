@@ -195,6 +195,13 @@ describe("bundled phone-connection skill", () => {
     }
   });
 
+  it("recognizes the Wi-Fi pairing error even when the person pastes only the message", () => {
+    for (const message of ["Couldn't reach the computer on this Wi-Fi", "Couldn’t reach the computer on this Wi-Fi"]) {
+      expect(ids(message)).toContain("phone-connection");
+    }
+    expect(ids("Which devices are on this Wi-Fi?")).not.toContain("phone-connection");
+  });
+
   it("tells the cause only from the live Phone link line, gives the fix, and rules out what can't help", () => {
     expect(guide).toContain("Same Wi-Fi"); expect(guide).toContain("Anywhere, through MausBot");
     expect(guide).toContain('starts "Phone link:"');

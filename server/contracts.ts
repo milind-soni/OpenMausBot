@@ -122,6 +122,9 @@ export interface SendTurnInput {
   /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
    * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
+  /** The person's turn text before host-prepended wrappers (recall, unread thread posts, turn clock), used when
+   * dispatching native slash commands as typed. */
+  userText?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
   /** The conversation's level right now, which the person may change while the turn runs. A driver that gates its own
@@ -145,11 +148,21 @@ export interface SendTurnInput {
   /** Video clips for this user turn only, sent as they are; set only for a driver with `capabilities.nativeVideoBytes`. */
   videos?: TurnVideoInput[];
   model?: string;
+  /** The saved thread model selection this turn ran for, when automatic routing dispatched a different `model`. */
+  selectedModel?: string;
   effort?: EffortLevel;
   variant?: string;
+  /** Auto (task-routed) on a driver whose session can switch models: a stronger model for a later step after a tool failure. */
+  stepEscalate?: string;
+  /** Recheck the installation's live provider holds immediately before switching. */
+  canStepEscalate?: () => boolean;
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
+  /** Whether the host's session command store currently holds an entry for this thread and instance: false forces a
+   * cached driver list to republish after eviction or clear; true lets an empty list clear stale entries even if the
+   * driver's own cache evicted the thread. */
+  sessionCommandsStored?: boolean;
   /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
@@ -258,6 +271,9 @@ export type McpServerSpec = StdioMcpSpec | RemoteMcpSpec;
 
 export interface TurnStartResult {
   turnId: TurnId;
+  /** True when the driver sent the turn as a native slash command using `userText`, omitting host-prepended context
+   * such as unread thread posts so the host keeps them unread for the next ordinary turn. */
+  slashCommand?: true;
 }
 
 export interface ProviderAdapter {
@@ -312,6 +328,9 @@ export interface ProviderAdapter {
     /** The engine compacts its own session as it nears its window and reports it (`context.compacted`), so OpenMausBot
      * leaves that session alone and folds only one its engine left uncompacted. */
     nativeCompaction?: boolean;
+    /** The engine can compact a kept session when asked (for example an advertised `/compact`). Compact now may use
+     * this; automatic folding still runs unless `nativeCompaction` is set. */
+    manualCompaction?: boolean;
     /** sendTurn can register the harness's hook helper with the engine (integrations.hooks). */
     hooks?: boolean;
     /** "confined": sendTurn honours `guestConfined`; absent, a guest turn is refused. */
@@ -360,7 +379,10 @@ export interface ProviderAdapter {
     hold(threadId: ThreadId, until: number | null): boolean;
     compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal }): Promise<IdleCompactResult>;
   };
-  /** The engine's own compaction of this thread's native session, in place, asked for by the person. `session` is the
+  /** Keep this thread's idle native process through a scheduled operation; null releases the hold. */
+  holdSession?(threadId: ThreadId, until: number | null): void;
+  /** The engine's own compaction of this thread's native session, in place, asked for by the person or by the idle warm
+   * summary for Codex. `session` is the
    * resume cursor the host holds, `model` the selection the next turn would run on, and `selectionNow` the instance and model read again
    * when the engine is about to be asked. Only a kept engine process that is
    * still on that session takes it: otherwise `ok` is false and nothing was sent to the engine. `usage` is null when the
@@ -383,7 +405,7 @@ export interface ProviderAdapter {
   };
   /** The engine's own count, by category, of what fills this thread's context window. null when the thread has no live
    * engine process to ask or the engine gave no answer; never an estimate. */
-  contextBreakdown?(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<ContextBreakdown | null>;
+  contextBreakdown?(threadId: ThreadId, options?: { model?: string; signal?: AbortSignal }): Promise<ContextBreakdown | null>;
 }
 
 /** Tokens are the ping's own; `costUsd` is notional on a subscription. `busy`: a turn was running and nothing was sent;
@@ -727,7 +749,7 @@ export interface ProviderInstance {
   readonly installRuntime?: () => Promise<void>;
   readonly startAuthentication?: () => Promise<ProviderAuthenticationStart>;
   /** Named when the calls an instance offers do not tell its sign-in apart; `callback-url` is a link plus a redirect URL pasted back. */
-  readonly authenticationMethod?: "browser-pkce" | "browser" | "callback-url";
+  readonly authenticationMethod?: "browser-pkce" | "browser" | "browser-url" | "callback-url";
   readonly getAuthentication?: (flowId: string) => Promise<ProviderAuthenticationStatus>;
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;

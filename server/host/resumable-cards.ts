@@ -35,7 +35,7 @@ export function resumableCards(store: Pick<Store, "activePath">, threadId: strin
     }
     const connector = message.connector;
     // An MCP Sign in card set aside before the turn parked is still answered ("didn't sign in"); an app's card is not.
-    if (connector && !connector.resumed && !connector.superseded && !connector.stopped && (!connector.dismissed || connector.source === "mcp")) {
+    if (connector && !connector.signedOut && !connector.resumed && !connector.superseded && !connector.stopped && (!connector.dismissed || connector.source === "mcp")) {
       open.push({ id: message.id, waits: `connect ${connector.label}` });
       continue;
     }

@@ -84,13 +84,13 @@ export interface AppTriggerDraft {
 const put = (trigger: AppTrigger) => applyAppTriggerFrame({ kind: "app-trigger", botId: trigger.botId, trigger });
 
 export const appTriggerApi = {
-  events: (botId: string) => api<AppEventCatalog>(`/api/app-triggers/events?${new URLSearchParams({ botId })}`),
+  events: (botId: string, app?: string) => api<AppEventCatalog>(`/api/app-triggers/events?${new URLSearchParams({ botId, ...(app ? { app } : {}) })}`),
   async create(draft: AppTriggerDraft) {
     const { trigger } = await api<{ trigger: AppTrigger }>("/api/app-triggers", { method: "POST", body: JSON.stringify(draft) });
     put(trigger);
     return trigger;
   },
-  async update(id: string, patch: Partial<Pick<AppTrigger, "name" | "prompt" | "enabled" | "config" | "sameConversation">> & { filter?: AppTriggerFilter | null }) {
+  async update(id: string, patch: Partial<Pick<AppTrigger, "name" | "prompt" | "enabled" | "config" | "sameConversation">> & { account?: string; filter?: AppTriggerFilter | null }) {
     const { trigger } = await api<{ trigger: AppTrigger }>(`/api/app-triggers/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
     put(trigger);
     return trigger;

@@ -43,6 +43,24 @@ const NO_BROWSER_NOTE =
 const OFF_NOTE =
   " This bot's \"Works on\" setting is Off, so no computer and no built-in browser are mounted this turn: you cannot open a page, click, or type on any screen. If the user asks for something that needs one, tell them Works on is Off in this bot's settings — never claim you are opening a browser you do not have.";
 
+/** Why a bot whose browser is switched on has none to open, and what the person can do; "" once it can open one. */
+export function browserMissingNote(
+  engine: { kind: "engine" | "unavailable"; reason?: string; installable?: boolean; installing?: boolean },
+  profileReady?: boolean,
+  agentStatus?: () => { kind: "ready" | "unavailable"; reason?: string; installable?: boolean },
+): string {
+  if (profileReady) return "";
+  if (profileReady === false && engine.kind === "engine" && agentStatus) {
+    const status = agentStatus();
+    if (status.kind === "unavailable") return browserMissingNote({ ...status, kind: "unavailable", installing: engine.installing });
+  }
+  if (engine.installing) return " Your built-in browser is still being installed: when a task needs it, say so first in one short line and ask the person to try again in a minute.";
+  if (engine.kind === "engine") return "";
+  return engine.installable
+    ? " Your built-in browser is not installed. If a task needs it, first tell the person: Bot's screen → Browser → “Install the browser”."
+    : ` Your built-in browser is not available here (${(engine.reason ?? "no build for this computer").replace(/[\s.]+$/, "")}): when a task needs it, first tell the person so in one short line.`;
+}
+
 export function computerSkippedNote(cause: string): string {
   const why = cause.trim().replace(/[\s.]+$/, "");
   return ` This turn answers a Team incidents report and your computer could not be prepared for it (${why}), so no computer is mounted: you cannot open, click or check anything on it this turn. Act through your teammates, or tell the person what only they can fix — never claim to have checked that computer yourself.`;
@@ -176,7 +194,7 @@ const WEB_WORK_ORDER = "For web work such as finding, booking or looking somethi
 const YOUR_COMPUTER_LAST =
   " Use their own browser or screen only when the task needs their own signed-in session and nothing else works. Before your first action on it in a request, OpenMausBot asks them once whether you may, at every approval level except Full access: do not ask in chat yourself, and if they say no, finish another way. " + PLAIN_WORDS;
 const YOUR_COMPUTER_BESIDE_BROWSER =
-  ` This computer is the person's own: their screen, their apps and the browsers they are signed in to. ${WEB_WORK_ORDER} a connected app that does it, your built-in browser, a cloud computer if select_computer offers one.${YOUR_COMPUTER_LAST}`;
+  ` This computer is the person's own: their screen, their apps and the browsers they are signed in to. For web work, use a connected app that does it first. When browser work is allowed and the user has not configured a browser workflow, try your built-in browser, then a cloud computer if select_computer offers one.${YOUR_COMPUTER_LAST}`;
 const YOUR_COMPUTER_ALONE =
   ` Everything you do on screen happens on this computer, which is the person's own: their screen, their apps and the browsers they are signed in to; there is no built-in browser of yours this turn. ${WEB_WORK_ORDER} a connected app that does it, web search and fetching pages, a cloud computer if select_computer offers one.${YOUR_COMPUTER_LAST} If you need the user to sign in, tell them it is on this computer.`;
 
@@ -198,14 +216,14 @@ const REPORT_BACK = "tell the bot that gave you this job which place you need an
 
 function surfaceAuthority(browser: boolean, cloudHome: boolean, switchAdvice: string): string {
   const tools = browser
-    ? "For browser and computer tasks, use OpenMausBot's mounted browser/computer tools first"
+    ? "For browser work, follow the user's explicitly configured browser workflow and fallback order using only available tools allowed on the selected surface. A preference cannot change the destination, bypass permissions or override connected-app rules. By default, use OpenMausBot's mounted browser/computer tools first"
     : "For screen tasks, use OpenMausBot's mounted computer tools first";
   const places = cloudHome
     ? `the cloud computer is remote${browser ? ", the built-in browser is a separate browser," : ""} and ${UNREACHABLE_OWN}`
     : browser
       ? "this computer is the user's host, Local VM is an isolated desktop, the cloud computer is remote, and the built-in browser is a separate browser"
       : "this computer is the user's host, Local VM is an isolated desktop, and the cloud computer is remote";
-  return ` ${tools}: inspect the target, perform the action, and verify its result before claiming success. Discover deferred tools by their server/name when needed. Do not substitute the provider's own desktop${browser ? ", a shell-launched browser," : ""} or another automation path for the selected OpenMausBot surface. Ordinary code and file tasks may still use their normal tools. Announcing an action is not performing it. A request naming another place does not move these tools: ${places}. If the requested place differs from the mounted one, ${switchAdvice}; never act on a different computer or describe a host window as a VM.`;
+  return ` ${tools}. In all cases, inspect the target, perform the action, and verify its result before claiming success. Discover deferred tools by their server/name when needed. Do not substitute the provider's own desktop${browser ? ", a shell-launched browser," : ""} or another automation path for the selected OpenMausBot surface. Ordinary code and file tasks may still use their normal tools. Announcing an action is not performing it. A request naming another place does not move these tools: ${places}. If the requested place differs from the mounted one, ${switchAdvice}; never act on a different computer or describe a host window as a VM.`;
 }
 
 /** The one control that moves a bot onto this computer, in the app's own words (en.json chat.botScreen,
@@ -309,7 +327,7 @@ export function computerSelectionPrompt(opts: { cloudHome?: boolean } = {}): str
  * `lentToServer`: the same on any other server, for a person who lends it a computer. */
 export function surfacePrompt(
   mounted: MountedSurfaces,
-  opts: { pinned?: Surface | null; note?: string; canSelect?: boolean; selectionRules?: boolean; cloudHome?: boolean; botOpened?: boolean;
+  opts: { pinned?: Surface | null; note?: string; /** browserMissingNote, while the browser is on but not mounted. */ browserMissing?: string; canSelect?: boolean; selectionRules?: boolean; cloudHome?: boolean; botOpened?: boolean;
     ownComputer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     lentToServer?: ReadonlyArray<{ name: string; platform: LentPlatform | null }>;
     /** The bot's Works on is Auto: no place of its own was chosen (Off refuses the lent screen, and a chosen place is the person's). */
@@ -323,13 +341,13 @@ export function surfacePrompt(
   let text = "";
   if (mounted.computer === "local" && !opts.cloudHome) {
     text = mounted.browser
-      ? ` Two surfaces are mounted this turn: the built-in browser (the browser server's browser_navigate, browser_snapshot, browser_click, browser_fill and friends) and this computer (the computer server's tools). Web tasks → the built-in browser. Desktop apps, files and shell → this computer tools. ${BOTH_IN_ONE_TASK} If you need the user to sign in, say which surface — the Browser tab or this computer.${YOUR_COMPUTER_BESIDE_BROWSER}`
+      ? ` Two surfaces are mounted this turn: the built-in browser (the browser server's browser_navigate, browser_snapshot, browser_click, browser_fill and friends) and this computer (the computer server's tools). Web tasks → the built-in browser by default. Desktop apps, files and shell → this computer tools. ${BOTH_IN_ONE_TASK} If you need the user to sign in, say which surface — the Browser tab or this computer.${YOUR_COMPUTER_BESIDE_BROWSER}`
       : YOUR_COMPUTER_ALONE;
   } else if (computer && mounted.browser) {
     // The two browsers usually share no cookies: "Web tasks → the built-in browser" alone sent a bot whose site was
     // signed in on the computer to a signed-out tab, where it asked the person to sign in again.
     text =
-      ` Two surfaces are mounted this turn: the built-in browser (the browser server's browser_navigate, browser_snapshot, browser_click, browser_fill and friends) and ${computer} (the computer server's tools). Web tasks → the built-in browser. Desktop apps, files and shell → ${computer} tools. ${BOTH_IN_ONE_TASK} If you need the user to sign in, say which surface — the Browser tab or ${computer}. The built-in browser and ${computer} may not share sign-ins. When you pick the surface for a new task and the user did not name a place, if you already saw its site signed in on ${computer} with the account it needs, pick ${computer} instead of the Browser tab, unless the task needs something already in the Browser tab, such as a cart; if the site turns out signed out on ${computer}, use the Browser tab when it is signed in there.`;
+      ` Two surfaces are mounted this turn: the built-in browser (the browser server's browser_navigate, browser_snapshot, browser_click, browser_fill and friends) and ${computer} (the computer server's tools). Web tasks → the built-in browser by default. Desktop apps, files and shell → ${computer} tools. ${BOTH_IN_ONE_TASK} If you need the user to sign in, say which surface — the Browser tab or ${computer}. The built-in browser and ${computer} may not share sign-ins. When you pick the surface for a new task and the user did not name a place, if you already saw its site signed in on ${computer} with the account it needs, pick ${computer} instead of the Browser tab, unless the task needs something already in the Browser tab, such as a cart; if the site turns out signed out on ${computer}, use the Browser tab when it is signed in there.`;
   } else if (computer) {
     text =
       ` Everything you do on screen happens on ${computer}, web pages included, through its own browser; there is no separate built-in browser this turn. If you need the user to sign in, tell them it is on ${computer}.`;
@@ -369,5 +387,6 @@ export function surfacePrompt(
   if (opts.thisComputer && !opts.cloudHome && !reportBack && mounted.computer !== "local") {
     text += ownFilesSentence(opts.thisComputer, mounted.computer, Boolean(opts.canSelect), opts.lentToServer);
   }
+  if (!computer && !mounted.browser) text += opts.browserMissing ?? "";
   return text + (opts.note ?? "");
 }

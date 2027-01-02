@@ -5,17 +5,33 @@ import { describe, expect, it, vi } from "vitest";
 import { StoreContext } from "@/state/store";
 import type { SetupDetection } from "../../shared/setup-import";
 import { AiAppsImportView, ImportSettings, type AiAppsImportViewProps } from "./ImportSettings";
+import { SettingsLook } from "./SettingsPrimitives";
 
 const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const FOUND: SetupDetection = {
   skills: [{ name: "pdf", source: "claudeCode" }, { name: "review", source: "codex" }],
   tools: [{ name: "notion", source: "cursor" }],
 };
-const apps = (overrides: Partial<AiAppsImportViewProps> = {}) => text(renderToStaticMarkup(createElement(AiAppsImportView, {
+const view = (overrides: Partial<AiAppsImportViewProps> = {}) => createElement(AiAppsImportView, {
   local: true, detection: FOUND, chosen: { skills: true, tools: true }, status: "idle", result: null, onChoose: vi.fn(), onBring: vi.fn(), ...overrides,
-})));
+});
+const apps = (overrides: Partial<AiAppsImportViewProps> = {}) => text(renderToStaticMarkup(view(overrides)));
 
 describe("Settings → Import", () => {
+  it("presents one-time choices as checkboxes in Settings", () => {
+    const markup = renderToStaticMarkup(createElement(SettingsLook.Provider, { value: true }, view()));
+    expect(markup.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(text(markup)).toContain("only to this import");
+  });
+
+  it.each(["skills", "tools"] as const)("ignores a hidden %s choice when enabling import", (hidden) => {
+    const detection = { ...FOUND, [hidden]: [] };
+    const chosen = { skills: hidden === "skills", tools: hidden === "tools" };
+    const button = /<button[^>]*disabled=""[^>]*>Bring them in<\/button>/;
+    expect(renderToStaticMarkup(view({ detection, chosen }))).toMatch(button);
+    expect(renderToStaticMarkup(view({ detection }))).not.toMatch(button);
+  });
+
   it("draws From your AI apps and the one button for moving from Grok Bot, and opens nothing until it is pressed", () => {
     const value = { state: { config: {} }, dispatch: vi.fn() } as never;
     const markup = renderToStaticMarkup(createElement(StoreContext.Provider, { value }, createElement(ImportSettings, {

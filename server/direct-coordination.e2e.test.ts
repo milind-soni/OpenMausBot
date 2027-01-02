@@ -453,6 +453,21 @@ it("opens a fresh thread on a teammate with coordinate_bots thread \"new\" and g
   expect(JSON.stringify(chiefChat)).not.toContain("NEW_THREAD_RESULT verified");
 }), 45_000);
 
+it("tells a client that the Chief is alive while its review of a fresh thread's result is held back", () => fixture(async f => {
+  f.plan[f.chief.id] = { steps: [{ arguments: { bot_ids: [f.lead.id], message: "Verify the CSV export yourself", thread: "new" } }], reply: "Opened a fresh thread", resumeReply: "HELD_REVIEW is ready" };
+  f.plan[f.lead.id] = { reply: "Verified" };
+  const stream = await openSse(`${f.session.info.url}/api/events`);
+  try {
+    await f.start();
+    const shows = (frame: any) => frame.threadId === f.chief.activeTaskId && JSON.stringify(frame).includes("HELD_REVIEW");
+    await stream.until(shows, 30_000);
+    const before = stream.frames.slice(0, stream.frames.findIndex(shows)).filter(frame => frame.kind === "runtime" && frame.event.threadId === f.chief.activeTaskId).map(frame => frame.event);
+    const review = before.slice(before.findLastIndex(event => event.type === "turn.started"));
+    expect(review.filter(event => event.type === "item.updated" && event.itemType === "reasoning")).toHaveLength(1);
+    expect(JSON.stringify(stream.frames.slice(0, stream.frames.findIndex(shows)))).not.toContain("HELD_REVIEW");
+  } finally { stream.close(); }
+}), 45_000);
+
 it("closes a thread \"new\" opened once its result is back, and opens it again for a follow-up sent to it", () => fixture(async f => {
   const gate = join(f.dir, "follow-up.gate");
   const opening = [
@@ -599,7 +614,9 @@ it("keeps a thread \"new\" opened open when a person wrote in it before its resu
   await expect.poll(async () => (await f.messages(child.threadId)).some((message: any) => message.role === "user" && !message.peerAsk && message.text === "Also check the header row while you are there."), { timeout: 15_000 }).toBe(true);
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
-  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.text === "The fresh thread reported back").length, { timeout: 15_000 }).toBe(1);
+  expect(f.nodes().find((node: any) => node.id === child.id)).toMatchObject({ status: "completed", humanIntervened: true });
+  expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id)).toHaveLength(1);
+  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The fresh thread reported back")).toBe(false);
   expect(JSON.stringify(await f.messages(f.chief.activeTaskId))).not.toContain("JOINED_RESULT verified");
   await expect.poll(async () => (await leadTask(child.threadId)).busy, { timeout: 15_000 }).toBeFalsy();
   stream.close();

@@ -127,6 +127,20 @@ describe("after an update, when the saved bytes can't be resumed", () => {
     expect(count(calls, "LINEAR_CREATE_ISSUE")).toBe(1);
   });
 
+  it("replays past an open ask started before a completed sibling step", async () => {
+    const { exec, calls } = fakeExecutors();
+    const source = `return await Promise.all([
+      ask.ai("draft", { prompt: "Draft a follow-up." }),
+      step.app("send", { app: "gmail", tool: "GMAIL_SEND_EMAIL", args: { to: "a@example.com" } }),
+    ])`;
+    const journal: Journal = new Map();
+    const first = waiting(await startScript(source, ARGS, { exec, journal }));
+    expect(journal.get("draft#1")).toMatchObject({ open: true });
+    expect(await replayScript(source, ARGS, { [first.waiting[0]!.slot]: "Following up." }, { exec, journal }))
+      .toEqual({ status: "done", output: ["Following up.", { ok: true }] });
+    expect(count(calls, "GMAIL_SEND_EMAIL")).toBe(1);
+  });
+
   it("stops a program that takes another path on replay before any step runs again", async () => {
     const { exec, calls } = fakeExecutors();
     const journal: Journal = new Map();

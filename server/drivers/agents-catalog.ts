@@ -17,7 +17,7 @@ import { REACTION_TOOL_DEFINITION } from "./agents-reaction-tool.ts";
 import { ROOM_PLAN_TOOL_DEFINITION, ROOM_PLAN_TOOL_NAMES } from "./agents-room-plan-tool.ts";
 import { MEETING_WORK_TOOL_DEFINITION, MEETING_WORK_TOOL_NAMES } from "./agents-meeting-work-tool.ts";
 import { RENAME_THREAD_TOOL_DEFINITION } from "./agents-thread-title-tool.ts";
-import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts";
+import { CHAT_FOLDERS_TOOL_DEFINITION } from "./agents-chat-folders-tool.ts"; import { sessionSearchWithoutMemory } from "./agents-session-search-tool.ts";
 import { SET_MAIN_THREAD_TOOL_DEFINITION } from "./agents-main-thread-tool.ts";
 import { WORKFLOW_TOOL_DEFINITIONS, WORKFLOW_TOOL_NAMES } from "./agents-workflow-tool.ts";
 import { WAIT_TOOL_DEFINITIONS, WAIT_TOOL_NAMES } from "./agents-wait-tools.ts"; import { CHECK_BACK_TOOL_DEFINITIONS, CHECK_BACK_TOOL_NAMES } from "./agents-check-back-tool.ts"; import { BOARD_TOOL_DEFINITIONS, BOARD_TOOL_NAMES } from "./agents-board-tools.ts";
@@ -200,7 +200,9 @@ const TOOL_DEFINITIONS = [
       reason: { type: "string", maxLength: HANDOFF_REASON_MAX, description: `One-line reason shown as a chip, up to ${HANDOFF_REASON_MAX} characters.` },
       rework: { type: "boolean", description: "True only for concrete work after a teammate's work finished or failed: a fix, a re-check, a retry or a follow-up task." },
       thread: { type: "string", description: "standing (default), new (its own history and run), or a threadId from your receipts or list_threads." },
-      title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." }, in_my_folder: { type: "boolean", description: "Default true." },
+      title: { type: "string", maxLength: 80, description: "With thread \"new\": its short sidebar name." },
+      model_selection: { type: "string", description: 'With thread "new": its model from list_models, as JSON: {"instanceId":"codex","model":"gpt-5"}, plus effort or variant.' },
+      in_my_folder: { type: "boolean", description: "Default true." },
       reply: { type: "string", enum: ["resume", "none"], description: "none: a one-way notice; nothing comes back." },
       consult: { type: "boolean", description: "True for a question answered from what they know, acting on nothing." },
       done_when: { type: "string", maxLength: HANDOFF_DONE_WHEN_MAX, description: `Required outcome, up to ${HANDOFF_DONE_WHEN_MAX} characters.` },
@@ -328,7 +330,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "list_models",
-    description: "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+    description: "Ids for start_thread or coordinate_bots model_selection, by engine; some have variants. current is yours. more matches search. unusable: why not; unavailable: how to connect. Copy exactly.",
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -962,7 +964,10 @@ function catalogTools(profile: CatalogProfile) {
     (profile.imageGeneration === true || !IMAGE_TOOL_NAMES.has(tool.name)) && (profile.videoGeneration === true || !VIDEO_TOOL_NAMES.has(tool.name)) && (profile.appHosting === true || !HOSTING_TOOL_NAMES.has(tool.name)) &&
     (profile.hindsight === true || !HINDSIGHT_TOOL_NAMES.has(tool.name)) && (profile.callPhone === true || !CALL_PHONE_TOOL_NAMES.has(tool.name)) && (profile.appWatch === true || !WATCH_APP_TOOL_NAMES.has(tool.name)) &&
     (profile.meetings === true || (!MEETING_TOOL_NAMES.has(tool.name) && tool.name !== "reset_cloud_computer")) &&
-    (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name))).map((tool) => (profile.moveAsk === "offer" ? moveAskToolFor(tool) : tool));
+    (profile.skillBurger !== false || !WORKFLOW_TOOL_NAMES.has(tool.name))).map((tool) => {
+    const moved = profile.moveAsk === "offer" ? moveAskToolFor(tool) : tool;
+    return profile.memoryEnabled === false ? sessionSearchWithoutMemory(moved) : moved;
+  });
   const AUTHORING_TOOLS = profile.skillAuthoring
     ? BOT_SCOPED_TOOLS
     : BOT_SCOPED_TOOLS.filter((tool) => !SKILL_TOOL_NAMES.has(tool.name));

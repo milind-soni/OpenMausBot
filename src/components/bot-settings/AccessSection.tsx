@@ -43,8 +43,10 @@ import {
 } from "@/lib/connector-grants";
 import { inputCls } from "./field";
 import { openKeySettings } from "../keys/key-focus";
+import { accountTitle } from "../../../shared/connector-account-link";
+import { accountWorks } from "../../../shared/connector-accounts";
 import type { ConnectorScope, ConnectorScopes } from "../../../shared/connector-scopes";
-import type { ConnectorAccount } from "@/lib/connector-status";
+import { accountStatusLabel, type ConnectorAccount } from "@/lib/connector-status";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { isPlaceId } from "@/lib/place-chat";
@@ -793,7 +795,7 @@ export function AccessSection({
           <div>
             <div className="text-[15px] font-medium text-ink">{t("botAccess.browser.title")}</div>
             <div className="mt-0.5 text-[13px] text-ink-secondary">
-              {!desktopBrowser
+              {!desktopBrowser && browserEnabled
                 ? browserBlockedOnWindows && !browserInstallable
                   ? t("botAccess.browser.windowsUnavailable")
                   : browserUnavailableReason(state.config)
@@ -949,7 +951,7 @@ export function ConnectorScopesControl({ connectedSlugs, labels = {}, accounts =
             const on = allowed.includes(account.id);
             return <label key={account.id} className="flex items-center gap-1.5 text-[12px] text-ink">
               <input type="checkbox" checked={on} disabled={on && allowed.length === 1} onChange={(event) => setAccount(slug, account.id, event.target.checked)} />
-              {account.alias ?? account.id}
+              <span>{accountTitle(account, accounts[slug]!)}{!accountWorks(account.status) && <span className="text-ink-secondary"> · {accountStatusLabel(account.status)}</span>}</span>
             </label>;
           })}
         </fieldset>}

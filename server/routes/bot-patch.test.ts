@@ -163,6 +163,53 @@ describe("PATCH /api/bots/:id starter cards", () => {
   });
 });
 
+describe("PATCH /api/bots/:id task routing", () => {
+  const claude = { instanceId: "claude", driverKind: "claudeAgent", enabled: true, adapter: { capabilities: { sessionModelSwitch: "in-session" } } } as unknown as ProviderInstance;
+  const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
+    const row = raw as ModelSelection;
+    return { ok: true, selection: { instanceId: row.instanceId, model: row.model } };
+  };
+
+  it("stores Auto off, follows again on null, and clears one tier without dropping the others", async () => {
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+      engineSwitchNeedsAsk: () => false,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { modelSelection: sonnet });
+
+    expect((await patch(bot.id, { taskRouting: false })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRouting).toBe(false);
+    expect((await patch(bot.id, { taskRouting: null })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRouting).toBeUndefined();
+
+    expect((await patch(bot.id, { taskRoutingTiers: { free: { instanceId: "claude", model: "haiku", extra: true }, daily: { instanceId: "claude", model: "sonnet" } } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers?.free).toEqual({ instanceId: "claude", model: "haiku" });
+    expect((await patch(bot.id, { taskRoutingTiers: { free: false } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ free: false, daily: { instanceId: "claude", model: "sonnet" } });
+    expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ daily: { instanceId: "claude", model: "sonnet" } });
+  });
+
+  it("clears one tier when an unchanged tier uses a disabled engine", async () => {
+    const disabled = { instanceId: "gone", driverKind: "claudeAgent", enabled: false, adapter: { capabilities: { sessionModelSwitch: "in-session" } } } as unknown as ProviderInstance;
+    const { store, bot, patch } = fixture({
+      registry: { get: (id: string) => id === "claude" ? claude : id === "gone" ? disabled : null },
+      checkedModelSelection: chosen,
+      supportsApprovalMode: () => true,
+      engineSwitchNeedsAsk: () => false,
+    } as unknown as Partial<BotPatchRouteDeps>);
+    store.patchBot(bot.id, { modelSelection: sonnet, taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "gone", model: "old" } } });
+    expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ daily: { instanceId: "gone", model: "old" } });
+    // Settings sends every tier back with the one that changed.
+    expect((await patch(bot.id, { taskRoutingTiers: { free: false, daily: { instanceId: "gone", model: "old" } } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ free: false, daily: { instanceId: "gone", model: "old" } });
+    expect((await patch(bot.id, { taskRoutingTiers: { daily: { instanceId: "gone", model: "other" } } })).status).toBe(400);
+  });
+});
+
 describe("PATCH /api/bots/:id image model", () => {
   const chosen = (raw: unknown): { ok: true; selection: ModelSelection } => {
     const row = raw as ModelSelection;
@@ -538,10 +585,13 @@ describe("PATCH /api/bots/:id liveVoice", () => {
     expect(store.bot(other.id)?.liveVoice).toBeUndefined();
     expect((await patch(bot.id, { liveVoice: "Kore" })).status).toBe(200);
     expect(store.bot(bot.id)?.liveVoice).toBe("Kore");
+    expect((await patch(bot.id, { liveVoice: "cove" })).status).toBe(200);
+    expect(store.bot(bot.id)?.liveVoice).toBe("cove");
+    expect((await patch(bot.id, { liveVoice: "Kore" })).status).toBe(200);
     for (const liveVoice of ["robot", "kore", 7, "cedar ".repeat(3)]) {
       const refused = await patch(bot.id, { liveVoice });
       expect(refused.status, String(liveVoice)).toBe(400);
-      expect(refused.body.error).toBe("liveVoice must be a GPT-Live or Gemini Live voice, or empty");
+      expect(refused.body.error).toBe("liveVoice must be a GPT-Live, Gemini Live or Codex voice, or empty");
     }
     expect(store.bot(bot.id)?.liveVoice).toBe("Kore");
     expect((await patch(bot.id, { liveVoice: "" })).status).toBe(200);
@@ -801,6 +851,18 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
     const ownerPhone = await patch(bot.id, { mainThreadChoice: bot.threadId }, { headers: { "x-openmausbot-companion": "1" } });
     expect(ownerPhone.status).toBe(200);
     expect(store.bot(bot.id)?.mainThreadChoice).toBe(bot.threadId);
+  });
+
+  it("clears projectId when promoting a foldered thread to mainThreadChoice", async () => {
+    const { store, bot, patch } = fixture();
+    const folder = store.createProject(bot.id, "Clients")!;
+    const chosen = store.createTask(bot.id, "Client Thread", false, folder.id)!;
+    expect(store.taskByThread(bot.id, chosen.threadId)?.projectId).toBe(folder.id);
+
+    const res = await patch(bot.id, { mainThreadChoice: chosen.threadId });
+    expect(res.status).toBe(200);
+    expect(store.bot(bot.id)?.mainThreadChoice).toBe(chosen.threadId);
+    expect(store.taskByThread(bot.id, chosen.threadId)?.projectId).toBeUndefined();
   });
 });
 

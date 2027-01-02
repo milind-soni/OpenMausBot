@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_QUESTION_TEXT } from "../../shared/ask-question.ts";
+import { COMMAND_SUMMARY_MAX } from "../tool-summary.ts";
+import { mask } from "../redact.ts";
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
@@ -15,7 +18,9 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { encodeInjectId, localHost } from "./local-inject.ts";
 import { piSessionDir } from "./pi-session.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
+import { createPiCommandCache } from "./pi-commands.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
+import { toolReceipt } from "../host/result-check.ts";
 import {
   applyPiLocalCatalog,
   decodePiFrame,
@@ -454,6 +459,187 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(instance.adapter.hasSession("t-happy")).toBe(false);
   });
 
+  describe("pi's own slash commands", () => {
+    const COMMANDS = JSON.stringify([
+      { name: "deploy", description: "Ship   the\nbranch", source: "extension", sourceInfo: { path: "/ext/deploy.ts" } },
+      { name: "review", description: "Review a diff", source: "prompt" },
+      { name: "skill:triage", source: "skill" },
+      { name: "Deploy", description: "duplicate", source: "extension" },
+    ]);
+    const listed = [
+      { name: "deploy", description: "Ship the branch" },
+      { name: "review", description: "Review a diff" },
+      { name: "skill:triage", description: "" },
+    ];
+
+    const splitTurns = async (environment: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), "omb-pi-commands-"));
+      const dump = join(dir, "dump.jsonl");
+      await create(undefined, { FAKE_PI_DUMP: dump, ...environment });
+      const threadId = "t-pi-commands-" + randomUUID();
+      const prompts = () => readFileSync(dump, "utf8").split("\n").filter(Boolean)
+        .map((line) => JSON.parse(line) as { prompt?: { message?: string } }).filter((row) => row.prompt).map((row) => row.prompt!.message!);
+      let cursor: string | undefined;
+      const send = async (text: string, systemRoster?: string) => {
+        const { turnId } = await instance.adapter.sendTurn({
+          threadId, text, system: "Standing rules.\n\nMemory: likes quiet hours.", systemStable: "Standing rules.",
+          systemVolatile: "Memory: likes quiet hours.", ...(systemRoster ? { systemRoster } : {}), ...(cursor ? { resumeCursor: cursor } : {}),
+        });
+        const done = await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+        cursor = (recorder.events.find((e) => e.type === "session.started" && e.turnId === turnId) as { sessionId: string }).sessionId;
+        return { message: prompts().at(-1)!, done };
+      };
+      const launches = () => readFileSync(dump, "utf8").split("\n").filter(Boolean).filter((line) => (JSON.parse(line) as { argv?: unknown }).argv).length;
+      return { threadId, send, launches, prompts };
+    };
+
+    it("lists them for the chat once, cleaned and without duplicates", async () => {
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      await send("again");
+      const shown = recorder.events.filter((e) => e.type === "session.commands");
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toMatchObject({ threadId, providerInstanceId: "pi-test", commands: listed });
+    });
+
+    it("lists nothing, and keeps the turn's events as they were, when pi has no commands or refuses get_commands", async () => {
+      for (const FAKE_PI_COMMANDS of ["[]", "unsupported"]) {
+        const { send } = await splitTurns({ FAKE_PI_COMMANDS });
+        const { done } = await send("hello");
+        expect(done).toMatchObject({ ok: true, stopReason: "end_turn" });
+        expect(recorder.events.some((e) => e.type === "session.commands")).toBe(false);
+        recorder.stop();
+        await instance.dispose();
+      }
+    });
+
+    it("sends a known /command as typed, and the context and roster notes with the next ordinary turn", async () => {
+      const { send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      expect((await send("/review the login diff", "Team: Maus")).message).toBe("/review the login diff");
+      const context = await send("thanks", "Team: Maus");
+      expect(context.message).toContain("Memory: likes quiet hours.");
+      expect(context.message.endsWith("thanks")).toBe(true);
+      expect((await send("/REVIEW again", "Team: Maus, Scout")).message).toBe("/REVIEW again");
+      const roster = await send("and now", "Team: Maus, Scout");
+      expect(roster.message).toContain("Team: Maus, Scout");
+      expect(roster.message.endsWith("and now")).toBe(true);
+    });
+
+    it("ends a turn pi answered as handled by an extension command, and keeps the process for the next turn", async () => {
+      const { send, launches } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      const { message, done } = await send("/deploy staging");
+      expect(message).toBe("/deploy staging");
+      expect(done).toMatchObject({ ok: true, stopReason: "end_turn" });
+      const before = launches();
+      const next = await send("hi");
+      expect(next.done).toMatchObject({ ok: true, stopReason: "end_turn" });
+      expect(launches()).toBe(before);
+    });
+
+    it("finds a /command behind recall or unread thread posts via userText and marks the start as slashCommand", async () => {
+      const { threadId, send, prompts } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      const cursor = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+      const recalled = "From earlier conversations:\n- the login diff was reviewed last week";
+      const unreadPost = "[Thread post from Scout]\nBuild finished.\n\n";
+      const started = await instance.adapter.sendTurn({
+        threadId,
+        text: `${recalled}\n\n${unreadPost}/review the login diff`,
+        recalled,
+        userText: "/review the login diff",
+        system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+        resumeCursor: cursor,
+      });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === started.turnId);
+      expect(started.slashCommand).toBe(true);
+      expect(prompts().at(-1)).toBe("/review the login diff");
+
+      const ordinary = await instance.adapter.sendTurn({
+        threadId,
+        text: `${unreadPost}thanks`,
+        userText: "thanks",
+        system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+        resumeCursor: cursor,
+      });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === ordinary.turnId);
+      expect(ordinary.slashCommand).toBeUndefined();
+      expect(prompts().at(-1)).toContain("Build finished.");
+    });
+
+    it("keeps an unsplit standing prompt in the message, so a /command there goes as before", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "omb-pi-commands-unsplit-"));
+      const dump = join(dir, "dump.jsonl");
+      await create(undefined, { FAKE_PI_DUMP: dump, FAKE_PI_COMMANDS: COMMANDS });
+      const { turnId } = await instance.adapter.sendTurn({ threadId: "t-pi-unsplit-" + randomUUID(), text: "/review the login diff", system: "Standing rules." });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      const sent = readFileSync(dump, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { prompt?: { message: string } }).filter((row) => row.prompt).map((row) => row.prompt!.message);
+      expect(sent).toEqual(["Standing rules.\n\n/review the login diff"]);
+    });
+
+    it("keeps listening for commands a process answers after its first turn ended", async () => {
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS, FAKE_PI_COMMANDS_DELAY_MS: "400" });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      expect(recorder.events.filter((e) => e.type === "session.commands")[0]).toMatchObject({ threadId, commands: listed });
+      expect((await send("/review the login diff")).message).toBe("/review the login diff");
+    });
+
+    it("clears the listed commands when the conversation's context is reset", async () => {
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      const { turnId } = await instance.adapter.sendTurn({ threadId, text: "fresh", sessionReset: true });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      const shown = recorder.events.filter((e) => e.type === "session.commands").map((e) => (e as { commands: unknown[] }).commands.length);
+      expect(shown.slice(0, 2)).toEqual([3, 0]);
+    });
+
+    it("republishes unchanged commands when the shared store evicted them and clears stale host commands even after local eviction", async () => {
+      const cache = createPiCommandCache(2);
+      expect(cache.shouldEmit("t1", listed)).toBe(true);
+      expect(cache.shouldEmit("t2", listed)).toBe(true);
+      // A suppressed revisit of t1 must not reorder eviction ahead of downstream stores: t1 is still evicted on t3, not t2.
+      expect(cache.shouldEmit("t1", listed)).toBe(false);
+      expect(cache.shouldEmit("t3", listed)).toBe(true);
+      expect(cache.shouldEmit("t2", [])).toBe(true);
+      expect(cache.shouldEmit("t2", [])).toBe(false);
+      // Revisiting evicted t1 emits again; a forced empty clear for a locally evicted thread still emits when host holds stale commands.
+      expect(cache.shouldEmit("t1", listed)).toBe(true);
+      expect(cache.shouldEmit("t-empty", [], { force: true })).toBe(false);
+      expect(cache.shouldEmit("t-stale", [], { clearIfMissing: true })).toBe(true);
+
+      const { threadId, send } = await splitTurns({ FAKE_PI_COMMANDS: COMMANDS });
+      await send("hello");
+      await recorder.until((e) => e.type === "session.commands");
+      expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(1);
+      const cursor = (recorder.events.find((e) => e.type === "session.started") as { sessionId: string }).sessionId;
+      const { turnId } = await instance.adapter.sendTurn({
+        threadId, text: "after eviction", resumeCursor: cursor, sessionCommandsStored: false,
+        system: "Standing rules.\n\nMemory: likes quiet hours.", systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+      });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      await recorder.until((e) => e.type === "session.commands" && e.turnId === turnId);
+      expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(2);
+
+      // A prestarted replacement reporting no commands still clears stale host entries when sessionCommandsStored is true.
+      recorder.stop();
+      await instance.dispose();
+      await create(undefined, { FAKE_PI_COMMANDS: "[]" });
+      const prestartedThread = "t-pi-prestart-clear-" + randomUUID();
+      const baseTurn = {
+        threadId: prestartedThread, text: "hi", system: "Standing rules.\n\nMemory: likes quiet hours.",
+        systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
+      };
+      expect(await instance.adapter.prestart?.start(baseTurn)).toBe(true);
+      const cleared = await instance.adapter.sendTurn({ ...baseTurn, sessionCommandsStored: true });
+      await recorder.until((e) => e.type === "turn.completed" && e.turnId === cleared.turnId);
+      await recorder.until((e) => e.type === "session.commands");
+      expect(recorder.events.filter((e) => e.type === "session.commands")).toMatchObject([{ threadId: prestartedThread, commands: [] }]);
+    });
+  });
   it("reassembles chunked turn frames from a protocol-v2 runtime", async () => {
     await create("omp-chunk");
     const { turnId } = await instance.adapter.sendTurn({ threadId: "t-omp-chunk", text: "hi" });
@@ -1050,6 +1236,31 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(instance.adapter.hasSession("t-tool")).toBe(false);
   });
 
+  it.each(["verified", "pending", "uncertain", null])("forwards the extension's %s receipt without reclassifying its shortened output", async resultReceipt => {
+    const result = { details: { resultReceipt }, content: [{ type: "text", text: '{"data":{"id":42,"subject":"Invoice"}}' }], structuredContent: { result: "verified" } };
+    await create("tooluse", { FAKE_PI_TOOLS: JSON.stringify([{ name: "audit", args: {}, result }]) });
+    await instance.adapter.sendTurn({ threadId: "receipt", text: "check" });
+    await recorder.until(event => event.type === "turn.completed");
+    const completed = recorder.events.find(event => event.type === "item.completed" && event.itemType === "tool");
+    expect(completed && "output" in completed && JSON.parse(completed.output ?? "{}").result).toContain('"id": 42');
+    expect(completed && "output" in completed && JSON.parse(completed.output ?? "{}").result).toContain('"subject": "Invoice"');
+    if (resultReceipt) expect(completed).toMatchObject({ resultReceipt });
+    else {
+      expect(completed).not.toHaveProperty("resultReceipt");
+      expect(toolReceipt(completed && "output" in completed ? { name: "audit", output: completed.output } : undefined)).toBeUndefined();
+    }
+  });
+
+  it("counts failed partial calls as failures with or without extension details", async () => {
+    const calls = [undefined, { resultReceipt: "partial" }].map(details => ({ name: "audit", args: {}, isError: true,
+      result: { details, content: [{ type: "text", text: '{"result":"partial","verified":false}' }] } }));
+    await create("tooluse", { FAKE_PI_TOOLS: JSON.stringify(calls) });
+    await instance.adapter.sendTurn({ threadId: "failed-partial", text: "check" });
+    await recorder.until(event => event.type === "turn.completed");
+    const failed = { ok: false, resultReceipt: "failed" };
+    expect(recorder.events.filter(event => event.type === "item.completed" && event.itemType === "tool")).toMatchObject([failed, failed]);
+  });
+
   it("emits each assistant text block before the tool that follows it", async () => {
     await create("interleave");
     await instance.adapter.sendTurn({ threadId: "t-interleave", text: "go", model: "ollama-cloud/glm-5.2" });
@@ -1190,6 +1401,18 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-select", value: "Green" });
   });
 
+  it.each([["confirm", COMMAND_SUMMARY_MAX], ["input", MAX_QUESTION_TEXT]] as const)("masks credentials before shortening a %s title", async (method, limit) => {
+    const secret = "sk-" + "x".repeat(32);
+    const prefix = "q".repeat(limit - 11) + " ";
+    await create("question-input", { FAKE_PI_ASK_METHOD: method, FAKE_PI_ASK_TITLE: prefix + secret });
+    const threadId = "t-pi-masked";
+    await instance.adapter.sendTurn({ threadId, botId: "bot-pi", text: "go" });
+    const opened = await recorder.until(e => e.type === "request.opened");
+    await instance.adapter.respondToRequest(threadId, opened.requestId!, { behavior: "deny" });
+    await recorder.until(e => e.type === "turn.completed");
+    expect(opened).toMatchObject({ summary: (prefix + mask(secret)).slice(0, limit) });
+  });
+
   it("returns typed text verbatim for a free-text input ask", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-input-"));
     const dump = join(dir, "dump.jsonl");
@@ -1210,16 +1433,20 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-input", value: "  Toronto  " });
   });
 
-  it.each([false, true])("returns original capped options, refusing ambiguous display labels (%s)", async collision => {
+  it.each(["plain", "collision", "masked"])("returns original capped options, refusing ambiguous display labels (%s)", async scenario => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-capped-question-"));
     const dump = join(dir, "dump.jsonl");
-    const label = "  Green ".repeat(30);
+    const collision = scenario === "collision";
+    const prefix = "g".repeat(109) + " ";
+    const label = scenario === "masked" ? prefix + "sk-" + "x".repeat(24) : "  Green ".repeat(30);
+    const displayed = scenario === "masked" ? prefix + "«redacted" : label.trim().slice(0, 120).trim();
     await create("question-select", { FAKE_PI_DUMP: dump,
       FAKE_PI_QUESTION_OPTIONS: JSON.stringify([label, collision ? label + "other" : "Blue"]) });
     await instance.adapter.sendTurn({ threadId: "t-pi-capped", text: "go" });
     const opened = await recorder.until(e => e.type === "request.opened");
+    expect(opened).toMatchObject({ choices: expect.arrayContaining([displayed]) });
     await instance.adapter.respondToRequest("t-pi-capped", (opened as { requestId: string }).requestId, {
-      behavior: "answer", message: `The user answered your questions.\n\nQ: Which color?\nA: ${label.trim().slice(0, 120)}`,
+      behavior: "answer", message: `The user answered your questions.\n\nQ: Which color?\nA: ${displayed}`,
     });
     await recorder.until(e => e.type === "turn.completed");
     const rows = readFileSync(dump, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));

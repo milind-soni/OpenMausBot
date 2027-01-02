@@ -8,7 +8,7 @@ import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, wr
 import { describeSpawnFailure, spawnCli, killCliTree } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import { deletePromptSplitReceipt, writePromptSplitReceipt } from "./prompt-split.ts";
-import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { COMMAND_SUMMARY_MAX, commandSummary, toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -24,15 +24,17 @@ import { newEventId, newId } from "../contracts.ts";
 import { ASK_USER_TOOL, MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../shared/ask-question.ts";
 import { allowsTool, parseToolScope, type ToolScope } from "../../shared/tool-scope.ts";
 import { noticeFailure } from "../chat-notices.ts";
-import { OWN_LISTED_BY_HARNESS } from "./claude-prestart.ts";
-import { piToolTitle } from "./pi-mcp-servers.ts";
+import { LISTED_BY_HARNESS } from "./claude-prestart.ts";
+import { buildMcpServers, piToolTitle } from "./pi-mcp-servers.ts";
 import { piHttpProxy, withOwnPiAgentDir } from "./pi-agent-dir.ts";
 import { connectsItself } from "../mcp-gate-config.ts";
 import { piModelId } from "./pi-model-id.ts";
 import { applyPiLocalCatalog, fetchPiModels, PI_DRIVER_KIND, PI_EFFORT_LEVELS, PI_NEGOTIATE_FRAME, piEnvironment, updatePiModelCatalog } from "./pi-models.ts";
 import { planPiLaunch, piScopeReadyPath, type PiLaunch } from "./pi-launch.ts";
 import { PiProcess, PiRpcRefusalError, type PiEvent, type PiTurnLink } from "./pi-process.ts";
-import { piTurnMessage } from "./pi-prompt.ts";
+import { piSendsCommandsAsTyped, piTurnMessage, piUserWords } from "./pi-prompt.ts";
+import { createPiCommandCache, leadingPiCommand, loadPiCommands, piCommandsWithin, SLASH_TURN_WAIT_MS } from "./pi-commands.ts";
+import type { SessionSlashCommand } from "../../shared/runtime-events.ts";
 import { readPiPromptImages } from "./pi-rpc.ts";
 import { piMessageUsage, PiRunUsage, type TurnUsage } from "./pi-usage.ts";
 import { piWarmProcesses } from "./pi-warm.ts";
@@ -53,6 +55,10 @@ const PI_AGENT_END_GRACE_MS = 60_000;
 const PI_SESSION_SLOW_MS = 20_000;
 /** How long a process started ahead may take to start up before it is given up. */
 const PRESTART_OPEN_MS = 30_000;
+
+/** Whether the turn mounts a server whose tools the harness lists. This computer's tools come from its own driver. */
+const listedByHarness = (turn: SendTurnInput): boolean => Object.keys(buildMcpServers(turn) ?? {})
+  .some((name) => LISTED_BY_HARNESS.has(name) && !(name === "computer" && turn.integrations?.localComputer?.scope === "local-computer"));
 
 /** Why a process ended before it took the turn's prompt, from pi's own error line (an unknown model, an unreadable
  * session) when it wrote one. */
@@ -160,6 +166,11 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       turnId,
       createdAt: new Date().toISOString(),
     });
+    const shownCommands = createPiCommandCache();
+    const showCommands = (threadId: string, turnId: string, commands: SessionSlashCommand[], options?: { force?: boolean; clearIfMissing?: boolean }) => {
+      if (!shownCommands.shouldEmit(threadId, commands, options)) return;
+      emit({ ...base(threadId, turnId), type: "session.commands", commands });
+    };
     const contextWindowOf = (model: SendTurnInput["model"]) => models.options.find((option) => option.id === model)?.contextWindow;
     const launchFor = (turn: SendTurnInput, toolScope: ToolScope | undefined): PiLaunch => planPiLaunch({
       cli: config.cli, instanceId, env: withOwnPiAgentDir({ ...process.env, ...input.environment }, instanceId), turn, toolScope,
@@ -180,6 +191,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       if (launch.chosen && proc.model !== `${launch.chosen.provider}/${launch.chosen.modelId}`) {
         throw new RuntimeNoticeError("Pi did not confirm the selected model", "chat.notice.piModelNotConfirmed");
       }
+      loadPiCommands(proc);
     };
 
     const sendTurn = async (input: SendTurnInput) => {
@@ -210,9 +222,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
       const launch = launchFor(turn, toolScope);
       // A cursor that cannot be resumed here starts a new session, which gets the conversation the harness built for it.
-      if (!launch.sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText };
+      if (!launch.sessionPath && typeof turn.resumeCursor === "string" && !turn.sessionReset && turn.recoveryText?.trim()) turn = { ...turn, text: turn.recoveryText, userText: undefined };
       await spares.get(threadId);
       const kept = turn.sessionReset ? (await warm.close(threadId, "context reset"), null) : await warm.take(threadId, launch.contract, launch.sessionPath);
+      if (turn.sessionReset) showCommands(threadId, turnId, [], { clearIfMissing: turn.sessionCommandsStored === true });
       if (active.has(threadId)) {
         if (kept) void kept.end();
         throw new Error("a turn is already running on this thread");
@@ -222,7 +235,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let assistantText = "";
       let compactionObserved = false;
       // Steers correlate by a unique id, so concurrent steers never share or overwrite a waiter.
-      let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false;
+      let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false, dispatchedSlashCommand = false;
       const send = (obj: Record<string, unknown>) => proc.send(obj);
 
       const flushAssistantText = () => {
@@ -253,7 +266,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         ended.detach();
         completion = (async () => {
           if (!(keep && warm.keep(threadId, ended)) && !await ended.end()) throw new Error("Pi process termination could not be confirmed");
-          ended.rejectWaiters(new Error("pi turn ended"));
+          ended.rejectWaiters(new Error("pi turn ended"), true);
           active.delete(threadId);
           flushAssistantText();
           emit({
@@ -319,7 +332,14 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         switch (evt.type) {
           case "response":
             // The prompt's answer comes before its run's frames; anything of a run before it is a kept process's last run's.
-            if (evt.command === "prompt" && evt.success) promptAnswered = true;
+            if (evt.command === "prompt" && evt.success) {
+              promptAnswered = true;
+              // Pi answers a prompt an extension command or input handler consumed with no run to follow.
+              if ((evt.data as { disposition?: unknown } | undefined)?.disposition === "handled") {
+                cleanEnd = true;
+                finishRun();
+              }
+            }
             return;
           case "message_update": {
             const e = evt.assistantMessageEvent;
@@ -346,13 +366,18 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             return;
           }
           case "tool_execution_end": {
+            const result = evt.result as { details?: { resultReceipt?: unknown } } | undefined;
+            const raw = (["verified", "failed", "blocked", "pending", "uncertain", "partial"] as const).find(value => value === result?.details?.resultReceipt);
+            const resultReceipt = evt.isError && (raw === "partial" || raw === "verified") ? "failed" : raw;
             emit({
               ...base(threadId, turnId),
               type: "item.completed",
               itemType: "tool",
               itemId: evt.toolCallId,
               ok: !evt.isError,
-              output: toolDetailPreview(evt.result),
+              ...(result?.details && Object.hasOwn(result.details, "resultReceipt")
+                ? { output: JSON.stringify({ result: toolDetailPreview(evt.result) }), ...(resultReceipt ? { resultReceipt } : {}) }
+                : toolResultPreview(evt.result, !evt.isError)),
             });
             return;
           }
@@ -365,10 +390,12 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               const isQuestion = isSelect || evt.method === "input";
               const selectOptions: string[] = isSelect && Array.isArray(evt.options)
                 ? evt.options.filter((option): option is string => typeof option === "string") : [];
-              const summary = String(evt.title ?? (isQuestion ? "pi has a question" : "pi wants confirmation")).slice(0, isQuestion ? MAX_QUESTION_TEXT : 200);
+              const labels = selectOptions.map(option => redactSecretsInText(option, turn.botId));
+              const title = String(evt.title ?? (isQuestion ? "pi has a question" : "pi wants confirmation"));
+              const summary = redactSecretsInText(title, turn.botId).slice(0, isQuestion ? MAX_QUESTION_TEXT : COMMAND_SUMMARY_MAX);
               const question = isSelect
                 ? (parseAskQuestions({
-                    questions: [{ question: summary, options: selectOptions }],
+                    questions: [{ question: summary, options: labels }],
                   }) ?? [])[0]
                 : undefined;
               const choices = question?.options.length ? question.options.map((option) => option.label) : undefined;
@@ -385,7 +412,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
                     ? questionAnswersByQuestion(decision.message ?? "", [question])[question.question] ?? decision.message ?? ""
                     : decision.message ?? "";
                   // pi expects the original option, not the capped display label; never guess between two.
-                  const matched = selectOptions.filter(option => parseChoices([option], 1)?.[0] === value);
+                  const matched = selectOptions.filter((_, index) => parseChoices([labels[index]], 1)?.[0] === value);
                   send(matched.length > 1
                     ? { type: "extension_ui_response", id: reqId, cancelled: true }
                     : { type: "extension_ui_response", id: reqId, value: matched[0] ?? value });
@@ -534,6 +561,13 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           if (settled) return;
         }
         emit({ ...base(threadId, turnId), type: "session.started", sessionId: next.sessionId, model: next.model });
+        void next.commands.then((commands) => showCommands(threadId, turnId, commands, {
+          force: next.turns === 1 || turn.sessionCommandsStored === false,
+          clearIfMissing: turn.sessionCommandsStored === true,
+        }));
+        const words = piUserWords(turn);
+        const command = piSendsCommandsAsTyped(turn) && /^\/\S/.test(words) ? leadingPiCommand(words, await piCommandsWithin(next, SLASH_TURN_WAIT_MS)) : null;
+        if (settled) return;
 
         if (toolScope !== undefined) {
           let ready = false;
@@ -549,8 +583,9 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
         }
 
-        const { message, pending: pendingReceipt } = piTurnMessage(turn, next.sessionFile, next.roster);
-        next.roster = turn.systemRoster ?? "";
+        const { message, pending: pendingReceipt, slashCommand } = piTurnMessage(turn, next.sessionFile, next.roster, command);
+        dispatchedSlashCommand = Boolean(slashCommand);
+        if (!slashCommand) next.roster = turn.systemRoster ?? "";
         try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
@@ -606,7 +641,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
 
       emit({ ...base(threadId, turnId), type: "turn.started" });
       await begin(proc, kept !== null);
-      return { turnId };
+      return dispatchedSlashCommand ? { turnId, slashCommand: true as const } : { turnId };
     };
 
     /** Starts a conversation's process before its next message, exactly as a turn with `turn` would, and keeps it for that
@@ -614,8 +649,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
      * missing), nor one with a tool selection. */
     const prestartTurn = async (turn: SendTurnInput, waitMs: number): Promise<boolean> => {
       const { threadId } = turn;
-      const mounted = Object.keys(turn.integrations ?? {}).filter((name) => turn.integrations?.[name as keyof typeof turn.integrations] !== undefined);
-      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || mounted.some((name) => OWN_LISTED_BY_HARNESS.has(name))) return false;
+      if (disposing || active.has(threadId) || warm.peek(threadId) || turn.toolScope !== undefined || listedByHarness(turn)) return false;
       const launch = launchFor(turn, undefined);
       const proc = launch.spawn();
       proc.spare = { at: Date.now(), ms: waitMs };

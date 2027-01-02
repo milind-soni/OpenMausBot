@@ -5,6 +5,8 @@
 // once per bot and cause, then about once a day while runs keep failing on it, until one of that bot's runs gets through.
 // A teammate's failed thread takes the same verdict (host/chief-notices.ts).
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
+import type { ModelSelection } from "../shared/wire.ts";
+import type { BackupRefusal } from "./host/limit-takeover.ts";
 import type { ServerText } from "../shared/server-text.ts";
 import { trialCreditKind } from "../shared/trial-credit.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
@@ -33,8 +35,12 @@ export interface RoutineFailureFacts {
   limitResetsAt?: number;
   /** A usage limit refused it (the runtime error's `limit`). */
   limit?: "engine" | "model" | "credits";
+  /** Sibling model IDs sharing the refused allowance, when the engine reported them. */
+  limitModels?: string[];
   /** A backup engine takes over from one whose usage limit refused the run, or that is signed out. */
   backupReady?: boolean;
+  backupAttempt?: { failed: ModelSelection; target: ModelSelection; scope: BackupRefusal["scope"]; driverKind?: string; payPerUse?: true; models?: string[] };
+  refusals?: BackupRefusal[];
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
   text?: ServerText;
@@ -62,11 +68,12 @@ export type RoutineFailureClass =
 
 /** Why a run that ended well fails instead, when more than its words: `partial: false` reads "didn't finish" whatever the
  * bot said; `lendingRefused` marks a run only the owner can fix (server/host/refused-lending.ts). */
-export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true }
+export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true; status?: RoutineRun["businessResult"] }
 
 /** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
  * told goes to the owner alone: telling the Chief would start a paid turn every day. */
-export interface RoutineAlert { detail: string; reminder?: true }
+/** `switchedOff`: the failure switched the routine off, which its owner hears of even for a routine that reports in the brief. */
+export interface RoutineAlert { detail: string; reminder?: true; switchedOff?: true }
 
 /** `failures` counts the runs that failed on the cause since `at`; the first one from about `remindAt` on tells the owner again.
  * `routineBotId`: whose routine it was told for, when that is another bot: its notification setting and its owner decided
@@ -153,8 +160,8 @@ export function retriesTeammateThread(failure: string, facts: RoutineFailureFact
   return classifyRoutineFailure(failure, facts).kind === "retry";
 }
 
-export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
-  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text };
+export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, limitModels, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
+  return { setup, stalled, trialCredit, limitResetsAt, limit, ...(limitModels?.length ? { limitModels: [...limitModels] } : {}), partial, refusedAfterReply, text };
 }
 
 /** Host-local, with its zone: on a Cloud home the host's zone need not be the reader's. */
@@ -177,6 +184,39 @@ function attend(run: RoutineRun, line: RoutineLine): void {
 
 export function roomGoalAwaitsPerson(run: Pick<RoutineRun, "target" | "goalStatus">): boolean {
   return run.target === "room-goal" && (run.goalStatus === "needs-input" || run.goalStatus === "paused");
+}
+
+const MAX_BACKUP_RETRIES = 4;
+
+/** Queues a retry on a backup AI: once when only a boolean readiness is known, or across up to MAX_BACKUP_RETRIES
+ * distinct untried backup targets while the run has produced no output yet. */
+function requeueBackup(run: RoutineRun, cause: "usage_limit" | "failed", failure: string, now: number, facts: RoutineFailureFacts): boolean {
+  if (run.target !== "bot") return false;
+  const { backupAttempt: attempt, refusals } = facts;
+  const same = (a: ModelSelection, b: ModelSelection) => a.instanceId === b.instanceId && a.model === b.model;
+  const matches = (refusal: BackupRefusal, pick: ModelSelection) => same(refusal.selection, pick)
+    || (refusal.selection.instanceId === pick.instanceId && refusal.models?.includes(pick.model) === true);
+  const entry: BackupRefusal | undefined = attempt ? {
+    selection: attempt.failed, scope: attempt.scope,
+    ...(attempt.driverKind ? { driverKind: attempt.driverKind } : {}),
+    ...(attempt.payPerUse ? { payPerUse: true as const } : {}),
+    ...(attempt.models?.length ? { models: [...attempt.models] } : {}),
+  } : undefined;
+  if (attempt && (same(attempt.failed, attempt.target)
+    || (attempt.failed.instanceId === attempt.target.instanceId && attempt.models?.includes(attempt.target.model) === true)
+    || refusals?.some((refusal) => matches(refusal, attempt.failed) || matches(refusal, attempt.target)))) return false;
+  if (run.retried === undefined) {
+    const queued = requeueOnce(run, cause, failure, now, now + ROUTINE_RETRY_MS);
+    if (queued && entry) refusals?.push(entry);
+    return queued;
+  }
+  if (!entry || !refusals?.length || refusals.length >= MAX_BACKUP_RETRIES || run.output) return false;
+  refusals.push(entry);
+  run.status = "queued";
+  run.retried = cause;
+  run.retryAt = now + ROUTINE_RETRY_MS;
+  delete run.error;
+  return true;
 }
 
 /** Queues the run's one second start; false when it already had it or is not a bot's run. */
@@ -285,12 +325,12 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   }
   if (verdict.kind === "retry") return requeueOnce(run, verdict.cause, failure, now) ? { queued: true } : failed(again);
   if (verdict.kind === "final") return failed(again);
-  if (verdict.cause === "usage_limit" && facts.backupReady && requeueOnce(run, "usage_limit", failure, now, now + ROUTINE_RETRY_MS)) {
+  if (verdict.cause === "usage_limit" && facts.backupReady && requeueBackup(run, "usage_limit", failure, now, facts)) {
     attend(run, codedLine("attention", "routines.server.backupAi"));
     return { queued: true };
   }
   // A signed-out AI's run starts again on the backup the person chose; its start there says once that it needs signing in.
-  if (verdict.cause === "signed_out" && facts.backupReady && requeueOnce(run, "failed", failure, now, now + ROUTINE_RETRY_MS)) {
+  if (verdict.cause === "signed_out" && facts.backupReady && requeueBackup(run, "failed", failure, now, facts)) {
     attend(run, codedLine("attention", "routines.server.backupSignedOut"));
     return { queued: true };
   }

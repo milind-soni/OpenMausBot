@@ -22,6 +22,8 @@ export type CoordinateBotsCall = {
   doneWhen?: string;
   title?: string;
   projectId?: string;
+  /** The model chosen for a new teammate thread by this call (coordinate_bots thread "new"). */
+  modelSelection?: ModelSelection;
   /** The assignment whose question the message answers, instead of new work. */
   answers?: string;
   amend?: true;
@@ -45,6 +47,7 @@ export type { LegacyThreadResolver };
 export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
 export interface HandoffView {
+  routineRunId?: string;
   id: string;
   rootId: string;
   parentId?: string;
@@ -57,6 +60,8 @@ export interface HandoffView {
   requestBatchKey?: string;
   /** Its reply only acknowledged (runtime/status-reply.ts). */
   statusOnly?: boolean;
+  /** The person spoke directly in this child's conversation since it started: root requester stays quiet on settlement. */
+  humanIntervened?: boolean;
   status: HandoffStatus;
   result: string;
   reported: boolean;
@@ -140,6 +145,8 @@ export interface HandoffOptions {
   doneWhen?: string;
   /** The target is a new thread of the requester's own bot (start_thread with report_back). */
   ownThread?: boolean;
+  /** Whether the thread a sibling opened was made for a different choice than this send, so it is not the same work. */
+  otherChoice?: (threadId: string) => boolean;
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;
@@ -196,6 +203,8 @@ export interface CoordinatorHost {
   outward?(node: HandoffView): string[];
   /** The node's bot lives in a place that cannot be reached now: its queued work waits without a clock (runtime `away`). */
   away?(node: HandoffView): boolean;
+  /** True when the person spoke directly in `child`'s own conversation since it started. */
+  humanInChild?(child: HandoffView, parent?: HandoffView): boolean;
   /** Whether `joiner`'s requester may read the answer `first` gives its own (the same people see both conversations),
    * so the same request from two teammates is answered once. Absent: never. */
   shareAnswer?(first: HandoffView, joiner: HandoffView): boolean;

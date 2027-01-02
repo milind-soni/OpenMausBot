@@ -127,15 +127,53 @@ function stripTeammateReports(text: string): string {
   return out.join("");
 }
 
+/** Drops leading and trailing blank lines in linear time while keeping indentation and trailing spaces on content lines. */
+export function trimBlankLines(text: string): string {
+  let start = 0;
+  let lineStart = 0;
+  let found = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9) continue;
+    if (code === 13 || code === 10) {
+      if (code === 13 && text.charCodeAt(i + 1) === 10) i++;
+      lineStart = i + 1;
+      continue;
+    }
+    start = lineStart;
+    found = true;
+    break;
+  }
+  if (!found) return "";
+
+  let end = text.length;
+  let lineEnd = text.length;
+  for (let i = text.length - 1; i >= start; i--) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9) continue;
+    if (code === 13 || code === 10) {
+      if (code === 10 && i > start && text.charCodeAt(i - 1) === 13) i--;
+      lineEnd = i;
+      continue;
+    }
+    end = lineEnd;
+    break;
+  }
+  return text.slice(start, end);
+}
+
 /** Strips leaked harness system messages and prompt injection preambles from text. */
-export function stripLeakedSystemHarnessMessages(text: string | null | undefined): string {
+export function stripLeakedSystemHarnessMessages(
+  text: string | null | undefined,
+  options?: { preserveIndentation?: boolean },
+): string {
   if (!text || typeof text !== "string") return "";
   let result = stripSystemTagBlocks(text);
   result = result.replace(PREAMBLE_REGEX, "");
   result = result.replace(ORPHANED_TAG_REGEX, "");
   result = stripDigests(result);
   result = stripTeammateReports(result);
-  return result.trim();
+  return options?.preserveIndentation ? trimBlankLines(result) : result.trim();
 }
 
 /** Returns true if the message text consists entirely of leaked system harness messages. */

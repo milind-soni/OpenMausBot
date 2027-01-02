@@ -73,6 +73,14 @@ describe("liveContextBreakdown", () => {
     expect(asked).toEqual([{ detail: "summary" }]);
   });
 
+  it("only queries the session for the model that ran the last turn", async () => {
+    const { session: live, asked } = session(async () => answer);
+    const previous = { ...live, lastTurnModel: "sonnet" };
+    await expect(liveContextBreakdown(previous, undefined, "opus")).resolves.toBeNull();
+    expect(asked).toEqual([]);
+    await expect(liveContextBreakdown(previous, undefined, "sonnet")).resolves.toEqual(breakdown);
+  });
+
   it("has no breakdown from a CLI that does not know the request", async () => {
     const { session: live } = session(async () => { throw new Error("Unsupported control request subtype: get_context_usage"); });
     await expect(liveContextBreakdown(live)).resolves.toBeNull();

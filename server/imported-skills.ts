@@ -14,13 +14,14 @@ import {
   readSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import path, { dirname, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 
 import { rankSkills } from "../shared/skill-fit.ts";
 import { disableModelInvocationFromSkillMd, isSkillName } from "../shared/skill-md.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { currentDisabledEngines, isEngineDisabled, isSetupSourceDisabled } from "./disabled-engines.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, type SkillListing } from "./skills.ts";
 
@@ -107,6 +108,7 @@ function writeRemoved(botId: string, removed: readonly string[]): void {
  * source is only asked whether its SKILL.md is a file; it is never read. */
 export function sourceFolderGone(entry: ImportedSkillEntry): boolean {
   if (!entry.origin) return true;
+  if (isSetupSourceDisabled(entry.source, currentDisabledEngines())) return false;
   // A workspace moved to another computer (a Cloud) never had the folder it was read from: that proves nothing gone.
   try {
     if (!statSync(entry.root).isDirectory()) return false;
@@ -518,7 +520,7 @@ export function nativeSkillFolders(
   engine: SkillTurnEngine | undefined,
   options: { claudeUserSkills: boolean; codexUserSkills?: boolean; home?: string; env?: Record<string, string | undefined> },
 ): string[] {
-  if (!engine) return [];
+  if (!engine || isEngineDisabled(engine.driverKind, undefined, options.env)) return [];
   const env = { ...(options.env ?? process.env), ...engine.environment };
   const absolute = (value: string | undefined) => (value && isAbsolute(value) ? value : null);
   const home = absolute(engine.environment?.HOME) ?? options.home ?? homedir();
@@ -610,20 +612,135 @@ function linkDirectory(root: string, relative: string, create: boolean): string 
   return at;
 }
 
-/** The link text only, never followed. */
-function linksToImported(link: string, name: string, base = dirname(link)): boolean {
+function stripExtendedPrefix(value: string, win32: boolean): string {
+  if (!win32) return value;
+  if (/^\\\\\?\\unc\\/i.test(value)) return `\\\\${value.slice(8)}`;
+  return value.startsWith("\\\\?\\") ? value.slice(4) : value;
+}
+
+function isDriveRelative(value: string, win32: boolean): boolean {
+  return win32 && /^[a-z]:(?![\\/])/i.test(value);
+}
+
+function resolveExistingDir(
+  dir: string,
+  realpath: (p: string) => string,
+  isDirectory: (p: string) => boolean,
+  pathOps: typeof path,
+  win32: boolean,
+): string | null {
+  const cleaned = stripExtendedPrefix(dir, win32);
+  if (!cleaned || isDriveRelative(cleaned, win32)) return null;
+  const resolved = pathOps.resolve(cleaned);
+  const tail: string[] = [];
+  let cur = resolved;
+  for (;;) {
+    try {
+      const real = stripExtendedPrefix(realpath(cur), win32);
+      if (!isDirectory(real)) return null;
+      return tail.length ? pathOps.join(real, ...tail.reverse()) : real;
+    } catch {
+      const next = pathOps.dirname(cur);
+      if (next === cur) return resolved;
+      tail.push(pathOps.basename(cur));
+      cur = next;
+    }
+  }
+}
+
+/** Resolves a skill link target physically through existing parent directories without collapsing `..` across symlinks
+ * or following the leaf itself. */
+export function resolveSkillTargetPath(
+  target: string,
+  base?: string,
+  options: { realpath?: (p: string) => string; isDirectory?: (p: string) => boolean; pathOps?: typeof path; win32?: boolean } = {},
+): string | null {
+  const realpath = options.realpath ?? realpathSync.native;
+  const isDirectory = options.isDirectory ?? ((p: string) => statSync(p).isDirectory());
+  const pathOps = options.pathOps ?? path;
+  const win32 = options.win32 ?? process.platform === "win32";
+  const cleaned = stripExtendedPrefix(target, win32);
+  if (!cleaned || isDriveRelative(cleaned, win32)) return null;
+
+  let cur: string;
+  let rest: string;
+  if (pathOps.isAbsolute(cleaned)) {
+    const { root } = pathOps.parse(cleaned);
+    if (win32 && (root === "\\" || root === "/")) {
+      const resolvedBase = resolveExistingDir(base ?? process.cwd(), realpath, isDirectory, pathOps, win32);
+      if (!resolvedBase) return null;
+      cur = pathOps.parse(resolvedBase).root;
+    } else {
+      cur = root;
+    }
+    try { cur = stripExtendedPrefix(realpath(cur), win32); } catch {}
+    rest = cleaned.slice(root.length);
+  } else {
+    const resolvedBase = resolveExistingDir(base ?? process.cwd(), realpath, isDirectory, pathOps, win32);
+    if (!resolvedBase) return null;
+    cur = resolvedBase;
+    rest = cleaned;
+  }
+
+  const parts = rest.split(win32 ? /[\\/]+/ : /\/+/).filter(Boolean);
+  while (parts.length > 1 && parts[parts.length - 1] === ".") parts.pop();
+  if (parts.length === 0) return win32 ? cur.toLowerCase() : cur;
+
+  let missing = 0;
+  for (const seg of parts.slice(0, -1)) {
+    if (seg === ".") continue;
+    if (seg === "..") {
+      if (missing > 0) return null;
+      cur = pathOps.dirname(cur);
+      continue;
+    }
+    cur = pathOps.join(cur, seg);
+    if (missing === 0) {
+      try {
+        cur = stripExtendedPrefix(realpath(cur), win32);
+      } catch {
+        missing = 1;
+        continue;
+      }
+      try {
+        if (!isDirectory(cur)) return null;
+      } catch {
+        missing = 1;
+      }
+    } else {
+      missing += 1;
+    }
+  }
+
+  const leaf = parts[parts.length - 1]!;
+  if (leaf === "..") {
+    if (missing > 0) return null;
+    cur = pathOps.dirname(cur);
+  } else if (leaf !== ".") {
+    cur = pathOps.join(cur, leaf);
+  }
+  const normalized = stripExtendedPrefix(cur, win32);
+  return win32 ? normalized.toLowerCase() : normalized;
+}
+
+/** The link text only, never followed. Returns the resolved target if it points into a managed skills store. */
+function managedSkillLinkTarget(link: string, name: string, base = dirname(link), dataDir: string = DATA_DIR): string | null {
   try {
-    if (!lstatSync(link).isSymbolicLink()) return false;
-    return comparable(resolve(base, readlinkSync(link).replace(/^\\\\\?\\/, ""))) === comparable(join(IMPORTED_SKILLS_DIR, name));
+    if (!lstatSync(link).isSymbolicLink()) return null;
+    const target = resolveSkillTargetPath(readlinkSync(link), base);
+    if (!target) return null;
+    const roots = [IMPORTED_SKILLS_DIR, join(dataDir, "workspace-skills", "skills")];
+    if (dataDir !== DATA_DIR) roots.push(join(dataDir, "imported-skills"));
+    return roots.some((root) => target === resolveSkillTargetPath(join(root, name))) ? target : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /** Moved aside before it is deleted: a bot can put something else under the name meanwhile, never make the moved entry
  * something else. */
-function removeLink(botId: string, link: string, name: string): void {
-  const aside = join(DATA_DIR, "skill-state", botId, "link-removal");
+function removeLink(botId: string, link: string, name: string, dataDir: string = DATA_DIR): void {
+  const aside = join(dataDir, "skill-state", botId, "link-removal");
   try {
     mkdirSync(aside, { recursive: true, mode: 0o700 });
   } catch {
@@ -635,7 +752,7 @@ function removeLink(botId: string, link: string, name: string): void {
   } catch {
     return;
   }
-  if (linksToImported(moved, name, dirname(link))) {
+  if (managedSkillLinkTarget(moved, name, dirname(link), dataDir)) {
     try {
       unlinkSync(moved);
       return;
@@ -646,9 +763,14 @@ function removeLink(botId: string, link: string, name: string): void {
   } catch {}
 }
 
-/** Links `skills` into a task folder's native skill folders and removes the imported links it no longer wants. A name
- * the bot's own skill (or anything else) holds is left alone. */
-export function syncImportedSkillLinks(botId: string, folder: string, skills: readonly ImportedSkillView[]): void {
+/** Links `skills` into a task folder's native skill folders and removes or replaces managed links it no longer wants. A
+ * name the bot's own skill (or anything else) holds is left alone. */
+export function syncImportedSkillLinks(
+  botId: string,
+  folder: string,
+  skills: readonly ImportedSkillView[],
+  dataDir: string = DATA_DIR,
+): void {
   for (const relative of NATIVE_SKILL_DIRS) {
     const dir = linkDirectory(folder, relative, skills.length > 0);
     if (!dir) continue;
@@ -659,9 +781,11 @@ export function syncImportedSkillLinks(botId: string, folder: string, skills: re
     } catch {}
     for (const name of names) {
       const link = join(dir, name);
-      if (!linksToImported(link, name)) continue;
-      if (wanted.has(name)) wanted.delete(name);
-      else removeLink(botId, link, name);
+      const current = managedSkillLinkTarget(link, name, dir, dataDir);
+      if (!current) continue;
+      const desired = wanted.get(name);
+      if (desired && current === resolveSkillTargetPath(desired)) wanted.delete(name);
+      else removeLink(botId, link, name, dataDir);
     }
     for (const [name, target] of wanted) {
       const link = join(dir, name);

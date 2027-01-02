@@ -1,76 +1,35 @@
 // Paused Skill Burger runs, one small file each, found by the run's id. Security invariant: a resume is taken once (the
 // file is moved aside before the run goes on, so two resumes of one pause never both run its side effects), only by the
 // bot that started it, and only within a day (a week for a run stopped at a failed step, so it can still go on from there).
-import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
-
-import { writeFileAtomic } from "../atomic.ts";
+import { createRunStore, type LeaseOptions } from "./run-lease.ts";
 import type { RunState } from "./runner.ts";
 
 export const RUN_STATE_TTL_MS = 24 * 60 * 60_000;
 export const FAILED_RUN_TTL_MS = 7 * RUN_STATE_TTL_MS;
-const ttl = (state: RunState | null) => (state?.waiting?.type === "failed" ? FAILED_RUN_TTL_MS : RUN_STATE_TTL_MS);
-const ID = /^[0-9a-f-]{36}$/;
 
-export function createRunStates(dir: string, now: () => number = Date.now) {
-  const file = (id: string) => join(dir, `${id}.json`);
-  const read = (path: string): RunState | null => {
-    try { return JSON.parse(readFileSync(path, "utf8")) as RunState; } catch { return null; }
-  };
-  const sweep = () => {
-    try {
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (name === "history.json") continue;
-        const age = now() - statSync(path).mtimeMs;
-        if (age > RUN_STATE_TTL_MS && age > ttl(read(path))) rmSync(path, { force: true });
-      }
-    } catch {
-      // Nothing saved yet.
-    }
-  };
-  return {
-    save(state: RunState): void {
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileAtomic(file(state.id), JSON.stringify(state), { mode: 0o600 });
-      sweep();
+export function createRunStates(dir: string, now: () => number = Date.now, options: LeaseOptions = {}) {
+  const { waiting, ...store } = createRunStore<RunState>(dir, now, options, {
+    extension: "json",
+    encode: (state) => JSON.stringify(state),
+    decode(bytes) {
+      const state = JSON.parse(bytes.toString("utf8")) as RunState | null;
+      if (!state?.waiting || !state.args || !state.results || !Array.isArray(state.workflow?.steps)) return null;
+      if (state.delegation && !Array.isArray(state.delegation.requests)) return null;
+      return state;
     },
-    /** The newest run in `threadId` paused on the teammates' replies to `handoffs`, if any: the turn those replies resume
-     * is pointed back into it. A run waiting on other hand-offs, or abandoned, is never named. */
+    minTtl: RUN_STATE_TTL_MS,
+    ttl: (state) => state.waiting?.type === "failed" ? FAILED_RUN_TTL_MS : RUN_STATE_TTL_MS,
+  });
+  return {
+    ...store,
     waitingIn(threadId: string, handoffs: readonly string[]): RunState | null {
       let newest: RunState | null = null;
-      try {
-        for (const name of readdirSync(dir)) {
-          if (!name.endsWith(".json") || name === "history.json") continue;
-          try {
-            const seen = JSON.parse(readFileSync(join(dir, name), "utf8")) as RunState;
-            const ours = seen.delegation?.requests.some((request) => handoffs.includes(request.requestId));
-            if (seen.threadId === threadId && seen.waiting?.type === "teammates" && ours && now() - seen.createdAt <= RUN_STATE_TTL_MS && (!newest || seen.createdAt > newest.createdAt)) newest = seen;
-          } catch {
-            // Not a run's file.
-          }
-        }
-      } catch {
-        // Nothing saved yet.
+      for (const seen of waiting()) {
+        if (seen.threadId !== threadId || seen.waiting?.type !== "teammates") continue;
+        if (!seen.delegation?.requests.some((request) => handoffs.includes(request?.requestId))) continue;
+        if (!newest || seen.createdAt > newest.createdAt) newest = seen;
       }
       return newest;
-    },
-    /** The paused run, taken so nobody else can resume it; null when it is gone, too old, or another bot's. */
-    take(id: string, botId: string): RunState | null {
-      if (!ID.test(id)) return null;
-      const seen = read(file(id));
-      if (!seen || seen.botId !== botId || now() - seen.createdAt > ttl(seen)) return null;
-      const taken = `${file(id)}.taken-${now()}`;
-      try {
-        renameSync(file(id), taken);
-      } catch {
-        return null;
-      }
-      try {
-        return read(taken);
-      } finally {
-        rmSync(taken, { force: true });
-      }
     },
   };
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import englishCatalog from "../src/locales/en.json" with { type: "json" };
 import {
   browserIsThePlace,
+  browserMissingNote,
   chosenPin,
   cloudPlaceRefusal,
   computerSelectionPrompt,
@@ -228,6 +229,36 @@ describe("resolveSurface", () => {
   });
 });
 
+describe("browserMissingNote", () => {
+  const missing = { kind: "unavailable", reason: "agent-browser is not installed on this machine yet", installable: true } as const;
+
+  it("says what the browser is missing, and leaves installing it to the person", () => {
+    expect(browserMissingNote(missing)).toBe(" Your built-in browser is not installed. If a task needs it, first tell the person: Bot's screen → Browser → “Install the browser”.");
+    expect(browserMissingNote({ ...missing, installing: true })).toContain("still being installed");
+    const unsupported = browserMissingNote({ kind: "unavailable", reason: "agent-browser publishes no build for linux-riscv64", installable: false });
+    expect(unsupported).toContain("not available here (agent-browser publishes no build for linux-riscv64)");
+    expect(unsupported).not.toContain("Install the browser");
+    expect(browserMissingNote({ kind: "engine" })).toBe("");
+    expect(browserMissingNote({ kind: "engine" }, false, () => missing)).toBe(browserMissingNote(missing));
+    expect(browserMissingNote(missing, true)).toBe("");
+  });
+
+  it("names the screen control as the app does", () => {
+    expect(browserMissingNote(missing)).toContain(`“${englishCatalog["browser.panel.installEngine"]}”`);
+  });
+
+  it("is told only on a turn with no screen that can open a page", () => {
+    const browserMissing = browserMissingNote(missing);
+    for (const canSelect of [true, false]) {
+      const text = surfacePrompt({ computer: null, browser: false }, { canSelect, browserMissing });
+      expect(text).toBe(surfacePrompt({ computer: null, browser: false }, { canSelect }) + browserMissing);
+    }
+    for (const mounted of [{ computer: null, browser: true }, { computer: "vm", browser: false }, { computer: "local", browser: true }] as const) {
+      expect(surfacePrompt(mounted, { browserMissing })).toBe(surfacePrompt(mounted));
+    }
+  });
+});
+
 describe("surfacePrompt", () => {
   it("names both surfaces and splits the work when both are mounted", () => {
     const text = surfacePrompt({ computer: "cloud", browser: true });
@@ -280,7 +311,8 @@ describe("surfacePrompt", () => {
     const beside = surfacePrompt({ computer: "local", browser: true });
     expect(beside).toMatch(/Web tasks → the built-in browser/);
     expect(beside).toContain("This computer is the person's own: their screen, their apps and the browsers they are signed in to.");
-    expect(beside).toContain("use, in this order: a connected app that does it, your built-in browser, a cloud computer if select_computer offers one.");
+    expect(beside).toContain("For web work, use a connected app that does it first.");
+    expect(beside).toContain("When browser work is allowed and the user has not configured a browser workflow, try your built-in browser, then a cloud computer if select_computer offers one.");
     expect(beside).toContain("Use their own browser or screen only when the task needs their own signed-in session and nothing else works.");
     expect(beside).toContain("OpenMausBot asks them once whether you may, at every approval level except Full access");
     expect(beside).toContain("never mention DevTools, CDP, debugging ports, profiles, grants, binding, attaching, endpoints or drivers");
@@ -310,6 +342,17 @@ describe("surfacePrompt", () => {
     expect(surfacePrompt({ computer: "cloud", browser: false }, { pinned: "cloud" }))
       .toContain("This conversation is pinned to the cloud computer; changing places requires");
     expect(surfacePrompt({ computer: null, browser: false }, { note: " NOTE." })).toBe(" NOTE.");
+  });
+
+  it.each([null, "local", "vm", "cloud"] as const)("honors a browser workflow within the selected surface beside %s", (computer) => {
+    const text = surfacePrompt({ computer, browser: true }, { pinned: "browser" });
+    expect(text).toContain("explicitly configured browser workflow and fallback order");
+    expect(text).toContain("only available tools allowed on the selected surface");
+    expect(text).toContain("By default, use OpenMausBot's mounted browser/computer tools first");
+    expect(text).toContain("use it before any browser or screen");
+    expect(text).toContain("verify its result before claiming success");
+    expect(text).toContain("a shell-launched browser");
+    expect(surfacePrompt({ computer, browser: false })).not.toContain("browser workflow");
   });
 
   it.each(["local", "vm", "cloud", "browser"] as const)("requires observed results on the actual %s tools", (place) => {

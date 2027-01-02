@@ -15,6 +15,15 @@ describe("the feed's threads", () => {
     expect(feedThreads(tasks, summaries, true).map((thread) => thread.task.threadId)).toEqual(["old", "put-away", "new"]);
   });
 
+  it("keeps a pinned title-only thread in the room feed after it is read", () => {
+    const summaries = [{ ...summary("plan", 2), first: null }];
+    const plan = task("plan", { pinned: true, unread: false });
+    expect(feedThreads([plan], summaries)).toMatchObject([{ task: plan, unsaid: true }]);
+    expect(feedThreads([{ ...plan, pinned: undefined }], summaries)).toEqual([]);
+    expect(feedThreads([{ ...plan, archivedAt: 0 }], summaries)).toEqual([]);
+    expect(feedThreads([plan], summaries, false, true)).toEqual([]);
+  });
+
   it("keeps an unread room thread reachable when it has no first line", () => {
     const empty = { ...summary("hidden", 2), first: null };
     const hidden = task("hidden", { unread: true });

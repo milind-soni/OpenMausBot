@@ -19,8 +19,8 @@ export interface FakeCatalogService {
   totals: boolean;
   /** Every request answers HTTP 503. */
   down: boolean;
-  connected: Record<string, { connected: boolean; status: string }>;
-  /** What the connected list says of itself; unset, it says nothing, as an older service does. */
+  connected: Record<string, { connected: boolean; status: string; accounts?: Array<{ id: string; alias?: string; status: string }> }>;
+  /** What the connected list and a status answer say of themselves; unset, they say nothing, as an older service does. */
   inventoryComplete?: boolean;
   /** How a takeover of another user's connected apps is answered; "lost" drops the connection after the request arrived. */
   adoption: "shared" | "has_connections" | "refused" | "garbled" | "failed" | "lost";
@@ -72,12 +72,11 @@ export async function startFakeCatalogService(): Promise<FakeCatalogService> {
         ...(page < fake.pages.length ? { next_cursor: `p${page + 1}` } : {}),
       }));
     }
-    if (url.pathname === "/v1/connectors/connected") {
-      return res.end(JSON.stringify({ services: fake.connected, ...(fake.inventoryComplete === undefined ? {} : { complete: fake.inventoryComplete }) }));
-    }
+    const complete = fake.inventoryComplete === undefined ? {} : { complete: fake.inventoryComplete };
+    if (url.pathname === "/v1/connectors/connected") return res.end(JSON.stringify({ services: fake.connected, ...complete }));
     if (url.pathname === "/v1/connectors") {
       const asked = (url.searchParams.get("services") ?? "").split(",").filter(Boolean);
-      return res.end(JSON.stringify({ services: Object.fromEntries(asked.map((slug) => [slug, fake.connected[slug] ?? { connected: false, status: "not_connected" }])) }));
+      return res.end(JSON.stringify({ services: Object.fromEntries(asked.map((slug) => [slug, fake.connected[slug] ?? { connected: false, status: "not_connected" }])), ...complete }));
     }
     if (req.method === "POST" && url.pathname.endsWith("/authorize")) return res.end(JSON.stringify({ url: "https://connect.composio.dev/fake" }));
     if (req.method === "POST" && url.pathname === "/v1/installation/adopt") {

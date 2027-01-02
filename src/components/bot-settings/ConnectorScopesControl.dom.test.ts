@@ -39,7 +39,7 @@ describe("ConnectorScopesControl access level", () => {
 });
 
 describe("ConnectorScopesControl accounts", () => {
-  const accounts = { gmail: [{ id: "ca_work", alias: "work", status: "ACTIVE" }, { id: "ca_home", alias: "home", status: "ACTIVE" }] };
+  const accounts = { gmail: [{ id: "ca_work", alias: "work", status: "ACTIVE" }, { id: "ca_home", name: "home", status: "ACTIVE" }] };
   const render = (scopes: Parameters<typeof ConnectorScopesControl>[0]["scopes"], onChange: (next: unknown) => void) =>
     flushSync(() => root.render(createElement(ConnectorScopesControl, { connectedSlugs: ["gmail"], accounts, scopes, onChange })));
   const box = (alias: string) => [...host.querySelectorAll("label")].find((label) => label.textContent === alias)!.querySelector("input")!;
@@ -48,9 +48,15 @@ describe("ConnectorScopesControl accounts", () => {
     const changes: unknown[] = [];
     render({ apps: { gmail: "read" }, accounts: { gmail: ["ca_work"] } }, (next) => changes.push(next));
     expect(box("work").checked).toBe(true);
-    expect(box("home").checked).toBe(false);
-    flushSync(() => box("home").click());
+    expect(box("home (ca_home)").checked).toBe(false);
+    flushSync(() => box("home (ca_home)").click());
     expect(changes).toEqual([{ apps: { gmail: "read" }, accounts: { gmail: ["ca_work", "ca_home"] } }]);
+  });
+
+  it("tells two sign-ins of one address apart, and says which account doesn't work", () => {
+    const gmail = [{ id: "ca_1", name: "ada@example.com", status: "EXPIRED" }, { id: "ca_2", name: "ada@example.com", status: "ACTIVE" }];
+    flushSync(() => root.render(createElement(ConnectorScopesControl, { connectedSlugs: ["gmail"], accounts: { gmail }, scopes: { apps: { gmail: "read" } }, onChange: () => {} })));
+    expect([...host.querySelectorAll("label")].map((label) => label.textContent)).toEqual(["ada@example.com (ca_1) · expired", "ada@example.com (ca_2)"]);
   });
 
   it("starts a limit from every connected account when one is unticked", () => {

@@ -260,6 +260,8 @@ function desktopCapabilities({
     windowChrome:
       isMac ? "mac-inset" : hostPlatform === "win32" && frame ? "win-caption" : "native",
     windowFrame: frame !== false,
+    // This computer's page can open a chat in a window of its own (chat-popout-windows.mjs); a remote server's page cannot.
+    chatWindows: !remote,
     screenPreview,
     dictation,
     localComputer,
