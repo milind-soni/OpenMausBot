@@ -55,8 +55,9 @@ The bundled `script-burgers` skill teaches bots the API, and `run_workflow`'s de
 - **The bot checks back.** Nothing wakes the bot when a job ends, so it is handed a `job` step: check again with
   `resume`, or tell the person and stop. When an ask is open too, the bot gets the ask first, and its response answers
   only that ask.
-- **The saved run is the lock.** It is saved before every check and taken back before going on, so a cancelled turn
-  or a check the computer doesn't answer leaves the run resumable, and two resumes never both go on.
+- **One caller checks the jobs.** A resume keeps the same file lease through every check. Cancellation during a check
+  releases the pause. After a crash, a restart can recover the latest sealed checkpoint without starting a job again.
+  A step interrupted before its result was recorded replays as a failure so the program can handle the uncertainty.
 - **How it ended, kept on disk.** The command runs in its own shell under `$HOME/.skill-burger-jobs/<run>-<call>`,
   which keeps its exit code and output. The computer's disk outlives it sleeping and forgetting the process, so when
   `exec_status` says lost or unknown, that folder is read instead. No exit code there means the job really was lost.
