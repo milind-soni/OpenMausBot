@@ -384,6 +384,23 @@ describe("a person and the bot sharing one browser", () => {
     expect(text(refused)).toContain("agent_browser_eval is refused here for now");
   });
 
+  it("keeps refusing eval after a same-document URL change while the filled password is still in the page", async () => {
+    const { service, call, text, target, backend } = setup();
+    await call("agent_browser_open", { url: "https://example.com/form" });
+    const page = service.profile(target).active()!.page;
+    const login = service.loginDeps(target);
+    const document = login.document?.() ?? null;
+    expect(document).toBe(page.lifecycle.loaderId);
+    await service.withSecretInput(target, async () => ({ ok: true, text: "filled", held: { url: page.url(), ms: 60_000, ...(document ? { document } : {}) } }));
+    // history.pushState("/step-2") changes the address of the same document: the filled fields stay on the page.
+    const session = backend.chrome.sent.find((sent) => sent.sessionId?.startsWith("S") && sent.sessionId.endsWith(`-${page.targetId}`))!.sessionId!;
+    backend.chrome.event("Page.navigatedWithinDocument", { frameId: page.targetId, url: "https://example.com/step-2" }, session);
+    await vi.waitFor(() => expect(page.url()).toBe("https://example.com/step-2"));
+    const refused = await call("agent_browser_eval", { expression: "1" });
+    expect(refused.isError).toBe(true);
+    expect(text(refused)).toContain("agent_browser_eval is refused here for now");
+  });
+
   it("keeps login evaluation on the original tab when another tab comes to the front", async () => {
     const { service, call, target } = setup();
     await call("agent_browser_open", { url: "https://example.com/form" });

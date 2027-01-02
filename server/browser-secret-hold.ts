@@ -8,9 +8,13 @@ export interface SecretHold {
   tab?: string;
   /** An embedded document can survive a change in the tab's displayed URL. */
   wholeTab?: boolean;
+  /** The document (the Chrome driver's loader id) the secret was typed into. With it the hold follows that document
+   * rather than the address: a same-document URL change (pushState, replaceState) keeps refusing, and a new document
+   * ends the hold. */
+  document?: string;
 }
 
-type Hold = { url: string; until: number; clears: boolean; tab: string | null; wholeTab?: boolean; timer?: NodeJS.Timeout };
+type Hold = { url: string; until: number; clears: boolean; tab: string | null; wholeTab?: boolean; document?: string; timer?: NodeJS.Timeout };
 
 export const SECRET_ON_PAGE = "A saved password was just filled on this page, so agent_browser_eval is refused here for now. Submit the form or open another page first; to read this page, use agent_browser_snapshot or agent_browser_get_text.";
 const CLEAR_RETRY_MS = 1_000;
@@ -32,7 +36,7 @@ export class SecretHolds {
 
   hold(session: string, held: SecretHold): void {
     const holds = this.active(session) ?? new Set<Hold>();
-    const hold: Hold = { url: held.url, until: Date.now() + held.ms, clears: Boolean(held.clear), tab: held.tab ?? null, wholeTab: held.wholeTab };
+    const hold: Hold = { url: held.url, until: Date.now() + held.ms, clears: Boolean(held.clear), tab: held.tab ?? null, wholeTab: held.wholeTab, ...(held.document !== undefined ? { document: held.document } : {}) };
     this.holds.set(session, holds.add(hold));
     if (held.clear) this.scheduleClear(session, hold, held.clear, held.ms);
   }
@@ -68,16 +72,21 @@ export class SecretHolds {
     return this.holds.get(session);
   }
 
-  /** Fails closed: a page whose address cannot be read counts as the page that holds the secret. */
-  async refuses(session: string, pageUrl: () => Promise<string>, tab?: string): Promise<boolean> {
+  /** Fails closed: a page whose address or document cannot be read counts as the page that holds the secret. */
+  async refuses(session: string, pageUrl: () => Promise<string>, tab?: string, document?: () => string | null): Promise<boolean> {
     const holds = this.active(session);
     if (!holds) return false;
     let url: string | undefined;
     for (const hold of holds) {
       if (hold.tab !== null && tab !== undefined && tab !== hold.tab) continue;
       if (hold.wholeTab) return true;
-      url ??= await pageUrl();
-      if (!url || url.split("#", 1)[0] === hold.url.split("#", 1)[0]) return true;
+      if (hold.document !== undefined) {
+        const current = document?.() ?? null;
+        if (current === null || current === hold.document) return true;
+      } else {
+        url ??= await pageUrl();
+        if (!url || url.split("#", 1)[0] === hold.url.split("#", 1)[0]) return true;
+      }
       if (!hold.clears && (tab ?? null) === hold.tab) this.remove(session, hold);
     }
     return false;

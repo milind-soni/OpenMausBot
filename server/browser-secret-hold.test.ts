@@ -8,6 +8,24 @@ afterEach(() => { vi.useRealTimers(); });
 const at = (url: string) => async () => url;
 
 describe("a secret held on a page", () => {
+  it("follows the document the secret was typed into, not the address: a same-document URL change keeps refusing", async () => {
+    const holds = new SecretHolds(async () => true);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, document: "L1" });
+    // The page calls history.pushState("/step-2"): same document, still with the filled password in its form.
+    expect(await holds.refuses("s", at("https://example.com/step-2"), "T1", () => "L1")).toBe(true);
+    // A new document (a real navigation) replaced it: the filled fields are gone, so eval may run again.
+    expect(await holds.refuses("s", at("https://example.com/elsewhere"), "T1", () => "L2")).toBe(false);
+  });
+
+  it("keeps refusing while the document cannot be identified, and ends a hold that clears only when the clear runs", async () => {
+    const holds = new SecretHolds(async () => true);
+    holds.hold("s", { url: "https://example.com/login", ms: 60_000, document: "L1" });
+    expect(await holds.refuses("s", at("https://example.com/login#again"), "T1", () => null)).toBe(true);
+    const other = new SecretHolds(async () => true);
+    other.hold("s", { url: "https://example.com/login", ms: 60_000, document: "L1", clear: async () => undefined });
+    expect(await other.refuses("s", at("https://example.com/next"), "T1", () => "L2")).toBe(false);
+  });
+
   it("refuses page scripts on that page until the hold ends, and lets them run once the page moved", async () => {
     const holds = new SecretHolds(async () => true);
     holds.hold("s", { url: "https://example.com/login#step", ms: 60_000 });
