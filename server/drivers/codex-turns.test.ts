@@ -185,16 +185,18 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.calls.find((call: { method: string }) => call.method === "thread/resume").params.excludeTurns).toBe(true);
   });
 
-  it("stops a turn still waiting for its MCP servers without starting it", async () => {
+  it.each([["stop", "interrupted"], ["exit", null]] as const)("sends nothing after a %s during the wait for MCP servers", async (end, stopReason) => {
     mkdirSync(NATIVE_DIR, { recursive: true });
+    const threadId = `mcp-${end}`;
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_READY_MS: "600000" } });
-    await fx.instance.adapter.sendTurn({ threadId: "mcp-stop", text: "Fixture", integrations: startupMounts });
+    await fx.instance.adapter.sendTurn({ threadId, text: "Fixture", integrations: startupMounts });
     await fx.recorder.until((event) => event.type === "session.started");
-    await fx.instance.adapter.interruptTurn("mcp-stop");
+    if (end === "stop") await fx.instance.adapter.interruptTurn(threadId);
+    else process.kill(fx.instance.adapter.enginePid!(threadId)!, "SIGKILL");
     await fx.recorder.until((event) => event.type === "turn.completed");
-    expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
-    await flushNativeLog("mcp-stop");
-    const sent = readFileSync(join(NATIVE_DIR, "mcp-stop.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, ...(stopReason ? { stopReason } : {}) });
+    await flushNativeLog(threadId);
+    const sent = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg?.method);
     expect(sent).toContain("thread/start");
     expect(sent).not.toContain("turn/start");
