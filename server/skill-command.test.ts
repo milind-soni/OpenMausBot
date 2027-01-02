@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import type { AppConfig } from "./config.ts";
@@ -10,6 +12,7 @@ import { shareLearnedSkill } from "./skill-share.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { noteTypedSend, typedWords } from "./typed-sends.ts";
 import { workspaceDir } from "./workspace.ts";
+import { addLinkedSkillFolder, installWorkspaceSkillFolder, removeLinkedSkillFolder, workspaceSkillDir, workspaceSkillsForBot } from "./workspace-skills.ts";
 import { blankCode, BUILT_IN_SLASH_COMMANDS, offersSkillCommand, parseSkillCommand, skillCalls, skillMentions } from "../shared/skill-command.ts";
 
 const SKILL = (name: string) =>
@@ -105,6 +108,65 @@ describe("words a person typed", () => {
     expect(libraryHost.turnSettings(mate, "thread", { instanceId: "antigravity", driverKind: "antigravityAgent" }, false)).not.toHaveProperty("skillReadRoots");
     mate.assignedSkills = [];
     expect(libraryHost.turnSettings(mate, "thread", { instanceId: "codex", driverKind: "codex" }, false)).not.toHaveProperty("skillReadRoots");
+  });
+
+  it("names a scoped workspace skill folder for an engine in the bot box, and keeps it off a bot outside that scope", () => {
+    const name = "finder-" + randomUUID().slice(0, 8);
+    const bot = { id: "finder-bot-" + randomUUID().slice(0, 8), name: "Finder", section: "Team" } as BotRecord;
+    const other = { id: "other-bot-" + randomUUID().slice(0, 8), name: "Other", section: "Team" } as BotRecord;
+    const installed = installWorkspaceSkillFolder({
+      source: "local:test",
+      sourceKind: "local",
+      files: [
+        { path: "SKILL.md", content: SKILL(name), executable: false },
+        { path: "LICENSE.txt", content: "MIT\n", executable: false },
+      ],
+      scope: { allBots: false, departments: [], bots: [bot.id] },
+    });
+    expect(installed).not.toHaveProperty("error");
+    const finderHost = createSkillsLibraryHost({
+      store: { bot: (id: string) => (id === bot.id ? bot : other), messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: {} as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    const folder = workspaceSkillDir(name);
+    for (const engine of [{ instanceId: "codex", driverKind: "codex" }, { instanceId: "claude", driverKind: "claudeAgent" }]) {
+      expect(finderHost.turnSettings(bot, "thread", engine, false)).toMatchObject({ skillReadRoots: [folder] });
+    }
+    expect(finderHost.turnSettings(bot, "thread", { instanceId: "antigravity", driverKind: "antigravityAgent" }, false)).not.toHaveProperty("skillReadRoots");
+    expect(finderHost.turnSettings(other, "thread", { instanceId: "codex", driverKind: "codex" }, false)).not.toHaveProperty("skillReadRoots");
+  });
+
+  it("does not mount a linked folder when one scoped entry in it is a bare script", () => {
+    const suffix = randomUUID().slice(0, 8);
+    const bot = { id: "linked-bot-" + suffix, name: "Linked", section: "Team" } as BotRecord;
+    const dir = mkdtempSync(join(tmpdir(), "omb-linked-skills-"));
+    let linkedId: string | undefined;
+    try {
+      writeFileSync(join(dir, "linked-" + suffix + ".py"), "print(123)");
+      writeFileSync(join(dir, "unrelated.txt"), "not a skill");
+      const scope = { allBots: false, departments: [], bots: [bot.id] };
+      const linked = addLinkedSkillFolder(dir, scope);
+      if ("error" in linked) throw new Error(linked.error);
+      linkedId = linked.id;
+      const name = "stored-" + suffix;
+      expect(installWorkspaceSkillFolder({
+        source: "local:test", sourceKind: "local",
+        files: [{ path: "SKILL.md", content: SKILL(name), executable: false }],
+        scope,
+      })).not.toHaveProperty("error");
+      const linkedHost = createSkillsLibraryHost({
+        store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+        cfg: {} as AppConfig,
+        appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+      });
+      expect(workspaceSkillsForBot({ id: bot.id }, new Set()).map((skill) => skill.name)).toContain("linked-" + suffix);
+      const settings = linkedHost.turnSettings(bot, "thread", { instanceId: "claude", driverKind: "claudeAgent" }, false);
+      expect((settings as { skillReadRoots?: string[] }).skillReadRoots).toEqual([workspaceSkillDir(name)]);
+    } finally {
+      if (linkedId) removeLinkedSkillFolder(linkedId);
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("offers only enabled skill files for driver staging", () => {

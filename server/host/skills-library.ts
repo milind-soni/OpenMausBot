@@ -41,7 +41,7 @@ import type { BotRecord, Message, Store } from "../store.ts";
 import { claudeUserSkillsEnabled, codexUserSkillsEnabled, settingsTurnFields } from "../turn-settings.ts";
 import { typedWords } from "../typed-sends.ts";
 import {
-  readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
+  readWorkspaceSkillForBot, toggleWorkspaceSkillForBot, workspaceSkillDir, workspaceSkillListingsForBot, workspaceSkillsForBot, workspaceSkillsPrompt,
   type WorkspaceSkillBot,
 } from "../workspace-skills.ts";
 import { supportsWorkspaceFiles, TASK_WORKSPACES_DIR } from "../workspace.ts";
@@ -201,13 +201,25 @@ export function createSkillsLibraryHost(deps: SkillsLibraryHostDeps) {
       ...importsFor(bot, assigned, instance).map((skill) => skill.file)])];
   };
 
-  /** The folders of the bot's enabled library skills: what turnSkillFiles offers, less its own and imported ones. */
+  /** The folders of the bot's enabled library and workspace skills: the box hides the data folder, so these go back read-only. */
   const skillReadRoots = (bot: BotRecord): { skillReadRoots?: string[] } => {
-    if (!skillsLibraryEnabled(cfg)) return {};
-    const assigned = liveAssigned(bot), library = join(skillsLibraryRoot(), "skills");
-    const names = resolveBotSkills(liveBot(bot), assigned).filter((skill) => skill.enabled).map((skill) => skill.name);
-    const roots = [...enabledSkillFiles(liveBot(bot), names, assigned).values()].map(dirname).filter((folder) => dirname(folder) === library).sort();
-    return roots.length ? { skillReadRoots: roots } : {};
+    const assigned = skillsLibraryEnabled(cfg) ? liveAssigned(bot) : undefined;
+    const resolved = resolveBotSkills(liveBot(bot), assigned);
+    const roots = new Set<string>();
+    if (skillsLibraryEnabled(cfg)) {
+      const library = join(skillsLibraryRoot(), "skills");
+      const names = resolved.filter((skill) => skill.enabled).map((skill) => skill.name);
+      for (const folder of [...enabledSkillFiles(liveBot(bot), names, assigned).values()].map(dirname)) {
+        if (dirname(folder) === library) roots.add(folder);
+      }
+    }
+    // Only skills stored by Skill Finder: a linked folder can be a shared directory (a bare script's folder is its parent),
+    // and mounting that would show the bot everything else in it.
+    for (const skill of workspaceSkillsForBot(wsBot(bot), new Set(resolved.map((skill) => skill.name)))) {
+      if (skill.folder === workspaceSkillDir(skill.name)) roots.add(skill.folder);
+    }
+    const list = [...roots].sort();
+    return list.length ? { skillReadRoots: list } : {};
   };
 
   const engineOf = (instance: TurnInstance | undefined): SkillTurnEngine | undefined => {

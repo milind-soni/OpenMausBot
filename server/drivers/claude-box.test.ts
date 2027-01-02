@@ -234,4 +234,38 @@ describe("a Claude turn in the bot box", () => {
     expect(agents).toMatchObject({ alwaysLoad: true, env: { [DEFER_TOOLS_ENV]: "1" } });
     expect(boxEnvironment(agents.env)[DEFER_TOOLS_ENV], "the box passes the switch to the proxy").toBe("1");
   }, 60_000);
+
+  it.skipIf(process.platform === "win32")("puts the turn's skill folders in the box read-only, so a workspace skill's files can be read", async () => {
+    ensureDirs();
+    chmodSync(FAKE_CLI, 0o755);
+    const scratch = mkdtempSync(join(tmpdir(), "omb-claude-box-skills-"));
+    dirs.push(scratch);
+    const fakeBwrap = join(scratch, "fake-bwrap.sh");
+    writeFileSync(fakeBwrap, `#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done; shift\nexec "$@"\n`);
+    chmodSync(fakeBwrap, 0o755);
+    await botBox.start({
+      dataDir: DATA_DIR, home: homedir(), port: 8799, denyEnv: new Set(), env: {}, log: () => {},
+      detect: () => ({ box: "bwrap", reason: null, tools: { bwrap: fakeBwrap, socat: "/usr/bin/true" } }),
+    });
+    const wrap = vi.spyOn(botBox, "wrap");
+    delete process.env.TMPDIR;
+    instance = await ClaudeDriver.create({ instanceId: "claude-box", displayName: "Claude", environment: {}, enabled: true, config: { cli: FAKE_CLI, permissionMode: "acceptEdits" } });
+    const recorder = recordEvents(instance.adapter);
+    const cwd = join(DATA_DIR, "task-workspaces", "bot-a", "t-boxed-skills");
+    const skill = join(DATA_DIR, "workspace-skills", "skills", "finder-demo");
+    mkdirSync(cwd, { recursive: true });
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "workspace skill");
+    writeFileSync(join(skill, "LICENSE.txt"), "MIT\n");
+
+    await instance.adapter.sendTurn({ threadId: "t-boxed-skills", botId: "bot-a", text: "hi", approvalMode: "full", cwd, skillReadRoots: [skill] });
+    await recorder.until((event) => event.type === "turn.completed", 30_000);
+
+    const boxed = wrap.mock.results.map((result) => result.value as WrappedSpawn | null).find((spawned) => spawned?.plan.botId === "bot-a");
+    expect(boxed, "the engine ran in the box").toBeTruthy();
+    expect(visibleInBox(boxed!.plan, join(skill, "SKILL.md")), "the workspace skill").toBe("ro");
+    expect(visibleInBox(boxed!.plan, join(skill, "LICENSE.txt")), "a companion file beside SKILL.md").toBe("ro");
+    expect(visibleInBox(boxed!.plan, join(DATA_DIR, "workspace-skills", "skills", "other", "SKILL.md")), "another workspace skill").toBe("none");
+    expect(visibleInBox(boxed!.plan, join(DATA_DIR, "messages.db"))).toBe("none");
+  }, 60_000);
 });
