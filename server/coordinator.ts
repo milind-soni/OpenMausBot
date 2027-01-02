@@ -59,6 +59,8 @@ export interface HandoffView {
   requestBatchKey?: string;
   /** Its reply only acknowledged (runtime/status-reply.ts). */
   statusOnly?: boolean;
+  /** The person spoke directly in this child's conversation since it started: root requester stays quiet on settlement. */
+  humanIntervened?: boolean;
   status: HandoffStatus;
   result: string;
   reported: boolean;
@@ -200,6 +202,8 @@ export interface CoordinatorHost {
   outward?(node: HandoffView): string[];
   /** The node's bot lives in a place that cannot be reached now: its queued work waits without a clock (runtime `away`). */
   away?(node: HandoffView): boolean;
+  /** True when the person spoke directly in `child`'s own conversation since it started. */
+  humanInChild?(child: HandoffView, parent?: HandoffView): boolean;
   /** Whether `joiner`'s requester may read the answer `first` gives its own (the same people see both conversations),
    * so the same request from two teammates is answered once. Absent: never. */
   shareAnswer?(first: HandoffView, joiner: HandoffView): boolean;

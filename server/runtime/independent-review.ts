@@ -13,7 +13,7 @@ export function reviewsIndependently(a: Assignment, work: readonly Assignment[])
 }
 
 export const resultReady = (a: Assignment): boolean => isTerminal(a) && a.reportedAt !== undefined;
-export const awaitingReview = (a: Assignment): boolean => a.delivered === undefined && !(a.status === "completed" && a.statusOnly);
+export const awaitingReview = (a: Assignment): boolean => a.delivered === undefined && !(a.status === "completed" && (a.statusOnly || a.humanIntervened));
 export function readyReviews(work: readonly Assignment[]): Assignment[] {
   const ready = work.filter(a => resultReady(a) && awaitingReview(a));
   const first = ready.find(independentWork);

@@ -3042,3 +3042,25 @@ it("does not resurrect a stopped recovery", async () => {
   w.coordinator.tick(); await flush();
   expect(w.coordinator.node(node.id)).toMatchObject({ status: "cancelled", executions: 1 });
 });
+
+it("passes humanInChild through RuntimeCoordinator: sets humanIntervened on report, suppresses parent wake on completed, and still wakes on failure", async () => {
+  const w = world();
+  w.host.humanInChild = (child) => child.botId === "builder";
+  const { node } = send(w, chief, "gen-1", undefined, builder, "Build");
+  w.coordinator.endTurn("gen-1", { ok: true, text: "Sent to builder." });
+  w.coordinator.tick(); await flush(); w.coordinator.tick();
+  expect(w.host.runs.map(r => r.node.id)).toEqual([node.id]);
+  expect(w.coordinator.node("gen-1")).toMatchObject({ status: "completed", outcome: "done", executions: 1 });
+  expect(w.coordinator.node(node.id)).toMatchObject({ status: "completed", humanIntervened: true });
+  expect(w.host.reports.find(r => r.child.id === node.id)?.child.humanIntervened).toBe(true);
+  expect(w.coordinator.status("gen-1")!.inbox.map(i => i.assignmentId)).toEqual([node.id]);
+
+  // Failed child still escalates and wakes parent even when humanInChild is true.
+  const failWorld = world((n) => n.botId === "builder" ? { ok: false, text: "Build failed." } : { ok: true, text: "Handled failure." });
+  failWorld.host.humanInChild = (child) => child.botId === "builder";
+  const { node: failNode } = send(failWorld, chief, "gen-2", undefined, builder, "Build again");
+  failWorld.coordinator.endTurn("gen-2", { ok: true, text: "Sent to builder." });
+  failWorld.coordinator.tick(); await flush(); failWorld.coordinator.tick(); await flush(); failWorld.coordinator.tick();
+  expect(failWorld.coordinator.node(failNode.id)).toMatchObject({ status: "failed", humanIntervened: true });
+  expect(failWorld.coordinator.node("gen-2")).toMatchObject({ status: "completed", executions: 2 });
+});

@@ -845,6 +845,7 @@ export class Runtime {
     if (n.reportedAt !== undefined) return;
     const now = this.clock.now();
     const parent = n.parentId ? this.store.get(n.parentId) : undefined;
+    if (n.parentId && !n.humanIntervened && this.safe("humanInChild", () => this.runner.humanInChild?.(n, parent)) === true) n.humanIntervened = true;
     if (!ownTurn) {
       this.safe("report", () => this.runner.report(n, parent));
       if (this.lastThrew) { this.reportDue.add(n.id); return; }
@@ -898,7 +899,7 @@ export class Runtime {
     const work = awaited(this.store.children(n.id));
     if (reviewsIndependently(n, work)) return !n.reviewingReports?.length && readyReviews(work).length === 0;
     const news = settledSince(this.store, n);
-    return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
+    return news.length > 0 && news.every(c => c.status === "completed" && (c.statusOnly === true || c.humanIntervened === true));
   }
 
   private resumeReason(n: Assignment): "settled" | "review" | "asked" | undefined {
