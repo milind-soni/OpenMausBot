@@ -1,14 +1,17 @@
 // The bytes a script, a pipe or CI reads: a published contract (docs/headless-cli.md).
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { jobView, workspaceCalls, WORKSPACE_URL } from "../testing/headless-workspace.ts";
 import type { HeadlessIo } from "./output.ts";
 import { runHeadless } from "./main.ts";
 
+afterEach(() => { vi.useRealTimers(); });
+
 async function printed(argv: string[], waited: Record<string, unknown> = {}) {
   const out: string[] = [];
   const err: string[] = [];
   const io: HeadlessIo = { out: (text) => out.push(text), err: (text) => err.push(text), readStdin: async () => "" };
+  if (waited.status === "timed-out") vi.useFakeTimers({ toFake: ["Date"] });
   const code = await runHeadless(argv, { io, env: { OPENMAUSBOT_URL: WORKSPACE_URL }, ...workspaceCalls(waited) });
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
@@ -57,6 +60,37 @@ describe("what a script reads", () => {
       Thread: t1 (wait again: openmausbot wait --thread t1 --since 1000)",
       }
     `);
+  });
+
+  it("wait --since only prints replies from the requested window, preserving the JSON transcript", async () => {
+    const previous = { role: "bot", kind: "text", at: 999, text: "Earlier report: [report](older.md)" };
+    const stopped = { state: "failed", job: jobView("failed"), messages: [previous] };
+    const wait = ["wait", "--bot", "mochi"];
+    const resume = [...wait, "--since", "1000"];
+    const got = await printed(resume, stopped);
+    expect(got.code).toBe(1);
+    expect(got.out).not.toMatch(/Earlier report|older\.md/);
+    expect(JSON.parse((await printed([...resume, "--json"], stopped)).out).messages).toEqual([previous]);
+    expect((await printed(wait, stopped)).out).toContain("Files: older.md");
+    expect((await printed(resume, { messages: [{ ...previous, at: 1000 }] })).out).toContain("Files: older.md");
+  });
+
+  it("wait keeps an idle conversation's last reply if it is in the requested window", async () => {
+    const idle = { state: "idle", job: jobView("idle"), messages: [{ role: "bot", kind: "text", at: 999, text: "[Report](report.md)" }] };
+    const wait = ["wait", "--bot", "mochi", "--since"];
+    const all = await printed([...wait, "0"], idle);
+    expect(all.code).toBe(0);
+    expect(all.out).toContain("Files: report.md");
+    expect((await printed([...wait, "1000"], idle)).out).not.toContain("report.md");
+  });
+
+  it("does not tell a script to keep waiting after stopping on timeout", async () => {
+    const got = await printed(["wait", "--bot", "mochi", "--timeout", "1s", "--on-timeout", "stop"],
+      { status: "timed-out", state: "timed-out", job: jobView("running") });
+    expect(got.code).toBe(4);
+    expect(got.out).toContain("Stopped the conversation");
+    expect(got.out).not.toMatch(/still running|keeps running|wait again/i);
+    expect(got.out).toContain("Thread: t1");
   });
 
   it("the lists", async () => {

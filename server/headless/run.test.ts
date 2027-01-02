@@ -80,11 +80,44 @@ describe("run", () => {
     expect(h.calls[2]!.args).toMatchObject({ since_ms: 5 });
   });
 
+  it("keeps the transcript but does not return an older reply and its files when a turn fails", async () => {
+    const messages = [
+      { id: "old", role: "bot", kind: "text", at: 5, text: "[Previous report](old.md)" },
+      { id: "m1", role: "user", kind: "text", at: 5, text: "Go" },
+      { id: "error", role: "bot", kind: "activity", at: 6, tool: { ok: false } },
+    ];
+    const h = harness([waited("failed", "failed", job("failed", "v1"), { messages })]);
+    const { code, result } = await h.run(["run", "--thread", "t1", "Go", "--json"]);
+    expect(code).toBe(1);
+    expect(result.messages).toEqual(messages);
+    expect(result).not.toHaveProperty("reply");
+  });
+
+  it("keeps a reply after the sent message even if both have the same timestamp", async () => {
+    const messages = [
+      { id: "m1", role: "user", kind: "text", at: 5, text: "Go" },
+      { id: "new", role: "bot", kind: "text", at: 5, text: "[New report](new.md)" },
+    ];
+    const h = harness([waited("settled", "completed", job("completed", "v1"), { messages })]);
+    const { result } = await h.run(["run", "--thread", "t1", "Go", "--json"]);
+    expect(result.reply).toEqual({ text: "[New report](new.md)", files: ["new.md"] });
+  });
+
+  it("uses the send time when the message is outside the transcript tail", async () => {
+    for (const at of [4, 5]) {
+      const messages = [{ role: "bot", kind: "text", at, text: "Report" }];
+      const h = harness([waited("settled", "completed", job("completed", "v1"), { messages, hasMore: true })]);
+      const { result } = await h.run(["run", "--thread", "t1", "Go", "--send-id", "retry-key-12345678", "--json"]);
+      expect(result.reply?.text).toBe(at === 5 ? "Report" : undefined);
+    }
+  });
+
   it("fails (1) when no turn ran for the message, where wait on an idle conversation is done", async () => {
     // a room set to answer mentions, sent a message that names nobody
     const nobody = () => harness([waited("settled", "idle", job("idle", "v1", { reason: "Nothing is running in this conversation" }))]);
     const ran = await nobody().run(["run", "Room Lead", "Hello, anyone?", "--json"]);
     expect(ran.code).toBe(1);
+    expect(ran.result).not.toHaveProperty("reply");
     expect(ran.result).toMatchObject({ ok: false, exitCode: 1, state: "idle", reason: expect.stringContaining("no turn ran for the message") });
     expect((await nobody().run(["wait", "--bot", "lead", "--json"])).code).toBe(0);
   });

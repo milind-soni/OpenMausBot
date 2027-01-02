@@ -1,3 +1,5 @@
+import { vi } from "vitest";
+
 import type { HeadlessIo } from "../headless/output.ts";
 import type { Depth } from "../terminal/style.ts";
 import type { Terminal } from "../terminal/terminal.ts";
@@ -26,6 +28,7 @@ export const jobView = (state: string, extra: Rec = {}): Rec =>
 /** A small workspace that answers the command line without a server. `waited` changes how a job ends. */
 export function workspaceCalls(waited: Rec = {}) {
   const callTool = async (name: string, args: Rec, _fetcher: unknown, _signal?: AbortSignal, hooks?: { onProgress?(job: Rec): void }) => {
+    if (name === "interrupt_conversation") return { success: true, targetType: args.target_type, targetId: args.target_id, taskId: args.task_id };
     if (name === "create_task") return { success: true, task: { taskId: "t1" } };
     if (name === "send_bot_message") return { success: true, botId: "mochi", taskId: "t1", messageId: "m1", at: 5 };
     if (name === "create_bot") return { success: true, bot: { id: "new", name: args.name } };
@@ -37,7 +40,7 @@ export function workspaceCalls(waited: Rec = {}) {
       const result = { status: "settled", state: "completed", targetType: "bot", targetId: "mochi", taskId: "t1", hasMore: false, job: jobView("completed"),
         messages: [{ role: "bot", kind: "text", text: "**Acme** is cheapest: [table](table.md)" }], ...waited };
       hooks?.onProgress?.(result.job);
-      if (result.status === "timed-out") await new Promise((resolve) => setTimeout(resolve, args.timeout_seconds * 1_000));
+      if (result.status === "timed-out") vi.setSystemTime(Date.now() + args.timeout_seconds * 1_000);
       return result;
     }
     throw new Error(`unexpected tool ${name}`);

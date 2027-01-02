@@ -145,26 +145,33 @@ const HEADLINE: Record<number, string> = {
   [EXIT.done]: "Done", [EXIT.failed]: "Did not finish", [EXIT.needsInput]: "Needs you", [EXIT.timeout]: "Still running",
 };
 
-function finalReply(messages: readonly Rec[] | undefined): { text: string; from?: string; files: string[] } | undefined {
-  const reply = [...(messages ?? [])].reverse().find((message) => message.role === "bot" && message.kind === "text" && message.text?.trim());
+interface Reply { text: string; from?: string; files: string[] }
+
+function finalReply(messages: readonly Rec[] = [], boundary?: Rec): Reply | undefined {
+  const sentIndex = boundary?.messageId ? messages.findIndex((message) => message.id === boundary.messageId) : -1;
+  const reply = messages.findLast((message, index) => {
+    if (message.role !== "bot" || message.kind !== "text" || !message.text?.trim()) return false;
+    if (sentIndex >= 0) return index > sentIndex;
+    return typeof boundary?.at !== "number" || typeof message.at !== "number" || message.at >= boundary.at;
+  });
   return reply ? { text: reply.text, ...(reply.from?.name ? { from: reply.from.name } : {}), files: messageFileTargets(reply.text) } : undefined;
 }
 
 const waitAgain = (watching: Watching): string => `openmausbot wait --thread ${watching.threadId}${watching.since !== undefined ? ` --since ${watching.since}` : ""}`;
 
-function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Speaker = { name: "Bot", colour: botColour({}) }): { result: Rec; human: string[]; answer: Answer } {
+function report(waited: Waited, threadId: string, reply: Reply | undefined, extra: Rec = {}, speaker: Speaker = { name: "Bot", colour: botColour({}) }): { result: Rec; human: string[]; answer: Answer } {
   const { result, exitCode } = waited;
-  const reply = finalReply(result.messages);
   const job = result.job ?? {};
   const again = waitAgain({ threadId, ...(typeof job.since === "number" ? { since: job.since } : {}) });
-  const stopped = waited.stopped && `Stopped the conversation${waited.stopped.length ? ` and ${waited.stopped.length} teammate task${waited.stopped.length === 1 ? "" : "s"}` : ""}.`;
+  const count = waited.stopped?.length ?? 0;
+  const teammates = count ? ` and ${count} teammate task${count === 1 ? "" : "s"}` : "";
+  const stopped = waited.stopped && `Stopped the conversation${teammates} ${exitCode === EXIT.timeout ? "after the timeout" : "when input was needed"}.`;
   const human = [
-    `${HEADLINE[exitCode] ?? "Ended"}: ${waited.reason ?? job.reason ?? result.status}${exitCode === EXIT.timeout ? " (it keeps running)" : ""}`,
+    stopped ?? `${HEADLINE[exitCode] ?? "Ended"}: ${waited.reason ?? job.reason ?? result.status}${exitCode === EXIT.timeout ? " (it keeps running)" : ""}`,
     ...(reply ? ["", reply.text, ""] : []),
     ...(reply?.files.length ? [`Files: ${reply.files.join(", ")}`] : []),
-    ...(job.needsInput?.length ? job.needsInput.map((item: Rec) => `${item.botName} asks: ${oneLine(item.question, 300)}`) : []),
-    ...(stopped ? [stopped] : []),
-    `Thread: ${threadId}${exitCode === EXIT.done ? "" : ` (wait again: ${again})`}`,
+    ...(!stopped && job.needsInput?.length ? job.needsInput.map((item: Rec) => `${item.botName} asks: ${oneLine(item.question, 300)}`) : []),
+    `Thread: ${threadId}${stopped || exitCode === EXIT.done ? "" : ` (wait again: ${again})`}`,
   ];
   return {
     result: { ...result, ok: exitCode === EXIT.done, exitCode, threadId, ...(waited.reason ? { reason: waited.reason } : {}), ...(reply ? { reply } : {}),
@@ -173,7 +180,7 @@ function report(waited: Waited, threadId: string, extra: Rec = {}, speaker: Spea
     answer: {
       exitCode, reason: String(waited.reason ?? job.reason ?? result.status), reply: reply?.text ?? null, files: reply?.files ?? [], speaker,
       asks: (job.needsInput ?? []).map((item: Rec) => ({ name: item.botName, question: oneLine(item.question, 300) })),
-      notes: stopped ? [stopped] : [], spent: typeof job.since === "number" && typeof job.now === "number" ? job.now - job.since : null, threadId, waitAgain: again,
+      ...(stopped ? { stopped } : {}), notes: [], spent: typeof job.since === "number" && typeof job.now === "number" ? job.now - job.since : null, threadId, waitAgain: again,
     },
   };
 }
@@ -254,7 +261,8 @@ async function runJob(ctx: VerbContext, client: HeadlessClient, target: Target,
       exported = { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
-  const { result, human, answer } = report(waited, threadId, { sendId, since, ...(exported ? { export: exported } : {}) }, watch?.speaker());
+  const reply = waited.result.state === "idle" ? undefined : finalReply(waited.result.messages, sent);
+  const { result, human, answer } = report(waited, threadId, reply, { sendId, since, ...(exported ? { export: exported } : {}) }, watch?.speaker());
   if (exported) {
     const wrote = exported.ok === false ? `Export failed: ${exported.error}` : `Exported to ${exported.out} (${exported.files?.length ?? 0} files, ${exported.transcripts?.length ?? 0} transcripts).`;
     human.push(wrote);
@@ -282,7 +290,8 @@ export async function waitVerb(ctx: VerbContext): Promise<VerbOutcome> {
   } finally {
     watch?.stop();
   }
-  const { human, answer } = report(waited, waited.result.taskId, {}, watch?.speaker());
+  const reply = finalReply(waited.result.messages, { at: since });
+  const { human, answer } = report(waited, waited.result.taskId, reply, {}, watch?.speaker());
   // control-omb and MCP read the tool's own result: keep it as it came.
   return { result: waited.stopped ? { ...waited.result, stopped: waited.stopped } : waited.result, exitCode: waited.exitCode, human, view: answered(answer) };
 }
