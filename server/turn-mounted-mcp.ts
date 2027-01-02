@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
+import { providerRequestTool, providerResolvedToolAllowKey, providerToolConfig, type ProviderMcpTool } from "./provider-tool-allow.ts";
+
 const mountedByThread = new Map<string, { names: readonly string[]; grants?: Record<string, unknown> }>();
 
 export const turnMountedMcp = {
@@ -16,6 +18,15 @@ export const turnMountedMcp = {
    * event outside one). */
   resolve(threadId: string, live: readonly string[]): readonly string[] {
     return mountedByThread.get(threadId)?.names ?? live;
+  },
+  grant(threadId: string, instanceId: string, request: { tool: string; summary?: string; provider?: string; mcpTool?: ProviderMcpTool },
+    live: readonly string[], servers: Record<string, unknown>) {
+    const names = turnMountedMcp.resolve(threadId, live);
+    const mounts = Object.fromEntries(names.map(name => [name, null]));
+    const providerTool = providerRequestTool(request.tool, request.summary, mounts, request.mcpTool);
+    const config = providerTool ? providerToolConfig(providerTool.server, servers, request.provider) : undefined;
+    const stale = request.mcpTool && !turnMountedMcp.unchanged(threadId, request.mcpTool.server, config);
+    return { providerTool, toolAllowKey: config === undefined || stale ? null : providerResolvedToolAllowKey(instanceId, providerTool, config) };
   },
   release(threadId: string): void {
     mountedByThread.delete(threadId);
