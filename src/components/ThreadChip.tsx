@@ -29,7 +29,7 @@ function DelegatedQuestion({ target, asker, children }: { asker?: Message["from"
   return <QuestionCard key={row.id} threadId={threadId} message={asMessage(row)} asker={asker} />;
 }
 
-export type LiveThreadTaskStatus = Pick<WireTask, "busy" | "activity" | "waitingForTeammates" | "unread" | "handoff" | "updatedAt">;
+export type LiveThreadTaskStatus = Pick<WireTask, "busy" | "activity" | "waitingForTeammates" | "handoff" | "updatedAt">;
 
 const isTerminalHandoff = (line: HandoffStatusLine | undefined): boolean =>
   line?.state === "done" || line?.state === "failed";
@@ -45,17 +45,16 @@ export function resolveLiveThreadStatus(
 ): HandoffStatusLine | undefined {
   if (messageHandoff && !isTerminalHandoff(messageHandoff)) return messageHandoff;
   if (task?.handoff && !isTerminalHandoff(task.handoff)) return task.handoff;
-  const id = messageHandoff?.id ?? fallbackId;
-  const at = task?.updatedAt ?? messageHandoff?.at ?? fallbackAt;
-  const forPerson = messageHandoff?.forPerson ? { forPerson: messageHandoff.forPerson } : {};
+  const terminalHandoff = messageHandoff ?? task?.handoff;
+  const id = terminalHandoff?.id ?? fallbackId;
+  const at = task?.updatedAt ?? terminalHandoff?.at ?? fallbackAt;
+  const forPerson = terminalHandoff?.forPerson ? { forPerson: terminalHandoff.forPerson } : {};
   if (task?.activity === "waiting-on-you") return { id, state: "waiting", waitingOn: { kind: "person" }, at, ...forPerson };
   if (task?.waitingForTeammates) return { id, state: "waiting", waitingOn: { kind: "bot" }, at, ...forPerson };
   if (task?.busy || task?.activity === "working" || task?.activity === "parked.computer" || queued) {
     return { id, state: "working", at, ...forPerson };
   }
-  if (messageHandoff) return messageHandoff;
-  if (task?.unread) return { id, state: "done", at };
-  return undefined;
+  return terminalHandoff;
 }
 
 export function ThreadChip({ message, threadId }: { message: Message; threadId?: string }) {
@@ -86,7 +85,7 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
   const workThread = Boolean(bot && ref.threadId !== bot.threadId && task);
   const liveTask: LiveThreadTaskStatus | undefined = task
     ?? (bot && ref.threadId === bot.threadId
-      ? { busy: bot.busy, activity: bot.activity, waitingForTeammates: bot.waitingForTeammates, unread: bot.unread }
+      ? { busy: bot.busy, activity: bot.activity, waitingForTeammates: bot.waitingForTeammates }
       : undefined);
   const liveStatus = resolveLiveThreadStatus(handoff, liveTask, queued, ref.threadId, message.at);
   const exchange = openExchange && !direct && asker && bot && asker.botId !== bot.id && workThread

@@ -182,8 +182,27 @@ describe("ThreadChip", () => {
       expect(withTask({ busy: true, activity: "working" })).toContain('data-handoff-status="working"');
       expect(withTask({ busy: false }, { "qa-245": [{ id: "q1", text: "hi", at: 1 }] })).toContain('data-handoff-status="working"');
       expect(withTask({ busy: false, activity: "waiting-on-you" })).toContain('data-handoff-status="waiting"');
-      expect(withTask({ busy: false, activity: "idle", unread: true })).toContain('data-handoff-status="done"');
+      expect(withTask({ busy: false, activity: "idle", unread: true })).not.toContain("data-handoff-status");
       expect(withTask({ busy: false, activity: "idle", unread: false })).not.toContain("data-handoff-status");
+    } finally {
+      fixture.bots = null;
+      fixture.pendingQueued = {};
+    }
+  });
+
+  it("preserves a terminal failed task handoff instead of treating unread idle as done", () => {
+    const message: Message = receipt();
+    const failedHandoff = { id: "h-fail", state: "failed" as const, why: "Timed out", at: 40 };
+    fixture.bots = [{
+      ...scout,
+      tasks: [{ threadId: "qa-245", title: "QA PR 245", createdAt: 2, busy: false, activity: "idle", unread: true, handoff: failedHandoff }],
+    }, ada];
+
+    try {
+      const markup = renderToStaticMarkup(createElement(ThreadChip, { message }));
+      expect(markup).toContain('data-handoff-status="failed"');
+      expect(markup).toContain("Timed out");
+      expect(markup).not.toContain('data-handoff-status="done"');
     } finally {
       fixture.bots = null;
       fixture.pendingQueued = {};
