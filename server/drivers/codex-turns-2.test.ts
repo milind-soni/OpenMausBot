@@ -594,8 +594,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     });
     const done = await fx.recorder.until((event) => event.type === "turn.completed");
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(done).toMatchObject(status === "ready" ? { ok: true } : { ok: false, stopReason: "mcp_startup_failed", mcpFailed: ["sentry"] });
-    expect(seen.calls.some((call: { method: string }) => call.method === "turn/start")).toBe(status === "ready");
+    expect(done).toMatchObject(status === "ready" ? { ok: true } : { ok: true, mcpFailed: ["sentry"] });
     const argv = launchSettings(seen).join(" ");
     expect(argv).not.toContain("mcp_servers.sentry_openmausbot");
     expect(argv).not.toContain("mcp_servers.sentry.command");

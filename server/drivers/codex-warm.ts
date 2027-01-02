@@ -384,7 +384,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     keep(threadId: string, session: KeptCodex<Carried>): boolean {
       const { connection } = session;
       captureCliTree(connection.child);
-      if (!keepEnabled() || !connection.alive || kept.has(threadId) || lent.has(threadId)) return false;
+      if (!keepEnabled() || !connection.alive || connection.mcpStartup?.outdated() || kept.has(threadId) || lent.has(threadId)) return false;
       connection.detach();
       const reread = connection.ask("config/read", { cwd: session.cwd, includeLayers: false }).then((result) => {
         const config = (result as { config?: unknown } | undefined)?.config;
@@ -400,14 +400,15 @@ export function codexWarmSessions<Carried>(instanceId: string) {
       const entry = kept.get(threadId);
       if (!entry) return null;
       const { session } = entry;
-      if (session.connection.alive && session.contract === contract && session.nativeThreadId === nativeThreadId) {
+      const outdated = Boolean(session.connection.mcpStartup?.outdated());
+      if (!outdated && session.connection.alive && session.contract === contract && session.nativeThreadId === nativeThreadId) {
         kept.delete(threadId);
         heldUntil.delete(threadId);
         stopIdleClose(idleKey(threadId), entry.idleTimer);
         return session;
       }
       const changed = codexContractDiff(session.contract, contract);
-      void close(threadId, changed.length ? "spawn contract changed" : "another native session", changed);
+      void close(threadId, changed.length ? "spawn contract changed" : outdated ? "a tool server is missing" : "another native session", changed);
       return null;
     },
 

@@ -36,7 +36,7 @@ describe("CodexDriver turns (fake app-server)", () => {
 
   it("says once when its team tools did not start", async () => {
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_FAILED: "agents" } });
-    await fx.instance.adapter.sendTurn({ threadId: "team-tools", text: "Fixture" });
+    await fx.instance.adapter.sendTurn({ threadId: "team-tools", text: "Fixture", integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } } });
     await fx.recorder.until((event) => event.type === "turn.completed");
     expect(fx.recorder.events.filter((e) => e.type === "runtime.notice").map((e) => (e as { message: string }).message)).toEqual([TEAM_TOOLS_FAILED]);
   });
@@ -47,7 +47,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_FAILED: failed } });
       await fx.instance.adapter.sendTurn({ threadId: `failed-${failed}`, text: "Fixture", integrations: { custom: { wiki } } });
       const done = await fx.recorder.until((event) => event.type === "turn.completed");
-      expect(done).toMatchObject(mcpFailed ? { ok: false, stopReason: "mcp_startup_failed" } : { ok: true });
+      expect(done).toMatchObject({ ok: true });
       expect((done as { mcpFailed?: string[] }).mcpFailed).toEqual(mcpFailed);
     }
   });
@@ -59,7 +59,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     writeFileSync(join(codexHome, "config.toml"), '[mcp_servers.wiki]\ncommand = "wiki-of-codex"\n');
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: codexHome, FAKE_CODEX_MCP_FAILED: "wiki_openmausbot" } });
     await fx.instance.adapter.sendTurn({ threadId: "failed-moved", text: "Fixture", integrations: { custom: { wiki, wiki_openmausbot: wiki } } });
-    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "mcp_startup_failed", mcpFailed: ["wiki"] });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true, mcpFailed: ["wiki"] });
   });
 
   const startupMounts = {
@@ -78,13 +78,13 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
   });
 
-  it("refuses enabled mounts immediately when Codex cannot report readiness", async () => {
+  it("does not wait for startup notifications on older Codex", async () => {
     const dump = join(fx.scratch, "mcp-old.json"); process.env.FAKE_CODEX_DUMP = dump;
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_USER_AGENT: "codex_cli_rs/0.116.0", FAKE_CODEX_MCP_READY_MS: "600000" } });
     await fx.instance.adapter.sendTurn({ threadId: "mcp-old", text: "Fixture", integrations: startupMounts });
-    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "mcp_startup_unsupported" });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+    expect(seen.mcpReadyAtTurnStart).toBe(false);
   });
 
   it("still runs on older Codex when every selected mount is disabled", async () => {
@@ -93,14 +93,16 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
   });
 
-  it.each(["failed", "cancelled"])("never submits the prompt when a required server reports %s", async (status) => {
+  it.each(["failed", "cancelled"])("answers without a server that reports %s", async (status) => {
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "startup.json");
     await fx.create({ environment: { [`FAKE_CODEX_MCP_${status.toUpperCase()}`]: "openmausbot_connectors" } });
-    await fx.instance.adapter.sendTurn({ threadId: "mcp-blocked", text: "Fixture", integrations: startupMounts });
-    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: `mcp_startup_${status}` });
-    expect(fx.recorder.events.filter((event) => event.type === "runtime.error")).toMatchObject([{ unsent: true, message: expect.stringContaining("openmausbot_connectors") }]);
+    await fx.instance.adapter.sendTurn({ threadId: "mcp-without", text: "Fixture", integrations: startupMounts });
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+    const sent = seen.calls.find((call: { method: string }) => call.method === "turn/start");
+    expect(sent.params.input.at(-1).text).toContain("didn't connect, so you don't have them right now: connected apps.");
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice")).toMatchObject([{ message: expect.stringContaining("didn't connect: connected apps.") }]);
   });
 
   it("waits for the MCP servers of a resumed thread too", async () => {
@@ -113,7 +115,7 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.mcpReadyAtTurnStart).toBe(true);
   });
 
-  it("times out on a fresh mount even when its previous process reported ready for the same thread and name", async () => {
+  it("waits for a fresh mount, then answers without it, even when its previous process reported ready for the same thread and name", async () => {
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "mcp-timeout.json");
     await fx.create({ mode: "resume" });
     const turn = { threadId: "mcp-timeout", text: "Fixture", integrations: startupMounts };
@@ -133,14 +135,14 @@ describe("CodexDriver turns (fake app-server)", () => {
       vi.useRealTimers();
       unsubscribe();
     }
-    expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "mcp_startup_timeout" });
+    expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: true });
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.pid).not.toBe(first.pid);
     expect(seen.calls.map((call: { method: string }) => call.method)).toContain("thread/resume");
-    expect(seen.calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+    expect(seen.mcpReadyAtTurnStart).toBe(false);
   });
 
-  it("honors a waited mount's startup_timeout_sec above 30s before timing out", async () => {
+  it("honors a waited mount's startup_timeout_sec above 30s before answering without it", async () => {
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "mcp-long-timeout.json");
     await fx.create({
       environment: {
@@ -161,19 +163,18 @@ describe("CodexDriver turns (fake app-server)", () => {
       vi.useRealTimers();
       unsubscribe();
     }
-    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "mcp_startup_timeout" });
-    const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.calls.map((call: { method: string }) => call.method)).not.toContain("turn/start");
+    expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
+    expect(JSON.parse(readFileSync(dump, "utf8")).mcpReadyAtTurnStart).toBe(false);
   });
 
-  it("rechecks a mount before retrying a rejected turn/start with legacy permissions", async () => {
+  it("retries a rejected turn/start with legacy permissions when a mount was cancelled meanwhile", async () => {
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "mcp-fallback.json");
     await fx.create({ mode: "config-profile", environment: { FAKE_CODEX_MCP_ON_FALLBACK: "agents" } });
     await fx.instance.adapter.sendTurn({ threadId: "mcp-fallback", text: "Fixture", integrations: startupMounts, approvalMode: "custom" });
-    expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "mcp_startup_cancelled" });
-    expect(fx.recorder.events.find(event => event.type === "runtime.error")).not.toHaveProperty("unsent");
+    expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: true });
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.calls.filter((call: { method: string }) => call.method === "turn/start")).toHaveLength(1);
+    const sent = seen.calls.filter((call: { method: string }) => call.method === "turn/start").map((call: { params: { input: { text: string }[] } }) => call.params.input.map(({ text }) => text));
+    expect(sent).toEqual([["Fixture"], ["Fixture", expect.stringContaining("right now: team tools.")]]);
   });
 
   it("resumes a thread without asking Codex for its past turns", async () => {
@@ -185,16 +186,18 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(seen.calls.find((call: { method: string }) => call.method === "thread/resume").params.excludeTurns).toBe(true);
   });
 
-  it("stops a turn still waiting for its MCP servers without starting it", async () => {
+  it.each([["stop", "interrupted"], ["exit", null]] as const)("sends nothing after a %s during the wait for MCP servers", async (end, stopReason) => {
     mkdirSync(NATIVE_DIR, { recursive: true });
+    const threadId = `mcp-${end}`;
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_READY_MS: "600000" } });
-    await fx.instance.adapter.sendTurn({ threadId: "mcp-stop", text: "Fixture", integrations: startupMounts });
+    await fx.instance.adapter.sendTurn({ threadId, text: "Fixture", integrations: startupMounts });
     await fx.recorder.until((event) => event.type === "session.started");
-    await fx.instance.adapter.interruptTurn("mcp-stop");
+    if (end === "stop") await fx.instance.adapter.interruptTurn(threadId);
+    else process.kill(fx.instance.adapter.enginePid!(threadId)!, "SIGKILL");
     await fx.recorder.until((event) => event.type === "turn.completed");
-    expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "interrupted" });
-    await flushNativeLog("mcp-stop");
-    const sent = readFileSync(join(NATIVE_DIR, "mcp-stop.ndjson"), "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    expect(fx.recorder.events.find((event) => event.type === "turn.completed")).toMatchObject({ ok: false, ...(stopReason ? { stopReason } : {}) });
+    await flushNativeLog(threadId);
+    const sent = readFileSync(join(NATIVE_DIR, `${threadId}.ndjson`), "utf8").trim().split("\n").map((line) => JSON.parse(line))
       .filter((entry) => entry.dir === "out").map((entry) => entry.msg?.method);
     expect(sent).toContain("thread/start");
     expect(sent).not.toContain("turn/start");
