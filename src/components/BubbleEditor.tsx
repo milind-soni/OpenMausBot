@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
-import { keepMessageEdit, keptMessageEdit } from "@/lib/kept-drafts";
+import { useKeepDraft } from "@/hooks/use-keep-draft";
+import { keptDraft } from "@/lib/kept-drafts";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { sendsMessage, useSendKey } from "@/lib/send-key";
@@ -29,9 +30,9 @@ export function BubbleEditor({
   bubbleStyle?: ReturnType<typeof userBubbleStyle>;
 }) {
   const simple = !useAdvancedMode(), shell = useTeamShell();
-  const [kept] = useState(() => { const edit = keptMessageEdit(threadId); return edit?.messageId === messageId ? edit.text : undefined; });
+  const [kept] = useState(() => keptDraft({ threadId, id: messageId, part: "message" }) as string | undefined);
   const [draft, setDraft] = useState(kept ?? initial);
-  useEffect(() => keepMessageEdit(threadId, draft !== initial && !holdsCredential(draft) ? { messageId, text: draft } : undefined), [threadId, messageId, draft, initial]);
+  useKeepDraft(threadId, messageId, "message", draft !== initial && !holdsCredential(draft) ? draft : undefined);
   const sendKey = useSendKey();
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {

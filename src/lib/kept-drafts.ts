@@ -1,6 +1,7 @@
 // What a person has written on a card or over a message and not sent. Security: in this page's memory only, never in
 // the browser's storage. Leaving out secrets is a best effort: one that isn't recognized stays until its card or message
-// is done with or the page reloads.
+// is done with or the page reloads. An edit of a sent message that the server refused is kept unchecked until its editor
+// is open again: the person just tried to send exactly that text.
 import type { ServerFrame } from "../../shared/wire";
 import type { Message } from "@/state/store";
 import { listenLiveFrames } from "./live-events";
@@ -10,7 +11,7 @@ import { onSessionEnded } from "./session-ended";
 
 /** `card`: the card's own answers. `inbox`: the inbox panel's. `own`: the person's answer to a question a bot decided. */
 export type AnswerPart = "card" | "inbox" | "own";
-/** `mail` and `block`: an edit of a Gmail draft's card or of text to reuse. `message`: of a sent message, one in a conversation. */
+/** `mail` and `block`: an edit of a Gmail draft's card or of text to reuse. `message`: of a sent message. */
 export type EditPart = "mail" | "block" | "message";
 /** A conversation of another place carries that place in its id. `id`: the question's request, or the message the card is. */
 export interface DraftSpot { threadId: string; id: string; part: AnswerPart | EditPart }
@@ -35,11 +36,10 @@ export function forgetSent(spot: DraftSpot, sent: unknown): void {
   if (JSON.stringify(keptDraft(spot)) === JSON.stringify(sent)) keepDraft(spot, undefined);
 }
 
-/** One sent message of a conversation can be edited at a time. */
-const messageSpot = (threadId: string): DraftSpot => ({ threadId, id: "", part: "message" });
-export interface MessageEdit { messageId: string; text: string }
-export const keptMessageEdit = (threadId: string): MessageEdit | undefined => keptDraft(messageSpot(threadId)) as MessageEdit | undefined;
-export const keepMessageEdit = (threadId: string, edit: MessageEdit | undefined): void => keepDraft(messageSpot(threadId), edit);
+/** What was written last in that part of a conversation. */
+export function newestDraftId(threadId: string, part: DraftSpot["part"]): string | null {
+  return [...kept.values()].findLast((spot) => spot.threadId === threadId && spot.part === part)?.id ?? null;
+}
 
 function forget(gone: (spot: DraftSpot) => boolean): void {
   for (const [key, spot] of kept) if (gone(spot)) kept.delete(key);

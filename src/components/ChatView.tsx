@@ -156,7 +156,7 @@ const Bubble = memo(function Bubble({
   pinned: boolean;
   versions?: readonly Message[];
   onStartEdit?: (messageId: string) => void;
-  onCancelEdit: () => void;
+  onCancelEdit: (messageId: string) => void;
   onSubmitEdit: (messageId: string, text: string) => void;
   onRegenerate?: () => void;
   replyTarget?: Message;
@@ -237,7 +237,7 @@ const Bubble = memo(function Bubble({
   if (user && editing && !webhookView && !hasAttachments) {
     return (
       <div className="flex w-full justify-end">
-        <BubbleEditor threadId={threadId} messageId={message.id} initial={text} bubbleStyle={bubbleStyle} onCancel={onCancelEdit} onSubmit={(edited) => onSubmitEdit(message.id, edited)} />
+        <BubbleEditor key={`${threadId} ${message.id}`} threadId={threadId} messageId={message.id} initial={text} bubbleStyle={bubbleStyle} onCancel={() => onCancelEdit(message.id)} onSubmit={(edited) => onSubmitEdit(message.id, edited)} />
       </div>
     );
   }
@@ -453,7 +453,7 @@ const MessagesList = memo(function MessagesList({
   unreadDividerId: string | null;
   unreadDividerFading: boolean;
   onStartEdit?: (id: string) => void;
-  onCancelEdit: () => void;
+  onCancelEdit: (messageId: string) => void;
   onSubmitEdit: (id: string, text: string) => void;
   onRegenerate: () => void;
   onReply?: (message: Message) => void;
