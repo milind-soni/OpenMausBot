@@ -15,7 +15,9 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: () => null }));
 
 const { ChatView } = await import("./ChatView");
 const { BotEditorStore, initialState } = await import("@/state/store");
-const { forgetKeptDrafts } = await import("@/lib/kept-drafts");
+const { followKeptDrafts, forgetKeptDrafts } = await import("@/lib/kept-drafts");
+const { publishLiveFrame } = await import("@/lib/live-events");
+const { noteRefusedRequest, sessionCheck } = await import("@/lib/session-ended");
 
 const SENT: Record<string, string> = { m1: "Book the small room.", m2: "And lunch for four." };
 const messages: Message[] = [
@@ -185,5 +187,44 @@ describe("an edit that could not be sent", () => {
     expect(editing()).toEqual(["m1", text]);
     await show("fork"); await show("chat");
     expect(editing()).toBeNull();
+  });
+});
+
+describe("an edit refused after everything was forgotten", () => {
+  const TEXT = "Book the large room.";
+  let account: { id: string; changed(): void };
+  let stop: () => void;
+  beforeEach(async () => {
+    account = { id: "a1", changed: () => {} };
+    (window as unknown as { ogb?: unknown }).ogb = { accounts: { list: async () => ({ active: { id: account.id } }), onChanged: (changed: () => void) => { account.changed = changed; return () => {}; } } };
+    stop = followKeptDrafts();
+    await show("chat"); await edit("m1"); await write(TEXT); await click("Send");
+  });
+  afterEach(() => { stop(); delete (window as unknown as { ogb?: unknown }).ogb; });
+  const refusedAndBack = async () => { await fail(0); await show("other"); await show("chat"); return editing(); };
+  const deleted = (threadId: string) => act(async () => publishLiveFrame({ kind: "thread.deleted", botId: "pepper", threadIds: [threadId] } as never));
+
+  it("stays forgotten when its conversation was deleted", async () => {
+    await deleted("chat");
+    expect(await refusedAndBack()).toBeNull();
+  });
+
+  it("comes back when only another conversation was deleted", async () => {
+    await deleted("other");
+    expect(await refusedAndBack()).toEqual(["m1", TEXT]);
+  });
+
+  it("stays forgotten when another account is in use, and comes back in the same one", async () => {
+    await act(async () => account.changed());
+    await fail(0); expect(editing()).toEqual(["m1", TEXT]);
+    await click("Send"); account.id = "a2"; await act(async () => account.changed());
+    await fail(1); await show("other"); await show("chat");
+    expect(editing()).toBeNull();
+  });
+
+  it("stays forgotten after signing out", async () => {
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "pair" }), { status: 401, headers: { "content-type": "application/json" } }));
+    noteRefusedRequest(); await act(async () => sessionCheck());
+    expect(await refusedAndBack()).toBeNull();
   });
 });
