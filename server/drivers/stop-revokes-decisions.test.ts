@@ -215,6 +215,7 @@ describe("ACP stop revokes pending and inbound decisions", () => {
     expect(interruptedInFlush).toBe(true);
     expect(done).toMatchObject({ ok: true, stopReason: "cancelled" });
 
+    await vi.waitFor(() => expect(readJsonLines(decisionLog)).toHaveLength(1), { timeout: 5_000 });
     const frames = readJsonLines(decisionLog);
     expect(frames).toEqual([{ id: 9001, result: { outcome: { outcome: "cancelled" } } }]);
     expect(frames.some((f) => f.result?.outcome?.outcome === "selected")).toBe(false);
