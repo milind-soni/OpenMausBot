@@ -9,6 +9,7 @@
 // checked against the conversation's own, so a channel's message never lands in a private chat and a direct message
 // never in a shared one; a bot the member can't chat with answers as one that doesn't exist; nothing in a report's
 // answer stops or starts anything.
+import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { atLeast } from "../../shared/bot-access.ts";
 import { defaultBotPerson } from "../../shared/default-bot.ts";
@@ -62,8 +63,8 @@ export interface TeamSlackHostDeps {
   /** The composer's own send (index.ts acceptDirectSend). */
   send(input: DirectSendInput): Promise<DirectSendReceipt>;
   busy(botId: string, threadId: string): boolean;
-  /** Work this conversation handed to other bots is still moving. */
-  handedOn(threadId: string): boolean;
+  /** Work this conversation handed to other bots is still moving; with `sourceMessageId`, work rooted in that request. */
+  handedOn(threadId: string, sourceMessageId?: string): boolean;
   /** The request this conversation's run answers. */
   request(threadId: string): { messageId?: string } | undefined;
   stopRefusal(threadId: string, by: Actor): string | null;
@@ -104,7 +105,11 @@ export function teamSlackLines(path: readonly Message[], sendId: string): { at: 
 }
 
 /** What the conversation's records say of one Slack message's run. */
-export function teamSlackPhase(path: readonly Message[], sendId: string, live: { queued: boolean; busy: boolean; handedOn: boolean }): Phase {
+export function teamSlackPhase(
+  path: readonly Message[],
+  sendId: string,
+  live: { queued: boolean; busy: boolean; handedOn: boolean; requestHandedOn?: boolean },
+): Phase {
   if (live.queued) return { state: "running" };
   const lines = teamSlackLines(path, sendId);
   if (!lines) return { state: "stopped" };
@@ -114,11 +119,25 @@ export function teamSlackPhase(path: readonly Message[], sendId: string, live: {
   const after = path.slice(lines.request + 1);
   const next = after.findIndex((message) => message.role === "user" && !message.steered);
   const run = next < 0 ? after : after.slice(0, next);
-  if (line.requestPending === false) {
-    const reply = lines.request === lines.at ? run.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnTerminal) : undefined;
+  // A later parked root can prevent idle settlement of an earlier receipt.
+  const parkedReply = next >= 0 && !live.busy && live.handedOn && !live.requestHandedOn
+    ? after.findLast(message => message.requestMessageId === line.id && message.role === "bot"
+      && (message.turnSucceeded === false || (message.kind === "text" && message.turnTerminal)
+        || (message.kind === "activity" && message.tool && failedTurnCause(message.tool.name) !== null)))
+    : undefined;
+  if (line.requestPending === false || (parkedReply?.kind === "text" && parkedReply.turnSucceeded !== false)) {
+    const reply = lines.request === lines.at
+      ? (after.findLast((message) => message.requestMessageId === line.id && message.role === "bot" && message.kind === "text" && message.turnTerminal)
+        ?? run.findLast((message) => !message.requestMessageId && message.role === "bot" && message.kind === "text" && message.turnTerminal))
+      : undefined;
     return { state: "completed", ...(reply?.text ? { text: reply.text } : {}) };
   }
-  if (next >= 0) return { state: "failed" };
+  if (next >= 0) {
+    if (!live.requestHandedOn) return { state: "failed" };
+    const card = after.find((message) => message.requestMessageId === line.id && (requestNeedsInput(message) || (live.busy && openCard(message))));
+    if (card) return { state: "waiting", waiting: card.card?.requestId && !isPersistentQuestionCard(card.card) ? "approval" : "question" };
+    return { state: "running" };
+  }
   // A question outlives the turn that asked it, so it holds this run only while that turn is still blocked on it.
   const card = run.find((message) => requestNeedsInput(message) || (live.busy && openCard(message)));
   if (card) return { state: "waiting", waiting: card.card?.requestId && !isPersistentQuestionCard(card.card) ? "approval" : "question" };
@@ -156,9 +175,13 @@ export function createTeamSlackHost(deps: TeamSlackHostDeps) {
 
   const phaseOf = (record: TeamSlackRecord): Phase => {
     if (!store.taskByThread(record.botId, record.threadId)) return { state: "stopped" };
-    return teamSlackPhase(store.activePath(record.threadId), record.id, {
+    const path = store.activePath(record.threadId);
+    const lines = teamSlackLines(path, record.id);
+    const requestId = lines && lines.request >= 0 ? path[lines.request]?.id : undefined;
+    return teamSlackPhase(path, record.id, {
       queued: queuedSteeredMessage(record.botId, record.threadId, record.id) !== null,
       busy: deps.busy(record.botId, record.threadId), handedOn: deps.handedOn(record.threadId),
+      requestHandedOn: requestId ? deps.handedOn(record.threadId, requestId) : false,
     });
   };
 

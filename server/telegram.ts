@@ -146,7 +146,10 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     if (lane.issue === "blocked") { lane.issue = undefined; void s.delivery.flush(route); }
     if (!input && !photo && !voice) return send("Please send text, a photo or a voice note.");
     if (input === "/status") {
-      const status = route.pending[0]?.notified ? "Open the Telegram conversation in OpenMausBot to continue."
+      const { botId, threadId, pending } = route;
+      const needsInput = threadId && pending.some(item =>
+        item.notified && chat.result(botId, threadId, item.id, pending).state === "waiting");
+      const status = needsInput ? "Open the Telegram conversation in OpenMausBot to continue."
         : route.pending.length ? "MausBot is working on your messages." : "MausBot is ready.";
       return send(direct && route.pending.length ? `${status} Pending requests: ${route.pending.length}.` : status);
     }

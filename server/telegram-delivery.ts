@@ -14,7 +14,7 @@ type Delivery = {
   starting?: string;
   flushing?: boolean;
   again?: boolean;
-  unsettled?: string;
+  unsettled?: Map<string, number>;
   settleTimer?: NodeJS.Timeout;
   retry?: NodeJS.Timeout;
   waitsForLink?: boolean;
@@ -70,71 +70,114 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
     if (s.flushing) { s.again = true; return; }
     const { chatId, topic, threadId, botId } = route;
     const delivered = () => { s.neverSent = 0; s.quickRetryUsed = false; save(); };
+    const drop = (item: TelegramRoute["pending"][number]) => {
+      s.unsettled?.delete(item.id);
+      const index = route.pending.indexOf(item);
+      if (index >= 0) route.pending.splice(index, 1);
+    };
     s.flushing = true;
     try {
       while (current(route) && route.pending.length && threadId) {
-        const item = route.pending[0]!;
-        const allowed = () => {
-          const actor = member(item.person);
-          return current(route) && route.pending[0] === item && actor && chat.allowed(actor, route);
-        };
-        if (!allowed()) { presentation.stop(route); route.pending.shift(); save(); continue; }
-        if (s.starting === item.id) { presentation.show(route, item.id, allowed); return; }
-        const result = chat.result(botId, threadId, item.id, route.pending);
-        if (result.state === "unsettled") {
-          presentation.stop(route);
-          if (s.unsettled !== item.id) {
-            s.unsettled = item.id;
-            s.settleTimer = setTimeout(() => { s.settleTimer = undefined; void flush(route); }, 8_000);
-            s.settleTimer.unref();
+        let acted = false;
+        let nextSettleAt: number | undefined;
+        let active: { item: TelegramRoute["pending"][number]; preview?: string; delegated?: boolean } | undefined;
+        for (const item of route.pending.slice()) {
+          if (!current(route)) return;
+          const allowed = () => {
+            const actor = member(item.person);
+            return current(route) && route.pending.includes(item) && actor && chat.allowed(actor, route);
+          };
+          if (!allowed()) { presentation.stop(route); drop(item); save(); acted = true; break; }
+          if (s.starting === item.id) {
+            active ??= { item };
+            continue;
           }
-          if (s.settleTimer) return;
-        }
-        clearTimeout(s.settleTimer);
-        s.unsettled = undefined;
-        if (result.state === "working") {
-          const preview = result.delegated ? "MausBot is coordinating work." : result.preview;
-          presentation.show(route, item.id, allowed, preview);
-          return;
-        }
-        presentation.stop(route);
-        if (result.state === "waiting") {
-          if (!item.notified) {
-            await api.send(chatId, "MausBot needs your input. Open the Telegram conversation in OpenMausBot to continue.", topic);
-            item.notified = true;
-            s.issue = undefined;
+          const result = chat.result(botId, threadId, item.id, route.pending);
+          if (result.state === "unsettled") {
+            const now = Date.now();
+            s.unsettled ??= new Map();
+            const since = s.unsettled.get(item.id) ?? now;
+            s.unsettled.set(item.id, since);
+            const readyAt = since + 8_000;
+            if (now < readyAt) {
+              nextSettleAt = nextSettleAt === undefined ? readyAt : Math.min(nextSettleAt, readyAt);
+              continue;
+            }
+          }
+          s.unsettled?.delete(item.id);
+          if (result.state === "working") {
+            const preview = result.delegated ? "MausBot is coordinating work." : result.preview;
+            if (!active || (!result.delegated && (active.delegated || (!active.preview && preview)))) {
+              active = { item, preview, delegated: result.delegated };
+            }
+            continue;
+          }
+          if (result.state === "waiting" && item.notified) continue;
+          presentation.stop(route);
+          if (result.state === "waiting") {
+            if (!item.notified) {
+              await api.send(chatId, "MausBot needs your input. Open the Telegram conversation in OpenMausBot to continue.", topic);
+              item.notified = true;
+              s.issue = undefined;
+              delivered();
+              acted = true;
+              break;
+            }
+            continue;
+          }
+          const text = result.text?.trim();
+          const parts = result.state === "joined" ? [] : telegramChunks(text || "No answer was available. Check the conversation in OpenMausBot.");
+          if (text && parts.length && !item.sent && allowed() && await api.rich(chatId, text, topic)) {
+            item.sent = parts.length;
             delivered();
           }
-          return;
-        }
-        const text = result.text?.trim();
-        const parts = result.state === "joined" ? [] : telegramChunks(text || "No answer was available. Check the conversation in OpenMausBot.");
-        if (text && parts.length && !item.sent && allowed() && await api.rich(chatId, text, topic)) {
-          item.sent = parts.length;
-          delivered();
-        }
-        for (let i = item.sent ?? 0; i < parts.length; i++) {
-          if (!allowed()) return;
-          const part = parts.length === 1 ? telegramFormat(parts[i]!) : { text: parts[i]!, entities: undefined };
-          try {
-            await api.send(chatId, part.text, topic, part.entities);
-          } catch (error) {
-            if (!part.entities || !(error instanceof TelegramError) || error.issue !== "delivery" || !allowed()) throw error;
-            await api.send(chatId, parts[i]!, topic);
+          for (let i = item.sent ?? 0; i < parts.length; i++) {
+            if (!allowed()) return;
+            const part = parts.length === 1 ? telegramFormat(parts[i]!) : { text: parts[i]!, entities: undefined };
+            try {
+              await api.send(chatId, part.text, topic, part.entities);
+            } catch (error) {
+              if (!part.entities || !(error instanceof TelegramError) || error.issue !== "delivery" || !allowed()) throw error;
+              await api.send(chatId, parts[i]!, topic);
+            }
+            item.sent = i + 1;
+            delivered();
           }
-          item.sent = i + 1;
-          delivered();
+          if (item.voice && text && text.length <= 500 && chatId > 0 && allowed() && member(item.person)?.spoken) {
+            try {
+              const audio = await chat.voice.speak(text, signal);
+              if (allowed() && member(item.person)?.spoken) await api.speak(chatId, audio);
+            } catch {}
+          }
+          drop(item);
+          s.issue = undefined;
+          save();
+          acted = true;
+          break;
         }
-        if (item.voice && text && text.length <= 500 && chatId > 0 && allowed() && member(item.person)?.spoken) {
-          try {
-            const audio = await chat.voice.speak(text, signal);
-            if (allowed() && member(item.person)?.spoken) await api.speak(chatId, audio);
-          } catch {}
+        if (acted) continue;
+        clearTimeout(s.settleTimer);
+        s.settleTimer = undefined;
+        if (nextSettleAt !== undefined) {
+          s.settleTimer = setTimeout(() => { s.settleTimer = undefined; void flush(route); }, Math.max(1, nextSettleAt - Date.now()));
+          s.settleTimer.unref();
         }
-        if (route.pending[0] === item) route.pending.shift();
-        s.issue = undefined;
-        save();
+        if (active) {
+          const shown = active.item;
+          const stillAllowed = () => {
+            const actor = member(shown.person);
+            return current(route) && route.pending.includes(shown) && actor && chat.allowed(actor, route);
+          };
+          presentation.show(route, shown.id, stillAllowed, active.preview);
+        } else {
+          presentation.stop(route);
+        }
+        return;
       }
+      clearTimeout(s.settleTimer);
+      s.settleTimer = undefined;
+      s.unsettled?.clear();
+      presentation.stop(route);
     } catch (error) {
       presentation.stop(route);
       if (!current(route)) return;
