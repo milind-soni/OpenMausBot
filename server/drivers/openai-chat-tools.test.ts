@@ -133,6 +133,7 @@ afterEach(async () => {
   mountSettled.servers.clear();
   mountSettled.gates = undefined;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
 });
 
 async function fixture(script: Script, provider: Provider = "openai-compat", apiKey = API_KEY_CANARY) {
@@ -1611,6 +1612,31 @@ describe("structured tool execution boundaries", () => {
     expect(f.requests).toHaveLength(4);
     expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toHaveLength(1);
     expect(f.recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
+  });
+
+  it.each([
+    ["the connection drops", "stream_cut", (response: ServerResponse) => { response.write(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); setTimeout(() => response.destroy(), 50); }],
+    ["the stream ends early", "stream_truncated", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
+    ["the service reports an error", "server_error", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 503, message: "unavailable" } }])],
+    ["the service reports a rate limit", "rate_limited", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 429, message: "Synthetic limit" } }])],
+    ["the service goes silent", "timeout", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
+  ])("asks for the step again when %s while the model is still thinking", async (_scenario, reason, fail) => {
+    vi.stubEnv("OPENMAUS_OPENAI_COMPAT_IDLE_TIMEOUT_MS", "1000");
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
+      else if (round === 2) fail(response);
+      else answer(response);
+    });
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.effects()).toHaveLength(1);
+    expect(f.requests).toHaveLength(3);
+    expect(f.requests[2]).toEqual(f.requests[1]);
+    const thought = f.recorder.events.findIndex((event) => event.type === "content.delta" && event.streamKind === "reasoning_text");
+    expect(thought).toBeGreaterThan(-1);
+    expect(f.recorder.events.findIndex((event) => event.type === "turn.retrying")).toBeGreaterThan(thought);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason })]);
+    expect(f.recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toHaveLength(1);
   });
 
   it("does not ask again after a step ran when the key is refused or words already streamed", async () => {
