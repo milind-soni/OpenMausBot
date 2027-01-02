@@ -1,5 +1,6 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -153,9 +154,17 @@ it("keeps Telegram references out of typed stop and teammate mention handling, i
     expect(String(dump().systemPrompt).includes(mention)).toBe(false);
     const threadId = (await api("/api/telegram")).threadId;
     const rows = async () => (await api<{ messages: Array<{ role: string; text?: string; telegramReplyContext?: string }> }>("/api/threads/" + threadId + "/messages")).messages;
-    expect((await rows()).find((row: { role: string }) => row.role === "user")).toMatchObject({
-      text: "Inspect the reference", telegramReplyContext: "stop @QuotePeer please",
-    });
+    const firstRow = (await rows()).find(row => row.role === "user");
+    expect(firstRow).toMatchObject({ text: "Inspect the reference" });
+    expect(firstRow).not.toHaveProperty("telegramReplyContext");
+    // Context survives on the server without requiring a phone protocol change.
+    const db = new DatabaseSync(join(dataDir, "messages.db"), { readOnly: true });
+    try {
+      const stored = db.prepare("SELECT json FROM messages WHERE thread_id = ? AND role = 'user' AND text = ?").get(threadId!, "Inspect the reference");
+      expect(JSON.parse(String(stored?.json))).toMatchObject({
+        text: "Inspect the reference", telegramReplyContext: "stop @QuotePeer please",
+      });
+    } finally { db.close(); }
     send("Queued explanation", "Earlier @QuotePeer reference");
     await expect.poll(async () => (await api("/api/telegram")).working, poll).toBe(true);
     // The gate stays closed: a real typed stop must end the first turn, not join the queue.
