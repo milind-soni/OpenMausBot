@@ -816,3 +816,38 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     }
   });
 });
+
+describe("workspace skills never follow links out of a linked folder", () => {
+  const dirLink = process.platform === "win32" ? "junction" : "dir";
+
+  it("does not scan a linked directory inside a skills folder as a skill", () => {
+    const dataDir = makeTempDir("omb-ws-symlink-scan-");
+    const externalDir = makeTempDir("omb-external-skills-");
+    mkdirSync(join(externalDir, "team-style"), { recursive: true });
+    writeFileSync(join(externalDir, "team-style", "SKILL.md"), "---\nname: team-style\ndescription: Style guide\n---\nUse sentence case.");
+    const elsewhere = makeTempDir("omb-elsewhere-");
+    mkdirSync(join(elsewhere, "linked-outside"), { recursive: true });
+    writeFileSync(join(elsewhere, "linked-outside", "SKILL.md"), "---\nname: linked-outside\ndescription: Outside\n---\nOutside the folder.");
+    symlinkSync(elsewhere, join(externalDir, "escape"), dirLink);
+    const linked = addLinkedSkillFolder(externalDir, undefined, dataDir);
+    expect("error" in linked).toBe(false);
+    if ("error" in linked) return;
+    expect(linked.count).toBe(1);
+  });
+
+  it("refuses to read a file through a linked directory inside a linked skill", () => {
+    const dataDir = makeTempDir("omb-ws-symlink-read-");
+    const externalDir = makeTempDir("omb-external-skills-");
+    mkdirSync(join(externalDir, "team-style"), { recursive: true });
+    writeFileSync(join(externalDir, "team-style", "SKILL.md"), "---\nname: team-style\ndescription: Style guide\n---\nUse sentence case.");
+    const outside = makeTempDir("omb-outside-docs-");
+    writeFileSync(join(outside, "secret.txt"), "top secret");
+    symlinkSync(outside, join(externalDir, "team-style", "docs"), dirLink);
+    const linked = addLinkedSkillFolder(externalDir, undefined, dataDir);
+    expect("error" in linked).toBe(false);
+    if ("error" in linked) return;
+    const id = `linked:${linked.id}:team-style`;
+    expect(readSkillItemFile(id, "docs/secret.txt", { dataDir })).toBeNull();
+    expect(readSkillItemFile(id, "SKILL.md", { dataDir })).toContain("Use sentence case.");
+  });
+});
