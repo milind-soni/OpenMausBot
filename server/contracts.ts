@@ -326,6 +326,9 @@ export interface ProviderAdapter {
     /** The engine compacts its own session as it nears its window and reports it (`context.compacted`), so OpenMausBot
      * leaves that session alone and folds only one its engine left uncompacted. */
     nativeCompaction?: boolean;
+    /** The engine can compact a kept session when asked (for example an advertised `/compact`). Compact now may use
+     * this; automatic folding still runs unless `nativeCompaction` is set. */
+    manualCompaction?: boolean;
     /** sendTurn can register the harness's hook helper with the engine (integrations.hooks). */
     hooks?: boolean;
     /** "confined": sendTurn honours `guestConfined`; absent, a guest turn is refused. */

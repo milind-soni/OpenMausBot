@@ -170,7 +170,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         }
         return stopped;
       };
-      const sessionIdle = sessionIdlePolicy("ACP", process.env, undefined, support.coldStartCost); let nativeCompaction = support.nativeCompaction === true;
+      const sessionIdle = sessionIdlePolicy("ACP", process.env, undefined, support.coldStartCost); let manualCompaction = false;
 
       const backgroundEnds = new Map<string, Promise<void>>(), endBackground = (threadId: string, session: AcpSession) => support.backgroundWork && !backgroundEnds.has(threadId) && session.child.exitCode === null
         && backgroundEnds.set(threadId, support.backgroundWork.end(session, (m, p, t) => session.host.request(null, m, p, t)).then(async (ended) => { if (ended === false) await endUncancelled(threadId, session); }).finally(() => backgroundEnds.delete(threadId)));
@@ -290,7 +290,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
       const { openSession, sharedHost, drainHosts, signIn } = createAcpSessionPool({
         support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle,
-        noteNativeCompaction: () => { nativeCompaction = true; },
+        noteManualCompaction: () => { manualCompaction = true; },
       });
 
       const sendTurn = async (turn: SendTurnInput, retry?: AcpRetryPreparation, freshHost = false) => {
@@ -936,7 +936,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         snapshot,
         adapter: {
           provider: DRIVER_KIND,
-          capabilities: { ...acpCapabilities(support), get nativeCompaction() { return nativeCompaction; } }, compactSession: createAcpCompactSession({ native: () => support.nativeCompaction === true, sessions, active, armIdle: (threadId) => { armIdle(threadId); const held = sessions.get(threadId); if (held) recycleWhenIdle(held.host); }, stopIdle: (threadId) => { const session = sessions.get(threadId); if (session?.idleTimer) { stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer); session.idleTimer = null; } if (session?.host.recycle) { clearTimeout(session.host.recycle); session.host.recycle = null; } }, forget: (threadId, sessionId) => deletePromptSplitReceipt(DRIVER_KIND, JSON.stringify([threadId, sessionId])), retire: (threadId) => { const held = sessions.get(threadId); closeSession(threadId, "compact-timeout"); return held?.closeConfirmed; } }),
+          capabilities: { ...acpCapabilities(support), get manualCompaction() { return manualCompaction; } }, compactSession: createAcpCompactSession({ native: () => support.nativeCompaction === true, sessions, active, armIdle: (threadId) => { armIdle(threadId); const held = sessions.get(threadId); if (held) recycleWhenIdle(held.host); }, stopIdle: (threadId) => { const session = sessions.get(threadId); if (session?.idleTimer) { stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer); session.idleTimer = null; } if (session?.host.recycle) { clearTimeout(session.host.recycle); session.host.recycle = null; } }, forget: (threadId, sessionId) => deletePromptSplitReceipt(DRIVER_KIND, JSON.stringify([threadId, sessionId])), retire: (threadId) => { const held = sessions.get(threadId); closeSession(threadId, "compact-timeout"); return held?.closeConfirmed; } }),
           sendTurn,
           interruptTurn: async (threadId, turnId) => { const owner = active.get(threadId); if (turnId === undefined || owner?.turnId === turnId) owner?.interrupt(); },
           ...(support.steer ? { steer: (threadId: string, text: string, images?: readonly TurnImageInput[]) =>

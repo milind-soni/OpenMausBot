@@ -60,11 +60,11 @@ interface SessionPoolContext {
   base(threadId: string, turnId: string): Pick<RuntimeEvent, "eventId" | "provider" | "threadId" | "turnId" | "createdAt">;
   endBackground(threadId: string, session: AcpSession): void;
   settle(threadId: string, session: AcpSession, ok: boolean, stopReason: string | null): void;
-  noteNativeCompaction(): void;
+  noteManualCompaction(): void;
 }
 
 export function createAcpSessionPool(context: SessionPoolContext) {
-  const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle, noteNativeCompaction } = context;
+  const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle, noteManualCompaction } = context;
   const { instanceId } = input;
   const nativeLogMessage = (msg: any): unknown => acpNativeLogMessage(msg, support.sanitizeToolPayload === true);
   const hosts = new Set<AcpHost>(), signIn = new SignInRequests(support, instanceId);
@@ -250,7 +250,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       const p = msg.params ?? {};
       if (p._meta?.isReplay === true) return;
       if (acpCompactionUpdate(p.update)) { if (session.current?.state.promptSent) { session.current.state.usageCompacted = true; if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, session.current.turnId), type: "context.compacted" }); } return; }
-      if (sessionCommands.receive(threadId, session, p.sessionId, p.update, session.current?.turnId)) { if (advertisesCompact(session.commands)) noteNativeCompaction(); return; }
+      if (sessionCommands.receive(threadId, session, p.sessionId, p.update, session.current?.turnId)) { if (advertisesCompact(session.commands)) noteManualCompaction(); return; }
       const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.appliedConfig.clear(); session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, updatedModeId), notifiedModeId: updatedModeId }; return; }
       const current = session.current;
       if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {

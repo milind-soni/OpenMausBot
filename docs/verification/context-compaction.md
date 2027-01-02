@@ -384,7 +384,9 @@ session: Grok CLI through `_x.ai/compact_conversation` (or `/compact` when that
 method is missing), Grok Build through the SDK's `summarize()`. An auto-compact
 notice from Grok, or a finished SDK summary, is shown as the engine's own
 compaction. The fold remains the fallback when no kept session can take the
-request. ACP meter readings still do not time the fold.
+request. An ACP agent that only advertises `/compact` keeps automatic folding;
+Compact now may still ask that kept session (`manualCompaction`). ACP meter
+readings still do not time the fold.
 
 ```sh
 pnpm exec vitest run server/acp-context-reports.e2e.test.ts server/context-budget.test.ts
