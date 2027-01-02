@@ -1,3 +1,5 @@
+import { displayMathBoundary } from "./markdown-math";
+
 // Reference definitions and footnotes are resolved across the whole text.
 const DOCUMENT_WIDE_SYNTAX = /^ {0,3}\[[^\]\n]+\]:|\[\^/m;
 const FENCE_OPENER = /^ {0,3}(`{3,}|~{3,})/;
@@ -46,8 +48,10 @@ export function splitMarkdownBlocks(text: string): string[] | null {
       if (/\S/.test(line.slice(0, fenceIndent))) break;
       if (opener && opener[0] === fence[0] && opener.length >= fence.length && line.trim() === opener) fence = null;
     } else if (mathEnd !== null) {
-      if (line === mathEnd) mathEnd = null;
-      else if (MATH_UNSAFE.test(line)) break;
+      if (line === mathEnd) {
+        if (line === "$$" && displayMathBoundary(text.slice(blockStart, lineStart))) break;
+        mathEnd = null;
+      } else if (MATH_UNSAFE.test(line)) break;
     } else if (htmlEnd !== null) {
       if (MATH_DELIMITER.test(line)) break;
       if (htmlEnd.test(line)) htmlEnd = null;
