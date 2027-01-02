@@ -71,6 +71,14 @@ describe("persisted coordinate_bots request text", () => {
     expect(coordinateRequestMessage([undefined], "---\nDetails")).toBe("@Teammate\n\n---\nDetails");
   });
 
+  it("keeps plain requests inline and starts Markdown on its own line", () => {
+    expect(coordinateRequestMessage(["QA"], "Review the export")).toBe("@QA Review the export");
+    expect(coordinateRequestMessage(["QA"], "Résumé")).toBe("@QA Résumé");
+    for (const body of ["1. Test", "    code", "A | B\n---|---\n1 | 2", "Title\n==="]) {
+      expect(coordinateRequestMessage(["QA"], body)).toBe("@QA\n\n" + body);
+    }
+  });
+
   it("avoids stacking extra blank lines and handles empty bodies or recipient lists", () => {
     expect(coordinateRequestMessage(["Engineer"], "\n\n> Quoted context")).toBe("@Engineer\n\n> Quoted context");
     expect(coordinateRequestMessage(["Engineer"], "   ")).toBe("@Engineer");
