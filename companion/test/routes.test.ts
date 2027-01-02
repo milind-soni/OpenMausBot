@@ -147,6 +147,9 @@ describe("what the app may do", () => {
     ["POST", "/api/bots/bot_123/tasks/th_1"],
     ["PATCH", "/api/bots/bot_123/tasks/th_1"],
     ["DELETE", "/api/bots/bot_123/tasks/th_1"],
+    ["GET", "/api/bots/bot_123/threads"],
+    ["GET", "/api/bots/bot_123/threads/unread"],
+    ["GET", "/api/bots/bot_123/threads/th_1"],
     ["PATCH", "/api/bots/bot_123/profile"],
     ["PATCH", "/api/bots/bot_123/model"],
     ["POST", "/api/bots/bot_123/avatar/generate"],
@@ -892,6 +895,12 @@ describe("what it may not", () => {
     expect(allowed("PUT", "/api/groups/room-1")).toBe(false);
     expect(allowed("POST", "/api/groups/room-1/threads/summary")).toBe(false);
     expect(allowed("GET", "/api/groups/room-1/threads")).toBe(false);
+    expect(allowed("POST", "/api/bots/bot_123/threads")).toBe(false);
+    expect(allowed("DELETE", "/api/bots/bot_123/threads/th_1")).toBe(false);
+    expect(allowed("GET", "/api/bots/bot_123/threads/follow-model")).toBe(false);
+    expect(allowed("POST", "/api/bots/bot_123/threads/follow-model")).toBe(false);
+    expect(allowed("GET", "/api/bots/bot_123/threads/th_1/extra")).toBe(false);
+    expect(allowed("GET", "/api/bots/bot_123/threads/../config")).toBe(false);
     expect(allowed("GET", "/api/limit-resets/continue")).toBe(false);
     expect(allowed("DELETE", "/api/limit-resets/continue")).toBe(false);
     expect(allowed("POST", "/api/limit-resets")).toBe(false);
