@@ -115,7 +115,8 @@ export function createFeedbackChecks(writer: (botId: string, threadId: string) =
   return (botId: string, threadId: string, messages: readonly Line[], line?: Line, learningReply?: string): FeedbackCheck | undefined => {
     if (!line) return;
     const context = feedbackContext(messages, line, botId);
-    if (!context) return;
+    // Without a one-off text call nothing can answer, and a check that never answers refuses every save.
+    if (!context || !writer(botId, threadId)) return;
     const key = JSON.stringify([botId, threadId, line.id, line.sendId, context.answerId]);
     let pinned: Promise<Decision> | undefined;
     return {
