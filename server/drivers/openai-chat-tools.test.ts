@@ -1623,12 +1623,15 @@ describe("structured tool execution boundaries", () => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
       else if (round === 2) fail(response);
       else answer(response);
-    }, "grok");
+    });
     await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: true });
     expect(f.effects()).toHaveLength(1);
     expect(f.requests).toHaveLength(3);
     expect(f.requests[2]).toEqual(f.requests[1]);
+    const thought = f.recorder.events.findIndex((event) => event.type === "content.delta" && event.streamKind === "reasoning_text");
+    expect(thought).toBeGreaterThan(-1);
+    expect(f.recorder.events.findIndex((event) => event.type === "turn.retrying")).toBeGreaterThan(thought);
     expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason })]);
     expect(f.recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toHaveLength(1);
   });
