@@ -10,6 +10,7 @@ import { removeTempDir } from "../testing/cleanup.ts";
 import { askAnswers, fakeAsks, useClaudeTurns } from "../testing/claude-driver-turns.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
+import * as windowsCliTree from "../windows-cli-tree.ts";
 import { createAcpDriver } from "./acp/core.ts";
 import { ChatGptPlanAuthController } from "./chatgpt-plan-auth.ts";
 
@@ -480,6 +481,38 @@ describe("Codex stop revokes pending and inbound decisions", () => {
 
     const frames = readJsonLines(decisionLog);
     expect(frames).toEqual([{ id: 100, result: { decision: "accept" } }]);
+  });
+
+  it("sends turn/interrupt before draining a pending approval after Windows worker capture", async () => {
+    const dump = join(codex.scratch, "codex-win-stop.json");
+    const decisionLog = join(codex.scratch, "codex-win-decisions.jsonl");
+    process.env.FAKE_CODEX_DUMP = dump;
+    process.env.FAKE_CODEX_DECISION_LOG = decisionLog;
+    await codex.create({ mode: "approval", fullAuto: false });
+    await codex.instance.adapter.sendTurn({ threadId: "t-codex-win-stop", text: "run", approvalMode: "ask" });
+    const opened = await codex.recorder.until((e) => e.type === "request.opened");
+    const requestId = (opened as { requestId: string }).requestId;
+
+    let releaseCapture!: () => void;
+    const captured = new Promise<void>((resolve) => { releaseCapture = resolve; });
+    const capture = vi.spyOn(windowsCliTree, "captureWindowsChildren").mockReturnValue(captured);
+    vi.spyOn(windowsCliTree, "windowsCaptureSettled").mockImplementation(() => (capture.mock.calls.length ? captured : Promise.resolve()));
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    let stopping!: Promise<void>;
+    try {
+      stopping = codex.instance.adapter.interruptTurn("t-codex-win-stop");
+      await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+      await expect(codex.instance.adapter.respondToRequest("t-codex-win-stop", requestId, { behavior: "allow" })).resolves.toBe("unavailable");
+      expect(readJsonLines(decisionLog)).toEqual([]);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      releaseCapture();
+    }
+    await stopping;
+    await expect(codex.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
+    expect(JSON.parse(readFileSync(dump, "utf8")).calls.some((c: { method: string }) => c.method === "turn/interrupt")).toBe(true);
+    expect(readJsonLines(decisionLog)).toEqual([{ id: 100, result: { decision: "abort" } }]);
   });
 });
 

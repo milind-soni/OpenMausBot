@@ -608,16 +608,17 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (!state.settled && !interruptRequested && codexThreadId && codexTurnId &&
             child.exitCode === null && child.signalCode === null) {
           interruptRequested = true;
+          if (process.platform === "win32") await captureWindowsChildren(child);
           const graceMs = Math.max(1, Number(process.env.FAKE_CODEX_INTERRUPT_GRACE_MS ?? 750) || 750);
-          const interrupting = process.platform === "win32"
-            ? (drainAsks(), captureWindowsChildren(child).then(() => (!state.settled && child.exitCode === null && child.signalCode === null ? request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs) : undefined)))
-            : request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs);
+          const interrupting = !state.settled && child.exitCode === null && child.signalCode === null
+            ? request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs)
+            : undefined;
           drainAsks();
           try { await interrupting; } catch {}
           const deadline = Date.now() + graceMs;
           while (!state.settled && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 15));
           // Sign-out must wait until the child holding its token has exited.
-        } else drainAsks();
+        } else if (!interruptRequested) drainAsks();
         const stopped = await terminate();
         if (stopped) completeStoppedTurn?.();
         return stopped;
