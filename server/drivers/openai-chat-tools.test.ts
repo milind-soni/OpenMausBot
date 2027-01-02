@@ -133,6 +133,7 @@ afterEach(async () => {
   mountSettled.servers.clear();
   mountSettled.gates = undefined;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
 });
 
 async function fixture(script: Script, provider: Provider = "openai-compat", apiKey = API_KEY_CANARY) {
@@ -1618,7 +1619,9 @@ describe("structured tool execution boundaries", () => {
     ["the stream ends early", "stream_truncated", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
     ["the service reports an error", "server_error", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 503, message: "unavailable" } }])],
     ["the service reports a rate limit", "rate_limited", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 429, message: "Synthetic limit" } }])],
+    ["the service goes silent", "timeout", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
   ])("asks for the step again when %s while the model is still thinking", async (_scenario, reason, fail) => {
+    vi.stubEnv("OPENMAUS_OPENAI_COMPAT_IDLE_TIMEOUT_MS", "1000");
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
       else if (round === 2) fail(response);
