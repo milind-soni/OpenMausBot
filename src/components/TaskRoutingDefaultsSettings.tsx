@@ -39,17 +39,10 @@ export function TaskRoutingDefaultsSettings() {
   const save = async (next: TaskRoutingDefaults) => {
     setDraft(next);
     setError("");
-    try {
-      const ok = await saver.current!(next);
-      if (ok) {
-        setError("");
-        setDraft((current) => (current === next ? null : current));
-      }
-      return ok;
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
-      return false;
-    }
+    const ok = await saver.current!(next);
+    if (ok) setError("");
+    setDraft((current) => (current === next ? null : current));
+    return ok;
   };
   const ownBots = () => source.getState().bots.filter((bot) => placeKeyOf(bot.id) === null);
   const ask = (next: TaskRoutingDefaults, change: TaskRoutingDefaultChange) => {
@@ -60,7 +53,7 @@ export function TaskRoutingDefaultsSettings() {
     if (!pending) return;
     const { next, change } = pending;
     setPending(null);
-    void applyTaskRoutingDefaultAfterSave(save(next), ownBots(), change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
+    void applyTaskRoutingDefaultAfterSave(save(next), ownBots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
   };
   const setTier = (tier: TaskTierName, selection: TaskRoutingDefaults[TaskTierName] | undefined) => {
     const next = { ...value };
@@ -108,8 +101,8 @@ export function TaskRoutingDefaultsSettings() {
         title={t("settings.taskRouting.applyTitle")}
         body={t("settings.taskRouting.applyBody")}
         confirmLabel={t("settings.taskRouting.applyAll")}
-        cancelLabel={t("settings.taskRouting.keepBots")}
-        onCancel={() => finish(false)}
+        alternative={{ label: t("settings.taskRouting.keepBots"), onClick: () => finish(false) }}
+        onCancel={() => setPending(null)}
         onConfirm={() => finish(true)}
       />
     </>

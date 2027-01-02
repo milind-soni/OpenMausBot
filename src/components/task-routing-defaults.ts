@@ -3,11 +3,11 @@ import type { TaskRoutingDefaults, TaskRoutingTiers, TaskTierName } from "../../
 export type TaskRoutingDefaultChange = { auto: true } | { tier: TaskTierName };
 
 export function followPatchForDefaultChange(
-  _bot: { taskRoutingTiers?: TaskRoutingTiers },
+  bot: { taskRoutingTiers?: TaskRoutingTiers },
   change: TaskRoutingDefaultChange,
 ): { taskRouting: null } | { taskRoutingTiers: TaskRoutingTiers } {
   if ("auto" in change) return { taskRouting: null };
-  return { taskRoutingTiers: { [change.tier]: null } };
+  return { taskRoutingTiers: { ...bot.taskRoutingTiers, [change.tier]: null } };
 }
 
 export function createTaskRoutingDefaultsSaver(write: (next: TaskRoutingDefaults) => Promise<void>) {
@@ -21,12 +21,12 @@ export function createTaskRoutingDefaultsSaver(write: (next: TaskRoutingDefaults
 
 export async function applyTaskRoutingDefaultAfterSave(
   saved: Promise<boolean>,
-  bots: ReadonlyArray<{ id: string; taskRoutingTiers?: TaskRoutingTiers }>,
+  bots: () => ReadonlyArray<{ id: string; taskRoutingTiers?: TaskRoutingTiers }>,
   change: TaskRoutingDefaultChange,
   apply: boolean,
   patch: (botId: string, body: ReturnType<typeof followPatchForDefaultChange>) => void,
 ): Promise<void> {
-  if (await saved) applyTaskRoutingDefaultToBots(bots, change, apply, patch);
+  if (await saved) applyTaskRoutingDefaultToBots(bots(), change, apply, patch);
 }
 
 export function applyTaskRoutingDefaultToBots(
