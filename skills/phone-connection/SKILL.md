@@ -23,10 +23,14 @@ can't tell why.
 ## When pairing fails on the same Wi-Fi
 
 For "Couldn't reach the computer on this Wi-Fi" during setup, check that
-OpenMausBot is open and the computer is awake. If a browser on the phone
-already connected, ask whether the app used a fresh code. Each code works
-once and expires after a few minutes. Choose **Create a new code** on the
-computer and scan it inside the MausBot app. Never ask for the QR code or link.
+OpenMausBot is open and the computer is awake. Check the pairing panel for
+firewall or public network warnings. Make sure both devices share a network
+that lets them reach each other. Avoid guest Wi-Fi and client isolation.
+
+Each code works once. If a browser used it, restart pairing on the computer.
+If an unused code is still valid, restart pairing or wait a few minutes for
+it to expire, then choose **Create a new code**. Scan the fresh code in the
+MausBot app. Never ask for the QR code or link.
 
 If the browser connects but the app still fails with a fresh code, ask for
 the phone model, app and OS versions, and exact error. Include that difference
