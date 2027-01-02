@@ -36,10 +36,17 @@ export const ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS = 10_000;
 export const ANTIGRAVITY_MCP_DISCOVERY_TIMEOUT_MS = 2_000;
 export const ANTIGRAVITY_CONFIG_MAX_BYTES = 1024 * 1024;
 export const ANTIGRAVITY_LOG_MAX_BYTES = 256 * 1024;
+export const ANTIGRAVITY_DAEMON_INFO_MAX_BYTES = 16 * 1024;
 
 const ANTIGRAVITY_LOGS_SEGMENTS = [ANTIGRAVITY_APP_DATA_DIR, "logs"] as const;
+const ANTIGRAVITY_DAEMON_SEGMENTS = [ANTIGRAVITY_APP_DATA_DIR, "daemon"] as const;
 const ANTIGRAVITY_LOG_FILE_PATTERN =
   /^acp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.log$/;
+// agy 1.6.7+ requires this header on local language-server RPCs, with the token written to
+// `<profile>/antigravity-acp/daemon/cli_<port>.json` shortly after the HTTP port is logged.
+const ANTIGRAVITY_CSRF_HEADER = "x-codeium-csrf-token";
+const ANTIGRAVITY_CSRF_TOKEN_MAX_LENGTH = 4096;
+const VALID_CSRF_HEADER_VALUE = /^[\x21-\x7e]+$/;
 
 export function antigravityMcpPollDelayMs(attempt: number): number {
   return ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[attempt] ?? ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS;
@@ -63,10 +70,11 @@ function raceWithDeadline<T>(
   timeoutMs: number | undefined,
   signal: AbortSignal | undefined,
   fallback: T,
+  timeoutValue: T = fallback,
 ): Promise<T> {
   if (signal?.aborted || (timeoutMs !== undefined && timeoutMs <= 0)) {
     void work.catch(() => {});
-    return Promise.resolve(fallback);
+    return Promise.resolve(signal?.aborted ? fallback : timeoutValue);
   }
   if (timeoutMs === undefined && !signal) return work;
   return new Promise<T>((resolve) => {
@@ -80,7 +88,7 @@ function raceWithDeadline<T>(
       resolve(value);
     };
     const onAbort = () => finish(fallback);
-    if (timeoutMs !== undefined) timer = setTimeout(() => finish(fallback), timeoutMs);
+    if (timeoutMs !== undefined) timer = setTimeout(() => finish(timeoutValue), timeoutMs);
     signal?.addEventListener("abort", onAbort, { once: true });
     work.then(finish, () => finish(fallback));
   });
@@ -92,12 +100,27 @@ type BoundedFileRead =
   | { status: "ok"; text: string };
 
 // Security: O_NONBLOCK + fstat.isFile() rejects FIFOs and special files without blocking even inside
-// symlinked plugin directories, and caps memory per config or manifest read.
+// symlinked plugin directories, and caps memory per config, manifest, or daemon info read. When
+// `noFollow` is set, lstat + realpath + O_NOFOLLOW also reject symlinks inside rw profile directories.
 async function readBoundedRegularFile(
   filePath: string,
   maxBytes = ANTIGRAVITY_CONFIG_MAX_BYTES,
+  noFollow = false,
 ): Promise<BoundedFileRead> {
+  if (noFollow) {
+    try {
+      const preInfo = await lstat(filePath);
+      if (preInfo.isSymbolicLink() || !preInfo.isFile()) return { status: "invalid" };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      return code === "ENOENT" || code === "ENOTDIR" ? { status: "missing" } : { status: "invalid" };
+    }
+    const resolved = await realpath(filePath).catch(() => undefined);
+    if (resolved !== filePath) return { status: "invalid" };
+  }
+
   let flags = fsConstants.O_RDONLY;
+  if (noFollow && typeof fsConstants.O_NOFOLLOW === "number") flags |= fsConstants.O_NOFOLLOW;
   if (process.platform !== "win32" && typeof fsConstants.O_NONBLOCK === "number") flags |= fsConstants.O_NONBLOCK;
   let handle: Awaited<ReturnType<typeof open>>;
   try {
@@ -302,27 +325,46 @@ function sleepAbortable(delayMs: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function resolveVerifiedLogDirectory(
+type VerifiedDirectoryResult =
+  | { status: "ok"; path: string }
+  | { status: "missing" }
+  | { status: "invalid" };
+
+async function resolveVerifiedProfileDirectory(
   profileDirectory: string,
+  segments: readonly string[],
   create: boolean,
-): Promise<string | null> {
-  const canonicalProfile = await realpath(profileDirectory).catch(() => undefined);
-  if (!canonicalProfile) return null;
+): Promise<VerifiedDirectoryResult> {
+  let canonicalProfile: string;
+  try {
+    canonicalProfile = await realpath(profileDirectory);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT"
+      ? { status: "missing" }
+      : { status: "invalid" };
+  }
 
   let current = canonicalProfile;
-  for (const segment of ANTIGRAVITY_LOGS_SEGMENTS) {
+  for (const segment of segments) {
     current = join(current, segment);
     if (create) {
       try {
         await mkdir(current, { mode: 0o700 });
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return null;
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { status: "invalid" };
       }
     }
-    const info = await lstat(current).catch(() => undefined);
-    if (!info || info.isSymbolicLink() || !info.isDirectory()) return null;
+    let info: Awaited<ReturnType<typeof lstat>>;
+    try {
+      info = await lstat(current);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT"
+        ? { status: "missing" }
+        : { status: "invalid" };
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) return { status: "invalid" };
     const resolved = await realpath(current).catch(() => undefined);
-    if (resolved !== current) return null;
+    if (resolved !== current) return { status: "invalid" };
   }
 
   if (create && process.platform !== "win32") {
@@ -338,11 +380,60 @@ async function resolveVerifiedLogDirectory(
         await chmod(current, 0o700);
       }
     } catch {
-      return null;
+      return { status: "invalid" };
     }
   }
 
-  return current;
+  return { status: "ok", path: current };
+}
+
+async function resolveVerifiedLogDirectory(
+  profileDirectory: string,
+  create: boolean,
+): Promise<string | null> {
+  const result = await resolveVerifiedProfileDirectory(profileDirectory, ANTIGRAVITY_LOGS_SEGMENTS, create);
+  return result.status === "ok" ? result.path : null;
+}
+
+export type AntigravityCsrfTokenRead =
+  | { status: "ok"; token: string }
+  | { status: "missing" }
+  | { status: "incomplete" }
+  | { status: "invalid" };
+
+// Security: `<profile>/antigravity-acp` is mounted rw inside the bot box, so every directory segment
+// and `cli_<port>.json` must be real, non-symlink entries confined below `<canonicalProfile>`.
+export async function readAntigravityDaemonCsrfToken(
+  profileDirectory: string,
+  port: number,
+): Promise<AntigravityCsrfTokenRead> {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return { status: "invalid" };
+  const daemonDir = await resolveVerifiedProfileDirectory(profileDirectory, ANTIGRAVITY_DAEMON_SEGMENTS, false);
+  if (daemonDir.status !== "ok") return { status: daemonDir.status };
+
+  const candidate = join(daemonDir.path, `cli_${port}.json`);
+  const read = await readBoundedRegularFile(candidate, ANTIGRAVITY_DAEMON_INFO_MAX_BYTES, true);
+  if (read.status !== "ok") return { status: read.status };
+
+  let parsedValue: unknown;
+  try {
+    parsedValue = JSON.parse(read.text);
+  } catch {
+    return { status: "incomplete" };
+  }
+  if (!isRecord(parsedValue)) return { status: "invalid" };
+  if (parsedValue.httpPort !== undefined && parsedValue.httpPort !== port) return { status: "invalid" };
+
+  const rawToken = parsedValue.csrfToken !== undefined ? parsedValue.csrfToken : parsedValue.csrf_token;
+  if (
+    typeof rawToken !== "string"
+    || rawToken.length === 0
+    || rawToken.length > ANTIGRAVITY_CSRF_TOKEN_MAX_LENGTH
+    || !VALID_CSRF_HEADER_VALUE.test(rawToken)
+  ) {
+    return { status: "invalid" };
+  }
+  return { status: "ok", token: rawToken };
 }
 
 // Security: `<profile>/antigravity-acp` is mounted rw inside the bot box, so every segment must be a real
@@ -481,43 +572,95 @@ async function readBoundedLogPrefix(
   }
 }
 
+const LOG_TIMEOUT = Symbol("log timeout");
+
+type LogPortDiscovery =
+  | { status: "ok"; port: number }
+  | { status: "aborted" }
+  | { status: "timeout" }
+  | { status: "unavailable" };
+
 async function discoverLogPort(
   profileDirectory: string,
   logFile: string,
   deadline: number,
   signal?: AbortSignal,
-): Promise<number | null> {
+): Promise<LogPortDiscovery> {
   for (let attempt = 0; attempt <= ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS.length; attempt += 1) {
+    if (signal?.aborted) return { status: "aborted" };
     const remainingBeforeConfine = deadline - Date.now();
-    if (signal?.aborted || remainingBeforeConfine <= 0) return null;
-    const confined = await raceWithDeadline(
+    if (remainingBeforeConfine <= 0) return { status: "timeout" };
+    const confined = await raceWithDeadline<string | null | typeof LOG_TIMEOUT>(
       confineAntigravityLogFile(profileDirectory, logFile),
       remainingBeforeConfine,
       signal,
       null,
+      LOG_TIMEOUT,
     );
-    if (!confined) return null;
+    if (signal?.aborted) return { status: "aborted" };
+    if (confined === LOG_TIMEOUT || deadline - Date.now() <= 0) return { status: "timeout" };
+    if (!confined) return { status: "unavailable" };
     const remainingBeforeRead = deadline - Date.now();
-    if (signal?.aborted || remainingBeforeRead <= 0) return null;
-    const read = await raceWithDeadline(
+    const read = await raceWithDeadline<BoundedLogRead | typeof LOG_TIMEOUT>(
       readBoundedLogPrefix(confined),
       remainingBeforeRead,
       signal,
-      { status: "invalid" as const },
+      { status: "invalid" },
+      LOG_TIMEOUT,
     );
-    if (read.status === "invalid") return null;
+    if (signal?.aborted) return { status: "aborted" };
+    if (read === LOG_TIMEOUT || deadline - Date.now() <= 0) return { status: "timeout" };
+    if (read.status === "invalid") return { status: "unavailable" };
     if (read.status === "ok") {
       const port = extractAntigravityLogPort(read.text);
-      if (port !== null) return port;
-      if (read.truncated) return null;
+      if (port !== null) return { status: "ok", port };
+      if (read.truncated) return { status: "unavailable" };
     }
     const nextDelay = ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[attempt];
-    if (nextDelay === undefined) return null;
+    if (nextDelay === undefined) return { status: "unavailable" };
     const remaining = deadline - Date.now();
-    if (remaining <= 0) return null;
+    if (remaining <= 0) return { status: "timeout" };
     await sleepAbortable(Math.min(nextDelay, remaining), signal);
   }
-  return null;
+  return { status: "unavailable" };
+}
+
+type DaemonCsrfDiscovery =
+  | { status: "ok"; token: string }
+  | { status: "missing" }
+  | { status: "incomplete" }
+  | { status: "invalid" }
+  | { status: "aborted" }
+  | { status: "timeout" };
+
+async function discoverDaemonCsrfToken(
+  profileDirectory: string,
+  port: number,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<DaemonCsrfDiscovery> {
+  let lastPendingStatus: "missing" | "incomplete" = "missing";
+  for (let attempt = 0; attempt <= ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS.length; attempt += 1) {
+    if (signal?.aborted) return { status: "aborted" };
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return { status: "timeout" };
+    const read = await raceWithDeadline<AntigravityCsrfTokenRead | { status: "timeout" }>(
+      readAntigravityDaemonCsrfToken(profileDirectory, port),
+      remaining,
+      signal,
+      { status: "timeout" },
+    );
+    if (signal?.aborted) return { status: "aborted" };
+    if (read.status === "timeout" || deadline - Date.now() <= 0) return { status: "timeout" };
+    if (read.status === "ok" || read.status === "invalid") return read;
+    lastPendingStatus = read.status;
+    const nextDelay = ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[attempt];
+    if (nextDelay === undefined) return { status: lastPendingStatus };
+    const waitRemaining = deadline - Date.now();
+    if (waitRemaining <= 0) return { status: "timeout" };
+    await sleepAbortable(Math.min(nextDelay, waitRemaining), signal);
+  }
+  return { status: lastPendingStatus };
 }
 
 function parseSettledServerNames(body: unknown): Set<string> | null {
@@ -543,6 +686,15 @@ export interface WaitForAntigravityProfileMcpServersInput {
   fetchImpl?: typeof fetch;
 }
 
+export type AntigravityMcpReadyOutcome =
+  | { status: "ready"; settledServers: readonly string[] }
+  | { status: "no_servers" }
+  | { status: "unauthenticated"; httpStatus: 401; tokenState: "missing" | "invalid" | "rejected" }
+  | { status: "timeout" }
+  | { status: "aborted" }
+  | { status: "unavailable"; reason: "port_unavailable" | "network_error" | "invalid_response" }
+  | { status: "unavailable"; reason: "http_error"; httpStatus: number };
+
 // agy registers profile MCP tools asynchronously. The language server in this process knows
 // which servers have settled; the shared schema cache belongs to the whole profile.
 export async function waitForAntigravityProfileMcpServers({
@@ -551,57 +703,136 @@ export async function waitForAntigravityProfileMcpServers({
   timeoutMs = ANTIGRAVITY_MCP_WAIT_TIMEOUT_MS,
   signal,
   fetchImpl = fetch,
-}: WaitForAntigravityProfileMcpServersInput): Promise<void> {
-  if (signal?.aborted || timeoutMs <= 0) return;
+}: WaitForAntigravityProfileMcpServersInput): Promise<AntigravityMcpReadyOutcome> {
+  if (signal?.aborted) return { status: "aborted" };
+  if (timeoutMs <= 0) return { status: "timeout" };
   const deadline = Date.now() + timeoutMs;
   const names = await readAntigravityProfileMcpNames(profileDirectory, {
     timeoutMs: deadline - Date.now(),
     signal,
   });
-  if (names.length === 0 || signal?.aborted || deadline - Date.now() <= 0) return;
+  if (signal?.aborted) return { status: "aborted" };
+  if (deadline - Date.now() <= 0) return { status: "timeout" };
+  if (names.length === 0) return { status: "no_servers" };
 
-  const port = await discoverLogPort(profileDirectory, logFile, deadline, signal);
-  if (port === null) return;
+  const portDiscovery = await discoverLogPort(profileDirectory, logFile, deadline, signal);
+  if (portDiscovery.status !== "ok") {
+    return portDiscovery.status === "unavailable"
+      ? { status: "unavailable", reason: "port_unavailable" }
+      : { status: portDiscovery.status };
+  }
+  const { port } = portDiscovery;
 
+  const initialTokenRead = await raceWithDeadline(
+    readAntigravityDaemonCsrfToken(profileDirectory, port),
+    deadline - Date.now(),
+    signal,
+    { status: "missing" as const },
+  );
+  if (signal?.aborted) return { status: "aborted" };
+  if (deadline - Date.now() <= 0) return { status: "timeout" };
+
+  let csrfState: AntigravityCsrfTokenRead = initialTokenRead;
+  let retriedAfterPending401 = false;
   const url = `http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/GetMcpServerStates`;
+
   for (let attempt = 0; ; attempt += 1) {
     const remaining = deadline - Date.now();
-    if (signal?.aborted || remaining <= 0) return;
+    if (signal?.aborted) return { status: "aborted" };
+    if (remaining <= 0) return { status: "timeout" };
+
+    const headers: Record<string, string> = {
+      "Connect-Protocol-Version": "1",
+      "Content-Type": "application/json",
+    };
+    if (csrfState.status === "ok") {
+      headers[ANTIGRAVITY_CSRF_HEADER] = csrfState.token;
+    }
 
     const controller = new AbortController();
+    let timedOut = false;
     const onAbort = () => controller.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), remaining);
-    let response: Response;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, remaining);
+    let response: Response | undefined;
     let body: unknown;
+    let failedStatus: number | undefined;
     try {
       response = await fetchImpl(url, {
         method: "POST",
-        headers: {
-          "Connect-Protocol-Version": "1",
-          "Content-Type": "application/json",
-        },
+        headers,
         body: "{}",
         redirect: "error",
         signal: controller.signal,
       });
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
-        return;
+        failedStatus = response.status;
+      } else {
+        body = await response.json();
       }
-      body = await response.json();
     } catch {
-      return;
+      if (signal?.aborted) return { status: "aborted" };
+      if (timedOut || deadline - Date.now() <= 0) return { status: "timeout" };
+      return response?.ok
+        ? { status: "unavailable", reason: "invalid_response" }
+        : { status: "unavailable", reason: "network_error" };
     } finally {
       clearTimeout(timer);
       signal?.removeEventListener("abort", onAbort);
     }
 
+    if (signal?.aborted) return { status: "aborted" };
+    if (timedOut || deadline - Date.now() <= 0) return { status: "timeout" };
+
+    if (failedStatus !== undefined) {
+      if (failedStatus === 401) {
+        if ((csrfState.status === "missing" || csrfState.status === "incomplete") && !retriedAfterPending401) {
+          retriedAfterPending401 = true;
+          const discovered = await discoverDaemonCsrfToken(profileDirectory, port, deadline, signal);
+          if (discovered.status === "aborted") return { status: "aborted" };
+          if (discovered.status === "timeout") return { status: "timeout" };
+          if (discovered.status === "ok") {
+            csrfState = discovered;
+            continue;
+          }
+          return {
+            status: "unauthenticated",
+            httpStatus: 401,
+            tokenState: discovered.status === "missing" ? "missing" : "invalid",
+          };
+        }
+        return {
+          status: "unauthenticated",
+          httpStatus: 401,
+          tokenState: csrfState.status === "ok"
+            ? "rejected"
+            : csrfState.status === "missing"
+              ? "missing"
+              : "invalid",
+        };
+      }
+      return {
+        status: "unavailable",
+        reason: "http_error",
+        httpStatus: failedStatus,
+      };
+    }
+
     const complete = parseSettledServerNames(body);
-    if (complete === null || names.every((name) => complete.has(name))) return;
+    if (complete === null) {
+      return { status: "unavailable", reason: "invalid_response" };
+    }
+    if (names.every((name) => complete.has(name))) {
+      return { status: "ready", settledServers: names };
+    }
 
     const waitRemaining = deadline - Date.now();
-    if (signal?.aborted || waitRemaining <= 0) return;
+    if (signal?.aborted) return { status: "aborted" };
+    if (waitRemaining <= 0) return { status: "timeout" };
     await sleepAbortable(Math.min(antigravityMcpPollDelayMs(attempt), waitRemaining), signal);
   }
 }

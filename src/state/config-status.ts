@@ -47,8 +47,8 @@ export interface ConfigStatus {
   treg?: SavedKey;
   /** The Postiz organisation API key, and the Postiz server it belongs to when it is not Postiz Cloud. */
   postiz?: SavedKey & { url?: string };
-  /** Hindsight as every bot's outside memory: on or off, whether it replaces each bot's own memory, one shared bank instead of one per bot, its key's saved status, `rejected` once Hindsight refused it, and `connect` where Connect with Hindsight is offered. Absent on a Team Cloud. */
-  hindsight?: SavedKey & { enabled: boolean; replacesMemory?: true; bank?: "shared"; rejected?: true; connect?: true };
+  /** Hindsight as every bot's outside memory: on or off, whether it replaces each bot's own memory, one shared bank instead of one per bot, whether it saves every one-to-one chat and not only the main conversation, its key's saved status, `rejected` once Hindsight refused it, and `connect` where Connect with Hindsight is offered. Absent on a Team Cloud. */
+  hindsight?: SavedKey & { enabled: boolean; replacesMemory?: true; bank?: "shared"; saveAllChats?: true; rejected?: true; connect?: true };
   /** `everyClaudeBot`: the key runs every Claude bot, not only "Claude (API key)". */
   anthropic?: SavedKey & { everyClaudeBot?: boolean };
   openai?: SavedKey;
@@ -114,6 +114,7 @@ export interface ConfigStatus {
   threads?: { maxConcurrentPerBot: number; eventLogMaxBytes?: number; eventLogRetentionDays?: number };
   threadTitles?: { model: Pick<ModelSelection, "instanceId" | "model"> | null; followUp: boolean; instances: string[] };
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
+  taskRoutingDefaults?: import("../../shared/model-routing").TaskRoutingDefaults;
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
   /** config.json teammateSkills: what a lead bot's change to its teammates' skills does. Absent from older servers. */
@@ -139,6 +140,8 @@ export interface ConfigStatus {
     model?: string;
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;
+    /** Take turns calls speak only each turn's final answer. Absent from older servers. */
+    speakOnlyFinal?: boolean;
     playbackRate?: VoicePlaybackRate;
     /** Quiet after the person stops speaking, in milliseconds, before a Take turns call ends their turn. Absent from older
      * servers, where the 1.7 s default applies. */

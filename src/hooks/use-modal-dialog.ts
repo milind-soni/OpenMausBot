@@ -70,8 +70,8 @@ export function useScrimClose(onClose: () => void) {
     onMouseDown: (event: MouseEvent) => {
       if (event.target !== event.currentTarget) return;
       // The browser moves focus out of the dialog on a press, and Escape is heard only inside it.
-      if (written.current) event.preventDefault();
-      else onClose();
+      event.preventDefault();
+      if (!written.current) onClose();
     },
   };
 }

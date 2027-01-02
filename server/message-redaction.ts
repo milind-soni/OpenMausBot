@@ -17,13 +17,17 @@ export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { a
     ...(out.dataResult.sql === undefined ? {} : { sql: clean(out.dataResult.sql) }),
   };
   if (typeof out.text === "string") out.text = clean(out.text);
-  if (out.subagent) out.subagent = redactSecrets(out.subagent) as SubagentRecord;
+  if (out.subagent) out.subagent = redactSecrets(out.subagent, botId) as SubagentRecord;
   if (out.textParams) out.textParams = cleanParams(out.textParams);
   if (out.compaction) out.compaction = { ...out.compaction, summary: clean(out.compaction.summary) };
-  if (out.tool?.name) {
-    out.tool = { ...out.tool, name: clean(out.tool.name), ...(out.tool.nameParams ? { nameParams: cleanParams(out.tool.nameParams) } : {}) };
-    if (out.tool.summary) out.tool.summary = clean(out.tool.summary);
+  if (out.tool) {
+    out.tool = { ...out.tool };
+    for (const field of ["name", "summary", "input", "output", "label", "problem", "spoken"] as const) {
+      if (typeof out.tool[field] === "string") out.tool[field] = clean(out.tool[field]);
+    }
+    if (out.tool.nameParams) out.tool.nameParams = cleanParams(out.tool.nameParams);
     if (out.tool.summaryParams) out.tool.summaryParams = cleanParams(out.tool.summaryParams);
+    if (out.tool.whose) out.tool.whose = { person: clean(out.tool.whose.person), app: clean(out.tool.whose.app) };
     if (out.tool.step) {
       out.tool.step = {
         ...out.tool.step,

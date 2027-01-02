@@ -1,6 +1,7 @@
 // Copilot's questions, its own and those an MCP server puts through it, as OpenMausBot's question card.
 import type { ElicitationContext, UserInputRequest } from "@microsoft/copilot-sdk";
 import { MAX_OPTIONS, MAX_QUESTION_TEXT, MAX_QUESTIONS, pickedOptionLabels, type AskQuestion } from "../../../shared/ask-question.ts";
+import { redactSecretsInText } from "../../../shared/redact.ts";
 
 const MAX_LABEL = 120;
 /** A server's form is not a place to type a credential into. */
@@ -24,12 +25,12 @@ interface Field {
 }
 
 const words = (value: unknown) => typeof value === "string" ? value.trim() : "";
-const asLabel = (text: string) => text.trim().slice(0, MAX_LABEL).trim();
+const asLabel = (text: string) => redactSecretsInText(text.trim()).slice(0, MAX_LABEL).trim();
 
 const CUT = "\n… (too long to show in full)";
 /** A question as its card will show it: an answer comes back under exactly the text that was shown. */
 function asShown(text: string): string {
-  const whole = text.trim();
+  const whole = redactSecretsInText(text.trim());
   return whole.length > MAX_QUESTION_TEXT ? whole.slice(0, MAX_QUESTION_TEXT - CUT.length).trimEnd() + CUT : whole || "GitHub Copilot needs your input";
 }
 
@@ -145,13 +146,48 @@ export function elicitationForm(request: Pick<ElicitationContext, "message" | "r
   };
 }
 
-export function userInputQuestion(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): AskQuestion {
-  const labels = [...new Set((request.choices ?? []).map(asLabel).filter(Boolean))].slice(0, MAX_OPTIONS);
-  return {
+export interface CopilotUserInput {
+  question: AskQuestion;
+  /** Maps a unique displayed choice label back to its original value; null when the label is ambiguous. */
+  answer(raw: string): { answer: string; wasFreeform: boolean } | null;
+}
+
+export function userInputPrompt(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): CopilotUserInput {
+  const byLabel = new Map<string, Set<string>>();
+  for (const choice of request.choices ?? []) {
+    const label = asLabel(choice);
+    if (!label) continue;
+    let originals = byLabel.get(label);
+    if (!originals) {
+      if (byLabel.size >= MAX_OPTIONS) continue;
+      originals = new Set<string>();
+      byLabel.set(label, originals);
+    }
+    originals.add(choice);
+  }
+  const labels = [...byLabel.keys()];
+  const question: AskQuestion = {
     question: asShown(request.question),
     options: labels.map((label) => ({ label })),
     ...(labels.length && request.allowFreeform === false ? { custom: false as const } : {}),
   };
+  const exactChoices = new Set(request.choices ?? []);
+  return {
+    question,
+    answer: (raw) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return { answer: "The user skipped this question.", wasFreeform: true };
+      const mapped = byLabel.get(trimmed);
+      if (mapped) {
+        return mapped.size === 1 ? { answer: [...mapped][0]!, wasFreeform: false } : null;
+      }
+      return { answer: trimmed, wasFreeform: !exactChoices.has(trimmed) };
+    },
+  };
+}
+
+export function userInputQuestion(request: Pick<UserInputRequest, "question" | "choices" | "allowFreeform">): AskQuestion {
+  return userInputPrompt(request).question;
 }
 
 const ALLOW = "Allow";

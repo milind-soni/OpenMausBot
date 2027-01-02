@@ -16,7 +16,9 @@ const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("./bot-archive", () => ({ announceArchiveNotice }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
+  const flushBotPatches = vi.fn(async () => null);
   return { ...original, useStore: () => ({
+    flushBotPatches,
     state: { ...original.initialState, bots: [bot], instances: [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
     }] },

@@ -1,11 +1,44 @@
 import { describe, expect, it } from "vitest";
 import { AcpToolTracker, acpToolDetailFields, acpToolEndEvents } from "./tool-items.ts";
+import { ToolCallDetails } from "./tool-call-details.ts";
+import { toolReceipt } from "../../host/result-check.ts";
 
 const shot = { status: "completed", content: [{ type: "image", data: "aW1n", mimeType: "image/png" }] };
 const mounted = new Set(["computer", "browser", "agents"]);
 const images = (events: ReturnType<typeof acpToolEndEvents>) => events.filter((e) => e.itemType === "assistant_image");
 
 describe("acpToolEndEvents", () => {
+  it.each(["partial", "unknown", "pending", "missing_data"])("does not let retained verified output override final %s content", status => {
+    const calls = new ToolCallDetails();
+    calls.record({ toolCallId: "verify", rawOutput: { result: "verified" } });
+    const update = { toolCallId: "verify", status: "completed", content: [{ type: "content", content: { type: "text", text: JSON.stringify({ result: status, verified: false }) } }] };
+    const completed = acpToolEndEvents({ ...update, ...calls.merged(update) }, "verify", new Set(), { ids: new Set(), servers: mounted })[0];
+    expect(completed).toMatchObject({ resultReceipt: status === "unknown" ? "uncertain" : status === "missing_data" ? "blocked" : status });
+    const failed = acpToolEndEvents({ ...calls.merged(update), status: "failed" }, "verify", new Set(), { ids: new Set(), servers: mounted })[0];
+    expect(failed).toMatchObject({ ok: false, resultReceipt: status === "partial" ? "failed" : status === "unknown" ? "uncertain" : status === "missing_data" ? "blocked" : status });
+  });
+  it.each([["unknown", "uncertain"], ["blocked", "blocked"], ["pending", "pending"], ["partial", "failed"], ["verified", "failed"]])("uses final %s content on a failed call", (result, expected) => {
+    const content = [{ type: "text", text: JSON.stringify({ result }) }];
+    const update = { status: "failed", rawOutput: { result: "verified" }, content };
+    expect(acpToolEndEvents(update, "verify", new Set(), { ids: new Set(), servers: mounted })[0])
+      .toMatchObject({ ok: false, resultReceipt: expected });
+  });
+
+  it("keeps failed partial calls as failures", () => {
+    expect(acpToolEndEvents({ status: "failed", rawOutput: { result: "partial", verified: false } }, "verify", new Set(), { ids: new Set(), servers: mounted })[0])
+      .toMatchObject({ ok: false, resultReceipt: "failed" });
+  });
+  it.each(["content", "rawOutput"])("retains earlier %s on a status-only completion", field => {
+    const calls = new ToolCallDetails();
+    const block = { type: "content", content: { type: "text", text: '{"result":"verified"}' } };
+    calls.record({ toolCallId: "verify", [field]: field === "content" ? [block] : { result: "verified" } });
+    const update = { toolCallId: "verify", status: "completed" };
+    const events = acpToolEndEvents({ ...update, ...calls.merged(update) }, "verify", new Set(), { ids: new Set(), servers: mounted });
+    expect(events[0]).toMatchObject({ resultReceipt: "verified" });
+    expect(acpToolEndEvents({ status: "completed", content: [block, block] }, "double", new Set(), { ids: new Set(), servers: mounted })[0]).not.toHaveProperty("resultReceipt");
+    const ambiguous = acpToolEndEvents({ status: "completed", rawOutput: { result: "verified" }, content: [block, block] }, "conflict", new Set(), { ids: new Set(), servers: mounted })[0];
+    expect(toolReceipt(ambiguous?.itemType === "tool" ? { name: "verify", output: ambiguous.output, resultReceipt: ambiguous.resultReceipt } : undefined)).toBeUndefined();
+  });
   it("lands a custom tool's image, and a same-named server OpenMausBot did not mount", () => {
     expect(images(acpToolEndEvents({ ...shot, title: "mcp__omarchy-bridge__screenshot" }, "a", new Set(), { ids: new Set(), servers: mounted }))).toHaveLength(1);
     expect(images(acpToolEndEvents({ ...shot, title: "mcp__computer__screenshot" }, "a", new Set(), { ids: new Set(), servers: new Set() }))).toHaveLength(1);

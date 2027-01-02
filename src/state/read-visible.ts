@@ -1,4 +1,5 @@
 import { botShowsUnread } from "@/lib/bot-unread";
+import { ownChatWaitOver, popoutAddress, popoutChat } from "@/lib/chat-popout";
 import { shownChatIsUnread } from "@/lib/shown-chat-unread";
 import type { Action, AppState, BotAnnouncement, Group } from "./store";
 import { serverFetch } from "@/lib/relay-server";
@@ -34,8 +35,10 @@ let launching = false;
 export const launchTagged = (action: Action): Action => (launching && action.type === "switchTask" ? { ...action, auto: true } : action);
 
 /** Runs the page's own move at launch to the conversation a bot opens to: it is not the person opening one, so a
- * conversation restored unread stays held, now on the thread the page moved to. */
+ * conversation restored unread stays held, now on the thread the page moved to. A chat's own window makes no such move:
+ * its chat is the one on its address, which the page opens as it opens any chat link. */
 export function launchNavigation(navigate: () => void): void {
+  if (popoutAddress()) return;
   launching = true;
   try { navigate(); } finally { launching = false; }
 }
@@ -52,12 +55,18 @@ function shownBotThread(state: AppState): string | undefined {
   return bot?.switchingTo ?? bot?.threadId;
 }
 
+/** The conversation selecting its bot opens when `threadId` is what comes on screen: that one, except in a chat's own
+ * window still waiting for the chat on its address, which puts none else of a bot on screen. */
+export function openedBySelect(threadId: string | undefined, own: { thread: string; bot: string | null } | null = popoutChat()): string | undefined {
+  return own === null || threadId === undefined || ownChatWaitOver() || own.thread === threadId ? threadId : undefined;
+}
+
 /** The conversation an action puts on screen or writes in, which the person chose; never one merely shown beside it. */
 function openedBotThread(action: Action, state: AppState): string | undefined {
   if ((action.type === "switchTask" || action.type === "send") && action.threadId) return action.threadId;
   const botId = action.type === "select" ? action.id : action.type === "openDataResult" || action.type === "send" ? action.botId : undefined;
   const bot = botId === undefined ? undefined : state.bots.find((candidate) => candidate.id === botId);
-  return bot?.switchingTo ?? bot?.threadId;
+  return openedBySelect(bot?.switchingTo ?? bot?.threadId);
 }
 
 /** "Mark as unread" on the open conversation holds while the person stays on it. It ends when they open a conversation,

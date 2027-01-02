@@ -43,6 +43,7 @@ export function chiefOfStaffPrompt(
   departments?: readonly string[],
   /** The person's other place, while it is linked (server/host/linked-roster.ts). */
   linked?: LinkedChiefView,
+  memoryEnabled = true,
 ): TeamPrompt {
   const chief = bots.find((bot) => bot.id === chiefId);
   const chiefSection = sectionKey(chief?.section);
@@ -98,7 +99,7 @@ export function chiefOfStaffPrompt(
       : "",
     canDelegate && `Every other bot on this team, in any department, is reachable too: consult it or hand it work with coordinate_bots whenever a job needs it, without asking anyone to set anything up. Reaching a bot${responsibleFor || person ? " outside your team" : ""} gives you no authority over it: its setup, its threads and its incidents stay with its own Chief, so ask rather than direct.`,
     coordinating ? COORDINATING : OWN_WORK,
-    canDelegate && "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update action prefer: every bot reads it. Never send it to each bot with coordinate_bots.",
+    canDelegate && memoryEnabled && "A standing preference the person states for all their bots (where reminders go, how replies should sound) is one line you save yourself with memory_update action prefer: every bot reads it. Never send it to each bot with coordinate_bots.",
     canDelegate ? SPECIALISTS : "",
     canDelegate && isChief ? (coordinating ? EVERYONE_WHILE_COORDINATING : EVERYONE_ON_THE_MAP) : "",
     canDelegate && isChief

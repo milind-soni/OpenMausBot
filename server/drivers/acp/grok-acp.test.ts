@@ -11,6 +11,7 @@ import { ensureDirs, NATIVE_DIR } from "../../config.ts";
 import type { ProviderInstance } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
+import { previewIsPartial } from "../../tool-summary.ts";
 import { GeminiAgentDriver } from "./gemini.ts";
 import { GrokAgentDriver, grokAcceptsUnadvertisedImages } from "./grok.ts";
 import { flushNativeLog } from "../native.ts";
@@ -22,6 +23,7 @@ const FAKE_ENV = [
   "FAKE_ACP_MODE", "FAKE_ACP_AUTH_METHOD", "FAKE_ACP_DUMP", "FAKE_ACP_DUMP_PROMPT", "FAKE_ACP_RPC_DUMP", "FAKE_ACP_RPC_FAILURE_FILE",
   "FAKE_ACP_PERMISSION_ANSWER", "FAKE_ACP_ASK_METHOD", "FAKE_ACP_ASK_PARAMS", "FAKE_ACP_ASK_ANSWER", "FAKE_ACP_ASK_TIMING",
   "FAKE_ACP_GROK_VERSION", "FAKE_ACP_GROK_NATIVE_MCP", "FAKE_ACP_SESSION_MODELS",
+  "FAKE_ACP_UPDATES_FILE", "FAKE_ACP_TEXT_REPLY",
 ];
 
 describe("Grok CLI config", () => {
@@ -78,6 +80,60 @@ describe("Grok CLI turns (fake CLI)", () => {
     expect(argv).toContain("agent");
     expect(argv).toContain("stdio");
     expect(argv).toContain("--permission-mode");
+  });
+
+  async function playToolUpdates(updates: object[]) {
+    process.env.FAKE_ACP_UPDATES_FILE = join(scratch, "updates.json");
+    process.env.FAKE_ACP_TEXT_REPLY = "Done.";
+    writeFileSync(process.env.FAKE_ACP_UPDATES_FILE, JSON.stringify(updates.map((update) => ({ update }))));
+    await create();
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "t-grok-output", text: "run checks" });
+    expect(await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId)).toMatchObject({ ok: true });
+    return recorder.events.flatMap((e) => e.type === "item.completed" && e.itemType === "tool" ? [e] : []);
+  }
+
+  it("decodes live and completed Bash output across interleaved calls without changing Read", async () => {
+    const stdout = "Building the application and running checks…\n完了 🐭 café\n";
+    const stderr = "Warning: the following files were skipped: résumé.txt, 例.txt\n";
+    const ansi = "\u001b[32mPASS\u001b[0m\n";
+    const read = { lineNumbers: [10, 20, 30], output: [65, 66, 67, 68, 69] };
+    const events = await playToolUpdates([
+      { sessionUpdate: "tool_call", toolCallId: "cmd", title: "Bash", status: "pending" },
+      { sessionUpdate: "tool_call", toolCallId: "read", title: "Read", kind: "read", status: "pending" },
+      { sessionUpdate: "tool_call_update", toolCallId: "cmd", status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: [...Buffer.from(ansi)] } }] },
+      { sessionUpdate: "tool_call_update", toolCallId: "read", status: "completed", rawOutput: read },
+      { sessionUpdate: "tool_call_update", toolCallId: "cmd", status: "completed",
+        rawOutput: { stdout: [...Buffer.from(stdout)], stderr: [...Buffer.from(stderr)], exit_code: 0 } },
+    ]);
+    expect(recorder.events.find((e) => e.type === "item.output")).toMatchObject({ itemId: "cmd", text: ansi, whole: true });
+    expect(events).toMatchObject([
+      { itemId: "read", ok: true, output: JSON.stringify(read, null, 2) },
+      { itemId: "cmd", ok: true, output: JSON.stringify({ stdout, stderr, exit_code: 0 }, null, 2) },
+    ]);
+    expect(previewIsPartial(events[1]!.output!)).toBe(false);
+  });
+
+  it("redacts both Bash streams before the preview cut and marks omitted results partial", async () => {
+    const token = `ghp_${"a".repeat(36)}`;
+    const stderr = `${"x".repeat(5_915)} ${token} ${token} after`;
+    const events = await playToolUpdates([
+      { sessionUpdate: "tool_call", toolCallId: "cmd", kind: "execute", status: "in_progress" },
+      { sessionUpdate: "tool_call_update", toolCallId: "cmd", status: "failed",
+        rawOutput: { stdout: [...Buffer.from(token)], stderr: [...Buffer.from(stderr)] } },
+      { sessionUpdate: "tool_call", toolCallId: "binary", title: "Bash", status: "completed", content: [65, 0, 66] },
+      { sessionUpdate: "tool_call", toolCallId: "large", title: "Bash", status: "completed", rawOutput: Array(256_001).fill(65) },
+    ]);
+    expect(events).toMatchObject([
+      { itemId: "cmd", ok: false },
+      { itemId: "binary", output: "[binary content omitted]" },
+      { itemId: "large", output: "[large content omitted]" },
+    ]);
+    const shown = events[0]!.output!;
+    expect(shown.match(/«redacted 40 chars»/g)).toHaveLength(2);
+    expect(shown).not.toContain("ghp_");
+    expect(shown.slice(6_000)).toBe("\n[… preview shortened]");
+    for (const event of events) expect(previewIsPartial(event.output!)).toBe(true);
   });
 
   it.each([

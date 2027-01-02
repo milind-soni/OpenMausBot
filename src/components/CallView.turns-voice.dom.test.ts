@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 import { PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
-import type { Bot, Message } from "@/state/store";
+import type { AppState, Bot, Message } from "@/state/store";
 
 const log: string[] = [];
 let asked: string[] = [];
@@ -57,20 +57,25 @@ let bot: Bot;
 let root: Root;
 let container: HTMLElement;
 let onScreen = true;
+let appConfig: AppState["config"] = null;
 
 function Transcript({ bot }: { bot: Bot }) {
   useLiveTranscriptLayout(bot.threadId, bot.messages, bot.messages);
   return null;
 }
-function Page({ bot }: { bot: Bot }) {
-  const [state, dispatch] = useReducer(reducer, { ...initialState, bots: [bot] });
+function Page({ bot, config }: { bot: Bot; config: AppState["config"] }) {
+  const [state, dispatch] = useReducer(reducer, { ...initialState, bots: [bot], config });
   const actions = useMemo(() => ({ dispatch: (action: Parameters<typeof dispatch>[0]) => { if (action.type !== "decideRequest") dispatch(action); }, flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} }), []);
-  const value = { state, ...actions };
+  const value = { state: { ...state, config }, ...actions };
   return createElement(BotEditorStore, { value, children: createElement(Fragment, null, createElement(Transcript, { bot }), createElement(CallOverlay, { bot })) });
 }
 const show = (change: Partial<Bot> = {}) => {
   bot = { ...bot, ...change };
-  if (onScreen) flushSync(() => root.render(createElement(Page, { bot })));
+  if (onScreen) flushSync(() => root.render(createElement(Page, { bot, config: appConfig })));
+};
+const finalOnly = (on = true) => {
+  appConfig = { tts: { speakOnlyFinal: on } } as NonNullable<AppState["config"]>;
+  show();
 };
 const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
 const event = (more: Partial<RuntimeEvent>) =>
@@ -136,6 +141,7 @@ beforeEach(() => {
   overVoice = 0;
   capturing = false;
   onScreen = true;
+  appConfig = null;
   vi.stubGlobal("Audio", FakeAudio);
   vi.spyOn(URL, "createObjectURL").mockImplementation((clip) => (clip as Blob & { said: string }).said);
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -680,6 +686,117 @@ describe("questions in the middle of a turn", () => {
     expect(clips().join(" ")).toContain("Ada");
     expect(mics()).toBe(2);
   });
+
+  it("stay audible when only final responses are spoken, and the final answer follows the answer", async () => {
+    finalOnly();
+    await start();
+    await write("a", ONE);
+    await save("a", ONE);
+    expect(clips()).toEqual([]);
+    await row(card());
+    await settle();
+    expect(clips().length).toBeGreaterThan(0);
+    await hearAll();
+    const prompts = clips();
+    expect(prompts.join(" ")).toContain("Ada");
+    expect(mics()).toBe(2);
+    await hear("yes");
+    expect(phase()).toBe("working");
+    show({ messages: bot.messages.map((message) => message.kind === "options" ? { ...message, ...card("Allow") } as Message : message) });
+    await write("b", TWO);
+    await save("b", TWO);
+    await finish();
+    await hearAll();
+    expect(clips().slice(prompts.length)).toEqual(split(TWO));
+  });
+});
+
+describe("speak only final responses", () => {
+  it("is off by default, speaking progress while the reply is written", async () => {
+    await start();
+    await write("a", ONE);
+    expect(clips()).toEqual(["Here is what I found."]);
+    expect(phase()).toBe("speaking");
+  });
+
+  it("holds early deltas, tool lines and intermediate messages until the turn ends, then says only the final reply once", async () => {
+    finalOnly();
+    await start();
+    await write("a", ONE);
+    expect(clips()).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(prepares).toBe(0);
+    await tool("running a command");
+    await save("a", ONE);
+    expect(clips()).toEqual([]);
+    expect(asked).toEqual([]);
+    await write("b", TWO);
+    expect(clips()).toEqual([]);
+    await save("b", TWO);
+    expect(clips()).toEqual([]);
+    await finish();
+    await hearAll();
+    expect(clips()).toEqual(split(TWO));
+    expect(asked).toEqual(split(TWO));
+    expect(log.filter((entry) => entry.startsWith("cut "))).toEqual([]);
+    expect(mics()).toBe(2);
+    expect(phase()).toBe("listening");
+  });
+
+  it("never says a stopped turn and opens the microphone again", async () => {
+    finalOnly();
+    await start();
+    await write("a", ONE);
+    await save("a", ONE);
+    expect(clips()).toEqual([]);
+    sendStop(() => new Promise(() => {}), { type: "interrupt", botId: "ada", threadId: THREAD }, () => {});
+    await row({ kind: "activity", tool: { name: PERSON_STOPPED_TURN_NAME, ok: true } });
+    await finish(false);
+    await settle();
+    expect(clips()).toEqual([]);
+    expect(mics()).toBe(2);
+    expect(phase()).toBe("listening");
+  });
+
+  it("speaks the next turn's late saved row after the previous turn finished", async () => {
+    finalOnly();
+    await start();
+    await write("a", ONE);
+    await save("a", ONE);
+    await finish();
+    await hearAll();
+    expect(clips()).toEqual(split(ONE));
+    const before = clips().length;
+    await start("turn-2");
+    await finish(true, "turn-2");
+    await save("b", TWO, "turn-2");
+    await settle();
+    await hearAll();
+    expect(clips().slice(before)).toEqual(split(TWO));
+    expect(phase()).toBe("listening");
+  });
+
+  it("keeps the setting across calls", async () => {
+    finalOnly();
+    await start();
+    await write("a", ONE);
+    await save("a", ONE);
+    await finish();
+    await hearAll();
+    expect(clips()).toEqual(split(ONE));
+    const before = clips().length;
+    endCall("ada");
+    await settle();
+    startCall("ada");
+    show();
+    await start("turn-2");
+    await write("b", TWO, "turn-2");
+    expect(clips().slice(before)).toEqual([]);
+    await save("b", TWO, "turn-2");
+    await finish(true, "turn-2");
+    await hearAll();
+    expect(clips().slice(before)).toEqual(split(TWO));
+  });
 });
 
 describe("the Mac app's own call on another server", () => {
@@ -701,6 +818,100 @@ describe("the Mac app's own call on another server", () => {
       expect(prepares).toBe(0);
       await save("a", ONE);
       expect(speak.mock.calls.map(([text]) => text)).toEqual([ONE]);
+    } finally {
+      window.ogb = bridge as unknown as typeof window.ogb;
+    }
+  });
+
+  it("speaks only the final response once the turn ends when chosen", async () => {
+    flushSync(() => root.unmount());
+    endCall();
+    await settle();
+    const speak = vi.spyOn(speaker, "speak").mockResolvedValue(undefined);
+    window.ogb = { ...bridge, roomSpeech: { begin: async () => true, listen: async () => true, pause: async () => true, stop: async () => true, subscribe: () => () => {} } } as unknown as typeof window.ogb;
+    try {
+      root = createRoot(container);
+      appConfig = { tts: { speakOnlyFinal: true } } as NonNullable<AppState["config"]>;
+      startCall("ada");
+      show();
+      await start();
+      await write("a", ONE);
+      await tool("running a command");
+      await save("a", ONE);
+      expect(speak).not.toHaveBeenCalled();
+      await write("b", TWO);
+      event({ type: "item.completed", itemType: "assistant_text", itemId: idOf("b"), turnId: "turn-1", text: TWO } as Partial<RuntimeEvent>);
+      const final = { ...saved("b", TWO, "turn-1"), turnTerminal: true } as Message;
+      noteLiveReplyMessage(THREAD, final);
+      show({ messages: [...bot.messages, final] });
+      await settle();
+      expect(speak.mock.calls.map(([text]) => text)).toEqual([TWO]);
+      await finish();
+      await settle();
+      expect(speak).toHaveBeenCalledTimes(1);
+    } finally {
+      window.ogb = bridge as unknown as typeof window.ogb;
+    }
+  });
+
+  const finalOnlyNative = async () => {
+    flushSync(() => root.unmount());
+    endCall();
+    await settle();
+    const speak = vi.spyOn(speaker, "speak").mockResolvedValue(undefined);
+    window.ogb = { ...bridge, roomSpeech: { begin: async () => true, listen: async () => true, pause: async () => true, stop: async () => true, subscribe: () => () => {} } } as unknown as typeof window.ogb;
+    root = createRoot(container);
+    appConfig = { tts: { speakOnlyFinal: true } } as NonNullable<AppState["config"]>;
+    startCall("ada");
+    show();
+    return speak;
+  };
+
+  it("holds untagged fallback text while busy and speaks the last one after the turn", async () => {
+    const speak = await finalOnlyNative();
+    try {
+      await start();
+      await row({ kind: "text", text: "Still checking.", turnId: undefined } as Message);
+      await row({ kind: "text", text: "All done now.", turnId: undefined } as Message);
+      expect(speak).not.toHaveBeenCalled();
+      await finish();
+      await settle();
+      expect(speak.mock.calls.map(([text]) => text)).toEqual(["All done now."]);
+    } finally {
+      window.ogb = bridge as unknown as typeof window.ogb;
+    }
+  });
+
+  it("keeps fallback pending text when an older terminal reply is present", async () => {
+    const speak = await finalOnlyNative();
+    try {
+      await start();
+      const old = { ...saved("old", ONE, "turn-1"), id: "old-final", turnTerminal: true } as Message;
+      const pending = { ...saved("pending", TWO, "turn-2"), id: "new-pending" } as Message;
+      show({ messages: [...bot.messages, old, pending] });
+      await settle();
+      expect(speak.mock.calls.map(([text]) => text)).toEqual([ONE]);
+      show({ messages: bot.messages.map((m) => m.id === pending.id ? { ...m, turnTerminal: true } : m) });
+      await settle();
+      expect(speak.mock.calls.map(([text]) => text)).toEqual([ONE, TWO]);
+    } finally {
+      window.ogb = bridge as unknown as typeof window.ogb;
+    }
+  });
+
+  it("stays quiet for a stopped fallback turn and speaks the next one", async () => {
+    const speak = await finalOnlyNative();
+    try {
+      await start();
+      const reply = { ...saved("a", ONE, "turn-1"), id: "stopped-final", turnTerminal: true } as Message;
+      const stopped = { id: "stopped-row", role: "bot", kind: "activity", at: 99, turnId: "turn-1", tool: { name: PERSON_STOPPED_TURN_NAME, ok: true } } as Message;
+      show({ messages: [...bot.messages, reply, stopped] });
+      await settle();
+      expect(speak).not.toHaveBeenCalled();
+      const next = { ...saved("b", TWO, "turn-2"), id: "next-final", turnTerminal: true } as Message;
+      show({ messages: [...bot.messages, next] });
+      await settle();
+      expect(speak.mock.calls.map(([text]) => text)).toEqual([TWO]);
     } finally {
       window.ogb = bridge as unknown as typeof window.ogb;
     }

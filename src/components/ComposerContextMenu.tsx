@@ -9,6 +9,7 @@ import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { formatTokens, type ContextTone } from "@/lib/usage";
 import { api } from "@/state/api";
+import { useStoreActions } from "@/state/store-select";
 import { visibleMessages, type Bot, type Group, type Message } from "@/state/store";
 import type { ContextBreakdown } from "../../shared/context-breakdown";
 import { returnFocusToComposer } from "./AskCard";
@@ -100,6 +101,7 @@ let requests = 0;
  * shows until the new one lands; none is asked for or shown between a summary or fresh start and the end of the next turn,
  * and a count taken on one branch of the conversation is dropped when another is picked. */
 function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakdown | null {
+  const { flushBotPatches } = useStoreActions();
   const id = bot?.id;
   const threadId = bot?.threadId;
   const busy = Boolean(bot?.busy);
@@ -113,7 +115,8 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
     const switched = path.slot === slot && !messages.some((message) => message.id === path.leaf) && Boolean(bot?.messages.some((message) => message.id === path.leaf));
     setPath({ slot, leaf, switches: path.slot === slot ? path.switches + Number(switched) : 0 });
   }
-  const moment = `${messages.filter((message) => message.kind === "compaction").length}:${withheld}:${path.switches}`;
+  const model = bot?.tasks?.find((task) => task.threadId === threadId)?.modelSelection ?? bot?.modelSelection;
+  const moment = JSON.stringify([messages.filter((message) => message.kind === "compaction").length, withheld, path.switches, model?.instanceId, model?.model]);
   const [answer, setAnswer] = useState<{ slot: string; moment: string; breakdown: ContextBreakdown | null } | null>(null);
   useEffect(() => {
     if (!path.switches) return;
@@ -129,7 +132,10 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
     let current = true;
     const request = ++requests;
     newestRequest.set(slot, request);
-    void api<{ breakdown: ContextBreakdown | null }>(`/api/bots/${id}/context`, { method: "POST", body: JSON.stringify({ threadId }) })
+    void flushBotPatches(id, threadId)
+      .then(() => current && newestRequest.get(slot) === request
+        ? api<{ breakdown: ContextBreakdown | null }>(`/api/bots/${id}/context`, { method: "POST", body: JSON.stringify({ threadId }) })
+        : null)
       .then((reply) => reply?.breakdown ?? null, () => null)
       .then((breakdown) => {
         if (newestRequest.get(slot) !== request) return;
@@ -137,7 +143,7 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
         if (current) setAnswer({ slot, moment, breakdown });
       });
     return () => { current = false; };
-  }, [open, id, threadId, slot, moment, busy, withheld]);
+  }, [open, id, threadId, slot, moment, busy, withheld, flushBotPatches]);
   if (!open || withheld) return null;
   if (answer?.slot === slot && answer.moment === moment) return answer.breakdown;
   const last = lastBreakdown.get(slot);

@@ -368,10 +368,15 @@ function applyInlineLinks(text: string, rawRanges: unknown, entities: Map<string
   return buf.finish();
 }
 
+function articleMarkdown(value: unknown): string | undefined {
+  // Leading blank lines are padding, but the first line's indentation can start a Markdown code block.
+  return firstText(value)?.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
+}
+
 function entityMarkdown(entity: Row): string | undefined {
   const type = typeof entity.type === "string" ? entity.type.toUpperCase() : "";
   const data = isRow(entity.data) ? entity.data : entity;
-  if (type === "MARKDOWN" || typeof data.markdown === "string") return firstText(data.markdown)?.trim();
+  if (type === "MARKDOWN" || typeof data.markdown === "string") return articleMarkdown(data.markdown);
   if (type === "CODE_BLOCK" || typeof data.code === "string") {
     const code = typeof data.code === "string" ? data.code.replace(/\r\n/g, "\n").trimEnd() : "";
     if (!code) return undefined;
@@ -497,7 +502,8 @@ function extractArticle(row: Row, limit: number): { title?: string; markdown?: s
   if (!articleRaw) return undefined;
   const title = firstText(articleRaw.title)?.trim();
   const body = renderDraftJsMarkdown(articleRaw.content_state ?? articleRaw.contentState ?? articleRaw.content, limit)
-    ?? firstText(articleRaw.markdown, articleRaw.plain_text, articleRaw.plainText, articleRaw.preview_text, articleRaw.previewText)?.trim();
+    ?? articleMarkdown(articleRaw.markdown)
+    ?? firstText(articleRaw.plain_text, articleRaw.plainText, articleRaw.preview_text, articleRaw.previewText)?.trim();
   if (!title && !body) return undefined;
   return {
     ...(title ? { title: clip(title, ARTICLE_TITLE_LIMIT) } : {}),

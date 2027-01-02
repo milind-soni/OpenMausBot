@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Loader2, SlidersHorizontal, X } from "lucide-react";
 
 import type { DepartmentBotDefaults } from "../../shared/departments";
-import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { useModalDialog, useScrimClose } from "@/hooks/use-modal-dialog";
 import { saveDepartmentDefaults } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -33,6 +33,7 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
   };
 
   useModalDialog(dialogRef, requestClose);
+  const scrim = useScrimClose(requestClose);
 
   useEffect(() => {
     firstRef.current?.focus();
@@ -95,17 +96,16 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
   };
 
   return createPortal(
-    <div
-      ref={dialogRef}
-      tabIndex={-1}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 outline-none"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t("team.defaults.title", { department: section })}
-      data-department-defaults-dialog={section}
-      onClick={(e) => { if (e.target === e.currentTarget) requestClose(); }}
-    >
-      <div className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-hairline bg-panel shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" {...scrim}>
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-2xl border border-hairline bg-panel shadow-2xl outline-none"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("team.defaults.title", { department: section })}
+        data-department-defaults-dialog={section}
+      >
         <div className="flex items-start justify-between gap-3 border-b border-hairline/60 px-5 py-4">
           <div className="min-w-0">
             <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink">

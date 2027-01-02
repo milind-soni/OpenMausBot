@@ -47,3 +47,16 @@ describe("last conversation", () => {
     expect(() => rememberConversation("bot-1")).not.toThrow();
   });
 });
+
+it("a chat's own window remembers nothing: the main window still opens on its own last conversation", async () => {
+  vi.stubGlobal("window", { location: { search: "/?thread=side&bot=scout&popout=1" } });
+  const store = surface({ [LAST_CONVERSATION_KEY]: "triage" });
+  vi.stubGlobal("localStorage", store);
+  try {
+    vi.resetModules();
+    const fresh = await import("./last-conversation");
+    fresh.rememberConversation("scout");
+    expect(store.stored.get(LAST_CONVERSATION_KEY)).toBe("triage");
+    expect(fresh.readLastConversation()).toBe("triage");
+  } finally { vi.unstubAllGlobals(); }
+});

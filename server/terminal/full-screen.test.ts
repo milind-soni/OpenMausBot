@@ -26,7 +26,7 @@ function sit(columns = 40, rows = 8, events: Partial<FullScreenEvents> = {}) {
   const { screen, terminal } = person(columns, rows);
   const keys = new Keys();
   const inputs: Input[] = [];
-  const full = new FullScreen(terminal, keys, { input: (input) => inputs.push(input), redraw: () => undefined, gone: () => undefined, ...events });
+  const full = new FullScreen(terminal, keys, { input: (input) => inputs.push(input), invalidate: () => undefined, painted: () => undefined, redraw: () => undefined, gone: () => undefined, ...events });
   opened.push(full);
   return { screen, terminal, keys, inputs, full };
 }
@@ -72,6 +72,20 @@ describe("painting a screen", () => {
 });
 
 describe("holding the whole terminal", () => {
+  it("commits only after writing and retries every row after a failed write", () => {
+    const painted = vi.fn();
+    const { screen, terminal, full } = sit(40, 8, { painted });
+    const frame = { rows: [[span("ready")]] };
+    full.draw(frame);
+    full.open();
+    vi.spyOn(terminal, "write").mockImplementationOnce(() => { throw new Error("write failed"); });
+    expect(() => full.draw(frame)).toThrow("write failed");
+    expect(painted).not.toHaveBeenCalled();
+    painted.mockImplementation(() => expect(screen.text()).toBe("ready"));
+    full.draw(frame);
+    expect(painted).toHaveBeenCalledExactlyOnceWith(frame, 40, 8);
+  });
+
   it("gives everything back as it was", () => {
     const { screen, keys, full } = sit();
     screen.write("$ openmausbot chat");

@@ -1,4 +1,4 @@
-import type { TaskRoutingTiers } from "../shared/model-routing.ts";
+import type { TaskRoutingModels } from "../shared/model-routing.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import { DirectTurnSetupCancelled, type DirectTurnDispatchClaim } from "./host/dispatch-claims.ts";
 import { isLimitFailure } from "./task-routing.ts";
@@ -72,7 +72,7 @@ export function noteTaskRouteLimit(error: unknown, selection: Pick<ModelSelectio
 }
 
 export function taskRouteRetryAvailable(
-  tiers: TaskRoutingTiers | undefined,
+  tiers: TaskRoutingModels | undefined,
   failed: Pick<ModelSelection, "instanceId" | "model">,
   attempts: readonly Pick<ModelSelection, "instanceId" | "model">[] | undefined,
 ): boolean {

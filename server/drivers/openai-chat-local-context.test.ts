@@ -71,14 +71,14 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function llamaServer(reply: Reply, window = WINDOW) {
+async function llamaServer(reply: Reply, window = WINDOW, listedWindow = window) {
   const directory = mkdtempSync(join(tmpdir(), "omb-local-context-"));
   const requests: Array<{ body: ChatRequest; tokens: number; refused: boolean }> = [];
   let inFlight = 0, mostAtOnce = 0;
   const server = createServer(async (request, response) => {
     if (request.url === "/v1/models") {
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({ data: [{ id: "fixture-model", context_length: window }] }));
+      response.end(JSON.stringify({ data: [{ id: "fixture-model", context_length: listedWindow }] }));
       return;
     }
     if (request.method !== "POST") { response.writeHead(404); response.end(); return; }
@@ -253,6 +253,27 @@ describe("a local server whose shared cache filled", () => {
     expect(f.requests).toHaveLength(3);
     expect(f.retries()).toEqual([expect.objectContaining({ attempt: 1, reason: "overloaded" })]);
     expect(f.errors()).toEqual([]);
+  });
+});
+
+describe("a local server whose shared cache stays full", () => {
+  const full: Reply = (_body, response) => {
+    response.writeHead(200, { "content-type": "text/event-stream" });
+    response.end(`data: ${JSON.stringify({ error: { code: 500, message: "Context size has been exceeded.", type: "server_error" } })}\n\n`);
+  };
+
+  it("is asked three times in all", async () => {
+    const f = await llamaServer(full);
+    expect(await f.run()).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(3);
+    expect(f.retries()).toHaveLength(2);
+  }, 20_000);
+
+  it("is asked once when the prompt alone is over the window", async () => {
+    const f = await llamaServer(full, WINDOW, 200);
+    expect(await f.run()).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(1);
+    expect(f.retries()).toEqual([]);
   });
 });
 

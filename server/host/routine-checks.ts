@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
+import { unresolvedResult } from "../routine-outcomes.ts";
 import { READ_APPS, SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type MailApp, type ReadApp, type ReadSession } from "../connected-reads.ts";
 import type { Routine, RoutineCheckResult, RoutineChecks, RoutineRun } from "../routines.ts";
 import type { RoutineCheck } from "../../shared/routines.ts";
@@ -351,7 +352,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const at = now();
     for (const [key, pending] of Object.entries(entry.pending ?? {})) {
       const run = deps.runs().find((candidate) => candidate.checkKey === key);
-      if ((run && !ACTIVE.has(run.status)) || (!run && at - pending.at > PENDING_MS)) release(key);
+      if (unresolvedResult(run?.businessResult)) commit(key);
+      else if ((run && !ACTIVE.has(run.status)) || (!run && at - pending.at > PENDING_MS)) release(key);
     }
     // The first check fixes where mail is watched from, so mail a failed read or run gave back is read again.
     if (checks.includes("mail")) entry.mailCursor ??= emailSince({ now: at });
@@ -631,6 +633,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   function settled(run: RoutineRun): void {
     const key = run.checkKey;
     if (!key || !ownerOf(key)) return;
+    if (unresolvedResult(run.businessResult)) { commit(key); return; }
     if (run.status !== "completed") release(key);
     else if (run.deliver !== "brief") commit(key);
   }

@@ -44,6 +44,14 @@ describe("provider MCP tool grants", () => {
     expect(providerRequestTool("other", "Run mcp_linear_", servers)).toBeNull();
   });
 
+  it("takes the pair a driver names only for a server the turn mounted", () => {
+    const servers = { linear: null };
+    const summary = 'Allow the linear MCP server to run tool "list_issues"?';
+    expect(providerRequestTool("list_issues", summary, servers, { server: "linear", tool: "list_issues" })).toEqual({ server: "linear", tool: "list_issues" });
+    expect(providerRequestTool("list_issues", summary, {}, { server: "linear", tool: "list_issues" })).toBeNull();
+    expect(providerRequestTool("list_issues", summary, servers)).toBeNull();
+  });
+
   it("resolves a flattened name the request reports directly, under the same uniqueness rule", () => {
     const linear = { url: "https://linear.example/mcp" };
     const servers = { linear, linear_admin: { url: "https://admin.example/mcp" } };

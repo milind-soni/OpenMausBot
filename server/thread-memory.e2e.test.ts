@@ -52,7 +52,12 @@ it("keeps each conversation's matter in its own notes, and the person's facts ev
   };
   const everywhere = async (botId: string) => (await api<{ text: string }>(`/api/bots/${botId}/memory/file?path=MEMORY.md`)).text;
   const notes = (botId: string, threadId: string) => api<{ text: string; scoped: boolean; exists: boolean }>(`/api/bots/${botId}/memory/thread/${threadId}`);
-  const learnerPrompts = () => existsSync(learnerLog) ? readFileSync(learnerLog, "utf8").trim().split("\n").filter(Boolean).map((line) => String(JSON.parse(line).prompt)) : [];
+  const learnerPrompts = () => existsSync(learnerLog)
+    ? readFileSync(learnerLog, "utf8").trim().split("\n").filter(Boolean).map((line) => {
+      const { system, prompt } = JSON.parse(line);
+      return [system, prompt].filter(Boolean).join("\n");
+    }).filter((prompt) => prompt.includes(CAPTURE_MARKER) || prompt.includes(TIDY_MARKER))
+    : [];
   try {
     await api("/api/config", "PUT", { memory: { captureQuietMs: 1_000 } });
     const { bot } = await cli("new-bot", "--name", "Counsel");

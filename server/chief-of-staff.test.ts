@@ -127,6 +127,15 @@ describe("chiefOfStaffSystemPrompt", () => {
     expect(prompt, "never name a tool the engine cannot call").not.toContain("create_bot");
   });
 
+  it("omits memory_update preference guidance when built-in memory is disabled", () => {
+    const off = chiefOfStaffSystemPrompt("chief", bots, true, undefined, undefined, undefined, false);
+    expect(off).not.toContain("memory_update");
+    expect(off).toContain("Use coordinate_bots to assign actual teammates concrete work");
+
+    const on = chiefOfStaffSystemPrompt("chief", bots, true, undefined, undefined, undefined, true);
+    expect(on).toContain("memory_update action prefer");
+  });
+
   it("pins the one coordination guidance and the shared staffing text", () => {
     const prompt = chiefOfStaffSystemPrompt("chief", bots, true);
 

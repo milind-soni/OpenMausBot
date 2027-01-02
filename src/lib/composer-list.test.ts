@@ -106,6 +106,19 @@ describe("indentComposerList", () => {
 });
 
 describe("applyComposerListKey", () => {
+  it.each(["Enter", "Tab"])("leaves %s alone on list-like lines inside fenced code", (key) => {
+    const apply = vi.fn();
+    const press = (before: string, after = "") => {
+      const currentTarget = { selectionStart: before.length, selectionEnd: before.length };
+      return applyComposerListKey({ key, preventDefault: vi.fn(), currentTarget }, before + after, before.length, apply);
+    };
+    expect(press("Example:\n\n```yaml\n- value", "\n```")).toBe(false);
+    expect(press("- Sample:\n  ```yaml\n  - value")).toBe(false);
+    expect(press("~~~~text\n~~~\n1. line")).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    expect(press("~~~text\n- value\n~~~\n- actual item")).toBe(true);
+  });
+
   it("handles Enter continue and Tab indent", () => {
     const apply = vi.fn();
     const event = {

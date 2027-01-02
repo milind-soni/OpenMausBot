@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BotEditorStore, type Message, type useStore } from "@/state/store";
 import type { AskQuestion } from "../../shared/ask-question";
+import { forgetKeptDrafts } from "@/lib/kept-drafts";
 import { answersInOneTap, QuestionCard } from "./QuestionCard";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -49,6 +50,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   dispatch.mockReset();
+  forgetKeptDrafts();
 });
 
 afterEach(() => {

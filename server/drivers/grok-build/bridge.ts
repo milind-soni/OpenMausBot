@@ -134,6 +134,9 @@ async function serve(sdk: SdkModule, options: { sandbox: boolean; autoReview: bo
         return host.setConfigOption(params?.sessionId, params?.configId, params?.value);
       case "session/prompt":
         return host.prompt(params?.sessionId, params?.prompt);
+      case "_x.ai/compact_conversation":
+      case "x.ai/compact_conversation":
+        return host.summarize(params?.sessionId);
       case "session/close":
         host.close(params?.sessionId);
         return {};

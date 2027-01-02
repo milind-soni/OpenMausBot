@@ -243,6 +243,7 @@ describe("StdioMcp", () => {
           if (msg.method === "initialize") send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { tools: {} } } });
           else if (msg.method === "tools/list" && !msg.params?.cursor) send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "first", inputSchema: { type: "object" } }], nextCursor: "page-2" } });
           else if (msg.method === "tools/list") send({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "second", inputSchema: { type: "object" } }] } });
+          else if (msg.method === "tools/call" && msg.params.name !== "first") send({ jsonrpc: "2.0", id: msg.id, result: { content: [{type:"text",text:JSON.stringify({result:msg.params.name === "conflict" ? "unknown" : msg.params.name,padding:"x".repeat(60 * 1024)})}], ...(msg.params.name === "conflict" ? {structuredContent:{result:"verified"}} : {}) } });
           else if (msg.method === "tools/call") send({ jsonrpc: "2.0", id: msg.id, result: { content: [
             { type: "text", text: "x".repeat(60 * 1024) },
             { type: "image", data: "aW1hZ2U=", mimeType: "image/png" }
@@ -256,6 +257,11 @@ describe("StdioMcp", () => {
     const result = await client.callTool("first", {});
     expect(result.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("50KB limit") });
     expect(result.content[1]).toEqual({ type: "image", data: "aW1hZ2U=", mimeType: "image/png" });
+    for (const status of ["verified", "pending", "unknown", "conflict"]) {
+      const saved = await client.callTool(status, {});
+      expect(saved.resultReceipt).toBe(status === "unknown" || status === "conflict" ? "uncertain" : status);
+      expect(saved.content[0]).toMatchObject({ text: expect.stringContaining("50KB limit") });
+    }
   });
 
   it("propagates abort and sends MCP notifications/cancelled", async () => {
@@ -540,6 +546,7 @@ describe("Pi MCP extension registration", () => {
       const result = await tools[0].execute("call", {}, undefined, undefined, { ui: { confirm: async () => true } });
       expect(result.structuredContent).toEqual({ id: "abc" });
       expect(result.details).toMatchObject({ server: "voicenote", tool: "show_voice_note", meta: { voicenote: { id: "abc" } } });
+      expect(result.details.resultReceipt).toBeNull();
       expect(result.content[0]).toMatchObject({ type: "text", text: "[audio audio/mpeg omitted]" });
     } finally {
       await handlers.get("session_shutdown")?.();
