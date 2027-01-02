@@ -16,6 +16,13 @@ describe("the same ask gets the same tier in English and Chinese", () => {
     ["translate this sentence", "翻译这句话", "balanced"],
     ["what time is it", "现在几点了", "light"],
     ["thanks", "谢谢", "light"],
+    ["send an email to Tom", "发邮件给张三", "balanced"],
+    ["book a flight", "帮我订机票", "balanced"],
+    ["find today's weather", "帮我查天气", "balanced"],
+    ["edit this for me", "帮我改一下", "balanced"],
+    ["calculate this", "帮我算一下", "balanced"],
+    ["ok", "好的", "balanced"],
+    ["go ahead", "请继续", "balanced"],
   ])("%s / %s", (english, chinese, want) => {
     expect(work(english)).toBe(want);
     expect(work(chinese)).toBe(want);
@@ -30,7 +37,7 @@ describe("English word forms", () => {
 
 describe("other CJK asks", () => {
   it.each(["幫我重構這段程式", "このコードをデバッグして", "이 코드 리팩토링 해줘", "帮我debug一下"])("%s is deep", (text) => expect(work(text)).toBe("deep"));
-  it.each(["帮我开一份在职证明", "路上注意安全", "研究生什么时候报名", "把这份名单迁移到表格里"])("%s is not deep", (text) => expect(work(text)).not.toBe("deep"));
+  it.each(["帮我开一份在职证明", "路上注意安全", "研究生什么时候报名", "把这份名单迁移到表格里", "考研究竟难不难"])("%s is not deep", (text) => expect(work(text)).not.toBe("deep"));
 });
 
 describe("length and punctuation", () => {
@@ -40,6 +47,14 @@ describe("length and punctuation", () => {
     expect(work("a".repeat(800))).not.toBe("deep");
     expect(classifyTurn(signals("天".repeat(141)))).toBe("complex");
     expect(work("天".repeat(141), 1)).toBe("deep");
+  });
+
+  it.each(["可以", "行", "嗯", "提醒我明天开会", "发封邮件给他"])("%s is not a simple turn", (text) => {
+    expect(classifyTurn(signals(text))).toBe("complex");
+  });
+
+  it.each(["好看吗", "行李能带几件", "可以吃吗", "继续教育学院在哪", "我打算一下午看书"])("%s stays a simple turn", (text) => {
+    expect(classifyTurn(signals(text))).toBe("simple");
   });
 
   it("counts full-width question marks", () => {
