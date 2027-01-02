@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -113,4 +114,63 @@ it("pairs a private Telegram account and carries messages through the real direc
     expect(existsSync(join(dataDir, "telegram.json.enc"))).toBe(false);
     expect(existsSync(join(dataDir, "telegram-key"))).toBe(false);
   } finally { await fixture.close(); }
+}, hostTimeout(90_000));
+
+it("keeps Telegram references out of typed stop and teammate mention handling, including queued replies", async () => {
+  const gates = mkdtempSync(join(tmpdir(), "omb-telegram-reply-"));
+  const gate = join(gates, "finish");
+  const fixture = await launchVerificationServer({ ...process.env, OMB_TEST_TELEGRAM: "1",
+    FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: gate, FAKE_CLAUDE_VERSION: "2.1.270" });
+  const { url, dataDir } = fixture.info;
+  const api = async <T = TelegramStatus>(path: string, body?: unknown, status = 200): Promise<T> => {
+    const res = await fetch(url + path, { method: body ? "POST" : "GET",
+      headers: { origin: url, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+    const result = await res.json() as T;
+    expect(res.status, JSON.stringify(result)).toBe(status);
+    return result;
+  };
+  const inbox = join(dataDir, "telegram-inbox.json"), outbox = join(dataDir, "telegram-outbox.jsonl");
+  const sent = () => existsSync(outbox) ? readFileSync(outbox, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
+  let sequence = 0;
+  const updates: unknown[] = [];
+  const send = (text: string, quote?: string) => { updates.push({
+    update_id: ++sequence, message: { chat: { type: "private", id: 123 }, from: { id: 123, username: "owner", is_bot: false },
+      date: Math.floor(Date.now() / 1000), text, ...(quote ? { reply_to_message: { text: quote }, quote: { text: quote } } : {}) },
+  }); writeFileSync(inbox, JSON.stringify(updates)); };
+  const poll = { timeout: 15_000, interval: 100 };
+  const dump = () => JSON.parse(readFileSync(fixture.fixtureDumpPath, "utf8"));
+  const prompt = () => JSON.stringify(dump().prompt);
+  const mention = "The user named these existing teammates: QuotePeer";
+  try {
+    await api("/api/bots", { name: "QuotePeer" }, 201);
+    const link = await api("/api/telegram", { action: "connect", token: "123456789:abcdefghijklmnopqrstuvwxyz123456789" });
+    send("/start " + new URL(link.startUrl!).searchParams.get("start"));
+    await expect.poll(() => sent()[0]?.text, poll).toMatch(/pairing code is \d{6}/);
+    await api("/api/telegram", { action: "pair", code: sent()[0].text.match(/\d{6}/)[0] });
+    send("Inspect the reference", "stop @QuotePeer please");
+    await expect.poll(prompt, poll).toContain("Inspect the reference");
+    expect(prompt()).toContain("stop @QuotePeer please");
+    expect(String(dump().systemPrompt).includes(mention)).toBe(false);
+    const threadId = (await api("/api/telegram")).threadId;
+    const rows = async () => (await api<{ messages: Array<{ role: string; text?: string; telegramReplyContext?: string }> }>("/api/threads/" + threadId + "/messages")).messages;
+    expect((await rows()).find((row: { role: string }) => row.role === "user")).toMatchObject({
+      text: "Inspect the reference", telegramReplyContext: "stop @QuotePeer please",
+    });
+    send("Queued explanation", "Earlier @QuotePeer reference");
+    await expect.poll(async () => (await api("/api/telegram")).working, poll).toBe(true);
+    // The gate stays closed: a real typed stop must end the first turn, not join the queue.
+    send("stop", "A benign reference");
+    await expect.poll(async () => (await rows()).some((row: { text?: string }) => row.text === "stop"), poll).toBe(true);
+    await expect.poll(prompt, poll).toContain("Queued explanation");
+    expect(prompt()).toContain("Earlier @QuotePeer reference");
+    expect(String(dump().systemPrompt).includes(mention)).toBe(false);
+    writeFileSync(gate, "finish");
+    await expect.poll(async () => (await api("/api/telegram")).working, poll).toBe(false);
+    send("@QuotePeer please explain", "Another reference");
+    await expect.poll(prompt, poll).toContain("@QuotePeer please explain");
+    expect(String(dump().systemPrompt).includes(mention)).toBe(true);
+  } finally {
+    await fixture.close();
+    rmSync(gates, { recursive: true, force: true });
+  }
 }, hostTimeout(90_000));

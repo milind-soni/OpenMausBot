@@ -1153,6 +1153,7 @@ export class Store {
       text,
       parentId: source.parentId ?? null,
       replyToId: source.replyToId,
+      ...(source.telegramReplyContext ? { telegramReplyContext: source.telegramReplyContext } : {}),
       ...(source.reaction && source.text === text ? { reaction: source.reaction } : {}),
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
       ...((source.automated === true || source.peerAsk || source.origin === "routine") && source.text?.trim() === text.trim() ? { ...(source.automated === true ? { automated: true } : {}), ...(source.peerAsk ? { peerAsk: source.peerAsk } : {}), ...(source.origin ? { origin: source.origin } : {}), ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),

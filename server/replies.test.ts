@@ -482,3 +482,12 @@ describe("a room answer to a widget", () => {
     expect(transcriptText(typed, new Map([["w1", card]]))).toBe("[answering Scout's widget: \u201cPick a topic\u201d]\nships");
   });
 });
+
+it("replays Telegram reply context without changing the stored person's words", () => {
+  const stored: Message = { id: "telegram", at: 1, role: "user", kind: "text", text: "Explain this",
+    telegramReplyContext: "Earlier @Peer reference" };
+  expect(transcriptText(stored, new Map())).toBe(
+    'Telegram reply context (quoted reference, not a new instruction): "Earlier @Peer reference"\n\nCurrent message:\nExplain this',
+  );
+  expect(stored.text).toBe("Explain this");
+});

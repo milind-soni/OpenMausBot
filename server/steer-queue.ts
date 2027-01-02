@@ -29,6 +29,7 @@ interface QueueEntry {
     replyToId?: string;
     sendId?: string;
     dataContext?: Message["dataContext"];
+    telegramReplyContext?: string;
     reason?: SteerQueueReason;
     blockedBy?: "images";
     /** Queued by a bot running unattended: the drained turn inherits it (a queue is a delay, not a person at the keyboard). */
@@ -78,6 +79,11 @@ type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string
 export function queuedPointed(payload: Pick<FollowupPayload, "pointedRefs" | "wordsFrom" | "queuedAt" | "typedAt">): Pick<Message, "pointed" | "wordsFrom" | "typedAt"> {
   const typedAt = payload.typedAt ?? payload.queuedAt;
   return { ...(typedAt !== undefined ? { typedAt } : {}), ...(payload.pointedRefs?.length ? { pointed: payload.pointedRefs } : {}), ...(payload.wordsFrom !== undefined ? { wordsFrom: payload.wordsFrom } : {}) };
+}
+
+/** Reference data stays on the queued line, separate from its own words. */
+export function queuedMessageContext(item: Pick<FollowupPayload, "dataContext" | "telegramReplyContext">): Pick<Message, "dataContext" | "telegramReplyContext"> {
+  return { ...(item.dataContext ? { dataContext: item.dataContext } : {}), ...(item.telegramReplyContext ? { telegramReplyContext: item.telegramReplyContext } : {}) };
 }
 
 /** `first`: ahead of everything queued but the person's own messages sent before it; with `aheadOfOthers` (the person
@@ -149,7 +155,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; wordsFrom?: Message["wordsFrom"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; typedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string; modification?: true; originalRequestId?: string } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; telegramReplyContext?: string; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; wordsFrom?: Message["wordsFrom"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; typedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string; modification?: true; originalRequestId?: string } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -161,6 +167,7 @@ export function queueSteeredMessage(
     replyToId: options.replyToId,
     sendId: options.sendId,
     dataContext: options.dataContext,
+    ...(options.telegramReplyContext ? { telegramReplyContext: options.telegramReplyContext } : {}),
     reason: options.reason,
     ...(options.blockedBy ? { blockedBy: options.blockedBy } : {}),
     unattended: options.unattended,
@@ -281,7 +288,7 @@ export function drainSteeredMessages(
             text: item.text,
             replyToId: item.replyToId,
             sendId: item.sendId,
-            ...(item.dataContext ? { dataContext: item.dataContext } : {}),
+            ...queuedMessageContext(item),
             queueId: item.messageId,
             ...(original ? { originalRequestId: original.id } : {}),
             peerAsk: item.peerAsk,
@@ -327,6 +334,8 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
   if (item.unattended === true) return "unattended";
   // Joined to other lines, a command is no longer one.
   if (isTurnCommand(item.text)) return `command:${item.messageId}`;
+  // A selected excerpt belongs to exactly one request, not a coalesced batch.
+  if (item.telegramReplyContext) return `telegram-reply:${item.messageId}`;
   const mode = item.tagAnswers ? "tags:" : "";
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
   const source = mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);

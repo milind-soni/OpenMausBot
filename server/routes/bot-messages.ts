@@ -9,7 +9,7 @@ import type { WidgetAction } from "../../shared/widget.ts";
 import { parseFollowUp } from "../../shared/follow-up.ts";
 import { APP_MENTIONS_MAX, parseAppMentions } from "../../shared/app-mentions.ts";
 import type { ResolvedSender } from "../../shared/wire.ts";
-import { admit } from "../admission.ts"; import { modificationSteerPrompt } from "../task-modification.ts";
+import { admit } from "../admission.ts"; import { modificationSteerPrompt } from "../task-modification.ts"; import { promptWithTelegramReply } from "../telegram-context.ts";
 import { dismissQuestionCard } from "../card-dismissal.ts";
 import { AppMessageRate, appContextBlock, prepareAppMessage } from "../chat-apps.ts";
 import { prepareWidgetPress, reopenCancelledPress } from "../chat-widgets.ts";
@@ -32,7 +32,7 @@ import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
 import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
-import { cancelSteeredMessage, hasQueuedSteeredMessages, holdSteeredQueue, queuedPointed, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue, withQueueHeldBack } from "../steer-queue.ts";
+import { cancelSteeredMessage, hasQueuedSteeredMessages, holdSteeredQueue, queuedMessageContext, queuedPointed, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue, withQueueHeldBack } from "../steer-queue.ts";
 import { handleBotQueueReorder } from "./bot-queue-reorder.ts";
 import { routeRunOwners, type Actor, type RouteRunOwners } from "../host/run-owner.ts";
 import type { BotRecord, GroupRecord, Message, Store } from "../store.ts";
@@ -497,7 +497,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         restoreHeldSteeredQueue(held);
         return json(res, 200, { ok: true, queued: true, threadId: bot.threadId, blockedBy: steerAdmission.blockedBy });
       }
-      const prompt = modificationSteerPrompt((steerInput?.texts ?? held.items.map((item) => item.prompt)).join("\n\n"));
+      const prompt = modificationSteerPrompt(held.items.map((item, index) => promptWithTelegramReply(steerInput?.texts[index] ?? item.prompt, item.telegramReplyContext)).join("\n\n"));
       const images = steerInput?.images ?? [];
       const steerTarget = handoffs.current(bot.threadId);
       const turn = liveTurn(bot.threadId), waitOnTurn = deps.queuedSteers?.beforeSteer(bot.id, bot.threadId);
@@ -520,7 +520,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
           text: item.text,
           replyToId: item.replyToId,
           sendId: item.sendId,
-          ...(item.dataContext ? { dataContext: item.dataContext } : {}),
+          ...queuedMessageContext(item),
           queueId: item.messageId,
           peerAsk: item.peerAsk,
           steered: true,

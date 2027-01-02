@@ -198,6 +198,7 @@ export interface FollowupPayload {
   replyToId?: string;
   sendId?: string;
   dataContext?: Message["dataContext"];
+  telegramReplyContext?: string;
   reason?: SteerQueueReason;
   blockedBy?: "images";
   unattended?: boolean;

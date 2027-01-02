@@ -609,6 +609,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** user messages: the Data result the person was viewing when they sent
    * this. `text` stays exactly what they typed. */
   dataContext?: { cardId: string; draftSql?: string };
+  /** Telegram reply excerpt, separate from the text the person actually sent. */
+  telegramReplyContext?: string;
   /** user messages waiting in the steer-queue while the bot is mid-turn. */
   queued?: boolean;
   /** steer-queue entry this drained user line came from. */
