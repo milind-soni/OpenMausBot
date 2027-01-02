@@ -60,7 +60,7 @@ describe("answering a bot's question with an input method", () => {
   function renderInbox() {
     const onAnswer = vi.fn();
     const row = { id: "row-1" } as unknown as InboxRow;
-    flushSync(() => root.render(inStore(createElement(InboxQuestionAnswer, { row, question: { question: "Which branch?", options: [] }, onAnswer }))));
+    flushSync(() => root.render(inStore(createElement(InboxQuestionAnswer, { row, threadId: "t1", question: { question: "Which branch?", options: [] }, onAnswer }))));
     const field = host.querySelector("textarea")!;
     type(field, "ni hao");
     return { field, onAnswer };
