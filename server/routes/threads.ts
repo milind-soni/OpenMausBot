@@ -55,6 +55,7 @@ export interface ThreadRouteDeps {
     | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
     | "onChange" | "sections" | "tails" | "taskByThread" | "tasks">;
   coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
+  recoveryPending?: JobRouteDeps["recoveryPending"];
   workStopRefusal?: JobRouteDeps["workStopRefusal"];
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
@@ -133,7 +134,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
     return { ...shown, ...snapshotPage(threadId, limit, tail, cursor) };
   };
-  const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.workStopRefusal ? { workStopRefusal: deps.workStopRefusal } : {}) });
+  const jobs = createJobRoutes({ store, recoveryPending: deps.recoveryPending, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.workStopRefusal ? { workStopRefusal: deps.workStopRefusal } : {}) });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
     let m: RegExpMatchArray | null = null;
     const member = auth.kind === "session" && auth.session.membershipAuthority === "team" ? auth.session.email : undefined;
@@ -326,7 +327,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const messageText = message.text ?? "";
       // Only this viewer's link for this message; every check below runs again on what it stands for.
       const mediaGrant = mediaId ? mediaLinks.use(mediaId, threadId, message.id, auth) : null;
-      if (mediaId && !mediaGrant) return json(res, 404, { error: "that video link has expired", code: "media_link_expired" });
+      if (mediaId && !mediaGrant) return json(res, 404, { ...userError("serverError.attachment.mediaExpired"), code: "media_link_expired" });
       const body = method === "POST" ? await readBody(req) : null;
       // Access may have been revoked while the body was in flight; ask again before any file is opened.
       if (body && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
@@ -428,10 +429,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           return json(res, 415, { error: "only images can be previewed here" });
         }
         if ((asksMediaLink || mediaGrant) && !STREAMABLE_MEDIA_MIMES.has(file.mime)) {
-          return json(res, 415, { error: "only videos and audio can be played here" });
+          return json(res, 415, userError("serverError.attachment.mediaUnsupported"));
+        }
+        if (mediaGrant && (mediaGrant.canonicalPath !== file.path || mediaGrant.mime !== file.mime)) {
+          return json(res, 415, userError("serverError.attachment.mediaChanged"));
         }
         if (asksMediaLink) {
-          const id = mediaLinks.issue({ threadId, messageId: message.id, path: href, ...(folderEntry ? { entry: folderEntry } : {}) }, auth);
+          const id = mediaLinks.issue({ threadId, messageId: message.id, path: href, canonicalPath: file.path, mime: file.mime, ...(folderEntry ? { entry: folderEntry } : {}) }, auth);
           res.setHeader("x-openmausbot-media", "1");
           res.setHeader("cache-control", "private, no-store");
           return json(res, 200, { url: `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(message.id)}/file?media=${id}`, mime: file.mime, bytes: file.bytes });

@@ -1,8 +1,11 @@
 import type { ProviderAdapter } from "./contracts.ts";
-import { recoveryCapabilityProblem, supportsWorkspaceFiles, type RecoveryUse } from "../shared/recovery-compatibility.ts";
+import { approvalModeFor, isApprovalMode } from "../shared/approval-mode.ts";
+import { parseToolsOff } from "../shared/tool-groups.ts";
+import { sameModelSelection } from "../shared/thread-model.ts";
+import { recoveryCapabilityProblem, recoveryUseForBot, supportsWorkspaceFiles, type RecoveryBotLike, type RecoveryUse } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
 
-export { recoveryUseForBot } from "../shared/recovery-compatibility.ts";
+export { recoveryUseForBot };
 
 type Engine = { driverKind: string; capabilities: ProviderAdapter["capabilities"] };
 type Backup = ModelSelection;
@@ -58,4 +61,32 @@ export function recoveryAttempts(previous: Backup[] = [], failed: Backup, select
 
 export function waitForStartupAck(backups: Backup[], current: Backup, attempted?: Backup[]): boolean {
   return attempted?.length ? untriedBackups(backups, current, attempted).length > 0 : backups.length > 0;
+}
+
+export function projectTurnBot<T extends { modelSelection: Backup }>(
+  attempted: Backup[] | undefined, restore: () => void, project: () => T | null,
+): T | null {
+  const selected = attempted?.at(-1);
+  if (!selected) restore();
+  const bot = project();
+  if (selected && bot && !sameModelSelection(bot.modelSelection, selected)) {
+    throw Object.assign(new Error("The thread’s model changed before recovery could start."), { status: 409 });
+  }
+  return bot;
+}
+
+export function fallbackRecoveryUse(body: Record<string, unknown>, existingBot: RecoveryBotLike | null | undefined, requestedComputer: string | null | undefined): RecoveryUse {
+  const approvalMode = isApprovalMode(body.approvalMode) ? body.approvalMode
+    : body.approvalMode === undefined && typeof body.autoApprove === "boolean" ? (body.autoApprove ? "auto" : "ask")
+      : approvalModeFor(existingBot ?? {});
+  return recoveryUseForBot({
+    approvalMode,
+    computer: requestedComputer,
+    browser: typeof body.browser === "boolean" ? body.browser : existingBot?.browser,
+    composio: typeof body.composio === "boolean" ? body.composio : existingBot?.composio,
+    toolsOff: body.toolsOff !== undefined
+      ? (parseToolsOff(body.toolsOff === null ? [] : body.toolsOff) ?? existingBot?.toolsOff)
+      : existingBot?.toolsOff,
+    toolScope: body.toolScope !== undefined ? (body.toolScope === null ? undefined : body.toolScope) : existingBot?.toolScope,
+  });
 }

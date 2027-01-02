@@ -8,6 +8,7 @@ import { createCloudAccountClient as cloudAccountClient } from "./cloud-account.
 import { createDesktopPrefs, createDesktopText, relabelDesktop } from "./desktop-prefs.mjs";
 import { createActivityWindow } from "./lending-activity-window.mjs";
 import { createLendingIndicator } from "./lending-indicator.mjs";
+import { createSystemNetworkFetch } from "./system-proxy.mjs";
 import { createSystemTray } from "./system-tray.mjs";
 
 const require = createRequire(import.meta.url);
@@ -21,7 +22,7 @@ test("main's Cloud account factory keeps the same client in the current app lang
   assert.ok(initialization, "main initializes its native text and Cloud account factory");
   const { text, createClient } = vm.runInNewContext(`${initialization}\n({ text: nativeText, createClient: createCloudAccountClient })`, {
     app: { isReady: () => true, getLocale: () => "en" },
-    createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient,
+    createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient, createSystemNetworkFetch, net: {},
   });
   const client = createClient({
     store: {}, platform: "darwin", deviceName: "Test computer", appVersion: "1.0.0",

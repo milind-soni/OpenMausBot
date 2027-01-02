@@ -1,10 +1,13 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type ReadApp } from "../connected-reads.ts";
+import type { NeedsYouItem } from "../../shared/today.ts";
 import type { Routine, RoutineRun } from "../routines.ts";
+import { Store } from "../store.ts";
+import { createBrief } from "./brief.ts";
 import { CHECKS_FILE, createRoutineChecks, pickAccount, type AccountsHere, type CheckReport } from "./routine-checks.ts";
 
 const MINUTE = 60_000;
@@ -628,6 +631,214 @@ describe("the account each app's checks read", () => {
     await s.checks.check(s.routine({ accounts: { gmail: "chosen" } }), { manual: true });
     expect(s.sessions).toEqual([{}]);
     expect(saved(s)).not.toHaveProperty("accounts");
+  });
+});
+
+describe("an app that is signed out", () => {
+  const GMAIL = { app: "gmail", signedOut: true, ended: true }, OUTLOOK = { app: "outlook", signedOut: true, ended: true };
+  const on = (...active: string[]): AccountsHere => ({ active, listed: active });
+  const out = (signedOut: string[], active: string[] = [], allowed?: string[]): AccountsHere => ({ active, listed: [...active, ...signedOut], signedOut, worked: signedOut, ...(allowed ? { allowed } : {}) });
+  /** As above, where nothing tells whether they ever worked. */
+  const unproven = (signedOut: string[]): AccountsHere => ({ active: [], listed: signedOut, signedOut });
+  /** What the connected apps are now, as the next look finds them. */
+  const now = (s: ReturnType<typeof setup>, here: { apps: Partial<Record<ReadApp, AccountsHere>> }, apps: Partial<Record<ReadApp, AccountsHere>>, pending: ReadApp[] = []) => {
+    here.apps = apps;
+    for (const app of ["gmail", "outlook", "googlecalendar"] as const) s.connected[app] = apps[app]?.active.length ? true : pending.includes(app) ? "pending" : false;
+    s.lookup.changes += 1;
+    s.calls.length = 0;
+  };
+  /** A routine that checks the mail, with `before` connected while it read for the first time and `after` from then on. */
+  const since = async (before: Partial<Record<ReadApp, AccountsHere>> | null, after: Partial<Record<ReadApp, AccountsHere>>, options: { pending?: ReadApp[]; routine?: Partial<Routine>; may?: (app: ReadApp) => boolean } = {}) => {
+    const here = { apps: {} }, s = setup({ here, connected: {}, ...(options.may ? { may: options.may } : {}) }), watch = s.routine({ checks: ["mail"], ...options.routine });
+    if (before) {
+      now(s, here, before);
+      await s.checks.check(watch, { manual: false });
+      s.advance(15 * MINUTE);
+    }
+    now(s, here, after, options.pending);
+    return { ...s, here, watch };
+  };
+  const ids = (s: { checks: ReturnType<typeof setup>["checks"] }, result: { run?: { key: string } }) => (result.run ? s.checks.items(result.run.key)!.mail.map((email) => email.id) : []);
+
+  const RECONNECT = "Reconnect it in Connected apps.", CHOSEN = "The account this routine reads isn't connected, or its bot may not use it. Reconnect it in Connected apps, or choose another account in the routine.";
+  it.each<[when: string, found: () => ReturnType<typeof since>, trouble: unknown[], sentence: string, asked: string[]]>([
+    ["its chosen account is", () => since(null, { gmail: out(["chosen"]) }, { routine: { accounts: { gmail: "chosen" } } }), [{ ...GMAIL, chosen: true }], `Couldn't read Gmail. ${CHOSEN}`, []],
+    ["its chosen account is, though another one works", () => since(null, { gmail: out(["chosen"], ["b"]) }, { routine: { accounts: { gmail: "chosen" } } }), [{ ...GMAIL, chosen: true }], `Couldn't read Gmail. ${CHOSEN}`, []],
+    ["the account it read last is", () => since({ gmail: on("a") }, { gmail: out(["a"]) }), [GMAIL], `Couldn't read Gmail. ${RECONNECT}`, []],
+    ["the account it read last is, though its other mail app works", () => since({ gmail: on("a"), outlook: on("o") }, { gmail: out(["a"]), outlook: on("o") }), [GMAIL], `Couldn't read Gmail. ${RECONNECT}`, ["outlookEmails"]],
+    ["the only account its bot may use is, though another one works", () => since({ gmail: on("a") }, { gmail: out(["a"], ["b"], ["a"]) }), [GMAIL], `Couldn't read Gmail. ${RECONNECT}`, []],
+    ["the account it read last is, though nothing else tells that it worked", () => since({ gmail: on("a") }, { gmail: unproven(["a"]) }), [GMAIL], `Couldn't read Gmail. ${RECONNECT}`, []],
+    ["the only mail app is, before its first check", () => since(null, { gmail: out(["a"]) }), [GMAIL], `Couldn't read Gmail. ${RECONNECT}`, []],
+    ["both mail apps are", () => since(null, { gmail: out(["a"]), outlook: out(["o"]) }), [GMAIL, OUTLOOK], `Couldn't read Gmail or Outlook. ${RECONNECT}`, []],
+    ["the calendar is", () => since(null, { gmail: on("a"), googlecalendar: out(["cal"]) }, { routine: { checks: ["calendar", "mail"] } }), [{ app: "googlecalendar", signedOut: true, ended: true }], `Couldn't read Google Calendar. ${RECONNECT}`, ["address", "emails"]],
+  ])("is told when %s, and asked for nothing", async (_when, found, trouble, sentence, asked) => {
+    const s = await found();
+    const result = await s.checks.check(s.watch, { manual: false });
+    expect(result.trouble).toBe(sentence);
+    expect(result.run).toBeUndefined();
+    expect(s.reports.at(-1)!.trouble).toEqual(trouble);
+    expect(s.calls).toEqual(asked);
+  });
+
+  it.each<[when: string, found: () => ReturnType<typeof since>, read: string[]]>([
+    ["it was never connected", () => since(null, {}), []],
+    ["a sign-in to it was never finished", () => since(null, { gmail: unproven(["a"]) }), []],
+    ["it is being connected again", () => since({ gmail: on("a") }, { gmail: out(["a"]) }, { pending: ["gmail"] }), []],
+    ["another mail app is being connected", () => since(null, { outlook: out(["o"]) }, { pending: ["gmail"] }), []],
+    ["another mail app works and it was never read", () => since({ gmail: on("a") }, { gmail: on("a"), outlook: out(["o"]) }), ["mail"]],
+    ["another account of it took its place", () => since({ gmail: on("a") }, { gmail: out(["a"], ["b"]) }), ["mail"]],
+    ["it is an account its bot may not use", () => since(null, { gmail: out(["a"], [], ["other"]) }), []],
+    ["its bot may not read it", () => since({ gmail: on("a") }, { gmail: out(["a"]) }, { may: () => false }), []],
+    ["the routine does not check it", () => since(null, { gmail: out(["a"]), googlecalendar: on("cal") }, { routine: { checks: ["calendar"] } }), ["calendar"]],
+  ])("is left alone when %s", async (_when, found, read) => {
+    const s = await found();
+    expect(await s.checks.check(s.watch, { manual: false })).toEqual(read.length ? { read } : {});
+    expect(s.reports.at(-1)).not.toHaveProperty("trouble");
+  });
+
+  it("is told at every check, also from the look that was kept, with no request and no log line", async () => {
+    const s = await since({ gmail: on("a") }, { gmail: out(["a"]) }), warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const looks = s.lookup.looks;
+    for (let checks = 1; checks <= 4; checks += 1) {
+      expect(await s.checks.check(s.watch, { manual: false })).toEqual({ trouble: "Couldn't read Gmail. Reconnect it in Connected apps." });
+      expect(s.reports.at(-1)!.trouble).toEqual([GMAIL]);
+      s.advance(15 * MINUTE);
+    }
+    expect(s.lookup.looks - looks).toBeLessThan(4);
+    expect(s.calls).toEqual([]);
+    expect(warned).not.toHaveBeenCalled();
+    warned.mockRestore();
+  });
+
+  it("is a line in a brief that is there for something else, and no reason for one: it has a message of its own", async () => {
+    const s = await since({ gmail: on("a") }, { gmail: out(["a"]) }), needsYou: NeedsYouItem[] = [];
+    const store = new Store(() => ({ instanceId: "claude", model: "claude-sonnet-5" })), { id, threadId } = store.createBot({ name: "Chief" }), told: string[] = [];
+    store.setChiefOfStaff(id);
+    const brief = createBrief({
+      store, dataDir: dirname(s.file), now: s.now, hosted: false, watching: () => true, mainThread: () => threadId, threadBusy: () => false, notify: (_bot, _thread, line) => told.push(line),
+      runs: () => [], needsYou: () => needsYou, engineName: () => "Claude", hostTimeZone: () => "UTC", language: () => undefined, session: () => null,
+      address: () => undefined, addressOf: () => undefined, failRun: () => {}, keep: () => {}, items: () => null,
+    });
+    await brief.active("desktop", "UTC");
+    const cards = () => store.messagesFor(threadId).filter((message) => message.serverCard);
+    const check = async () => {
+      await s.checks.check(s.watch, { manual: false });
+      await brief.report(s.reports.at(-1)!);
+      s.advance(8 * 60 * MINUTE);
+    };
+    for (let checks = 0; checks < 9; checks += 1) await check();
+    expect([cards(), told]).toEqual([[], []]);
+    needsYou.push({ kind: "signed-out", id: "sign-in", at: 0, instanceId: "claude", botIds: [] });
+    await check();
+    expect(cards()).toHaveLength(1);
+    expect(JSON.stringify(cards()[0]!.widget!.root).match(/Reconnect Gmail in Connected apps\./g)).toHaveLength(1);
+    expect(told).toHaveLength(1);
+  });
+
+  it("does not hold back the mail of the other mail app, and has its own read from where it stopped", async () => {
+    const both = { gmail: on("g"), outlook: on("o") };
+    const s = await since(both, { ...both, outlook: out(["o"]) });
+    const kept = () => (JSON.parse(readFileSync(s.file, "utf8")) as { routines: { watch: { mailCursor: number; handed?: object } } }).routines.watch;
+    const stopped = kept().mailCursor;
+    for (let checks = 0; checks < 3; checks += 1) {
+      await s.checks.check(s.watch, { manual: false });
+      expect(kept().mailCursor).toBe(s.now());
+      s.advance(15 * MINUTE);
+    }
+    expect(kept().handed).toEqual({ outlook: stopped });
+  });
+
+  it("has its mail from that time read once the person reconnects it, and no mail twice", async () => {
+    for (const outlook of [false, true]) {
+      const works = outlook ? { outlook: on("o") } : {};
+      const s = await since({ gmail: on("a"), ...works }, { gmail: on("a"), ...works });
+      s.mail("before", 1);
+      const first = await s.checks.check(s.watch, { manual: false });
+      s.checks.commit(first.run!.key);
+      now(s, s.here, { gmail: out(["a"]), ...works });
+      for (let checks = 0; checks < 3; checks += 1) {
+        s.advance(15 * MINUTE);
+        s.mail(`missed-${checks}`, 1);
+        expect((await s.checks.check(s.watch, { manual: false })).run).toBeUndefined();
+      }
+      now(s, s.here, { gmail: on("a-again"), ...works });
+      s.checks.accountReplaced("gmail", "a", "a-again");
+      s.advance(MINUTE);
+      const after = await s.checks.check(s.watch, { manual: false });
+      expect(after.trouble).toBeUndefined();
+      expect(ids(s, after).sort()).toEqual(["missed-0", "missed-1", "missed-2"]);
+    }
+  });
+
+  it.each(["a", "a-again"])("is read at the first check after the person reconnects it as %s, whatever failed before", async (account) => {
+    const s = await since({ gmail: on("a") }, { gmail: on("a") });
+    s.failing.gmail = "Connected account is not ACTIVE";
+    for (let checks = 0; checks < 4; checks += 1) {
+      await s.checks.check(s.watch, { manual: false });
+      s.advance(2 * 60 * MINUTE);
+    }
+    await s.checks.check(s.watch, { manual: false });
+    if (account === "a") {
+      now(s, s.here, { gmail: out(["a"]) });
+      await s.checks.check(s.watch, { manual: false });
+    }
+    delete s.failing.gmail;
+    now(s, s.here, { gmail: on(account) });
+    if (account !== "a") s.checks.accountReplaced("gmail", "a", account);
+    s.advance(MINUTE);
+    expect(await s.checks.check(s.watch, { manual: false })).toEqual({ read: ["mail"] });
+  });
+
+  it("is read at the next check after the person reconnects it on another device", async () => {
+    const s = await since({ gmail: on("a") }, { gmail: out(["a"]) });
+    for (let checks = 0; checks < 2; checks += 1) {
+      await s.checks.check(s.watch, { manual: false });
+      s.advance(15 * MINUTE);
+    }
+    now(s, s.here, { gmail: on("a-again") });
+    s.lookup.changes -= 1;
+    s.checks.accountReplaced("gmail", "a", "a-again");
+    expect(await s.checks.check(s.watch, { manual: false })).toEqual({ read: ["mail"] });
+  });
+
+  it("has the person's address read again after they reconnect it, as it may be another mailbox", async () => {
+    const s = await since({ gmail: on("a") }, { gmail: on("a") });
+    expect(s.checks.address()).toBe("a@x.test");
+    now(s, s.here, { gmail: on("b") });
+    s.checks.accountReplaced("gmail", "a", "b");
+    await s.checks.check(s.watch, { manual: false });
+    expect(s.checks.address()).toBe("b@x.test");
+  });
+
+  it("goes on under its new account: what was read as the old one, and what a run still holds, name the new one", async () => {
+    const s = await since(null, { gmail: on("a", "other"), googlecalendar: on("cal") });
+    s.mail("m1", 5);
+    const held = await s.checks.check(s.watch, { manual: false });
+    expect(s.checks.accountsOf(held.run!.key)).toEqual({ gmail: "a" });
+    s.checks.accountReplaced("googlecalendar", "a", "a-again");
+    s.checks.accountReplaced("gmail", "unknown", "a-again");
+    expect(s.checks.readAs("watch", "gmail")).toBe("a");
+    s.checks.accountReplaced("gmail", "a", "a-again");
+    expect(s.checks.readAs("watch", "gmail")).toBe("a-again");
+    expect(s.checks.inUse("watch")).toEqual({ gmail: "a-again" });
+    expect(s.checks.accountsOf(held.run!.key)).toEqual({ gmail: "a-again" });
+    expect(readFileSync(s.file, "utf8")).not.toContain('"gmail":"a"');
+    now(s, s.here, { gmail: on("other", "a-again") });
+    s.advance(15 * MINUTE);
+    await s.checks.check(s.watch, { manual: false, hold: "running" });
+    expect(s.mailAccounts.at(-1)).toBe("a-again");
+  });
+
+  it("is still to go on under its new account until that is saved", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const s = await since({ gmail: on("a") }, { gmail: on("a") });
+    rmSync(s.file);
+    mkdirSync(join(s.file, "in its place"), { recursive: true });
+    for (let tries = 0; tries < 2; tries += 1) expect(() => s.checks.accountReplaced("gmail", "a", "a-again")).toThrow("not saved");
+    rmSync(s.file, { recursive: true });
+    s.checks.accountReplaced("gmail", "a", "a-again");
+    expect(readFileSync(s.file, "utf8")).toContain('"gmail":"a-again"');
+    expect(readFileSync(s.file, "utf8")).not.toContain('"gmail":"a"');
   });
 });
 

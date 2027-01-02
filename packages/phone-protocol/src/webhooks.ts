@@ -86,9 +86,14 @@ export interface WebhookAttempt {
   reason?: string;
 }
 
+/** Who can send to a webhook address: apps on the server's own computer, devices on its network, or any service on the internet. */
+export type WebhookReach = "computer" | "network" | "internet";
+
 export interface WebhookIngressStatus {
   available: boolean;
   baseUrl: string;
+  /** Absent from servers that do not report it. */
+  reach?: WebhookReach;
   error?: string;
 }
 

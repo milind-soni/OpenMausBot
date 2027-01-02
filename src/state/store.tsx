@@ -9,7 +9,7 @@ import { createHydration } from "./hydration";
 import { appendPeripheralUpdate, peripheralUpdate } from "./peripheral-snapshot";
 import { followHeldTails, noteAppPagePatch } from "./held-tails";
 export { MESSAGE_PAGE_SIZE } from "./message-history";
-import { addForkOptimistic, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
+import { addForkOptimistic, panelBesideNext, reduceForkPanel, removeForkOptimistic, runForkEffect, type ForkPanelAction, type ForkPanelState } from "./fork-panel";
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createAppStore } from "./app-store"; import { keepNewer } from "./older-copies"; import { readOneBot } from "./bot-read"; import { sameJson } from "./same-json"; import { forgetSharedSession } from "@/lib/session-reuse"; import { StoreContext, StoreSourceContext } from "./store-context";
 import { flushSync } from "react-dom";
@@ -25,7 +25,7 @@ import { prepareThreadSwitch, threadReveal, closeTrayUnlessShown, closeUnpinnedT
 import { patchGroupTask, pinGroupMessage, pinGroupMessagePath } from "./thread-edits"; import { unreadBeyondFrame, wholeBotFrame } from "./bot-thread-frame";
 import type { EngineInstall } from "./engine-install"; import { holdRestoredUnread } from "./read-visible"; import { useLaunchChat } from "./launch-chat";
 import { leafAfterOptimisticRollback, optimisticMessageId, optimisticUserMessage, sendArrived, sendReconciled } from "./optimistic-send";
-import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt"; import { confirmSend } from "@/lib/drafts";
+import { applyDirectSendReceipt, applySteerQueuedReceipt } from "./send-receipt"; import { confirmSend, type UnsentNewChat } from "@/lib/drafts";
 import { applyRoomSnapshot, patchedGroups, roomAnswers, type GroupSnapshotAction } from "./room-frames";
 import { readSavedState, type SavedOwner } from "./saved-state";
 import { advancesSelection, homeSelection, hydratedSelectedId, keepBotNavigation, keepGroupNavigation, navigatedSince, openedBehindSkills, reconcileSwitchRead, replaySwitchEvents, switchedBot, switchBotBranch, visibleMessages } from "./snapshot-navigation";
@@ -70,7 +70,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { speechOwner, spokenReplyStream } from "@/lib/spoken-reply-stream";
 import { t } from "@/lib/i18n";
 export { formatTime } from "@/lib/clock-time";
-import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, type BotUpdatePatch } from "./bot-patch-queue"; import { mcpClicksSettled } from "@/lib/mcp-switch-queue"; import { settingsSaved } from "./settings-saved"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
+import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, taskRoutingSaved, type BotUpdatePatch } from "./bot-patch-queue"; import { mcpClicksSettled } from "@/lib/mcp-switch-queue"; import { settingsSaved } from "./settings-saved"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error"; import { useAwaitedChat } from "./awaited-chat";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { isPlaceId, keptPlaceBots } from "@/lib/place-chat";
@@ -120,7 +120,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "modelSwitch" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperWords" | "meetingBlockers" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "appFollow" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "modelSwitch" | "quickModel" | "taskRoute" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperWords" | "meetingBlockers" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "appFollow" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
@@ -302,7 +302,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "asOf" | "mascotFac
   busy?: boolean;
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
-  modelSelection: ModelSelection; imageModelSelection?: ModelSelection;
+  modelSelection: ModelSelection; imageModelSelection?: ModelSelection; taskRouting?: boolean; taskRoutingTiers?: import("../../shared/model-routing").TaskRoutingTiers;
   computer?: "cloud" | "vm" | "local" | "browser" | "off";
   cloudBackend?: CloudBackend;
   autoStartVps?: boolean;
@@ -397,7 +397,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
   displayName: string;
   icon?: import("../../shared/provider-icon").ProviderIcon; /** An OpenAI-compatible server recognised as Ollama. */ serverKind?: "ollama";
   readOnly?: boolean; /** On a Team Cloud: a Claude subscription account each person signs in to with their own (`own-auth`). */ ownSignIn?: boolean;
-  trialCredit?: "active" | "used_up" | "ended"; /** Refused now and back by itself: a plan's credit, never a trial's. */ creditReturns?: boolean;
+  trialCredit?: "active" | "used_up" | "ended"; /** Refused, and it may be back by itself: a plan's credit, never a trial's. */ creditReturns?: boolean;
   managed?: { organizationId: string; organizationName: string };
   policy?: { organizationName: string; reason: string; team?: boolean };
   snapshot: {
@@ -435,7 +435,7 @@ export interface InstanceInfo extends InstanceEndpointInfo {
     backgroundText?: boolean;
   };
   access?: "subscription" | "custom" | "api";
-  authentication?: { method: "device-code" | "paste-code" | "browser" | "browser-pkce" | "callback-url"; signOut?: boolean };
+  authentication?: { method: "device-code" | "paste-code" | "browser" | "browser-url" | "browser-pkce" | "callback-url"; signOut?: boolean };
   install?: EngineInstall;
   cli?: string;
   cliDefault?: string;
@@ -547,7 +547,7 @@ export interface AppState {
     nonce: number;
     kind: Exclude<MausMotion, "none">;
   } | null;
-  pendingQueued: Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; sender?: ResolvedSender }>>;
+  pendingQueued: Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; sender?: ResolvedSender; modification?: true }>>;
   consumedQueueIds: Record<string, true>;
   backgroundThreadEvents: Record<string, Array<Extract<Action, { type: "messageAdded" | "messagePatched" | "threadActive" | "optimisticMessageRemoved" }>>>;
   loadingOlder: Record<string, true>;
@@ -645,9 +645,9 @@ export type Action =
       replyToId?: string;
       threadId?: string;
       dataContext?: import("../../shared/data-context").DataContext; pointed?: Array<import("../../shared/file-comment").PointedItem | import("../../shared/browser-pick").BrowserPick | import("../../shared/screen-pick").ScreenPick | import("../../shared/demonstration").DemonstrationPick>; openPage?: import("../lib/open-page").OpenPage; mode?: "chat" | "goal";
-      followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; apps?: string[]; /** `left`: the blank chat it was sent in is off screen. */ onError?: (left?: boolean) => void;
+      followUp?: import("../../shared/follow-up").FollowUp; mentions?: string[]; apps?: string[]; inPanel?: boolean; /** A message sent again: the blank chat it was first sent in. */ newChat?: UnsentNewChat; /** `left`: the blank chat it was sent in is off screen. */ onError?: (left?: boolean) => void;
     }
-  | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason }
+  | { type: "pendingQueued"; threadId: string; queueId: string; text: string; reason?: SteerQueueReason; modification?: true }
   | { type: "consumePendingQueued"; threadId: string; queueId: string }
   | { type: "cancelQueued"; botId: string; queueId: string; threadId?: string; onCancelled?: () => void }
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
@@ -673,7 +673,7 @@ export type Action =
       rememberCommand?: boolean; allowTurn?: boolean;
       onError?: (message: string) => void;
     } & SkillDecisions)
-  | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number }
+  | { type: "newTask"; botId: string; projectId?: string; cwd?: string; onCreated?: () => void; onError?: (message: string) => void; blankChat?: number; /** The blank chat opened again as it was left. */ left?: UnsentNewChat }
   | { type: "switchTask"; botId: string; threadId: string; whole?: true; auto?: true; focusWait?: true; preserveSidebar?: true }
   | { type: "switchTaskFailed"; botId: string; threadId: string }
   | { type: "taskSwitched"; bot: Bot; taskAtStart?: Task }
@@ -1029,7 +1029,7 @@ function reduceApp(state: AppState, action: Action): AppState {
             room.messages, room.lastReadMessageId, room.hasMore),
           activeView: "chat",
           selectedId: action.id,
-          forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : null,
+          forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : panelBesideNext(state, action.id, room.threadId),
           groups: state.groups.map((g) => {
             if (g.id !== action.id) return g;
             const tasks = g.tasks?.map((task) => task.threadId === g.threadId && !roomFeedShows(state.config, g) ? { ...task, unread: false } : task);
@@ -1047,7 +1047,7 @@ function reduceApp(state: AppState, action: Action): AppState {
               : state.unreadDivider,
             activeView: "chat",
             selectedId: action.id,
-            forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : null,
+            forkPanel: action.keepPanel && state.forkPanel?.ownerId === action.id ? state.forkPanel : panelBesideNext(state, action.id, opened?.switchingTo ?? opened?.threadId),
           },
           action.id,
           "switch",
@@ -1572,7 +1572,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         ...state,
         pendingQueued: {
           ...state.pendingQueued,
-          [action.threadId]: [...prev, { queueId: action.queueId, text: action.text, ...(action.reason ? { reason: action.reason } : {}) }],
+          [action.threadId]: [...prev, { queueId: action.queueId, text: action.text, ...(action.reason ? { reason: action.reason } : {}), ...(action.modification ? { modification: true as const } : {}) }],
         },
       };
     }
@@ -1656,7 +1656,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       })), threadId, message.at, true);
     }
     case "switchGroupTask":
-      return state.selectedId === action.groupId && state.activeView === "chat" ? { ...closeTrayUnlessShown(state, action.groupId, action.threadId), forkPanel: null } : state;
+      return state.selectedId === action.groupId && state.activeView === "chat" ? { ...closeTrayUnlessShown(state, action.groupId, action.threadId), forkPanel: panelBesideNext(state, action.groupId, action.threadId) } : state;
     case "newGroupTask":
       return state.selectedId === action.groupId && state.activeView === "chat" ? closeUnpinnedTray(state) : state;
     case "threadsDeleted": return withoutThreads(state, action.botId, action.threadIds);
@@ -2079,6 +2079,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         if (!persisted) return;
         const expectedSelection = expected.modelSelection;
         if (
+          !taskRoutingSaved(persisted, expected) ||
           approvalModeFor(persisted) !== approvalModeFor(expected) ||
           (persisted.memoryEnabled !== false) !== (expected.memoryEnabled !== false) ||
           persisted.modelSelection.instanceId !== expectedSelection.instanceId ||

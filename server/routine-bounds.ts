@@ -7,7 +7,7 @@ import { DUE_CLOCK_MS } from "./due-timer.ts";
 import { codedLine, type RoutineLine } from "./routine-lines.ts";
 import { ROUTINE_BUSY_WAIT_MS } from "./routine-recovery.ts";
 import { routineRunLimits } from "./routine-run-limits.ts";
-import { activeMs } from "./routine-waits.ts";
+import { activeMs, endCardWait, onPersonSince } from "./routine-waits.ts";
 import type { RoutineManagerOptions, RoutineRun } from "./routines.ts";
 
 /** How often the scheduler passes while a run works, to count that work. */
@@ -49,6 +49,7 @@ export class RunClock {
 
   /** The run goes to work, at its start or after a wait. */
   work(run: RoutineRun, now: number): void {
+    endCardWait(run, now);
     this.from(run, "workedMs", now);
     Object.assign(run, { status: "running", attention: undefined } satisfies Partial<RoutineRun>);
   }
@@ -60,22 +61,22 @@ export class RunClock {
   }
 }
 
-type Started = Pick<RoutineRun, "status" | "startedAt" | "timeoutMinutes" | "waitedMs" | "workedMs" | "asked" | "target">;
+type Started = Pick<RoutineRun, "status" | "startedAt" | "timeoutMinutes" | "waitedMs" | "workedMs" | "asked" | "attention" | "waitingSince" | "target">;
 const defaultLimitMs = (run: Pick<RoutineRun, "target">, limits: RoutineRunLimits) => (run.target !== "bot" ? limits.goalMinutes : limits.runMinutes) * 60_000;
 const started = (run: Started) => run.startedAt != null && (run.status === "running" || run.status === "waiting");
 
 /** When the scheduler must next look at a started run: when a routine's own limit is reached, or, under the default
  * limit, at the next step of counting its work. Null while neither applies (it is not started, it waits under the
- * default limit, or a request of its own is open, which no limit counts). */
+ * default limit, or it waits on the person, which no limit counts). */
 export function runLimitAt(run: Started, now: number, limits = routineRunLimits()): number | null {
   if (!started(run)) return null;
-  if (run.timeoutMinutes != null) return run.asked ? null : now + Math.max(0, run.timeoutMinutes * 60_000 - activeMs(run, now));
+  if (run.timeoutMinutes != null) return onPersonSince(run) !== undefined ? null : now + Math.max(0, run.timeoutMinutes * 60_000 - activeMs(run, now));
   return run.status === "running" ? now + Math.min(COUNT_STEP_MS, Math.max(0, defaultLimitMs(run, limits) - (run.workedMs ?? 0))) : null;
 }
 
 /** Counts this pass's work for a running run, and says why a started run must stop now; null while it is within its
- * limit. A routine's own limit counts as it always has (`activeMs`: the time since the run started, less its open
- * approvals and questions). The default one counts work only, so it never ends a run that waits. */
+ * limit. A routine's own limit counts as it always has (`activeMs`: the time since the run started, less its waits on the
+ * person). The default one counts work only, so it never ends a run that waits. */
 export function runOverLimit(run: RoutineRun, clock: RunClock, now: number, limits = routineRunLimits()): RoutineLine | null {
   if (!started(run)) return null;
   const worked = run.status === "running" ? clock.count(run, "workedMs", now) : run.workedMs ?? 0;

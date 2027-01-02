@@ -49,7 +49,7 @@ const KIND_BODY_MAX = 8 * 1024 * 1024;
 // A routine's `accounts` name connected accounts of this computer's own, so a move leaves them out: on My Cloud its checks
 // pick an account there by themselves.
 const ROUTINE_FIELDS = ["name", "prompt", "target", "botId", "botIds", "groupId", "runOn", "schedule", "durationMinutes", "timeoutMinutes", "maxAiRunsPerDay", "attachments", "continuity", "sameConversation", "modelSelection",
-  "overlap", "runOnStartup", "pushLine", "sourceThreadId", "resultsThreadId", "createdAt", "checks", "access", "deliver"] as const;
+  "overlap", "runOnStartup", "pushLine", "pauseAfterFiring", "sourceThreadId", "resultsThreadId", "createdAt", "checks", "access", "deliver"] as const;
 const CALL_FIELDS = ["name", "description", "botIds", "schedule", "durationMinutes", "attachments", "roomId", "createdAt"] as const;
 const WEBHOOK_FIELDS = ["name", "prompt", "botId", "runOn", "delivery", "groupId", "eventTypes", "payloadFilter", "maxPendingRuns", "sameConversation", "resultsThreadId", "createdAt"] as const;
 const APP_EVENT_FIELDS = ["name", "prompt", "botId", "runOn", "app", "event", "accountId", "config", "filter", "sourceThreadId", "sameConversation"] as const;
@@ -272,7 +272,7 @@ const routineSchema = z.object({
   checkRunTimes: z.array(z.number().int().nonnegative()).max(CHECK_RUN_LEDGER_MAX).optional(),
   id: z.string().regex(/^[\w-]{1,128}$/u), name: z.string().max(200), prompt: z.string().max(100_000), target: z.enum(["bot", "room-goal", "room-message"]),
   botId: z.string().min(1).max(128), botIds: z.array(z.string().min(1).max(128)).max(10).optional(), groupId: z.string().max(128).optional(), runOn: z.enum(["maus", "cloud"]),
-  schedule: z.record(z.string(), z.unknown()), durationMinutes: z.number().finite(), createdAt: z.number().finite() }).passthrough();
+  schedule: z.record(z.string(), z.unknown()), durationMinutes: z.number().finite(), pauseAfterFiring: z.boolean().optional(), createdAt: z.number().finite() }).passthrough();
 const runSchema = z.object({ id: z.string().min(1).max(200), routineId: z.string(), status: z.string(), botId: z.string(), scheduledFor: z.number().finite(),
   createdAt: z.number().finite() }).passthrough();
 const playbookSchema = z.object({ key: z.string().max(200), name: z.string().max(200), summary: z.string().max(4000), triggers: z.array(z.string().max(400)).max(50),

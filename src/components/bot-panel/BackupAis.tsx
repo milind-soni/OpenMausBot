@@ -30,7 +30,7 @@ export const MAX_BACKUPS = 5;
 
 const NO_SELECTION = { instanceId: "", model: "" };
 /** One model of one account: a bot's backups may share an account, never a model. */
-const modelKey = (instanceId: string, model: string) => `${instanceId}\u0000${model}`;
+export const modelKey = (instanceId: string, model: string) => `${instanceId}\u0000${model}`;
 const NOTHING_PROBED: ReadonlySet<string> = new Set();
 
 /** `main`: the menu chooses the bot's own AI, so nothing in it compares with that AI. */

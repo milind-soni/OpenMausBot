@@ -13,7 +13,7 @@ import type { MemoryModelSelection } from "../../shared/memory-model.ts";
 import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
 import { isMausColor, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
-import { recoveryCapabilityError, recoveryUseForBot } from "../automatic-recovery.ts";
+import { fallbackRecoveryUse, recoveryCapabilityError } from "../automatic-recovery.ts";
 import { checkBrowserProfileChange, newlyChoosesOwnChrome, OWN_CHROME_REFUSAL, settleBrowserChange } from "../bot-browser-profile.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
@@ -306,20 +306,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
         const primarySelection = normalizedSelection ?? existingBot?.modelSelection;
         const primaryInstance = primarySelection ? registry.get(primarySelection.instanceId) : null;
-        const primaryEngine = primaryInstance ? { driverKind: primaryInstance.driverKind, capabilities: primaryInstance.adapter.capabilities } : null;
-        const fallbackApproval = isApprovalMode(body.approvalMode) ? body.approvalMode
-          : body.approvalMode === undefined && typeof body.autoApprove === "boolean" ? (body.autoApprove ? "auto" : "ask")
-            : approvalModeFor(existingBot ?? {});
-        const fallbackUse = recoveryUseForBot({
-          approvalMode: fallbackApproval,
-          computer: requestedComputer,
-          browser: typeof body.browser === "boolean" ? body.browser : existingBot?.browser,
-          composio: typeof body.composio === "boolean" ? body.composio : existingBot?.composio,
-          toolsOff: body.toolsOff !== undefined
-            ? (parseToolsOff(body.toolsOff === null ? [] : body.toolsOff) ?? existingBot?.toolsOff)
-            : existingBot?.toolsOff,
-          toolScope: body.toolScope !== undefined ? (body.toolScope === null ? undefined : body.toolScope) : existingBot?.toolScope,
-        });
+        const primaryEngine = primaryInstance ? { driverKind: primaryInstance.driverKind, capabilities: primaryInstance.adapter.capabilities } : null, fallbackUse = fallbackRecoveryUse(body, existingBot, requestedComputer);
         const saved = new Set((existingBot?.fallback ?? []).map((entry) => `${entry.instanceId}\u0000${entry.model}`));
         const chain: ModelSelection[] = [];
         for (const entry of body.fallback as unknown[]) {
@@ -389,7 +376,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       // The bot's own Live call voice; "" or null: the app's voice again.
       if (body.liveVoice !== undefined) {
-        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live or Gemini Live voice, or empty" });
+        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live, Gemini Live or Codex voice, or empty" });
         patch.liveVoice = body.liveVoice || undefined;
       }
       if (body.liveOverride !== undefined) {
@@ -402,6 +389,26 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.xResearch !== undefined) {
         if (typeof body.xResearch !== "boolean") return json(res, 400, { error: "xResearch must be true or false" });
         patch.xResearch = body.xResearch;
+      }
+      if (body.taskRouting !== undefined) {
+        if (typeof body.taskRouting !== "boolean") return json(res, 400, { error: "taskRouting must be true or false" });
+        patch.taskRouting = body.taskRouting || undefined;
+      }
+      if (body.taskRoutingTiers !== undefined) {
+        if (body.taskRoutingTiers === null) patch.taskRoutingTiers = undefined;
+        else if (!body.taskRoutingTiers || typeof body.taskRoutingTiers !== "object" || Array.isArray(body.taskRoutingTiers)) return json(res, 400, { error: "taskRoutingTiers must be an object of free, daily and advanced models" });
+        else {
+          const tiers: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection } = {};
+          for (const name of ["free", "daily", "advanced"] as const) {
+            const raw = (body.taskRoutingTiers as Record<string, unknown>)[name];
+            if (raw === undefined || raw === null) continue;
+            const checked = checkedModelSelection(raw);
+            if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+            if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });
+            tiers[name] = checked.selection;
+          }
+          patch.taskRoutingTiers = Object.keys(tiers).length ? tiers : undefined;
+        }
       }
       // Lets the bot write the Team Cloud's shared folder from every chat, members' private ones too: an admin decision.
       if (body.teamFilesEdit !== undefined) {
@@ -677,6 +684,15 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.autoApprove = requestedApprovalMode === "auto";
       }
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
+      if (targetSelection && patch.taskRoutingTiers) {
+        const from = registry.get(targetSelection.instanceId);
+        for (const tier of Object.values(patch.taskRoutingTiers)) {
+          const to = registry.get(tier.instanceId);
+          if (!from || !to || to.enabled === false || recoveryCapabilityError({ driverKind: from.driverKind, capabilities: from.adapter.capabilities }, { driverKind: to.driverKind, capabilities: to.adapter.capabilities }) ||
+            !supportsApprovalMode(tier, requestedApprovalMode) || engineSwitchNeedsAsk(requestedApprovalMode, targetSelection, tier))
+            return json(res, 400, { error: "Choose a task routing model that supports this bot's workspace, tools and approval mode." });
+        }
+      }
       if (normalizedSelection && movedTask) {
         const mode = approvalModeFor(movedTask);
         if (mode === "custom" &&

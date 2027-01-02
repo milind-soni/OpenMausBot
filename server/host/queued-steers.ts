@@ -46,6 +46,7 @@ export function createQueuedSteers(deps: QueuedSteersDeps) {
               prompt: note ? `${item.prompt}\n\n${note}` : item.prompt, rowId: rows[index]!.id, first: true, queuedAt: item.queuedAt,
               replyToId: item.replyToId, dataContext: item.dataContext, sender: item.sender, trigger: item.trigger, via: item.via, callId: item.callId,
               mentions: item.mentions, tagAnswers: item.tagAnswers, aheadOfOthers: deps.runOwners.askerFirst(threadId),
+              ...(item.modification ? { modification: true as const, originalRequestId: item.originalRequestId } : {}),
             }) : undefined,
           });
         }

@@ -38,8 +38,8 @@ export function pillWay(instance: InstanceInfo | undefined, way: ClaudeSignInWay
   if (instance && needsSignIn(instance) && claudeTerminal(instance, way)) return "sign-in";
   if (!instance || !plainSignIn(instance)) return "dialog";
   if (!needsSignIn(instance)) return "install";
-  // A sign-in that may need its redirect pasted back has no room in the pill.
-  return instance.authentication?.method === "callback-url" ? "dialog" : "sign-in";
+  // A sign-in that may need its redirect pasted back, or a pairing link the pill cannot show, has no room in the pill.
+  return instance.authentication?.method === "callback-url" || instance.authentication?.method === "browser-url" ? "dialog" : "sign-in";
 }
 
 function claudeTerminal(instance: InstanceInfo | undefined, way: ClaudeSignInWay): boolean {

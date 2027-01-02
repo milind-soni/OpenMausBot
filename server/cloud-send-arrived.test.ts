@@ -101,6 +101,17 @@ describe("POST /api/cloud-send/home", () => {
     expect((await home({}, "GET")).status).toBe(405);
   });
 
+  it("says that outside services can't reach the address when it is this computer's own", async () => {
+    const { dataDir, lines, ask } = cloud();
+    await ask({ v: 1, computer: "MacBook Air", webhooks: ["w1"] });
+    lines.length = 0;
+    const deps = { dataDir, store: { bot: () => ({ threadId: "t-scout" }), appendMessage: (threadId: string, message: { text?: string }) => { lines.push({ threadId, text: message.text }); return message; } } as never,
+      webhooks: () => ({ list: () => [{ id: "w1", name: "Orders", botId: "scout" }] }) as never, webhookReach: () => "computer" as const };
+    await homeRoute(deps, { path: "/api/cloud-send/home", method: "POST", req: { resume() {} } as never, res: {} as never, auth: {} as never, url: new URL("http://x/"),
+      json: () => {}, readBody: async () => ({ v: 1 }) } as never);
+    expect(lines).toEqual([{ threadId: "t-scout", text: expect.stringContaining("an outside service such as GitHub or Stripe can't reach it here") }]);
+  });
+
   it("with `webhooks`, only the bots of those webhooks say it: the ones this computer brought, while My Cloud keeps other computers' bots", async () => {
     const { dataDir, lines, ask } = cloud();
     await ask({ v: 1, computer: "Studio iMac", webhooks: ["w1"] });

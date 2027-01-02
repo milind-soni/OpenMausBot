@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PHONE_LAYOUT } from "@/lib/use-media-query";
 import type { Bot } from "@/state/store";
 
 const mode = vi.hoisted(() => ({ advanced: false }));
@@ -96,6 +97,27 @@ const saved = () => dispatch.mock.calls.map(([action]) => action).filter((action
 for (const advanced of [false, true]) {
   describe(`dragging a bot in ${advanced ? "Advanced" : "Simple"} mode`, () => {
     beforeEach(() => { mode.advanced = advanced; });
+
+    it.each(["fine", "coarse"])("respects a %s pointer in a narrow window for drag and Alt+Down", (pointer) => {
+      const matchMedia = window.matchMedia.bind(window);
+      vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+        const match = matchMedia(query);
+        Object.defineProperty(match, "matches", { value: query === PHONE_LAYOUT || query === `(pointer: ${pointer})` });
+        return match;
+      });
+      render([bot("alpha"), bot("bravo"), bot("charlie")]);
+      const row = document.querySelector('[data-sidebar-bot-row="alpha"]')!;
+      flushSync(() => row.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", altKey: true, bubbles: true, cancelable: true })));
+      if (pointer === "coarse") {
+        expect(saved()).toEqual([]);
+        expect(dragHost("alpha")).toBeNull();
+        return;
+      }
+      expect(saved()).toEqual([{ type: "botsOrdered", botIds: ["bravo", "alpha", "charlie"] }]);
+      dispatch.mockReset();
+      dragOnto("charlie", "alpha", "top");
+      expect(saved()).toEqual([{ type: "botsOrdered", botIds: ["charlie", "alpha", "bravo"] }]);
+    });
 
     it("moves it below another bot and saves the order", () => {
       render([bot("alpha"), bot("bravo"), bot("charlie"), bot("delta")]);

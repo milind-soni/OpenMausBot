@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { withAttachmentContents } from "../attachment-contents.ts";
 import type { ProviderInstance, SendTurnInput } from "../contracts.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { recordEvents } from "../testing/events.ts";
@@ -94,11 +95,11 @@ async function conversation(call: string, roundDelayMs = 0) {
   return {
     requests,
     /** One turn as the app sends it: the stored conversation so far, the stable instructions and this turn's changing ones. */
-    async turn(text: string, integrations: SendTurnInput["integrations"], model = "fixture-model") {
+    async turn(text: string, integrations: SendTurnInput["integrations"], model = "fixture-model", sent = text) {
       const replies: string[] = [];
       const done = recorder.events.length;
       await instance.adapter.sendTurn({
-        threadId, botId: "prefix-bot", text, model, approvalMode: "full", integrations,
+        threadId, botId: "prefix-bot", text: sent, model, approvalMode: "full", integrations,
         transcript: [...transcript], system: "Stable instructions\n\nNow: " + text, systemStable: "Stable instructions", systemVolatile: "Now: " + text,
       });
       const completed = await recorder.until((event) => event.type === "turn.completed" && recorder.events.indexOf(event) >= done);
@@ -213,6 +214,20 @@ describe("a conversation's requests to an OpenAI-compatible model", () => {
     expect(changes(chat.requests)).toEqual([]);
     // A local server is asked to keep earlier thinking in the prompt (Qwen3.6's template drops it otherwise).
     expect(chat.requests.map((request) => request.chat_template_kwargs)).toEqual(Array(6).fill({ preserve_thinking: true }));
+  });
+
+  it("keep an attached file's contents for the questions that follow", async () => {
+    const uploads = mkdtempSync(join(tmpdir(), "omb-prefix-uploads-"));
+    cleanups.push(() => removeTempDir(uploads));
+    const file = join(uploads, "11111111-2222-4333-8444-555555555555.csv");
+    writeFileSync(file, "client,due\nMARIGOLD,Friday\n");
+    const lookup = await mcp("lookup"), chat = await conversation("lookup_get");
+    const integrations = { custom: { lookup: { type: "http" as const, url: lookup.url, headers: {} } } };
+    const asked = `Who is late?\n\n<attached-file path="${file}" name="late.csv" />`;
+    await chat.turn(asked, integrations, undefined, withAttachmentContents(asked, true, uploads));
+    await chat.turn("And when is it due?", integrations);
+    expect(JSON.stringify(chat.requests.at(-1)!.messages)).toContain("MARIGOLD,Friday");
+    expect(changes(chat.requests)).toEqual([]);
   });
 
   it("give another model the earlier turns' replies as text, never the first model's reasoning", async () => {

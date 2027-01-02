@@ -725,7 +725,12 @@ describe("closing the loop on a report", () => {
     await later(fx, STATUS_EVERY_MS);
     expect(fixedLines(fx)).toEqual([`notice: ${fixedLine("0.1.128")}`]);
     expect(fx.told).toEqual([{ threadId: "scout-main", text: fixedLine("0.1.128"), person: "p_bob_bob_bob_bob_bob_bob_bob" }]);
-    expect(fx.reports.note("scout-main", true)).toContain('("pictures never load")');
+    const prepared = fx.reports.prepareNote("scout-main", true);
+    expect(prepared.text).toContain('("pictures never load")');
+    // Uncommitted prepareNote leaves the fixed-report note available for the next ordinary turn.
+    expect(fx.reports.prepareNote("scout-main", true).text).toContain('("pictures never load")');
+    prepared.commit();
+    expect(fx.reports.note("scout-main", true)).toBe("");
     fx.stop();
   });
 });

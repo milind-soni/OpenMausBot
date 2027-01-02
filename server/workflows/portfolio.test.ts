@@ -133,6 +133,23 @@ it("recovers a committed pause after an interrupted receipt and undoes exactly o
   expect(view()).toMatchObject({jobs:[{enabled:true},{enabled:true}],undos:[]});
   expect(merge(access,undo).undone).toBe(true);
 });
+it("says that a schedule whose app is signed out needs a look, and never offers it for a pause meanwhile",()=>{
+  const job=add("Inbox","rejected"), id=job.routine.id;
+  expect(view().jobs).toMatchObject([{status:"review",blockers:[]}]);
+  manager.setSignedOut(id,{app:"gmail",name:"Gmail"});
+  expect(view().jobs).toMatchObject([{status:"unknown",blockers:["Check sources or access"],canEdit:true}]);
+  manager.clearSignedOut(id, "gmail", true);
+  expect(view().jobs).toMatchObject([{status:"review",blockers:[]}]);
+});
+it("turns a schedule on again though its app was signed out while it was off",()=>{
+  const job=add("Inbox","rejected"), id=job.routine.id;
+  toggleWeekly(access,id,job.routine.updatedAt,false);
+  const revision=view().jobs[0]!.resumeRevision!;
+  expect(revision).toBe(manager.routineById(id)!.updatedAt);
+  manager.setSignedOut(id,{app:"gmail",name:"Gmail"});
+  expect(view().jobs[0]!.resumeRevision).toBe(revision);
+  expect(toggleWeekly(access,id,revision,true)).toMatchObject({enabled:true});
+});
 function teamFixture(){
   const a=add("Personal draft","changes"), b=add("Personal draft","changes");
   const room=add("Room draft","accepted",{kind:"room",groupId:"room"});

@@ -6,6 +6,7 @@ import type { KeyProvider } from "@/lib/analytics-allowlist";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { reportModelgoOffer } from "@/lib/modelgo-offer";
+import { isKeyHiddenByDisabledEngines } from "../../../shared/disabled-engines";
 import type { ProviderIconPreset } from "../../../shared/provider-icon";
 import { MODELGO_URL } from "../../../shared/modelgo";
 
@@ -284,6 +285,7 @@ export function savedState(entry: KeyEntry, config: ConfigStatus | null | undefi
 export function keyHidden(id: KeyId, config: ConfigStatus | null | undefined): boolean {
   // Its row is in Features → External memory, under the switch that turns it on.
   if (id === "hindsight") return true;
+  if (isKeyHiddenByDisabledEngines(id, config?.disabledEngines)) return true;
   // Pictures use the provider's connection, so a key for pictures alone is not asked for: its row shows only while one is saved.
   if (id === "imageOpenai") return (config?.savedKeys?.openaiImageApiKey?.configured ?? config?.imageGen?.openaiConfigured) !== true;
   if (id === "imageGemini") return (config?.savedKeys?.geminiImageApiKey?.configured ?? config?.imageGen?.geminiConfigured) !== true;

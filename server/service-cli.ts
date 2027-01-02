@@ -22,6 +22,7 @@ export interface ServiceInstallInput {
   lan?: boolean;
   relay?: boolean;
   label?: string;
+  drainOnStop?: boolean;
   sentinel?: boolean;
   /** Defaults to the platform's Sentinel folder. */
   sentinelOut?: string;
@@ -57,8 +58,8 @@ export function wayInArgs(input: Pick<ServiceInstallInput, "domain" | "tunnel" |
 
 /** The same `serve` flags the person gave, so the service reaches people the way `serve` did. Not a terminal, `serve`
  * prints no pairing code into the service log. */
-export const serviceServeArgs = (input: Pick<ServiceInstallInput, "port" | "dataDir" | "domain" | "tunnel" | "tailscale" | "publicUrl" | "lan" | "relay" | "label">): string[] =>
-  ["--port", String(input.port), "--data-dir", input.dataDir, ...wayInArgs(input), ...(input.label ? ["--label", input.label] : [])];
+export const serviceServeArgs = (input: Pick<ServiceInstallInput, "port" | "dataDir" | "domain" | "tunnel" | "tailscale" | "publicUrl" | "lan" | "relay" | "label" | "drainOnStop">): string[] =>
+  ["--port", String(input.port), "--data-dir", input.dataDir, ...wayInArgs(input), ...(input.label ? ["--label", input.label] : []), ...(input.drainOnStop ? ["--drain-on-stop"] : [])];
 
 export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): number {
   const platform = input.platform ?? process.platform;
@@ -89,6 +90,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
     user: input.user ?? currentUser(),
     home,
     bindsLowPorts: Boolean(input.domain),
+    ...(input.drainOnStop ? { drainOnStop: true } : {}),
     ...(input.label ? { label: input.label } : {}),
     ...(script !== input.script ? { cliPrefix: "npx openmausbot" } : {}),
   };

@@ -538,10 +538,13 @@ describe("PATCH /api/bots/:id liveVoice", () => {
     expect(store.bot(other.id)?.liveVoice).toBeUndefined();
     expect((await patch(bot.id, { liveVoice: "Kore" })).status).toBe(200);
     expect(store.bot(bot.id)?.liveVoice).toBe("Kore");
+    expect((await patch(bot.id, { liveVoice: "cove" })).status).toBe(200);
+    expect(store.bot(bot.id)?.liveVoice).toBe("cove");
+    expect((await patch(bot.id, { liveVoice: "Kore" })).status).toBe(200);
     for (const liveVoice of ["robot", "kore", 7, "cedar ".repeat(3)]) {
       const refused = await patch(bot.id, { liveVoice });
       expect(refused.status, String(liveVoice)).toBe(400);
-      expect(refused.body.error).toBe("liveVoice must be a GPT-Live or Gemini Live voice, or empty");
+      expect(refused.body.error).toBe("liveVoice must be a GPT-Live, Gemini Live or Codex voice, or empty");
     }
     expect(store.bot(bot.id)?.liveVoice).toBe("Kore");
     expect((await patch(bot.id, { liveVoice: "" })).status).toBe(200);

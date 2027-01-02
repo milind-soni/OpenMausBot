@@ -11,6 +11,7 @@ const fixture = vi.hoisted(() => {
 });
 vi.mock("@/hooks/use-modal-dialog", () => ({
   useModalDialog: (ref: RefObject<unknown>, onClose: () => void) => { fixture.calls.push({ ref, onClose }); },
+  useScrimClose: () => ({}),
 }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();

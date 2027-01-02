@@ -161,7 +161,7 @@ describe("RoutineRequestService", () => {
 
     it.each<Partial<RoutineInput>>([
       { enabled: false }, { botId: "bot-b" }, { target: "room-goal", groupId: "room-a" },
-      { runOn: "cloud" }, { continuity: true }, { sameConversation: false }, { timeoutMinutes: 10 }, { durationMinutes: 60 }, { overlap: "queue" },
+      { runOn: "cloud" }, { continuity: false }, { sameConversation: false }, { timeoutMinutes: 10 }, { durationMinutes: 60 }, { overlap: "queue" },
       { runOnStartup: true },
       { schedule: { type: "daily", time: "10:00", weekdays: [1, 3] } },
       { attachments: [{ id: "context", name: "Context", path: "/fixture/context.txt", kind: "file", size: 20 }] },
@@ -524,6 +524,7 @@ describe("RoutineRequestService", () => {
       operation: {
         routine: {
           ...(routine.sameConversation ? { sameConversation: routine.sameConversation } : {}),
+          ...(routine.continuity ? { continuity: routine.continuity } : {}),
           durationMinutes: routine.durationMinutes,
           schedule: routine.schedule.type === "event" ? { type: "event" } : routine.schedule.type === "once"
             ? { at: routine.schedule.at, type: "once" }

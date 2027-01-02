@@ -22,6 +22,7 @@ import {
   protoNested,
   protoText,
   protoTimestampMs,
+  sameAntigravityFile,
 } from "./antigravity-sqlite.ts";
 import { AntigravityDriver } from "./antigravity.ts";
 
@@ -197,6 +198,15 @@ describe("antigravity-sqlite protobuf helpers", () => {
     // Unsupported wire type (3 = legacy start group) and truncated field throw.
     expect(() => decodeProtoFields(Uint8Array.from([0x0b]))).toThrow("Unsupported protobuf wire type");
     expect(() => decodeProtoFields(Uint8Array.from([0x0a, 0x05, 0x01, 0x02]))).toThrow("Truncated protobuf field");
+  });
+
+  it("distinguishes 64-bit NTFS-style bigint inodes that collide as IEEE 754 numbers", () => {
+    const firstIno = (0x100n << 48n) | 1024n;
+    const secondIno = (0x100n << 48n) | 1025n;
+    expect(Number(firstIno)).toBe(Number(secondIno));
+    expect(sameAntigravityFile({ dev: 1n, ino: firstIno }, { dev: 1n, ino: firstIno })).toBe(true);
+    expect(sameAntigravityFile({ dev: 1n, ino: firstIno }, { dev: 1n, ino: secondIno })).toBe(false);
+    expect(sameAntigravityFile(undefined, { dev: 1n, ino: secondIno })).toBe(true);
   });
 });
 
@@ -407,11 +417,17 @@ describe("watchAntigravityPromptTokens", () => {
     expect(await genOnly({})).toEqual({ input: 200, output: 50, cachedInput: 0, contextTokens: 250 });
 
     // minimal steps table without metadata column exits immediately without sleeping for retries
-    const minimal = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "steps-minimal", { times: 3, ms: 200 });
+    let minimalSleeps = 0;
+    const minimal = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "steps-minimal", {
+      times: 3,
+      ms: 200,
+      sleep: () => {
+        minimalSleeps += 1;
+      },
+    });
     writeDb(join(conversations, "steps-minimal.db"), { stepsWithoutMetadata: true });
-    const startedAt = Date.now();
     expect(await minimal({})).toBeNull();
-    expect(Date.now() - startedAt).toBeLessThan(150);
+    expect(minimalSleeps).toBe(0);
   });
 
   it("orders contextTokens across steps and gen_metadata for steps-only retries and cross-table timestamps", async () => {
@@ -546,24 +562,31 @@ describe("watchAntigravityPromptTokens", () => {
       genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 10, rawOutput: 5, id11: "old" }) }],
     });
 
-    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "wal-session", { times: 3, ms: 15 });
-
-    // Open a WAL writer, commit a new row without checkpointing, and keep the writer open while reading.
+    // Open a WAL writer, commit a new row between attempt 0 and attempt 1 without checkpointing, and keep it open while reading.
     const writer = new DatabaseSync(dbPath);
     try {
       writer.exec("PRAGMA wal_autocheckpoint = 0");
-      setTimeout(() => {
-        writer.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(
-          1,
-          encodeGenMetadata({ uncachedInput: 700, cachedInput: 300, rawOutput: 120, id11: "wal-new" }),
-        );
-      }, 10);
+      let sleeps = 0;
+      const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "wal-session", {
+        times: 3,
+        ms: 15,
+        sleep: () => {
+          sleeps += 1;
+          if (sleeps === 1) {
+            writer.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(
+              1,
+              encodeGenMetadata({ uncachedInput: 700, cachedInput: 300, rawOutput: 120, id11: "wal-new" }),
+            );
+          }
+        },
+      });
       expect(await check({})).toEqual({
         input: 1000,
         output: 120,
         cachedInput: 300,
         contextTokens: 1120,
       });
+      expect(sleeps).toBe(1);
     } finally {
       writer.close();
     }
@@ -579,25 +602,32 @@ describe("watchAntigravityPromptTokens", () => {
       stepRows: [{ idx: 0, metadata: null }],
     });
 
-    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "wal-user-input", { times: 3, ms: 15 });
-
     const writer = new DatabaseSync(dbPath);
     try {
       writer.exec("PRAGMA wal_autocheckpoint = 0");
+      let sleeps = 0;
+      const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "wal-user-input", {
+        times: 3,
+        ms: 15,
+        sleep: () => {
+          sleeps += 1;
+          if (sleeps === 1) {
+            writer.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(
+              0,
+              encodeGenMetadata({ uncachedInput: 450, cachedInput: 150, rawOutput: 75, id11: "late-wal-gen" }),
+            );
+          }
+        },
+      });
       // Turn start writes USER_INPUT (metadata = NULL) into steps before attempt 0.
       writer.prepare("INSERT INTO steps (idx, step_type, step_payload, metadata) VALUES (1, 14, X'', NULL)").run();
-      setTimeout(() => {
-        writer.prepare("INSERT INTO gen_metadata (idx, data) VALUES (?, ?)").run(
-          0,
-          encodeGenMetadata({ uncachedInput: 450, cachedInput: 150, rawOutput: 75, id11: "late-wal-gen" }),
-        );
-      }, 10);
       expect(await check({})).toEqual({
         input: 600,
         output: 75,
         cachedInput: 150,
         contextTokens: 675,
       });
+      expect(sleeps).toBe(1);
     } finally {
       writer.close();
     }
@@ -608,62 +638,99 @@ describe("watchAntigravityPromptTokens", () => {
     const dbPath = join(conversations, "turn1-swap.db");
     const swapPath = join(conversations, "turn1-swap.tmp");
 
-    // DB does not exist before Turn 1.
-    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-swap", { times: 3, ms: 30 });
+    // DB does not exist before Turn 1; swap deterministically after attempt 0 pins the Turn-1 inode.
+    let sleeps = 0;
+    let swapped = false;
+    const check = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-swap", {
+      times: 3,
+      ms: 30,
+      sleep: () => {
+        sleeps += 1;
+        if (sleeps === 1) {
+          writeDb(swapPath, {
+            genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 999, rawOutput: 99, id11: "swapped" }) }],
+          });
+          renameSync(swapPath, dbPath);
+          swapped = true;
+        }
+      },
+    });
 
     // Attempt 0 sees the Turn-1 DB with only a NULL-metadata step and pins its inode.
     writeDb(dbPath, { createGen: true, stepRows: [{ idx: 0, metadata: null }] });
-    setTimeout(() => {
-      writeDb(swapPath, {
-        genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 999, rawOutput: 99, id11: "swapped" }) }],
-      });
-      renameSync(swapPath, dbPath);
-    }, 5);
 
     expect(await check({})).toBeNull();
+    expect(swapped).toBe(true);
+    expect(sleeps).toBe(1);
   });
 
   it("retries Turn-1 database creation while missing, and aborts immediately when a pinned DB vanishes or a path becomes unsafe", async () => {
     const { directory, conversations } = makeProfile(false);
     const delayedPath = join(conversations, "turn1-delayed.db");
-    const delayedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-delayed", { times: 4, ms: 15 });
-    setTimeout(() => {
-      mkdirSync(conversations, { recursive: true });
-      writeDb(delayedPath, {
-        genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 320, cachedInput: 80, rawOutput: 40, id11: "delayed-1" }) }],
-      });
-    }, 10);
+    let delayedSleeps = 0;
+    const delayedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "turn1-delayed", {
+      times: 4,
+      ms: 15,
+      sleep: () => {
+        delayedSleeps += 1;
+        if (delayedSleeps === 1) {
+          mkdirSync(conversations, { recursive: true });
+          writeDb(delayedPath, {
+            genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 320, cachedInput: 80, rawOutput: 40, id11: "delayed-1" }) }],
+          });
+        }
+      },
+    });
     expect(await delayedCheck({ stopReason: "end_turn" })).toEqual({
       input: 400,
       output: 40,
       cachedInput: 80,
       contextTokens: 440,
     });
+    expect(delayedSleeps).toBe(1);
 
     // Once a DB is pinned, deleting it mid-turn fails fast without sleeping through retries.
     const removedPath = join(conversations, "removed-mid-turn.db");
     writeDb(removedPath, { genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 10, rawOutput: 5 }) }] });
-    const removedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "removed-mid-turn", { times: 3, ms: 200 });
+    let removedSleeps = 0;
+    const removedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "removed-mid-turn", {
+      times: 3,
+      ms: 200,
+      sleep: () => {
+        removedSleeps += 1;
+      },
+    });
     rmSync(removedPath);
-    const removedStart = Date.now();
     expect(await removedCheck({ stopReason: "end_turn" })).toBeNull();
-    expect(Date.now() - removedStart).toBeLessThan(150);
+    expect(removedSleeps).toBe(0);
 
     // A wrong-type entry (directory where <sessionId>.db belongs) created mid-turn aborts immediately without sleeping.
-    const wrongTypeCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "dir-not-file", { times: 3, ms: 200 });
+    let wrongTypeSleeps = 0;
+    const wrongTypeCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "dir-not-file", {
+      times: 3,
+      ms: 200,
+      sleep: () => {
+        wrongTypeSleeps += 1;
+      },
+    });
     mkdirSync(join(conversations, "dir-not-file.db"), { recursive: true });
-    const wrongTypeStart = Date.now();
     expect(await wrongTypeCheck({ stopReason: "end_turn" })).toBeNull();
-    expect(Date.now() - wrongTypeStart).toBeLessThan(150);
+    expect(wrongTypeSleeps).toBe(0);
 
     if (process.platform !== "win32") {
       const peerPath = join(conversations, "delayed-peer.db");
       writeDb(peerPath, { genRows: [{ idx: 0, data: encodeGenMetadata({ uncachedInput: 500, rawOutput: 50 }) }] });
-      const linkedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "delayed-link", { times: 3, ms: 200 });
+      let linkedSleeps = 0;
+      const linkedCheck = await watchAntigravityPromptTokens({ GEMINI_HOME: directory }, "delayed-link", {
+        times: 3,
+        ms: 200,
+        sleep: () => {
+          linkedSleeps += 1;
+        },
+      });
       symlinkSync(peerPath, join(conversations, "delayed-link.db"));
-      const linkedStart = Date.now();
       expect(await linkedCheck({ stopReason: "end_turn" })).toBeNull();
-      expect(Date.now() - linkedStart).toBeLessThan(150);
+      expect(linkedSleeps).toBe(0);
     }
   });
 

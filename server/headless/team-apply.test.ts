@@ -454,6 +454,15 @@ describe("team apply", () => {
     expect(state.routines.map((routine) => routine.id)).toEqual(["r-plain", "r-dup", "r-stale", "r-script", "r-check", "r-interval"]);
   });
 
+  it("exports an opt-out from continuity even when runs share a conversation", async () => {
+    const { state, botId } = await withMixedRoutines();
+    const plain = state.routines.find((routine) => routine.id === "r-plain")!;
+    const exported = exportRoutines([{ ...plain, sameConversation: true, continuity: false }], [{ id: botId, name: "Room Lead" }], (text) => text, []);
+    expect(exported[0]).toMatchObject({ sameConversation: true, continuity: false });
+    const separate = exportRoutines([{ ...plain, sameConversation: false, continuity: true }], [{ id: botId, name: "Room Lead" }], (text) => text, []);
+    expect(separate[0]).toMatchObject({ sameConversation: false, continuity: true });
+  });
+
   it("prunes only routines a team file can hold: never the duplicate, script, check or non-cron ones export skips", async () => {
     const { client, state, botId } = await withMixedRoutines();
     const skipped: string[] = [];
