@@ -119,6 +119,17 @@ describe("mcpStartupTracker", () => {
     expect(wait.result).toBe(true);
   });
 
+  it("keeps a report that comes before the thread is bound, in order and only for that thread", async () => {
+    let active: string | null = null;
+    const tracker = mcpStartupTracker(new EventEmitter(), () => active);
+    for (const [threadId, name, status] of [["current", "broken", "starting"], ["current", "broken", "failed"], ["current", "agents", "starting"],
+      ["current", "agents", "ready"], ["other", "web", "ready"], ["current", "again", "starting"]]) tracker.record({ threadId, name, status });
+    active = "current";
+    tracker.record({ threadId: "current", name: "again", status: "ready" });
+    await expect(tracker.settled(["broken", "agents", "again"], live(), 1_000)).resolves.toBe(true);
+    expect(tracker.missing(["broken", "agents", "again", "web"])).toEqual({ all: ["broken", "web"], late: [] });
+  });
+
   it("accepts startup updates with no threadId field from older Codex releases once the thread is bound", async () => {
     let active: string | null = null;
     const tracker = mcpStartupTracker(new EventEmitter(), () => active);

@@ -45,6 +45,8 @@ export function mcpStartupWaitMs(names: readonly string[], config: unknown): num
   return waitMs;
 }
 
+type StartupRecord = { threadId?: unknown; name: string; status: string };
+
 export type McpStartupTracker = {
   /** Records one `mcpServer/startupStatus/updated` params object. */
   record(update: unknown): boolean;
@@ -81,23 +83,33 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
   };
   const exited = new AbortController();
   appServer.once("exit", () => exited.abort());
+  const early: StartupRecord[] = [];
+  const apply = ({ threadId, name, status }: StartupRecord): boolean => {
+    const own = owner?.();
+    // Codex 0.117–0.13x omit threadId and 0.166.0 can report null; only the acknowledged thread can supply readiness.
+    if (own === null && status === "ready") return false;
+    if (own !== undefined && threadId != null && threadId !== own) return false;
+    if (status === "failed") failures.add(name);
+    else failures.delete(name);
+    const ended = status === "failed" || status === "cancelled";
+    if (ended && states.get(name) === "timeout") return true;
+    if (status === "starting") startedAt.set(name, Date.now());
+    if (ended && states.get(name) === "starting" && Date.now() - startedAt.get(name)! >= LATE_FAILURE_MS) late(name);
+    else states.set(name, status);
+    for (const wake of waiters) wake();
+    return true;
+  };
   return {
     record(update) {
-      const record = update && typeof update === "object" ? update as { threadId?: unknown; name?: unknown; status?: unknown } : null;
+      const record = update && typeof update === "object" ? update as StartupRecord : null;
       if (typeof record?.name !== "string" || typeof record.status !== "string") return false;
-      // Codex 0.117–0.13x omit threadId and 0.166.0 can report null; only the acknowledged thread can supply readiness.
-      const threadId = owner?.();
-      if (threadId === null && record.status === "ready") return false;
-      if (threadId !== undefined && record.threadId != null && record.threadId !== threadId) return false;
-      if (record.status === "failed") failures.add(record.name);
-      else failures.delete(record.name);
-      const ended = record.status === "failed" || record.status === "cancelled";
-      if (ended && states.get(record.name) === "timeout") return true;
-      if (record.status === "starting") startedAt.set(record.name, Date.now());
-      if (ended && states.get(record.name) === "starting" && Date.now() - startedAt.get(record.name)! >= LATE_FAILURE_MS) late(record.name);
-      else states.set(record.name, record.status);
-      for (const wake of waiters) wake();
-      return true;
+      // A server that settles at once is reported before the reply that names a resumed thread (codex-cli 0.180.0).
+      if (owner?.() === null && record.threadId != null) {
+        early.push(record);
+        return false;
+      }
+      early.splice(0).forEach(apply);
+      return apply(record);
     },
     failed: () => [...failures],
     outdated: () => [...wanted].some((name) => {
@@ -109,6 +121,7 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
       return { all, late: all.filter((name) => states.get(name) === "timeout") };
     },
     async settled(names, signal, timeoutMs = MCP_STARTUP_WAIT_MS) {
+      early.splice(0).forEach(apply);
       for (const name of names) wanted.add(name);
       const stop = AbortSignal.any([signal, exited.signal]);
       const starting = () => names.filter((name) => !SETTLED_STATES.has(states.get(name) ?? ""));
