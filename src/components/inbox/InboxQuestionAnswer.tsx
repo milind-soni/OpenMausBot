@@ -6,6 +6,8 @@ import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { imeComposing } from "@/lib/send-key";
 import type { CardResponse } from "@/lib/card-answer";
+import { useKeptAnswer } from "@/hooks/use-kept-answer";
+import { maySecretAnswer } from "@/lib/secret-answer";
 import { askPrimary, ASK_ICON_SHAPE, AskError, type Asker } from "../AskCard";
 import { cardAnswerFor } from "../bot-access/access-card";
 import { recommendedOf } from "./inbox-answer";
@@ -17,24 +19,26 @@ export function questionResponse(row: InboxRow, question: AskQuestion, picked: r
   const words = note.trim();
   if (!picked.length && !words) return null;
   if (row.card?.questionRequest) {
-    const message = formatQuestionAnswers([question], [[...picked, ...(words ? [words] : [])]]);
+    const message = formatQuestionAnswers([question], [question.multiSelect && words ? { picked, custom: words } : [...picked, ...(words ? [words] : [])]]);
     return message ? { behavior: "answer", message } : null;
   }
   const chosen = picked.map((label) => cardAnswerFor(row.card, label)).join(", ");
   return { behavior: "answer", message: chosen && words ? `${chosen}\n\n${words}` : chosen || words };
 }
 
+const NOTHING: { picked: string[]; note: string } = { picked: [], note: "" };
 const editable = (target: EventTarget | null) => target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 
-export function InboxQuestionAnswer({ row, question, asker, onAnswer }: {
+export function InboxQuestionAnswer({ row, threadId, question, asker, onAnswer }: {
   row: InboxRow;
+  threadId: string;
   question: AskQuestion;
   asker?: Asker;
   /** Sends the answer; `failed` runs when it didn't reach the card. */
   onAnswer(response: CardResponse, failed: () => void): void;
 }) {
-  const [picked, setPicked] = useState<string[]>([]);
-  const [note, setNote] = useState("");
+  const [{ picked, note }, setAnswer] = useKeptAnswer(threadId, row.card, "inbox", NOTHING,
+    (answer) => (maySecretAnswer(question, row.card, answer.note) ? { ...answer, note: "" } : answer));
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const multi = question.multiSelect === true;
@@ -43,7 +47,7 @@ export function InboxQuestionAnswer({ row, question, asker, onAnswer }: {
 
   const toggle = (label: string) => {
     if (sending) return;
-    setPicked((now) => (now.includes(label) ? now.filter((one) => one !== label) : multi ? [...now, label] : [label]));
+    setAnswer((now) => ({ ...now, picked: now.picked.includes(label) ? now.picked.filter((one) => one !== label) : multi ? [...now.picked, label] : [label] }));
   };
   const send = (answer: CardResponse | null = response) => {
     if (!answer || sending) return;
@@ -108,7 +112,7 @@ export function InboxQuestionAnswer({ row, question, asker, onAnswer }: {
           <textarea dir="auto" rows={1} value={note} maxLength={MAX_CUSTOM_ANSWER} disabled={sending}
             aria-label={question.options.length ? t("inbox.note") : question.question}
             placeholder={question.options.length ? t("inbox.note") : t("question.answerPlaceholder")}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => { const note = event.target.value; setAnswer((now) => ({ ...now, note })); }}
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || imeComposing(event.nativeEvent)) return;
               event.preventDefault();

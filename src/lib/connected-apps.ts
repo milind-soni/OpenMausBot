@@ -33,6 +33,14 @@ function unavailableInventory(fallback: Record<string, ConnectorStatus> = {}): C
   return { services: cachedConnectorStatus ?? readCachedInventory()?.services ?? fallback, authoritative: false };
 }
 
+const readers = new Set<() => void>();
+
+/** Calls back each time the whole list was read, whoever asked for it. */
+export function onConnectedAppsRead(reader: () => void): () => void {
+  readers.add(reader);
+  return () => { readers.delete(reader); };
+}
+
 export function preloadConnectedApps(force = false, background = false): Promise<ConnectorInventory> { // background: src/state/api.ts
   if (!force && cachedConnectorStatus !== null && Date.now() - cachedConnectorStatusAt < CONNECTOR_STATUS_CACHE_MS) {
     return Promise.resolve({
@@ -54,6 +62,7 @@ export function preloadConnectedApps(force = false, background = false): Promise
       cachedConnectorStatusAt = Date.now();
       cachedConnectorStatusAuthoritative = true;
       writeCachedInventory(services, Date.now());
+      for (const reader of readers) reader();
       return { services, authoritative: true };
     })
     .catch(() => unavailableInventory())
@@ -75,9 +84,8 @@ export function connectorStatusMemory(): { services: Record<string, ConnectorSta
   return cachedConnectorStatus === null ? null : { services: cachedConnectorStatus, authoritative: cachedConnectorStatusAuthoritative };
 }
 
-/** The Apps panel's own reads land here, so the next preload within 30 s reuses them. */
+/** What the Apps panel shows, with what it read of single apps. The list as a whole stays as old as its last full read. */
 export function rememberConnectorStatus(services: Record<string, ConnectorStatus>, authoritative: boolean): void {
   cachedConnectorStatus = services;
-  cachedConnectorStatusAt = Date.now();
   cachedConnectorStatusAuthoritative = authoritative;
 }

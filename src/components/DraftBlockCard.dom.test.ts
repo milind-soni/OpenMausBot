@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
+import { forgetKeptDrafts } from "@/lib/kept-drafts";
 import type { Message } from "@/state/store";
 
 const voice = vi.hoisted(() => ({ configured: false, voice: "demo", playbackRate: 1.25 }));
@@ -12,10 +13,11 @@ vi.mock("@/state/store-select", async (original) => ({
 }));
 
 const posted = vi.hoisted(() => [] as Array<{ path: string; body: unknown }>);
+const answered = vi.hoisted(() => ({ when: Promise.resolve() }));
 const composed = vi.hoisted(() => [] as Array<{ id: string; text: string }>);
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
-  api: async (path: string, init?: { body?: string }) => { posted.push({ path, body: JSON.parse(init?.body ?? "null") }); return { ok: true }; },
+  api: async (path: string, init?: { body?: string }) => { posted.push({ path, body: JSON.parse(init?.body ?? "null") }); await answered.when; return { ok: true }; },
 }));
 vi.mock("@/lib/drafts", async (original) => ({
   ...await original<typeof import("@/lib/drafts")>(),
@@ -33,6 +35,8 @@ beforeEach(() => {
   setLocale("en");
   posted.length = 0;
   composed.length = 0;
+  forgetKeptDrafts();
+  answered.when = Promise.resolve();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -124,5 +128,86 @@ describe("the draft block", () => {
     expect(container.querySelector("textarea")).toBeNull();
     expect(container.textContent).toContain("We shipped it.");
     expect(buttons()).toEqual(["Copy"]);
+  });
+
+  describe("an edit that is not saved", () => {
+    const text = () => container.querySelector("textarea")!.value;
+    const write = (words: string) => act(async () => type(container.querySelector("textarea")!, words));
+    const leave = () => act(async () => root.render(null));
+    const changed: Message = { ...block, draftBlock: { ...block.draftBlock!, text: "Saved on the phone." } };
+
+    it("is there again after a look at another chat, until it is cancelled or saved", async () => {
+      await shown(); await write("My version."); await leave(); await shown();
+      expect(text()).toBe("My version.");
+      expect(buttons()).toContain("Save");
+      await click("Cancel"); await leave(); await shown();
+      expect(text()).toBe("We shipped it.");
+      await write("My version."); await click("Save"); await leave();
+      await shown(changed);
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
+    it("waits behind a button when the text was changed elsewhere meanwhile", async () => {
+      await shown(); await write("My version."); await leave(); await shown(changed);
+      expect(text()).toBe("Saved on the phone.");
+      await click("Open my unsaved version");
+      expect(text()).toBe("My version.");
+      await leave(); await shown(changed);
+      expect(text()).toBe("My version.");
+    });
+
+    it.each(["away", "back on the card"])("keeps newer words when a slow save of older ones ends while the person is %s", async (where) => {
+      let answer = () => {};
+      answered.when = new Promise((done) => { answer = done; });
+      const saved: Message = { ...block, draftBlock: { ...block.draftBlock!, text: "My version." } };
+      await shown(); await write("My version."); await click("Save"); await leave();
+      await shown(); await write("My newer version.");
+      if (where === "away") await leave();
+      await act(async () => answer());
+      if (where !== "away") {
+        await shown(saved);
+        expect(text()).toBe("My newer version.");
+        await leave();
+      }
+      await shown(saved);
+      await click("Open my unsaved version");
+      expect(text()).toBe("My newer version.");
+    });
+
+    it("offers no saved version again when the card was left before its new text arrived", async () => {
+      await shown(); await write("An old version."); await leave(); await shown(changed);
+      await write("A fresh version."); await click("Save"); await leave();
+      await shown({ ...block, draftBlock: { ...block.draftBlock!, text: "Written anew by the bot." } });
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
+    it("keeps the older version when something else typed is cancelled, and drops it when it is cancelled itself", async () => {
+      await shown(); await write("My version."); await leave(); await shown(changed);
+      await write("Saved on the phone.x"); await click("Cancel");
+      expect(buttons()).toContain("Open my unsaved version");
+      await leave(); await shown(changed);
+      await click("Open my unsaved version");
+      expect(text()).toBe("My version.");
+      await click("Cancel");
+      expect(text()).toBe("Saved on the phone.");
+      expect(buttons()).not.toContain("Open my unsaved version");
+      await leave(); await shown(changed);
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
+    it.each(["before", "after"])("offers no older version after a save whose new text arrives %s the answer", async (order) => {
+      let answer = () => {};
+      await shown(); await write("An old version."); await leave(); await shown(changed);
+      await write("A fresh version.");
+      answered.when = new Promise((done) => { answer = done; });
+      await click("Save");
+      const saved: Message = { ...block, draftBlock: { ...block.draftBlock!, text: "A fresh version." } };
+      if (order === "before") await shown(saved);
+      await act(async () => answer());
+      await shown(saved);
+      expect(buttons()).not.toContain("Open my unsaved version");
+      await leave(); await shown(saved);
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
   });
 });

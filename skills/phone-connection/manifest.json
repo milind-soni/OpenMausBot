@@ -6,6 +6,8 @@
   "defaultEnabled": true,
   "triggerTerms": [
     "no route to your computer",
+    "couldn't reach the computer on this wi-fi",
+    "couldn’t reach the computer on this wi-fi",
     "anywhere, through mausbot",
     "anywhere through mausbot",
     "same wi-fi",

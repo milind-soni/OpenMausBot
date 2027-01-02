@@ -2,7 +2,7 @@
 // fields are sent (Mistral Vibe 3.1.2 sends the toolCallId alone; Kimi Code 2.4.1 drops kind and rawInput). What the call
 // is lives in its earlier tool_call and tool_call_update notifications.
 // https://agentclientprotocol.com/protocol/tool-calls
-const FIELDS = ["title", "kind", "rawInput", "locations", "content"] as const;
+const FIELDS = ["title", "kind", "rawInput", "rawOutput", "locations", "content"] as const;
 const MAX_CALLS = 256;
 
 export type ToolCallFields = { [field in (typeof FIELDS)[number]]?: any };

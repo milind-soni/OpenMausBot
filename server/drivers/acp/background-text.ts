@@ -2,6 +2,7 @@
 // folder. It fails closed: any agent request, or any tool call it reports, ends the call.
 import type { ModelCatalog, TextGenerationOptions, TextGenerationUsage } from "../../contracts.ts";
 import type { BoxSpawnOptions, killCliTree, spawnCli } from "../../procs.ts";
+import { decodeInjectId } from "../local-inject.ts";
 import { acpModelOption, acpVariantOption } from "./config-options.ts";
 import type { AcpSupport } from "./core.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
@@ -58,7 +59,15 @@ export function applyOneShotEnv(
     : ctx.model;
   if (options.requireModel && requestedModel && selection && !model && requestedModel !== selection.agentDefault) throw unavailable(requestedModel);
   support.applyTurnEnv?.(env, { ...ctx, noEngineImages: true, ...(model ? { model, requestedModel } : {}) });
-  return model && selection ? { configId: selection.configId, id: model, legacy: selection.allowLegacy } : undefined;
+  const allowUnlisted = selection?.allowLegacy === "configure" && Boolean(
+    model && (
+      decodeInjectId(requestedModel)
+      || models.options.some((option) => option.id === model || option.id === requestedModel)
+    ),
+  );
+  return model && selection
+    ? { configId: selection.configId, id: model, legacy: selection.allowLegacy, setWhenUnlisted: selection.setModelWhenUnlisted, ...(allowUnlisted ? { allowUnlisted: true } : {}) }
+    : undefined;
 }
 
 /** A model the engine can no longer route (e.g. a deleted Qwen provider entry) leaves the session's default to run, as an
@@ -91,8 +100,10 @@ export interface AcpOneShotInput {
   /** The model usage is booked to when the session names none. */
   defaultModel: string;
   /** Picked through this session config option when the session offers it; otherwise the session's own model runs.
-   * `legacy`: a required model may also be picked from ACP's older models list, with session/set_model. */
-  model?: { configId: string; id: string; legacy?: boolean | undefined } | undefined;
+   * `legacy`: a required model may also be picked from ACP's older models list, with session/set_model.
+   * `setWhenUnlisted`: with `legacy: true`, call session/set_model even when the session lists no models.
+   * `allowUnlisted`: attempt the exact known model via session/set_config_option even if omitted from session options, requiring explicit confirmation. */
+  model?: { configId: string; id: string; legacy?: boolean | "configure" | undefined; setWhenUnlisted?: boolean | undefined; allowUnlisted?: boolean | undefined } | undefined;
   /** The model's reasoning level or mode, picked the same way, among those the session offers for that model. */
   variant?: string;
   /** Model applied outside `selectModel` (e.g. via argv or `configure`), used for usage attribution once configured. */
@@ -126,6 +137,19 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
     let usage: TextGenerationUsage | undefined;
     /** The latest message that listed the session's options: a model's reasoning levels show once it is picked. */
     let settings: unknown;
+    let settingsVersion = 0;
+    let observedModel: string | undefined;
+    let observedModelVersion = 0;
+    const recordSettings = (next: unknown) => {
+      settings = next;
+      settingsVersion++;
+      if (!input.model) return;
+      const seen = acpModelOption(next, input.model.configId)?.currentValue;
+      if (seen !== undefined) {
+        observedModel = seen;
+        observedModelVersion = settingsVersion;
+      }
+    };
     let nextId = 1;
     const pending = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
 
@@ -170,7 +194,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       if (msg?.id !== undefined && msg.method === undefined) {
         const waiter = pending.get(msg.id);
         pending.delete(msg.id);
-        if (Array.isArray(msg.result?.configOptions)) settings = msg.result;
+        if (Array.isArray(msg.result?.configOptions)) recordSettings(msg.result);
         if (!waiter) return;
         if (msg.error) waiter.reject(Object.assign(new Error(`${name} background ${typeof msg.error?.message === "string" ? msg.error.message.slice(0, 200) : "request failed"}`), { code: msg.error?.code, data: msg.error?.data }));
         else waiter.resolve(msg.result);
@@ -192,7 +216,7 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         return;
       }
       if (kind === "config_option_update") {
-        if (Array.isArray(update.configOptions)) settings = update;
+        if (Array.isArray(update.configOptions)) recordSettings(update);
         return;
       }
       if (kind === "agent_message_chunk") {
@@ -256,38 +280,69 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
       model = typeof session?.models?.currentModelId === "string" ? session.models.currentModelId
         : typeof init?._meta?.modelState?.currentModelId === "string" ? init._meta.modelState.currentModelId : undefined;
       const wanted = input.model;
-      const offered = wanted ? acpModelOption(session, wanted.configId) : undefined;
-      if (wanted && offered?.configId && offered.options.some(({ id }) => id === wanted.id)) {
+      const offered = wanted ? acpModelOption(settings ?? session, wanted.configId) ?? acpModelOption(session, wanted.configId) : undefined;
+      const listed = Boolean(wanted && offered?.configId && offered.options.some(({ id }) => id === wanted.id));
+      const attemptUnlisted = Boolean(wanted?.allowUnlisted && offered?.configId && !listed);
+      let expectedModel: string | undefined;
+      let modelConfirmed = false;
+      let afterModelVersion = observedModelVersion;
+      if (wanted && offered?.configId && (listed || attemptUnlisted)) {
         if (offered.currentValue !== wanted.id) {
+          const beforeModelVersion = observedModelVersion;
           const reply = await request("session/set_config_option", { sessionId, configId: offered.configId, value: wanted.id });
-          // Some engines confirm a switch with an empty reply; one that names another model did not switch.
-          const now = acpModelOption(reply, offered.configId)?.currentValue;
-          if (now !== undefined && now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
+          // Some engines confirm an advertised switch with an empty reply; an unlisted model must be confirmed explicitly.
+          const latest = observedModelVersion !== beforeModelVersion ? observedModel : undefined;
+          const now = latest ?? acpModelOption(reply, offered.configId)?.currentValue;
+          if (now !== wanted.id && (attemptUnlisted || now !== undefined)) {
+            throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now ?? "unknown"})`);
+          }
+          modelConfirmed = now === wanted.id;
+        } else {
+          modelConfirmed = true;
         }
+        expectedModel = wanted.id;
+        afterModelVersion = observedModelVersion;
         model = wanted.id;
-      } else if (wanted && input.options?.requireModel) {
+      } else if (wanted?.legacy === "configure" && !offered?.configId && input.configure) {
+        expectedModel = wanted.id;
+        afterModelVersion = observedModelVersion;
+        model = wanted.id;
+      } else if (wanted && (input.options?.requireModel || (wanted.legacy && wanted.setWhenUnlisted && (!offered || offered.options.length === 0)))) {
+        const listed = offered?.options.some(({ id }) => id === wanted.id) === true;
+        const unlisted = wanted.legacy === true && wanted.setWhenUnlisted === true && (!offered || offered.options.length === 0);
         if ((offered?.currentValue ?? model) !== wanted.id) {
-          if (!wanted.legacy || !offered?.options.some(({ id }) => id === wanted.id)) throw unavailable(wanted.id);
+          if (wanted.legacy !== true || (!listed && !unlisted)) throw unavailable(wanted.id);
           const reply = await request("session/set_model", { sessionId, modelId: wanted.id });
           const now = reply?.models?.currentModelId ?? wanted.id;
           if (now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);
         }
+        expectedModel = wanted.id;
+        afterModelVersion = observedModelVersion;
         model = wanted.id;
       }
+      const assertExpectedModel = () => {
+        if (expectedModel && (modelConfirmed || observedModelVersion !== afterModelVersion) && observedModel !== expectedModel) {
+          throw new Error(`${name} background call changed model to ${observedModel ?? "unknown"} before the prompt`);
+        }
+      };
       await input.configure?.({ request: (method, params) => request(method, params), sessionId: session.sessionId, session });
+      assertExpectedModel();
       if (!input.model && input.configuredModel) model = input.configuredModel;
       if (input.variant) {
         const variant = acpVariantOption(settings);
         if (variant?.options.some(({ id }) => id === input.variant)) {
           if (variant.currentValue !== input.variant) {
+            const beforeVariantVersion = settingsVersion;
             const reply = await request("session/set_config_option", { sessionId, configId: variant.configId, value: input.variant });
-            const now = acpVariantOption(reply)?.currentValue;
+            const latest = settingsVersion !== beforeVariantVersion ? acpVariantOption(settings)?.currentValue : undefined;
+            const now = latest ?? acpVariantOption(reply)?.currentValue;
             if (now !== undefined && now !== input.variant) throw new Error(`${name} background call did not switch to ${input.variant} (still ${now})`);
           }
         } else if (input.options?.requireModel) {
           throw unavailable(`${model ?? input.defaultModel} (${input.variant})`);
         }
       }
+      assertExpectedModel();
       const result = await request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
       const reported = result?.usage ?? result?._meta ?? {};
       const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);

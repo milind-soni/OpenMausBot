@@ -53,7 +53,7 @@ export function BuiltInBrowserRow() {
         : t("settings.browser.offShort")
         : browserBlockedOnWindows
         ? t("settings.experimental.browserWindows")
-        : browserInstallable ? (browser ? t("settings.browser.installsFirst") : t("settings.browser.notInstalledShort"))
+        : browserInstallable ? (browser ? t("settings.browser.notInstalledShort") : t("settings.browser.offShort"))
         : browserUnavailableReason(state.config)}
     message={withoutChrome || error ? <>
       {withoutChrome && <p>{t("settings.browser.noChromeFix", { app: productName() })}{myChrome && ` ${t("settings.browser.noChromeMyChrome")}`}</p>}

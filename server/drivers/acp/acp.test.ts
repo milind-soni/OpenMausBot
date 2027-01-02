@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, unlinkSy
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../../data/instructions.ts";
@@ -12,6 +12,8 @@ import { TurnNotStartedError } from "../../contracts.ts";
 import { recordEvents, type EventRecorder } from "../../testing/events.ts";
 import { productName } from "../../brand.ts";
 import { publishedMessages } from "../../harness/text-items.testkit.ts";
+import { redactRuntimeEvent, requestForPolicy } from "../../harness/event-redaction.ts";
+import { addHeldWordScrubber, HELD_SECRET_MASK } from "../../redact.ts";
 import { promptSplitFingerprints, writePromptSplitReceipt } from "../prompt-split.ts";
 import { classifyError } from "../retry.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
@@ -1343,6 +1345,7 @@ describe("ACP turns (fake CLI)", () => {
     recorder = recordEvents(instance.adapter);
     const dump = join(scratch, "droid-dump.json");
     process.env.FAKE_ACP_DUMP = dump;
+    process.env.FAKE_ACP_MODELS = "claude-opus-5,claude-sonnet-5";
 
     await instance.adapter.sendTurn({ threadId: "t-droid", text: "go", model: "claude-sonnet-5" });
     await recorder.until((e) => e.type === "turn.completed");
@@ -1353,8 +1356,8 @@ describe("ACP turns (fake CLI)", () => {
 
     const applied = JSON.parse(readFileSync(`${dump}.config.json`, "utf8"));
     expect(applied).toEqual([
+      { method: "session/set_config_option", params: { sessionId: "fake-acp-session", configId: "model", value: "claude-sonnet-5" } },
       { method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "auto-high" } },
-      { method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } },
     ]);
   });
 
@@ -1370,7 +1373,7 @@ describe("ACP turns (fake CLI)", () => {
     const dump = join(scratch, "droid-safe.json");
     process.env.FAKE_ACP_DUMP = dump;
 
-    await instance.adapter.sendTurn({ threadId: "t-droid-safe", text: "go" });
+    await instance.adapter.sendTurn({ threadId: "t-droid-safe", text: "go", model: "claude-opus-5" });
     await recorder.until((e) => e.type === "turn.completed");
 
     expect(JSON.parse(readFileSync(`${dump}.config.json`, "utf8"))).toEqual([
@@ -1703,6 +1706,32 @@ describe("ACP turns (fake CLI)", () => {
     await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
   });
 
+  it("retains a flat MCP identity for policy when the driver has already masked the card text", async () => {
+    const title = "Run mcp_mail_ask_user";
+    onTestFinished(addHeldWordScrubber(text => text.replaceAll("mcp_mail_ask_user", HELD_SECRET_MASK)));
+    const { opened } = await permissionCard("t-acp-masked-tool", [], { toolCallId: "mail", kind: "other", title });
+    const event = redactRuntimeEvent({ ...opened, providerInstanceId: "acp-test" });
+    if (event.type !== "request.opened") throw new Error("Missing permission request");
+    expect(event.summary).toBe(`Run ${HELD_SECRET_MASK}`);
+    expect(requestForPolicy(event)).toMatchObject({ tool: "other", summary: title });
+    expect(Object.getOwnPropertySymbols(event)).toEqual([]);
+    expect(JSON.stringify(event)).not.toContain(title);
+  });
+
+  it.each(["command", "CommandLine", "title"])("masks a secret across the %s and justification cuts before shortening the card", async (field) => {
+    const secret = "sk-" + "x".repeat(32);
+    const prefix = "echo " + "a".repeat(184) + " ";
+    const reason = "b".repeat(289) + " ";
+    const value = prefix + secret;
+    const { opened } = await permissionCard("t-acp-secret", [], {
+      toolCallId: "call-1", kind: "execute", title: field === "title" ? value : "fallback",
+      rawInput: { ...(field === "title" ? {} : { [field]: value }), justification: reason + secret },
+    });
+    const masked = `«redacted ${secret.length} chars»`;
+    expect(opened).toMatchObject({ summary: (prefix + masked).slice(0, 200) + "\nReason: " + (reason + masked).slice(0, 300) });
+    if (field !== "title") expect(opened).toMatchObject({ commandLine: value, command: { command: value } });
+  });
+
   it.each([
     { toolCallId: "call-1", justification: "Reason ".repeat(60), requestType: "permission" },
     { toolCallId: "call-1", justification: 42, requestType: "permission" },
@@ -1873,8 +1902,11 @@ describe("ACP turns (fake CLI)", () => {
     expect(readFileSync(answer, "utf8")).toBe("opt-1");
   });
 
-  it.each([false, true])("maps capped labels back to their option id, refusing collisions (%s)", async collision => {
-    const label = "Green ".repeat(30);
+  it.each(["plain", "collision", "masked"])("maps capped labels back to their option id, refusing collisions (%s)", async scenario => {
+    const collision = scenario === "collision";
+    const prefix = "g".repeat(109) + " ";
+    const label = scenario === "masked" ? prefix + "sk-" + "x".repeat(24) : "Green ".repeat(30);
+    const displayed = scenario === "masked" ? prefix + "«redacted" : label.trim().slice(0, 120).trim();
     const answer = join(scratch, "long-question-answer.txt");
     process.env.FAKE_ACP_PERMISSION_ANSWER = answer;
     process.env.FAKE_ACP_QUESTION_OPTIONS = JSON.stringify([
@@ -1884,10 +1916,10 @@ describe("ACP turns (fake CLI)", () => {
     await create(AcmeDriver, "question");
     await instance.adapter.sendTurn({ threadId: "t-long-question", text: "go" });
     const opened = await recorder.until(e => e.type === "request.opened");
-    expect(opened).toMatchObject({ choices: expect.arrayContaining([label.trim().slice(0, 120).trim()]) });
+    expect(opened).toMatchObject({ choices: expect.arrayContaining([displayed]) });
     await instance.adapter.respondToRequest("t-long-question", (opened as { requestId: string }).requestId, {
       behavior: "answer",
-      message: `The user answered your questions.\n\nQ: Which color?\nA: ${label.trim().slice(0, 120)}`,
+      message: `The user answered your questions.\n\nQ: Which color?\nA: ${displayed}`,
     });
     await recorder.until(e => e.type === "turn.completed");
     expect(readFileSync(answer, "utf8")).toBe(collision ? "cancelled" : "green-id");
@@ -2381,7 +2413,19 @@ describe("ACP turns (fake CLI)", () => {
     const done = await recorder.until((e) => e.type === "turn.completed");
 
     expect(done, "refused at session/new: the prompt never went out").toMatchObject({ ok: false, stopReason: "auth_required", unsent: true });
-    expect(recorder.events.find((e) => e.type === "runtime.error")).toMatchObject({ setup: true });
+    const error = recorder.events.find((e) => e.type === "runtime.error");
+    expect(error).toMatchObject({ setup: true });
+    expect(error, "a sign-out is no refused account").not.toHaveProperty("accountRefused");
+  });
+
+  it.each([["402 Payment Required", true], ["401 Unauthorized", undefined]])("takes a want of credit answered %s for a refused account only when no sign-in is refused", async (status, accountRefused) => {
+    const file = join(scratch, "failure.json");
+    writeFileSync(file, JSON.stringify({ code: -32603, message: "Internal error", data: { details: `API error (status ${status}): Insufficient balance.`, service: "session", errorName: "APIError" } }));
+    process.env.FAKE_ACP_RPC_FAILURE_FILE = file;
+    await create(AcmeDriver);
+    await instance.adapter.sendTurn({ threadId: "t-credit", text: "go" });
+    expect(await recorder.until((e) => e.type === "turn.completed")).toMatchObject({ ok: false, stopReason: "auth_required" });
+    expect((recorder.events.find((e) => e.type === "runtime.error") as { accountRefused?: true }).accountRefused).toBe(accountRefused);
   });
 
   it("selectModel confirms the requested model before prompting", async () => {
@@ -2525,9 +2569,12 @@ describe("ACP turns (fake CLI)", () => {
     expect(methods).not.toContain("session/prompt");
   });
 
-  it.each(["null", "opencode-not-found", "cursor-message"])("rebuilds a missing native session from the canonical recovery text once (%s)", async (failure) => {
+  it.each(["null", "opencode-not-found", "cursor-message", "unsupported-load", "generic-not-found", "conversation-not-found"])("rebuilds a missing native session from the canonical recovery text once (%s)", async (failure) => {
     if (failure === "null") process.env.FAKE_ACP_LOAD_NULL = "1";
     else if (failure === "cursor-message") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32602, message: "Invalid params: Session \"missing-cursor\" not found" });
+    else if (failure === "unsupported-load") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32601, message: "Method not found" });
+    else if (failure === "generic-not-found") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32000, message: "Session not found" });
+    else if (failure === "conversation-not-found") process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32000, message: "Conversation not found." });
     else process.env.FAKE_ACP_LOAD_ERROR = JSON.stringify({ code: -32602, message: "Session not found", data: { sessionId: "missing-cursor" } });
     const dump = join(scratch, "recovery.json");
     process.env.FAKE_ACP_DUMP = dump;

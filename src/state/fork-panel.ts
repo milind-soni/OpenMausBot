@@ -17,11 +17,13 @@ export interface ForkPanelState {
   /** Live patches to rows not shown yet, by row id: each goes in with the page that brings its row. */
   heldPatches?: Record<string, Message>;
   focusComposer?: boolean;
+  /** An existing conversation opened beside the chat: it stays while the chat moves to others. */
+  beside?: boolean;
 }
 
 export type ForkPanelAction =
   | { type: "forkMessage"; kind: "bot" | "group"; ownerId: string; threadId: string; messageId?: string; branchLeafId?: string; onSuccess?: () => void; onError?: (message: string) => void }
-  | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean }
+  | { type: "openForkPanel"; kind: "bot" | "group"; ownerId: string; threadId: string; loadId?: string; focusComposer?: boolean; beside?: boolean }
   | { type: "forkPanelLoaded"; threadId: string; loadId: string; messages: Message[]; activeLeafId: string | null; olderPending?: boolean }
   | { type: "forkPanelLoadFailed"; threadId: string; loadId: string }
   | { type: "forkPanelMessage"; threadId: string; message: Message; patch?: true }
@@ -34,7 +36,7 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
     case "openForkPanel":
       return { ...state, settingsOpen: false, computerOpen: false, inspectorOpen: false, activityOpen: false,
         forkPanel: { kind: action.kind, ownerId: action.ownerId, threadId: action.threadId, messages: [], activeLeafId: null,
-          loading: true, loadId: action.loadId ?? "", loadFailed: false, focusComposer: action.focusComposer } };
+          loading: true, loadId: action.loadId ?? "", loadFailed: false, focusComposer: action.focusComposer, beside: action.beside } };
     case "forkPanelLoaded": {
       const panel = state.forkPanel;
       if (panel?.threadId !== action.threadId || panel.loadId !== action.loadId) return state;
@@ -77,6 +79,13 @@ export function reduceForkPanel(state: AppState, action: ForkPanelAction): AppSt
     case "closeForkPanel":
       return state.forkPanel ? { ...state, forkPanel: null } : state;
   }
+}
+
+/** What the side panel holds once the chat shows another conversation. One opened beside the chat stays, unless the chat
+ * now shows that same conversation; a fork or a room's thread closes. */
+export function panelBesideNext(state: AppState, ownerId: string, threadId: string | undefined): ForkPanelState | null {
+  const panel = state.forkPanel;
+  return panel?.beside && !(panel.ownerId === ownerId && panel.threadId === threadId) ? panel : null;
 }
 
 type ForkSend = Extract<Action, { type: "send" | "sendGroup" }>;

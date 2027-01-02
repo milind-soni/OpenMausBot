@@ -268,3 +268,15 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
     try { rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } catch {}
   }
 }
+
+export function codexTextGenerators(generateMemoryText: (prompt: string, options?: TextGenerationOptions) => Promise<string>) {
+  return {
+    generateMemoryText,
+    async generateComparisonText(prompt: string, options: TextGenerationOptions = {}) {
+      if (!options.model?.trim() || options.variant || !options.requireModel || options.fallback) {
+        throw new Error("Codex comparisons need an explicit model without a fallback or variant.");
+      }
+      return generateMemoryText(prompt, { ...options, effort: options.effort ?? null });
+    },
+  };
+}

@@ -1,6 +1,7 @@
 import { isCitationAttachment, serializeCitation, type CitationAttachment } from "./citations.ts";
 import { randomUuid } from "./random-uuid.ts";
 import { escapeAttribute } from "../../shared/escape-attribute.ts";
+import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { serverFetch } from "./relay-server.ts";
 import { withUploadDeadline } from "./upload-deadline.ts";
@@ -156,7 +157,7 @@ export type AttachProblem =
   | { kind: "too-large"; name: string; limitMb: number }
   | { kind: "unsupported"; names: string[] }
   | { kind: "image-limit"; names: string[] }
-  | { kind: "upload-failed"; name: string; reason: string; errorKey?: string; errorParams?: unknown };
+  | { kind: "upload-failed"; name: string; reason: string; tooBig?: true; errorKey?: string; errorParams?: unknown };
 
 type TooLarge = Extract<AttachProblem, { kind: "too-large" }>;
 
@@ -395,8 +396,9 @@ async function uploadWithRetry<T>(url: string, init: RequestInit): Promise<T> {
         await response.body?.cancel().catch(() => undefined);
         continue;
       }
-      const detail = (await response.json().catch(() => ({ error: response.statusText }))) as { error?: string; errorKey?: unknown; errorParams?: unknown };
-      throw Object.assign(new Error(detail.error ?? "upload failed"), { status: response.status, errorKey: detail.errorKey, errorParams: detail.errorParams });
+      // An answer without the server's reason came from something in front of it, and over HTTP/2 it has no status text.
+      const detail = await response.json().catch(() => null) as { error?: string; errorKey?: unknown; errorParams?: unknown } | null;
+      throw Object.assign(new Error(detail?.error || response.statusText || "upload failed"), { status: response.status, tooBig: response.status === 413 && !detail?.error, errorKey: detail?.errorKey, errorParams: detail?.errorParams });
     }
     try {
       return await response.json() as T;
@@ -555,7 +557,7 @@ export function byteLength(text: string): number {
 }
 
 export function composeMessage(text: string, attachments: Attachment[]): string {
-  const parts = [text.trim()];
+  const parts = [attachments.length ? closeUnfinishedCodeFence(text.trim()) : text.trim()];
   attachments.forEach((a, i) => {
     if (a.kind === "citation") {
       parts.push(serializeCitation(a));
@@ -902,7 +904,7 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
   });
   const failed = (file: T, err: unknown): { uploadError: AttachProblem; uploadErrorText: string } => ({
     uploadError: err instanceof AttachError ? err.problem
-      : { kind: "upload-failed", name: file.name, reason: err instanceof Error ? err.message : "upload failed", ...serverErrorFields(err) },
+      : { kind: "upload-failed", name: file.name, reason: err instanceof Error ? err.message : "upload failed", ...((err as { tooBig?: unknown } | null)?.tooBig === true ? { tooBig: true as const } : {}), ...serverErrorFields(err) },
     uploadErrorText: `${file.name}: ${err instanceof Error ? err.message : "upload failed"}`,
   });
   const results = await Promise.all(files.map(async (file): Promise<{

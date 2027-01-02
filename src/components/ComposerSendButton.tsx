@@ -15,6 +15,8 @@ export interface FollowUpMenu {
   name: string;
   sendKey: string;
   alternateKey: string;
+  /** False when the running engine cannot take the words until the turn ends. */
+  landsMidTurn?: boolean;
 }
 
 /** The composer's round Send button. While a one-to-one bot works, a click does what Enter does and a Ctrl/⌘-click the
@@ -37,7 +39,7 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
       onClick={(event) => { tapHaptic(); onSend(event.metaKey || event.ctrlKey); }} data-composer-send=""
       disabled={disabled}
       aria-label={label}
-      title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(`composer.followUp.${alternate}`) }) : title}
+      title={menu && alternate ? t("composer.followUp.buttonTitle", { title, key: menu.alternateKey, alternate: t(alternate === "steer" && menu.landsMidTurn === false ? "composer.followUp.modify" : `composer.followUp.${alternate}`) }) : title}
       style={waits ? undefined : look.style}
       className={cn(
         "flex shrink-0 items-center justify-center rounded-full disabled:cursor-default",
@@ -53,8 +55,10 @@ export function ComposerSendButton({ compact, waits, label, title, look, disable
     const Icon = FOLLOW_UP_ICON[choice];
     return {
       key: choice,
-      label: t(`composer.followUp.${choice}`),
-      subtitle: choice === "steer" ? t("settings.followUp.steer") : t(`composer.followUp.${choice}Hint`, { name: menu.name }),
+      label: t(choice === "steer" && menu.landsMidTurn === false ? "composer.followUp.modify" : `composer.followUp.${choice}`),
+      subtitle: choice === "steer"
+        ? t(menu.landsMidTurn === false ? "composer.followUp.modifyHint" : "settings.followUp.steer")
+        : t(`composer.followUp.${choice}Hint`, { name: menu.name }),
       icon: <Icon size={16} aria-hidden="true" />,
       active: index === 0,
       value: index === 0 ? menu.sendKey : choice === alternate ? menu.alternateKey : undefined,

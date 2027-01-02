@@ -9,7 +9,7 @@ import type { CommandAllowlistCandidate } from "./command-allowlist.ts";
 import type { TurnDigest } from "./digest.ts";
 import type { BotAvatarCrop, MascotFaceColor, MascotMaterial } from "./bot-avatar.ts";
 import type { BotBodyId } from "./bot-body.ts";
-import type { ReplyStyle } from "./reply-style.ts";
+import type { ReplyStyle } from "./reply-style.ts"; import type { BotStarter } from "./bot-starter.ts";
 import type { CredentialTargetId, CUSTOM_SECRET_TARGET, SecretDelivery } from "./credential-request.ts"; import type { EmailOutgoingFields } from "./email.ts";
 import type { TeamSetupRequest } from "./team-setup.ts"; import type { DefaultBotFields, HelperIntroField } from "./default-bot.ts";
 import type { SetupCardFields } from "./setup-card.ts"; import type { BugReportField } from "./devs-report-status.ts"; import type { AccessRequestCardField, BotAccessFields } from "./bot-access.ts";
@@ -24,7 +24,7 @@ import type { ConnectorCardData } from "./connector-card.ts"; import type { McpC
 import type { SkillRequestCardData } from "./skill-request.ts"; import type { OutsideWriteCardField } from "./outside-write.ts";
 import type { QuestionRequestCardData } from "./ask-question.ts";
 import type { AutomationLine, RoutineRunCardData } from "./routine-run.ts";
-import type { WidgetPayload } from "./widget.ts"; import type { HomeWidget } from "./home-widget.ts";
+import type { WidgetPayload } from "./widget.ts"; import type { ServerCardFields } from "./server-card.ts"; import type { HomeWidget } from "./home-widget.ts";
 import type { AppFromRef, AppPayload, AppPointedRef } from "./app.ts";
 import type { GroupGoalRunCardData } from "./group-goal-run.ts"; import type { BurstCardData } from "./burst.ts"; import type { RuntimeEvent, SubagentRecord } from "./runtime-events.ts";
 import type { NotificationLogEntry } from "./notification.ts";
@@ -309,7 +309,7 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** True when any task has unread output. */
   unread: boolean;
   /** The bot's model: every thread without a model of its own runs on it and moves with it. Navigating tasks never changes this value. */
-  modelSelection: ModelSelection; /** Image-bearing turns use this model; absent follows modelSelection. */ imageModelSelection?: ModelSelection;
+  modelSelection: ModelSelection; /** Image-bearing turns use this model; absent follows modelSelection. */ imageModelSelection?: ModelSelection; /** Auto (task-routed): use the free, daily and advanced tiers. Absent follows the app default; false keeps modelSelection. */ taskRouting?: boolean; /** The three Auto (task-routed) tiers. A model is custom, false skips the tier, missing follows the app default. */ taskRoutingTiers?: { free?: ModelSelection | false; daily?: ModelSelection | false; advanced?: ModelSelection | false };
   /** A new thread starts on this, not modelSelection: its owner's latest pick in a thread, until they pick the bot's model. */ newThreadModel?: ModelSelection;
   /** where the bot works ("Works on"). Unset = auto. */
   computer?: Surface | "off";
@@ -331,9 +331,9 @@ export interface WireBot extends DefaultBotFields, BotAccessFields {
   /** Speak this bot's replies aloud as they settle, without being asked. */
   speakReplies?: boolean;
   /** How replies are shaped. Absent = "default". */
-  replyStyle?: ReplyStyle;
+  replyStyle?: ReplyStyle; /** The cards on this bot's new-chat screen, as its owner wrote them. Absent or empty: the built-in ones. */ starters?: BotStarter[];
   /** This bot's own voice id, so a room of bots doesn't sound like one person. */ voice?: string; /** Playback speed; absent follows the installation's setting. */ voicePlaybackRate?: number;
-  /** This bot's own Live call voice, a GPT-Live or Gemini Live voice id; absent, or not the call provider's, uses the app's. */ liveVoice?: string;
+  /** This bot's own Live call voice, a GPT-Live, Gemini Live or Codex voice id; absent, or not the call provider's, uses the app's. */ liveVoice?: string;
   /** Absent uses the workspace's Live service. */ liveOverride?: BotLiveOverride;
   /** Whether this bot may send voice notes. Absent/true = allowed; false
    * hides the tool and refuses the route even with a voice configured. */
@@ -450,7 +450,7 @@ export const EXCERPT_SUMMARY_HEADER = "Historical excerpts in chronological orde
 export type MessageOrigin = "client" | "bot" | "routine" | "integration" | "api" | "unknown";
 
 /** One transcript line, serialized as stored. */
-export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField, MeetingBlockersField, ModelSwitchFields {
+export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCardFields, WaitLineField, CheckBackLineField, HandoffStatusField, BugReportField, EmailDraftField, DraftBlockField, MeetingBlockersField, ServerCardFields, ModelSwitchFields {
   roomRequest?: { id: string; phase: "request" | "result" };
   id: string;
   role: "bot" | "user";
@@ -476,10 +476,6 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   /** widget rows (kind "widget"): a bot-authored UI tree. `text` is its
    * readable fallback for clients that do not know the kind. */
   widget?: WidgetPayload;
-  /** widget rows the server built from records (mail, calendar, other
-   * bots' work) rather than the bot: replayed to the bot only as labelled
-   * data, never as its own words, and never edited by a bot. */
-  serverCard?: true;
   /** A setup suggestion the device renders in its own words (server/host/helper-suggestion.ts); `text` is the English. */
   setupSuggestion?: { kind: "helperKey"; answer?: "notNow" };
   /** A setting's own control, drawn in chat by a device that has it (app_settings show_card); `text` is the English for
@@ -578,7 +574,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
    * not know it ignore it. */
   routedBy?: { provider: "jev" | "workersai" | "openrouter" | "custom" | "gemini"; probability: number };
   /** On a conversational bot's user line: the picker label of the quick model its reply ran on. */
-  quickModel?: string;
+  quickModel?: string; /** Auto (task-routed): which tier and model ran this turn and why. */ taskRoute?: { model: string; tier?: "free" | "daily" | "advanced" | "pin"; effort?: EffortLevel; reason: "free" | "free-limit" | "daily-limit" | "task-advanced" | "failure" | "capability" | "pin"; probability?: number };
   /** On a "Sent to" hand-off row: the done_when the sender set, redacted, so the chip can show what counts as finished. */
   doneWhen?: string; /** On a Check before done line that sent the answer back for fixing: that round, so a client can fold the answer it replaced. */ checkRound?: number; /** On its closing line, always (empty when nothing changed): what the fixes changed, shown folded under it. */ checkChanges?: string;
   /** Set on the user-role line another bot delivered into this bot's own
@@ -921,7 +917,7 @@ export type SteerQueueReason = "capacity" | "group-turn";
 
 /** Pending steer-queue chips, as `queuedSteerSnapshot` emits them and the `bot.queued` frame carries them: threadId → queued items. */
 export type BotQueuedMessages = Record<string, Array<{ queueId: string; text: string; reason?: SteerQueueReason; /** The reason in plain words, shown as it is. */ why?: string;
-  /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender }>>;
+  /** Team Cloud, where several people write: whose line waits; only they remove it, and it runs after as their own turn. */ sender?: ResolvedSender; /** Waiting to change the task already running, rather than to start a new one after the turn. */ modification?: true }>>;
 
 /** Skills library browse surface: one row per library entry, with the bots currently assigned to it. Version is null for locally imported skills. */
 export interface SkillsLibrarySkillWire {

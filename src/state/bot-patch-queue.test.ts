@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createBotPatchQueue, type BotUpdatePatch } from "./bot-patch-queue";
+import { createBotPatchQueue, taskRoutingSaved, type BotUpdatePatch } from "./bot-patch-queue";
 import type { Bot, BotAnnouncement } from "./store";
 
 const bot = (overrides: Partial<Bot> = {}): Bot => ({
@@ -161,6 +161,7 @@ describe("bot patch queue", () => {
         return bot({
           ...patch,
           imageModelSelection: patch.imageModelSelection ?? undefined,
+          taskRouting: patch.taskRouting ?? undefined,
           computer: patch.computer ?? undefined,
           connectorTools: patch.connectorTools ?? undefined,
           connectorScopes: patch.connectorScopes ?? undefined,
@@ -499,4 +500,37 @@ describe("bot patch queue", () => {
     await queue.flush("bot-1");
     expect(sent).toEqual([{ title: "still saves" }]);
   });
+
+  it("keeps two quick tier edits when each patch carries the tiers it knows", async () => {
+    const sent: BotUpdatePatch[] = [];
+    const queue = createBotPatchQueue({
+      send: async (_botId, patch) => {
+        sent.push(patch);
+        return bot({ taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "claude", model: "sonnet" } } });
+      },
+      reconcile: async () => bot(),
+      onAuthoritative: vi.fn(),
+      onError: vi.fn(),
+    });
+    queue.enqueue("bot-1", { taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" } } }, bot());
+    queue.enqueue("bot-1", { taskRoutingTiers: { daily: { instanceId: "claude", model: "sonnet" } } }, bot());
+    await vi.advanceTimersByTimeAsync(400);
+    await queue.flush("bot-1");
+    expect(sent).toEqual([{ taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "claude", model: "sonnet" } } }]);
+    queue.dispose();
+  });
+});
+
+it("blocks a send if clearing the advanced tier did not save", () => {
+  const expected = bot({ taskRouting: true, taskRoutingTiers: {} });
+  const previous = bot({ taskRouting: true, taskRoutingTiers: { advanced: expected.modelSelection } });
+  expect(taskRoutingSaved(previous, expected)).toBe(false);
+  expect(taskRoutingSaved(bot({ taskRouting: true }), expected)).toBe(true);
+  expect(taskRoutingSaved(bot(), expected)).toBe(false);
+  expect(taskRoutingSaved(bot({ taskRouting: false }), bot({ taskRouting: false }))).toBe(true);
+  expect(taskRoutingSaved(bot(), bot({ taskRouting: false }))).toBe(false);
+  expect(taskRoutingSaved(
+    bot({ taskRouting: true, taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "claude", model: "sonnet" } } }),
+    bot({ taskRouting: true, taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "claude", model: "sonnet" } } }),
+  )).toBe(true);
 });

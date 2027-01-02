@@ -137,7 +137,8 @@ export interface CloudSendPageBridge extends CloudCopyBridge {
   moveChanges?(ids: string[]): Promise<{ facts: import("../shared/move-changes.ts").MoveFacts; lending: Omit<import("../shared/move-changes.ts").MoveLending, "together"> } | null>;
   /** Whether the code in their working folders goes along: how many of them it does for, and the lines that say so. It can
    * take a while; null when it can't be read. */
-  moveCode?(ids: string[]): Promise<{ goes: number; lines: string[] } | null>;
+  /** `said`: the lines of what goes, as a yes to them carries them. */
+  moveCode?(ids: string[]): Promise<{ goes: number; lines: string[]; said?: string[] } | null>;
   /** Moves everything to My Cloud: this computer's one-time move. */
   moveEverything?(): Promise<BotMoveState>;
   /** `botId`: the move that bot is in; without it the one the line shows. */
@@ -254,9 +255,11 @@ export function createCloudSend(deps: {
   send(options?: { keys?: string[] | null; force?: string[]; reason?: string; final?: boolean; files?: boolean }): Promise<CloudSendOutcome>;
   /** `scope`: only the bots a move of some of them carries. `stopped`: the person stopped the move, so a check waiting for My Cloud ends now. */
   check(options?: { scope?: string; stopped?(): boolean; copy?: boolean }): Promise<CloudMoveCheck>;
-  /** Each automation a move carried ("routine:<id>", "call:<id>", "webhook:<id>", "app-event:<id>") and whether it was
+  /** Each automation a move carried ("routine:<id>", "call:<id>", "webhook:<id>", "app-event:<id>", "app-watch:<bot>") and whether it was
    * on here when it went. */
   switches(): Record<string, boolean>;
+  /** The same, and for each bot sent there what it began to watch there: what may come home. */
+  bringsHome(): Record<string, boolean>;
   forCopy(origin?: string | null): { off: Record<string, "you" | "removed">; sent: string[]; chats: Record<string, unknown>; moved: number };
   setItem(key: string, on: boolean): CloudSendSnapshot;
   dismiss(signature: string): CloudSendSnapshot;

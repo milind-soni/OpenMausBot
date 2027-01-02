@@ -13,8 +13,9 @@ export const MESSAGE_MEDIA_MAX_AGE_MS = 4 * 60 * 60_000;
 const MAX_LINKS = 512;
 /** The most one answer to a player's range request carries; the player asks again for the rest. */
 export const MESSAGE_MEDIA_RANGE_MAX_BYTES = 8 * 1024 * 1024;
-/** What the chat's players accept; anything else is never handed a link. */
+/** What chat can play or open as a media copy; anything else is never handed a link. */
 export const STREAMABLE_MEDIA_MIMES: ReadonlySet<string> = new Set([
+  "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif",
   "video/mp4", "video/webm", "video/quicktime", "video/x-m4v",
   "audio/mpeg", "audio/mp4", "audio/aac", "audio/wav", "audio/ogg", "audio/opus", "audio/flac",
 ]);
@@ -29,6 +30,8 @@ export interface MessageMediaGrant {
   /** The `path` (and folder `entry`) the viewer asked for, exactly as the POST body carried them. */
   path: string;
   entry?: string;
+  canonicalPath: string;
+  mime: string;
 }
 
 interface StoredGrant extends MessageMediaGrant {
@@ -78,7 +81,7 @@ export class MessageMediaLinks {
     }
     if (stored.threadId !== threadId || stored.messageId !== messageId || stored.viewer !== mediaViewerKey(auth)) return null;
     stored.idleUntil = now + MESSAGE_MEDIA_IDLE_MS;
-    return { threadId: stored.threadId, messageId: stored.messageId, path: stored.path, ...(stored.entry !== undefined ? { entry: stored.entry } : {}) };
+    return { threadId: stored.threadId, messageId: stored.messageId, path: stored.path, canonicalPath: stored.canonicalPath, mime: stored.mime, ...(stored.entry !== undefined ? { entry: stored.entry } : {}) };
   }
 
   private live(stored: StoredGrant, now: number): boolean {

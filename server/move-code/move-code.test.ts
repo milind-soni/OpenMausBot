@@ -4,6 +4,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { basename, dirname, join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { git } from "./git.ts";
 import { arrivingDir, place, staged, thereFacts } from "./place.ts";
 import { CODE_LIMITS, readProject, secretInHistory } from "./project.ts";
 import { envPath } from "./rules.ts";
@@ -329,7 +330,35 @@ describe("what stays behind", () => {
     put(src, "config/.env.local", "KEY=1"); commit(src, "by mistake");
     rmSync(join(src, "config", ".env.local")); commit(src, "taken out");
     expect(await secretInHistory(await read("one"))).toBe("config/.env.local");
+    put(src, ".env", "KEY=2"); commit(src, "another"); rmSync(join(src, ".env")); commit(src, "taken out too");
+    expect(await secretInHistory(await read("two")), "every one, so that one added later is seen to be new").toBe(".env, config/.env.local");
+    const names = Array.from({ length: 12 }, (_, n) => `packages/service-${String(n).padStart(2, "0")}/.env`);
+    for (const name of names) put(src, name, "KEY=3");
+    commit(src, "many"); for (const name of names) rmSync(join(src, name)); commit(src, "all out");
+    const many = await secretInHistory(await read("many"));
+    expect(many).toMatch(/^\.env, config\/\.env\.local, packages\/service-00\/\.env, .* \+\d$/u);
+    expect(many!.length).toBeLessThan(170);
+    put(src, `packages/service-99/.env`, "KEY=4"); commit(src, "one more"); rmSync(join(src, "packages/service-99/.env")); commit(src, "out");
+    expect(await secretInHistory(await read("more"))).not.toBe(many);
     expect(await secretInHistory(await read("late"), 0)).toBeUndefined();
+  });
+
+  it.skipIf(WINDOWS)("gives up on a stopped command whose output something it started still holds", async () => {
+    const bin = at.folder("bin"), held = join(at.root, "held"), { PATH } = process.env;
+    // In a group of its own, as the one that is stopped does not reach it.
+    writeFileSync(join(bin, "git"), `#!${process.execPath}\nconst child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { detached: true, stdio: "inherit" });\nrequire("node:fs").writeFileSync(${JSON.stringify(held)}, String(child.pid));\nsetInterval(() => {}, 1000);\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    process.env.PATH = `${bin}:${PATH}`;
+    try {
+      const began = Date.now();
+      await expect(git({ cwd: src, until: began + 10_000 }, ["log"])).rejects.toThrow("git log did not answer in time");
+      expect(Date.now() - began).toBeLessThan(40_000);
+      const pid = Number(readFileSync(held, "utf8"));
+      expect(() => process.kill(pid, 0), "it still held it").not.toThrow();
+    } finally {
+      process.env.PATH = PATH;
+      if (existsSync(held)) process.kill(Number(readFileSync(held, "utf8")), "SIGKILL");
+    }
   });
 
   it.skipIf(WINDOWS)("refuses links that leave the project, and Git data that is really elsewhere", async () => {

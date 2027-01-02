@@ -1,10 +1,12 @@
+import {BatchProgress} from "@/components/workflows/BatchProgress";
+import {WeeklyResults} from "@/components/workflows/WeeklyResults";
 import { FileText, Laptop, Loader2, Repeat2 } from "lucide-react";
 import { showBotLimit } from "@/lib/bot-limit";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { Routine, RoutineRun } from "@/lib/routines";
 import { scheduleLabel } from "@/lib/schedule-label";
-import { latestRoutineRun, routineDateTime, routineFinished, routineHeldNote, routineNextLabel, routineRunLabel, routineRunText, routineRunTone, routineScheduleState } from "@/lib/routine-display";
+import { latestRoutineRun, routineDateTime, routineFinished, routineHeldNote, routineNextLabel, routineRunLabel, routineRunText, routineRunTone, routineScheduleState, routineSignedOut } from "@/lib/routine-display";
 import type { Bot } from "@/state/store";
 import { Switch } from "../SettingsPrimitives";
 
@@ -26,6 +28,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
 }) {
   const sorted = [...routines].sort((a, b) => Number(b.enabled) - Number(a.enabled) || (a.nextRunAt ?? Infinity) - (b.nextRunAt ?? Infinity) || a.name.localeCompare(b.name));
   return <div className="space-y-3" aria-label={t("routines.list")}>
+    {!!routines.length && !loading && !unreadable && !error && <WeeklyResults ids={routines.map(r=>r.id)}/>}
     {error && <div role="alert" className="rounded-lg bg-danger/10 p-3 text-[12px] text-danger">{t("routines.loadError")}</div>}
     {unreadable && <div role="alert" className="rounded-lg bg-danger/10 p-3 text-[12px] leading-relaxed text-danger" data-routines-unreadable="">{t("routines.unreadable")}</div>}
     {loading && <p role="status" className="flex items-center gap-2 p-3 text-[12px] text-ink-secondary"><Loader2 size={14} className="animate-spin" />{t("routines.loading")}</p>}
@@ -53,6 +56,7 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
           {onLogs && <button type="button" onClick={() => onLogs(routine)} aria-label={t("routines.logsFor", { name: routine.name })} className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] text-ink-secondary hover:bg-raised hover:text-ink"><FileText size={12} />{t("routines.logs")}</button>}
         </div>
         {latest && said && <p className={cn("mt-2 line-clamp-2 whitespace-pre-wrap text-[12px] leading-relaxed", latest.error ? "text-danger" : "text-ink-secondary")}>{routineRunText(latest, said)}</p>}
+        {routineSignedOut(routine) && <p className="mt-2 text-[12px] text-danger">{routineSignedOut(routine)}</p>}
         {!!routine.failureStreak && <p className="mt-2 text-[12px] text-danger">{t("routines.failureStreak", { count: routine.failureStreak })}</p>}
         {!!routine.noStartStreak && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-no-start="">{t("routines.noStartStreak", { count: routine.noStartStreak })}</p>}
         {routine.weekRuns && <p className="mt-2 text-[12px] text-ink-secondary">{t(routine.weekRuns.total === 1 ? "routines.weekRunsOne" : "routines.weekRuns", routine.weekRuns)}</p>}
@@ -63,11 +67,13 @@ export function RoutineList({ routines, runs, bots, pausedBots, heldBots, loadin
           <button type="button" className="cursor-pointer text-accent hover:underline" onClick={() => showBotLimit("paused")}>{t("routines.botPausedSwap")}</button>
         </p>}
         {routine.enabled && heldBots?.includes(routine.botId) && <p className="mt-2 text-[12px] leading-relaxed text-warning" data-routine-bot-held="">{t("routines.botHeld")}</p>}
-        {routine.heldFor && <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary">{routineHeldNote(routine)}</p>}
+        {routineHeldNote(routine) && <p className="mt-2 text-[12px] leading-relaxed text-ink-secondary" data-routine-paused-note="">{routineHeldNote(routine)}</p>}
+        {routine.pausedForFailures && <p className="mt-2 text-[12px] leading-relaxed text-danger" data-routine-failure-pause="">{t("routines.pausedForFailures", { count: routine.pausedForFailures.runs })}</p>}
         {!!routine.skippedRuns && <p className="mt-2 text-[12px] text-ink-secondary">
           {t("routines.skippedRuns", { count: routine.skippedRuns })}
           {routine.lastSkippedAt != null && <> · {t("routines.lastSkipped", { date: routineDateTime(routine.lastSkippedAt) })}</>}
         </p>}
+        {routine.prompt?.startsWith("Use only the lead list supplied below.") && <BatchProgress origin={{kind:"routine",routineId:routine.id}}/>}
       </article>;
     })}
   </div>;

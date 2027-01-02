@@ -37,6 +37,8 @@ vi.mock("./Avatar", () => ({
   InitialsAvatar: ({ initials }: { initials: string }) => createElement("span", { "data-avatar": initials }),
 }));
 import { ApiError } from "@/state/api";
+import { initialState } from "@/state/store";
+import { StoreRefContext } from "@/state/store-ref-context";
 import { BotExchangeLine } from "./BotExchangeLine";
 import { HandoffExchangeHost } from "./HandoffExchange";
 
@@ -44,6 +46,10 @@ const root = (): JobNodeRead => ({ id: "root", botId: "pepper", botName: "Pepper
 const handoff = (extra: Partial<JobNodeRead> = {}): JobNodeRead => ({
   id: "h1", parentId: "root", botId: "engineer", botName: "Engineer", threadId: "work-1", status: "running", reply: "required",
   createdAt: 10_000, ...extra,
+});
+const selfThread = (extra: Partial<JobNodeRead> = {}): JobNodeRead => ({
+  id: "s1", parentId: "root", botId: "pepper", botName: "Pepper", threadId: "helper-1", threadTitle: "Second opinion", status: "running", reply: "required",
+  createdAt: 10_500, ...extra,
 });
 const job = (nodes: JobNodeRead[], version = "v1") => ({ since: 5_000, version, nodes, needsInput: [] });
 
@@ -61,6 +67,7 @@ beforeEach(() => {
   fixture.listeners.clear();
   fixture.load.mockReset();
   fixture.api.mockReset();
+  dispatch.mockReset();
   current = job([root(), handoff()]);
   stop = () => ({ ok: true, outcome: "stopped" });
   fixture.api.mockImplementation(async (path: string, init?: { method?: string; signal?: AbortSignal }) => {
@@ -86,9 +93,18 @@ const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setTimeout(resolve, 0));
   flushSync(() => {});
 };
-const render = (shown: Bot = { ...pepper, busy: true }) => flushSync(() => view.render(createElement(HandoffExchangeHost, {
-  bot: shown, children: createElement("main", { "data-chat": "" }, createElement(BotExchangeLine), createElement("textarea")),
-})));
+const dispatch = vi.fn();
+const render = (shown: Bot = { ...pepper, busy: true }) => flushSync(() => view.render(
+  createElement(StoreRefContext, {
+    value: {
+      dispatch,
+      state: () => ({ ...initialState, bots: [{ ...shown, tasks: [{ threadId: "helper-1", title: "Second opinion", createdAt: 10_500, unread: false, busy: true }] }, helper] }),
+    },
+  },
+    createElement(HandoffExchangeHost, {
+      bot: shown, children: createElement("main", { "data-chat": "" }, createElement(BotExchangeLine), createElement("textarea")),
+    })),
+));
 const line = () => host.querySelector<HTMLButtonElement>("[data-bot-exchange]");
 const status = () => host.querySelector("[data-bot-exchange-status]");
 const stopButton = () => host.querySelector<HTMLButtonElement>("[data-bot-exchange-stop]");
@@ -170,6 +186,73 @@ describe("the bot exchange line", () => {
     render();
     await settle();
     expect(host.querySelector("[data-bot-exchange-line]")).toBeNull();
+  });
+
+  it("shows a bot's own reporting subthread with a single label, opens its thread on click, and drops it once ended", async () => {
+    current = job([root(), selfThread()]);
+    render();
+    await settle();
+    const chip = host.querySelector<HTMLButtonElement>('[data-bot-exchange="s1"]')!;
+    expect(chip.getAttribute("data-exchange-kind")).toBe("self");
+    expect(chip.textContent).toBe("Second opinion·working…");
+    expect(chip.getAttribute("aria-label")).toBe("Open #Second opinion · working…");
+    expect(chip.querySelectorAll("[data-avatar]")).toHaveLength(1);
+
+    flushSync(() => chip.click());
+    expect(host.querySelector("[data-handoff-exchange]")).toBeNull();
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "switchTask", botId: "pepper", threadId: "helper-1" }));
+    expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: "revealThread", threadId: "helper-1" }));
+
+    current = job([root(), selfThread({ status: "completed", finishedAt: 15_000 })], "v2");
+    render({ ...pepper, busy: false });
+    await settle();
+    expect(host.querySelector("[data-bot-exchange-line]")).toBeNull();
+  });
+
+  it("falls back to the bot name when a self-subthread has no title", async () => {
+    current = job([root(), selfThread({ threadTitle: undefined })]);
+    render();
+    await settle();
+    expect(line()!.textContent).toBe("Pepper·working…");
+    expect(line()!.getAttribute("aria-label")).toBe("Open #Pepper · working…");
+  });
+
+  it("keeps the bar single-row and collapses beyond 3 open items while prioritizing needs-you", async () => {
+    current = job([
+      root(),
+      selfThread({ id: "s1", threadId: "helper-1", threadTitle: "Alpha", createdAt: 10_000 }),
+      selfThread({ id: "s2", threadId: "helper-2", threadTitle: "Beta", createdAt: 11_000 }),
+      selfThread({ id: "s3", threadId: "helper-3", threadTitle: "Gamma", createdAt: 12_000 }),
+      selfThread({ id: "s4", threadId: "helper-4", threadTitle: "Delta", createdAt: 13_000 }),
+      selfThread({ id: "s5", threadId: "helper-5", threadTitle: "Urgent", status: "needs_input", createdAt: 14_000 }),
+    ]);
+    render();
+    await settle();
+    const track = host.querySelector("[data-bot-exchange-track]")!;
+    expect(track.className).toContain("flex-nowrap");
+    expect(track.className).toContain("overflow-x-auto");
+    const visibleIds = () => Array.from(host.querySelectorAll("[data-bot-exchange]")).map((el) => el.getAttribute("data-bot-exchange"));
+    expect(visibleIds()).toEqual(["s5", "s1", "s2"]);
+
+    const toggle = () => host.querySelector<HTMLButtonElement>("[data-bot-exchange-toggle]")!;
+    const originalToggle = toggle();
+    originalToggle.focus();
+    expect(toggle().textContent).toBe("+2 more");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(track.contains(toggle())).toBe(false);
+
+    flushSync(() => toggle().click());
+    expect(visibleIds()).toEqual(["s5", "s1", "s2", "s3", "s4"]);
+    expect(toggle().textContent).toBe("Show less");
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+    expect(track.className).toContain("flex-wrap");
+    expect(toggle()).toBe(originalToggle);
+    expect(document.activeElement).toBe(originalToggle);
+
+    flushSync(() => toggle().click());
+    expect(visibleIds()).toEqual(["s5", "s1", "s2"]);
+    expect(toggle().textContent).toBe("+2 more");
+    expect(track.contains(toggle())).toBe(false);
   });
 });
 

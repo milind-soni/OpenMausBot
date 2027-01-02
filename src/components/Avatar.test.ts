@@ -123,6 +123,17 @@ describe("BotAvatar's two avatar outcomes", () => {
     expect(markup).not.toContain("<img");
     expect(markup).toContain("<svg");
   });
+
+  it("renders a validated display-only avatarPicture with its crop, zoom, and focus, and rejects non-raster data URLs", () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const markup = renderBot({ avatarPicture: png, avatarCrop: "rounded", avatarZoom: 2, avatarFocusX: 0.25, avatarFocusY: 0.75 });
+    expect(markup).toContain(`src="${png}"`);
+    expect(markup).toContain("border-radius:22%");
+    expect(markup).toContain("scale(2)");
+    expect(markup).toContain("25% 75%");
+    expect(renderBot({ avatarPicture: "data:image/svg+xml;base64,PHN2Zz4=", avatarCrop: "circle" })).not.toContain("<img");
+    expect(renderBot({ avatarUrl: png, avatarCrop: "circle" })).not.toContain("<img");
+  });
 });
 
 describe("theme hooks on faces", () => {

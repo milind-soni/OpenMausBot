@@ -98,8 +98,13 @@ function leadingJsonObject(s: string): string | null {
   return null;
 }
 
+export interface ParseGroupGoalOptions {
+  scrubText?: (value: string) => string;
+  scrubNext?: (value: string) => string;
+}
+
 /** Validate one decision object against the goal protocol; null when it is not a usable decision. */
-function parseDecisionPayload(payload: string): GroupGoalDecision | null {
+function parseDecisionPayload(payload: string, options?: ParseGroupGoalOptions): GroupGoalDecision | null {
   const object = leadingJsonObject(payload);
   if (!object) return null;
   let raw: Record<string, unknown>;
@@ -120,11 +125,13 @@ function parseDecisionPayload(payload: string): GroupGoalDecision | null {
   ) {
     return null;
   }
+  const scrub = (value: unknown, fn?: (text: string) => string): unknown =>
+    typeof value === "string" && fn ? fn(value) : value;
   const status = raw.status;
-  const detail = bounded(raw.detail, 500);
+  const detail = bounded(scrub(raw.detail, options?.scrubText), 500);
   if (status === "continue") {
-    const next = bounded(raw.next, 100);
-    const instruction = bounded(raw.instruction, 2_000);
+    const next = bounded(scrub(raw.next, options?.scrubNext), 100);
+    const instruction = bounded(scrub(raw.instruction, options?.scrubText), 2_000);
     if (!next || !instruction) return null;
     return { status, next, instruction, ...(detail ? { detail } : {}) };
   }
@@ -146,7 +153,7 @@ function isAtLineStart(text: string, index: number): boolean {
 }
 
 /** The last complete envelope wins, so a quoted example earlier in the reply cannot steer the run. */
-export function parseGroupGoalDecision(text: string): ParsedGroupGoalDecision {
+export function parseGroupGoalDecision(text: string, options?: ParseGroupGoalOptions): ParsedGroupGoalDecision {
   const visibleText = visibleCoordinatorText(text);
   const fail = (): ParsedGroupGoalDecision => ({ visibleText, decision: null });
 
@@ -158,7 +165,7 @@ export function parseGroupGoalDecision(text: string): ParsedGroupGoalDecision {
   const openAt = closeAt < 0 ? -1 : text.lastIndexOf(GROUP_GOAL_CONTROL_OPEN, closeAt);
   if (openAt >= 0 && closeAt > openAt) {
     const payload = text.slice(openAt + GROUP_GOAL_CONTROL_OPEN.length, closeAt);
-    const decision = parseDecisionPayload(payload);
+    const decision = parseDecisionPayload(payload, options);
     if (decision) return { visibleText, decision };
   }
 
@@ -169,7 +176,7 @@ export function parseGroupGoalDecision(text: string): ParsedGroupGoalDecision {
   // the run.
   const open = text.lastIndexOf(GROUP_GOAL_CONTROL_OPEN);
   if (open >= 0 && open === text.indexOf(GROUP_GOAL_CONTROL_OPEN) && isAtLineStart(text, open)) {
-    const decision = parseDecisionPayload(text.slice(open + GROUP_GOAL_CONTROL_OPEN.length));
+    const decision = parseDecisionPayload(text.slice(open + GROUP_GOAL_CONTROL_OPEN.length), options);
     if (decision) return { visibleText, decision };
   }
   return fail();
@@ -282,6 +289,8 @@ export interface GoalRunDeps<Bot extends GoalRunMember> {
   members: readonly Bot[];
   solo?: boolean;
   cancelled(): boolean;
+  /** The last turn failed on what only the owner can fix, so a second start would be refused the same way. */
+  awaitsOwner?(): boolean;
   /** The member as the store has it now. */
   current(botId: string): Bot | undefined;
   /** One member turn; a step counts against the run's turns once its member is claimed. */
@@ -297,7 +306,7 @@ const TRANSIENT_STEP: ReadonlySet<GoalStepOutcome | undefined> = new Set(["provi
 
 async function stepOnceRetried<Bot extends GoalRunMember>(deps: GoalRunDeps<Bot>, bot: Bot, coordinator: boolean, instructions: string): Promise<GoalStepResult> {
   const first = await deps.step(bot, coordinator, instructions);
-  if (!TRANSIENT_STEP.has(first.outcome) || deps.cancelled()) return first;
+  if (!TRANSIENT_STEP.has(first.outcome) || deps.cancelled() || deps.awaitsOwner?.()) return first;
   const why = { provider_failed: "chat.notice.part.providerFailed", dispatch_failed: "chat.notice.part.dispatchFailed", stalled: "chat.notice.part.goalStalled", timed_out: "chat.notice.part.goalTimedOut" }[first.outcome as "provider_failed" | "dispatch_failed" | "stalled" | "timed_out"];
   const retry = noticeFailure("chat.notice.goalRetry", { name: bot.name, why });
   deps.progress(retry.message, retry.text);

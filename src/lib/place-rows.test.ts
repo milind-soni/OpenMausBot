@@ -41,6 +41,25 @@ describe("a row of the other place as a bot of the one list", () => {
     expect("section" in placedBot(row("computer", "git"), "ready")).toBe(false);
   });
 
+  it("maps a bounded display avatar picture and framing in both directions and drops invalid or raw sources", () => {
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    for (const home of ["cloud", "computer"] as const) {
+      const bot = placedBot(row(home, "pix", { avatarPicture: png, avatarCrop: "rounded", avatarZoom: 5, avatarFocusX: -0.5, avatarFocusY: 1.5, avatarUrl: "/api/attachments/secret.png" } as Partial<PlaceBotRow>), "ready");
+      expect(bot).toMatchObject({ avatarPicture: png, avatarCrop: "rounded", avatarZoom: 3, avatarFocusX: 0, avatarFocusY: 1 });
+      expect("avatarUrl" in bot).toBe(false);
+    }
+    for (const bad of [
+      { avatarPicture: "data:image/svg+xml;base64,PHN2Zz4=", avatarCrop: "circle" },
+      { avatarPicture: "https://tracker.example/x.png", avatarCrop: "circle" },
+      { avatarPicture: png, avatarCrop: "mascot" },
+      { avatarPicture: png },
+    ]) {
+      const bot = placedBot(row("cloud", "bad", bad), "ready");
+      expect("avatarPicture" in bot).toBe(false);
+      expect("avatarCrop" in bot).toBe(false);
+    }
+  });
+
   it("shows its title as its second line in Simple, and nothing in Advanced, whose row shows it as the role", () => {
     const bot = placedBot(row("cloud", "nova", { title: "Research" }), "ready");
     expect(placedLine(bot, false)).toBe("Research");

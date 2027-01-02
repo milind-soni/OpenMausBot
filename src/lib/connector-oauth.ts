@@ -1,12 +1,10 @@
+import { AUTHORIZATION_LINK_MS } from "../../shared/connect-link";
 import { openExternalLink, safeHttpUrl } from "./app-links";
 
 export interface PendingAuthorization {
   url: string;
   createdAt: number;
 }
-
-/** Composio authorization links expire after ten minutes; reopening the page must not renew the clock. */
-export const AUTHORIZATION_LINK_MS = 10 * 60 * 1_000;
 
 export function reusableConnectionUrl(page: PendingAuthorization | null | undefined, now = Date.now()): string | null {
   return page && now >= page.createdAt && now - page.createdAt < AUTHORIZATION_LINK_MS ? page.url : null;

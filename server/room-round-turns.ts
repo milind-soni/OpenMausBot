@@ -34,16 +34,24 @@ export function turnsPerMemberPatch(body: Record<string, unknown>, room: { dm?: 
   return { turnsPerMember: turns };
 }
 
+export interface RoomRoundProgress {
+  turns: number;
+  pass: number;
+  dispatched: string[];
+}
+
 /**
  * Walks a room message's responders once per turn each member takes. Every pass after the first starts a fresh
  * `spoken` set and hands it to `onPass` before its first responder; the last pass of several is marked final.
  */
-export function* roomRoundPasses<T>(round: readonly T[], turns: number, onPass: (spoken: Set<string>) => void): Generator<T> {
-  for (let pass = 1; pass <= turns; pass++) {
-    if (pass > 1) {
-      const spoken = new Set<string>();
-      if (pass === turns) finalPasses.set(spoken, turns);
-      onPass(spoken);
+export function* roomRoundPasses<T>(round: readonly T[], plan: number | RoomRoundProgress, onPass: (spoken: Set<string>, pass: number) => void): Generator<T> {
+  const turns = typeof plan === "number" ? plan : plan.turns;
+  const resume = typeof plan === "number" ? undefined : plan;
+  for (let pass = resume?.pass ?? 1; pass <= turns; pass++) {
+    if (pass > 1 || resume) {
+      const spoken = new Set<string>(pass === resume?.pass ? resume.dispatched : []);
+      if (pass > 1 && pass === turns) finalPasses.set(spoken, turns);
+      onPass(spoken, pass);
     }
     yield* round;
   }

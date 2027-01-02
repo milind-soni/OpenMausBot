@@ -1,13 +1,47 @@
 import { Info } from "lucide-react";
+import { BackupChooser, modelKey } from "@/components/bot-panel/BackupAis";
 import { openBotSettings } from "@/components/bot-panel/panel-link";
-import { requestAiSwitch, useAiSwitchRow } from "@/lib/ai-switch";
+import { requestAiSwitch, switchRoomAi, useAiSwitchRow, wholeRequest } from "@/lib/ai-switch";
+import { instanceCanRun } from "@/lib/company-models";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
+import { roomThreadQueue } from "@/lib/room-threads";
 import { useLiveTurn } from "@/lib/stop-turn";
+import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { currentTaskBot, type Bot, type Group, type InstanceInfo } from "@/state/store";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
 import type { FirstReplyRescue } from "../../shared/first-reply-rescue";
 
 const pill = "rounded-full border border-hairline/40 px-2.5 py-1 text-[13px] text-ink hover:bg-raised";
+
+/** Switch AI in a room: the menu opens on the row, and a pick changes the AI of the bot that stayed quiet. Only for
+ * whoever may change that bot's model, with another AI to pick and the person's whole message to send again (the server
+ * names it only when a resend reaches no bot that answered it). An AI that needs the bot moved to Ask first is left out:
+ * this menu cannot confirm that. */
+function RoomSwitchAi({ rescue, bot, group }: { rescue: FirstReplyRescue; bot: Bot; group: Group }) {
+  const dispatch = useStoreDispatch(), ownerOrAdmin = useOwnerOrAdmin();
+  const { threadId, turnId, requestMessageId } = rescue;
+  const { instances, askable } = useStoreSelector((state) => ({
+    instances: state.instances,
+    askable: !state.pendingQueued[threadId]?.length && Boolean(wholeRequest(state.forkPanel?.threadId === threadId ? state.forkPanel : group, threadId, requestMessageId)),
+  }), sameFields);
+  const driverOf = (instanceId: string) => instances.find((instance) => instance.instanceId === instanceId)?.driverKind;
+  const needsAsk = (instance: InstanceInfo) => [bot, currentTaskBot(bot)].some((owner) =>
+    modelSwitchNeedsAsk(approvalModeFor(owner), driverOf(owner.modelSelection.instanceId), instance.driverKind));
+  const otherAi = instances.some((instance) => instance.instanceId !== rescue.instanceId && instanceCanRun(instance) && !needsAsk(instance));
+  if (!requestMessageId || !askable || !otherAi || ownerOrAdmin === false) return null;
+  const leftOut = new Set(instances.filter(needsAsk).flatMap((instance) => instance.models.options.map((option) => modelKey(instance.instanceId, option.id))));
+  const waiting = roomThreadQueue(group, threadId).filter((entry) => !entry.assignmentId).map((entry) => entry.botId);
+  return (
+    <BackupChooser main bot={bot} current={bot.modelSelection} exclude={leftOut} className={pill}
+      label={t("chat.rescue.switchAi")} title={t("chat.rescue.switchAiHint", { bot: bot.name })}
+      onPick={(selection) => switchRoomAi({ botId: bot.id, threadId, turnId, requestMessageId, room: { groupId: group.id, askIds: [...new Set([bot.id, ...waiting])] } },
+        bot, selection, (message) => dispatch({ type: "error", message }))}>
+      {t("chat.rescue.switchAi")}
+    </BackupChooser>
+  );
+}
 
 /** A first reply that has not come: who is waiting on which AI, and two ways out. A quiet notice, never an error; it
  * goes once the AI starts answering, and keeps no live buttons once its own turn is no longer the one running.
@@ -45,6 +79,7 @@ export function FirstReplyRescueRow({ rescue, text, at }: { rescue: FirstReplyRe
       </span>
       {live && (
         <span className="flex flex-wrap items-center gap-2">
+          {bot && group && <RoomSwitchAi rescue={rescue} bot={bot} group={group} />}
           {canSwitch && (
             <button type="button" className={pill} title={t("chat.rescue.switchAiHint", { bot: bot?.name ?? "" })} onClick={switchAi}>
               {t("chat.rescue.switchAi")}

@@ -5,9 +5,27 @@
 // regurgitate these blocks into the assistant message stream.
 
 const PREAMBLE_REGEX = /^(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n?/gim;
-const SYSTEM_TAG_BLOCK_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*?<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
-const UNCLOSED_SYSTEM_TAG_REGEX = /(?:(?:The following is a|Notice: This is a)\s*<SYSTEM_(?:MESSAGE|NOTIFICATION)>[^\n]*\n*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>[\s\S]*$/gi;
+/** Opens a leaked block: a preamble sentence with its opener, or an opener alone. */
+const BLOCK_START_REGEX = /(?:(?:The following is a|Notice: This is a)\s*)?<SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
 const ORPHANED_TAG_REGEX = /<\/?SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
+
+const BLOCK_END_REGEX = /<\/SYSTEM_(?:MESSAGE|NOTIFICATION)>/gi;
+
+/** Removes each leaked block, opened at its start in turn. An unclosed opener takes the rest of the text. Every opener
+ * is met once: the text is not re-scanned from each of them. */
+function stripSystemTagBlocks(text: string): string {
+  let out = "", at = 0;
+  for (;;) {
+    BLOCK_START_REGEX.lastIndex = at;
+    const start = BLOCK_START_REGEX.exec(text);
+    if (!start) return out + text.slice(at);
+    const end = start.index + start[0].length;
+    BLOCK_END_REGEX.lastIndex = end;
+    if (!BLOCK_END_REGEX.test(text)) return out + text.slice(at, start.index);
+    out += text.slice(at, start.index);
+    at = BLOCK_END_REGEX.lastIndex;
+  }
+}
 /** A turn digest as the harness writes it (server/digest.ts), or as a model reworded it. "What I did this run: …" is the
  * bot's own prose. */
 const DIGEST_LINE = /^\[What (?:.+? did in an earlier turn|this run did|(?!(?:I|[Ww]e) did )[^:\n]+? did (?:in this turn|this run|in this run|in earlier turns)): /;
@@ -109,16 +127,53 @@ function stripTeammateReports(text: string): string {
   return out.join("");
 }
 
+/** Drops leading and trailing blank lines in linear time while keeping indentation and trailing spaces on content lines. */
+export function trimBlankLines(text: string): string {
+  let start = 0;
+  let lineStart = 0;
+  let found = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9) continue;
+    if (code === 13 || code === 10) {
+      if (code === 13 && text.charCodeAt(i + 1) === 10) i++;
+      lineStart = i + 1;
+      continue;
+    }
+    start = lineStart;
+    found = true;
+    break;
+  }
+  if (!found) return "";
+
+  let end = text.length;
+  let lineEnd = text.length;
+  for (let i = text.length - 1; i >= start; i--) {
+    const code = text.charCodeAt(i);
+    if (code === 32 || code === 9) continue;
+    if (code === 13 || code === 10) {
+      if (code === 10 && i > start && text.charCodeAt(i - 1) === 13) i--;
+      lineEnd = i;
+      continue;
+    }
+    end = lineEnd;
+    break;
+  }
+  return text.slice(start, end);
+}
+
 /** Strips leaked harness system messages and prompt injection preambles from text. */
-export function stripLeakedSystemHarnessMessages(text: string | null | undefined): string {
+export function stripLeakedSystemHarnessMessages(
+  text: string | null | undefined,
+  options?: { preserveIndentation?: boolean },
+): string {
   if (!text || typeof text !== "string") return "";
-  let result = text.replace(SYSTEM_TAG_BLOCK_REGEX, "");
-  result = result.replace(UNCLOSED_SYSTEM_TAG_REGEX, "");
+  let result = stripSystemTagBlocks(text);
   result = result.replace(PREAMBLE_REGEX, "");
   result = result.replace(ORPHANED_TAG_REGEX, "");
   result = stripDigests(result);
   result = stripTeammateReports(result);
-  return result.trim();
+  return options?.preserveIndentation ? trimBlankLines(result) : result.trim();
 }
 
 /** Returns true if the message text consists entirely of leaked system harness messages. */

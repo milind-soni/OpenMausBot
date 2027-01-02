@@ -1,12 +1,15 @@
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { StandaloneRelease } from "./contracts.ts";
-import { enginesBinDir, enginesPrefix, installNpmEngine, npmPackageOf, registerEnginesBinDir, serverInstallFor, standaloneEnginePath } from "./engine-install.ts";
+import { clientInstall, type StandaloneRelease } from "./contracts.ts";
+import { ClaudeDriver } from "./drivers/claude.ts";
+import { CodexDriver } from "./drivers/codex.ts";
+import { enginesBinDir, enginesPrefix, installNpmEngine, npmEnvironment, npmPackageOf, registerEnginesBinDir, runNpm, serverInstallFor, standaloneEnginePath } from "./engine-install.ts";
 import { standaloneEngineDir, standalonePlatformKey } from "./engine-standalone.ts";
-import { augmentedPath, findCliCandidates, registerPathDir, resetPathCacheForTests } from "./env-path.ts";
+import { augmentedPath, findCliCandidates, registerPathDir, resetPathCache, resetPathCacheForTests } from "./env-path.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 import * as procs from "./procs.ts";
 
@@ -31,13 +34,13 @@ else {
   const runs = readFileSync(process.env.FAKE_NPM_LOG, 'utf8').trim().split('\\n').length;
   const broken = mode === 'broken' || (mode === 'broken-once' && runs === 1);
   if (mode !== 'no-bin' && process.platform === 'win32') {
-    writeFileSync(join(prefix, 'fakebin.js'), broken ? "throw new Error('Missing optional dependency fake-engine-platform.');\\n" : "console.log('fixture');\\n");
+    writeFileSync(join(prefix, 'fakebin.js'), (process.env.FAKE_BIN_LOG ? 'require("node:fs").appendFileSync(process.env.FAKE_BIN_LOG, "run\\\\n");\\n' : '') + (broken ? "throw new Error('Missing optional dependency fake-engine-platform.');\\n" : "console.log('fixture');\\n"));
     writeFileSync(join(prefix, 'fakebin.cmd'), '@echo off\\r\\nnode "%~dp0\\\\fakebin.js" %*\\r\\n');
   } else if (mode !== 'no-bin') {
     mkdirSync(join(prefix, 'bin'), { recursive: true });
     writeFileSync(join(prefix, 'bin', 'fakebin'), broken
-      ? '#!/bin/sh\\necho "fakebin.js:1" >&2\\necho "Error: Missing optional dependency fake-engine-platform." >&2\\nexit 1\\n'
-      : '#!/bin/sh\\necho fixture\\n', { mode: 0o755 });
+      ? '#!/bin/sh\\n[ -n "$FAKE_BIN_LOG" ] && echo run >> "$FAKE_BIN_LOG"\\necho "fakebin.js:1" >&2\\necho "Error: Missing optional dependency fake-engine-platform." >&2\\nexit 1\\n'
+      : '#!/bin/sh\\n[ -n "$FAKE_BIN_LOG" ] && echo run >> "$FAKE_BIN_LOG"\\necho fixture\\n', { mode: 0o755 });
   }
   if (mode === 'slow') setTimeout(() => process.exit(0), 300); else process.exit(0);
 }
@@ -102,9 +105,15 @@ describe("npm package detection", () => {
 describe("checking the installed command starts", () => {
   const { ctx, calls } = useFakeNpm();
 
+  const binRuns = () => { try { return readFileSync(join(ctx.scratch, "bin-runs.log"), "utf8").trim().split("\n").filter(Boolean).length; } catch { return 0; } };
+
   it("installs again when npm left a command that does not start", async () => {
     process.env.FAKE_NPM_MODE = "broken-once";
-    await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin" });
+    process.env.FAKE_BIN_LOG = join(ctx.scratch, "bin-runs.log");
+    try {
+      await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin" });
+    } finally { delete process.env.FAKE_BIN_LOG; }
+    expect(binRuns()).toBe(2);
     expect(calls()).toHaveLength(2);
     for (const call of calls()) expect(call.args).toContain("--include=optional");
   });
@@ -115,6 +124,18 @@ describe("checking the installed command starts", () => {
     expect(failure).toContain("`fakebin` does not start: Error: Missing optional dependency fake-engine-platform.");
     expect(failure).toContain("install again from Settings");
     expect(calls()).toHaveLength(2);
+  });
+
+  it("starts neither the command nor a second install once the engine is disabled", async () => {
+    process.env.FAKE_NPM_MODE = "broken-once";
+    process.env.FAKE_BIN_LOG = join(ctx.scratch, "bin-runs.log");
+    let failure: string;
+    try {
+      failure = await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin", stopped: () => true }).then(() => "", (error: Error) => error.message);
+    } finally { delete process.env.FAKE_BIN_LOG; }
+    expect(failure).toContain("was disabled during the install");
+    expect(binRuns()).toBe(0);
+    expect(calls()).toHaveLength(1);
   });
 });
 
@@ -213,9 +234,86 @@ describe("which installer Settings offers", () => {
     expect(serverInstallFor({ command: npm, standalone: elsewhere }, false)).toBeNull();
   });
 
+  it("gives Claude and Codex a terminal command that needs no Node.js, and still installs them from npm when npm is here", () => {
+    for (const [install, npmPackage] of [[ClaudeDriver.install, "@anthropic-ai/claude-code"], [CodexDriver.install, "@openai/codex"]] as const) {
+      expect(Object.keys(install?.command ?? {}).sort()).toEqual(["darwin", "linux", "win32"]);
+      for (const command of Object.values(install?.command ?? {})) expect(command).not.toMatch(/\bnpm\b/);
+      expect(install?.needsNode).toBeUndefined();
+      expect(serverInstallFor(install, false)).toBeNull();
+      expect(serverInstallFor(install, true)).toEqual({ package: npmPackage });
+    }
+  });
+
   it("leaves a managed engine to its own installer", () => {
     expect(serverInstallFor({ standalone: release(standalonePlatformKey()), managed: { label: "Install", downloadBytes: 1 } }, true)).toBeNull();
   });
+});
+
+describe("Node.js on Windows", () => {
+  const install = { command: { linux: "npm install -g fake-engine", win32: "npm install -g fake-engine" }, needsNode: true };
+  const realPlatform = process.platform;
+  let scratch = "";
+  let nodejs = "";
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "omb-node-windows-"));
+    nodejs = join(scratch, "Program Files", "nodejs");
+    mkdirSync(dirname(nodejs));
+    vi.stubEnv("ProgramFiles", dirname(nodejs));
+    vi.stubEnv("APPDATA", join(scratch, "Roaming"));
+    vi.stubEnv("PATH", realPlatform === "win32" ? join(process.env.SystemRoot!, "System32") : join(scratch, "empty"));
+    vi.stubEnv("PATHEXT", ".com;.exe;.bat;.cmd");
+    Object.defineProperty(process, "platform", { value: "win32" });
+    resetPathCacheForTests();
+  });
+  afterEach(async () => {
+    Object.defineProperty(process, "platform", { value: realPlatform });
+    vi.unstubAllEnvs();
+    resetPathCacheForTests();
+    await removeTempDir(scratch);
+  });
+
+  it("is found by the next check when it is installed while the app is open", () => {
+    expect(serverInstallFor(install)).toBeNull();
+    mkdirSync(nodejs);
+    for (const file of ["node.exe", "npm.cmd"]) writeFileSync(join(nodejs, file), "");
+    resetPathCache();
+    expect(serverInstallFor(install)).toEqual({ package: "fake-engine" });
+    expect(findCliCandidates("node")).toEqual([join(nodejs, "node.exe")]);
+  });
+
+  it("stays behind the copy the person's own PATH names", () => {
+    const own = join(scratch, "own");
+    for (const dir of [own, nodejs]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "node.exe"), "");
+    }
+    vi.stubEnv("PATH", own);
+    resetPathCache();
+    expect(findCliCandidates("node")).toEqual([join(own, "node.exe"), join(nodejs, "node.exe")]);
+  });
+
+  it.skipIf(realPlatform !== "win32")("runs the npm in that folder although the app's PATH does not name it", async () => {
+    symlinkSync(dirname(process.execPath), nodejs, "junction");
+    try {
+      resetPathCache();
+      const result = await runNpm(["--version"], npmEnvironment(), scratch, 60_000);
+      expect(result.output.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(result.code).toBe(0);
+    } finally {
+      unlinkSync(nodejs);
+    }
+  });
+
+  it.skipIf(realPlatform !== "win32")("shows an npm command that starts under PowerShell's default policy", () => {
+    const [program] = clientInstall(install)!.command!.win32!.split(" ");
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", `${program} --version`], {
+      env: { ...process.env, PATH: [dirname(process.execPath), join(process.env.SystemRoot!, "System32"), join(process.env.SystemRoot!, "System32", "WindowsPowerShell", "v1.0")].join(delimiter) },
+      encoding: "utf8", timeout: 60_000,
+    });
+    expect(result.stderr).toBe("");
+    expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+  }, 90_000);
 });
 
 describe.skipIf(process.platform === "win32")("app-installed engines on PATH at start-up", () => {

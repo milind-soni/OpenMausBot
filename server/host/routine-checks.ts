@@ -8,13 +8,14 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { writeFileAtomic } from "../atomic.ts";
-import { READ_APPS, SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type ReadApp, type ReadSession } from "../connected-reads.ts";
+import { unresolvedResult } from "../routine-outcomes.ts";
+import { READ_APPS, SourceError, type AppAccounts, type CalendarEvent, type ConnectedReads, type EmailHeader, type MailApp, type ReadApp, type ReadSession } from "../connected-reads.ts";
 import type { Routine, RoutineCheckResult, RoutineChecks, RoutineRun } from "../routines.ts";
 import type { RoutineCheck } from "../../shared/routines.ts";
 import type { CheckHold } from "../routine-check-pacing.ts";
 import type { SleepReads } from "../routine-due.ts";
 import {
-  clashes, emailSince, fingerprint, keepNewest, LOOKAHEAD_MS, mergeMeetings, nextMeetingDue, planMail, planMeetings, pruneMeetings, type MeetingRecord,
+  clashes, emailSince, fingerprint, keepNewest, LOOKAHEAD_MS, mailToRead, mergeMeetings, nextMeetingDue, planMail, planMeetings, pruneMeetings, type MeetingRecord,
 } from "./check-plan.ts";
 import { checkedPrompt, watchPrompt, type CheckItems } from "./check-prompts.ts";
 import type { InboxTriage } from "./inbox-triage.ts";
@@ -23,6 +24,8 @@ const MINUTE = 60_000;
 const CHECK_MS = 15 * MINUTE;
 const MAX_JUDGED = 1_000;
 const MAIL_READ_LIMIT = 100;
+/** Reads on at most, for what a bot let go of below what was settled before. */
+const MAIL_READS_BACK = 10;
 /** A run that took items and was never heard of again gives them back after this long. */
 const PENDING_MS = 3 * 60 * MINUTE;
 /** A read that keeps failing is tried again after 15 minutes doubled each time, at most 2 hours. */
@@ -40,6 +43,8 @@ const id = z.string().min(1).max(512);
 const accountId = z.string().min(1).max(128);
 /** A connected account per app, by id. */
 const accountsSchema = z.object({ gmail: accountId.optional(), outlook: accountId.optional(), googlecalendar: accountId.optional() });
+/** Per app, up to when its mail is settled, where a bot that watches the account has yet to tell some from before the cursor. */
+const handedSchema = z.object({ gmail: at.optional(), outlook: at.optional() });
 const pendingSchema = z.object({
   at,
   mailCursor: at.optional(), mail: z.array(id).max(200), prep: z.array(id).max(50), runsCursor: at.optional(),
@@ -67,6 +72,7 @@ const routineStateSchema = z.object({
   /** Of those, the ones the last reads named, in an app with another account; an app with one names none. */
   named: accountsSchema.optional(),
   pending: z.record(id, pendingSchema).optional(),
+  handed: handedSchema.optional(),
   failures: z.object({ gmail: failureSchema.optional(), outlook: failureSchema.optional(), googlecalendar: failureSchema.optional() }).optional(),
 });
 const fileSchema = z.object({ version: z.literal(1), routines: z.record(id, routineStateSchema) });
@@ -100,9 +106,11 @@ export interface CheckReport {
   session?: ReadSession;
 }
 
-/** One app's connected accounts here: the active ones newest first, every one in any state, and the bot's own limit. */
-export interface AccountsHere { active: readonly string[]; listed: readonly string[]; allowed?: readonly string[]; aliases?: Readonly<Record<string, string>> }
+/** One app's connected accounts here: the active ones newest first, every one in any state, those of them that are signed
+ * out, those of these that are known to have worked, and the bot's own limit. */
+export interface AccountsHere { active: readonly string[]; listed: readonly string[]; signedOut?: readonly string[]; worked?: readonly string[]; allowed?: readonly string[]; aliases?: Readonly<Record<string, string>> }
 const NO_ACCOUNTS: AccountsHere = { active: [], listed: [] };
+const mayUse = (here: AccountsHere, accounts: readonly string[]): readonly string[] => (here.allowed ? accounts.filter((one) => here.allowed!.includes(one)) : accounts);
 /** One read of the connected apps list: whether each read app is connected, or "pending" while it is being connected and
  * cannot be read yet, and the accounts each has, as a bot may use them. */
 export interface ConnectedLook { apps: Partial<Record<ReadApp, boolean | "pending">>; accounts(botId: string): Partial<Record<ReadApp, AccountsHere>> }
@@ -115,10 +123,31 @@ export interface ConnectedLook { apps: Partial<Record<ReadApp, boolean | "pendin
  * account a run could name instead, so the run is held to this one. */
 export function pickAccount(here: AccountsHere | null, chosen: string | undefined, last: string | undefined): { id: string; strict: boolean } | "refused" | undefined {
   if (!here) return chosen !== undefined ? { id: chosen, strict: true } : last !== undefined ? { id: last, strict: true } : undefined;
-  const usable = here.allowed ? here.active.filter((one) => here.allowed!.includes(one)) : here.active;
+  const usable = mayUse(here, here.active);
   if (chosen !== undefined && here.listed.includes(chosen)) return usable.includes(chosen) ? { id: chosen, strict: true } : "refused";
   const id = (last !== undefined && usable.includes(last) ? last : usable[0]) ?? here.allowed?.[0];
   return id === undefined ? undefined : { id, strict: usable.length > 1 || here.allowed !== undefined };
+}
+
+/** The apps that serve each check: one of them is enough. */
+const SERVED_BY: ReadonlyArray<readonly [RoutineCheck, readonly ReadApp[]]> = [["calendar", ["googlecalendar"]], ["mail", ["gmail", "outlook"]]];
+
+/** The apps a routine's checks can't read because the person is signed out of them: the account the routine is set to read;
+ * the one it read last, while its bot may read no other; or, where no app serves a check, each of its apps that is signed
+ * out. An app that was never connected, or is being connected now, is not among them. */
+function signedOutReads(routine: Pick<Routine, "botId" | "checks" | "accounts">, look: ConnectedLook, last: AppAccounts, mayRead: (app: ReadApp) => boolean): ReadTrouble[] {
+  const accounts = look.accounts(routine.botId);
+  return SERVED_BY.filter(([check]) => routine.checks?.includes(check)).flatMap(([, apps]) => {
+    const found = apps.filter(mayRead).map((app) => {
+      const here = accounts[app] ?? NO_ACCOUNTS, chosen = here.listed.find((one) => one === routine.accounts?.[app]);
+      const needs = chosen !== undefined ? [chosen] : mayUse(here, here.active).length ? [] : mayUse(here, here.listed);
+      const out = look.apps[app] === "pending" ? [] : needs.filter((one) => here.signedOut?.includes(one));
+      return { app, chosen, out: out.some((one) => here.worked?.includes(one)), own: out.some((one) => one === chosen || one === last[app]), serves: Boolean(look.apps[app]) && !out.length };
+    });
+    const own = found.filter((one) => one.own);
+    return (own.length || found.some((one) => one.serves) ? own : found.filter((one) => one.out))
+      .map(({ app, chosen }) => ({ app, signedOut: true, ended: true as const, ...(chosen !== undefined ? { chosen: true } : {}) }));
+  });
 }
 
 export interface RoutineChecksDeps {
@@ -145,6 +174,12 @@ export interface RoutineChecksDeps {
   connectionChanges?(): number;
   /** When this process last started a connection of its own; null when it has not. */
   connectionStartedAt?(): number | null;
+  /** Since when a bot tells this account's new mail itself (Infinity: none does now), and up to when none is left for one to tell; null: nothing is. */
+  watched?(app: MailApp, accountId: string): { since: number; done: number } | null;
+  /** Whether a bot that watches or follows took this email, also under another id its account had before it was connected again. */
+  takenByWatch?(app: MailApp, id: string): boolean;
+  /** Gives a bot the answers in the conversations it follows, before this sorts them: `takenByWatch` says which it took. */
+  toFollower?(app: MailApp, accountId: string, emails: readonly EmailHeader[]): void;
   /** When this Cloud home last woke from a sleep; null when it has not, or never sleeps. */
   sleptUntil?(): number | null;
 }
@@ -155,7 +190,7 @@ const addressOf = (from: string): string => (/<([^<>\s]+)>/.exec(from)?.[1] ?? f
 
 /** A read that failed; `severalAccounts` when it named one of the app's several connected accounts, `chosen` when the
  * account the routine was set to read can't be read here. */
-export interface ReadTrouble { app: ReadApp; signedOut: boolean; severalAccounts?: boolean; chosen?: boolean }
+export interface ReadTrouble { app: ReadApp; signedOut: boolean; severalAccounts?: boolean; chosen?: boolean; ended?: true }
 /** Why an account a routine was set to read is not read: reconnecting it, or letting the bot use it, fixes that. */
 const CHOSEN_UNREADABLE = "the account this routine reads is not connected here, or its bot may not use it";
 
@@ -175,7 +210,13 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   /** The run with this key may write a draft answering this thread, to this address, once. */
   mayDraft(key: string, threadId: string, to: string | undefined): boolean;
   drafted(key: string, threadId: string): void;
-  /** The emails and meetings a run was handed, while it holds them. */
+  /** What this routine's checks did with this email: "settled", or "held" by a run whose answer may still not come. */
+  has(routineId: string, id: string): "settled" | "held" | undefined;
+  /** The account this routine's checks last read this app as. */
+  readAs(routineId: string, app: ReadApp): string | undefined;
+  /** The person signed in to an app again, which made account `to` of it: what was read, or is held by a run, as `from` goes on as that one. */
+  accountReplaced(app: ReadApp, from: string, to: string): void;
+  /** The emails and meetings a run was handed, while it holds them, without the emails a bot took meanwhile. */
   items(key: string): { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> } | null;
   pendingKeys(): string[];
   forget(routineId: string): void;
@@ -202,17 +243,26 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn(`checks: ${file} is unreadable; starting fresh`);
   }
   /** The headers and events a pending run was handed, while this process holds them: the state keeps only their ids. */
-  const handed = new Map<string, { mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }> }>();
+  const handed = new Map<string, {
+    mail: EmailHeader[]; prep: Array<{ key: string; event: CalendarEvent }>;
+    /** Without what a bot took meanwhile. */
+    ours(emails: readonly EmailHeader[]): EmailHeader[];
+    /** The cursor moved past this check: what a bot has yet to tell is read again. */
+    keepBack(): void;
+  }>();
   const changes = (): number => deps.connectionChanges?.() ?? 0;
   /** The last look at the connected apps, when it began, and the connection changes counted before it did. */
   let lookedUp: (ConnectedLook & { at: number; changes: number }) | undefined;
   /** The apps each routine's own last look settled as connected or not; none after a look that failed. */
   const lookedFor = new Map<string, ReadApp[]>();
 
+  let unsaved = false;
   const save = (): void => {
     try {
       writeFileAtomic(file, `${JSON.stringify(state)}\n`, { mode: 0o600 });
+      unsaved = false;
     } catch (error) {
+      unsaved = true;
       console.warn(`checks: could not save ${file}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
@@ -236,15 +286,19 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   }
 
   function commit(key: string): void {
-    const owner = ownerOf(key);
+    const owner = ownerOf(key), given = handed.get(key);
     handed.delete(key);
     if (!owner) return;
     const [routineId, pending] = owner;
     const entry = of(routineId);
     if (pending.replies.length) deps.sorted?.(routineId, pending.replies.length);
-    if (pending.mailCursor !== undefined) entry.mailCursor = Math.max(entry.mailCursor ?? 0, pending.mailCursor);
+    const ours = given?.ours(given.mail), taken = new Set(given?.mail.filter((email) => !ours!.includes(email)).map((email) => email.id));
+    if (pending.mailCursor !== undefined) {
+      entry.mailCursor = Math.max(entry.mailCursor ?? 0, pending.mailCursor);
+      given?.keepBack();
+    }
     if (pending.runsCursor !== undefined) entry.runsCursor = Math.max(entry.runsCursor ?? 0, pending.runsCursor);
-    entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...pending.mail])], MAX_JUDGED);
+    entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...pending.mail.filter((one) => !taken.has(one))])], MAX_JUDGED);
     for (const meeting of pending.prep) {
       const record = entry.meetings?.[meeting];
       if (!record) continue;
@@ -268,7 +322,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const failure = entry.failures?.[app];
     return failure !== undefined && now() < failure.lastAt + Math.min(READ_RETRY_MAX_MS, READ_RETRY_MS * 2 ** (failure.count - 1));
   };
-  const succeeded = (entry: RoutineState, app: ReadApp): void => {
+  const clearFailures = (entry: RoutineState, app: ReadApp): void => {
     if (entry.failures?.[app]) delete entry.failures[app];
   };
 
@@ -298,7 +352,8 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const at = now();
     for (const [key, pending] of Object.entries(entry.pending ?? {})) {
       const run = deps.runs().find((candidate) => candidate.checkKey === key);
-      if ((run && !ACTIVE.has(run.status)) || (!run && at - pending.at > PENDING_MS)) release(key);
+      if (unresolvedResult(run?.businessResult)) commit(key);
+      else if ((run && !ACTIVE.has(run.status)) || (!run && at - pending.at > PENDING_MS)) release(key);
     }
     // The first check fixes where mail is watched from, so mail a failed read or run gave back is read again.
     if (checks.includes("mail")) entry.mailCursor ??= emailSince({ now: at });
@@ -312,7 +367,10 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     const items: CheckItems = { mail: [], prep: [], runs: [] };
     const pending: Omit<Pending, "at"> = { mail: [], prep: [], replies: [] };
     const held = new Set(Object.values(entry.pending ?? {}).flatMap((one) => [...one.mail, ...one.prep]));
+    // Mail a run held when this check began keeps the cursor back, so a failed run's mail is read again.
+    const heldMail = Object.values(entry.pending ?? {}).some((one) => one.mail.length > 0);
     let wakeAt: number | undefined;
+    let ours = (emails: readonly EmailHeader[]): EmailHeader[] => [...emails], keepBack = (): void => {};
     const look = checks.includes("calendar") || checks.includes("mail") ? await lookFor(routine, context.manual, at) : null;
     const apps = look?.apps ?? null;
     // Each app reads one account, the same one tick after tick: the routine's choice, else the one read last.
@@ -350,11 +408,14 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     // An only account is named too, so one connected while the read waits can't take its place.
     const session = deps.reads.session(routine.botId, only.gmail === undefined ? named : { gmail: only.gmail, ...named }, look ? only : undefined);
     report.session = session;
+    if (look) trouble.push(...signedOutReads(routine, look, entry.accounts ?? {}, (app) => deps.mayRead(routine.botId, app)));
+    for (const { app } of trouble) clearFailures(entry, app);
     const mayCheck = (app: ReadApp): boolean => apps?.[app] === true && deps.mayRead(routine.botId, app) && (context.manual || !readsBackOff(entry, app));
+    const inTrouble = (app: ReadApp): boolean => trouble.some((one) => one.app === app);
     for (const app of refused) {
-      if (checksApp(routine, app) && mayCheck(app)) trouble.push(failed(entry, app, new SourceError(app, CHOSEN_UNREADABLE), true));
+      if (checksApp(routine, app) && mayCheck(app) && !inTrouble(app)) trouble.push(failed(entry, app, new SourceError(app, CHOSEN_UNREADABLE), true));
     }
-    const readable = (app: ReadApp): boolean => mayCheck(app) && !refused.has(app) && !trouble.some((one) => one.app === app);
+    const readable = (app: ReadApp): boolean => mayCheck(app) && !refused.has(app) && !inTrouble(app);
     // The person's own address is the Gmail account's: another account in use reads it again.
     let checkAddress = entry.address;
     if (readable("gmail") && (checkAddress === undefined || entry.addressAccount !== picked.gmail)) {
@@ -371,7 +432,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     if (checks.includes("calendar") && readable("googlecalendar")) {
       try {
         const meetings = mergeMeetings(await session.events(at - 60 * MINUTE, at + LOOKAHEAD_MS), checkAddress);
-        succeeded(entry, "googlecalendar");
+        clearFailures(entry, "googlecalendar");
         used("googlecalendar");
         read.push("calendar");
         entry.meetings = pruneMeetings(entry.meetings ?? {}, at);
@@ -405,20 +466,67 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     }
 
     if (checks.includes("mail")) {
-      const readGmail = readable("gmail");
-      const readOutlook = readable("outlook") && typeof session.outlookEmails === "function";
+      // The brief leaves the mail a bot watches to that bot. A routine the person made for their mail reads it all the same.
+      const leftToBot = new Set<ReadApp>();
+      const ended = (app: ReadApp) => trouble.some((one) => one.ended && one.app === app);
+      for (const app of ["gmail", "outlook"] as const) if (ended(app)) entry.handed = { ...entry.handed, [app]: entry.handed?.[app] ?? entry.mailCursor };
+      const accountOf = (app: MailApp) => (brief ? picked[app] : undefined);
+      // The cursor never passes mail a bot has yet to tell, whatever becomes of its watch while the check reads and sorts.
+      const untold: NonNullable<RoutineState["handed"]> = {};
+      const watchedNow = (app: MailApp) => {
+        const account = accountOf(app), watched = account === undefined ? null : deps.watched?.(app, account) ?? null;
+        if (watched && watched.done < at) untold[app] = Math.min(untold[app] ?? at, watched.done);
+        return watched;
+      };
+      ours = (emails) => {
+        if (readGmail) watchedNow("gmail");
+        if (readOutlook) watchedNow("outlook");
+        return emails.filter(({ app = "gmail", id }) => accountOf(app) === undefined || !deps.takenByWatch?.(app, id));
+      };
+      const partOf = (app: MailApp) => {
+        const watched = watchedNow(app);
+        const part = mailToRead({ now: at, emailCursor: entry.mailCursor, handed: entry.handed?.[app], watchedSince: watched?.since });
+        if (part || !watched) return part;
+        leftToBot.add(app);
+        entry.handed = { ...entry.handed, [app]: watched.done };
+        return null;
+      };
+      const gmailPart = readable("gmail") ? partOf("gmail") : null;
+      const outlookPart = readable("outlook") && typeof session.outlookEmails === "function" ? partOf("outlook") : null;
+      const readGmail = gmailPart !== null, readOutlook = outlookPart !== null;
+      keepBack = () => {
+        if (!entry.handed && !Object.keys(untold).length) return;
+        for (const app of [...(readGmail ? ["gmail" as const] : []), ...(readOutlook ? ["outlook" as const] : [])]) {
+          // A later check that got further kept back what was a bot's then.
+          const least = Math.min(untold[app] ?? Infinity, entry.mailCursor! > at ? entry.handed?.[app] ?? Infinity : Infinity);
+          entry.handed = { ...entry.handed, [app]: least === Infinity ? undefined : least };
+        }
+      };
+      /** Where a bot had yet to tell some, the mail since then may be more than one read takes. Below what was settled
+       * before, only that is left: nothing while the bot still has it, and else all of it is read, once. */
+      const readBack = async (app: MailApp, since: number, read: (until?: number) => Promise<{ emails: EmailHeader[]; more: boolean }>) => {
+        let { emails, more } = await read(), until = Infinity;
+        const settled = entry.handed?.[app] === undefined ? -Infinity : entry.mailCursor!;
+        for (let reads = 0; more && reads < MAIL_READS_BACK && Math.min(...emails.map((email) => email.at)) <= settled; reads += 1) {
+          if ((untold[app] ?? Infinity) <= since) return { emails, more: false };
+          until = Math.min(until - 1_000, ...emails.map((email) => email.at));
+          const older = await read(until);
+          emails = [...emails, ...older.emails];
+          more = older.more;
+        }
+        return { emails, more };
+      };
       if (readGmail || readOutlook) {
-        const since = emailSince({ now: at, emailCursor: entry.mailCursor });
         const found: EmailHeader[] = [];
         let more = false;
         let mailRead = false;
-        let mailFailed = false;
-        if (readGmail) {
+        let mailFailed = trouble.some((one) => one.app !== "googlecalendar" && !one.ended);
+        if (gmailPart) {
           try {
-            const gmail = await session.emails(since, MAIL_READ_LIMIT);
-            succeeded(entry, "gmail");
+            const gmail = await readBack("gmail", gmailPart.since, (until) => session.emails(gmailPart.since, MAIL_READ_LIMIT, until));
+            clearFailures(entry, "gmail");
             used("gmail");
-            found.push(...gmail.emails);
+            found.push(...gmail.emails.filter((email) => email.at < gmailPart.until));
             more = more || gmail.more;
             mailRead = true;
           } catch (error) {
@@ -426,58 +534,63 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
             mailFailed = true;
           }
         }
-        if (readOutlook) {
+        if (outlookPart) {
           try {
-            const outlook = await session.outlookEmails!(since, MAIL_READ_LIMIT);
-            succeeded(entry, "outlook");
+            const outlook = await readBack("outlook", outlookPart.since, (until) => session.outlookEmails!(outlookPart.since, MAIL_READ_LIMIT, until));
+            clearFailures(entry, "outlook");
             used("outlook");
-            found.push(...outlook);
-            more = more || outlook.length >= MAIL_READ_LIMIT;
+            found.push(...outlook.emails.filter((email) => email.at < outlookPart.until));
+            more = more || outlook.more;
             mailRead = true;
           } catch (error) {
             trouble.push(failed(entry, "outlook", error));
             mailFailed = true;
           }
         }
-        const skippedMail = (apps?.gmail === true && deps.mayRead(routine.botId, "gmail") && !readGmail)
-          || (apps?.outlook === true && deps.mayRead(routine.botId, "outlook") && typeof session.outlookEmails === "function" && !readOutlook);
+        const skippedMail = (apps?.gmail === true && deps.mayRead(routine.botId, "gmail") && !readGmail && !leftToBot.has("gmail") && !ended("gmail"))
+          || (apps?.outlook === true && deps.mayRead(routine.botId, "outlook") && typeof session.outlookEmails === "function" && !readOutlook && !leftToBot.has("outlook") && !ended("outlook"));
         if (mailRead) {
           read.push("mail");
-          const emails = [...new Map(found.map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
           const judged = new Set([...(entry.judged ?? []), ...held]);
+          for (const app of ["gmail", "outlook"] as const) {
+            const account = accountOf(app);
+            if (account !== undefined) deps.toFollower?.(app, account, found.filter((email) => (email.app ?? "gmail") === app && !judged.has(email.id)));
+          }
+          const emails = [...new Map(ours(found).map((email) => [email.id, email])).values()].sort((a, b) => b.at - a.at);
           const plan = planMail({ now: at, emails, judged });
           const waiting = plan.waiting.length;
-          const advanced = waiting || more || mailFailed || skippedMail ? undefined : at;
+          const advanced = waiting || more || mailFailed || skippedMail || heldMail ? undefined : at;
           const helpers = brief && deps.inbox?.ready() === true;
           if (helpers) report.helpersSort = true;
           const sorting = helpers && plan.batch.length ? await deps.inbox!.triage(plan.batch, deps.dismissedFrom()) : null;
-          const unsorted = sorting ? plan.batch.filter((email) => sorting.unsorted.includes(email.id)) : plan.batch;
+          const batch = ours(plan.batch), quiet = ours(plan.quiet);
+          const unsorted = sorting ? batch.filter((email) => sorting.unsorted.includes(email.id)) : batch;
           if (sorting) {
             report.picked = sorting.picks.flatMap((pick) => {
-              const email = plan.batch.find((one) => one.id === pick.id);
+              const email = batch.find((one) => one.id === pick.id);
               return email ? [{ email, why: pick.why, ...(pick.whyText ? { whyText: pick.whyText } : {}), needsReply: pick.needsReply }] : [];
             });
-            const sorted = plan.batch.filter((email) => !unsorted.includes(email));
-            entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id), ...plan.quiet.map((email) => email.id)])], MAX_JUDGED);
+            const sorted = batch.filter((email) => !unsorted.includes(email));
+            entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id), ...quiet.map((email) => email.id)])], MAX_JUDGED);
             if (sorted.length) deps.sorted?.(routine.id, sorted.length);
-            // Mail an earlier run still holds keeps the cursor back, so a failed run's mail is read again.
-            const heldMail = Object.values(entry.pending ?? {}).some((one) => one.mail.length > 0);
-            if (advanced !== undefined && !heldMail && !unsorted.length) entry.mailCursor = advanced;
+            if (advanced !== undefined && !unsorted.length) entry.mailCursor = advanced;
           }
           if (helpers && unsorted.length && !aiAllowed) {
             if (!context.hold) unjudged = true;
           } else if (unsorted.length && aiAllowed) {
             items.mail = unsorted;
-            pending.mail = [...unsorted.map((email) => email.id), ...plan.quiet.map((email) => email.id)];
+            pending.mail = [...unsorted.map((email) => email.id), ...quiet.map((email) => email.id)];
             // The only draft a fenced run may write is a Gmail one, so an Outlook email gets no reply slot.
             pending.replies = unsorted.filter((email) => email.app !== "outlook").map((email) => ({ threadId: email.threadId, to: addressOf(email.from) }));
             if (advanced !== undefined) pending.mailCursor = advanced;
           } else if (!sorting) {
-            if (plan.batch.length && !context.hold) report.unfenced = true;
-            const sorted = plan.batch.length && context.hold ? [] : [...plan.batch, ...plan.quiet];
+            if (batch.length && !context.hold) report.unfenced = true;
+            const sorted = batch.length && context.hold ? [] : [...batch, ...quiet];
             entry.judged = keepNewest([...new Set([...(entry.judged ?? []), ...sorted.map((email) => email.id)])], MAX_JUDGED);
-            if (advanced !== undefined && !(plan.batch.length && context.hold)) entry.mailCursor = advanced;
+            if (advanced !== undefined && !(batch.length && context.hold)) entry.mailCursor = advanced;
           }
+          // All of it is settled up to now, but what a bot has yet to tell.
+          if (advanced !== undefined && entry.mailCursor === advanced) keepBack();
           if (brief && (waiting || more)) report.waiting = more ? true : waiting;
         }
       }
@@ -503,7 +616,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
     if (work > 0) {
       const key = `chk-${randomUUID()}`;
       entry.pending = { ...entry.pending, [key]: { at, ...pending, ...(Object.keys(runAccounts).length ? { accounts: runAccounts } : {}), ...(Object.keys(runAliases).length ? { aliases: runAliases } : {}), ...(checkAddress ? { address: checkAddress } : {}) } };
-      handed.set(key, { mail: items.mail, prep: items.prep.map(({ key: meeting, event }) => ({ key: meeting, event })) });
+      handed.set(key, { mail: items.mail, prep: items.prep.map(({ key: meeting, event }) => ({ key: meeting, event })), ours, keepBack });
       run = {
         key,
         prompt: brief
@@ -520,6 +633,7 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
   function settled(run: RoutineRun): void {
     const key = run.checkKey;
     if (!key || !ownerOf(key)) return;
+    if (unresolvedResult(run.businessResult)) { commit(key); return; }
     if (run.status !== "completed") release(key);
     else if (run.deliver !== "brief") commit(key);
   }
@@ -549,7 +663,30 @@ export function createRoutineChecks(deps: RoutineChecksDeps): RoutineChecks & {
       pending.drafted = [...new Set([...(pending.drafted ?? []), threadId])];
       save();
     },
-    items: (key) => handed.get(key) ?? null,
+    has: (routineId, id) => {
+      const entry = state.routines[routineId];
+      if (entry?.judged?.includes(id)) return "settled";
+      return Object.values(entry?.pending ?? {}).some((one) => one.mail.includes(id)) ? "held" : undefined;
+    },
+    readAs: (routineId, app) => state.routines[routineId]?.accounts?.[app],
+    accountReplaced(app, from, to) {
+      lookedUp = undefined;
+      let changed = false;
+      for (const entry of Object.values(state.routines)) {
+        for (const accounts of [entry.accounts, entry.named, ...Object.values(entry.pending ?? {}).map((one) => one.accounts)]) {
+          if (accounts?.[app] !== from) continue;
+          accounts[app] = to;
+          clearFailures(entry, app);
+          changed = true;
+        }
+      }
+      if (changed || unsaved) save();
+      if (unsaved) throw new Error("the checks' new account is not saved");
+    },
+    items(key) {
+      const given = handed.get(key);
+      return given ? { mail: given.ours(given.mail), prep: given.prep } : null;
+    },
     accountsOf: (key) => ownerOf(key)?.[1].accounts ?? null,
     aliasesOf: (key) => ownerOf(key)?.[1].aliases ?? null,
     inUse: (routineId) => ({ ...state.routines[routineId]?.named }),

@@ -4,6 +4,7 @@ import type { AskQuestion } from "./ask-question.ts";
 import type { ServerText, ServerTextParams } from "./server-text.ts";
 import type { LiveStep, TurnProgressFields } from "./turn-progress.ts";
 import type { SubagentEntry, SubagentUsage } from "./subagents.ts";
+import type { WireToolDiff } from "./wire-tool.ts";
 export type { SubagentRecord } from "./subagents.ts";
 
 export type DriverKind = string;
@@ -78,6 +79,8 @@ export type RuntimeEvent = RuntimeEventBase &
       }
     | {
         type: "turn.completed";
+        /** The model used for the final request after an in-session escalation. */
+        escalatedModel?: string;
         ok: boolean;
         stopReason?: string | null;
         /** With stopReason "auth_required": the driver proves the prompt never reached the model, so sending it
@@ -140,6 +143,8 @@ export type RuntimeEvent = RuntimeEventBase &
         input?: string;
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
+        /** Bounded pre-edit unified diff captured for file-editing tool calls. */
+        diff?: WireToolDiff;
       }
     | {
         type: "item.updated";
@@ -153,6 +158,8 @@ export type RuntimeEvent = RuntimeEventBase &
         input?: string;
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
+        /** Bounded pre-edit unified diff captured for file-editing tool calls. */
+        diff?: WireToolDiff;
       }
     /** Output a running call printed, as its engine streams it: a chunk to append, or with `whole` all of it so far.
      * Live only: the bus folds it into the status line's `tail` and never logs or forwards it. */
@@ -160,7 +167,7 @@ export type RuntimeEvent = RuntimeEventBase &
     /** What the engine is doing right now (a tool call being written or run), for the chat's status line. Live only:
      * the bus coalesces it and never writes it to the event log; nothing stores it. */
     | Omit<TurnProgressFields, "itemId">
-    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string }
+    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string; resultReceipt?: import("./wire-tool.ts").ToolResultReceipt }
     | { type: "item.completed"; itemType: "assistant_text"; text: string }
     /** Provider-generated raster bytes, folded into the private attachment
      * store and never forwarded to renderer SSE. `fromTool`: a tool's result
@@ -206,6 +213,9 @@ export type RuntimeEvent = RuntimeEventBase &
         /** The files a read tool's ask reads (absolute): a request that reads only the bot's own files is answered
          * without the person. Like `command`, never broadcast. */
         reads?: string[];
+        /** The configured MCP server and the tool this asks about, when the driver knows both apart from the display
+         * text. `tool` may then be the bare tool name. */
+        mcpTool?: { server: string; tool: string };
         choices?: string[];
         /** A provider's structured ask (Claude's AskUserQuestion): the whole
          * set of questions, each with its own options, so the card can offer
@@ -258,9 +268,10 @@ export type RuntimeEvent = RuntimeEventBase &
         reasoning?: number;
       }
     // `setup`: fixed by installing or configuring something, not by retrying.
+    // `accountRefused` (with `setup`): the AI is signed in, and refused the account: its plan, its credits or a policy.
     // `terminal`: the complete turn failed, not a transient error.
     // `claudeUpdate`: this Claude Code is too old for the model.
-    // `trialCredit`: the trial's Claude credit refused the call.
+    // `trialCredit`: the Cloud's Claude credit, a trial's or a plan's, refused the call.
     // `stalled`: the engine went silent and the turn was stopped as stuck.
     // `limitResetsAt`: epoch ms when the usage limit refusing this account resets, when the engine says.
     // `limit`: a usage limit refused this turn: the account's on this engine ("engine"), one model's own window
@@ -270,12 +281,15 @@ export type RuntimeEvent = RuntimeEventBase &
     // `refusedAfterReply` (with `partial`): every failed call was refused by the turn's own gate (the safety floor, or
     // the person's no on a card) and the reply was sent beside it, so none ran; such a run completes, partly done,
     // and keeps the failed step in its error line.
-    | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
+    | { type: "runtime.error"; message: string; partial?: boolean; refusedAfterReply?: boolean; setup?: boolean; accountRefused?: true; terminal?: boolean; claudeUpdate?: boolean; trialCredit?: "used_up" | "ended" | "paused" | "too_low";
         stalled?: boolean; limitResetsAt?: number; limit?: "engine" | "model" | "credits"; limitModels?: string[];
         /** the model never received this turn's prompt */
         unsent?: true;
         /** `message` as a `chat.notice.*` key and params, when it is one of the server's fixed sentences. */
-        text?: ServerText }
+        text?: ServerText;
+        /** What notifications and a Cloud's rows say in place of `message`, when that is the vendor's own words: they
+         * can name the account. */
+        shared?: { message: string; text: ServerText } }
     /** Something the person should know that did not fail the turn — for
      * example, a saved model the engine no longer offers was replaced. */
     | { type: "runtime.notice"; message: string; text?: ServerText }

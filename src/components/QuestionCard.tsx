@@ -3,6 +3,9 @@
 import { useTeamShell } from "@/lib/team-shell";
 import { useStoreDispatch } from "@/state/store-select";
 import { useMemo, useState } from "react";
+import { useKeptAnswer } from "@/hooks/use-kept-answer";
+import { decidedByBot, questionWaits } from "@/lib/question-card";
+import { maySecretAnswer } from "@/lib/secret-answer";
 import { Check } from "lucide-react";
 import { type Message } from "@/state/store";
 import { cn } from "@/lib/cn";
@@ -41,7 +44,13 @@ interface Draft {
   custom: string;
 }
 
+interface Answers {
+  drafts: Record<number, Draft>;
+  active: number;
+}
+
 const EMPTY: Draft = { picked: [], custom: "" };
+const NOTHING: Answers = { drafts: {}, active: 0 };
 const TITLE_MAX = 160;
 
 /** The questions a card asks: a provider's structured set, or one question with the card's own choices. */
@@ -59,6 +68,14 @@ export function answersInOneTap(questions: readonly AskQuestion[]): boolean {
 function answersOf(draft: Draft): string[] {
   const custom = draft.custom.trim();
   return custom ? [...draft.picked, custom] : draft.picked;
+}
+
+function withoutSecrets({ drafts, active }: Answers, questions: readonly AskQuestion[], card: Message["card"]): Answers {
+  const safe = Object.entries(drafts).map(([index, draft]) => {
+    const question = questions[Number(index)];
+    return [index, question && maySecretAnswer(question, card, draft.custom) ? { ...draft, custom: "" } : draft] as const;
+  });
+  return { drafts: Object.fromEntries(safe), active };
 }
 
 function tabLabel(question: AskQuestion, index: number): string {
@@ -103,14 +120,15 @@ export function QuestionCard({
   const origin = useInboxOrigin(message), primary = useAskPrimary(asker?.color), paused = useAskerPaused(threadId, asker), team = useTeamShell();
   const card = message.card;
   const questions = useMemo(() => (card ? cardQuestions(card) : []), [card]);
-  const [drafts, setDrafts] = useState<Record<number, Draft>>({});
-  const [active, setActive] = useState(0);
+  const [{ drafts, active }, setAnswers] = useKeptAnswer(threadId, card, "card", NOTHING, (answers) => withoutSecrets(answers, questions, card));
+  const setDrafts = (next: Record<number, Draft>) => setAnswers((now) => ({ ...now, drafts: next }));
+  const setActive = (index: number) => setAnswers((now) => ({ ...now, active: index }));
   const [sent, setSent] = useState<{ answer: string; label?: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null), answerFailed = useAnswerFailed();
 
   if (!card?.requestId || !questions.length) return null;
   if (decidedByBot(card)) return <DecidedQuestion threadId={threadId} asker={asker} card={card} questions={questions} />;
-  if (card.answered || card.expired || card.stopped) return <SettledQuestion card={card} questions={questions} />;
+  if (!questionWaits(card)) return <SettledQuestion card={card} questions={questions} />;
 
   const currentIndex = Math.min(active, questions.length - 1);
   const current = questions[currentIndex]!;
@@ -127,13 +145,17 @@ export function QuestionCard({
   // An MCP form card names the server that asks and why; a native question already says that in its question.
   const subtitle = card.tool?.startsWith("mcp") === true && card.subtitle && card.subtitle !== questions[0]!.question && card.subtitle !== title ? card.subtitle : undefined;
   const update = (index: number, next: Partial<Draft>) =>
-    setDrafts((previous) => ({ ...previous, [index]: { ...(previous[index] ?? EMPTY), ...next } }));
+    setAnswers((now) => ({ ...now, drafts: { ...now.drafts, [index]: { ...(now.drafts[index] ?? EMPTY), ...next } } }));
 
   function send(final: Record<number, Draft>, label?: string) {
     if (sending || !card?.requestId) return;
     const answers = questions.map((_, index) => answersOf(final[index] ?? EMPTY));
     if (questions.some((question, index) => !question.optional && !answers[index]!.length)) return;
-    const message = card.questionRequest ? formatQuestionAnswers(questions, answers) : cardAnswerFor(card, answers[0]![0]!);
+    const encoded = questions.map((question, index) => {
+      const draft = final[index] ?? EMPTY;
+      return question.multiSelect && draft.custom.trim() ? { picked: draft.picked, custom: draft.custom } : answers[index]!;
+    });
+    const message = card.questionRequest ? formatQuestionAnswers(questions, encoded) : cardAnswerFor(card, answers[0]![0]!);
     if (!message) return;
     setFailed(null);
     setSent({ answer: message, ...(label ? { label } : {}) });
@@ -243,18 +265,14 @@ export function QuestionCard({
   );
 }
 
-/** A bot answered the question instead of the person: it blocks nothing, and the person may still give their own answer. */
-export const decidedByBot = (card: NonNullable<Message["card"]>): boolean =>
-  card.answeredBy?.kind === "bot" && card.answered === "answer" && !card.dismissed && !card.expired && !card.stopped;
-
 function DecidedQuestion({ threadId, asker, card, questions }: { threadId: string; asker?: Asker; card: NonNullable<Message["card"]>; questions: readonly AskQuestion[] }) {
   const dispatch = useStoreDispatch();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState("");
+  const question = questions[0]!.question;
+  const [draft, setDraft] = useKeptAnswer(threadId, card, "own", "", (text) => (maySecretAnswer(questions[0]!, card, text) ? "" : text));
+  const [open, setOpen] = useState(draft !== "");
   const [sending, setSending] = useState(false), [failed, setFailed] = useState<string | null>(null), answerFailed = useAnswerFailed();
   const name = card.answeredBy?.kind === "bot" ? card.answeredBy.name : "";
   const picked = card.answeredText;
-  const question = questions[0]!.question;
   const send = (text: string) => {
     if (!card.requestId) return;
     setSending(true);

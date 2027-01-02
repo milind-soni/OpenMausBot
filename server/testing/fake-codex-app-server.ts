@@ -64,7 +64,7 @@
 //   FAKE_CODEX_TEXT_ROUTES  `codex exec`: JSON {"marker": "reply"}; the first marker in the prompt picks the reply
 //   FAKE_CODEX_TEXT_REPLY  `codex exec` reply when no route matches (default "fake background answer")
 //   FAKE_CODEX_TEXT_LOG  `codex exec`: append {argv, cwd, prompt, env} per call
-//   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | exit | hang | tool | noisy
+//   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | signed-out | exit | hang | tool | noisy
 //   FAKE_CODEX_TEXT_REFUSE  `codex exec`: comma-separated models answered with the 400 a ChatGPT account gets for gpt-5.4-mini
 //   FAKE_CODEX_TEXT_BLOCK  `codex exec`: comma-separated models answered with the 403 OpenAI sends a region it does not serve
 //   FAKE_CODEX_CATALOG_FAILURES  the first N null-cursor model/list requests fail (count in FAKE_CODEX_STATE)
@@ -240,9 +240,10 @@ if (process.argv[2] === "exec") {
     event({ type: "turn.failed", error: { message } });
     process.exit(1);
   }
-  if (textMode === "fail") {
-    event({ type: "error", message: "unexpected status 401 Unauthorized" });
-    event({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } });
+  if (textMode === "fail" || textMode === "signed-out") {
+    const message = textMode === "fail" ? "unexpected status 401 Unauthorized" : "Your access token could not be refreshed. Please log out and sign in again.";
+    event({ type: "error", message });
+    event({ type: "turn.failed", error: { message } });
     process.exit(1);
   }
   if (textMode === "tool") {
@@ -346,7 +347,7 @@ let mcpStartup: Record<string, McpStartup> | undefined;
 /** codex-cli 0.160.1's initialize for every server it connects. */
 const CODEX_MCP_HANDSHAKE = { protocolVersion: "2025-06-18", capabilities: { elicitation: { form: {}, url: {} } }, clientInfo: { name: "codex-mcp-client", title: "Codex", version: "0.160.1" } };
 const mcpMounts = (): Record<string, Record<string, unknown>> => {
-  const mounts: Record<string, Record<string, unknown>> = {};
+  const mounts: Record<string, Record<string, unknown>> = process.env.FAKE_CODEX_MCP_CONFIG ? JSON.parse(process.env.FAKE_CODEX_MCP_CONFIG) : {};
   process.argv.forEach((arg, index) => {
     const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.=]+)=(.*)$/.exec(arg) : null;
     if (!match) return;
@@ -424,9 +425,11 @@ let mcpReadyAtTurnStart: boolean | undefined;
 const announceMcpStartup = () => {
   const report = (name: string, status: string, error: string | null = null) =>
     out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { threadId: null, name, status, error, failureReason: null } });
+  const cancelled = process.env.FAKE_CODEX_MCP_CANCELLED;
+  if (cancelled) report(cancelled, "cancelled");
   mcpPending = Object.entries(mcpMounts())
     // Every server it starts, by command or by URL (OpenMausBot's own, with OMB_OWN_MCP_HTTP=1).
-    .filter(([name, fields]) => ("command" in fields || "url" in fields) && fields.enabled !== false && name !== process.env.FAKE_CODEX_MCP_FAILED)
+    .filter(([name, fields]) => ("command" in fields || "url" in fields) && fields.enabled !== false && name !== process.env.FAKE_CODEX_MCP_FAILED && name !== cancelled)
     .map(([name]) => name);
   for (const name of mcpPending) report(name, "starting");
   const settle = (name: string) => {
@@ -547,6 +550,7 @@ const finishTurn = () => {
   dump();
   if (mode === "late-request") process.stdout.cork();
   notify("turn/completed", { turn: { status: "completed" } });
+  if (process.env.FAKE_CODEX_MCP_AFTER_TURN) notify("mcpServer/startupStatus/updated", JSON.parse(process.env.FAKE_CODEX_MCP_AFTER_TURN));
   if (mode === "late-request") {
     out({ jsonrpc: "2.0", id: 100, method: "execCommandApproval", params: { command: "echo too late" } });
     process.stdout.uncork();
@@ -766,7 +770,9 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       }
-      case "config/read":
+      case "config/read": {
+        const path = process.env.FAKE_CODEX_INSTRUCTIONS_FILE;
+        const instructions = path && existsSync(path) ? readFileSync(path, "utf8") : process.env.FAKE_CODEX_INSTRUCTIONS ?? null;
         logStartup("config/read");
         if (process.env.FAKE_CODEX_CONFIG_HOLD_FILE && existsSync(process.env.FAKE_CODEX_CONFIG_HOLD_FILE) && !msg.released) {
           const held = process.env.FAKE_CODEX_CONFIG_HOLD_FILE;
@@ -812,8 +818,7 @@ process.stdin.on("data", (chunk) => {
                     harmless_name: { env: { DISPLAY_LABEL: "innocuous-config-secret-7a9c" } },
                   },
                 }),
-              developer_instructions: process.env.FAKE_CODEX_INSTRUCTIONS_FILE && existsSync(process.env.FAKE_CODEX_INSTRUCTIONS_FILE)
-                ? readFileSync(process.env.FAKE_CODEX_INSTRUCTIONS_FILE, "utf8") : process.env.FAKE_CODEX_INSTRUCTIONS ?? null,
+              developer_instructions: instructions,
               shell_environment_policy: shellEnvironmentPolicy(),
               features: Object.fromEntries(process.argv.flatMap((arg, index) => {
                 const match = process.argv[index - 1] === "-c" ? /^features\.(\w+)=(true|false)$/.exec(arg) : null;
@@ -824,6 +829,7 @@ process.stdin.on("data", (chunk) => {
           },
         });
         break;
+      }
       case "thread/resume":
         dump();
         developerInstructions = msg.params?.developerInstructions ?? "";
@@ -1008,6 +1014,11 @@ process.stdin.on("data", (chunk) => {
           const message = "This task was blocked by our safety systems.";
           if (mode === "safety-notification") notify("error", { message });
           notify("turn/completed", { turn: { status: "failed", error: { message } } });
+          break;
+        }
+        if (msg.params?.permissions && process.env.FAKE_CODEX_MCP_ON_FALLBACK) {
+          notify("mcpServer/startupStatus/updated", { name: process.env.FAKE_CODEX_MCP_ON_FALLBACK, status: "cancelled" });
+          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown field permissions" } });
           break;
         }
         if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {

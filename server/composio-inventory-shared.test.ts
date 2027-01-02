@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { forgetInventories } from "./composio-inventory-cache.ts";
+import type { AppConfig } from "./config.ts";
+import { forgetInventories, onInventoryRead } from "./composio-inventory-cache.ts";
 import { adoptComposioShare } from "./composio-share.ts";
-import { authorizeService, connectionChanges, connectionStartedAt, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory } from "./composio.ts";
+import type { AccountsRead } from "./connected-accounts.ts";
+import { authorizeService, connectionChanges, connectionsOwner, connectionsSaving, ownerChanges, connectionStartedAt, connectedServices, connectedServicesInventory, connectionStatus, removeAccount, removeService, setManagedBrokerAccess, sharedConnectedInventory, verifiedConnectedServices } from "./composio.ts";
 import { startFakeCatalogService, waitedOnService, type FakeCatalogService } from "./testing/fake-catalog-service.ts";
 
 let fake: FakeCatalogService;
@@ -21,7 +23,7 @@ beforeEach(() => {
   const start = Date.now();
   clock = 0;
   vi.spyOn(Date, "now").mockImplementation(() => start + clock);
-  Object.assign(fake, { down: false, connected: { gmail: { connected: true, status: "ACTIVE" } }, inventoryComplete: undefined });
+  Object.assign(fake, { down: false, connected: { gmail: { connected: true, status: "ACTIVE" } }, inventoryComplete: undefined, adoption: "shared" });
   installation += 1;
   setManagedBrokerAccess({ url: fake.url, token: installation.toString(16).padStart(64, "a") });
   fake.requests.connected = 0;
@@ -69,6 +71,47 @@ describe("the connected-apps inventory the Apps page reads", () => {
     fake.connected = { gmail: { connected: true, status: "ACTIVE" }, slack: { connected: false, status: "INITIATED" } };
     expect((await sharedConnectedInventory({})).services).toHaveProperty("slack");
     expect(reads()).toBe(2);
+  });
+
+  it("belongs to someone else once another user's apps were taken over under the same token, not once a connection changes", async () => {
+    const owner = connectionsOwner({});
+    await authorizeService({}, "slack");
+    await removeAccount({}, "gmail", "ca_fixture");
+    expect(connectionsOwner({})).toBe(owner);
+    await adoptComposioShare({}, "code");
+    expect(connectionsOwner({})).not.toBe(owner);
+  });
+
+  it.each(["lost", "garbled", "failed"] as const)("may belong to someone else after a takeover whose answer was %s", async (adoption) => {
+    const owner = connectionsOwner({});
+    fake.adoption = adoption;
+    await expect(adoptComposioShare({}, "code")).rejects.toThrow();
+    expect(connectionsOwner({})).not.toBe(owner);
+  });
+
+  it("still belongs to the same person after a refused takeover, and one that was never sent", async () => {
+    const owner = connectionsOwner({});
+    fake.adoption = "has_connections";
+    expect(await adoptComposioShare({}, "code")).toEqual({ kept: true });
+    fake.adoption = "refused";
+    await expect(adoptComposioShare({}, "code")).rejects.toThrow("not shared");
+    expect(connectionsOwner({})).toBe(owner);
+    const changes = ownerChanges();
+    setManagedBrokerAccess(null);
+    await expect(adoptComposioShare({}, "code")).rejects.toThrow("unavailable");
+    expect(ownerChanges()).toBe(changes);
+  });
+
+  it("counts a save that brings another key, user or organization, back again too, and not the same settings saved again", () => {
+    const cfg: AppConfig = {};
+    const save = (composio: AppConfig["composio"]) => { const saved = connectionsSaving(cfg); cfg.composio = composio; saved(); return connectionsOwner(cfg); };
+    const ada = { apiKey: "ak_ada", userId: "ada", sessionId: "trs_1" };
+    const first = save(ada);
+    expect(save({ ...ada })).toBe(first);
+    expect(save({ ...ada, sessionId: "trs_2" })).toBe(first);
+    const owners = [first, save({ ...ada, userId: "grace" }), save(ada), save({ ...ada, apiKey: "ak_other" }), save({ ...ada, personal: { orgId: "org_1", projectId: "pr_1" } }),
+      save({ ...ada, personal: { orgId: "org_2", projectId: "pr_2" } }), save(undefined), save(ada)];
+    expect(new Set(owners).size).toBe(owners.length);
   });
 
   it("marks when a connection was started, and not when one is removed", async () => {
@@ -130,10 +173,57 @@ describe("the connected-apps inventory the Apps page reads", () => {
     expect(reads()).toBe(6);
   });
 
+  it("is not read again because a status check came up short", async () => {
+    await sharedConnectedInventory({});
+    fake.inventoryComplete = false;
+    fake.connected = { gmail: { connected: false, status: "not_connected" } };
+    await connectionStatus({}, ["gmail"]);
+    expect((await sharedConnectedInventory({})).services).toHaveProperty("gmail.connected", true);
+    expect(reads()).toBe(1);
+  });
+
+  it("is refused to who acts on a missing account, when the read came up short", async () => {
+    await expect(verifiedConnectedServices({})).resolves.toHaveProperty("gmail.connected", true);
+    fake.inventoryComplete = false;
+    await expect(verifiedConnectedServices({})).rejects.toThrow(/incomplete/);
+  });
+
   it("keeps one installation's inventory from another's", async () => {
     await sharedConnectedInventory({});
     setManagedBrokerAccess({ url: fake.url, token: "b".repeat(64) });
     await sharedConnectedInventory({});
     expect(reads()).toBe(2);
+  });
+});
+
+describe("who keeps track of this installation's accounts", () => {
+  const gmail = { connected: true, status: "ACTIVE", accounts: [{ id: "ca_1", alias: "Work", status: "ACTIVE" }] };
+  const heard = async (read: () => Promise<unknown>): Promise<AccountsRead[]> => {
+    const all: AccountsRead[] = [], stop = onInventoryRead((one) => { all.push(one); });
+    await read().catch(() => undefined);
+    stop();
+    return all;
+  };
+
+  it("hears of every full read, and whether it came up short", async () => {
+    fake.connected = { gmail };
+    expect(await heard(() => sharedConnectedInventory({}))).toEqual([{ owner: connectionsOwner({}), all: true, complete: true, services: { gmail: { ...gmail, pending: false } } }]);
+    fake.inventoryComplete = false;
+    expect(await heard(() => connectedServices({}))).toEqual([expect.objectContaining({ all: true, complete: false })]);
+  });
+
+  it("hears of a status check as one of these apps only, under the names the accounts have", async () => {
+    fake.connected = { twitter: gmail };
+    expect(await heard(() => connectionStatus({}, ["x", "slack"]))).toEqual([
+      { owner: connectionsOwner({}), all: false, complete: true, services: { twitter: gmail, slack: { connected: false, status: "not_connected" } } },
+    ]);
+    fake.inventoryComplete = false;
+    expect(await heard(() => connectionStatus({}, ["twitter"]))).toEqual([expect.objectContaining({ all: false, complete: false })]);
+  });
+
+  it("hears nothing of a failed read or of another person's accounts", async () => {
+    expect(await heard(() => connectedServicesInventory({}, { url: fake.url, token: "b".repeat(64) }))).toEqual([]);
+    fake.down = true;
+    expect(await heard(() => connectedServicesInventory({}))).toEqual([]);
   });
 });

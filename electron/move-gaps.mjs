@@ -45,6 +45,7 @@ export function gapSummary(report) {
     const detail = [...(rows ? [`${rows} rows`] : []), ...(unstamped ? [`${unstamped} unstamped`] : []), ...(broken ? [`${broken} broken paths`] : [])];
     parts.push(`${chats.length} chats (${detail.join(", ")})`);
   }
+  if (list(report?.unchecked).length) parts.push(`${report.unchecked.length} bots not checked`);
   if (list(report?.attachments).length) parts.push(`${report.attachments.length} attachments`);
   if (list(report?.secrets?.differs).length) parts.push(`${report.secrets.differs.length} credentials differ`);
   if (list(report?.secrets?.missing).length) parts.push(`${report.secrets.missing.length} credentials missing`);
@@ -56,7 +57,8 @@ export const STAYED_MAX = 8;
 
 /**
  * What stayed on this computer, in the person's words, one line per thing they know: a bot's name for its memory, chats
- * and files, a room's name, an app or a key. `report.names`: bot ids and `room:<id>` to their names; `report.owners`: each
+ * and files, a room's name, an app or a key. `report.unchecked`: bots whose check never ended, so nobody knows of what.
+ * `report.names`: bot ids and `room:<id>` to their names; `report.owners`: each
  * short chat's bot id or `room:<id>`. Never a path, a secret or anything written in a chat.
  */
 export function stayedBehind(report, t = nativeText.englishText.t) {
@@ -75,6 +77,7 @@ export function stayedBehind(report, t = nativeText.englishText.t) {
 
   for (const item of list(gaps.items)) add(text(item?.label) || t("native.cloud.stayed.something"), t("native.cloud.stayed.notArrived"));
   for (const item of list(gaps.parts)) add(text(item?.label) || t("native.cloud.stayed.something"), t("native.cloud.stayed.settings"));
+  for (const bot of list(report?.unchecked)) add(nameOf(bot) ?? t("room.aBot"), t("native.cloud.stayed.learnedNotArrived"));
   for (const room of list(gaps.rooms)) add(text(room?.name) || t("native.cloud.stayed.room"), t("native.cloud.stayed.roomNotArrived"));
   for (const [bot, count] of byBot(list(gaps.memory), (entry) => entry?.bot)) add(nameOf(bot) ?? t("room.aBot"), plural(count, "native.cloud.stayed.memoryOne", "native.cloud.stayed.memoryMany"));
   for (const bot of new Set(list(gaps.journal))) add(nameOf(bot) ?? t("room.aBot"), t("native.cloud.stayed.memoryHistory"));

@@ -1,21 +1,23 @@
 // Grok Build: the official `@cursor/sdk` agent, run in an engine process of its own (bridge.ts) that speaks ACP, so
 // OpenMausBot's ACP runtime drives it like its other engines. The sign-in is the SDK's own login, kept per instance.
-import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { ModelCatalog, ProviderDriver, ProviderInstance, ProviderSnapshot, SendTurnInput } from "../../contracts.ts";
 import { parseToolScope, type ToolScope } from "../../../shared/tool-scope.ts";
+import { renameWithRetry } from "../../atomic.ts";
 import { DATA_DIR } from "../../config.ts";
 import { duckdbDirectory } from "../../data/engine.ts";
 import { resolveProxy } from "../../proxy-paths.ts";
 import { currentEngineCatalog } from "../../model-manifest/manifest.ts";
 import { DeviceAuthController, type DeviceSignIn } from "../device-auth.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "../acp/core.ts";
-import { LiveSwitchRefused } from "../acp/driver-hooks.ts";
-import { AcpReportedFailure } from "../acp/failure-words.ts";
-import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels, refusesPlan } from "./account.ts";
-import { isCorruptCheckpointError } from "./agent-store.ts";
+import { acpVariantOption } from "../acp/config-options.ts";
+import { catalogFromModels, GrokBuildAccountError, readGrokBuildModels } from "./account.ts";
+import { classifyGrokBuildFailure, grokBuildLimitFacts, GrokBuildReportedFailure, grokBuildReportedFailure } from "./errors.ts";
+import { rmSyncWithRetry } from "./fs-retry.ts";
 import { paidPlanMessage, PlanVerdicts } from "./plan.ts";
+import { createGrokBuildSubagentObserver } from "./subagents.ts";
 import { credentialPath, ensurePrivateDirectory, grokBuildDirectory, GrokBuildCredentials, pendingCredentialPath, readCredentialFile } from "./credentials.ts";
 
 export const GROK_BUILD_DRIVER = "grokBuild";
@@ -31,9 +33,7 @@ const plans = new PlanVerdicts();
 
 /** A turn or request the account's plan refused: what a `session/*` error from the engine process, or an account read, says. */
 export function planRefusal(error: unknown): boolean {
-  if (error instanceof GrokBuildAccountError) return error.planRequired;
-  const data = (error as { data?: { code?: unknown } } | null)?.data;
-  return refusesPlan(data?.code, error instanceof Error ? error.message : undefined);
+  return classifyGrokBuildFailure(error)?.kind === "free_tier_plan_required";
 }
 
 function credentials(instanceId: string): GrokBuildCredentials | undefined {
@@ -98,7 +98,7 @@ export function grokBuildSpawnArgs(config: AcpConfig, turn: SendTurnInput, catal
 
 /** The SDK's own tool options for a selection. `disallowedTools` removes the built-in tools the selection names;
  * `tools` lists what stays once a selection narrows built-ins at all, with the `mcp` group for the servers this turn
- * mounts, which the harness gates itself. The SDK rejects a name it does not know (Cursor SDK 1.5.3), so a wrong name
+ * mounts, which the harness gates itself. The SDK rejects a name it does not know (Cursor SDK 1.7.0), so a wrong name
  * stops the turn instead of passing. */
 export function grokBuildToolOptions(scope: unknown, hasMcp: boolean): { tools?: string[]; disallowedTools?: string[] } {
   const parsed = parseToolScope(scope);
@@ -144,7 +144,7 @@ function deviceSignIn(): DeviceSignIn {
       const pending = pendingCredentialPath(directory);
       const read = readCredentialFile(pending);
       if (!read || read === "unknown") return false;
-      renameSync(pending, credentialPath(directory));
+      renameWithRetry(pending, credentialPath(directory));
       return true;
     },
     signInState: (env) => env.OMB_GROK_BUILD_DIR ? new GrokBuildCredentials(env.OMB_GROK_BUILD_DIR, () => ({})).signInState() : "unknown",
@@ -157,15 +157,18 @@ function deviceSignIn(): DeviceSignIn {
 export const GROK_BUILD_SUPPORT: AcpSupport = {
   driverKind: GROK_BUILD_DRIVER,
   displayName: DISPLAY_NAME,
+  nativeCompaction: true,
   get models() { return currentEngineCatalog("grokBuild"); },
   // A name for Settings only: the engine process is always this app's own runtime (resolveCommand).
   defaultCli: "grok-build",
   nativeSource: "grokBuild.acp",
+  sanitizeToolPayload: true,
   images: true,
   loginNote: LOGIN_NOTE,
   install: { docsUrl: "https://cursor.com/docs/api/sdk/typescript" },
   ownMcpOverHttp: "advertised",
   shareProcess: true,
+  turnObserver: createGrokBuildSubagentObserver(),
   coldStartCost: "expensive",
   steer: {
     kind: "prompt",
@@ -174,8 +177,23 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
   },
   resolveCommand: async (env) => ({ command: process.execPath, args: [BRIDGE, ...sdkArgs()], env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }),
   spawnArgs: (config, turn) => grokBuildSpawnArgs(config, turn, GROK_BUILD_SUPPORT.models),
-  // The model changes inside a live session (session/set_model), so it does not start another process.
-  spawnContractArgs: (config, turn) => grokBuildSpawnArgs(config, { ...turn, model: undefined }, GROK_BUILD_SUPPORT.models),
+  spawnContractArgs: (config, turn) => grokBuildSpawnArgs(config, { ...turn, model: undefined, variant: undefined }, GROK_BUILD_SUPPORT.models),
+  modelVariants: true,
+  selectModel: { configId: "model", allowLegacy: true },
+  restoreModelCatalog: (saved) => {
+    const manifest = currentEngineCatalog("grokBuild");
+    const options = saved.options.map((option) => {
+      const contextWindow = manifest.options.find((model) => model.id === option.id)?.contextWindow;
+      return contextWindow && !option.contextWindow ? { ...option, contextWindow } : option;
+    });
+    return { ...saved, options };
+  },
+  normalizeSessionSelection: (turn, offered, catalog) => {
+    if (turn.variant !== undefined || !turn.effort || !turn.model || !offered.includes(turn.model)) return turn;
+    const model = catalog.options.find((entry) => entry.id === turn.model);
+    return !model?.variantsUnconfirmed && model?.variants?.some((variant) => variant.id === turn.effort)
+      ? { ...turn, variant: turn.effort } : turn;
+  },
   transformEnv: (env) => {
     for (const name of ["GROK_BUILD_API_KEY", "CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"]) delete env[name];
   },
@@ -187,36 +205,25 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
       plans.note(instanceId, current.apiKey, "paid");
       return catalogFromModels(models, currentEngineCatalog("grokBuild"));
     } catch (error) {
-      if (error instanceof GrokBuildAccountError && (error.planRequired || error.signedOut)) plans.note(instanceId, current.apiKey, error.planRequired ? "required" : "rejected");
+      if (error instanceof GrokBuildAccountError) {
+        if (error.signedOut) plans.note(instanceId, current.apiKey, "rejected");
+        else if (planRefusal(error)) plans.note(instanceId, current.apiKey, "required");
+      }
       throw error;
     }
   },
   classifyError: (error) => {
-    if (planRefusal(error)) {
-      // The next status read asks the account again, so every view of this engine says so too.
-      plans.forget();
-      return "inactive_subscription";
-    }
-    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
-    if (kind === "auth" || (error instanceof GrokBuildAccountError && error.signedOut)) return "invalid_credentials";
-    if (kind === "rate_limit") return "quota_or_region_restriction";
-    if (kind === "network") return "upstream_outage";
-    return undefined;
+    if (error instanceof GrokBuildReportedFailure) return error.grokBuildCode;
+    const failure = classifyGrokBuildFailure(error);
+    if (failure?.kind === "free_tier_plan_required") plans.forget();
+    return failure?.providerCode;
   },
   describeAccountError: (code) => code === "invalid_credentials"
     ? "Grok Build refused this sign-in. Sign in to Grok Build again in engine setup."
     : code === "inactive_subscription" ? paidPlanMessage("login") : undefined,
   accountErrorText: (code) => code === "inactive_subscription" ? { key: "chat.notice.grokBuildPaidPlan" } : undefined,
-  reportedFailure: (error) => {
-    const kind = (error as { data?: { grokBuild?: unknown } } | null)?.data?.grokBuild;
-    if (kind !== "corrupt_checkpoint" && !isCorruptCheckpointError(error)) return undefined;
-    return Object.assign(
-      new AcpReportedFailure({
-        message: "Grok Build's saved session checkpoint could not be read, so this conversation could not continue in that session. Send your message again to continue in a new session.",
-      }, false),
-      { acpSessionBroken: true, acpSessionFailure: true },
-    );
-  },
+  reportedFailure: grokBuildReportedFailure,
+  limitFacts: grokBuildLimitFacts,
   pickAuthMethod: (methods) => methods.some((method) => method.id === "openmausbot-key") ? "openmausbot-key" : null,
   authMeta: (_env, instanceId) => {
     const apiKey = instanceId ? credentials(instanceId)?.current()?.apiKey : undefined;
@@ -243,13 +250,15 @@ export const GROK_BUILD_SUPPORT: AcpSupport = {
     }
     return { state: "available", version, billing: "subscription", authenticated: verdict !== "rejected", account };
   },
-  async configureSession({ request, sessionId, turn, currentModelId }) {
-    if (!turn.model || turn.model === currentModelId) return;
-    try {
-      await request("session/set_model", { sessionId, modelId: turn.model });
-    } catch (error) {
-      throw new LiveSwitchRefused(`Grok Build did not switch to ${turn.model}: ${(error as Error).message}`);
-    }
+  async configureSession({ request, sessionId, turn, configOptions, applied }) {
+    if (turn.variant !== undefined || !applied) return;
+    const value = turn.effort;
+    if (!value) return;
+    const option = acpVariantOption({ configOptions });
+    if (!option?.options.some(({ id }) => id === value) || applied.holds(option.configId, value, option.currentValue)) return;
+    const reply = await request("session/set_config_option", { sessionId, configId: option.configId, value });
+    if (acpVariantOption(reply)?.currentValue !== value) throw new Error("Grok Build did not apply the requested variant");
+    applied.accepted(option.configId, value);
   },
   toolScopeSessionParams: (turn, _init, hasMcp) => {
     const options = grokBuildToolOptions(turn.toolScope, hasMcp);
@@ -277,7 +286,7 @@ export const GrokBuildDriver: ProviderDriver<AcpConfig> = {
       },
       onAuthenticated: async () => { await base.refreshModels?.(); },
     });
-    const dropPending = () => rmSync(pendingCredentialPath(directory), { force: true });
+    const dropPending = () => rmSyncWithRetry(pendingCredentialPath(directory));
     return {
       ...base,
       get models() { return base.models; },

@@ -21,6 +21,10 @@ export interface SettingsContext {
   /** a MausBot Cloud's page, personal or a team's */
   cloud: boolean;
   team: boolean;
+  /** the server lists how often bots bring things up: a personal install or Cloud */
+  suggestions: boolean;
+  /** the server says whether bots watch apps: a personal install or Cloud */
+  appWatch: boolean;
   /** this app drives another computer (paired-client mode) */
   client: boolean;
   admin: boolean;
@@ -197,7 +201,7 @@ export function resolveSettingsTarget(requested: AppSettingsSection, ctx: Settin
 
 /** A context with every page showing (Advanced mode), for tests and previews to narrow down. */
 export const fullContext = (over: Partial<SettingsContext> = {}): SettingsContext => ({
-  desktop: true, here: true, home: true, cloud: false, team: false, client: false, admin: true, places: false, plan: true,
+  desktop: true, here: true, home: true, cloud: false, team: false, suggestions: false, appWatch: false, client: false, admin: true, places: false, plan: true,
   organization: false, environments: true, installations: false, skills: false, advanced: true, savedSteps: true, automationCanvas: true, ...over,
 });
 
@@ -256,6 +260,7 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "external-memory", page: "features", anchor: "external-memory", labelKey: "settings.externalMemory.group", when: (ctx) => ctx.admin && !ctx.team, synonyms: ["hindsight", "memory", "long-term memory", "remember", "recall", "memory provider", "partner"] },
   { id: "backup-model", page: "ai", anchor: "backup-model", labelKey: "settings.recovery.title", sectionKey: "settings.ai.backupModel", advanced: true, synonyms: ["backup model", "fallback", "recovery"] },
   { id: "continue-after-limit", page: "ai", anchor: "backup-model", labelKey: "settings.continueAfterLimit.title", sectionKey: "settings.continueAfterLimit.group", advanced: true, synonyms: ["usage limit", "limit reset", "continue", "resume", "quota"] },
+  { id: "task-routing-defaults", page: "ai", anchor: "task-routing-defaults", labelKey: "settings.taskRouting.title", sectionKey: "settings.ai.routing", advanced: true, synonyms: ["task routing", "auto routing", "free model", "daily model", "advanced model", "routing defaults"] },
   { id: "routing", page: "ai", anchor: "routing", labelKey: "settings.ai.routing", advanced: true, synonyms: ["decision and extraction", "decision", "extraction", "routing", "who answers", "jev", "typesafe", "cloudflare", "workers ai"] },
   { id: "meeting-decisions", page: "ai", anchor: "meeting-decisions", labelKey: "decider.meetings.title", sectionKey: "settings.ai.routing", advanced: true, when: (ctx) => !ctx.team, synonyms: ["meeting", "voice meeting", "jev"] },
   { id: "images", page: "ai", anchor: "images", labelKey: "settings.ai.images", advanced: true, synonyms: ["image generation", "images", "generate", "picture"] },
@@ -327,6 +332,8 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
   { id: "thread-tabs", page: "features", anchor: "features", labelKey: "settings.features.threadTabs", when: (ctx) => !ctx.teamLayout, synonyms: ["tabs", "threads"] },
   { id: "team-layout", page: "features", anchor: "features", labelKey: "settings.features.teamLayout", when: (ctx) => ctx.team, synonyms: ["team layout", "sidebar", "earlier layout"] },
   { id: "suggested-replies", page: "features", anchor: "features", labelKey: "settings.features.suggestedReplies", synonyms: ["suggestions", "autocomplete", "next reply", "tab"] },
+  { id: "bot-suggestions", page: "features", anchor: "features", labelKey: "settings.features.suggestions", when: (ctx) => ctx.suggestions, synonyms: ["suggestions", "proactive", "bot suggestions", "bots speak up"] },
+  { id: "app-watch", page: "features", anchor: "features", labelKey: "settings.features.appWatch", when: (ctx) => ctx.appWatch, synonyms: ["watch my inbox", "watch gmail", "email alerts", "stop watching"] },
   { id: "promotions", page: "features", anchor: "features", labelKey: "settings.features.promotions", when: (ctx) => !ctx.teamLayout, synonyms: ["ads", "offers", "upgrade messages", "sponsor"] },
   { id: "automation-canvas", page: "features", anchor: "features", labelKey: "settings.features.automationCanvas", when: (ctx) => !ctx.teamLayout && ctx.automationCanvas === true, synonyms: ["canvas", "workflow", "workflows", "automations", "nodes"] },
   { id: "apps", page: "overview", labelKey: "settings.search.apps", jump: "apps", synonyms: ["apps", "gmail", "slack", "calendar", "notion", "connect app", "integrations"] },

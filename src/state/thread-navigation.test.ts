@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { confirmSend, rememberFailedComposerSend } from "@/lib/drafts";
 import { setTeamChats } from "./team-chats";
-import { markedThread, openBotRow, openRoomThread, openTaskRow } from "./thread-navigation";
+import { botWindowThread, markedThread, openBotRow, openRoomThread, openTaskRow } from "./thread-navigation";
 import type { Message } from "./store";
 
 type Task = { threadId: string; activity?: string; unread?: boolean; busy?: boolean; routineRunId?: string; archivedAt?: number; createdAt?: number; updatedAt?: number };
@@ -41,6 +42,14 @@ describe("what a bot's row or tile is marked for", () => {
 
 describe("a click on a bot's row or tile", () => {
   const work = { threadId: "work", unread: true };
+
+  it("opens the blank chat whose message still waits to be sent, and the bot as ever once that is on screen or sent", () => {
+    rememberFailedComposerSend("bot:cos:new-chat-cos", { sendId: "waiting", text: "Hi", requestText: "Hi", threadId: "new-chat-cos" });
+    expect(opened(chief([work]), false)).toEqual([{ type: "newTask", botId: "cos" }]);
+    expect(opened(chief([]), false, true)).toEqual([{ type: "select", id: "cos" }]);
+    confirmSend("waiting");
+    expect(opened(chief([]), false)).toEqual([{ type: "select", id: "cos" }]);
+  });
 
   it("focuses the open handoff quoted by the waiting preview", () => {
     const signIn = { url: "", site: "GitHub", place: "browser", instruction: "Sign in to GitHub." } as const;
@@ -100,7 +109,7 @@ describe("a click on a bot's row or tile", () => {
   });
 
   it("selects first while threads are shown, as every thread opener does there", () => {
-    expect(opened(chief([work]), true)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "work" }]);
+    expect(opened(chief([work]), true)).toEqual([{ type: "select", id: "cos", keepPanel: true }, { type: "switchTask", botId: "cos", threadId: "work" }]);
   });
 
   it("lands on a thread a teammate's work is running in, and a second click comes back to the main chat", () => {
@@ -118,6 +127,31 @@ describe("a click on a bot's row or tile", () => {
     setTeamChats({ teamId: "acme", member: true, opened: [] });
     const bot = { ...chief([work]), tasks: [{ threadId: "mine", private: true, createdAt: 3 }, work] };
     expect(opened(bot as ReturnType<typeof chief>, false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "mine" }]);
+  });
+});
+
+describe("the conversation a bot's menu opens in a window of its own", () => {
+  const work = { threadId: "work", unread: true };
+  const away = chief([], "work", "main");
+
+  it("is the one the bot's row opens: its main chat in Simple mode while the bot is on another thread, the thread it is on with threads shown", () => {
+    expect(botWindowThread(away, false, false)).toBe("main");
+    expect(botWindowThread(away, true, false)).toBe("work");
+    expect(opened(away, false)).toEqual([{ type: "switchTask", botId: "cos", threadId: "main" }]);
+    // A mark on another conversation sends the row, and the window, there instead.
+    expect(botWindowThread(chief([work], "work", "main"), false, false)).toBe("work");
+    expect(opened(chief([work], "work", "main"), false)).toEqual([{ type: "select", id: "cos" }, { type: "switchTask", botId: "cos", threadId: "work" }]);
+  });
+
+  it("is the conversation a switch of the bot is still going to, whichever other the row would open", () => {
+    expect(botWindowThread({ ...away, switchingTo: "side" }, false, false)).toBe("side");
+    expect(botWindowThread({ ...chief([work], "work", "main"), switchingTo: "side" }, false, false)).toBe("side");
+  });
+
+  it("on a team is the conversation the bot is on, the row there being the person's own chat", () => {
+    setTeamChats({ teamId: "acme", member: true, opened: [] });
+    expect(botWindowThread(chief([work], "work", "main"), false, false)).toBe("work");
+    expect(botWindowThread({ ...chief([work], "work", "main"), switchingTo: "side" }, false, false)).toBe("side");
   });
 });
 

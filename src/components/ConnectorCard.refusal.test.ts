@@ -68,6 +68,16 @@ describe("ConnectorCard authorize refusal", () => {
     expect(fixture.openExternal).not.toHaveBeenCalled();
   });
 
+  it("opens nothing and reports nothing when a signed-out app works again", async () => {
+    fixture.api.mockResolvedValue({ connected: true });
+    render({ slug: "gmail", label: "Gmail", signedOut: true });
+    press("Reconnect");
+    await vi.waitFor(() => expect(fixture.api).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect([...host.querySelectorAll("button")].find((each) => each.textContent === "Reconnect")?.disabled).toBe(false));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(fixture.openExternal).not.toHaveBeenCalled();
+  });
+
   it("keeps a Composio app's 409 as the card's error", async () => {
     render({ source: "composio" });
     press("Connect securely");

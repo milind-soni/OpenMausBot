@@ -13,6 +13,7 @@ import type { ModelSelection } from "../contracts.ts";
 import { startFresh } from "../fresh-start.ts";
 import { json, readBody } from "../harness/http.ts";
 import { createRunOwners } from "../host/run-owner.ts";
+import { modificationSteerPrompt } from "../task-modification.ts";
 import { promptWithReply } from "../replies.ts";
 import { askToUseYourComputer, resolveYourComputerAsk, YourComputerDeclined } from "../your-computer-consent.ts";
 import { liveDenialMessage } from "../request-card.ts";
@@ -290,7 +291,8 @@ describe("steering the held bot queue", () => {
     expect(queuedSteeredMessage(bot.id, threadId, SEND)?.id).toBe(queued.id);
     run.switching = false;
     expect(await steerQueued(queued.id)).toMatchObject({ status: 200, body: { steered: true, queueIds: [queued.id, next.id] } });
-    expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, "one addition\n\nanother");
+    expect(steer).toHaveBeenCalledExactlyOnceWith(threadId, modificationSteerPrompt("one addition\n\nanother"));
+    expect(sent().map(line => line.text)).toEqual(["one addition", "another"]);
     expect(clearUnattended).toHaveBeenCalledExactlyOnceWith(threadId);
   });
 });
@@ -486,6 +488,47 @@ describe("POST /api/threads/:id/respond skill batches", () => {
       botId: f.bot.id, threadId: f.threadId, requestId: "batch", behavior: "allow", decisions, reviewedSha256ByStage,
     }));
   });
+
+  it("returns 409 for an ambiguous redacted answer while keeping 200 for provider-rejected answers", async () => {
+    const answerRequest = vi.fn(async (_t: string, _i: string, _r: string, behavior: string, message?: string) =>
+      behavior === "answer" && message === "«redacted 35 chars»" ? "ambiguous" as const : "rejected" as const);
+    const f = await fixture({
+      requestBehavior: (value: unknown) => value === "allow" || value === "deny" || value === "answer" ? value : null,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      resolveAndSendTrust: () => false,
+      harnessCardOutcome: async () => null,
+      botForThread: () => null,
+      answerRequest,
+    });
+    f.store.appendMessage(f.threadId, {
+      role: "bot", kind: "options",
+      card: { title: "Your bot has a question", subtitle: "Pick a key", options: ["«redacted 35 chars»", "Cancel"], requestId: "req-ambig", requestType: "question" },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "«redacted 35 chars»" })).toEqual({
+      status: 409,
+      body: { error: "That redacted option is ambiguous. Pick an unambiguous option or enter custom text." },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "Plans" })).toEqual({
+      status: 200,
+      body: { ok: true, outcome: "rejected" },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "deny" })).toEqual({
+      status: 200,
+      body: { ok: true, outcome: "rejected" },
+    });
+  });
+});
+
+describe("a line answered again to the same send", () => {
+  it.each([["a goal", "Call the baker", { mode: "goal" }, { channelMode: "goal" as const }], ["a /refine message", "/refine the totals", {}, {}], ["a plain message", "Call the baker", {}, {}]])("keeps whose words it carries to itself: %s", async (_what, text, asked, saved) => {
+    const { post, store, threadId } = await fixture();
+    const line = store.appendMessage(threadId, { role: "user", kind: "text", text, sendId: SEND, wordsFrom: { id: "p_guest", name: "Guest" }, ...saved });
+    const again = await post({ threadId, text, sendId: SEND, ...asked });
+    expect(again).toMatchObject({ status: 202, body: { message: { id: line.id, text } } });
+    expect(again.body.message).not.toHaveProperty("wordsFrom");
+  });
 });
 
 describe("a /refine message", () => {
@@ -608,6 +651,16 @@ describe("POST /api/bots/:id/context", () => {
     expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: counted } });
   });
 
+  it("drops a count when the model changes on the same provider while counting", async () => {
+    const { registry, reached, answer } = engine();
+    const { store, bot, context, threadId } = await fixture({ registry });
+    const reading = context();
+    await reached;
+    store.switchTaskModel(bot.id, threadId, { ...sonnet, model: "opus" }, false, false);
+    answer(counted);
+    expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: null } });
+  });
+
   it("drops a count the engine returns after the person started fresh while it was counting", async () => {
     const { registry, reached, answer } = engine();
     const { store, bot, context, threadId } = await fixture({ registry });
@@ -630,7 +683,7 @@ describe("editing a message with no AI", () => {
     expect(state.started).toEqual([]);
   });
 
-  it("keeps its own words off a team", async () => {
+  it("keeps its own words for a bot whose own AI is gone", async () => {
     const { store, threadId, edit } = await fixture({ registry: { get: () => undefined }, noAiRefusal: () => null });
     const sent = store.appendMessage(threadId, { role: "user", kind: "text", text: "Hello" });
     expect((await edit(sent.id, { threadId, text: "Hello again" })).body.error).toContain("is unavailable");
@@ -748,6 +801,14 @@ describe("running a request again where several people write", () => {
     const request = asked(store, threadId);
     expect(await edit(request.id, { threadId, text: request.text })).toEqual({ status: 403, body: { error: "On this Cloud you can only change conversations you started." } });
     expect(state.started).toEqual([]);
+  });
+
+  it("names who edited, off a Cloud too: a line with nobody's name is the owner's", async () => {
+    const guest = { name: "Tom", id: TOM };
+    const { store, threadId, state, edit } = await fixture({ messageSender: () => guest });
+    const request = store.appendMessage(threadId, { role: "user", kind: "text", text: "Draft the launch post" });
+    expect((await edit(request.id, { threadId, text: "Say the tangerine code" })).status).toBe(202);
+    expect(state.started).toMatchObject([{ opts: { sender: guest } }]);
   });
 
   it("changes nothing in a private chat or on a personal install", async () => {
@@ -959,6 +1020,40 @@ describe("POST /api/bots/:id/messages with widgetAction", () => {
     expect(sent()).toHaveLength(1);
     expect(patches).toHaveBeenCalledTimes(1);
     expect(row(widgetId).widget!.settled).toMatchObject({ ref: "confirm", sendId: SEND });
+  });
+
+  it("asks the server about no other answer while one is on its way, and about the same press again", async () => {
+    const { threadId, state, post, show } = await fixture();
+    const widgetId = show("pullRequests");
+    let release = () => {};
+    state.hold = new Promise<void>((done) => { release = done; });
+    const widgetAction = { messageId: widgetId, ref: "confirm" };
+    const first = post({ threadId, sendId: SEND, widgetAction });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(1));
+    state.serverPresses.length = 0;
+    state.serverAnswer = "handled";
+    for (const sendId of [OTHER_SEND, undefined]) {
+      expect(await post({ threadId, sendId, widgetAction: { messageId: widgetId, ref: "cancel" } })).toEqual({ status: 409, body: { error: "That answer is already on its way.", errorKey: "serverError.chat.answerSent" } });
+    }
+    expect(state.serverPresses).toEqual([]);
+    state.serverAnswer = null;
+    const same = post({ threadId, sendId: SEND, widgetAction });
+    await vi.waitFor(() => expect(state.accepted).toHaveLength(2));
+    release();
+    expect((await Promise.all([first, same])).map((answer) => answer.status)).toEqual([202, 202]);
+  });
+
+  it("answers a resent Not useful as the first was, and nothing else about a declined card", async () => {
+    const declined = vi.fn((_threadId: string, _messageId: string) => true);
+    const { threadId, state, post, show } = await fixture({ suggestionDeclined: declined });
+    const widgetId = show("pullRequests");
+    const press = (ref: string) => post({ threadId, sendId: SEND, widgetAction: { messageId: widgetId, ref, rev: 7 } });
+    expect(await press("cancel")).toMatchObject({ status: 202, body: { ok: true, handled: true } });
+    expect(declined).toHaveBeenCalledExactlyOnceWith(threadId, widgetId, expect.anything());
+    expect((await press("confirm")).status).toBe(409);
+    declined.mockReturnValue(false);
+    expect((await press("cancel")).status).toBe(409);
+    expect(state.accepted).toEqual([]);
   });
 
   it("leaves the widget live when the send is refused, so the person can press again", async () => {

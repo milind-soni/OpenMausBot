@@ -16,6 +16,14 @@ export function browserUnavailableReason(config: FeatureFlagConfig | null | unde
   return t("browser.noEngine");
 }
 
+/** Why the built-in browser can't open a page here yet, or null once it can. Says nothing of the switches: a browser a person switched off is off, not missing. */
+export function browserProblem(config: FeatureFlagConfig | null | undefined): string | null {
+  const engine = config?.browserEngine;
+  if (engine?.installing) return t("browser.panel.installing");
+  if (engine?.kind === "engine") return engine.installError ? t("browser.panel.installIncomplete") : null;
+  return engine?.installable ? t("browser.panel.engineNotInstalled") : browserUnavailableReason(config);
+}
+
 export function skillAuthoringEnabled(config: FeatureFlagConfig | null | undefined): boolean {
   return config?.features?.skillAuthoring !== false;
 }
@@ -25,7 +33,7 @@ export const MIN_SKILL_REVIEW_STEPS = 3;
 export const MAX_SKILL_REVIEW_STEPS = 100;
 
 export function skillReviewEnabled(config: FeatureFlagConfig | null | undefined): boolean {
-  return skillAuthoringEnabled(config) && config?.features?.skillReview === true;
+  return skillAuthoringEnabled(config) && config?.features?.skillReview !== false;
 }
 
 export function skillReviewSteps(config: FeatureFlagConfig | null | undefined): number {

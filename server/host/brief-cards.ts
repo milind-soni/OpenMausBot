@@ -1,3 +1,5 @@
+import type { WeeklyLine } from "../workflows/decisions.ts";
+import type { DecisionRow } from "../../shared/workflows.ts";
 import type { ServerText } from "../../shared/server-text.ts";
 import { inboxNoteWords } from "./inbox-words.ts";
 // The server-built cards of the brief: the daily brief itself, meeting prep and the 10-minute reminder. Each is a widget
@@ -73,7 +75,7 @@ export const gmailUrl = (threadId: string, account?: string): string =>
   `https://mail.google.com/mail/${account ? `?authuser=${encodeURIComponent(account)}` : ""}#all/${encodeURIComponent(threadId)}`;
 
 const i18n = (fields: WidgetTextFields): Node => ({ i18n: fields });
-const button = (label: string, onClickAction: Node, primary = false, said?: WidgetText): Node =>
+export const button = (label: string, onClickAction: Node, primary = false, said?: WidgetText): Node =>
   ({ type: "Button", label: clip(label, WIDGET_LIMITS.label), style: primary ? "primary" : "secondary", onClickAction, ...(said ? i18n({ label: said }) : {}) });
 function openUrl(url: string): Node | undefined {
   const payload = { url };
@@ -93,11 +95,11 @@ const joinButton = (event: Pick<CalendarEvent, "joinUrl">, label = "Join"): Node
   const action = link ? openUrl(link) : undefined;
   return action ? [button(label, action, true, words("brief.card.join"))] : [];
 };
-const buttons = (items: Node[]): Node[] => (items.length ? [{ type: "Row", gap: 2, wrap: true, children: items }] : []);
-const text = (value: string, said?: WidgetText): Node => ({ type: "Text", value: clip(value, WIDGET_LIMITS.text), ...(said ? i18n({ value: said }) : {}) });
-const caption = (value: string, said?: WidgetText): Node => ({ type: "Caption", value: clip(value, 160), ...(said ? i18n({ value: said }) : {}) });
+export const buttons = (items: Node[]): Node[] => (items.length ? [{ type: "Row", gap: 2, wrap: true, children: items }] : []);
+export const text = (value: string, said?: WidgetText): Node => ({ type: "Text", value: clip(value, WIDGET_LIMITS.text), ...(said ? i18n({ value: said }) : {}) });
+export const caption = (value: string, said?: WidgetText): Node => ({ type: "Caption", value: clip(value, 160), ...(said ? i18n({ value: said }) : {}) });
 
-function root(title: string, subtitle: string | undefined, children: Node[], said: WidgetTextFields = {}): WidgetRoot {
+export function root(title: string, subtitle: string | undefined, children: Node[], said: WidgetTextFields = {}): WidgetRoot {
   return { type: "Card", id: "root", title: oneLine(title, WIDGET_LIMITS.title), ...(subtitle ? { caption: oneLine(subtitle, WIDGET_LIMITS.caption) } : {}), children,
     ...(Object.keys(said).length ? i18n(said) : {}) } as unknown as WidgetRoot;
 }
@@ -138,7 +140,7 @@ export interface BriefEmail { messageId: string; threadId: string; from: string;
 /** `page`: the live page a routine's run published; its row's Open page opens it, while Open opens the run's chat. */
 export interface BriefRow { text: string; note: string; open?: OpenTarget; page?: string; said?: { text?: WidgetText; note?: WidgetText } }
 /** A row that needs the person. `key` names what it is about in no particular language, so a new language is not news. */
-export type NeedRow = BriefRow & { key: string };
+export type NeedRow = BriefRow & { key: string; told?: true };
 export interface BriefMeeting { title: string; start: number; joinUrl?: string }
 export interface BriefFacts {
   now: number;
@@ -148,14 +150,14 @@ export interface BriefFacts {
   intro: boolean;
   /** Things only the person can fix: failed routines, clashes, a read that failed, a signed-out AI, a question waiting. */
   needs: NeedRow[];
+  decisions?: DecisionRow[];
+  weekly?: WeeklyLine[];
   /** null: no calendar is read, so Your day is left out. */
   meetings: BriefMeeting[] | null;
   emails: BriefEmail[];
   /** New emails that wait for the next sort, or true when there were more than one check reads. */
   waiting?: number | true;
   routines: BriefRow[];
-  /** From the nightly dream: suggestions, never news, so they are left out of what notifies. */
-  ideas?: BriefRow[];
   /** The morning brief's first line: what was done while the person was away, already in their words. */
   overnight?: string;
 }
@@ -224,6 +226,15 @@ export function briefCard(facts: BriefFacts): BuiltCard {
   const senders = facts.emails.map((email) => sender(email, BRIEF_TEXT.label, w));
   const place = (index: number): number | undefined => (new Set(senders).size < senders.length ? index + 1 : undefined);
   const needRows = [...replies.map((email, index) => emailRow(email, w, place(index))), ...facts.needs.map((row) => rowBeside(row.text, row.note, openButton(row.open, w), row.said))];
+  const decisions = (facts.decisions ?? []).slice(0,3).flatMap(row=>{
+    if (!row.botId || !row.threadId || row.kind==="review") return [];
+    const label = row.kind==="source" ? "Choose a source" : row.kind==="dependency" ? "Check failed run" : "Answer question";
+    return [rowBeside(row.title,label,openButton({botId:row.botId,threadId:row.threadId},w),
+      {note:words(`brief.row.${row.kind}Decision`)})];
+  });
+  const weekly=(facts.weekly ?? []).slice(0,3).map(({title,accepted,minutes,review,botId,threadId})=>
+    rowBeside(title,accepted+" accepted · "+minutes+" min checking"+(review ? " · Worth reviewing" : ""),
+      openButton({botId,threadId},w),{note:words(review?"brief.row.weeklyReview":"brief.row.weekly",{accepted,minutes})}));
   const meetings = [...(facts.meetings ?? [])].sort((a, b) => a.start - b.start);
   const meetingRows = meetings.map((meeting) => rowBeside(`${clockTime(meeting.start, zone, language)} · ${meeting.title}`, "", joinButton(meeting, w.join),
     { text: words("brief.card.meetingLine", { time: moment(meeting.start, "clock", zone), title: meeting.title }) }));
@@ -231,22 +242,21 @@ export function briefCard(facts: BriefFacts): BuiltCard {
   const importantRows = important.map((email, index) => emailRow(email, w, place(replies.length + index)));
   const waitingNotice = waiting ? [caption(waiting, facts.waiting === true ? words("brief.card.waitingMany") : words(facts.waiting === 1 ? "brief.card.waitingOne" : "brief.card.waitingOther", { count: facts.waiting || 0 }))] : [];
   const routineRows = facts.routines.map((row) => rowBeside(row.text, row.note, [...pageButton(row.page, w), ...openButton(row.open, w)], row.said));
-  const ideaRows = (facts.ideas ?? []).map((row) => rowBeside(row.text, row.note, [], row.said));
   const children: Node[] = [
     ...(facts.overnight ? [{ type: "Text", value: clip(facts.overnight, BRIEF_TEXT.note * 2), weight: "medium" }] : []),
     ...(facts.intro ? [caption(w.intro, words("brief.card.intro"))] : []),
-    ...section([w.needsYou, "brief.card.needsYou"], needRows, w, [w.nothingNeedsYou, "brief.card.nothingNeedsYou"]),
+    ...(decisions.length ? section(["Needs your decision", "brief.card.decisions"], decisions, w) : []),
+    ...(decisions.length && !needRows.length ? [] : section([w.needsYou, "brief.card.needsYou"], needRows, w, [w.nothingNeedsYou, "brief.card.nothingNeedsYou"])),
     ...(facts.meetings === null ? [] : section([w.yourDay, "brief.card.yourDay"], meetingRows, w, [w.noMoreMeetings, "brief.card.noMeetings"])),
     ...(importantRows.length || waitingNotice.length ? section([w.importantEmails, "brief.card.importantEmails"], importantRows, w, undefined, waitingNotice) : []),
     ...(routineRows.length ? section([w.routines, "brief.card.routines"], routineRows, w) : []),
-    ...(ideaRows.length ? section([w.ideas, "brief.card.ideas"], ideaRows, w) : []),
+    ...(weekly.length ? section(["Last 7 days","brief.card.weekly"],weekly,w) : []),
   ];
   const parts = [
-    needRows.length && w.summary.needs(needRows.length),
+    (needRows.length + decisions.length) && w.summary.needs(needRows.length + decisions.length),
     facts.meetings && facts.meetings.length && w.summary.meetings(facts.meetings.length),
     important.length && w.summary.emails(important.length),
     facts.routines.length && w.summary.routines(facts.routines.length),
-    ideaRows.length && w.summary.ideas(ideaRows.length),
   ].filter(Boolean);
   return { card: root(w.title, longDate(facts.now, zone, language), children, { title: words("brief.card.title"), caption: words("brief.card.date", { date: { at: Date.parse(`${localDate(facts.now, zone)}T12:00:00Z`), style: "longDate", zone: "UTC" } }) }), summary: summary(`${w.title}: ${parts.length ? parts.join(", ") : w.summary.nothing}`) };
 }

@@ -54,6 +54,7 @@ where they belong instead of adding new places.
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
   Settings. Don't add a second home for the same setting.
+- **Shared defaults.** Voice playback and Auto routing apply across bots. Keep their defaults in Voice and AI Settings. Saving additional private chats to an existing external memory account requires separate consent in External memory and starts off.
 - **No new settings.** No new global settings, toggles or hidden flags. Make
   the behaviour automatic with a good default. An optional field on something
   the person sets up is fine. One exception: **Settings → Features**, a short
@@ -69,9 +70,24 @@ where they belong instead of adding new places.
   A third, by the owner's call: **Chat text size** in Appearance (Small, Medium
   or Large, on this device), in either mode. Medium is the default and draws
   today's 15 / 22px.
+  One row in Features is not a plain switch: **Suggestions from your bots** is
+  Off, Fewer, Normal or More, and Off until the person chooses. Under **Watch
+  apps for me**, while it is on, is a row per watched account with Stop, and one
+  per account a bot could watch with Start watching.
 - **No new asks.** No new permission asks, approval cards, confirm dialogs,
   nags or waits that interrupt the person, and no default below Full access.
   A bot gets on with the work; a change that needs undoing gets **Undo**.
+  A bot's own suggestion is not an ask. It is one card in the chat with the work
+  already prepared, and nothing waits on it. It never sends, buys or changes
+  anything by itself. It comes only while **Suggestions from your bots** is on,
+  at most 2 a week, 1 a day or 3 a day by the level the person chose, plus at
+  most 2 urgent ones a day. An unanswered card is not sent again, though an urgent
+  one may follow when the same matter comes due. After 14 days with two or more
+  cards and no answer, they stop. It
+  gets no badge, count or header widget of its own; its chat is marked unread
+  like any other. A bot's offer to watch an app is one card too, while **Watch
+  apps for me** is on: once per bot and app, after a finished turn, with no
+  notification.
 - **Bots set themselves up.** A new bot asks its questions in chat
   (`/setup`). Don't add form fields for things the bot can learn by asking.
 - **Simple mode comes first.** It is the default for new installs. Design the
@@ -94,6 +110,12 @@ part wins for those screens (`src/components/team/`).
 - **A new thing starts in a menu or in the bot's settings,** and only when a
   team needs it most weeks; anything rarer stays in Advanced. Never a new button
   at rest, and no banner, card, tip or welcome page over a chat.
+- **A group chat is a feed of posts.** Each is a card: writer and time, a title
+  only where it says more than the post's own words, the words, the last reply
+  under a line, then the reply count and the bot at work. The whole card opens
+  the post beside the feed; its menu waits for hover, focus or a right-click.
+  The column is 45rem, as wide as its composer. Chats with one bot or one person
+  keep their bubbles.
 - **One dialog, one question** (`Sheet`): a centred title and at most one
   action. Choices that can be taken back save as they are made, with Done to
   close.
@@ -368,7 +390,7 @@ and use it everywhere, rather than styling a one-off.
 | A chip or pill | `.ui-chip` (static), `.ui-pill` (clickable) |
 | A menu | `MENU_SHEET`, `MENU_ROW`, `MENU_LABEL`, `MENU_SEPARATOR`, `MENU_META` and the rest of `src/components/menu-recipe.ts`; `SidebarPopoverMenu` for anchored menus; `useMenuMotion` |
 | A dropdown | `Select` from `src/components/Select.tsx`; never a native `<select>`. With a mouse or trackpad it opens the app's rounded menu (`MENU_SHEET`), on a touch screen the platform's picker. Write `<option>` and `<optgroup>` children and read `event.target.value` as on a native select; tests pick with `pickOption` from `src/testing/select.ts` |
-| A dialog | `.ui-modal`; `useModalDialog` for the focus trap, Escape and returning focus |
+| A dialog | `.ui-modal`; `useModalDialog` for the focus trap, Escape and returning focus; `useScrimClose` on its scrim when people write in it, so a stray click keeps their text |
 | A confirmation | Don't add one (see [section 2](#2-where-things-go)). Existing ones use `ConfirmDialog` |
 | Closing on Escape or outside click | `usePopoverDismiss` |
 | A switch | `Switch` from `src/components/SettingsPrimitives.tsx` |

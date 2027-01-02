@@ -7,13 +7,15 @@ import { z } from "zod";
 import { RUN_STEP_MARK } from "../../shared/skill-burger/layers.ts";
 import type { WorkflowStep } from "../../shared/skill-burger/format.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { applyEdit, editSchema, editUndo } from "./edit.ts";
+import { applyEdit, createEditUndo, editSchema } from "./edit.ts";
 import { createExecutors, type ExecutorContext } from "./executors.ts";
 import { createRunHistory } from "./history.ts";
+import type { RunLease } from "./run-lease.ts";
 import { createRunStates } from "./run-state.ts";
-import { resumeRun, startRun, type RunDeps, type RunEnvelope, type StepExecutors, type StepResult } from "./runner.ts";
+import { resumeRun, startRun, type RunDeps, type RunEnvelope, type RunState, type StepExecutors, type StepResult } from "./runner.ts";
 import { createScriptBurgers, type ScriptTurn } from "./script/burger.ts";
 import { createScriptRuns } from "./script/state.ts";
+import { skillsLibraryRoot } from "../skill-library.ts";
 import { findWorkflowSkill, replaceWorkflowSkill, workflowSkillListed } from "./store.ts";
 import { burgerTurn, type BurgerHostDeps, type CallingTurn } from "./turn-host.ts";
 
@@ -96,16 +98,53 @@ export function createSkillBurgerRuns(deps: {
 }) {
   const states = createRunStates(join(deps.dataDir, "skill-burger-runs"));
   const scriptRuns = createScriptRuns(join(deps.dataDir, "skill-burger-scripts"));
+  const recoverStore = (label: string, store: { recover(): number }) => {
+    try {
+      store.recover();
+    } catch (error) {
+      console.warn(`skill burger: could not recover paused ${label}`, error);
+    }
+  };
+  recoverStore("runs", states);
+  recoverStore("script runs", scriptRuns);
   const scripts = createScriptBurgers(scriptRuns);
   const history = createRunHistory(join(deps.dataDir, "skill-burger-runs"));
+  const editUndo = createEditUndo(deps.root ?? skillsLibraryRoot());
   const open = new Map<string, Set<string>>();
-  const runDeps = (turn: BurgerTurn, signal: AbortSignal): RunDeps => ({
-    exec: deps.executors?.(turn) ?? createExecutors({ botId: turn.botId, cwd: turn.cwd, internal: turn.internal, ...(turn.connected ? { connected: turn.connected } : {}), ...(turn.desk ? { desk: turn.desk } : {}) }),
-    events: stepEvents(turn, open),
-    save: (state) => states.save(state),
-    signal,
-  });
-  const scriptTurn = (turn: BurgerTurn, signal: AbortSignal): ScriptTurn => ({ botId: turn.botId, threadId: turn.threadId, exec: runDeps(turn, signal).exec, publish: (event) => turn.publish(event), signal });
+  const executors = (turn: BurgerTurn) => deps.executors?.(turn) ?? createExecutors({ botId: turn.botId, cwd: turn.cwd, internal: turn.internal, ...(turn.connected ? { connected: turn.connected } : {}), ...(turn.desk ? { desk: turn.desk } : {}) });
+  const scriptTurn = (turn: BurgerTurn, signal: AbortSignal): ScriptTurn => ({ botId: turn.botId, threadId: turn.threadId, exec: executors(turn), publish: (event) => turn.publish(event), signal });
+  async function runSteps(turn: BurgerTurn, signal: AbortSignal, run: (options: RunDeps) => Promise<RunEnvelope>, lease?: RunLease<RunState>) {
+    let beforeSend: RunState | undefined;
+    try {
+      const envelope = await run({
+        exec: executors(turn), events: stepEvents(turn, open), signal,
+        save: (state) => lease ? lease.saveNext(state) : states.save(state),
+        checkpoint(state) {
+          beforeSend = lease?.phase === "p" && state.delegation?.pendingSend && !state.delegation.requests.length ? lease.state : undefined;
+          lease ??= states.saveClaimed(state);
+          try {
+            lease.checkpoint(state);
+          } catch (error) {
+            if (state.delegation?.requests.length) {
+              try {
+                lease.saveNext(state);
+              } catch {
+                // Never release an older checkpoint that can resend accepted work.
+                lease.commit();
+              }
+            }
+            throw error;
+          }
+        },
+        release: () => beforeSend ? lease?.saveNext(beforeSend) : lease?.release(),
+      });
+      if (envelope.status !== "cancelled") lease?.commit();
+      return envelope;
+    } finally {
+      lease?.release();
+    }
+  }
+
   const finished = (turn: BurgerTurn, name: string | undefined, envelope: RunEnvelope) => {
     if (envelope.status !== "needs_input") open.delete(envelope.run);
     if (name) history.record({ name, botId: turn.botId, threadId: turn.threadId }, envelope);
@@ -132,40 +171,52 @@ export function createSkillBurgerRuns(deps: {
         return json(res, 200, finished(turn, parsed.data.name, envelope));
       }
       deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
-      const envelope = await startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, runDeps(turn, controller.signal));
+      const envelope = await runSteps(turn, controller.signal, (options) => startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, options));
       return json(res, 200, finished(turn, parsed.data.name, envelope));
     }
     if (path === RESUME_PATH) {
       const parsed = resumeBody.safeParse(body);
       if (!parsed.success) return json(res, 400, { error: "Resume needs the run's token and your response." });
-      if (scriptRuns.has(parsed.data.run)) {
-        const run = scriptRuns.take(parsed.data.run, turn.botId);
-        if (!run) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
-        // The bot must still have the skill, by the same lookup a new run uses: one taken from it meanwhile (unassigned,
-        // switched off, or no longer given to its department) ends the run. A skill that is only broken for now keeps it
-        // waiting, so the run goes on once its script is fixed.
-        let still: ReturnType<ScriptLookup>;
+      const { run, response } = parsed.data;
+      if (scriptRuns.has(run)) {
+        const lease = scriptRuns.claim(run, turn.botId);
+        if (!lease) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is more than a day old." });
+        const { name, source } = lease.state;
         try {
-          still = deps.scripts ? deps.scripts(turn.botId, run.name) : { source: run.source, sha256: "" };
-        } catch (error) {
-          console.warn("skill burger: could not look up a paused run's script", error);
-          still = { error: "The skill couldn't be read just now." };
+          let still: ReturnType<ScriptLookup>;
+          try {
+            still = deps.scripts ? deps.scripts(turn.botId, name) : { source, sha256: "" };
+          } catch (error) {
+            console.warn("skill burger: could not look up a paused run's script", error);
+            still = { error: "The skill couldn't be read just now." };
+          }
+          if (!still) {
+            lease.commit();
+            return json(res, 404, { error: `No Skill Burger named "${name}" here any more, so this run has ended.` });
+          }
+          if ("error" in still) return json(res, 422, { error: `${still.error} The run still waits: resume it again once that is fixed.` });
+          const envelope = await scripts.resume(lease, response, scriptTurn(turn, controller.signal));
+          return json(res, 200, finished(turn, name, envelope));
+        } finally {
+          lease.release();
         }
-        if (!still) return json(res, 404, { error: `No Skill Burger named "${run.name}" here any more, so this run has ended.` });
-        if ("error" in still) {
-          scriptRuns.save(run);
-          return json(res, 422, { error: `${still.error} The run still waits: resume it again once that is fixed.` });
+      }
+      const lease = states.claim(run, turn.botId);
+      if (!lease) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is too old (a day, or a week when it stopped at a failed step)." });
+      const state = lease.state;
+      try {
+        if (!findWorkflowSkill(turn.botId, state.name, deps.root)) {
+          if (workflowSkillListed(turn.botId, state.name, deps.root) === false) {
+            lease.commit();
+            return json(res, 404, { error: `No Skill Burger named "${state.name}" here any more, so this run has ended.` });
+          }
+          return json(res, 422, { error: `The Skill Burger "${state.name}" couldn't be read just now. The run still waits: resume it again once that is fixed.` });
         }
-        return json(res, 200, finished(turn, run.name, await scripts.resume(run, parsed.data.response, scriptTurn(turn, controller.signal))));
+        const envelope = await runSteps(turn, controller.signal, (options) => resumeRun({ ...state, threadId: turn.threadId }, response, options), lease);
+        return json(res, 200, finished(turn, state.name, envelope));
+      } finally {
+        lease.release();
       }
-      const state = states.take(parsed.data.run, turn.botId);
-      if (!state) return json(res, 404, { error: "That run can't be resumed: it finished, was resumed already, or is too old (a day, or a week when it stopped at a failed step)." });
-      if (!findWorkflowSkill(turn.botId, state.name, deps.root)) {
-        if (workflowSkillListed(turn.botId, state.name, deps.root) === false) return json(res, 404, { error: `No Skill Burger named "${state.name}" here any more, so this run has ended.` });
-        states.save(state);
-        return json(res, 422, { error: `The Skill Burger "${state.name}" couldn't be read just now. The run still waits: resume it again once that is fixed.` });
-      }
-      return json(res, 200, finished(turn, state.name, await resumeRun({ ...state, threadId: turn.threadId }, parsed.data.response, runDeps(turn, controller.signal))));
     }
     if (path === UNDO_PATH) {
       const parsed = undoBody.safeParse(body);

@@ -69,6 +69,7 @@ function goalChat(startTurn: (call: number, lead: GoalLeadTurn, settle: (outcome
     },
     canStart,
     isUnattended: () => false,
+    awaitsOwner: () => false,
     startTurn: (_botId, _text, opts) => {
       if (root) opts.onGoalRoot(root.id);
       return startTurn(++starts, lead, opts.onSettled);

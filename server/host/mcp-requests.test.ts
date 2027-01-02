@@ -138,6 +138,19 @@ describe("MCP approval cards", () => {
     expect(restarted.waiting().map((card) => card.id)).toEqual([open.messageId]);
   });
 
+  it("a second tap while the change is being applied joins it, and the other answer says it is too late", async () => {
+    let finish: (result: McpApplied) => void = () => {};
+    const { respond, propose, apply, decisions, answers } = service({ apply: () => new Promise((resolve) => { finish = resolve; }) });
+    const { requestId } = propose();
+    const taps = [respond(requestId, "allow"), respond(requestId, "allow")];
+    expect(await respond(requestId, "deny")).toEqual({ status: 409, body: { error: "This change is already being applied." } });
+    finish({ state: "applied", text: "Turned on MCP server linear." });
+    for (const answer of await Promise.all(taps)) expect(answer).toMatchObject({ status: 200, body: { outcome: "allowed-once", result: { state: "applied" } } });
+    expect(apply).toHaveBeenCalledOnce();
+    expect(answers).toHaveLength(1);
+    expect(decisions.map((row) => row.decision)).toEqual(["card-shown", "user-approved"]);
+  });
+
   it("a busy config answers 409 and leaves the card open for another try", async () => {
     let busy = true;
     const local = service({ apply: async () => (busy ? { state: "busy" } : { state: "applied", text: "Turned on MCP server linear." }) });

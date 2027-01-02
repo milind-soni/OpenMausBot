@@ -36,6 +36,21 @@ describe("table data", () => {
     expect(sorted(["12%", "3,45%", "3,5%"])).toEqual(["3,45%", "3,5%", "12%"]);
     expect(sorted(["$300", "($500)", "$1,200", "($20)", "\u22125"])).toEqual(["($500)", "($20)", "\u22125", "$300", "$1,200"]);
   });
+  it("sorts accounting losses even without a positive price in the column", () => {
+    const sort = (values: string[], descending = false) =>
+      tableRowOrder(values.map((value) => [value]), "", { column: 0, descending }).map((index) => values[index]);
+    expect(sort(["($20)", "($500)", "($1,200)", "N/A"])).toEqual(["($1,200)", "($500)", "($20)", "N/A"]);
+    expect(sort(["(90,50 €)", "(7,50 €)", "0"], true)).toEqual(["0", "(7,50 €)", "(90,50 €)"]);
+    expect(sort(["(3%)", "(20%)"])).toEqual(["(20%)", "(3%)"]);
+  });
+
+  it("keeps bare list labels in text order beside parenthesized losses", () => {
+    const rows = [["(1)"], ["(2)"], ["($20)"]];
+    expect(tableRowOrder(rows, "", { column: 0, descending: false })).toEqual([2, 0, 1]);
+    expect(tableRowOrder(rows, "", { column: 0, descending: true })).toEqual([1, 0, 2]);
+    expect(tableRowOrder([["(20%)"], ["(2)"], ["(1)"]], "", { column: 0, descending: false })).toEqual([2, 1, 0]);
+  });
+
   it("keeps a cell without a value last beside prices, in both directions", () => {
     const cells = ["$900", "N/A", "$1,200", ""];
     const sorted = (descending: boolean) => tableRowOrder(cells.map((cell) => [cell]), "", { column: 0, descending }).map((index) => cells[index]);

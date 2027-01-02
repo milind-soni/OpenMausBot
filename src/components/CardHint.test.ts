@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
+import type { Message } from "@/state/store";
 import { EMPTY_ONBOARDING, WELCOME_VERSION } from "@/lib/onboarding";
 
 const f = vi.hoisted(() => ({ advanced: false, api: vi.fn(), dispatch: vi.fn() }));
@@ -54,6 +55,16 @@ describe("a card's first-time hint", () => {
     await show("spot.approval");
     expect(host.textContent).toBe("Bots ask before doing anything important.");
     expect(f.api).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "PUT", body: expect.stringContaining("spot.approval") }));
+  });
+
+  it("is not for an app that was signed out, and is kept for the first one to connect", async () => {
+    const { ConnectorCard } = await import("./ConnectorCard");
+    const message = { id: "m1", role: "bot", kind: "connector", at: 1, connector: { slug: "gmail", label: "Gmail", description: "Gmail is signed out.", status: "required", resumeKey: "k1", signedOut: true } } as Message;
+    const value = { state: { config: { onboarding: { ...done, hintsSeen: [] } }, bots: [] }, dispatch: f.dispatch };
+    await act(async () => { root.render(createElement(StoreContext.current!.Provider, { value } as never, createElement(ConnectorCard, { botId: "scout", threadId: "t", message }))); });
+    expect(host.textContent).toContain("Gmail is signed out.");
+    expect(host.querySelector("[data-card-hint]")).toBeNull();
+    expect(f.api).not.toHaveBeenCalled();
   });
 
   it("says its line on the first app card, and never once seen", async () => {

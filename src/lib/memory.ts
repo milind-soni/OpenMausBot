@@ -208,6 +208,8 @@ export interface TidyReport {
   superseded: number;
   deferred: number;
   organized?: number;
+  archived?: number;
+  overBudget?: boolean;
   contradictionsChecked: boolean;
   note?: string;
 }
@@ -258,6 +260,7 @@ export function tidySummary(report: TidyReport): string {
   if (report.duplicates) parts.push(`merged ${report.duplicates} duplicate${report.duplicates === 1 ? "" : "s"}`);
   if (report.superseded) parts.push(`crossed out ${report.superseded} contradicted note${report.superseded === 1 ? "" : "s"}`);
   if (report.organized) parts.push(`filed ${report.organized} note${report.organized === 1 ? "" : "s"} into topics`);
+  if (report.archived) parts.push(`archived ${report.archived} older note${report.archived === 1 ? "" : "s"}`);
   const head = parts.length ? parts.join(", ") : "nothing to tidy";
   return head.charAt(0).toUpperCase() + head.slice(1);
 }

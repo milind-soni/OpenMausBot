@@ -268,6 +268,29 @@ describe("warm summary scheduling", () => {
     expect(warm.state("t1")?.last?.outcome).toBe("failed: the summary failed: overloaded");
   });
 
+  it("for an in-place compaction, aborts and waits for cleanup before returning abandoned, unless the turn stops waiting", async () => {
+    const { time, warm, runs } = setup({}, { way: "codex-idle", soon: false });
+    warm.turnCompleted(target, { ok: true, contextTokens: 120_000 });
+    await time.advance(WARM_SUMMARY_IDLE_MS);
+    expect(runs).toHaveLength(1);
+    let settled = false;
+    const abandoned = warm.beforeTurn("t1").then((result) => { settled = true; return result; });
+    await time.advance(0);
+    expect(runs[0]!.signal.aborted).toBe(true);
+    expect(settled).toBe(false);
+    runs[0]!.finish({ ok: false, reason: "stopped" });
+    expect(await abandoned).toBe("abandoned");
+
+    const stopped = setup({}, { way: "codex-idle", soon: false });
+    stopped.warm.turnCompleted(target, { ok: true, contextTokens: 120_000 });
+    await stopped.time.advance(WARM_SUMMARY_IDLE_MS);
+    let wanted = true;
+    const waiting = stopped.warm.beforeTurn("t1", () => wanted);
+    wanted = false;
+    expect(await waiting).toBe("abandoned");
+    expect(stopped.runs[0]!.signal.aborted).toBe(true);
+  });
+
   it("runs its delays faster under a time scale, for fixtures", async () => {
     const { time, warm, runs } = setup({ timeScale: 0.01 });
     warm.turnCompleted(target, { ok: true, contextTokens: 150_000 });

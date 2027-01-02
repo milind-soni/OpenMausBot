@@ -2,17 +2,21 @@
 // droid ignores argv for session settings; `droid exec --help` ("Stream JSON-RPC Mode"): "CLI flags do
 // not configure JSON-RPC sessions: -m/--model, --auto, -r/--reasoning-effort, and
 // --disable-builtin-skills are still validated, but session settings come from JSON-RPC requests."
-// So model and autonomy are set over the wire in configureSession (verified on droid 0.196.0).
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+// So the model is selected over the wire and autonomy is set in configureSession (verified on droid 0.196.0).
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ModelCatalog } from "../../contracts.ts";
+import type { ModelCatalog, ProviderErrorCode } from "../../contracts.ts";
 import { execCliProbe } from "../../cli-probe-cache.ts";
 import { userHome } from "../../env-path.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
+import { parseDroidElicitationForm as parseFactoryDroidElicitationForm } from "../droid-elicitation.ts";
 import { createAcpDriver, type AcpConfig, type AcpSupport } from "./core.ts";
-import { discoverAcpModels } from "./custom-model-catalog.ts";
-import { parseDroidHelpModels } from "./droid-catalog.ts";
+import { AcpDiscoveryUnsupportedError, discoverAcpModels } from "./custom-model-catalog.ts";
+import { droidOptionVariants, normalizeDroidVariants, parseDroidHelpModels } from "./droid-catalog.ts";
+import { parseDroidElicitationForm as parseCompanionDroidElicitationForm } from "./droid-elicitation.ts";
+import { acpVendorMessage } from "./rpc-error.ts";
+import type { AcpPromptSteer } from "./steer.ts";
 
 // FACTORY_HOME_OVERRIDE replaces the HOME the CLI resolves, not the data root: paths are
 // <home>/.factory/… (0.196.0). With the `secure_auth_storage` flag droid writes auth.v2.loginkeychain
@@ -22,6 +26,38 @@ const AUTH_FILES = ["auth.v2.file", "auth.v2.loginkeychain", "auth.v2.keyring"];
 function authFilePaths(env: Record<string, string | undefined>) {
   const home = env.FACTORY_HOME_OVERRIDE || userHome(env);
   return AUTH_FILES.map((name) => join(home, ".factory", name));
+}
+
+function fileStatStamp(path: string): string | null {
+  const file = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return file ? `${file.ino}:${file.mtimeNs}:${file.ctimeNs}:${file.size}` : null;
+}
+
+function authFileStamp(env: Record<string, string | undefined>): Readonly<Record<string, string>> | null {
+  const stamps: Record<string, string> = {};
+  for (const [index, path] of authFilePaths(env).entries()) {
+    const stamp = fileStatStamp(path);
+    if (stamp) stamps[AUTH_FILES[index]] = stamp;
+  }
+  return Object.keys(stamps).length ? stamps : null;
+}
+
+function authFingerprint(env: Record<string, string | undefined>): string {
+  if (signedInByApiKey(env)) return "";
+  const stamps = authFileStamp(env);
+  return stamps ? JSON.stringify(stamps) : "";
+}
+
+function droidSpawnFingerprint(env: Record<string, string | undefined>): string {
+  return JSON.stringify([authFingerprint(env), fileStatStamp(settingsPath(env))]);
+}
+
+function classifyDroidError(error: unknown): ProviderErrorCode | undefined {
+  const value = error as { code?: unknown; message?: unknown } | null;
+  const text = (acpVendorMessage(error) ?? (typeof value?.message === "string" ? value.message : "")).toLowerCase();
+  return value?.code === -32000 && /\bauthentication required\b|\bnot authenticated\b/.test(text)
+    ? "invalid_credentials"
+    : undefined;
 }
 
 // `custom:` providers, modelFavorites and sessionDefaultSettings.model live in ~/.factory/settings.json.
@@ -37,6 +73,7 @@ interface FactoryCustomModel {
 interface FactorySettings {
   customModels?: FactoryCustomModel[];
   modelFavorites?: string[];
+  modelProviderChoices?: Record<string, unknown>;
   sessionDefaultSettings?: { model?: string };
 }
 
@@ -56,7 +93,6 @@ function writeFactorySettings(path: string, settings: FactorySettings & Record<s
   } catch {}
 }
 
-/** Upsert a BYOK custom model so session/set_model can reach the local host. */
 export function ensureDroidInjectModel(
   modelId: string,
   env: Record<string, string | undefined> = process.env,
@@ -135,51 +171,95 @@ function builtInModels(env: Record<string, string | undefined>, config: AcpConfi
 }
 
 const spawnArgs = () => ["exec", "-o", "acp"];
+const signedInByApiKey = (env: Record<string, string | undefined>) => Boolean(env.FACTORY_API_KEY?.trim());
 const isAuthenticated = (env: Record<string, string | undefined>) =>
-  authFilePaths(env).some(existsSync) || Boolean(env.FACTORY_API_KEY);
+  authFilePaths(env).some(existsSync) || signedInByApiKey(env);
+
+function injected(id: string): boolean {
+  return id.startsWith(INJECT_ID_PREFIX) || Boolean(decodeInjectId(id));
+}
+
+function mappedProviderChoice(
+  candidate: string | undefined,
+  choices: unknown,
+  available: (id?: string) => id is string,
+): string | undefined {
+  if (!candidate || !choices || typeof choices !== "object" || Array.isArray(choices) || !Object.hasOwn(choices, candidate)) {
+    return undefined;
+  }
+  const mapped = (choices as Record<string, unknown>)[candidate];
+  return typeof mapped === "string" && mapped.trim() && available(mapped) ? mapped : undefined;
+}
+
+function mergeDroidModels(builtIn: ModelCatalog, session?: ModelCatalog, settings?: FactorySettings): ModelCatalog {
+  const models = new Map(builtIn.options.filter((model) => !injected(model.id)).map((model) => [model.id, model]));
+  for (const model of session?.options ?? []) {
+    if (injected(model.id)) continue;
+    const known = models.get(model.id);
+    models.set(model.id, known ? { ...known, ...model, label: known.label } : model);
+  }
+  if (!settings) {
+    const options = [...models.values()];
+    return { default: models.has(builtIn.default) ? builtIn.default : options[0]?.id ?? MODELS.default, options };
+  }
+
+  const custom = new Map<string, ModelCatalog["options"][number]>();
+  for (const row of settings.customModels ?? []) {
+    const id = row.id || (row.model ? `custom:${row.model}` : "");
+    if (!id || injected(id) || custom.has(id)) continue;
+    const advertised = models.get(id);
+    custom.set(id, { ...advertised, id, label: row.displayName || row.model || advertised?.label || id, custom: true });
+    models.delete(id);
+  }
+  const rank = new Map((settings.modelFavorites ?? []).map((id, i) => [id, i]));
+  const options = [...custom.values(), ...models.values()].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  const available = (id?: string): id is string => !!id && (models.has(id) || custom.has(id));
+  const configured = typeof settings.sessionDefaultSettings?.model === "string"
+    ? settings.sessionDefaultSettings.model.trim() || undefined
+    : undefined;
+  const cliDefault = available(builtIn.default) ? builtIn.default
+    : available(session?.default) ? session.default : options[0]?.id ?? MODELS.default;
+  const hasFavorite = options.some((option) => rank.has(option.id));
+  const fallback = custom.size > 0 || hasFavorite ? options[0]?.id ?? cliDefault : cliDefault;
+  const candidates = configured ? [configured] : [fallback, session?.default, builtIn.default];
+  const mapped = candidates.map((id) => mappedProviderChoice(id, settings.modelProviderChoices, available)).find(Boolean);
+  return { default: mapped ?? (available(configured) ? configured : fallback), options };
+}
+
+function removeDroidCredentials(env: Record<string, string | undefined>) {
+  const home = env.FACTORY_HOME_OVERRIDE || userHome(env);
+  for (const path of [...authFilePaths(env), join(home, ".factory", "auth.v2.pending")]) {
+    rmSync(path, { force: true });
+  }
+}
+
+const DROID_STEER: AcpPromptSteer = {
+  kind: "prompt",
+  supported: (init) =>
+    (init as { agentCapabilities?: { _meta?: { factory?: { promptWhileRunning?: unknown } } } } | null)
+      ?.agentCapabilities?._meta?.factory?.promptWhileRunning === true,
+};
 
 async function resolveModels(
   env: Record<string, string | undefined>, config: AcpConfig,
   _instanceId: string, _fresh?: boolean, allowEnv?: readonly string[],
 ) {
-  let builtIn = await builtInModels(env, config);
-  // Session discovery can list newer models than help. Keep help's effort levels and order.
-  if (isAuthenticated(env)) {
-    const session = await discoverAcpModels(env, config.cli, spawnArgs(), {
-      engine: "droidAgent", allowEnv, variants: false, timeoutMs: 10_000,
-    }).catch(() => undefined);
-    const options = [...builtIn.options];
-    for (const model of session?.options ?? []) {
-      if (model.id.startsWith("custom:") || decodeInjectId(model.id)) continue;
-      if (!options.some((o) => o.id === model.id)) options.push(model);
-    }
-    builtIn = { ...builtIn, options };
-  }
-  let catalog = builtIn;
+  const builtIn = await builtInModels(env, config);
+  const session = isAuthenticated(env) ? await discoverAcpModels(env, config.cli, spawnArgs(), {
+    engine: "droidAgent", allowEnv, variants: false, optionVariants: droidOptionVariants,
+    normalizeVariants: normalizeDroidVariants, maxModels: 512, timeoutMs: 10_000,
+  }).catch((error) => {
+    if (error instanceof AcpDiscoveryUnsupportedError) return undefined;
+    throw error;
+  }) : undefined;
+  let settings: FactorySettings | undefined;
   try {
-    const settings = readSettings(env);
-    const custom = (settings.customModels ?? []).flatMap((m) => {
-      if (m.id?.startsWith(INJECT_ID_PREFIX)) return [];
-      const id = m.id || (m.model ? `custom:${m.model}` : "");
-      if (!id) return [];
-      return [{ id, label: m.displayName || m.model || id, custom: true as const }];
-    });
-    const merged = [...custom, ...builtIn.options.filter((o) => !custom.some((c) => c.id === o.id))];
-
-    const rank = new Map((settings.modelFavorites ?? []).map((id, i) => [id, i]));
-    const options = merged.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
-
-    const configured = settings.sessionDefaultSettings?.model;
-    const fallback = options[0]?.id ?? builtIn.default;
-    catalog = {
-      default: configured && options.some((o) => o.id === configured) ? configured : fallback,
-      options,
-    };
+    settings = readSettings(env);
   } catch (error) {
     // No settings file means the built-in list; an unreadable or malformed one is a failed read, so the saved list stays.
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
-  return mergeLocalInject(catalog, env);
+  return mergeLocalInject(mergeDroidModels(builtIn, session, settings), env);
 }
 
 // droid rejects a setting with a bare message ("Model not recognized") naming neither engine nor setting.
@@ -227,7 +307,19 @@ const support: AcpSupport = {
   models: MODELS,
   defaultCli: "droid",
   nativeSource: "droid.acp",
-  loginNote: "Droid CLI is not signed in — run `droid` once and log in, or set FACTORY_API_KEY",
+  images: true,
+  askTool: "AskUser",
+  elicitation: { parseForm: (params) => parseFactoryDroidElicitationForm(params) ?? parseCompanionDroidElicitationForm(params) },
+  steer: DROID_STEER,
+  ownMcpOverHttp: "advertised",
+  resumeMethod: "resume",
+  resumeFallback: "load",
+  strictResumeErrors: true,
+  sessionScopedApproval: true,
+  shareProcess: true,
+  spawnFingerprint: droidSpawnFingerprint,
+  selectModel: { configId: "model", allowLegacy: "configure" },
+  loginNote: "Droid CLI is not signed in — choose Sign in to Droid in engine setup, run `droid` once and log in, or set FACTORY_API_KEY",
 
   install: {
     command: {
@@ -242,10 +334,34 @@ const support: AcpSupport = {
   spawnArgs,
   credentialEnv: ["FACTORY_API_KEY"],
 
-  // device-pairing is a browser flow ACP cannot drive; factory-api-key is read from the env.
+  // Turns keep the ambient Factory login or FACTORY_API_KEY. device-pairing is the in-app sign-in:
+  // droid 1.12.1+ answers authenticate with an elicitation URL and polls until the person confirms.
   pickAuthMethod: () => null,
   authFailure: "continue",
+  classifyError: classifyDroidError,
   isAuthenticated,
+  browserSignIn: {
+    product: "Droid",
+    args: spawnArgs(),
+    urlElicitation: true,
+    methodId: (methods) => methods.some((method) => method.id === "device-pairing") ? "device-pairing" : null,
+    signedIn: isAuthenticated,
+    credentialStamp: authFileStamp,
+    signedInByApiKey,
+    serverHint: "If the browser is on another computer, sign in there or set FACTORY_API_KEY.",
+    failure(stage, detail) {
+      switch (stage) {
+        case "start": return detail === "ENOENT"
+          ? "Droid isn't installed. Install it and try again."
+          : "Droid could not start device pairing. Update Droid and try again.";
+        case "initialize": return "Droid did not answer the sign-in request. Update Droid and try again.";
+        case "authenticate": return "Droid device pairing failed. Start sign-in again to retry.";
+        case "processEnded": return "Droid closed before sign-in finished. Start sign-in again to retry.";
+        case "expired": return "Droid device pairing expired. Start sign-in again to retry.";
+      }
+    },
+    removeCredentials: (env) => { removeDroidCredentials(env); },
+  },
   resolveModels,
   // A settings.json saved after the list was saved refreshes it at the next start; otherwise the saved list is used.
   modelConfigMtimeMs: (env) => {
@@ -255,22 +371,21 @@ const support: AcpSupport = {
       return undefined;
     }
   },
-  // Each model's effort levels from the help; core sends the picked one as the session's `reasoning_effort`.
   modelVariants: true,
   resolveTurnModel: (model, env) => (model ? ensureDroidInjectModel(model, env) : model),
   applyTurnEnv: (env, { requestedModel }) => {
     applyDroidLocalAuthEnv(env, requestedModel);
   },
 
-  async configureSession({ request, sessionId, config, turn, configOptions }) {
+  async configureSession({ request, sessionId, config, turn, configOptions, sessionModes, currentModeId, expectMode, applied, currentModelId }) {
     const modeId = config.fullAuto ? MODE_FULL_AUTO : MODE_DEFAULT;
-    await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
-    const modelId = turn.model ?? MODELS.default;
-    // set_model answers nothing; the `model` option answers with the new model's effort levels and the value the prompt is checked against.
-    if (configOptions.some((option) => option.id === "model")) {
-      await applySetting(request, "session/set_config_option", { sessionId, configId: "model", value: modelId }, `model "${modelId}"`);
-    } else {
-      await applySetting(request, "session/set_model", { sessionId, modelId }, `model "${modelId}"`);
+    expectMode?.(modeId);
+    if (!applied?.holds("sessionMode", modeId, currentModeId ?? sessionModes?.currentModeId)) {
+      await applySetting(request, "session/set_mode", { sessionId, modeId }, `autonomy mode "${modeId}"`);
+      applied?.accepted("sessionMode", modeId);
+    }
+    if (!configOptions.some((option) => option?.id === "model") && turn.model && currentModelId !== turn.model) {
+      await applySetting(request, "session/set_model", { sessionId, modelId: turn.model }, `model "${turn.model}"`);
     }
   },
 

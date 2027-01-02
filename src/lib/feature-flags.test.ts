@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
+import { browserProblem, builtInBrowserEnabled, parseSkillReviewSteps, roomMemoryCaptureEnabled, savedStepsEnabled, shareLearnedSkillsMode, sharedComputersEnabled, showToolCallsEnabled, skillAuthoringEnabled, skillReviewEnabled, skillReviewSteps, skillReviewUnavailableEngines, suggestedRepliesEnabled, usbPhoneTakeoverEnabled } from "./feature-flags";
 
 describe("experimental feature flags", () => {
   it("keeps skill authoring on by default, before and after the config arrives", () => {
@@ -28,11 +28,11 @@ describe("experimental feature flags", () => {
     expect(skillReviewUnavailableEngines([], instances)).toEqual([]);
   });
 
-  it("learns skills automatically only after an opt-in, and never without skill authoring", () => {
-    expect(skillReviewEnabled(null)).toBe(false);
-    expect(skillReviewEnabled({ features: {} })).toBe(false);
-    expect(skillReviewEnabled({ features: { skillReview: true } })).toBe(true);
-    expect(skillReviewEnabled({ features: { skillReview: true, skillAuthoring: false } })).toBe(false);
+  it("learns skills automatically unless switched off, and never without skill authoring", () => {
+    expect(skillReviewEnabled(null)).toBe(true);
+    expect(skillReviewEnabled({ features: {} })).toBe(true);
+    expect(skillReviewEnabled({ features: { skillReview: false } })).toBe(false);
+    expect(skillReviewEnabled({ features: { skillAuthoring: false } })).toBe(false);
   });
 
   it("reviews after ten tool steps by default, within 3 to 100", () => {
@@ -49,6 +49,15 @@ describe("experimental feature flags", () => {
     expect(builtInBrowserEnabled({})).toBe(false);
     expect(builtInBrowserEnabled({ features: { browser: false } })).toBe(false);
     expect(builtInBrowserEnabled({ features: { browser: true } })).toBe(true);
+  });
+
+  it("says what is missing before a bot's browser can open a page, and nothing once it can", () => {
+    expect(browserProblem({ browserEngine: { kind: "engine" } })).toBeNull();
+    expect(browserProblem({ browserEngine: { kind: "unavailable", installable: true } })).toBe("The browser isn't installed");
+    expect(browserProblem({ browserEngine: { kind: "unavailable", installable: true, installing: true } })).toMatch(/^Installing…/);
+    expect(browserProblem({ browserEngine: { kind: "engine", installing: true } })).toMatch(/^Installing…/);
+    expect(browserProblem({ browserEngine: { kind: "engine", installError: "Chrome download failed" } })).toBe("Browser installation incomplete");
+    expect(browserProblem({ browserEngine: { kind: "unavailable", installable: false, reason: "No build here." } })).toBe("No build here.");
   });
 
   it("hides tool-call chips by default", () => {

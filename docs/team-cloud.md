@@ -871,8 +871,10 @@ Team](#just-me-and-team) is the earlier layout.
   row says *Paused*, and a line stands where the composer was, with *Resume* for an Admin ([pausing-bots.md](pausing-bots.md)).
 - **People and group chats.** Find a colleague with *Search* to write to them; only the two of you can read it in the
   app. In a group chat a bot answers when it is called with @, unless an Admin or whoever made the group changes *Who
-  answers*; an *Everyone* made before the layout was on keeps the setting it had. The answer comes under your message,
-  and *Replies* opens beside the chat when you ask for it. A bot that can't answer, because it is paused or its AI
+  answers*; an *Everyone* made before the layout was on keeps the setting it had. Each message
+  written in the box at the bottom (*New post*) is a post of its own, drawn as a card: who wrote it, its title once a
+  person or an AI has named it, its words, the last reply, how many there are, and the bot working on it now. Press the
+  card and the post opens beside the feed, or fills the screen on narrow displays. A bot that can't answer, because it is paused or its AI
   isn't connected, says so in the chat. Every bot everyone can see is in *Everyone*, from when it is shared with them
   until it no longer is, and `@everyone` there speaks to the people: a bot answers to its own name. See [Direct messages
   and group chats](#direct-messages-and-group-chats).
@@ -1276,8 +1278,9 @@ Until someone connects an AI, a bot has nothing to answer with. A Send from a Us
 them to send again. The owner gets one line in their inbox, naming who tried and never their words, at most once a day
 for each person (`server/host/no-ai-notice.ts`). The machine learns who the owner is only when they first open the team, so
 until then the User reads that the owner will be told, and the line goes when the owner first opens it
-(`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told; a run nobody
-started by hand reads *"No AI is connected yet, so nothing can run."*
+(`no-ai-notices.json`). An Admin reads *"Connect an AI first, so bots can answer."* and nobody is told, or, while the
+AI saved for new bots is signed out or not ready, its name and what to do about it; a run nobody started by hand reads
+*"No AI is connected yet, so nothing can run."*
 
 In the app an Admin sees *Connect an AI to the Cloud* in place of a bot's chat until one is connected. When a bot's own
 AI isn't connected, a member who writes to it reads *"Payroll's AI isn't connected. An admin can connect it."*

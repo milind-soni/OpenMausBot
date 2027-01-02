@@ -524,6 +524,90 @@ it("tells the main chat about a run missed while the computer was off, which has
   }
 }, 120_000);
 
+it("keeps a scheduled alert and a kept reply when held reports recover after a real restart", async () => {
+  const restartable = await launchRestartableServer({ scripted: true });
+  const api = async (method: string, path: string, body?: unknown) => (await fetch(`${restartable.url}${path}`, {
+    method, headers: { "content-type": "application/json", origin: restartable.url }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })).json() as Promise<any>;
+  const gate = join(restartable.dataDir, "person-turn-done");
+  try {
+    const { bot } = await runControlOmb(["new-bot", "--name", "Pepper", "--url", restartable.url]) as any;
+    const main = bot.activeTaskId as string;
+    const alert = "Acme replied: the invoice is due Friday.";
+    const kept = "The full plan: dentist at 4, groceries after.";
+    writeFileSync(restartable.planPath, JSON.stringify({ [bot.id]: { script: [
+      { key: "person", match: ["Draft the weekly update."], reply: "Here is the weekly update draft.", gateFile: gate },
+      { key: "a", match: ["Do the Morning alert check."], reply: alert },
+      { key: "b", match: ["Do the Morning alert check."], reply: "NOTHING NEW" },
+      { key: "c", match: ["Do the Kept report check."], reply: kept },
+    ] } }));
+    const messages = async () => (await api("GET", `/api/threads/${main}/messages?limit=200`)).messages as any[];
+    const lines = async () => (await messages()).filter((message) => message.automation);
+    const routines = async () => (await api("GET", "/api/routines")).routines as any[];
+    const runs = async () => (await api("GET", "/api/routines")).runs as any[];
+    const run = async (id: string) => (await runs()).find((candidate) => candidate.id === id);
+    const settled = (id: string) => expect.poll(async () => (await run(id))?.status, { timeout: 30_000 }).toBe("completed");
+    const reported = (id: string, state: string) => expect.poll(async () => (await run(id))?.report?.state, { timeout: 30_000 }).toBe(state);
+
+    // The person's turn keeps the main chat busy so reports wait until after the restart.
+    await runControlOmb(["send", "--bot", bot.id, "--task", main, "--text", "Draft the weekly update.", "--url", restartable.url]);
+    await expect.poll(async () => (await api("GET", "/api/bots")).bots.find((each: any) => each.id === bot.id).tasks
+      .find((each: any) => each.threadId === main)?.busy, { timeout: 20_000 }).toBe(true);
+    const { routine: first } = await api("POST", "/api/routines", {
+      name: "Morning alert", prompt: "Do the Morning alert check.", botId: bot.id, resultsThreadId: main,
+      pauseAfterFiring: true, sameConversation: true,
+      schedule: { type: "interval", everyMinutes: 5, anchorAt: Date.now() + 1_000 },
+    });
+    await expect.poll(async () => (await runs()).find((candidate) => candidate.routineId === first.id)?.id, { timeout: 30_000 }).toEqual(expect.any(String));
+    const aId = (await runs()).find((candidate) => candidate.routineId === first.id).id as string;
+    await settled(aId);
+    expect(await run(aId)).toMatchObject({ triggerSource: "schedule" });
+    await reported(aId, "pending");
+    const file = join(restartable.dataDir, "routines.json");
+    await expect.poll(() => JSON.parse(readFileSync(file, "utf8")).runs.find((candidate: any) => candidate.id === aId)?.report?.replyId,
+      { timeout: 10_000 }).toEqual(expect.any(String));
+    expect(JSON.parse(readFileSync(file, "utf8")).runs.find((candidate: any) => candidate.id === aId).report)
+      .toEqual({ state: "pending", replyId: expect.any(String) });
+
+    const { run: b } = await api("POST", `/api/routines/${first.id}/run`, undefined);
+    await settled(b.id);
+    await reported(b.id, "quiet");
+    expect((await run(b.id)).threadId).toBe((await run(aId)).threadId);
+
+    const { routine: second } = await api("POST", "/api/routines", {
+      name: "Kept report", prompt: "Do the Kept report check.", botId: bot.id, resultsThreadId: main,
+      enabled: false, sameConversation: false,
+      schedule: { type: "interval", everyMinutes: 60, anchorAt: Date.now() + 3_600_000 },
+    });
+    const { run: c } = await api("POST", `/api/routines/${second.id}/run`, undefined);
+    await settled(c.id);
+    await reported(c.id, "pending");
+    expect(await lines()).toEqual([]);
+
+    await restartable.stop();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const cSaved = saved.runs.find((candidate: any) => candidate.id === c.id);
+    expect(cSaved.report.state).toBe("pending");
+    // A real refused room post is not needed: its saved delivery and keep marks are what a restart restores.
+    cSaved.report.postedElsewhere = true;
+    cSaved.report.replyKept = true;
+    writeFileSync(file, JSON.stringify(saved));
+    await restartable.start();
+
+    await expect.poll(async () => (await messages()).filter((message) => message.text === alert).length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => (await run(aId))?.report?.state, { timeout: 30_000 }).toBe("posted");
+    const [aLine] = (await messages()).filter((message) => message.text === alert);
+    expect((await run(aId)).report).toEqual({ state: "posted", threadId: main, messageId: aLine.id });
+    await expect.poll(async () => (await routines()).find((candidate) => candidate.id === first.id)?.enabled, { timeout: 30_000 }).toBe(false);
+    expect((await routines()).find((candidate) => candidate.id === first.id)).toMatchObject({ enabled: false, pausedAfterFiringAt: expect.any(Number) });
+    await expect.poll(async () => (await messages()).filter((message) => message.text === kept).length, { timeout: 30_000 }).toBe(1);
+    expect((await messages()).filter((message) => message.text === alert)).toHaveLength(1);
+    expect((await messages()).filter((message) => message.text === kept)).toHaveLength(1);
+  } finally {
+    await restartable.close();
+  }
+}, 120_000);
+
 it("brings the files a run sent with attach_file into its report", async () => {
   const s = await server();
   const folder = join(s.dataDir, "workspaces", s.bot.id);

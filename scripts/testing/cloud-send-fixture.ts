@@ -108,7 +108,7 @@ export interface CloudSendFixture {
   /** An answer of its own for a request main sends My Cloud, in place of My Cloud's: a network that fails, say. */
   intercept: ((url: string, init: RequestInit) => Response | null) | null;
   /** The same for a request main sends the laptop's own server. */
-  interceptLocal: ((route: string) => Response | null) | null;
+  interceptLocal: ((route: string, init?: RequestInit) => Response | null) | null;
   /** What main asked for besides: lending, the phone link, which home the window opened, and an app relaunch. */
   spies: { lent: string[][]; phoneStops: number; phoneStarts: number; opened: string[]; relaunches: number };
   /** The app quits or is killed: its main wiring stops, this computer's server is killed, and both start again on the
@@ -539,7 +539,7 @@ await import(${JSON.stringify(pathToFileURL(join(SERVER_DIR, "testing", "fake-cl
     ipcMain: { handle: (channel, handler) => { handlers.set(channel, handler); } },
     cloudPage: (event) => (event as { page?: "local" | "cloud" })?.page ?? null,
     server: () => port,
-    localRequest: async (route, init = {}) => remember(fixture.interceptLocal?.(route) ?? await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } })),
+    localRequest: async (route, init = {}) => remember(fixture.interceptLocal?.(route, init) ?? await fetch(`${desktopBase}${route}`, { ...init, headers: { ...init.headers as Record<string, string>, "x-openmausbot-desktop-owner": ownerCapability } })),
     home: () => ({ origin: cloudBase, grant: async () => ({ origin: cloudBase, code: await mintCode("OpenMausBot app (Cloud)") }) }),
     cookieFetch: throughEdge(owner) as typeof fetch,
     ownPlaces: () => fixture.ownPlaces?.() ?? (ownPlaces ? own : null),

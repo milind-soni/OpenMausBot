@@ -1,7 +1,7 @@
 import type { ArchiveCommit } from "../host/archive-read.ts";
 import { chiefTidies } from "../chief-of-staff.ts";
 import type { Coordinator, HandoffView } from "../coordinator.ts";
-import { mainThreadChoicePatch } from "../main-thread.ts";
+import { mainThread, mainThreadChoicePatch } from "../main-thread.ts";
 import { reachablePeers } from "../peer-roster.ts";
 import { isProjectEmoji, threadTitleFrom, type BotRecord, type GroupRecord, type Store, type TaskRecord } from "../store.ts";
 import { PASS, type RouteHandler } from "./table.ts";
@@ -45,6 +45,8 @@ export function createInternalThreadRoutes(deps: {
   roomThreadReach?(threadId: string): boolean;
   /** The bot's threads that may be its main thread (server/index.ts mainThreadTasks), as the person's own choice uses. */
   mainThreadTasks(botId: string): TaskRecord[];
+  /** The bot's current main thread, which stays outside folders. */
+  mainThreadId?(botId: string): string | undefined;
   /** A turn that may use the lent Mac sees only owner-only conversations: a title is words too. */
   shown(threadId: string): boolean;
   /** The same answer for one pass over many threads made without a pause: what does not depend on the thread (may this
@@ -194,6 +196,7 @@ export function createInternalThreadRoutes(deps: {
         return json(res, 409, { error: `#${task.title} cannot be your main thread: ${why}` });
       }
       store.patchBot(from.id, choice);
+      if (task.projectId) store.patchTask(from.id, threadId, { projectId: undefined });
       return json(res, 200, { threadId, title: task.title });
     }
     // chat_folders: a bot lists and creates its own sidebar folders and moves its own threads, under the person's rules.
@@ -201,9 +204,11 @@ export function createInternalThreadRoutes(deps: {
       if (!deps.ownsThread(from.id, fromThreadId)) {
         return json(res, 403, { error: "source conversation does not belong to sender" });
       }
+      const mainId = () => (deps.mainThreadId ? deps.mainThreadId(from.id) : mainThread(deps.mainThreadTasks(from.id), store.bot(from.id)?.mainThreadChoice));
       if (method === "GET") {
         const folders = store.bot(from.id)?.projects ?? [];
-        const shown = shownNow(), own = store.tasks(from.id).filter((one) => one.projectId && shown(one.threadId));
+        const main = mainId();
+        const shown = shownNow(), own = store.tasks(from.id).filter((one) => one.projectId && one.threadId !== main && shown(one.threadId));
         return json(res, 200, {
           folders: folders.map((folder) => ({
             ...folder, threads: own.filter((one) => one.projectId === folder.id).map((one) => ({ threadId: one.threadId, title: one.title })),
@@ -237,6 +242,9 @@ export function createInternalThreadRoutes(deps: {
       if (wanted && named.length === 0) return json(res, 404, { error: `you have no folder named "${wanted}" — create it first, or call chat_folders with action list` });
       if (named.length > 1) return json(res, 409, { error: `you have ${named.length} folders named "${wanted}" — use the folder id from chat_folders list` });
       const folder = named[0];
+      if (folder && threadId === mainId()) {
+        return json(res, 409, { error: `#${task.title} is your main thread and stays outside folders` });
+      }
       if (!store.patchTask(from.id, threadId, { projectId: folder?.id })) return json(res, 404, { error: "that thread is gone" });
       return json(res, 200, { threadId, title: task.title, folder: folder ?? null });
     }

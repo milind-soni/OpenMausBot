@@ -18,6 +18,18 @@ export function newTaskIdentity(title: string, creationKey?: string) {
   return { threadId: newId(), title, createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
 }
 
+export function sameContextModel(from: ModelSelection, to: ModelSelection | undefined): boolean {
+  return from.instanceId === to?.instanceId && from.model === to.model;
+}
+
+export function resetContextOnModelChange(task: TaskRecord, from: ModelSelection, to: ModelSelection): Partial<TaskRecord> {
+  if (sameContextModel(from, to)) return {};
+  return {
+    lastContextModel: undefined,
+    ...(task.usage?.context && { usage: { ...task.usage, context: undefined } }),
+  };
+}
+
 export function taskCountsAsBotUnread(task: Pick<TaskRecord, "unread" | "routineRunId" | "archivedAt">): boolean {
   return Boolean(task.unread) && !task.routineRunId && task.archivedAt === undefined;
 }
@@ -87,7 +99,7 @@ export function buildTask(bot: BotRecord, title?: string, projectId?: string, op
     ...(openedBy ? { openedBy: structuredClone(openedBy) } : {}),
     ...(replacementApplied && modelSelection ? { replacementApplied: structuredClone(modelSelection) } : {}),
     resumeCursors: {},
-    ...(modelSelection && !sameModelSelection(modelSelection, bot.modelSelection) ? { modelSelection: structuredClone(modelSelection) } : {}),
+    ...(modelSelection && (openedBy?.pickedModel !== undefined || !sameModelSelection(modelSelection, bot.modelSelection)) ? { modelSelection: structuredClone(modelSelection) } : {}),
     ...(typeof approvalMode === "string" ? { approvalMode, autoApprove: false, alwaysAllow: [] } : approvalMode ? levelFrom(bot, approvalMode.from) : botLevel(bot)),
     unread: false,
     activity: "idle",

@@ -35,6 +35,9 @@ export interface EngineHintInput {
   managed?: true;
 }
 
+/** The `why` of an AI whose account must be signed in to, and nothing else: never one refused, missing or short of a key. */
+export const NOT_SIGNED_IN = "not signed in";
+
 const REASON_CHARS = 160;
 const clip = (text: string) => {
   const line = text.replace(/\s+/g, " ").trim();
@@ -54,7 +57,7 @@ export function engineHint(engine: EngineHintInput): EngineHint {
   if (!engine.enabled) return { why: "turned off", connect: `turn it on in ${providers}` };
   if (engine.policy) return { why: "not allowed by the organization", connect: clip(engine.policy) };
   if (engine.offered === false) return { why: "not offered on this server", connect: "its admin chooses which AIs it offers" };
-  if (engine.managed) return { why: snapshot?.authenticated === false ? "not signed in" : "can't run now", connect: "the company that manages it fixes this: ask its admin" };
+  if (engine.managed) return { why: snapshot?.authenticated === false ? NOT_SIGNED_IN : "can't run now", connect: "the company that manages it fixes this: ask its admin" };
   if (snapshot?.installing) return { why: "being installed now", connect: "nothing to do: it is ready in a few minutes" };
   if (snapshot?.notEngineCli) return { why: "its program path runs another program", connect: `reset the path in ${providers}` };
   if (snapshot?.ollama) {
@@ -66,9 +69,9 @@ export function engineHint(engine: EngineHintInput): EngineHint {
   const installed = snapshot?.state === "available" || Boolean(snapshot?.version);
   if (installed && snapshot?.authenticated === false) {
     if (keyOnly) return { why: "no working API key saved", connect: key };
-    if (engine.signIn && engine.access !== "api") return { why: "not signed in", connect: signIn };
+    if (engine.signIn && engine.access !== "api") return { why: NOT_SIGNED_IN, connect: signIn };
     const command = engine.install?.signInCommand;
-    return { why: "not signed in", connect: command ? `run \`${clip(command)}\` in a terminal on the computer the bots run on, or follow ${providers}` : `sign in from ${providers}` };
+    return { why: NOT_SIGNED_IN, connect: command ? `run \`${clip(command)}\` in a terminal on the computer the bots run on, or follow ${providers}` : `sign in from ${providers}` };
   }
   if (snapshot?.state === "unavailable" && !snapshot.version) {
     // The app downloads a managed runtime as part of its sign-in: nothing to install first.

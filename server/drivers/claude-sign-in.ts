@@ -222,12 +222,12 @@ function onPath(program: string): boolean {
  * whether it opened; a Linux terminal is the window itself. */
 export async function openClaudeLoginTerminal(cli: string, configDir: string, platform: NodeJS.Platform = process.platform): Promise<void> {
   const launch = terminalLaunch(claudeSignInCommand(cli, configDir, platform), platform);
-  if (!launch) throw new Error("No terminal app was found on this computer. Run `claude auth login` in a terminal yourself.");
+  if (!launch) throw new Error("No terminal app was found on this computer. Run the command below yourself instead.");
   const waitsForExit = platform === "darwin" || platform === "win32";
   await new Promise<void>((resolve, reject) => {
     // Windows: a hidden PowerShell hands the visible one to Start-Process, which gets its own console.
     const child = spawn(launch.command, launch.args, { detached: !waitsForExit, stdio: "ignore", windowsHide: true });
-    const failed = () => reject(new Error("The terminal could not be opened. Run `claude auth login` in a terminal yourself."));
+    const failed = () => reject(new Error("The terminal could not be opened. Run the command below yourself instead."));
     child.once("error", failed);
     if (waitsForExit) child.once("exit", (code) => (code === 0 ? resolve() : failed()));
     else child.once("spawn", () => { child.unref(); resolve(); });

@@ -61,8 +61,8 @@ const BOT_TEXT: Array<[RegExp, BotReason]> = [
   [/browser is closing/i, "browser_closing"],
   [/browsers are already open|no room/i, "no_room"],
   [/busy with another|still busy|still running|another (?:thread|conversation)/i, "browser_busy"],
-  [/not found|no element matches|could not locate|unknown ref|no such element|does not exist|stale/i, "target_not_found"],
-  [/not visible|hidden|disabled|not (?:interactable|editable|enabled|clickable)|outside (?:of )?the viewport|covered|intercepts|obscured|cannot be (?:filled|typed|checked)|not an? (?:input|checkbox|select)/i, "target_not_actionable"],
+  [/not found|no element matches|could not locate|unknown ref|no such element|does not exist|stale|element is gone|(?:target|action) changed/i, "target_not_found"],
+  [/not visible|hidden|disabled|not (?:interactable|editable|enabled|clickable)|outside (?:of )?the viewport|covered|intercepts|obscured|multiple elements match|could not verify a unique target|target could not be verified|nested control|(?:is |still )moving|cannot be (?:filled|typed|checked)|not an? (?:input|checkbox|select)/i, "target_not_actionable"],
   [/timed? ?out|timeout/i, "timed_out"],
 ];
 

@@ -44,8 +44,9 @@ export function createQueuedSteers(deps: QueuedSteersDeps) {
             // The time it was first queued, so it keeps its place among the person's other waiting lines.
             requeue: confirmed ? (note) => void queueSteeredMessage(botId, threadId, item.text, {
               prompt: note ? `${item.prompt}\n\n${note}` : item.prompt, rowId: rows[index]!.id, first: true, queuedAt: item.queuedAt,
-              replyToId: item.replyToId, dataContext: item.dataContext, sender: item.sender, trigger: item.trigger, via: item.via, callId: item.callId,
+              replyToId: item.replyToId, dataContext: item.dataContext, telegramReplyContext: item.telegramReplyContext, sender: item.sender, trigger: item.trigger, via: item.via, callId: item.callId,
               mentions: item.mentions, tagAnswers: item.tagAnswers, aheadOfOthers: deps.runOwners.askerFirst(threadId),
+              ...(item.modification ? { modification: true as const, originalRequestId: item.originalRequestId } : {}),
             }) : undefined,
           });
         }

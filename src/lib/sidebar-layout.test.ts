@@ -200,6 +200,7 @@ describe("sidebar virtual sections", () => {
       "connectors.card.connected": "Connected",
       "connectors.card.waiting": "Waiting for sign-in…",
       "connectors.card.connectSecurely": "Connect securely",
+      "connectors.card.signedOut": "Signed out",
     })[key] ?? key;
     const card = { label: "GitHub", status: "required" as const };
     expect(sidebarConnectorPreview(card, say)).toBe("GitHub · Connect securely");
@@ -207,6 +208,10 @@ describe("sidebar virtual sections", () => {
     expect(sidebarConnectorPreview({ ...card, status: "authorizing" }, say)).toBe("GitHub · Waiting for sign-in…");
     expect(sidebarConnectorPreview({ ...card, status: "connected" }, say)).toBe("GitHub · Connected");
     expect(sidebarConnectorPreview({ ...card, dismissed: true }, say)).toBe("GitHub");
+    const signedOut = { ...card, signedOut: true as const };
+    expect(sidebarConnectorPreview(signedOut, say)).toBe("GitHub · Signed out");
+    expect(sidebarConnectorPreview({ ...signedOut, status: "authorizing" }, say)).toBe("GitHub · Waiting for sign-in…");
+    expect(sidebarConnectorPreview({ ...signedOut, status: "connected" }, say)).toBe("GitHub · Connected");
   });
 });
 

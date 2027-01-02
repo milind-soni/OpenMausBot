@@ -4,7 +4,7 @@
 // user, and a Session can use only its own user's accounts, so the two act as one user rather than listing two.
 import { z } from "zod";
 
-import { actingUser, json, listConnectedAccounts, readJsonBody, sha256, type InstallationRow } from "./common";
+import { actingUser, json, listConnectedAccounts, readJsonBody, sha256, tooManyRequests, type InstallationRow } from "./common";
 
 /** Long enough for one send to My Cloud, which mints and redeems a code within seconds. */
 export const SHARE_TTL_MS = 10 * 60_000;
@@ -41,7 +41,7 @@ export async function shareUser(request: Request, installation: InstallationRow,
   if (!parsed.success) return json({ error: "send {for: <installation id>}" }, 400);
   const target = parsed.data.for;
   if (target === installation.id) return json({ error: "an installation already reaches its own connected apps" }, 400);
-  if (await limited(installation, env)) return json({ error: "too many connected-app requests" }, 429);
+  if (await limited(installation, env)) return tooManyRequests();
   const exists = await env.DB.prepare("SELECT id FROM installations WHERE id = ? AND disabled_at IS NULL").bind(target).first<{ id: string }>();
   if (!exists) return json({ error: "no such installation" }, 404);
   const code = randomCode();
@@ -63,7 +63,7 @@ export async function adoptSharedUser(request: Request, installation: Installati
   const refuse = (response: Response) => ({ ok: false, response });
   const parsed = adoptSchema.safeParse(await readJsonBody(request, 1024));
   if (!parsed.success) return refuse(json({ error: "send {code}" }, 400));
-  if (await limited(installation, env)) return refuse(json({ error: "too many connected-app requests" }, 429));
+  if (await limited(installation, env)) return refuse(tooManyRequests());
   const share = await env.DB.prepare(
     "DELETE FROM user_shares WHERE code_hash = ? AND for_installation = ? RETURNING composio_user_id, expires_at",
   ).bind(await sha256(parsed.data.code), installation.id).first<{ composio_user_id: string; expires_at: number }>();

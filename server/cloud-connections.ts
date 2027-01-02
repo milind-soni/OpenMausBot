@@ -5,9 +5,11 @@
 // My Cloud has it, this computer forgets its copy, so the two never spend one refresh token.
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { BlockList, isIP } from "node:net";
+import { isAbsolute, join } from "node:path";
 
 import { canonicalJson } from "../shared/package-format.ts";
+import { launcherOf } from "../shared/package-runner.ts";
 import { fingerprint } from "./cloud-send-verify.ts";
 import { isPersonalKey } from "./composio-project.ts";
 import type { ComposioIdentity } from "./composio-share.ts";
@@ -78,14 +80,30 @@ export const KEY_PROVIDERS: readonly Provider[] = [
 
 const LOCAL_NAME = /(?:^|\.)(?:localhost|local|lan|home|internal|ts\.net)$/iu;
 
+const LOCAL_ADDRESSES = new BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.168.0.0", 16],
+] as const) LOCAL_ADDRESSES.addSubnet(network, prefix, "ipv4");
+LOCAL_ADDRESSES.addAddress("100.100.100.200", "ipv4");
+for (const [network, prefix] of [
+  ["::", 96], ["::ffff:0:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48],
+  ["2001::", 32], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
+] as const) LOCAL_ADDRESSES.addSubnet(network, prefix, "ipv6");
+
 function privateAddress(host: string): boolean {
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    return a === 127 || a === 10 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  const family = isIP(host);
+  if (family === 0) return false;
+  if (host.startsWith("2002:")) {
+    const [, high, low] = host.split(":");
+    if (!high) return true;
+    const octets = [high, low || "0"].flatMap(pair => {
+      const value = Number.parseInt(pair, 16);
+      return [value >>> 8, value & 255];
+    });
+    return LOCAL_ADDRESSES.check(octets.join("."), "ipv4");
   }
-  const v6 = host.toLowerCase();
-  return v6 === "::1" || v6 === "::" || /^f[cd][0-9a-f]{2}:/u.test(v6) || /^fe[89ab][0-9a-f]:/u.test(v6);
+  return LOCAL_ADDRESSES.check(host, family === 6 ? "ipv6" : "ipv4");
 }
 
 /** An address only this computer or its own network reaches: My Cloud would call nothing there. */
@@ -100,10 +118,6 @@ function pathHere(value: string): boolean {
   const pieces = [value, ...value.split("=").slice(1)].flatMap((piece) => [piece, piece.split(":")[0] ?? ""]);
   return pieces.some((piece) => piece === "~" || piece.startsWith("~/") || piece.startsWith("./") || piece.startsWith("../")
     || piece.startsWith("file:") || (isAbsolute(piece) && piece.length > 1 && existsSync(piece)));
-}
-
-export function launcherOf(command: string): string {
-  return basename(command.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
 }
 
 const MAIL_PROGRAM = /(?:^|[^a-z])(?:imap|smtp|e-?mail|himalaya)(?:[^a-z]|$)/iu;

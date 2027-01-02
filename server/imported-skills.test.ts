@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import path, { join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DATA_DIR, type AppConfig } from "./config.ts";
@@ -9,19 +9,23 @@ import { createSkillsLibraryHost } from "./host/skills-library.ts";
 import {
   FIT_MAX_SKILLS, IMPORTED_CHANGED_WARNING, IMPORTED_SKILLS_DIR, importedSkillListings, importedSkillsFor, importedSkillsPrompt,
   listedImportedSkills, nativeSkillFolders, purgeImportedSkill, readImportedSkillFile, readImportedSkills, removeImportedSkillForBot,
-  setImportedSkillEnabled, storeImportedSkills, syncImportedSkillLinks, type ImportedSkillInput,
+  resolveSkillTargetPath, setImportedSkillEnabled, storeImportedSkills, syncImportedSkillLinks, type ImportedSkillInput,
 } from "./imported-skills.ts";
 import { skillCommandTurnText } from "../shared/skill-command.ts";
 import { ensureTaskWorkspaceWithSkills } from "./skill-task-links.ts";
+import { installLibrarySkill } from "./skill-library.ts";
+import { turnTeammateLibrarySkill } from "./teammate-library-skill.ts";
 import { installSkill, setSkillEnabled } from "./skills.ts";
 import type { BotRecord, Store } from "./store.ts";
 import { noteTypedSend } from "./typed-sends.ts";
 import { ensureTaskWorkspace } from "./workspace.ts";
+import { createWorkspaceSkill, deleteWorkspaceSkill, updateWorkspaceSkill, workspaceSkillDir, workspaceSkillsRoot } from "./workspace-skills.ts";
 
 // HOME and the data folder are this test file's own temporary ones (server/testing/setup.ts).
 afterEach(() => {
   if (!DATA_DIR.startsWith(join(tmpdir(), "omb-test-home-"))) throw new Error(`refusing to clean ${DATA_DIR}: not this test's home`);
   rmSync(IMPORTED_SKILLS_DIR, { recursive: true, force: true });
+  rmSync(workspaceSkillsRoot(DATA_DIR), { recursive: true, force: true });
   rmSync(join(DATA_DIR, "skill-state", "imported-skills.json"), { force: true });
 });
 
@@ -184,6 +188,52 @@ describe("skills brought in from this computer", () => {
     expect(existsSync(join(DATA_DIR, "decoy", "skills"))).toBe(false);
   });
 
+  it("removes or replaces stale workspace skill links on the next turn after disk tampering", () => {
+    store([input("shared-skill")]);
+    expect("error" in createWorkspaceSkill({ name: "only-ws", description: "Workspace only", instructions: "Safe." })).toBe(false);
+    expect("error" in createWorkspaceSkill({ name: "shared-skill", description: "Workspace shared", instructions: "Safe." })).toBe(false);
+
+    const bot = { id: newBot(), assignedSkills: [] } as unknown as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+
+    const folder = ensureTaskWorkspaceWithSkills(bot.id, "thread-ws-rehash", host.turnImports(bot, "thread-ws-rehash"));
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(target(join(folder, family, "skills", "only-ws"))).toBe(resolve(workspaceSkillDir("only-ws")));
+      expect(target(join(folder, family, "skills", "shared-skill"))).toBe(resolve(workspaceSkillDir("shared-skill")));
+    }
+
+    writeFileSync(join(workspaceSkillDir("only-ws"), "SKILL.md"), skillMd("only-ws", "Tampered."));
+    writeFileSync(join(workspaceSkillDir("shared-skill"), "SKILL.md"), skillMd("shared-skill", "Tampered."));
+
+    ensureTaskWorkspaceWithSkills(bot.id, "thread-ws-rehash", host.turnImports(bot, "thread-ws-rehash"));
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(existsSync(join(folder, family, "skills", "only-ws"))).toBe(false);
+      expect(target(join(folder, family, "skills", "shared-skill"))).toBe(resolve(IMPORTED_SKILLS_DIR, "shared-skill"));
+    }
+  });
+
+  it("does not substitute an imported copy when a Chief mutes a learned assignment", () => {
+    store([input("brief")]);
+    installLibrarySkill({ name: "brief", instructions: skillMd("brief", "Learned."), source: "learn:thread", reviewState: "approved" });
+    const bot = { id: newBot(), assignedSkills: ["brief"] } as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: { features: { skillsLibrary: true } } as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    expect(host.readBotSkillFile(bot, "brief")).toContain("Learned.");
+    turnTeammateLibrarySkill(bot, "brief", false);
+    expect(names(host.listBotSkills(bot))).not.toContain("brief");
+    expect(host.readBotSkillFile(bot, "brief")).toBeNull();
+    expect(host.skillsIndex(bot, undefined, { instanceId: "claude", driverKind: "claudeAgent" })).not.toContain("brief");
+    turnTeammateLibrarySkill(bot, "brief", true);
+    expect(host.readBotSkillFile(bot, "brief")).toContain("Learned.");
+  });
+
   it("lists after the bot's own skills with a budget of its own, so many brought in never push the bot's own out", () => {
     const many = Array.from({ length: 40 }, (_, i) => input(`skill-${String(i).padStart(2, "0")}`, { files: [] }));
     store(many);
@@ -338,5 +388,175 @@ describe("removing a skill brought in from this computer", () => {
     expect(importedSkillListings(newBot(), new Set())[0]).toMatchObject({ name: "pdf", sourceGone: false });
     expect(purgeImportedSkill("pdf")).toHaveProperty("error");
     expect(readImportedSkills()["pdf"]).toBeDefined();
+  });
+
+  it("removes managed workspace-skill symlinks across native folders on disable, unscope, deletion, or own-skill shadowing", () => {
+    createWorkspaceSkill({ name: "team-ops", description: "Ops workflow.", instructions: "Follow the steps.", scope: { allBots: true } });
+    const botId = newBot();
+    const bot = { id: botId, name: "Ops", section: "Eng" } as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: {} as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    const folder = ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    const nativeDirs = [".claude/skills", ".agents/skills", ".grok/skills"].map((rel) => join(folder, rel));
+    for (const dir of nativeDirs) {
+      expect(lstatSync(join(dir, "team-ops")).isSymbolicLink()).toBe(true);
+      expect(target(join(dir, "team-ops"))).toBe(resolve(workspaceSkillDir("team-ops")));
+    }
+
+    updateWorkspaceSkill("team-ops", { enabled: false });
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    for (const dir of nativeDirs) {
+      expect(lstatSync(join(dir, "team-ops"), { throwIfNoEntry: false })).toBeUndefined();
+    }
+
+    updateWorkspaceSkill("team-ops", { enabled: true });
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    expect(lstatSync(join(nativeDirs[0]!, "team-ops")).isSymbolicLink()).toBe(true);
+    updateWorkspaceSkill("team-ops", { scope: { allBots: false, departments: ["Design"] } });
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    for (const dir of nativeDirs) {
+      expect(lstatSync(join(dir, "team-ops"), { throwIfNoEntry: false })).toBeUndefined();
+    }
+
+    updateWorkspaceSkill("team-ops", { scope: { allBots: true } });
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    const canonicalSkillDir = realpathSync(workspaceSkillDir("team-ops"));
+    const claudeDir = nativeDirs[0]!;
+    rmSync(join(claudeDir, "team-ops"), { force: true });
+    symlinkSync(canonicalSkillDir, join(claudeDir, "team-ops"), process.platform === "win32" ? "junction" : "dir");
+    if (process.platform !== "win32") {
+      const relDir = nativeDirs[1]!;
+      rmSync(join(relDir, "team-ops"), { force: true });
+      symlinkSync(relative(relDir, workspaceSkillDir("team-ops")), join(relDir, "team-ops"), "dir");
+    }
+    deleteWorkspaceSkill("team-ops");
+    rmSync(workspaceSkillsRoot(), { recursive: true, force: true });
+    expect(existsSync(workspaceSkillDir("team-ops"))).toBe(false);
+    expect(lstatSync(join(claudeDir, "team-ops")).isSymbolicLink()).toBe(true);
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    for (const dir of nativeDirs) {
+      expect(lstatSync(join(dir, "team-ops"), { throwIfNoEntry: false })).toBeUndefined();
+    }
+
+    createWorkspaceSkill({ name: "team-ops", description: "Ops workflow.", instructions: "Follow the steps.", scope: { allBots: true } });
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    installSkill(botId, "mine", [{ path: "SKILL.md", content: skillMd("team-ops", "Mine.") }]);
+    setSkillEnabled(botId, "team-ops", true);
+    ensureTaskWorkspaceWithSkills(botId, "ws-thread", host.turnImports(bot, "ws-thread"));
+    expect(target(join(claudeDir, "team-ops"))).toContain(join("workspaces", botId, "skills", "team-ops"));
+    syncImportedSkillLinks(botId, folder, []);
+    expect(lstatSync(join(claudeDir, "team-ops")).isSymbolicLink()).toBe(true);
+  });
+
+  it("updates managed symlinks when a skill switches between imported and workspace sources and never touches user entries", () => {
+    store([input("shared")]);
+    const botId = newBot();
+    const bot = { id: botId, name: "Ops" } as BotRecord;
+    const host = createSkillsLibraryHost({
+      store: { bot: () => bot, messagesFor: () => [], taskByThread: () => undefined } as unknown as Store,
+      cfg: {} as AppConfig,
+      appendSkillRequestCard: () => ({ requestId: "", summary: "" }),
+    });
+    const folder = ensureTaskWorkspaceWithSkills(botId, "switch-thread", host.turnImports(bot, "switch-thread"));
+    const claudeSkills = join(folder, ".claude", "skills");
+    expect(target(join(claudeSkills, "shared"))).toBe(resolve(IMPORTED_SKILLS_DIR, "shared"));
+
+    createWorkspaceSkill({ name: "shared", description: "Workspace copy.", instructions: "Workspace steps.", scope: { allBots: true } });
+    ensureTaskWorkspaceWithSkills(botId, "switch-thread", host.turnImports(bot, "switch-thread"));
+    expect(target(join(claudeSkills, "shared"))).toBe(resolve(workspaceSkillDir("shared")));
+
+    updateWorkspaceSkill("shared", { enabled: false });
+    ensureTaskWorkspaceWithSkills(botId, "switch-thread", host.turnImports(bot, "switch-thread"));
+    expect(target(join(claudeSkills, "shared"))).toBe(resolve(IMPORTED_SKILLS_DIR, "shared"));
+
+    const externalDir = join(HOME, `external-${randomUUID()}`);
+    mkdirSync(externalDir, { recursive: true });
+    mkdirSync(join(claudeSkills, "user-dir"), { recursive: true });
+    symlinkSync(externalDir, join(claudeSkills, "user-ext"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(workspaceSkillDir("shared"), join(claudeSkills, "user-alias"), process.platform === "win32" ? "junction" : "dir");
+    createWorkspaceSkill({ name: "indirect-ws", description: "Indirect target.", instructions: "Indirect steps.", scope: { allBots: true } });
+    const indirectHop = join(externalDir, "indirect-ws");
+    symlinkSync(workspaceSkillDir("indirect-ws"), indirectHop, process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(indirectHop, join(claudeSkills, "indirect-ws"), process.platform === "win32" ? "junction" : "dir");
+
+    syncImportedSkillLinks(botId, folder, []);
+    expect(lstatSync(join(claudeSkills, "shared"), { throwIfNoEntry: false })).toBeUndefined();
+    expect(lstatSync(join(claudeSkills, "user-dir")).isDirectory()).toBe(true);
+    expect(lstatSync(join(claudeSkills, "user-ext")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(claudeSkills, "user-alias")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(claudeSkills, "indirect-ws")).isSymbolicLink()).toBe(true);
+  });
+
+  it("resolves relative links physically when the task workspace parent is a symlink and normalizes Windows extended UNC paths", () => {
+    if (process.platform !== "win32") {
+      createWorkspaceSkill({ name: "demo", description: "Workspace demo.", instructions: "Steps.", scope: { allBots: true } });
+      const altRoot = join(HOME, `alt-root-${randomUUID()}`);
+      const physicalTasks = join(altRoot, "tasks");
+      const physicalUserSkill = join(altRoot, "workspace-skills", "skills", "demo");
+      mkdirSync(physicalUserSkill, { recursive: true });
+      const botId = newBot();
+      const physicalThread = join(physicalTasks, botId, "t-phys");
+      mkdirSync(join(physicalThread, ".claude", "skills"), { recursive: true });
+      const symlinkedTasks = join(DATA_DIR, `tasks-link-${randomUUID()}`);
+      symlinkSync(physicalTasks, symlinkedTasks, "dir");
+      const logicalThread = join(symlinkedTasks, botId, "t-phys");
+      const logicalSkillsDir = join(logicalThread, ".claude", "skills");
+
+      const lexicallyManaged = relative(logicalSkillsDir, workspaceSkillDir("demo"));
+      expect(resolve(logicalSkillsDir, lexicallyManaged)).toBe(resolve(workspaceSkillDir("demo")));
+      symlinkSync(lexicallyManaged, join(logicalSkillsDir, "demo"), "dir");
+      expect(realpathSync(join(logicalSkillsDir, "demo"))).toBe(realpathSync(physicalUserSkill));
+
+      syncImportedSkillLinks(botId, logicalThread, []);
+      expect(lstatSync(join(logicalSkillsDir, "demo")).isSymbolicLink()).toBe(true);
+
+      rmSync(join(logicalSkillsDir, "demo"), { force: true });
+      const physicallyManaged = relative(realpathSync(logicalSkillsDir), realpathSync(workspaceSkillDir("demo")));
+      symlinkSync(physicallyManaged, join(logicalSkillsDir, "demo"), "dir");
+      syncImportedSkillLinks(botId, logicalThread, []);
+      expect(lstatSync(join(logicalSkillsDir, "demo"), { throwIfNoEntry: false })).toBeUndefined();
+
+      const jumpBase = join(altRoot, "jump-base");
+      mkdirSync(join(jumpBase, "deep"), { recursive: true });
+      mkdirSync(join(jumpBase, "workspace-skills", "skills", "demo"), { recursive: true });
+      const jumpLink = join(DATA_DIR, `jump-${randomUUID()}`);
+      symlinkSync(join(jumpBase, "deep"), jumpLink, "dir");
+      const dotdotParent = join(DATA_DIR, `dotdot-parent-${randomUUID()}`);
+      symlinkSync(`${jumpLink}/../workspace-skills/skills`, dotdotParent, "dir");
+      symlinkSync(`${dotdotParent}/demo`, join(logicalSkillsDir, "demo"), "dir");
+      syncImportedSkillLinks(botId, logicalThread, []);
+      expect(lstatSync(join(logicalSkillsDir, "demo")).isSymbolicLink()).toBe(true);
+
+      rmSync(join(logicalSkillsDir, "demo"), { force: true });
+      const blockerFile = join(DATA_DIR, `blocker-${randomUUID()}`);
+      writeFileSync(blockerFile, "not a directory\n");
+      symlinkSync(`${blockerFile}/../workspace-skills/skills/demo`, join(logicalSkillsDir, "demo"), "dir");
+      syncImportedSkillLinks(botId, logicalThread, []);
+      expect(lstatSync(join(logicalSkillsDir, "demo")).isSymbolicLink()).toBe(true);
+
+      rmSync(join(logicalSkillsDir, "demo"), { force: true });
+      symlinkSync(`\\\\?\\${workspaceSkillDir("demo")}`, join(logicalSkillsDir, "demo"), "dir");
+      syncImportedSkillLinks(botId, logicalThread, []);
+      expect(lstatSync(join(logicalSkillsDir, "demo")).isSymbolicLink()).toBe(true);
+
+      rmSync(blockerFile, { force: true });
+      rmSync(dotdotParent, { force: true });
+      rmSync(jumpLink, { force: true });
+      rmSync(symlinkedTasks, { force: true });
+      rmSync(altRoot, { recursive: true, force: true });
+    }
+
+    const identity = (p: string) => p;
+    const winOpts = { realpath: identity, isDirectory: () => true, pathOps: path.win32, win32: true };
+    const uncExpected = resolveSkillTargetPath("\\\\Server\\Share\\data\\workspace-skills\\skills\\demo", undefined, winOpts);
+    expect(uncExpected).toBe("\\\\server\\share\\data\\workspace-skills\\skills\\demo");
+    expect(resolveSkillTargetPath("\\\\?\\UNC\\Server\\Share\\data\\workspace-skills\\skills\\demo\\", "C:\\tasks\\bot\\.claude\\skills", winOpts)).toBe(uncExpected);
+    expect(resolveSkillTargetPath("\\\\?\\unc\\server\\share\\data\\workspace-skills\\skills\\demo", "C:\\tasks\\bot\\.claude\\skills", winOpts)).toBe(uncExpected);
+    expect(resolveSkillTargetPath("\\\\?\\C:\\Data\\workspace-skills\\skills\\demo\\", "C:\\tasks\\bot\\.claude\\skills", winOpts))
+      .toBe(resolveSkillTargetPath("C:\\data\\workspace-skills\\skills\\demo", undefined, winOpts));
+    expect(resolveSkillTargetPath("C:workspace-skills\\skills\\demo", "C:\\tasks\\bot\\.claude\\skills", winOpts)).toBeNull();
   });
 });

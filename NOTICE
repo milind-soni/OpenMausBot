@@ -33,6 +33,13 @@ public-only SOCKS5 proxy for HTML previews and the Linux listener-ownership
 scan of its preview port scanner, Copyright 2026 T3 Tools Inc., used under the
 MIT License (third_party/t3-code/LICENSE).
 
+Antigravity per-turn SQLite token telemetry
+(server/drivers/antigravity-sqlite.ts,
+server/drivers/antigravity-prompt-tokens.ts) adapts T3 Code's Antigravity
+profile path proof, protobuf wire decoder, SQLite conversation usage reader,
+and call deduplication, Copyright 2026 T3 Tools Inc., used under the MIT
+License (third_party/t3-code/LICENSE).
+
 The updatable model manifest (server/model-manifest/) adapts the model manifest
 cache and schema of an MIT-licensed project, Copyright 2026 T3 Tools Inc., used
 under the MIT License (third_party/t3-code/LICENSE).
@@ -47,6 +54,11 @@ the reply's page rules (shared/app-frame/page-rules.ts) and the in-reply
 show_html wording (server/drivers/agents-app-tools.ts) adapt the HTML render
 preview and inline render guidance of an MIT-licensed project, Copyright 2026
 T3 Tools Inc., used under the MIT License (third_party/t3-code/LICENSE).
+
+Pre-edit file snapshotting, chunk placement, and unified patch generation for
+ACP edit tool calls (server/drivers/acp/edit-diff.ts) adapt T3 Code's
+Antigravity edit location and ACP diff handling, Copyright 2026 T3 Tools Inc.,
+used under the MIT License (third_party/t3-code/LICENSE).
 
 Prompt-cache keep-warm (server/cache-keepwarm.ts and
 server/drivers/claude-keepwarm.ts) ports the design of Cache Tax,

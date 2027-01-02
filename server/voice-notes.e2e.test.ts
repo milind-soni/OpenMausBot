@@ -439,6 +439,25 @@ const settle = async (f: any, bot: any, text = "Go ahead.") => {
   await f.cli("wait", "--bot", bot.id, "--task", bot.activeTaskId, "--timeout", "30");
 };
 
+it("saves Speak only final responses and keeps the other voice settings", async () => withVoiceFixture(async (f) => {
+  const baseUrl = await f.serveTts();
+  await f.api("/api/config", { tts: { provider: "chatterbox", baseUrl, voice: "voice-a", callPauseMs: 2_500, everyReply: true } }, "PUT");
+  const initial = await f.api("/api/config", undefined, "GET");
+  expect(initial.tts.speakOnlyFinal).toBeUndefined();
+  expect(initial.tts).toMatchObject({ provider: "chatterbox", voice: "voice-a", callPauseMs: 2_500, everyReply: true });
+  const on = await f.api("/api/config", { tts: { speakOnlyFinal: true } }, "PUT");
+  expect(on.tts).toMatchObject({ provider: "chatterbox", voice: "voice-a", callPauseMs: 2_500, everyReply: true, speakOnlyFinal: true });
+  const saved = await f.api("/api/config", undefined, "GET");
+  expect(saved.tts).toMatchObject({ provider: "chatterbox", voice: "voice-a", callPauseMs: 2_500, everyReply: true, speakOnlyFinal: true });
+  const off = await f.api("/api/config", { tts: { speakOnlyFinal: false } }, "PUT");
+  expect(off.tts.speakOnlyFinal).toBeUndefined();
+  expect(off.tts).toMatchObject({ provider: "chatterbox", voice: "voice-a", callPauseMs: 2_500, everyReply: true });
+  const after = await f.api("/api/config", undefined, "GET");
+  expect(after.tts.speakOnlyFinal).toBeUndefined();
+  expect(after.tts).toMatchObject({ provider: "chatterbox", voice: "voice-a", callPauseMs: 2_500, everyReply: true });
+  await f.api("/api/config", { tts: { everyReply: false } }, "PUT");
+}));
+
 it("speaks every reply when the Voice setting is on: failed turns too with how they ended, never one the person stopped, a bot's own note, or a bot switched off", async () => withVoiceFixture(async (f) => {
   const baseUrl = await f.serveTts();
   await f.api("/api/config", { tts: { provider: "chatterbox", baseUrl, voice: "voice-a", everyReply: true } }, "PUT");

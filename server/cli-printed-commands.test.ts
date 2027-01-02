@@ -1,5 +1,7 @@
 // Every command the CLI prints is a command it accepts: a person pastes them as they are.
-import { describe, expect, it } from "vitest";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 
 import { parseArgs } from "./cli.ts";
 import { commandFor } from "./cli-invocation.ts";
@@ -35,13 +37,14 @@ function accepted(words: string[]): string | null {
 
 describe("printed commands", () => {
   const now = Date.parse("2026-11-07T10:00:00");
+  const command = commandFor({ port: 8800, dataDir: "/tmp/omb" });
   const outputs = [
-    pairingBlock({ code: "ABCD-EFGH-JKLM", expiresAt: now + 600_000, chatOnly: false, link: "https://maus.example.com/pair#code=ABCD-EFGH-JKLM", prefix: "openmausbot", now }),
-    pairingBlock({ code: "ABCD-EFGH-JKLM", expiresAt: now + 600_000, chatOnly: false, link: null, localLink: "http://127.0.0.1:8799/pair#code=X", prefix: "openmausbot", now }),
-    noRouteLines(8799, "openmausbot").join("\n"),
-    reachLines("public-url", "https://maus.example.com", 8799, "openmausbot", { ok: false, kind: "unreachable", reason: "connection refused" }).join("\n"),
-    nextText(commandFor({ port: 8800, dataDir: "/tmp/omb" }), {}, undefined),
-    formatSessions([{ id: "a1", label: "phone", scopes: ["client"], lastSeenAt: now, expiresAt: now }], now),
+    pairingBlock({ code: "ABCD-EFGH-JKLM", expiresAt: now + 600_000, chatOnly: false, link: "https://maus.example.com/pair#code=ABCD-EFGH-JKLM", command, now }),
+    pairingBlock({ code: "ABCD-EFGH-JKLM", expiresAt: now + 600_000, chatOnly: false, link: null, localLink: "http://127.0.0.1:8799/pair#code=X", command, now }),
+    noRouteLines(8800, command, true).join("\n"),
+    reachLines("public-url", "https://maus.example.com", 8799, command, { ok: false, kind: "unreachable", reason: "connection refused" }).join("\n"),
+    nextText(command, {}, undefined),
+    formatSessions([{ id: "a1", label: "phone", scopes: ["client"], lastSeenAt: now, expiresAt: now }], command, now),
   ];
 
   it("finds the commands in what serve, pair and devices print", () => {
@@ -71,6 +74,13 @@ describe("printed commands", () => {
 
   it("writes commands the way the CLI was started", () => {
     expect(usage("npx openmausbot")).toContain("  npx openmausbot pair  [--label NAME]");
-    expect(noRouteLines(8799, "docker compose exec omb openmausbot").join("\n")).toContain("docker compose exec omb openmausbot serve --lan");
+    vi.stubEnv("OMB_CLI_PREFIX", "docker compose exec omb openmausbot");
+    expect(noRouteLines(8799, commandFor({ port: 8799, dataDir: join(homedir(), ".openmausbot") }), true).join("\n")).toContain("  docker compose exec omb openmausbot serve --lan                      this network only");
+    vi.unstubAllEnvs();
+  });
+
+  it("offers `pair` where nothing leads in, except on a server that refuses it", () => {
+    expect(noRouteLines(8800, command, true).at(-1)).toBe("  openmausbot pair --port 8800");
+    expect(noRouteLines(8800, command, false).join("\n")).not.toContain("openmausbot pair");
   });
 });

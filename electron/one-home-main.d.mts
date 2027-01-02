@@ -4,6 +4,7 @@ import type { installTeamMove } from "./team-move-main.mjs";
 
 export function oneHomeCloud(state: unknown): OneHomeCloud | null;
 export function noCloudYet(state: unknown): boolean;
+export function accountUnknown(state: unknown): boolean;
 /** This computer's server's answer to the move's freeze: frozen, or what still holds the move. */
 export function freezeAnswer(got: { ok: boolean; status: number; body: any }): { frozen: true } | { busy: string; what?: string };
 export type KeepHereState = import("./cloud-send.mjs").KeepHereState;
@@ -59,7 +60,7 @@ export function installOneHome(deps: Omit<SendDeps, "local" | "move" | "moveSess
   /** The clock the copy's offer reads (cloud-copy.mjs), Date.now by default. */
   now?(): number;
 }): ReturnType<typeof installCloudSend> & {
-  keep: { state(): KeepHereState; set(on: boolean): Promise<void> };
+  keep: { state(): KeepHereState; set(on: boolean): Promise<void>; /** Whether turning it off would move them: the Admin lets everything move. */ takesAll(): boolean };
   /** The profile that is this computer's own copy now (one-home-stayed.mjs), or null. */
   stayed(): string | null;
   /** Copy my bots to My Cloud (cloud-copy.mjs). */

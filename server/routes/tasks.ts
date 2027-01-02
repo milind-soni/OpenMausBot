@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { refusalFor } from "../host/bot-access-gate.ts";
 import { approvalModeFor, approvalModeWidens, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { threadLinkUrl } from "../../shared/thread-link.ts";
-import type { TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
+import type { ResolvedSender, TaskResponse, WireBot, WireTask } from "../../shared/wire.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import type { ModelSelection, ProviderInstance } from "../contracts.ts";
 import type { Coordinator } from "../coordinator.ts";
@@ -10,6 +10,7 @@ import type { Handoffs } from "../delta-context.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import type { PhoneSecretSubmissionRegistry } from "../phone-secret.ts";
 import { ownerOrAdmin, type RequestAuth } from "../request-auth.ts";
+import { mainThread } from "../main-thread.ts";
 import { taskCreationKey } from "../send-idempotency.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SkillReview } from "../skill-review.ts";
@@ -58,11 +59,14 @@ export interface TaskRouteDeps {
   automaticTitles: Pick<ReturnType<typeof import("../host/thread-titles.ts").createAutomaticThreadTitles>, "generating" | "drop">;
   directTurnGenerationByThread: ReadonlyMap<string, string>;
   actorKey(auth: RequestAuth & { kind: "session" }): string;
+  messageSender(auth: RequestAuth): ResolvedSender | undefined;
   cloudOwnerSession(auth: RequestAuth): boolean;
   cloudThreadRefusal(auth: RequestAuth, threadId: string): string | null;
   sharedWorkspaceFullAccessEnabled(): boolean;
   supportsApprovalMode(selection: ModelSelection, mode: ApprovalMode): boolean;
   threadBusy(botId: string, threadId: string): boolean;
+  /** The bot's current main thread, which stays outside folders. */
+  mainThreadId?(botId: string): string | undefined;
   /** Conversations a blank chat makes ahead of its first message, when this server starts engines ahead at all. */
   prepared?: { threads: Pick<PreparedThreads, "add" | "land" | "has" | "discard">; allowed(): boolean };
   broadcast(payload: Record<string, unknown>): void;
@@ -75,7 +79,7 @@ export interface TaskRouteDeps {
   checkedModelSelection(raw: unknown, current?: { selection: ModelSelection; busy: boolean }, requireAvailableModel?: boolean):
     | { ok: true; selection: ModelSelection }
     | ({ ok: false; status: number } & ServerErrorBody);
-  checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefault: boolean, resetApprovalToAsk: boolean, requireAvailableModel?: boolean):
+  checkedTaskModelSwitch(current: BotRecord, raw: unknown, updateBotDefault: boolean, resetApprovalToAsk: boolean, requireAvailableModel?: boolean, trusted?: boolean, roomThreadToStop?: string):
     | { ok: true }
     | ({ ok: false; status: number } & ServerErrorBody);
   threadTitleGate(bot: BotRecord, ownOnly?: boolean): ThreadTitleGate;
@@ -205,7 +209,8 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (side) {
         // A side conversation becomes the fork's newest turns; a fork left half-written is removed, so a retry starts clean.
         try {
-          for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text });
+          const sender = deps.messageSender(auth);
+          for (const turn of side.turns) store.appendMessage(task.threadId, { role: turn.role, kind: "text", text: turn.text, ...(sender && turn.role === "user" ? { sender } : {}) });
         } catch (error) {
           store.deleteTasks(bot.id, [task.threadId]);
           throw error;
@@ -366,7 +371,7 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (!body || typeof body !== "object" || Array.isArray(body)) return json(res, 400, { error: "body must be a JSON object" });
       const current = store.projectBotForTask(m[1], m[2]);
       if (!current) return json(res, 404, { error: "no such task" });
-      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link"]);
+      const allowed = new Set(["title", "projectId", "modelSelection", "updateBotDefault", "resetApprovalToAsk", "approvalMode", "autoApprove", "requireAvailableModel", "pinnedMessageId", "acknowledgeLocalAuto", "archivedAt", "pinned", "snoozedUntil", "surface", "refreshPermissions", "link", "checkBeforeStopping"]);
       if (Object.keys(body).some((key) => !allowed.has(key))) return json(res, 400, { error: "unsupported thread setting" });
       const notYours = cloudThreadRefusal(auth, m[2]);
       if (notYours) return json(res, 403, { error: notYours });
@@ -383,6 +388,9 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
         if (body[key] !== undefined && typeof body[key] !== "boolean") return json(res, 400, { error: `${key} must be a boolean` });
       }
       if (body.requireAvailableModel === true && body.modelSelection === undefined) return json(res, 400, { error: "requireAvailableModel requires modelSelection" });
+      if (body.checkBeforeStopping !== undefined && (typeof body.checkBeforeStopping !== "string" || body.modelSelection === undefined)) {
+        return json(res, 400, { error: "checkBeforeStopping requires a room thread id and modelSelection" });
+      }
       if (body.updateBotDefault === true && body.modelSelection === undefined) return json(res, 400, { error: "updateBotDefault requires modelSelection" });
       if (body.resetApprovalToAsk === true && (body.modelSelection === undefined ||
         (body.approvalMode !== undefined && body.approvalMode !== "ask") || body.autoApprove === true)) {
@@ -428,7 +436,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       const patch: Parameters<typeof store.patchTask>[2] = {};
       if (body.projectId !== undefined) {
         if (body.projectId === null) patch.projectId = undefined;
-        else if (typeof body.projectId === "string" && store.project(current.id, body.projectId)) patch.projectId = body.projectId;
+        else if (typeof body.projectId === "string" && store.project(current.id, body.projectId)) {
+          const mainId = deps.mainThreadId ? deps.mainThreadId(current.id) : mainThread(store.tasks(current.id), current.mainThreadChoice);
+          if (m[2] === mainId) return json(res, 400, { error: "cannot move the main thread into a folder" });
+          patch.projectId = body.projectId;
+        }
         else return json(res, 400, { error: "projectId must belong to this bot, or null to ungroup the thread" });
       }
       if (body.title !== undefined) {
@@ -501,9 +513,11 @@ export function createTaskRoutes(deps: TaskRouteDeps): RouteHandler & { deleteTa
       if (patch.modelSelection) {
         const checked = checkedTaskModelSwitch({ ...current,
           ...(patch.approvalMode ? { approvalMode: patch.approvalMode, autoApprove: patch.autoApprove } : {}),
-        }, patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true, body.requireAvailableModel === true);
+        }, patch.modelSelection, body.updateBotDefault === true, body.resetApprovalToAsk === true, body.requireAvailableModel === true, false, body.checkBeforeStopping);
         if (!checked.ok) return json(res, checked.status, refusalBody(checked));
       }
+      // Would this save be taken once the bot's turn in that room thread is stopped? Nothing is saved.
+      if (body.checkBeforeStopping !== undefined) return json(res, 200, { ok: true });
       const markRead = patch.archivedAt !== undefined && store.taskByThread(m[1], m[2])?.archivedAt === undefined
         ? deps.prepareArchiveRead?.(auth, m[2]) : undefined;
       if (markRead) patch.archiveReadId = markRead.archiveReadId;

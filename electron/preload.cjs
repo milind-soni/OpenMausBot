@@ -401,6 +401,8 @@ const bridge = {
     enable: () => ipcRenderer.invoke("cua:linux-enable"),
     disable: () => ipcRenderer.invoke("cua:linux-disable"),
     retry: () => ipcRenderer.invoke("cua:linux-retry"),
+    permissionPrompts: () => ipcRenderer.invoke("cua:permission-prompts-get"),
+    setPermissionPromptsDisabled: (disabled) => ipcRenderer.invoke("cua:permission-prompts-set", disabled === true),
   },
   /** Arms exactly one display-media request from the current renderer frame. */
   beginScreenPreviewIntent: () => ipcRenderer.sendSync("screen:preview-intent"),
@@ -502,6 +504,10 @@ const bridge = {
     openWindow: (id) => ipcRenderer.invoke("local-apps:open-window", id),
     openChat: (link) => ipcRenderer.invoke("local-apps:open-chat", link),
   },
+  /** A chat of this computer's page in a window of its own: the chat without the sidebar (openmausbot://thread/<id>?bot=<id>). */
+  chatPopout: {
+    open: (link) => ipcRenderer.invoke("chat-popout:open", link),
+  },
   setUnreadCount: (count) => ipcRenderer.send("desktop:unread-count", count),
   desktopViewer: {
     open: (url, title, contextId) => ipcRenderer.invoke("desktop-viewer:open", url, title, contextId),
@@ -531,6 +537,7 @@ const bridge = {
   pickSkillFolder: () => ipcRenderer.invoke("desktop:pick-skill-folder"),
   exportDiagnostics: () => ipcRenderer.invoke("desktop:export-diagnostics"),
   saveFile: (filePath) => invokeWithPlainError("desktop:save-file", filePath),
+  openMessageMedia: (route) => ipcRenderer.invoke("desktop:open-message-media", route),
   revealInFolder: (filePath) => ipcRenderer.invoke("desktop:reveal-file", filePath),
   openFolder: (folderPath) => ipcRenderer.invoke("desktop:open-folder", folderPath),
   openHtmlInBrowser: (source, name) => invokeWithPlainError("desktop:open-html", source, name),
@@ -742,7 +749,7 @@ const bridge = {
     retry: botId => ipcRenderer.invoke("place-move:retry", ...(typeof botId === "string" ? [botId] : [])),
     seen: botId => ipcRenderer.invoke("place-move:seen", String(botId)),
     open: key => ipcRenderer.invoke("place-move:open", String(key)),
-    ask: (card, key) => ipcRenderer.invoke("place-move:ask", { id: String(card?.id), botId: String(card?.botId), bot: String(card?.bot), code: card?.code === true }, String(key)),
+    ask: (card, key) => ipcRenderer.invoke("place-move:ask", { id: String(card?.id), botId: String(card?.botId), bot: String(card?.bot), code: Array.isArray(card?.code) ? card.code.map(String) : card?.code ? [] : null }, String(key)),
     onChanged: hear("place-move:changed", null),
   } : undefined,
   // This computer's page and My Cloud's own page (main refuses any other): the other one's bots, listed beside this one's.
@@ -917,6 +924,7 @@ const bridge = {
   // A bot's notification, shown by main so its click outlives this page; older apps have no such key and the page shows its own.
   desktopNotifications: {
     show: (note) => ipcRenderer.invoke("desktop-notifications:show", note),
+    keepChoices: (choices) => ipcRenderer.invoke("desktop-notifications:choices", choices),
     status: () => ipcRenderer.invoke("desktop-notifications:status"),
     test: (note) => ipcRenderer.invoke("desktop-notifications:test", note),
     openSettings: () => ipcRenderer.invoke("desktop-notifications:open-settings"),

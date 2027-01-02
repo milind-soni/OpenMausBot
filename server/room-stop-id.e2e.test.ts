@@ -71,6 +71,8 @@ it("stops a room's turn once per stopId: a resent Stop leaves the turn that star
 
     // The phone's connection died before it read the answer, so it sends the same Stop again.
     expect(await api("POST", `/api/groups/${group.id}/interrupt`, { threadId, stopId })).toEqual({ ok: true });
+    // A Stop that names the turn it was pressed on stops no other.
+    expect(await api("POST", `/api/groups/${group.id}/interrupt`, { threadId, turnId: first })).toEqual({ ok: true, outcome: "already-stopped" });
     writeFileSync(gate, "go");
     const done = await stream.until((frame) => frame.kind === "runtime" && frame.event?.type === "turn.completed" && frame.event.turnId === second);
     expect(done.event.stopReason, "the resent Stop cancelled the second turn").not.toBe("cancelled");

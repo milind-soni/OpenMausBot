@@ -6,6 +6,7 @@ import { setLocale } from "./i18n";
 import { localizedCard } from "./widget-text";
 import type { WidgetNode, WidgetPayload } from "../../shared/widget";
 import { DATA_DIR } from "../../server/config";
+import { suggestionCard } from "../../server/bot-suggestions/card";
 import { createBrief } from "../../server/host/brief";
 import { closeMessageDb } from "../../server/message-db";
 import { meetingWorkCard } from "../../server/meeting-record";
@@ -24,17 +25,17 @@ const card = (i18n: unknown, extra: Record<string, unknown> = {}): WidgetPayload
 const nodes = (node: WidgetNode): WidgetNode[] => [node, ...(node.children ?? []).flatMap(nodes)];
 
 describe("a server card in the person's language", () => {
-  it.each([1, 3])("keeps an Ideas caption's English for %i chats through persistence and translates it for the reader", async (count) => {
+  it("keeps a row's English through persistence and translates it for the reader, never what a bot wrote", async () => {
     const selection = () => ({ instanceId: "claude", model: "claude-sonnet-5" });
     const store = new Store(selection);
     const chief = store.createBot({ name: "Chief" });
     store.setChiefOfStaff(chief.id);
-    const idea = "<b>Save</b> the Friday checklist as a skill";
+    const asked = "<b>Save</b> the Friday checklist?";
     const brief = createBrief({
       store, dataDir: mkdtempSync(join(DATA_DIR, "brief-i18n-")), now: () => at, hosted: false, watching: () => true, mainThread: () => chief.threadId,
-      threadBusy: () => false, notify: () => {}, runs: () => [], needsYou: () => [], engineName: () => "Claude",
+      threadBusy: () => false, notify: () => {}, runs: () => [], needsYou: () => [{ kind: "question", id: "q1", at, botId: chief.id, threadId: chief.threadId, text: asked }], engineName: () => "Claude",
       hostTimeZone: () => "UTC", language: () => "en", session: () => null, address: () => undefined, addressOf: () => undefined,
-      failRun: () => {}, keep: () => {}, items: () => null, ideas: () => ({ ideas: [idea], conversations: count }),
+      failRun: () => {}, keep: () => {}, items: () => null,
     });
     await brief.active("desktop", "UTC", "en");
     const written = store.messagesFor(chief.threadId).findLast((message) => message.serverCard)!;
@@ -43,22 +44,24 @@ describe("a server card in the person's language", () => {
     expect(persisted.widget).toEqual(written.widget);
     const payload = persisted.widget!;
     const original = JSON.stringify(payload);
-    const caption = nodes(payload.root).find((node) => node.type === "Caption" && node.value === `Noticed across ${count} chats`)!;
-    expect(caption).toBeDefined();
-    expect(caption.i18n).toEqual({ value: { key: "brief.row.noticedAcross", params: { count: String(count) } } });
+    const row = nodes(payload.root).find((node) => node.value === "Chief asked you")!;
+    expect(row.i18n).toEqual({ value: { key: "brief.row.asked", params: { name: "Chief" } } });
     expect(localizedCard(payload, true)).toBe(payload);
     expect(JSON.stringify(localizedCard(payload, true))).toBe(original);
-    if (count === 3) {
-      setLocale("pt-br");
-      const translated = localizedCard(payload, true);
-      expect(translated.root.title).toBe("Seu resumo");
-      expect(nodes(translated.root).some((node) => node.value === "Ideias")).toBe(true);
-      expect(nodes(translated.root).some((node) => node.value === "Conversas em que isso foi percebido: 3")).toBe(true);
-      expect(nodes(translated.root).some((node) => node.value === idea)).toBe(true);
-      expect(JSON.stringify(payload)).toBe(original);
-      setLocale("en");
-      expect(JSON.stringify(localizedCard(payload, true))).toBe(original);
-    }
+    setLocale("pt-br");
+    const translated = localizedCard(payload, true);
+    expect(translated.root.title).toBe("Seu resumo");
+    expect(nodes(translated.root).some((node) => node.value === "Chief perguntou a você")).toBe(true);
+    expect(nodes(translated.root).some((node) => node.value === asked)).toBe(true);
+    expect(JSON.stringify(payload)).toBe(original);
+    setLocale("en");
+    expect(JSON.stringify(localizedCard(payload, true))).toBe(original);
+  });
+
+  it("shows a card from before the brief lost its ideas as it was written", () => {
+    setLocale("pt-br");
+    const old = card({ value: { key: "brief.row.noticedAcross", params: { count: "3" } } }, { value: "Noticed across 3 chats" });
+    expect(nodes(localizedCard(old, true).root).some((node) => node.value === "Noticed across 3 chats")).toBe(true);
   });
 
   it("words a meeting's work card in the reader's locale", () => {
@@ -68,6 +71,14 @@ describe("a server card in the person's language", () => {
     const words = JSON.stringify(localizedCard({ v: 1, root } as WidgetPayload, true).root);
     for (const text of ["Aufgaben aus diesem Meeting", "Theo · Fix the footer", "In einem eigenen Thread gestartet", "Öffnen"]) expect(words).toContain(text);
     expect(words).not.toContain("Started in");
+  });
+
+  it("words a suggestion's buttons and first line in the reader's locale, never the suggestion itself", () => {
+    const { card: root } = suggestionCard({ id: "s1", draft: { offer: "Here is the email.", prepared: "Hi Dana", summary: "Email" }, kind: "repeat", first: true });
+    setLocale("de");
+    const words = JSON.stringify(localizedCard({ v: 1, root }, true).root);
+    for (const text of ["Einrichten", "Nicht hilfreich", "in den Einstellungen", "Here is the email.", "Hi Dana"]) expect(words).toContain(text);
+    expect(words).not.toContain("Not useful");
   });
 
   it("words titles, nested keys and moments in the reader's locale", () => {

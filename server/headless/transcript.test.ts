@@ -59,6 +59,14 @@ describe("a conversation in the terminal", () => {
     `);
   });
 
+  it("says of an app what to do in the app, and that nothing goes on by one that was signed out", () => {
+    const connector = { slug: "gmail", label: "Gmail", status: "required", resumeKey: "k1" };
+    const line = (extra: Rec) => drawn([message({ kind: "connector", connector: { ...connector, ...extra } })], { columns: 100 }).trim();
+    expect(line({})).toBe("Connect Gmail in the app to go on");
+    expect(line({ signedOut: true })).toBe("Gmail is signed out. Reconnect it in the app");
+    expect(line({ signedOut: true, status: "connected" })).toBe("Connected Gmail");
+  });
+
   it("lets MausBot say hello in its own words, with what to ask it until the person has written", () => {
     const hello = message(helperIntroMessage({ name: "MausBot", chiefOfStaff: true }));
     const found = message({ text: "I looked around and nothing's waiting on you yet." });

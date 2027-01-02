@@ -1,6 +1,6 @@
 // When a routine's checks may hand work to the AI. The checks themselves always run (reminders and the brief need no
 // AI); these rules only hold back the one run their items would start, and held items wait for a later check.
-import { outcomesNewestFirst } from "./routine-outcomes.ts";
+import { outcomesNewestFirst, unresolvedResult } from "./routine-outcomes.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
 
 /** The first checks after OpenMausBot starts wait this long, so they never compete with the person's first prompt. */
@@ -60,9 +60,10 @@ function jitter(seed: string): number {
   return 0.8 + (hash % 1000) / 2500;
 }
 
-/** After `n` failed runs in a row, the next waits 15 minutes doubled n−1 times, at most 4 hours, give or take a fifth. */
+/** After `n` failed runs in a row, the next waits 15 minutes doubled n−1 times, at most 4 hours, give or take a fifth.
+ * One the person started that failed at its checks, such as on an app that can't be read, says nothing about the AI. */
 export function checkBackoffUntil(runs: readonly RoutineRun[], routineId: string): number | null {
-  const outcomes = outcomesNewestFirst(runs, routineId);
+  const outcomes = outcomesNewestFirst(runs, routineId).filter((run) => !unresolvedResult(run.businessResult) && !(run.status === "failed" && run.manual && run.threadId === undefined));
   const streak = outcomes.findIndex((run) => run.status !== "failed");
   const failed = streak < 0 ? outcomes.length : streak;
   if (failed === 0) return null;

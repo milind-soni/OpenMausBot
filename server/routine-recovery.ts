@@ -2,10 +2,13 @@
 // second start could only repeat or undo it (a stall the turn watchdog stopped, a stop someone pressed or typed, a
 // refusal, a spent cap, a fault of this server or its tool servers that a retry cannot fix); a busy target is waited
 // for, a usage limit with a known reset is waited out, and what only the owner can fix fails at once and is told to them
-// once per bot and cause, until one of that bot's runs completes.
+// once per bot and cause, then about once a day while runs keep failing on it, until one of that bot's runs gets through.
 // A teammate's failed thread takes the same verdict (host/chief-notices.ts).
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
+import type { ModelSelection } from "../shared/wire.ts";
+import type { BackupRefusal } from "./host/limit-takeover.ts";
 import type { ServerText } from "../shared/server-text.ts";
+import { trialCreditKind } from "../shared/trial-credit.ts";
 import { isCountedSkip, type RoutineRetryCause } from "../shared/routines.ts";
 import { engineFailureKind } from "./drivers/engine-errors.ts";
 import { CODEX_SIGN_IN_EXPIRED, codexSignInRefused } from "./drivers/codex-errors.ts";
@@ -32,8 +35,12 @@ export interface RoutineFailureFacts {
   limitResetsAt?: number;
   /** A usage limit refused it (the runtime error's `limit`). */
   limit?: "engine" | "model" | "credits";
+  /** Sibling model IDs sharing the refused allowance, when the engine reported them. */
+  limitModels?: string[];
   /** A backup engine takes over from one whose usage limit refused the run, or that is signed out. */
   backupReady?: boolean;
+  backupAttempt?: { failed: ModelSelection; target: ModelSelection; scope: BackupRefusal["scope"]; driverKind?: string; payPerUse?: true; models?: string[] };
+  refusals?: BackupRefusal[];
   /** The next run a recurring routine's schedule starts, for a run that schedule started, and one interval of that schedule. */
   nextScheduled?: { at: number; interval: number };
   text?: ServerText;
@@ -42,6 +49,11 @@ export interface RoutineFailureFacts {
   /** Every call that failed was refused by the turn's own gate (a safety-floor block, or the person's no on a card),
    * and the reply was sent beside it: such a run completes, partly done, with the failed step kept in its error line. */
   refusedAfterReply?: boolean;
+  /** The bot whose turn failed, when a run has several, and its name for the words about it. */
+  botId?: string;
+  botName?: string;
+  /** A room run only its owner can let through (room-run-failures.ts). */
+  awaitsOwner?: boolean;
 }
 
 /** On a failed run that only the owner's AI account could have let through: it spent nothing, so it does not count
@@ -56,12 +68,17 @@ export type RoutineFailureClass =
 
 /** Why a run that ended well fails instead, when more than its words: `partial: false` reads "didn't finish" whatever the
  * bot said; `lendingRefused` marks a run only the owner can fix (server/host/refused-lending.ts). */
-export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true }
+export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true; status?: RoutineRun["businessResult"] }
 
-/** A failure notification's own words; null stays quiet because the owner was already told. */
-export interface RoutineAlert { detail: string }
+/** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
+ * told goes to the owner alone: telling the Chief would start a paid turn every day. */
+/** `switchedOff`: the failure switched the routine off, which its owner hears of even for a routine that reports in the brief. */
+export interface RoutineAlert { detail: string; reminder?: true; switchedOff?: true }
 
-export interface RoutineOwnerNotice { botId: string; cause: RoutineOwnerCause; at: number }
+/** `failures` counts the runs that failed on the cause since `at`; the first one from about `remindAt` on tells the owner again.
+ * `routineBotId`: whose routine it was told for, when that is another bot: its notification setting and its owner decided
+ * whether anyone heard, so the refused bot's own routines still tell theirs. */
+export interface RoutineOwnerNotice { botId: string; routineBotId?: string; cause: RoutineOwnerCause; at: number; failures: number; remindAt: number }
 
 export type RoutineRecovery = { queued: true; alert?: RoutineAlert } | { queued: false; error: string; alert?: RoutineAlert | null };
 
@@ -73,6 +90,8 @@ export const ROUTINE_BUSY_WAIT_MS = 60 * 60_000;
 const LIMIT_WAIT_MS = 12 * 60 * 60_000;
 const AFTER_RESET_MS = 60_000;
 const DAY_MS = 24 * 60 * 60_000, WEEK_MS = 7 * DAY_MS;
+/** A daily run a little early (its start spread, a clock change) still brings that day's reminder. */
+const REMIND_EARLY_MS = 2 * 60 * 60_000;
 /** startTurn's codes for a bot or thread that is busy for now. */
 const BUSY_CODES = new Set(["thread_busy", "thread_limit", "workspace_busy", "settling"]);
 /** Stop reasons of a turn someone ended on purpose (Stop, a typed "stop", a settings change that cut it short), the AI
@@ -84,10 +103,10 @@ const REFUSED_KINDS = new Set(["refused", "tool_schema", "tool_count", "image_co
 const OWNER_CAUSES = new Set<RoutineOwnerCause>(["signed_out", "credits", "usage_limit", "setup"]);
 const STREAM_IDLE_TIMEOUT = "Streaming idle timeout elapsed";
 
-const OWNER_ACTION: Record<Exclude<RoutineOwnerCause, "setup">, string> = {
-  signed_out: "This bot's AI is signed out. Sign in again in Settings → AI.",
-  credits: "This bot's AI account is out of credit. Add credit with the provider, or choose another AI for this bot.",
-  usage_limit: "This bot's AI reached its usage limit. Its routines work again once it resets, or choose another AI for this bot now.",
+const OWNER_ACTION: Record<Exclude<RoutineOwnerCause, "setup">, (bot?: string) => string> = {
+  signed_out: (bot) => `${bot ?? "This bot"}'s AI is signed out. Sign in again in Settings → AI.`,
+  credits: (bot) => `${bot ?? "This bot"}'s AI account is out of credit. Add credit with the provider, or choose another AI for ${bot ?? "this bot"}.`,
+  usage_limit: (bot) => `${bot ?? "This bot"}'s AI reached its usage limit. Its routines work again once it resets, or choose another AI for ${bot ?? "this bot"} now.`,
 };
 const TRIAL_ACTION = "The trial Claude credit can't run this. Sign in with your own Claude or ChatGPT account, or add an API key.";
 const RETRY_WHY: Record<Exclude<RoutineRetryCause, "usage_limit" | "restarted">, RoutineLineKey> = {
@@ -141,8 +160,8 @@ export function retriesTeammateThread(failure: string, facts: RoutineFailureFact
   return classifyRoutineFailure(failure, facts).kind === "retry";
 }
 
-export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
-  return { setup, stalled, trialCredit, limitResetsAt, limit, partial, refusedAfterReply, text };
+export function engineFacts({ setup, stalled, trialCredit, limitResetsAt, limit, limitModels, partial, refusedAfterReply, text }: RuntimeEvent & { type: "runtime.error" }): RoutineFailureFacts {
+  return { setup, stalled, trialCredit, limitResetsAt, limit, ...(limitModels?.length ? { limitModels: [...limitModels] } : {}), partial, refusedAfterReply, text };
 }
 
 /** Host-local, with its zone: on a Cloud home the host's zone need not be the reader's. */
@@ -165,6 +184,39 @@ function attend(run: RoutineRun, line: RoutineLine): void {
 
 export function roomGoalAwaitsPerson(run: Pick<RoutineRun, "target" | "goalStatus">): boolean {
   return run.target === "room-goal" && (run.goalStatus === "needs-input" || run.goalStatus === "paused");
+}
+
+const MAX_BACKUP_RETRIES = 4;
+
+/** Queues a retry on a backup AI: once when only a boolean readiness is known, or across up to MAX_BACKUP_RETRIES
+ * distinct untried backup targets while the run has produced no output yet. */
+function requeueBackup(run: RoutineRun, cause: "usage_limit" | "failed", failure: string, now: number, facts: RoutineFailureFacts): boolean {
+  if (run.target !== "bot") return false;
+  const { backupAttempt: attempt, refusals } = facts;
+  const same = (a: ModelSelection, b: ModelSelection) => a.instanceId === b.instanceId && a.model === b.model;
+  const matches = (refusal: BackupRefusal, pick: ModelSelection) => same(refusal.selection, pick)
+    || (refusal.selection.instanceId === pick.instanceId && refusal.models?.includes(pick.model) === true);
+  const entry: BackupRefusal | undefined = attempt ? {
+    selection: attempt.failed, scope: attempt.scope,
+    ...(attempt.driverKind ? { driverKind: attempt.driverKind } : {}),
+    ...(attempt.payPerUse ? { payPerUse: true as const } : {}),
+    ...(attempt.models?.length ? { models: [...attempt.models] } : {}),
+  } : undefined;
+  if (attempt && (same(attempt.failed, attempt.target)
+    || (attempt.failed.instanceId === attempt.target.instanceId && attempt.models?.includes(attempt.target.model) === true)
+    || refusals?.some((refusal) => matches(refusal, attempt.failed) || matches(refusal, attempt.target)))) return false;
+  if (run.retried === undefined) {
+    const queued = requeueOnce(run, cause, failure, now, now + ROUTINE_RETRY_MS);
+    if (queued && entry) refusals?.push(entry);
+    return queued;
+  }
+  if (!entry || !refusals?.length || refusals.length >= MAX_BACKUP_RETRIES || run.output) return false;
+  refusals.push(entry);
+  run.status = "queued";
+  run.retried = cause;
+  run.retryAt = now + ROUTINE_RETRY_MS;
+  delete run.error;
+  return true;
 }
 
 /** Queues the run's one second start; false when it already had it or is not a bot's run. */
@@ -218,15 +270,33 @@ export function startPrompt(run: Pick<RoutineRun, "retried" | "attentionCode">, 
   return !startsAfresh(run, prompt) && said(first) ? continueNote(run.retried) : `${first}\n\n${retryNote(run.retried)}`;
 }
 
-function firstNotice(notices: RoutineOwnerNotice[], botId: string, cause: RoutineOwnerCause, at: number): boolean {
-  if (notices.some((notice) => notice.botId === botId && notice.cause === cause)) return false;
-  notices.push({ botId, cause, at });
+type NoticeKey = Pick<RoutineOwnerNotice, "botId" | "routineBotId" | "cause">;
+
+const noticeOf = (notices: RoutineOwnerNotice[], key: NoticeKey) =>
+  notices.find((notice) => notice.botId === key.botId && notice.routineBotId === key.routineBotId && notice.cause === key.cause);
+
+function firstNotice(notices: RoutineOwnerNotice[], key: NoticeKey, at: number): boolean {
+  if (noticeOf(notices, key)) return false;
+  notices.push({ ...key, at, failures: 0, remindAt: at + DAY_MS });
   return true;
+}
+
+function ownerAlert(notices: RoutineOwnerNotice[], key: NoticeKey, action: string, now: number, botName = "This bot"): RoutineAlert | null {
+  const first = firstNotice(notices, key, now);
+  const notice = noticeOf(notices, key)!;
+  notice.failures += 1;
+  if (first) return { detail: action };
+  if (now < notice.remindAt - REMIND_EARLY_MS) return null;
+  notice.remindAt = Math.max(notice.remindAt, now) + DAY_MS;
+  const since = new Date(notice.at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return { detail: `${botName} could not run ${notice.failures} ${notice.failures === 1 ? "time" : "times"} since ${since}. ${action}`, reminder: true };
 }
 
 /** What a failed attempt becomes. A queued run is changed in place; a failing one is the caller's to fail with `error`. */
 export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailureFacts, now: number, notices: RoutineOwnerNotice[]): RoutineRecovery {
-  const verdict: RoutineFailureClass = run.target === "bot" ? classifyRoutineFailure(failure, facts) : { kind: "final" };
+  const judged = classifyRoutineFailure(failure, facts), botId = facts.botId ?? run.botId, { botName } = facts;
+  // A room's run never starts again by itself: its message is already posted there.
+  const verdict: RoutineFailureClass = run.target === "bot" || facts.awaitsOwner ? judged : { kind: "final" };
   const again = run.retried
     ? failure === STREAM_IDLE_TIMEOUT
       ? codedLine("error", "routines.server.failedAfterStreamIdleRetry")
@@ -255,32 +325,36 @@ export function recoverRun(run: RoutineRun, failure: string, facts: RoutineFailu
   }
   if (verdict.kind === "retry") return requeueOnce(run, verdict.cause, failure, now) ? { queued: true } : failed(again);
   if (verdict.kind === "final") return failed(again);
-  if (verdict.cause === "usage_limit" && facts.backupReady && requeueOnce(run, "usage_limit", failure, now, now + ROUTINE_RETRY_MS)) {
+  if (verdict.cause === "usage_limit" && facts.backupReady && requeueBackup(run, "usage_limit", failure, now, facts)) {
     attend(run, codedLine("attention", "routines.server.backupAi"));
     return { queued: true };
   }
   // A signed-out AI's run starts again on the backup the person chose; its start there says once that it needs signing in.
-  if (verdict.cause === "signed_out" && facts.backupReady && requeueOnce(run, "failed", failure, now, now + ROUTINE_RETRY_MS)) {
+  if (verdict.cause === "signed_out" && facts.backupReady && requeueBackup(run, "failed", failure, now, facts)) {
     attend(run, codedLine("attention", "routines.server.backupSignedOut"));
     return { queued: true };
   }
-  const first = firstNotice(notices, run.botId, verdict.cause, now);
-  const reset = verdict.resetsAt;
+  const reset = verdict.resetsAt, notice: NoticeKey = { botId, ...(botId === run.botId ? {} : { routineBotId: run.botId }), cause: verdict.cause };
   // A recurring routine's next scheduled run, due within one interval after the reset, does the same work: no start at the reset.
   const nextCovers = reset !== undefined && facts.nextScheduled !== undefined && facts.nextScheduled.at <= reset + facts.nextScheduled.interval;
   if (reset && !nextCovers && reset > now && reset - now <= LIMIT_WAIT_MS && requeueOnce(run, "usage_limit", failure, now, reset + AFTER_RESET_MS)) {
-    return { queued: true, ...(first ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
+    return { queued: true, ...(firstNotice(notices, notice, now) ? { alert: { detail: `This bot's AI reached its usage limit. This run starts again at ${when(reset + AFTER_RESET_MS)}.` } } : {}) };
   }
   run.ownerCause = verdict.cause;
-  const action = verdict.cause === "setup" ? failure : verdict.cause === "credits" && facts.trialCredit ? TRIAL_ACTION : OWNER_ACTION[verdict.cause];
-  return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId),
-    first ? { detail: action } : null);
+  // A plan's refusal says its own renewal date and way on.
+  const said = verdict.cause === "credits" && facts.trialCredit && trialCreditKind(failure) ? TRIAL_ACTION : failure;
+  const action = verdict.cause !== "setup" && !(verdict.cause === "credits" && facts.trialCredit) ? OWNER_ACTION[verdict.cause](botName)
+    : botName ? `${botName}: ${said}` : said;
+  const alert = run.deliver === "brief" ? null : ownerAlert(notices, notice, action, now, botName);
+  if (botName && botId !== run.botId) return failed(fittedLine("error", action.includes(failure) ? action : `${action} The AI said: “${failure}”`, undefined, run.botId), alert);
+  return failed(verdict.cause === "signed_out" ? codedLine("error", "routines.server.signedOut", { failure }) : fittedLine("error", failure, verdict.cause === "setup" ? undefined : facts.text, run.botId), alert);
 }
 
 export function loadOwnerNotices(value: unknown): RoutineOwnerNotice[] {
   if (!Array.isArray(value)) return [];
-  return value.flatMap((notice) => typeof notice?.botId === "string" && OWNER_CAUSES.has(notice.cause) && Number.isFinite(notice.at)
-    ? [{ botId: notice.botId, cause: notice.cause as RoutineOwnerCause, at: notice.at as number }] : []).slice(-500);
+  return value.flatMap((notice) => typeof notice?.botId === "string" && OWNER_CAUSES.has(notice.cause)
+    && [notice.at, notice.failures, notice.remindAt].every(Number.isFinite)
+    ? [{ botId: notice.botId, ...(typeof notice.routineBotId === "string" ? { routineBotId: notice.routineBotId } : {}), cause: notice.cause as RoutineOwnerCause, at: notice.at as number, failures: notice.failures as number, remindAt: notice.remindAt as number }] : []).slice(-500);
 }
 
 export function weekRuns(runs: readonly RoutineRun[], routineId: string, now: number): { ok: number; total: number } | undefined {

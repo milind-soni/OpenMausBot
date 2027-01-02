@@ -1,3 +1,4 @@
+import { ExampleRun } from "./workflows/ExampleRun";
 import { imeComposing } from "@/lib/send-key";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pause, Play, Plus, Search, Zap } from "lucide-react";
@@ -46,7 +47,7 @@ const NO_BOTS: Bot[] = [];
 export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpenRoom: (id: string) => void }) {
   const state = useStoreSelector((s) => ({
     routinesFocus: s.routinesFocus, routines: s.routines, webhooks: s.webhooks, routineRuns: s.routineRuns, routineRunsSince: s.routineRunsSince, sections: s.sections,
-    routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
+    teamMode: Boolean(s.config?.team), routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
   }), sameFields), bots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const actions = useAllAutomationActions(), shell = useTeamShell();
   useMinuteTick();
@@ -179,6 +180,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
               <FolderFilter folders={folders} />
+              <ExampleRun team={state.teamMode} {...(botFilter!=="all"?{botId:botFilter}:{})}/>
               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />
               {state.routinesUnreadable && <div role="alert" className="mb-4 rounded-lg bg-danger/10 p-3 text-[12px] leading-relaxed text-danger" data-routines-unreadable="">{t("routines.unreadable")}</div>}
               {all.length === 0 && state.routinesUnreadable ? null : all.length === 0 && (!state.hydrated || state.routinesLoadState === "loading") ? (
@@ -237,6 +239,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {status.state === "needs-you"
                             ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{status.reason}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
                             : <div className="mt-0.5 text-[12px] text-ink-tertiary">{capital(statusLine(automation, undefined, false))}</div>}
+                          {status.state === "paused" && status.reason && <div data-automation-paused-reason="" className="mt-0.5 text-[12px] text-ink-secondary">{status.reason}</div>}
                           <FolderChoice folders={folders} item={automation} title={name || sentenceOf(automation)} />
                           {problemLine && <button type="button" data-automation-problem="" onClick={() => setOpenId(automation.id)} className="mt-1 flex items-baseline gap-2 text-left text-[13px] text-ink-secondary hover:text-ink">
                             {!status.unfinished && <span aria-hidden="true" className="size-2 shrink-0 self-center rounded-full bg-danger" />}

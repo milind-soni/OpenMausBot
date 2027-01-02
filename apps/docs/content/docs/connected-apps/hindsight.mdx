@@ -3,7 +3,7 @@ title: Hindsight
 description: Give your bots long-term memory with Hindsight, a MausBot partner.
 ---
 
-[Hindsight](https://hindsight.ai) is a memory service for AI agents, and a MausBot partner. With it on, a bot looks up what fits your message before it answers, and saves the exchange afterwards. It works beside the [notes each bot keeps](/docs/bots/memory) in MausBot.
+[Hindsight](https://hindsight.ai) is a memory service for AI agents, and a MausBot partner. With it on, a bot looks up what fits your message before it answers, and saves the exchange afterwards from its main one-to-one conversation. It works beside the [notes each bot keeps](/docs/bots/memory) in MausBot.
 
 ## Switch it on
 
@@ -27,7 +27,7 @@ Hindsight starts empty, so it only knows what you tell your bots from now on.
 
 ## Know what it saves and shows
 
-By itself, MausBot saves only from a bot’s main conversation. To keep something from another one, say so: “Save this in Hindsight.”
+In one-to-one conversations, MausBot saves only from a bot’s main conversation by default. To keep something from another one-to-one conversation, either say so (“Save this in Hindsight.”) or switch on **Save from all one-to-one chats** under External memory. With that switch on, every one-to-one conversation is saved too, so memories from any of them can be recalled in the others. Routine runs, unattended turns, and bots with their own Memory switch off still save nothing automatically. Rooms keep their own separate rules, unchanged by this switch. Conversation notes (`memory/threads/`) belong to one chat and are not loaded into the others on their own, but the bot can still search its own earlier conversations.
 
 Each bot has a memory bank of its own. Automations don’t look in it by themselves, but a bot can search it when the task asks for it.
 
@@ -35,14 +35,15 @@ Each bot has a memory bank of its own. Automations don’t look in it by themsel
 What a bot learned in your private chat can come up in its answer to a group, where everyone reads it.
 </Callout>
 
-## Two choices
+## Choices
 
-Both are switches under the key, and both start off. Neither deletes anything.
+These are switches under the key, and all start off. None deletes anything.
 
 | Switch | When it’s on |
 |---|---|
 | **Use instead of each bot’s own memory** | Hindsight is the only memory. The bots’ notes wait, and come back when you switch it off. |
 | **One shared bank for all bots** | What one bot learns, all of them know. |
+| **Save from all one-to-one chats** | Every one-to-one chat is saved automatically, not only the main one. What one chat saves can then be recalled in the others. Conversation notes belong to one chat and are not loaded into the others on their own, but the bot can still search its own earlier conversations; routines, unattended turns and bots with memory off stay excluded. Rooms keep their own separate rules, unchanged by this switch. |
 
 ## Cost, and turning it off
 

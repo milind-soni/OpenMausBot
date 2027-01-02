@@ -33,8 +33,8 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 type Settings = AppConfig["hindsight"];
 type Fetch = typeof fetch;
 
-/** Beside the key's own saved status: whether it is on, whether it replaces the built-in memory, the bank mode (each only when not the default), and whether Hindsight refused the saved key. */
-export interface HindsightStatus { enabled: boolean; configured?: true; replacesMemory?: true; bank?: "shared"; rejected?: true }
+/** Beside the key's own saved status: whether it is on, whether it replaces the built-in memory, the bank mode, whether it saves every one-to-one chat (each only when not the default), and whether Hindsight refused the saved key. */
+export interface HindsightStatus { enabled: boolean; configured?: true; replacesMemory?: true; bank?: "shared"; saveAllChats?: true; rejected?: true }
 export type HindsightBankMode = "perBot" | "shared";
 /** What a turn needs to call Hindsight: the key, which bank, and whether Hindsight stands in for the bot's own memory. */
 export interface HindsightUse { key: string; bank: HindsightBankMode; replacesMemory: boolean }
@@ -90,6 +90,7 @@ export function hindsightStatus(settings: Settings): HindsightStatus {
     ...(localBank() && !key ? { configured: true as const } : {}),
     ...(settings?.replaceMemory === true ? { replacesMemory: true as const } : {}),
     ...(settings?.bank === "shared" ? { bank: "shared" as const } : {}),
+    ...(settings?.saveAllChats === true ? { saveAllChats: true as const } : {}),
     ...(key && keyRejected(hindsightApi(), key) ? { rejected: true as const } : {}),
   };
 }

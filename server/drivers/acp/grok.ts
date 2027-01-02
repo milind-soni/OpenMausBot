@@ -12,6 +12,7 @@ import type { DeviceSignIn, DeviceSignInState } from "../device-auth.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { LiveSwitchRefused } from "./driver-hooks.ts";
+import { decodeGrokBashOutput } from "./grok-bash-output.ts";
 import { grokLoginCheck } from "./grok-sign-in.ts";
 import { grokToolImages } from "./grok-media.ts";
 import { closeEndsBackgroundWork } from "./background-work.ts";
@@ -27,7 +28,19 @@ import { allowsTool, canUseMcpServer, narrowsNativeTools, parseToolScope } from 
 import { OWN_APPS_SERVER } from "../../../shared/own-apps.ts";
 import { MAX_QUESTIONS, parseProtocolAskQuestions, pickedOptionLabels, questionAnswersById, repeatsQuestionText } from "../../../shared/ask-question.ts";
 
-export const STATIC_GROK_MODELS: ModelCatalog = bundledEngineCatalog("grok");
+function withGrokEfforts(catalog: ModelCatalog): ModelCatalog {
+  return {
+    ...catalog,
+    options: catalog.options.map((model) => {
+      if (model.custom || !/^grok-4\.[567]$/.test(model.id)) return model;
+      const contextWindow = model.contextWindow ?? 500_000;
+      if (model.effortLevels || model.id === "grok-4.5") return { ...model, contextWindow };
+      return { ...model, contextWindow, effortLevels: ["low", "medium", "high", "xhigh"] as const };
+    }),
+  };
+}
+
+export const STATIC_GROK_MODELS: ModelCatalog = withGrokEfforts(bundledEngineCatalog("grok"));
 
 const SLUG = ENGINE_MODEL_ID.grok;
 
@@ -95,7 +108,7 @@ function unquote(raw: string): string {
 
 /** Local slugs from ~/.grok/config.toml, which `grok -m <slug>` accepts, plus the cloud defaults. */
 export function readGrokModelCatalog(env: Record<string, string | undefined> = process.env): ModelCatalog {
-  const fixed = currentEngineCatalog("grok");
+  const fixed = withGrokEfforts(currentEngineCatalog("grok"));
   const path = join(grokHome(env), "config.toml");
   let text = "";
   try {
@@ -504,18 +517,39 @@ export function grokPermissionRequest(params: Record<string, any>): Record<strin
   };
 }
 
+function grokUpdateFilter() {
+  const bashCalls = new Set<string>();
+  return (update: Record<string, unknown>) => {
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return update;
+    const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
+    const bash = update.title === "Bash" || update.title === "run_terminal_command" || update.kind === "execute";
+    const continuation = update.sessionUpdate === "tool_call_update" && !update.title && !update.kind && bashCalls.has(id);
+    if (!bash && !continuation) {
+      bashCalls.delete(id);
+      return update;
+    }
+    const decoded = decodeGrokBashOutput(update);
+    if (update.status === "completed" || update.status === "failed") bashCalls.delete(id);
+    else if (id) bashCalls.add(id);
+    return decoded;
+  };
+}
+
 export const GROK_SUPPORT: AcpSupport = {
   driverKind: "grokAgent",
+  updateFilter: grokUpdateFilter,
   questionRequests: {
     "_x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
     "x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
   },
   askTool: "ask_user_question",
   displayName: "Grok (SuperGrok)",
+  nativeCompaction: true,
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   allowReplayImageFallback: true,
-  get models() { return currentEngineCatalog("grok"); },
+  get models() { return withGrokEfforts(currentEngineCatalog("grok")); },
+  restoreModelCatalog: withGrokEfforts,
   resolveModels: (env) => mergeLocalInject(readGrokModelCatalog(env), env),
   // Grok's levels vary by model and the CLI validates lazily (a rejected level only logs); grok-4.5 rejects xhigh.
   effortLevels: ["low", "medium", "high"],

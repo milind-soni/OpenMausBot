@@ -210,6 +210,298 @@ describe("toPost", () => {
     const post = toPost(searchRow("11", { quotedTweet: searchRow("12", { authorUsername: "grok", text: "q".repeat(400) }) }));
     expect(post?.quoted).toEqual({ url: "https://x.com/grok/status/12", author: "@grok", text: `${"q".repeat(300)}…` });
   });
+
+  it("extracts X Article title and Draft.js Markdown blocks, including array entityMap MARKDOWN blocks", () => {
+    const articlePost = toPost({
+      ...graphqlRow,
+      rest_id: "88",
+      legacy: { ...graphqlRow.legacy, full_text: "https://t.co/article88" },
+      article: {
+        article_results: {
+          result: {
+            title: "How We Built It",
+            content_state: {
+              blocks: [
+                { type: "header-one", text: "Overview" },
+                { type: "unstyled", text: "Intro paragraph." },
+                { type: "header-two", text: "Checklist" },
+                { type: "unordered-list-item", text: "First bullet" },
+                { type: "unordered-list-item", text: "Second bullet" },
+                { type: "ordered-list-item", text: "Step one" },
+                { type: "ordered-list-item", text: "Step two" },
+                { type: "blockquote", text: "Measure twice." },
+                { type: "code-block", text: "const x = 1;" },
+                { type: "code-block", text: "console.log(x);" },
+                { type: "atomic", text: " ", entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+                { type: "atomic", text: " ", entityRanges: [{ key: 1, offset: 0, length: 1 }] },
+              ],
+              entityMap: [
+                { key: "0", value: { type: "MARKDOWN", data: { markdown: "```ts\nexport const ok = true;\n```" } } },
+                { key: "1", value: { type: "TWEET", data: { tweetId: "999" } } },
+              ],
+            },
+          },
+        },
+      },
+    });
+    expect(articlePost?.articleTitle).toBe("How We Built It");
+    expect(articlePost?.articleMarkdown).toBe([
+      "# Overview",
+      "Intro paragraph.",
+      "## Checklist",
+      "- First bullet\n- Second bullet",
+      "1. Step one\n2. Step two",
+      "> Measure twice.",
+      "```\nconst x = 1;\nconsole.log(x);\n```",
+      "```ts\nexport const ok = true;\n```",
+      "https://x.com/i/status/999",
+    ].join("\n\n"));
+  });
+
+  it("keeps the first line of indented code in article Markdown and quoted articles", () => {
+    const code = "    if ready:\n        ship()";
+    const markdown = " \r\n\n" + code + "\n";
+    const post = toPost({
+      id: "88",
+      article: { content: {
+        blocks: [{ type: "atomic", text: " ", entityRanges: [{ key: 0 }] }],
+        entityMap: { 0: { type: "MARKDOWN", data: { markdown } } },
+      } },
+      quoted_tweet: { id: "87", article: { markdown } },
+    });
+    expect(post?.articleMarkdown).toBe(code);
+    expect(post?.quoted?.articleMarkdown).toBe(code);
+  });
+
+  it("extracts X Article from object entityMap, plain_text fallback, and quoted articles", () => {
+    const objectMap = toPost({
+      id: "89",
+      authorUsername: "maus",
+      text: "https://t.co/article89",
+      article: {
+        title: "Field Notes",
+        content: {
+          blocks: [
+            { type: "unstyled", text: "Body line." },
+            { type: "atomic", text: " ", entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+          ],
+          entityMap: {
+            "0": { type: "CODE_BLOCK", data: { language: "sh", code: "echo ```hi```" } },
+          },
+        },
+      },
+    });
+    expect(objectMap?.articleTitle).toBe("Field Notes");
+    expect(objectMap?.articleMarkdown).toBe("Body line.\n\n````sh\necho ```hi```\n````");
+
+    const plainFallback = toPost({
+      id: "90",
+      authorUsername: "maus",
+      text: "https://t.co/article90",
+      article: { title: "Short Essay", plain_text: "Plain article body." },
+      quotedTweet: {
+        id: "91",
+        authorUsername: "grok",
+        text: "https://t.co/article91",
+        article_results: { result: { title: "Quoted Guide", preview_text: "p".repeat(350) } },
+      },
+    });
+    expect(plainFallback?.articleTitle).toBe("Short Essay");
+    expect(plainFallback?.articleMarkdown).toBe("Plain article body.");
+    expect(plainFallback?.quoted).toEqual({
+      url: "https://x.com/grok/status/91",
+      author: "@grok",
+      text: "https://t.co/article91",
+      articleTitle: "Quoted Guide",
+      articleMarkdown: `${"p".repeat(300)}…`,
+    });
+  });
+
+  it("renders inline LINK ranges in text blocks, skips invalid entity keys, and bounds repeated entity expansion", () => {
+    const linked = toPost({
+      id: "92",
+      authorUsername: "maus",
+      text: "https://t.co/article92",
+      article: {
+        title: "Links",
+        content_state: {
+          blocks: [
+            {
+              type: "unstyled",
+              text: "  Read [the docs] and visit guide (v2) today.  ",
+              entityRanges: [
+                { key: 0, offset: 7, length: 10 },
+                { key: 1, offset: 28, length: 10 },
+                { key: { toString: null }, offset: 0, length: 2 },
+              ],
+            },
+            {
+              type: "header-two",
+              text: "See spec",
+              entityRanges: [{ key: "0", offset: 4, length: 4 }],
+            },
+            {
+              type: "atomic",
+              text: " ",
+              entityRanges: [{ key: { toString: null }, offset: 0, length: 1 }],
+            },
+          ],
+          entityMap: [
+            { key: { toString: null }, value: { type: "MARKDOWN", data: { markdown: "ignored" } } },
+            { key: "0", value: { type: "LINK", data: { url: "https://example.com/docs" } } },
+            { key: "1", value: { type: "LINK", data: { url: "https://example.com/a (b)" } } },
+          ],
+        },
+      },
+    });
+    expect(linked?.articleMarkdown).toBe(
+      "Read [\\[the docs\\]](https://example.com/docs) and visit [guide (v2)](https://example.com/a%20%28b%29) today.\n\n## See [spec](https://example.com/docs)",
+    );
+
+    const repeated = toPost({
+      id: "93",
+      authorUsername: "maus",
+      text: "https://t.co/article93",
+      article: {
+        title: "Repeated",
+        content_state: {
+          blocks: Array.from({ length: 5_000 }, () => ({
+            type: "atomic",
+            text: " ",
+            entityRanges: [{ key: 0, offset: 0, length: 1 }],
+          })),
+          entityMap: [
+            { key: "0", value: { type: "MARKDOWN", data: { markdown: "x".repeat(200_000) } } },
+          ],
+        },
+      },
+    });
+    expect(repeated?.articleMarkdown).toBe(`${"x".repeat(1_500)}…`);
+
+    let reads = 0;
+    const empty = toPost({
+      id: "94", authorUsername: "maus", text: "Empty block",
+      article: { title: "Empty", content_state: {
+        blocks: Array.from({ length: 100 }, () => ({ type: "atomic", text: " ", entityRanges: [{ key: 0 }] })),
+        entityMap: [{ key: "0", value: { type: "CODE_BLOCK", data: { get code() { reads++; return "   "; } } } }],
+      } },
+    });
+    expect(empty?.articleMarkdown).toBeUndefined();
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(2);
+
+    // 5,000 one-character inline LINK ranges sharing a ~2,000-character URL must stay fast and bounded.
+    const longUrl = `https://example.com/${"p".repeat(1_980)}`;
+    const started = performance.now();
+    const linkHeavy = toPost({
+      id: "94",
+      authorUsername: "maus",
+      text: "https://t.co/article94",
+      article: {
+        title: "Link Heavy",
+        content_state: {
+          blocks: [{
+            type: "unstyled",
+            text: `   ${"a".repeat(5_000)}`,
+            entityRanges: Array.from({ length: 5_000 }, (_, i) => ({ key: 0, offset: i + 3, length: 1 })),
+          }],
+          entityMap: [{ key: "0", value: { type: "LINK", data: { url: longUrl } } }],
+        },
+      },
+    });
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(linkHeavy?.articleMarkdown).toBe(`${`[a](${longUrl})`.slice(0, 1_500)}…`);
+
+    // Trailing whitespace on a linked paragraph must be discarded before counting against the output budget.
+    const trailingLinked = toPost({
+      id: "97",
+      authorUsername: "maus",
+      text: "https://t.co/article97",
+      article: {
+        title: "Trailing Spaces",
+        content_state: {
+          blocks: [
+            { type: "unstyled", text: `a${" ".repeat(3_003)}`, entityRanges: [{ key: 0, offset: 0, length: 1 }] },
+            { type: "unstyled", text: "NEXT" },
+          ],
+          entityMap: [{ key: "0", value: { type: "LINK", data: { url: "https://example.com" } } }],
+        },
+      },
+    });
+    expect(trailingLinked?.articleMarkdown).toBe("[a](https://example.com)\n\nNEXT");
+
+    // A LINK range with heavy leading whitespace must avoid quadratic regex backtracking.
+    const paddedLinkStart = performance.now();
+    const paddedLink = toPost({
+      id: "99",
+      authorUsername: "maus",
+      text: "https://t.co/article99",
+      article: {
+        title: "Padded Link",
+        content_state: {
+          blocks: [{
+            type: "unstyled",
+            text: `${" ".repeat(40_000)}a`,
+            entityRanges: [{ key: 0, offset: 0, length: 40_001 }],
+          }],
+          entityMap: [{ key: "0", value: { type: "LINK", data: { url: "https://example.com" } } }],
+        },
+      },
+    });
+    expect(performance.now() - paddedLinkStart).toBeLessThan(200);
+    expect(paddedLink?.articleMarkdown).toBe("[a](https://example.com)");
+
+    // Trailing whitespace on a code-block must be discarded without closing off subsequent blocks.
+    const trailingCode = toPost({
+      id: "98",
+      authorUsername: "maus",
+      text: "https://t.co/article98",
+      article: {
+        title: "Trailing Code Spaces",
+        content_state: {
+          blocks: [
+            { type: "code-block", text: `hello${" ".repeat(3_003)}` },
+            { type: "unstyled", text: "NEXT" },
+          ],
+        },
+      },
+    });
+    expect(trailingCode?.articleMarkdown).toBe("```\nhello\n```\n\nNEXT");
+
+    // A code-block run whose leading whitespace crosses the bound still emits a fenced prefix when later code is non-empty,
+    // while genuinely whitespace-only runs emit nothing.
+    const paddedCode = toPost({
+      id: "95",
+      authorUsername: "maus",
+      text: "https://t.co/article95",
+      article: {
+        title: "Padded Code",
+        content_state: {
+          blocks: [
+            { type: "code-block", text: " ".repeat(3_003) },
+            { type: "code-block", text: "hello" },
+          ],
+        },
+      },
+    });
+    expect(paddedCode?.articleMarkdown).toBe(`\`\`\`\n${" ".repeat(1_496)}…`);
+
+    const blankCode = toPost({
+      id: "96",
+      authorUsername: "maus",
+      text: "https://t.co/article96",
+      article: {
+        title: "Blank Code",
+        content_state: {
+          blocks: [
+            { type: "code-block", text: " ".repeat(3_003) },
+            { type: "code-block", text: "   " },
+          ],
+        },
+      },
+    });
+    expect(blankCode?.articleMarkdown).toBeUndefined();
+  });
 });
 
 describe("search", () => {
@@ -389,6 +681,54 @@ describe("post", () => {
     const error = await failure(clientWith(fetcher).post({ id: "42", replies: false }));
     expect(error.code).toBe("not_found");
     expect(error.message).toBe(X_MESSAGES.postNotFound);
+  });
+
+  it("keeps a full X Article body on single-post fetches while clipping list rows and respecting RESULT_BUDGET", async () => {
+    const longBody = "A".repeat(4_000);
+    const articleTweet = {
+      ...tweet,
+      text: "https://t.co/art42",
+      article: { title: "Deep Dive", plain_text: longBody },
+    };
+
+    const listFetch = fakeFetch({ body: anyapi({ items: [searchRow("42", { text: "https://t.co/art42", article: { title: "Deep Dive", plain_text: longBody } })], nextCursor: "" }) });
+    const listed = await clientWith(listFetch.fetcher).search({ query: "deep dive", sort: "latest", limit: 10 });
+    expect(listed.posts[0]?.articleTitle).toBe("Deep Dive");
+    expect(listed.posts[0]?.articleMarkdown).toBe(`${"A".repeat(1_500)}…`);
+
+    const singleFetch = fakeFetch({ body: { output: { found: true, data: articleTweet } } });
+    const single = await clientWith(singleFetch.fetcher).post({ id: "42", handle: "maus", replies: false });
+    expect(single.post.articleTitle).toBe("Deep Dive");
+    expect(single.post.articleMarkdown).toBe(longBody);
+
+    // Pathological JSON escaping (every char doubles in JSON) plus replies must still fit inside 22,000 chars
+    // while reserving space so requested replies are returned instead of dropped.
+    const denseQuotes = '"'.repeat(18_000);
+    const replies = Array.from({ length: 5 }, (_, i) => ({ authorHandle: "r", id: String(600 + i), text: `reply ${i}` }));
+    const denseFetch = fakeFetch(
+      { body: { output: { found: true, data: { ...tweet, text: "https://t.co/art42", article: { title: "Quoted", plain_text: denseQuotes } } } } },
+      { body: anyapi({ items: replies, nextCursor: "" }) },
+    );
+    const dense = await clientWith(denseFetch.fetcher).post({ id: "42", handle: "maus", replies: true });
+    expect(JSON.stringify(dense).length).toBeLessThanOrEqual(22_000);
+    expect(dense.post.articleMarkdown?.endsWith("…")).toBe(true);
+    expect(dense.replies?.map((reply) => reply.id)).toEqual(["600", "601", "602", "603", "604"]);
+    expect(dense.moreReplies).toBe(false);
+    // Unused reply reserve is returned to the article (well above 22,000 - 6,000 in JSON bytes).
+    expect(JSON.stringify(dense.post).length).toBeGreaterThan(19_000);
+
+    // When replies exceed the reserve, replies fill up to the reserve and unused budget stays with the article.
+    const bigReplies = Array.from({ length: 12 }, (_, i) => ({ authorHandle: "r", id: String(700 + i), text: "r".repeat(1_000) }));
+    const crowdedFetch = fakeFetch(
+      { body: { output: { found: true, data: { ...tweet, text: "https://t.co/art42", article: { title: "Quoted", plain_text: denseQuotes } } } } },
+      { body: anyapi({ items: bigReplies, nextCursor: "" }) },
+    );
+    const crowded = await clientWith(crowdedFetch.fetcher).post({ id: "42", handle: "maus", replies: true });
+    expect(JSON.stringify(crowded).length).toBeLessThanOrEqual(22_000);
+    expect(crowded.replies!.length).toBeGreaterThan(0);
+    expect(crowded.replies!.length).toBeLessThan(12);
+    expect(crowded.moreReplies).toBe(true);
+    expect(crowded.post.articleMarkdown?.endsWith("…")).toBe(true);
   });
 });
 

@@ -35,6 +35,35 @@ describe("peerDeliveryReceipt", () => {
     expect(peerDeliveryReceipt({ botId: "b", outcome: "injected", detail: "delivered", botName: "", taskId: "", requestId: "" }))
       .toEqual({ botId: "b", outcome: "injected", detail: "delivered" });
   });
+
+  it("keeps the model name at the end of a clipped detail", () => {
+    const receipt = peerDeliveryReceipt({
+      botId: "b", outcome: "queued",
+      detail: "already sent: it is under way and " + "x".repeat(300),
+      model: "Claude Opus 5",
+    });
+    expect(receipt.detail.startsWith("already sent")).toBe(true);
+    expect(receipt.detail.endsWith("… · Claude Opus 5")).toBe(true);
+    expect(receipt.detail.length).toBeLessThanOrEqual(200);
+  });
+
+  it("appends the model to a short detail exactly and never returns the input field", () => {
+    const receipt = peerDeliveryReceipt({ botId: "b", outcome: "queued", detail: "sent", model: "Model" });
+    expect(receipt.detail).toBe("sent · Model");
+    expect(receipt).not.toHaveProperty("model");
+  });
+
+  it("clips an extremely long model name to 80 characters and leaves room for the detail", () => {
+    const receipt = peerDeliveryReceipt({
+      botId: "b", outcome: "queued",
+      detail: "already sent: " + "x".repeat(300),
+      model: "M".repeat(200),
+    });
+    expect(receipt.detail.startsWith("already sent")).toBe(true);
+    expect(receipt.detail.endsWith(" · " + "M".repeat(79) + "…")).toBe(true);
+    expect(receipt.detail.length).toBeLessThanOrEqual(200);
+    expect(receipt.detail.split(" · ")[0]!.length).toBeGreaterThanOrEqual(117);
+  });
 });
 
 describe("withTargetsHere", () => {

@@ -1,8 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, FolderMinus, FolderOpen, FolderPlus, List, Loader2, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, TextCursorInput, Trash2, Upload, Users } from "lucide-react";
+import { AppWindowMac, Archive, ArrowRightLeft, BellDot, Check, CheckCheck, ChevronRight, ClipboardCopy, Copy, Crown, Folder, FolderMinus, FolderOpen, FolderPlus, List, Loader2, MoreHorizontal, Pause, Pencil, Pin, PinOff, Play, SquarePen, Star, TextCursorInput, Trash2, Upload, Users } from "lucide-react";
+import { openChatWindow } from "@/lib/chat-popout";
+import { isPlaceId } from "@/lib/place-chat";
+import { useDesktopCapabilities } from "./DesktopCapabilities";
 import { isBotHeld, isEveryBotPaused, isPausedHere, setEveryBotPaused, setPaused } from "@/lib/bot-pause";
 import { api, openBot, type Bot } from "@/state/store";
+import { botWindowThread } from "@/state/thread-navigation";
 import { useStoreRef } from "@/state/store-ref";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { cn } from "@/lib/cn";
@@ -36,6 +40,7 @@ import { openBotSettings } from "./bot-panel/panel-link";
 import { ShortcutHint } from "./ShortcutHint";
 import { isArchived } from "./SidebarThreadRow";
 import { usePublishChoices } from "./publish-template";
+import { openWorkingFolderProblem, useOpenWorkingFolder } from "@/lib/working-folder";
 
 const EMPTY_DEPARTMENTS: string[] = [];
 const sameStrings = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -90,8 +95,9 @@ export function BotContextMenu({
   const shown = motion.value;
   const store = useStoreRef();
   const dispatch = useStoreDispatch();
-  const { bot, deleting, engine, visibleBotCount, selectedIsBot, config } = useStoreSelector((state) => {
-    if (!shown) return { bot: undefined, deleting: false, engine: undefined, visibleBotCount: 0, selectedIsBot: false, config: undefined };
+  const { capabilities } = useDesktopCapabilities();
+  const { bot, deleting, engine, visibleBotCount, selectedIsBot, onScreen, config } = useStoreSelector((state) => {
+    if (!shown) return { bot: undefined, deleting: false, engine: undefined, visibleBotCount: 0, selectedIsBot: false, onScreen: false, config: undefined };
     const found = state.bots.find((b) => b.id === shown.botId);
     return {
       bot: found,
@@ -99,6 +105,7 @@ export function BotContextMenu({
       engine: found ? state.instances.find((instance) => instance.instanceId === found.modelSelection.instanceId) : undefined,
       visibleBotCount: state.bots.filter((candidate) => !candidate.hidden).length,
       selectedIsBot: found ? state.selectedId === found.id : false,
+      onScreen: found ? state.activeView === "chat" && state.selectedId === found.id : false,
       config: state.config,
     };
   }, sameFields);
@@ -123,6 +130,8 @@ export function BotContextMenu({
   const [readingBotId, setReadingBotId] = useState<string | null>(null);
   const [readError, setReadError] = useState<{ botId: string; message: string } | null>(null);
   useEffect(() => { setReadError(null); }, [menu?.botId]);
+  const [folderProblem, setFolderProblem] = useState<string | null>(null);
+  const workingFolder = useOpenWorkingFolder(bot);
   const readAll = async (owner: Bot) => {
     if (readInFlight.current) return;
     readInFlight.current = true;
@@ -180,6 +189,7 @@ export function BotContextMenu({
     hoveredRow.current = null;
     setFlyout(null);
     setMoreEngaged(false);
+    setFolderProblem(null);
   }, [menu]);
   useEffect(() => () => moreIntent.current?.reset(), []);
   useLayoutEffect(() => {
@@ -241,6 +251,25 @@ export function BotContextMenu({
     </button>
   );
   const divider = (key: string) => <div key={key} role="separator" className={MENU_ITEM_SEPARATOR} />;
+  // This computer's chat, on a desktop that opens one in a window of its own: the conversation the bot's row opens.
+  const openWindow = remoteClient || isPlaceId(bot.id) ? null : openChatWindow(capabilities);
+  const openInWindow = () => openWindow ? item(
+    <AppWindowMac size={16} className="text-ink-secondary" />,
+    t("sidebar.bot.openWindow"),
+    () => openWindow(botWindowThread(bot, showThreads, onScreen), bot.id),
+  ) : null;
+  // The menu stays until the folder is open, so a folder that isn't there can say so where it was asked for.
+  const openFolder = async () => {
+    const openedMenu = menu;
+    const result = await workingFolder.open();
+    if (latestMenu.current !== openedMenu) return;
+    if (result === "opened") onClose();
+    else setFolderProblem(openWorkingFolderProblem(result));
+  };
+  const openFolderItem = workingFolder.shown && admin === true
+    ? item(<Folder size={16} className="text-ink-secondary" />, t("sidebar.bot.openWorkingFolder"), () => { void openFolder(); }, { keepOpen: true })
+    : null;
+  const folderProblemNote = folderProblem && <p key="folder-problem" role="alert" className="px-2 py-1.5 text-[12px] text-danger">{folderProblem}</p>;
 
   // Only the owner or an admin pauses; a bot paused with its department is resumed from the department's menu.
   const pausedHere = isPausedHere(config, "bot", bot.id), everyBotPaused = isEveryBotPaused(config);
@@ -375,6 +404,7 @@ export function BotContextMenu({
       : item(<BellDot size={16} className="text-ink-secondary" />, t("sidebar.bot.simple.markUnread"), () => dispatch({ type: "markUnread", botId: bot.id }));
     const moreItems = remoteClient ? [editProfile, owner, copyId, ...deleteAll] : [
       editProfile,
+      openFolderItem,
       pause,
       pauseAll,
       offersChief(bot, team) ? chiefItem() : null,
@@ -383,6 +413,7 @@ export function BotContextMenu({
       ...moveToTeam.items(bot, item),
       ...flatMoves,
       copyId,
+      openInWindow(),
       ...deleteAll,
     ];
     // Simple view hides the thread list: start one, see them all (the panel's Threads page), and choose the one it opens.
@@ -434,7 +465,7 @@ export function BotContextMenu({
         {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
       </div>,
       document.body,
-    )}{flyoutSheet({ more: moreItems, move: moveItems, publish: publishItems, place: placeRows })}</>;
+    )}{flyoutSheet({ more: [...moreItems, folderProblemNote], move: moveItems, publish: publishItems, place: placeRows })}</>;
   }
 
   return <>{clearThreads.dialog}{moveToTeam.dialog}{moveToCloud.dialog}{moveToPlace.dialog}{createPortal(
@@ -494,6 +525,7 @@ export function BotContextMenu({
           openForSettings();
           if (!store.state().settingsOpen) dispatch({ type: "toggleSettings", open: true });
         }),
+        openFolderItem,
         (!member || ownEdit) && item(<Copy size={16} className="text-ink-secondary" />, t("sidebar.bot.duplicate"), () =>
           dispatch({ type: "duplicateBot", botId: bot.id }),
         ),
@@ -504,6 +536,7 @@ export function BotContextMenu({
         item(<ClipboardCopy size={16} className="text-ink-secondary" />, t("sidebar.copyConversationId"), () => {
           void copyText(bot.threadId);
         }),
+        openInWindow(),
         divider("d3"), ...moveToTeam.items(bot, item), ...flatMoves, ...placeEntry,
         ...(bot.defaultBot ? [<HideDefaultBotItem key="hide" bot={bot} onDone={onClose} className={MENU_ITEM} />, ...(member ? [] : [<DemoteDefaultBotItem key="demote" bot={bot} onDone={onClose} className={MENU_ITEM} />])] : member ? ownDelete() : [
           item(<Archive size={16} className="text-ink-secondary" />, t("sidebar.bot.archive"), () => onArchive(bot), { disabled: archiveBlocked, hint: archiveHint }),
@@ -513,6 +546,7 @@ export function BotContextMenu({
       {!member && divider("thread-removal")}
       {!member && item(<Trash2 size={16} />, t("task.deleteAll"), () => clearThreads.ask(bot.id), { danger: true })}
       {!member && (lacksRuns(bot) || closedThreadRows(allThreadRows(bot)).length > 0) && item(<Trash2 size={16} />, t("task.deleteClosed"), () => clearThreads.ask(bot.id, "closed"), { danger: true })}
+      {folderProblemNote}
       {readError?.botId === bot.id && <p role="alert" className="px-2 py-1.5 text-[12px] text-danger">{readError.message}</p>}
     </div>,
     document.body,

@@ -20,6 +20,8 @@ describe("/setup connects an app through a Connect card, against the real server
   let base = "";
   let broker: Server;
   let brokerUrl = "";
+  let gmail: "ACTIVE" | "INITIATED" | null = null;
+  let statusReads = 0;
 
   const api = async (method: string, path: string, body?: unknown) => {
     const response = await fetch(base + path, {
@@ -57,9 +59,19 @@ describe("/setup connects an app through a Connect card, against the real server
     data = join(home, "data");
     dump = join(home, "fake-claude-dump.json");
     mkdirSync(data);
-    // The managed connection service is present but knows no accounts, so Gmail is not connected.
+    // The managed connection service is present but knows no accounts, so Gmail is not connected until a test signs in to it.
     broker = createServer((req, res) => {
       req.resume();
+      const path = req.url ?? "";
+      const signIn = path.split("?")[0]!.endsWith("/v1/connectors/gmail/authorize");
+      if (signIn) gmail = "INITIATED";
+      if (gmail && path.includes("/v1/connectors")) {
+        if (path.includes("services=")) statusReads += 1;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(signIn ? { url: "https://connect.composio.dev/fixture" }
+          : { services: { gmail: { connected: gmail === "ACTIVE", pending: gmail !== "ACTIVE", status: gmail } } }));
+        return;
+      }
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: "fixture knows no accounts" }));
     });
@@ -99,7 +111,7 @@ describe("/setup connects an app through a Connect card, against the real server
     if (home) await removeTempDir(home);
   });
 
-  it("shows a Connect card for Gmail in the chat when the bot's connected apps are on", async () => {
+  it("shows a Connect card for Gmail in the chat when the bot's connected apps are on, and carries on after the sign-in with no screen asking", async () => {
     const { bot } = await api("POST", "/api/bots", { name: "Inbox" });
     const { seen, messages: chat } = await setupTurn(bot);
     expect(seen.mcpConfig.mcpServers.composio).toBeDefined();
@@ -111,6 +123,15 @@ describe("/setup connects an app through a Connect card, against the real server
     expect(card, JSON.stringify(chat.map(message => [message.kind, message.text]))).toBeDefined();
     expect(card.connector).toMatchObject({ slug: "gmail", status: "required" });
     expect(card.text).toBe(`Connect ${card.connector.label} to continue.`);
+
+    await api("POST", `/api/bots/${bot.id}/connector-cards/${card.id}/authorize`, { threadId: bot.threadId });
+    gmail = "ACTIVE";
+    statusReads = 0;
+    const carriedOn = await until(() => messages(bot.threadId), (now) => now.length > chat.length && now.some((message) => message.id === card.id && message.connector.resumed), "the bot to carry on with nobody asking about the card");
+    expect(carriedOn.find((message) => message.id === card.id)?.connector).toMatchObject({ status: "connected", resumed: true });
+    expect(statusReads).toBeGreaterThan(0);
+    await idle(bot.id);
+    gmail = null;
   }, 90_000);
 
   it("names the switch, and mounts nothing to call, when the bot's connected apps are off", async () => {

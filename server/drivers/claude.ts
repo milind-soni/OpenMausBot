@@ -1,3 +1,6 @@
+import { STEERED_CONTINUATION_GRACE_MS, STEERED_CONTINUATION_SILENCE_MS, fakeTimerScale, steerGraceScale, steerSilenceScale } from "./claude-steer-timing.ts";
+export { STEERED_CONTINUATION_GRACE_MS, STEERED_CONTINUATION_SILENCE_MS } from "./claude-steer-timing.ts";
+
 // Claude Code through the official Claude Agent SDK: one long-lived query (one CLI process) per thread, its prompt a
 // stream of user messages, each turn settled by the CLI's own `result` message.
 import { createHash, randomUUID } from "node:crypto";
@@ -271,23 +274,11 @@ function askSummary(ask: Ask): string {
   return askInputSummary(ask.input) ?? ask.tool ?? "tool";
 }
 
-/** How long after a `result` the CLI may announce, with `init`, the native turn for a steer sent
- * after the last model call (about 60 ms on 2.1.282). */
-export const STEERED_CONTINUATION_GRACE_MS = 2_000;
-
-/** How long a steered continuation may stay silent after its `init` (2.1.282 sends `status` within
- * milliseconds) before the turn closes on the held result. */
-export const STEERED_CONTINUATION_SILENCE_MS = 30_000;
-
 /** How long a new CLI may take to start up (a loaded machine takes minutes). */
 const CLAUDE_START_MS = 5 * 60_000;
 
 /** How long an interrupted turn may take to end with its `result` before its process is stopped. */
 export const INTERRUPT_SETTLE_MS = 10_000;
-
-const fakeTimerScale = (name: string) => Number(process.env[name] ?? "1") || 1;
-const steerGraceScale = () => fakeTimerScale("FAKE_CLAUDE_STEER_GRACE_SCALE");
-const steerSilenceScale = () => fakeTimerScale("FAKE_CLAUDE_STEER_SILENCE_SCALE");
 
 /** In a folder of its own, which the bot box puts back read-only: a bind of the file alone would keep showing the box the
  * copy it was started with after a turn renames a new token over it. */
@@ -398,11 +389,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
   metadata: { displayName: "Claude", supportsMultipleInstances: true, signInAccount: "Claude" },
   install: {
     command: {
-      darwin: "npm install -g @anthropic-ai/claude-code",
-      linux: "npm install -g @anthropic-ai/claude-code",
-      win32: "npm install -g @anthropic-ai/claude-code",
+      darwin: "curl -fsSL https://claude.ai/install.sh | bash",
+      linux: "curl -fsSL https://claude.ai/install.sh | bash",
+      win32: "irm https://claude.ai/install.ps1 | iex",
     },
-    needsNode: true,
+    npmPackage: "@anthropic-ai/claude-code",
     docsUrl: "https://claude.com/claude-code",
     signInCommand: "claude auth login",
   },
@@ -473,6 +464,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     // turn, and folds one sent mid-turn into the running turn before its next model call (2.1.221).
     interface Session {
       child: ClaudeChild;
+      lastTurnModel?: string;
       query: ClaudeQuery;
       input: ClaudeInput;
       /** Resolves once the CLI answered `initialize` and took its MCP servers; the first message waits for it. */
@@ -888,6 +880,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!turn.sessionReset && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
         const engineStart = live.spare ? "prestarted" : "warm"; if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
+        live.lastTurnModel = turn.selectedModel ?? turn.model;
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
         active.set(threadId, { stop: () => interrupt(threadId, live, retry, retryAbort), turnId, asks: live.asks });
         emit({ ...base(threadId, turnId), type: "turn.started", engineStart });
@@ -1061,6 +1054,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         elicit,
         systemPromptPath: null,
         settingsPath,
+        lastTurnModel: spare ? undefined : turn.selectedModel ?? turn.model,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
         volatile: spare ? null : turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
         sessionId: sessionId ?? newSessionId,
@@ -1350,8 +1344,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   if (session.turn !== t || t.settled) return;
                   if (t.stopRequested || session.closing) return;
                   t.continuationGrace = null;
-                  if (t.deferred) settleResult(t.deferred);
-                }, STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
+                  if (session.replaysUserMessages && t.pendingSteers.size > 0) {
+                    emit({ ...base(threadId, t.turnId), type: "runtime.error", message: "Claude did not start the steered message; the turn was closed. Please retry it." });
+                    closeSession(threadId, "steered message did not start");
+                    settle(false, "steer_timeout", t.deferred?.cost ?? null, t.deferred?.usage);
+                  } else if (t.deferred) settleResult(t.deferred);
+                }, session.replaysUserMessages && t.pendingSteers.size > 0
+                  ? STEERED_CONTINUATION_SILENCE_MS * steerSilenceScale()
+                  : STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
                 t.continuationGrace.unref?.();
               };
               t.armGrace();
@@ -1641,7 +1641,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       };
     };
 
-    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"]): Promise<string> => {
+    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"], requireModel?: boolean): Promise<string> => {
       const model = named ?? backgroundModel("claude-haiku-5-5");
       const { dispose, ...launch } = await backgroundLaunch(model, undefined, maxOutputTokens, effort);
       try {
@@ -1650,7 +1650,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           timedOut: "Claude review timed out", aborted: "Claude review aborted",
         });
         if (signal?.aborted) throw new Error("Claude review aborted");
-        return backgroundTextResult(ran, model, onUsage);
+        return backgroundTextResult(ran, model, onUsage, requireModel);
       } finally { dispose(); }
     };
     const openTextSession = (options: TextSessionOptions): TextSession => {
@@ -1725,7 +1725,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             void spares.get(threadId)?.then(close);
           },
         },
-        contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal),
+        contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal, options?.model),
         stopAll: async () => {
           for (const { stop } of active.values()) stop();
           for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "stopAll");
@@ -1735,7 +1735,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return () => listeners.delete(listener);
         },
       },
-      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort),
+      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort, options?.requireModel),
       openTextSession,
       reviewPermission: generateReview,
       dispose: async () => {

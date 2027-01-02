@@ -268,7 +268,7 @@ quality varies outside xAI’s [officially supported languages](https://docs.x.a
 This adds speech synthesis to the existing call flow; microphone transcription remains unchanged.
 
 **Also in the box:** streaming replies with tool-run activity chips · dictation from the
-composer mic (on-device Apple speech recognition on macOS, Fish Audio speech-to-text on Windows and Linux, in the desktop app) · SupaMaus cursor mascots with role-aware
+composer mic (macOS and Windows can use built-in recognition, Linux uses a cloud service, and a saved voice key can send Windows dictation to a cloud service) · SupaMaus cursor mascots with role-aware
 expressions · screenshots of the bot's work folded into the transcript.
 
 ## Powered By
@@ -428,7 +428,7 @@ pnpm package:linux    # Linux x64: .deb + .rpm + AppImage + verified CUA runtime
 | Composio and Boat/cloud computers | Supported | Supported | Beta | Beta |
 | Explicit preview-only local screen capture | Supported | Unavailable | Beta | Beta |
 | Bot control of this computer | Supported | Supported | Beta, explicit opt-in | Disabled: Wayland safety gate (Omarchy with Cua's Hyprland plugin: experimental) |
-| Native on-device dictation | Supported | Unavailable | Planned | Planned |
+| Native on-device dictation | Supported | Supported without cloud dictation (see [voice guide](apps/docs/content/docs/bots/voice.mdx#choose-the-language-you-speak)) | Planned | Planned |
 | Dictation and Take turns calls through Fish Audio (needs a Fish Audio key) | Not used, on-device instead | Supported | Supported | Supported |
 
 On Windows, choose **This computer** to let a bot control the local desktop. The packaged app includes its own
@@ -492,7 +492,7 @@ receipts.
 a reply"). The bot finds the app's events with `trigger_info` (`action: "events"`) and calls `trigger` with
 `action: "create"` and `when: "app_event"`; the person can also choose **New → Set it up yourself → When something happens in an app**.
 Composio sends each event to OpenMausBot's connected-apps service, which queues it; the app collects the queue
-with a long poll, so a desktop needs no public address and events wait while it is closed. Gmail is checked every
+with a long poll, so a desktop needs no public address and events wait while it is closed. Gmail can take up to
 15 minutes; Slack, GitHub and other push apps arrive at once. A desktop keeps up to 500 events a day and a paid
 Cloud 2,000; what is skipped shows on the automation. App events need the included connected apps: a server
 using its own Composio key cannot watch apps yet. Details: [docs/composio.md](docs/composio.md#app-events).
@@ -511,7 +511,7 @@ Early but real — the loop works end to end: message → agent → streamed rep
 computer use. macOS, Windows, and Ubuntu 24.04 x64 have released builds; Ubuntu remains a beta with the
 capability limits above. Rough edges to expect: hosted/mobile connectivity is still being built, and webhook
 triggers currently use the local receiver rather than an always-on hosted relay.
-Hosted voice needs an ElevenLabs, Fish Audio, or xAI key; built-in Mac and local Chatterbox voices need no cloud key. Take-turns calls and the composer mic listen on-device on macOS and through Fish Audio speech-to-text on Windows and Linux (the same Fish Audio key as voices). See [`docs/voice-mode.md`](docs/voice-mode.md) for the design and the known gaps.
+Built-in Mac and local Chatterbox voices need no cloud key. For desktop dictation, macOS and Windows can use their own speech recognizers. See the [voice guide](apps/docs/content/docs/bots/voice.mdx#choose-the-language-you-speak) to choose a spoken language with ElevenLabs Scribe and check where your audio goes. The [original voice design](docs/voice-mode.md) explains how Take turns calls work.
 
 Contributions welcome — the driver SPI in [`server/contracts.ts`](server/contracts.ts) is deliberately
 small; adding a provider is one file in [`server/drivers/`](server/drivers/) plus a one-line registration.
@@ -549,11 +549,13 @@ openmausbot
 ```
 
 Or use `npx openmausbot` without a global install. First launch guides you with
-arrow-key choices: choose AI access, sign in or paste a hidden API key, choose
-a model, and optionally connect a phone. Next time, the same command reuses your
-saved setup and opens OpenMausBot on this computer. Keep the terminal open: Ctrl-C,
-closing the window or a dropped SSH connection stops the server, not your saved
-work. In a second window,
+arrow-key choices: choose AI access, sign in, paste a hidden API key or pick
+OpenCode (free models, no account needed), choose a model, and optionally
+connect a phone. Next time, the same command reuses your saved setup and opens
+OpenMausBot on this computer. A new browser asks for a code
+once: type the one shown in the terminal, or open the link beside it. Keep the
+terminal open: Ctrl-C, closing the window or a dropped SSH connection stops the
+server, not your saved work. In a second window,
 [`openmausbot chat`](#chat-with-your-bots-in-a-terminal) talks to your bots. Use
 `--no-open` to skip opening the browser.
 
@@ -586,11 +588,14 @@ For a server on a VPS or an always-on computer, run `npx openmausbot serve`
 with one way in: `--public-url` behind your own cloudflared, Caddy or nginx,
 `--domain` for a certificate on your own domain, `--tailscale` for your
 tailnet, `--lan` for this network only, or `--tunnel` (after
-`npx openmausbot account login`) for a free MausBot web address. It prints one
-pairing link; paste it into the desktop app under **＋ → Connect to a
-server**. The short path for each install method (npx, Docker, a service) is
-at the top of [docs/self-hosting.md](docs/self-hosting.md); a server from
-scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
+`npx openmausbot account login`) for a free MausBot web address. Started in a
+terminal, it prints one pairing link; paste it into the desktop app under
+**＋ → Connect to a server**. Without a way in, `serve` prints no link, only
+these choices: run it again with one, or run `npx openmausbot pair` in a second
+terminal for a link that works in a browser on the server itself. That command
+also makes a new link later. The short path for each install method (npx,
+Docker, a service) is at the top of [docs/self-hosting.md](docs/self-hosting.md);
+a server from scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
 ## License
 

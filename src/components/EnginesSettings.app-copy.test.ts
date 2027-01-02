@@ -23,11 +23,11 @@ let host: HTMLDivElement;
 let root: Root;
 const dispatch = vi.fn();
 
-function mount(instances: InstanceInfo[]) {
+function mount(instances: InstanceInfo[], props: Parameters<typeof EnginesSettings>[0] = {}) {
   const store = {
     state: { ...initialState, instances, bots: [] }, dispatch, refreshInstances: vi.fn(), refreshModels: vi.fn().mockResolvedValue(undefined),
   } as unknown as ReturnType<typeof useStore>;
-  act(() => root.render(createElement(BotEditorStore, { value: store, children: createElement(EnginesSettings) })));
+  act(() => root.render(createElement(BotEditorStore, { value: store, children: createElement(EnginesSettings, props) })));
 }
 const button = (name: string) => Array.from(host.querySelectorAll("button")).find((node) => node.textContent?.includes(name) || node.getAttribute("aria-label") === name);
 
@@ -62,4 +62,9 @@ it("forgets the notice when the person leaves Settings", async () => {
   root = createRoot(host);
   mount([ready]);
   expect(host.textContent).not.toContain(NOTICE);
+});
+
+it("says OpenCode's models are free on its row under More providers, before it is opened", () => {
+  mount([broken], { simple: true, more: { id: "more", open: true, onToggle: () => {} } });
+  expect(host.querySelector('[data-simple-engine="opencodeGo"]')?.textContent).toContain("Free models, no account needed.");
 });

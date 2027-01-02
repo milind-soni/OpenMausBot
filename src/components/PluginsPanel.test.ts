@@ -187,11 +187,13 @@ describe("connected-app status races", () => {
 
   it("names the exact account and limits disconnect confirmation to that account", () => {
     expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", alias: "work" })).toBe(
-      "Disconnect “work” (ca_work) from Gmail? Only this Gmail account will be revoked. Your other Gmail accounts will stay connected.",
+      "Disconnect “work” (ca_work) from Gmail? Only this Gmail account will be disconnected. Your other Gmail accounts will stay connected.",
     );
     expect(disconnectAccountConfirmation("GitHub", { id: "ca_personal" })).toContain(
-      "Disconnect “ca_personal” from GitHub? Only this GitHub account will be revoked.",
+      "Disconnect “ca_personal” from GitHub? Only this GitHub account will be disconnected.",
     );
+    expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", alias: "work", name: "ada@example.com" })).toContain("Disconnect “work” (ada@example.com, ca_work) from Gmail?");
+    expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", name: "ada@example.com" })).toContain("Disconnect “ada@example.com” (ca_work) from Gmail?");
   });
 
   it("recognizes the existing-account alias guard and ignores unrelated errors", () => {
@@ -264,7 +266,15 @@ describe("an answer the server was not sure about", () => {
 });
 
 describe("connected apps setup notice", () => {
-  const base = { configured: false, stale: false, remoteClient: false };
+  const base = { configured: false, stale: false, remoteClient: false, localDesktop: false };
+
+  it("offers a project key on a local desktop only once the managed service is unavailable", () => {
+    const desktop = { ...base, localDesktop: true, setup: "service-unavailable" as const };
+    expect(connectorSetupNotice(desktop)).toEqual({ key: "connectors.desktopUnavailable", tone: "warning" });
+    expect(connectorSetupNotice({ ...desktop, remoteClient: true })?.key).toBe("connectors.notConfigured");
+    expect(connectorSetupNotice({ ...desktop, setup: "service-retrying" })?.key).toBe("connectors.serviceRetrying");
+    expect(connectorSetupNotice({ ...desktop, stale: true })).toBeNull();
+  });
 
   it("tells a fresh install what to do instead of reporting an outage", () => {
     expect(connectorSetupNotice({ ...base, setup: "needs-setup" })).toEqual({
@@ -274,6 +284,13 @@ describe("connected apps setup notice", () => {
     expect(connectorSetupNotice({ ...base, setup: "needs-setup", remoteClient: true })).toEqual({
       key: "connectors.setupNeededRemote",
       tone: "info",
+    });
+  });
+
+  it("never asks for a restart while the host is still trying by itself", () => {
+    expect(connectorSetupNotice({ ...base, setup: "service-retrying" })).toEqual({
+      key: "connectors.serviceRetrying",
+      tone: "warning",
     });
   });
 

@@ -83,6 +83,20 @@ function attachmentTagCandidates(text: string): TagCandidate[] {
   return candidates;
 }
 
+export function withoutAttachmentTags(text: string): string {
+  if (!text.includes("<attached-")) return text;
+  const paragraphs = text.split("\n\n");
+  while (paragraphs.length && ATTACHMENT_TAG.exec(paragraphs.at(-1)!)?.[3] !== undefined) paragraphs.pop();
+  text = paragraphs.join("\n\n");
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const { start, end } of attachmentTagCandidates(text)) {
+    parts.push(text.slice(cursor, start));
+    cursor = end;
+  }
+  return parts.join("") + text.slice(cursor);
+}
+
 function ownedAttachment<Mime extends string>(
   path: string,
   attachmentsDir: string,

@@ -1,4 +1,5 @@
 import { normalizeReaction, REACTIONS, type Reaction, type ReactionDelivery } from "../../shared/reactions.ts";
+import { withoutServerMessageContext } from "../host/message-pages.ts";
 import type { Reactor } from "../reactions.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { Message } from "../store.ts";
@@ -24,7 +25,8 @@ export function createReactionRoutes(deps: ReactionRouteDeps): RouteHandler {
     const notYours = deps.cloudGuestSendRefusal(auth, m[1]);
     if (notYours) return json(res, 403, { error: notYours });
     try {
-      return json(res, 200, await deps.react({ auth, threadId: m[1], messageId: m[2], emoji, reactor: deps.reactorFor(auth), on: body.on }));
+      const { message, delivery } = await deps.react({ auth, threadId: m[1], messageId: m[2], emoji, reactor: deps.reactorFor(auth), on: body.on });
+      return json(res, 200, { message: withoutServerMessageContext(message), delivery });
     } catch (error) {
       const { status, code } = error as { status?: unknown; code?: unknown };
       if (typeof status !== "number") throw error;

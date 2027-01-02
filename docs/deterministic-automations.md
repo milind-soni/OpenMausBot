@@ -133,6 +133,46 @@ without side effects. A paused or missing destination prevents dispatch.
 Create a new trigger to change the destination. Routed definitions live in
 `app-triggers-events.json` and `webhooks-events.json`.
 
+## Record what a script verified
+
+An export can finish running while some rows still need processing. Return
+`{ state: { cursor }, result: "partial" }` to keep the cursor and report that
+distinction. `scriptRun.result` keeps the latest reported result across
+quiet checks and failures. Use a run row's `scriptResult` for that execution
+alone. A completed run describes execution.
+Only `verified` represents a business result the approved script checked.
+
+Use `needs_input` when a person must supply information, or `unknown` when
+an effect is uncertain. Reconcile the original operation before writing
+again. These values do not change the schedule or start a retry. Only
+`verified` can accompany `done: true`. No result can accompany `send`.
+Scripts that omit `result` keep their existing behavior.
+
+For an asynchronous check, use a keyed event checkpoint with a deadline.
+The matching event wakes the approved script, which must check the evidence
+and return another result. An event ID or an accepted submission alone
+cannot establish success.
+
+```js
+if (event?.type === "submitted" && !state) {
+  const key = event.data.key
+  return { state: { key }, result: "pending",
+    resume: { types: ["export.ready"], key, at: now + 60000 } }
+}
+if (event?.type === "export.ready" && state?.key && event.data?.key === state.key) {
+  const response = await fetch("https://example.org/exports/" + encodeURIComponent(state.key))
+  const report = await response.json()
+  if (response.status === 200 && report.id === state.key && report.validated === true)
+    return { result: "verified", done: true }
+  return { result: "unknown" }
+}
+```
+
+Expiry records `unknown` without running the pending script again. When a
+matching event consumes the checkpoint, the result stays `unknown` until
+the script reports its finding, even if the host stops. Each distinct event
+after the checkpoint ends is a new input. Keep handlers idempotent.
+
 ## Pause a workflow and resume it
 
 An event script can save one checkpoint. For example, publish a start event

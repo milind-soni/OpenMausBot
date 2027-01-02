@@ -52,7 +52,7 @@ export function afterSpacing<R extends Spaced & { enabled: boolean; nextRunAt: n
   return { ...routine, nextRunAt: next(routine.schedule, spaced.until - 1) };
 }
 
-type Switched<Hold> = Spaced & { enabled: boolean; heldFor?: Hold; nextRunAt: number | null; schedule: { type: string } };
+type Switched<Hold> = Spaced & { enabled: boolean; heldFor?: Hold; pausedForFailures?: unknown; nextRunAt: number | null; schedule: { type: string } };
 /** How far apart the failure's end and the routine's last change may be for the switch-off to be the failure's own: both
  * were stamped in one synchronous step. */
 const SAME_STEP_MS = 1_000;
@@ -65,7 +65,7 @@ export const SWITCHED_OFF_WITHIN_MS = 30 * 24 * 60 * 60_000;
  * since (a person's edit, a workspace restore), or whose failed runs are gone, is not among them. */
 export function switchedOffByNoStarts<R extends Switched<unknown>, T extends Outcome>(routines: readonly R[], runs: readonly T[], now: number): R[] {
   return routines.filter((routine) => {
-    if (routine.enabled || routine.heldFor !== undefined || routine.schedule.type === "once") return false;
+    if (routine.enabled || routine.heldFor !== undefined || routine.pausedForFailures !== undefined || routine.schedule.type === "once") return false;
     const newest = outcomesNewestFirst(runs, routine.id).slice(0, NO_START_RUNS_BEFORE_SPACING), last = newest[0];
     if (!last || newest.length < NO_START_RUNS_BEFORE_SPACING || newest.some((run) => !failedToStartComputer(run) || run.error !== last.error)) return false;
     const gap = routine.updatedAt - (last.finishedAt ?? NaN);

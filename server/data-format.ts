@@ -9,10 +9,10 @@ import { folderState } from "./registry-state.ts";
 
 /**
  * `writes`: the format this version leaves the data folder in. `reads`: the newest format it can read, which may be
- * one ahead. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
+ * ahead of the writer. A change the previous release cannot read takes two releases: raise `reads` (and ship the code that reads
  * the new format) in one, raise `writes` in the next. server/data-format.test.ts fails on any other step.
  */
-export const DATA_FORMAT = { writes: 2, reads: 3 } as const;
+export const DATA_FORMAT = { writes: 2, reads: 4 } as const;
 
 export const DATA_FORMAT_FILE = "data-format.json";
 

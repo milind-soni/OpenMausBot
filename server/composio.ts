@@ -22,8 +22,8 @@ import {
 import { MULTI_ACCOUNT_CONFIG, authConfigRefusal, ensureProjectSession, projectApiKey, raiseAccountCap, sessionForToolkit } from "./composio-session.ts";
 import { excludeAccounts, excludedAccounts, foreignUser, includeToolkit, onlyHidesHere } from "./composio-user-choice.ts";
 import { authConfigUseLine, noManagedAuthToolkit, withNoManagedAuthNote } from "./connector-auth-config-hint.ts";
-import { planAccountLink } from "../shared/connector-account-link.ts";
-import type { CuratedConnectorSlug } from "../shared/connector-curated.ts";
+import { planAccountLink, retryLabel, type NamedAccount } from "../shared/connector-account-link.ts";
+import { nameInApp, revokesOnDelete } from "../shared/connector-accounts.ts";
 import { CONNECTOR_TOOL_NAME_PATTERN, type ConnectorToolGrant } from "../shared/wire.ts";
 import {
   CONNECTOR_ALLOWED_TOOLS_ENV,
@@ -37,25 +37,24 @@ import { appSandboxRelayRefusal, connectedAppGrantSlugs, withheldFileLinks, serv
 import { parseMcpResponse, withToolsListFallback } from "./connector-tools-list.ts";
 import { cachedConnectorTools, cachedDuringTransientFailure, pendingConnectorTools, rememberConnectorTools, trackConnectorTools, type ConnectorToolInventory, type ConnectorToolListing } from "./connector-tools-cache.ts";
 import { freshConnectionHeaders, retryTransientResponse } from "./transient-retry.ts";
-import { brokerAccess, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
+import { brokerAccess, brokerRetrying, managedComposioBrokerOff, type BrokerAccess } from "./composio-broker-access.ts";
 import { brokerRead, brokerRequest, throwBrokerError } from "./composio-broker-http.ts";
 import { readRelayBody } from "./composio-relay-body.ts";
-export { applyManagedBrokerMessage, brokerAccess, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
+export { applyManagedBrokerMessage, brokerAccess, brokerRetrying, setManagedBrokerAccess, type BrokerAccess } from "./composio-broker-access.ts";
 export type { ConnectorToolListing } from "./connector-tools-cache.ts";
 export { holdPersonalKeyWhile, personalKeysHeld, personalKeyStatus, prepareProjectSession, projectApiKey, trustedSessionMcpUrl } from "./composio-session.ts";
 import { catalogFor, type CatalogPagination, type ToolkitCard } from "./composio-catalog.ts";
-import { connectionStarted, forgetInventory, inventoryDiffers, sharedInventory } from "./composio-inventory-cache.ts"; export { connectionChanges, connectionStartedAt } from "./composio-inventory-cache.ts";
+import { CURATED } from "./composio-curated.ts";
+export { CURATED_APPS, CURATED_SLUGS } from "./composio-curated.ts";
+import { connectionStarted, forgetInventory, inventoryDiffers, inventoryRead, ownerChanges, ownerMayDiffer, sharedInventory } from "./composio-inventory-cache.ts";
+export { connectionChanges, connectionStartedAt, onInventoryRead, ownerChanges } from "./composio-inventory-cache.ts";
 export { onCatalogChange, rememberCatalogIn, toolkitCategories, type CatalogPagination, type CatalogStopReason, type ToolkitCard } from "./composio-catalog.ts";
 
 function toolkitBase() {
   return (process.env.OMB_COMPOSIO_TOOLKITS_API ?? `${DEFAULT_BACKEND_ORIGIN}/api/v3`).replace(/\/$/, "");
 }
 
-export interface ConnectedAccountSummary {
-  id: string;
-  alias?: string;
-  status: string;
-}
+export interface ConnectedAccountSummary extends NamedAccount { status: string }
 
 export interface ConnectorServiceState {
   connected: boolean;
@@ -73,7 +72,7 @@ const connectorServiceSchema = z.object({
   connected: z.boolean(),
   pending: z.boolean().optional(),
   status: z.string().optional(),
-  accounts: z.array(z.object({ id: z.string(), alias: z.string().optional(), status: z.string() })).optional(),
+  accounts: z.array(z.object({ id: z.string(), alias: z.string().optional(), name: z.string().transform(nameInApp).optional().catch(undefined), status: z.string() })).optional(),
 });
 const connectorServicesResponseSchema = z.object({ services: z.record(z.string(), connectorServiceSchema).optional(), complete: z.boolean().optional() });
 const removalResponseSchema = z.object({ removed: z.number() });
@@ -168,15 +167,17 @@ export function connectorAvailability(
   return storeState === "unavailable" ? "unreadable" : "unconfigured";
 }
 
-/** Only a host the managed service comes with (the desktop app, OMB_DESKTOP_PARENT=1, or a Cloud home) calls a missing one an outage. */
-export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable";
+/** Only a host the managed service comes with (the desktop app, OMB_DESKTOP_PARENT=1, or a Cloud home) calls a missing one an
+ * outage; "service-retrying" while that host still tries to register by itself. */
+export type ConnectorSetup = "ready" | "needs-setup" | "service-unavailable" | "service-retrying";
 
 export function connectorSetup(
   cfg: AppConfig,
   managedHost: boolean = process.env.OMB_DESKTOP_PARENT === "1",
 ): ConnectorSetup {
   if (configured(cfg)) return "ready";
-  return managedHost && !managedComposioBrokerOff() ? "service-unavailable" : "needs-setup";
+  if (!managedHost || managedComposioBrokerOff()) return "needs-setup";
+  return brokerRetrying() ? "service-retrying" : "service-unavailable";
 }
 
 function trustedAuthUrl(value: string | undefined, slug: string): string {
@@ -264,7 +265,7 @@ export async function relayMcp(
   payload: JsonValue,
   transportSessionId?: string,
   beforeSend?: () => void | JsonValue | Promise<void | JsonValue>, signal?: AbortSignal, as?: BrokerAccess, approved: boolean | (() => boolean) = false, saveFiles?: (raw: Uint8Array) => Promise<Uint8Array>, // approved: the person allowed this very call, on a card or by Full access on their own key; read right after beforeSend (appSandboxRelayRefusal, withheldFileLinks). saveFiles: the server saves the files the answer links to and answers paths instead (app-file-save.ts)
-): Promise<{ status: number; bytes: Uint8Array; contentType: string; transportSessionId?: string }> {
+): Promise<{ status: number; bytes: Uint8Array; contentType: string; transportSessionId?: string; retryAfter?: string }> {
   const apiKey = as ? null : projectApiKey(cfg);
   let url: string;
   let identity: string;
@@ -324,7 +325,7 @@ export async function relayMcp(
   const bytes = toolkit
     ? await withNoManagedAuthNote(raw, contentType, toolkit, apiKey ? () => sessionForToolkit(cfg, toolkit, { fresh: true }) : null)
     : toolCall && saveFiles ? await saveFiles(raw) : toolCall && !allowed ? withheldFileLinks(raw) : raw;
-  return { status: response.status, bytes, contentType, transportSessionId: nextTransportSessionId };
+  return { status: response.status, bytes, contentType, transportSessionId: nextTransportSessionId, retryAfter: response.headers.get("retry-after") ?? undefined };
 }
 
 async function listSessionToolkits(
@@ -370,6 +371,8 @@ function summarizeAccounts(accounts: ConnectedAccountResponse[], slugs: string[]
       updatedAt: account.updated_at ?? "",
     };
     if (printableAliasSchema.safeParse(alias).success) summary.alias = alias;
+    const name = nameInApp(account.state?.val.displayName);
+    if (name) summary.name = name;
     const list = bySlug.get(slug) ?? [];
     list.push(summary);
     bySlug.set(slug, list);
@@ -378,9 +381,10 @@ function summarizeAccounts(accounts: ConnectedAccountResponse[], slugs: string[]
   return bySlug;
 }
 
-function publicAccount({ id, alias, status }: ConnectedAccountSummary): ConnectedAccountSummary {
+function publicAccount({ id, alias, name, status }: ConnectedAccountSummary): ConnectedAccountSummary {
   const account: ConnectedAccountSummary = { id, status };
   if (alias) account.alias = alias;
+  if (name) account.name = name;
   return account;
 }
 
@@ -433,9 +437,16 @@ export interface ConnectedServicesInventory {
 }
 
 export async function connectedServicesInventory(cfg: AppConfig, as?: BrokerAccess): Promise<ConnectedServicesInventory> {
+  const owner = connectionsOwner(cfg);
+  const inventory = await readInventory(cfg, as);
+  if (!as) inventoryRead({ owner, all: true, ...inventory });
+  return inventory;
+}
+
+async function readInventory(cfg: AppConfig, as: BrokerAccess | undefined): Promise<ConnectedServicesInventory> {
   const apiKey = as ? null : projectApiKey(cfg);
   if (!apiKey) {
-    const response = await brokerRead("/v1/connectors/connected", as);
+    const response = await brokerRead("/v1/connectors/connected?usable=1", as);
     if (!response.ok) await throwBrokerError(response, `Connected apps: HTTP ${response.status}`);
     const body = connectorServicesResponseSchema.required({ services: true }).parse(await response.json());
     const services = canonicalServiceRecord(body.services);
@@ -482,11 +493,27 @@ export function connectionsChanged(cfg: AppConfig, as?: BrokerAccess): void {
   if (connectorServiceSlugsRequest?.identity === identity) connectorServiceSlugsRequest = null;
 }
 
-export async function verifiedConnectedServiceSlugs(cfg: AppConfig, as?: BrokerAccess): Promise<readonly string[]> {
+/** Another key, organization or user brought its own connected apps. */
+export function connectionsOwnerChanged(cfg: AppConfig): void { ownerMayDiffer(); connectionsChanged(cfg); }
+
+/** Security: whose connected apps this server reaches. Another value means a finished sign-in may be someone else's; the
+ * managed service can move an installation to another user under the same token, so the backend alone does not tell. */
+export const connectionsOwner = (cfg: AppConfig): string =>
+  [ownerChanges(), cfg.composio?.personal?.orgId, cfg.composio?.personal?.projectId, connectorToolsIdentity(cfg)].join("/");
+
+/** Call before Composio settings are saved, and the answer once `cfg` holds them: saving the same ones again is no change of owner. */
+export function connectionsSaving(cfg: AppConfig): () => void {
+  const owner = connectionsOwner(cfg);
+  return () => (connectionsOwner(cfg) === owner ? connectionsChanged : connectionsOwnerChanged)(cfg);
+}
+
+/** For who acts on an app or an account that is missing: rejects when the read came up short. */
+export async function verifiedConnectedServices(cfg: AppConfig, as?: BrokerAccess): Promise<Record<string, ConnectorServiceState>> {
   const { services, complete } = await connectedServicesInventory(cfg, as);
   if (!complete) throw new Error("Connected-app inventory is incomplete; account discovery did not finish.");
-  return Object.keys(services);
+  return services;
 }
+export const verifiedConnectedServiceSlugs = async (cfg: AppConfig, as?: BrokerAccess): Promise<readonly string[]> => Object.keys(await verifiedConnectedServices(cfg, as));
 
 export async function connectedServices(cfg: AppConfig, as?: BrokerAccess): Promise<Record<string, ConnectorServiceState>> {
   return (await connectedServicesInventory(cfg, as)).services;
@@ -549,8 +576,8 @@ function connectorToolsIdentity(cfg: AppConfig, as?: BrokerAccess): string {
   return broker ? backendFingerprint("managed-tools", broker.url, broker.token) : "none";
 }
 
-/** Real backend slugs, so an underscored service (bland_ai) is never captured by a plain-prefix grant (bland); a failed read
- * answers the last good one. An answer under a minute old is used as it is. An older one is used while it is read again
+/** Real backend slugs, so an underscored service (bland_ai) is never captured by a plain-prefix grant (bland); a read that
+ * failed or came up short answers the last good one. An answer under a minute old is used as it is. An older one is used while it is read again
  * behind, until it is CONNECTOR_SERVICE_SLUGS_STALE_MS old or a connection was started or removed here: from then the read
  * is waited for, for at most `waitMs` when a caller gives one.
  *
@@ -572,14 +599,16 @@ export async function connectedServiceSlugs(cfg: AppConfig, as?: BrokerAccess, o
 }
 
 function readServiceSlugs(cfg: AppConfig, as: BrokerAccess | undefined, identity: string): Promise<readonly string[]> {
-  const read = connectedServices(cfg, as).then(
-    (services) => {
-      const slugs = Object.keys(services);
+  const last = () => connectorServiceSlugsCache?.identity === identity ? connectorServiceSlugsCache : null;
+  const read = connectedServicesInventory(cfg, as).then(
+    ({ services, complete }) => {
+      const good = complete || !last()?.complete ? null : last()!.services;
+      const held = { ...services, ...good }, slugs = Object.keys(held);
       // A read that a connection change overtook answers its own caller and is not kept.
-      if (connectorServiceSlugsRequest?.slugs === read) connectorServiceSlugsCache = { at: Date.now(), identity, slugs };
+      if (connectorServiceSlugsRequest?.slugs === read) connectorServiceSlugsCache = { at: Date.now(), identity, slugs, services: held, complete: complete || good !== null };
       return slugs;
     },
-    () => connectorServiceSlugsCache?.identity === identity ? connectorServiceSlugsCache.slugs : [] as readonly string[],
+    () => last()?.slugs ?? [],
   ).finally(() => {
     if (connectorServiceSlugsRequest?.slugs === read) connectorServiceSlugsRequest = null;
   });
@@ -587,6 +616,12 @@ function readServiceSlugs(cfg: AppConfig, as: BrokerAccess | undefined, identity
   serviceSlugReads.add(read);
   void read.finally(() => serviceSlugReads.delete(read));
   return read;
+}
+
+/** The services behind the slugs a call was just judged by, with their accounts; undefined when they are not known. */
+export function heldServices(cfg: AppConfig): Record<string, ConnectorServiceState> | undefined {
+  const held = connectorServiceSlugsCache;
+  return held?.identity === connectorToolsIdentity(cfg) && Date.now() - held.at < CONNECTOR_SERVICE_SLUGS_STALE_MS ? held.services : undefined;
 }
 
 /** Resolves once no read of the service slugs is running. */
@@ -598,7 +633,7 @@ const CONNECTOR_SERVICE_SLUGS_CACHE_MS = 60_000;
 export const CONNECTOR_SERVICE_SLUGS_STALE_MS = 5 * 60_000;
 /** How long a turn's start waits for the slugs when none it may use are held. */
 const TURN_START_SLUGS_WAIT_MS = 5_000;
-let connectorServiceSlugsCache: { at: number; identity: string; slugs: readonly string[] } | null = null;
+let connectorServiceSlugsCache: { at: number; identity: string; slugs: readonly string[]; services: Record<string, ConnectorServiceState>; complete: boolean } | null = null;
 let connectorServiceSlugsRequest: { identity: string; slugs: Promise<readonly string[]> } | null = null;
 const serviceSlugReads = new Set<Promise<readonly string[]>>();
 
@@ -683,39 +718,36 @@ async function collectConnectorTools(cfg: AppConfig): Promise<Record<string, Con
 
 async function responseErrorFromBytes(status: number, bytes: Uint8Array): Promise<string> {
   try {
-    const body: unknown = JSON.parse(new TextDecoder().decode(bytes));
-    const message = body && typeof body === "object" && !Array.isArray(body)
-      ? (body as { error?: unknown }).error
-      : undefined;
-    if (message && typeof message === "object" && !Array.isArray(message)) {
-      const text = (message as { message?: unknown }).message;
-      if (typeof text === "string" && text) return text;
-    }
+    const body = JSON.parse(new TextDecoder().decode(bytes)) as { error?: string | { message?: unknown } } | null;
+    const error = body?.error;
+    const message = typeof error === "string" ? error : error?.message;
     if (typeof message === "string" && message) return message;
-  } catch {
-  }
+  } catch {}
   return `Composio tools/list: HTTP ${status}`;
 }
 
 export async function connectionStatus(cfg: AppConfig, slugs: string[]) {
-  const status = await readConnectionStatus(cfg, slugs);
-  if (inventoryDiffers(connectorToolsIdentity(cfg), status, canonicalToolkitSlug)) connectionsChanged(cfg);
-  return status;
+  const owner = connectionsOwner(cfg);
+  const { services, complete } = await readConnectionStatus(cfg, slugs);
+  inventoryRead({ owner, all: false, complete, services: canonicalServiceRecord(services) });
+  if (complete && inventoryDiffers(connectorToolsIdentity(cfg), services, canonicalToolkitSlug)) connectionsChanged(cfg);
+  return services;
 }
 
 async function readConnectionStatus(cfg: AppConfig, slugs: string[]) {
   const canonicalSlugs = [...new Set(slugs.map(canonicalToolkitSlug))];
   const apiKey = projectApiKey(cfg);
   if (!apiKey) {
-    const response = await brokerRead(`/v1/connectors?${new URLSearchParams({ services: canonicalSlugs.join(",") })}`);
+    const response = await brokerRead(`/v1/connectors?${new URLSearchParams({ services: canonicalSlugs.join(","), usable: "1" })}`);
     if (!response.ok) await throwBrokerError(response, `Connected apps: HTTP ${response.status}`);
     const body = connectorServicesResponseSchema.parse(await response.json());
-    return requestedServiceRecord(body.services ?? {}, slugs);
+    return { services: requestedServiceRecord(body.services ?? {}, slugs), complete: body.complete !== false };
   }
   const session = await ensureProjectSession(cfg);
   const params = new URLSearchParams({ limit: "50" });
   if (canonicalSlugs.length) params.set("toolkits", canonicalSlugs.join(","));
   const userId = session.config?.user_id ?? cfg.composio?.userId;
+  let complete = Boolean(userId);
   const [res, accounts] = await Promise.all([
     fetch(`${apiBase()}/tool_router/session/${encodeURIComponent(session.session_id)}/toolkits?${params}`, {
       headers: projectHeaders(apiKey),
@@ -724,7 +756,7 @@ async function readConnectionStatus(cfg: AppConfig, slugs: string[]) {
     }),
     // Session toolkits list an account only once it is usable, so read the account lifecycle too (scoped keys may be denied it).
     userId
-      ? listConnectedAccounts(apiKey, userId, canonicalSlugs).catch(() => [])
+      ? listConnectedAccounts(apiKey, userId, canonicalSlugs).catch(() => { complete = false; return []; })
       : Promise.resolve([]),
   ]);
   if (!res.ok) throw new Error(await responseError(res, `Composio toolkits: HTTP ${res.status}`));
@@ -733,7 +765,7 @@ async function readConnectionStatus(cfg: AppConfig, slugs: string[]) {
     kept.toolkits.flatMap((item) => item.slug ? [[canonicalToolkitSlug(item.slug), item] as const] : []),
   );
   const accountsBySlug = summarizeAccounts(kept.accounts, canonicalSlugs);
-  return Object.fromEntries(
+  const services = Object.fromEntries(
     slugs.map((slug) => {
       const canonicalSlug = canonicalToolkitSlug(slug);
       const item = bySlug.get(canonicalSlug);
@@ -754,6 +786,7 @@ async function readConnectionStatus(cfg: AppConfig, slugs: string[]) {
       }];
     }),
   );
+  return { services, complete };
 }
 
 export async function removeService(cfg: AppConfig, slug: string, as?: BrokerAccess) {
@@ -778,7 +811,9 @@ export async function removeService(cfg: AppConfig, slug: string, as?: BrokerAcc
   if (onlyHidesHere(apiKey, userId)) return stopUsing(cfg, apiKey, userId!, toolkit, id ? [id] : [], true);
   if (!id) return { removed: 0 };
   connectionsChanged(cfg);
-  await deleteConnectedAccount(apiKey, id);
+  const accounts = userId ? await listConnectedAccounts(apiKey, userId, []).catch(() => null) : null;
+  const account = accounts?.find((one) => one.id === id) ?? { id, status: "ACTIVE", toolkit: { slug: toolkit } };
+  await deleteConnectedAccount(apiKey, id, revokesOnDelete(account, accounts));
   return { removed: 1 };
 }
 
@@ -820,8 +855,8 @@ export async function removeAccount(cfg: AppConfig, slug: string, accountId: str
   const session = await ensureProjectSession(cfg);
   const userId = session.config?.user_id ?? cfg.composio?.userId;
   if (!userId) throw new Error("Composio Session has no user ID");
-  const accounts = await listConnectedAccounts(apiKey, userId, [toolkit]);
-  const owned = accounts.some((account) =>
+  const accounts = await listConnectedAccounts(apiKey, userId, []);
+  const owned = accounts.find((account) =>
     account.id === accountId
       && account.toolkit?.slug !== undefined
       && canonicalToolkitSlug(account.toolkit.slug) === toolkit
@@ -829,7 +864,7 @@ export async function removeAccount(cfg: AppConfig, slug: string, accountId: str
   if (!owned) return { removed: 0 };
   if (onlyHidesHere(apiKey, userId)) return stopUsing(cfg, apiKey, userId, toolkit, [accountId], false);
   connectionsChanged(cfg);
-  await deleteConnectedAccount(apiKey, accountId);
+  await deleteConnectedAccount(apiKey, accountId, revokesOnDelete(owned, accounts));
   return { removed: 1 };
 }
 
@@ -866,7 +901,7 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   if (!apiKey) {
     const request: RequestInit = { method: "POST" };
     if (alias) request.body = JSON.stringify({ alias });
-    const response = await brokerRequest(`/v1/connectors/${encodeURIComponent(toolkit)}/authorize`, request, as);
+    const response = await brokerRequest(`/v1/connectors/${encodeURIComponent(toolkit)}/authorize?usable=1`, request, as);
     if (!response.ok && noManagedAuthToolkit(await response.clone().text().catch(() => ""))) {
       throw inputError(managedCustomAuthReason(toolkit), 409);
     }
@@ -883,11 +918,11 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   const serviceAccounts = accounts.filter((account) =>
     account.toolkit?.slug !== undefined && canonicalToolkitSlug(account.toolkit.slug) === toolkit
   );
-  const plan = planAccountLink(toolkit, serviceAccounts, alias, MULTI_ACCOUNT_CONFIG.max_accounts_per_toolkit, () => `omb-retry-${randomUUID()}`);
+  const plan = planAccountLink(toolkit, serviceAccounts, alias, MULTI_ACCOUNT_CONFIG.max_accounts_per_toolkit, () => retryLabel(randomUUID()));
   if (!plan.ok) throw inputError(plan.error, plan.status);
   // A dead account of the person's own Composio user is theirs to delete: it keeps its name, and the new one takes another.
   if (plan.replace.length && foreignUser(userId)) Object.assign(plan, { replace: [], alias: `${plan.alias!.slice(0, 58)}-${randomUUID().slice(0, 5)}` });
-  for (const id of plan.replace) await deleteConnectedAccount(apiKey, id);
+  for (const id of plan.replace) await deleteConnectedAccount(apiKey, id, false);
   await raiseAccountCap(apiKey, session);
   const linkRequest: AccountLinkRequest = plan.alias ? { toolkit, alias: plan.alias } : { toolkit };
   const link = (sessionId: string) =>
@@ -917,33 +952,6 @@ export async function authorizeService(cfg: AppConfig, slug: string, requestedAl
   const body = linkResponseSchema.parse(await res.json());
   return { url: trustedAuthUrl(body.redirect_url, toolkit) };
 }
-
-const CURATED: Array<ToolkitCard & { slug: CuratedConnectorSlug }> = [
-  { slug: "slack", label: "Slack", blurb: "Post updates and read channels", domain: "slack.com", logo: null, categories: ["Communication"] },
-  { slug: "github", label: "GitHub", blurb: "Issues, pull requests, and code", domain: "github.com", logo: null, categories: ["Developer tools"] },
-  { slug: "gmail", label: "Gmail", blurb: "Read and send email", domain: "gmail.com", logo: null, categories: ["Communication"] },
-  { slug: "googlecalendar", label: "Google Calendar", blurb: "Read and create events", domain: "calendar.google.com", logo: null, categories: ["Productivity"] },
-  { slug: "googlesheets", label: "Google Sheets", blurb: "Read and update spreadsheets", domain: "sheets.google.com", logo: null, categories: ["Productivity"] },
-  { slug: "googledocs", label: "Google Docs", blurb: "Read and write documents", domain: "docs.google.com", logo: null, categories: ["Productivity"] },
-  { slug: "googledrive", label: "Google Drive", blurb: "Browse and manage files", domain: "drive.google.com", logo: null, categories: ["Files"] },
-  { slug: "notion", label: "Notion", blurb: "Pages and databases", domain: "notion.so", logo: null, categories: ["Productivity"] },
-  { slug: "linear", label: "Linear", blurb: "Issues and project tracking", domain: "linear.app", logo: null, categories: ["Developer tools"] },
-  { slug: "sentry", label: "Sentry", blurb: "Errors and alerts", domain: "sentry.io", logo: null, categories: ["Developer tools"] },
-  { slug: "posthog", label: "PostHog", blurb: "Analytics, feature flags, experiments", domain: "posthog.com", logo: null, categories: ["Analytics"] },
-  { slug: "discord", label: "Discord", blurb: "Messages and channels", domain: "discord.com", logo: null, categories: ["Communication"] },
-  { slug: "twitter", label: "X (Twitter)", blurb: "Post and read on X", domain: "x.com", logo: null, categories: ["Social"] },
-  { slug: "reddit", label: "Reddit", blurb: "Browse and post", domain: "reddit.com", logo: null, categories: ["Social"] },
-  { slug: "zapier", label: "Zapier", blurb: "Connect 9,000+ apps", domain: "zapier.com", logo: null, categories: ["Automation"] },
-  { slug: "hubspot", label: "HubSpot", blurb: "CRM search & updates", domain: "hubspot.com", logo: null, categories: ["Sales and CRM"] },
-  { slug: "salesforce", label: "Salesforce", blurb: "CRM records and reports", domain: "salesforce.com", logo: null, categories: ["Sales and CRM"] },
-  { slug: "jira", label: "Jira", blurb: "Issues and sprints", domain: "atlassian.com", logo: null, categories: ["Developer tools"] },
-  { slug: "asana", label: "Asana", blurb: "Tasks and projects", domain: "asana.com", logo: null, categories: ["Productivity"] },
-  { slug: "trello", label: "Trello", blurb: "Boards and cards", domain: "trello.com", logo: null, categories: ["Productivity"] },
-  { slug: "dropbox", label: "Dropbox", blurb: "Files and folders", domain: "dropbox.com", logo: null, categories: ["Files"] },
-  { slug: "airtable", label: "Airtable", blurb: "Bases and records", domain: "airtable.com", logo: null, categories: ["Productivity"] },
-  { slug: "figma", label: "Figma", blurb: "Files and comments", domain: "figma.com", logo: null, categories: ["Design"] },
-  { slug: "stripe", label: "Stripe", blurb: "Payments and customers", domain: "stripe.com", logo: null, categories: ["Finance"] },
-];
 
 export async function listToolkits(cfg: AppConfig): Promise<{ cards: ToolkitCard[]; source: "api" | "curated"; pagination?: CatalogPagination; fresh?: boolean }> {
   const backendKey = projectApiKey(cfg);
@@ -979,6 +987,3 @@ export async function toolkitCard(cfg: AppConfig, slug: string): Promise<Toolkit
       domain: null,
     };
 }
-
-export const CURATED_SLUGS = CURATED.map((c) => c.slug);
-export const CURATED_APPS = CURATED.map(({ slug, label }) => ({ slug, label }));

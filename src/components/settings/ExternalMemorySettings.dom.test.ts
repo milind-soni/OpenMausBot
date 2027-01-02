@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
-type Hindsight = { enabled: boolean; configured: boolean; last4?: string; rejected?: true; connect?: true; replacesMemory?: true; bank?: "shared" };
+type Hindsight = { enabled: boolean; configured: boolean; last4?: string; rejected?: true; connect?: true; replacesMemory?: true; bank?: "shared"; saveAllChats?: true };
 const fixture = vi.hoisted(() => ({
   state: { instances: [], bots: [], config: {} as { hindsight?: Hindsight } },
   patches: [] as unknown[],
@@ -96,27 +96,37 @@ it("a saved key shows no Connect button until it is being replaced", async () =>
 
 const replaceSwitch = () => container.querySelector<HTMLButtonElement>("[data-hindsight-replace]");
 const sharedSwitch = () => container.querySelector<HTMLButtonElement>("[data-hindsight-shared]");
+const allChatsSwitch = () => container.querySelector<HTMLButtonElement>("[data-hindsight-all-chats]");
 
-it("offers replacing the bot's own memory and one shared bank only once it is on, both off by default", async () => {
+it("offers replacing the bot's own memory, one shared bank and saving all one-to-one chats only once it is on, all off by default", async () => {
   await show({ enabled: false, configured: false });
   expect(replaceSwitch()).toBeNull();
   expect(sharedSwitch()).toBeNull();
+  expect(allChatsSwitch()).toBeNull();
   await show({ enabled: true, configured: true, last4: "abcd" });
   expect(replaceSwitch()?.getAttribute("aria-checked")).toBe("false");
   expect(sharedSwitch()?.getAttribute("aria-checked")).toBe("false");
+  expect(allChatsSwitch()?.getAttribute("aria-checked")).toBe("false");
   expect(container.textContent).toContain("Use instead of each bot's own memory");
   expect(container.textContent).toContain("One shared bank for all bots");
+  expect(container.textContent).toContain("Save from all one-to-one chats");
+  expect(container.textContent).toContain("For one-to-one chats.");
+  expect(container.textContent).toContain("what is saved can be recalled in the others");
 });
 
-it("saves each of the two choices on its own and shows them when set", async () => {
+it("saves each of the three choices on its own and shows them when set", async () => {
   await show({ enabled: true, configured: true, last4: "abcd" });
   await act(async () => { replaceSwitch()!.click(); });
   await act(async () => { sharedSwitch()!.click(); });
-  expect(fixture.patches).toEqual([{ hindsight: { replaceMemory: true } }, { hindsight: { bank: "shared" } }]);
-  await show({ enabled: true, configured: true, last4: "abcd", replacesMemory: true, bank: "shared" });
+  await act(async () => { allChatsSwitch()!.click(); });
+  expect(fixture.patches).toEqual([{ hindsight: { replaceMemory: true } }, { hindsight: { bank: "shared" } }, { hindsight: { saveAllChats: true } }]);
+  await show({ enabled: true, configured: true, last4: "abcd", replacesMemory: true, bank: "shared", saveAllChats: true });
   expect(replaceSwitch()?.getAttribute("aria-checked")).toBe("true");
   expect(sharedSwitch()?.getAttribute("aria-checked")).toBe("true");
+  expect(allChatsSwitch()?.getAttribute("aria-checked")).toBe("true");
   expect(container.textContent).toContain("aren't used until you switch this off");
   await act(async () => { sharedSwitch()!.click(); });
-  expect(fixture.patches.at(-1)).toEqual({ hindsight: { bank: "perBot" } });
+  await act(async () => { allChatsSwitch()!.click(); });
+  expect(fixture.patches.at(-2)).toEqual({ hindsight: { bank: "perBot" } });
+  expect(fixture.patches.at(-1)).toEqual({ hindsight: { saveAllChats: false } });
 });
