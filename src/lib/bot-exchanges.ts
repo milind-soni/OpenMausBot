@@ -29,17 +29,29 @@ export interface JobRead {
 
 export type ExchangeState = "asking" | "working" | "needs-you" | "answered" | "stopped" | "expired" | "failed";
 
-export interface BotExchangeEntry {
+interface BotExchangeBase {
   /** The hand-off's assignment: what Stop names. */
   id: string;
-  /** No bot id: the asker works in a conversation the reader may not open. */
-  asker: { botId?: string; name: string };
-  helper: { botId: string; name: string };
   threadId: string;
   state: ExchangeState;
   createdAt: number;
   finishedAt?: number;
 }
+
+export interface PeerExchangeEntry extends BotExchangeBase {
+  kind: "handoff";
+  /** No bot id: the asker works in a conversation the reader may not open. */
+  asker: { botId?: string; name: string };
+  helper: { botId: string; name: string };
+}
+
+export interface SelfSubthreadEntry extends BotExchangeBase {
+  kind: "self";
+  bot: { botId: string; name: string };
+  title?: string;
+}
+
+export type BotExchangeEntry = PeerExchangeEntry | SelfSubthreadEntry;
 
 export const exchangeEnded = (state: ExchangeState): boolean =>
   state === "answered" || state === "stopped" || state === "expired" || state === "failed";
@@ -57,7 +69,7 @@ export function exchangeState(node: Pick<JobNodeRead, "status" | "outcome">, nee
   }
 }
 
-/** One per hand-off from one bot to another; a bot's own threads and room work are not exchanges. Open ones first. */
+/** One per hand-off or reporting self-subthread in the job; room work and same-thread rows are excluded. Open ones first. */
 export function exchangesOf(job: JobRead, teammate: string): BotExchangeEntry[] {
   const byId = new Map(job.nodes.map((node) => [node.id, node]));
   const needsYou = new Set(job.needsInput.map((row) => row.id));
@@ -65,16 +77,32 @@ export function exchangesOf(job: JobRead, teammate: string): BotExchangeEntry[] 
   for (const node of job.nodes) {
     if (!node.parentId || node.groupId) continue;
     const parent = byId.get(node.parentId);
-    if (parent?.botId === node.botId) continue;
     const state = exchangeState(node, needsYou.has(node.id));
+    const finished = node.finishedAt !== undefined ? { finishedAt: node.finishedAt } : {};
+    if (parent && parent.botId === node.botId) {
+      if (node.threadId === parent.threadId) continue;
+      const title = node.threadTitle?.trim();
+      entries.push({
+        kind: "self",
+        id: node.id,
+        bot: { botId: node.botId, name: node.botName },
+        threadId: node.threadId,
+        ...(title ? { title } : {}),
+        state,
+        createdAt: node.createdAt,
+        ...finished,
+      });
+      continue;
+    }
     entries.push({
+      kind: "handoff",
       id: node.id,
       asker: parent ? { botId: parent.botId, name: parent.botName } : { name: teammate },
       helper: { botId: node.botId, name: node.botName },
       threadId: node.threadId,
       state,
       createdAt: node.createdAt,
-      ...(node.finishedAt !== undefined ? { finishedAt: node.finishedAt } : {}),
+      ...finished,
     });
   }
   const open = (entry: BotExchangeEntry) => Number(!exchangeEnded(entry.state));
