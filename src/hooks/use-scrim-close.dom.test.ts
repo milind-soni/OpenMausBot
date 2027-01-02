@@ -4,9 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot } from "@/state/store";
 
+vi.mock("@/state/api", async (importOriginal) => ({ ...await importOriginal<typeof import("@/state/api")>(), api: vi.fn() }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, api: vi.fn(async () => ({})), useStore: () => ({ state: { ...original.initialState, bots, selectedId: "atlas" }, dispatch: vi.fn() }) };
+  return { ...original, useStore: () => ({ state: { ...original.initialState, bots, selectedId: "atlas" }, dispatch: vi.fn() }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 vi.mock("@/components/ModelPicker", () => ({ ModelPicker: () => null, EffortRow: () => null }));
@@ -79,10 +80,11 @@ describe("a press beside a dialog people write in", () => {
   });
 
   it("keeps the focus in a dialog that is saving, so Escape works again if the save fails", async () => {
-    let fail = (_error: Error) => {};
+    let fail!: (error: Error) => void;
     vi.mocked(api).mockImplementation(() => new Promise((_done, reject) => { fail = reject; }));
     await draw(createElement(DepartmentDefaultsDialog, { section: "Sales", onClose }));
     await act(async () => [...dialog().querySelectorAll("button")].find((button) => button.textContent === "Save")!.click());
+    expect(api).toHaveBeenCalledTimes(1);
     expect(await pressBeside()).toEqual({ focusStays: true });
     expect(onClose).not.toHaveBeenCalled();
     await act(async () => fail(new Error("offline")));
