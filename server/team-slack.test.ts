@@ -84,6 +84,9 @@ describe("teamSlackPhase", () => {
     expect(teamSlackPhase(path, ID, busy)).toEqual({ state: "failed" });
     expect(teamSlackPhase(path, ID, { ...idle, handedOn: true, requestHandedOn: true })).toEqual({ state: "running" });
     expect(teamSlackPhase(path, LATER, busy)).toEqual({ state: "running" });
+    const parked = [...path, reply("Earlier answer", { requestMessageId: first.id })];
+    expect(teamSlackPhase(parked, ID, { ...idle, handedOn: true })).toEqual({ state: "completed", text: "Earlier answer" });
+    expect(teamSlackPhase(parked, ID, { ...busy, requestHandedOn: true })).toEqual({ state: "running" });
     const settled = [
       { ...first, requestPending: false },
       row({ role: "bot", kind: "text", requestMessageId: first.id, text: "Working on it…" }),

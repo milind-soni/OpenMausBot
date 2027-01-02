@@ -110,6 +110,7 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
             if (!active || !result.delegated) active = { item, preview };
             continue;
           }
+          if (result.state === "waiting" && item.notified) continue;
           presentation.stop(route);
           if (result.state === "waiting") {
             if (!item.notified) {

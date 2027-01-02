@@ -1983,6 +1983,12 @@ function directRootQueued(threadId: string): boolean {
 }
 
 function directRootPending(threadId: string, sourceMessageId?: string): boolean {
+  // A resumed root may finish before checkpointing and the final idle notification.
+  const owner = sourceMessageId && directRequestOwners.get(threadId);
+  if (owner && !owner.stopped && (owner.reportAnchor?.messageId ?? owner.messageId) === sourceMessageId) {
+    const bot = store.botByThread(threadId);
+    if (bot && threadBusy(bot.id, threadId)) return true;
+  }
   return coordinator.active().some((n) => !n.parentId && !n.groupId && n.threadId === threadId && (sourceMessageId === undefined
     ? n.status === "waiting" || n.status === "resume" || n.status === "queued" : n.sourceMessageId === sourceMessageId && (n.status === "waiting" || n.status === "resume" || n.status === "queued" || n.status === "running")));
 }

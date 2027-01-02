@@ -118,7 +118,10 @@ export function teamSlackPhase(
   const after = path.slice(lines.request + 1);
   const next = after.findIndex((message) => message.role === "user" && !message.steered);
   const run = next < 0 ? after : after.slice(0, next);
-  if (line.requestPending === false) {
+  // A later parked root can prevent idle settlement of an earlier receipt.
+  const parkedReply = next >= 0 && !live.busy && live.handedOn && !live.requestHandedOn
+    && after.some(message => message.requestMessageId === line.id && message.role === "bot" && message.kind === "text" && message.turnTerminal);
+  if (line.requestPending === false || parkedReply) {
     const reply = lines.request === lines.at
       ? (after.findLast((message) => message.requestMessageId === line.id && message.role === "bot" && message.kind === "text" && message.turnTerminal)
         ?? run.findLast((message) => !message.requestMessageId && message.role === "bot" && message.kind === "text" && message.turnTerminal))
