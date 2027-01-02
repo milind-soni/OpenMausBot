@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, Message } from "@/state/store";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), showThreads: true }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), showThreads: true, bots: null as Bot[] | null, pendingQueued: {} as Record<string, Array<{ id: string; text: string; at: number }>> }));
 const scout: Bot = {
   id: "scout", threadId: "scout-main", name: "Scout", title: "", description: "", notifications: true,
   color: "green", unread: false, messages: [], modelSelection: { instanceId: "fake", model: "test" },
@@ -16,10 +16,10 @@ const scout: Bot = {
 const ada: Bot = { ...scout, id: "ada", threadId: "ada-main", name: "Ada", color: "orange", tasks: [{ threadId: "ada-main", title: "Main", createdAt: 1 }] };
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
-  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: [scout, ada] }, dispatch: fixture.dispatch }) };
+  return { ...original, useStore: () => ({ state: { ...original.initialState, bots: fixture.bots ?? [scout, ada], pendingQueued: fixture.pendingQueued }, dispatch: fixture.dispatch }) };
 });
 vi.mock("@/lib/thread-preferences", () => ({ useShowThreads: () => fixture.showThreads }));
-import { ThreadChip } from "./ThreadChip";
+import { ThreadChip, resolveLiveThreadStatus } from "./ThreadChip";
 import { BotAvatar } from "./Avatar";
 
 const receipt = (threadId = "qa-245"): Message => ({
@@ -133,6 +133,66 @@ describe("ThreadChip", () => {
     expect(closing).not.toContain(' open=""');
     expect(closing).toContain("- dusk -&gt; dawn\n- removed the scar");
     expect(renderToStaticMarkup(createElement(ThreadChip, { message: receipt() }))).not.toContain("data-check-changes");
+  });
+  it("tracks live task state after a terminal handoff when the child thread re-runs", () => {
+    const doneHandoff = { id: "h-1", state: "done" as const, forPerson: { name: "Alex" }, at: 10 };
+    const message: Message = { ...receipt(), handoff: doneHandoff };
+    const withTask = (task: Partial<NonNullable<Bot["tasks"]>[number]>, pendingQueued: Record<string, Array<{ id: string; text: string; at: number }>> = {}) => {
+      fixture.bots = [{
+        ...scout,
+        tasks: [{ threadId: "qa-245", title: "QA PR 245", createdAt: 2, ...task }],
+      }, ada];
+      fixture.pendingQueued = pendingQueued;
+      return renderToStaticMarkup(createElement(ThreadChip, { message }));
+    };
+
+    try {
+      const running = withTask({ busy: true, activity: "working", updatedAt: 20 });
+      expect(running).toContain('data-handoff-status="working"');
+      expect(running).toContain("Alex");
+
+      const waitingPerson = withTask({ busy: false, activity: "waiting-on-you", updatedAt: 25 });
+      expect(waitingPerson).toContain('data-handoff-status="waiting"');
+      expect(waitingPerson).toContain("Waiting on you");
+
+      const waitingBot = withTask({ busy: false, waitingForTeammates: true, updatedAt: 26 });
+      expect(waitingBot).toContain('data-handoff-status="waiting"');
+      expect(waitingBot).toContain("Waiting on a teammate");
+
+      const settled = withTask({ busy: false, activity: "idle", updatedAt: 30 });
+      expect(settled).toContain('data-handoff-status="done"');
+    } finally {
+      fixture.bots = null;
+      fixture.pendingQueued = {};
+    }
+  });
+
+  it("shows live status for report_back: false threads (no handoff record) from bot task state", () => {
+    const message: Message = receipt();
+    const withTask = (task: Partial<NonNullable<Bot["tasks"]>[number]>, pendingQueued: Record<string, Array<{ id: string; text: string; at: number }>> = {}) => {
+      fixture.bots = [{
+        ...scout,
+        tasks: [{ threadId: "qa-245", title: "QA PR 245", createdAt: 2, ...task }],
+      }, ada];
+      fixture.pendingQueued = pendingQueued;
+      return renderToStaticMarkup(createElement(ThreadChip, { message }));
+    };
+
+    try {
+      expect(withTask({ busy: true, activity: "working" })).toContain('data-handoff-status="working"');
+      expect(withTask({ busy: false }, { "qa-245": [{ id: "q1", text: "hi", at: 1 }] })).toContain('data-handoff-status="working"');
+      expect(withTask({ busy: false, activity: "waiting-on-you" })).toContain('data-handoff-status="waiting"');
+      expect(withTask({ busy: false, activity: "idle", unread: true })).toContain('data-handoff-status="done"');
+      expect(withTask({ busy: false, activity: "idle", unread: false })).not.toContain("data-handoff-status");
+    } finally {
+      fixture.bots = null;
+      fixture.pendingQueued = {};
+    }
+  });
+
+  it("keeps active server handoff details over generic live task fallback", () => {
+    const active = { id: "h-2", state: "waiting" as const, waitingOn: { kind: "bot" as const, name: "Infra Admin" }, at: 15 };
+    expect(resolveLiveThreadStatus(active, { busy: true, activity: "working" }, false, "t-work", 1)).toEqual(active);
   });
 });
 
