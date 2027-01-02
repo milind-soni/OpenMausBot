@@ -1773,6 +1773,20 @@ describe("captureAcpEditDiff", () => {
 });
 
 describe("AcpToolTracker diff lifecycle and sticky capture", () => {
+  it("limits a tracker without workspace reads to the supplied snippet", () => {
+    const root = makeTempDir();
+    const path = join(root, "notes.txt");
+    writeFileSync(path, "private line\nold text\n");
+    const tracker = new AcpToolTracker(false);
+    const started = tracker.start("e", {
+      title: "edit_file", kind: "edit", rawInput: { path, old_string: "old text", new_string: "new text" },
+    }, root);
+    expect(started.diff?.located).toBe(false);
+    expect(started.diff?.patch).toContain("+new text");
+    expect(started.diff?.patch).not.toContain("private line");
+    expect(tracker.start("w", { title: "write_file", kind: "edit", rawInput: { path, content: "new text" } }, root).diff).toBeUndefined();
+  });
+
   it("preserves pre-edit diff across post-edit updates and synthesizes delayed ACP diff without disk reads", () => {
     const root = makeTempDir();
     const target = join(root, "calc.ts");
