@@ -1,4 +1,5 @@
-import type { WireMessage } from "../../shared/wire";
+import type { HandoffStatusLine } from "../../shared/handoff-status";
+import type { WireMessage, WireTask } from "../../shared/wire";
 import { use } from "react";
 import { ChevronRight, MessagesSquare } from "lucide-react";
 import { openThread, type Message } from "@/state/store";
@@ -28,6 +29,34 @@ function DelegatedQuestion({ target, asker, children }: { asker?: Message["from"
   return <QuestionCard key={row.id} threadId={threadId} message={asMessage(row)} asker={asker} />;
 }
 
+export type LiveThreadTaskStatus = Pick<WireTask, "busy" | "activity" | "waitingForTeammates" | "handoff" | "updatedAt">;
+
+const isTerminalHandoff = (line: HandoffStatusLine | undefined): boolean =>
+  line?.state === "done" || line?.state === "failed";
+
+/** Resolves the chip's live status: active server handoff wins; when a handoff has ended (and is no longer tracked)
+ * or was opened without one (`start_thread(report_back: false)`), falls back to the target thread's live task state. */
+export function resolveLiveThreadStatus(
+  messageHandoff: HandoffStatusLine | undefined,
+  task: LiveThreadTaskStatus | undefined,
+  queued: boolean,
+  fallbackId: string,
+  fallbackAt: number,
+): HandoffStatusLine | undefined {
+  if (messageHandoff && !isTerminalHandoff(messageHandoff)) return messageHandoff;
+  if (task?.handoff && !isTerminalHandoff(task.handoff)) return task.handoff;
+  const terminalHandoff = messageHandoff ?? task?.handoff;
+  const id = terminalHandoff?.id ?? fallbackId;
+  const at = task?.updatedAt ?? terminalHandoff?.at ?? fallbackAt;
+  const forPerson = terminalHandoff?.forPerson ? { forPerson: terminalHandoff.forPerson } : {};
+  if (task?.activity === "waiting-on-you") return { id, state: "waiting", waitingOn: { kind: "person" }, at, ...forPerson };
+  if (task?.waitingForTeammates) return { id, state: "waiting", waitingOn: { kind: "bot" }, at, ...forPerson };
+  if (task?.busy || task?.activity === "working" || task?.activity === "parked.computer" || queued) {
+    return { id, state: "working", at, ...forPerson };
+  }
+  return terminalHandoff;
+}
+
 export function ThreadChip({ message, threadId }: { message: Message; threadId?: string }) {
   const store = useStoreRef();
   const showThreads = useShowThreads();
@@ -35,9 +64,15 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
   const ref: WireMessage["threadRef"] = message.threadRef;
   const tool = message.tool;
   const askedById = message.askedBy?.botId;
-  const { bot, pictured } = useStoreSelector((state) => {
+  const { bot, pictured, task, queued } = useStoreSelector((state) => {
     const target = ref ? state.bots.find((candidate) => candidate.id === ref.botId) : undefined;
-    return { bot: target, pictured: askedById ? state.bots.find((candidate) => candidate.id === askedById) : target };
+    const targetTask = ref && target ? (target.tasks ?? []).find((candidate) => candidate.threadId === ref.threadId) : undefined;
+    return {
+      bot: target,
+      pictured: askedById ? state.bots.find((candidate) => candidate.id === askedById) : target,
+      task: targetTask,
+      queued: Boolean(ref && state.pendingQueued?.[ref.threadId]?.length),
+    };
   }, sameFields);
   if (!ref || !tool) return null;
   const direct = message.sentDirectly;
@@ -46,8 +81,13 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
   // A teammate's work for the bot that sent it is read in place of this chat; any other thread still opens in its own chat.
   const asker = message.from;
   // The helper's main chat is its talk with the person, not with the asker: that still opens there.
-  const handoff = message.handoff, ended = handoff?.state === "done" || handoff?.state === "failed";
-  const workThread = bot && ref.threadId !== bot.threadId && (bot.tasks ?? []).some((task) => task.threadId === ref.threadId);
+  const handoff = message.handoff, ended = isTerminalHandoff(handoff);
+  const workThread = Boolean(bot && ref.threadId !== bot.threadId && task);
+  const liveTask: LiveThreadTaskStatus | undefined = task
+    ?? (bot && ref.threadId === bot.threadId
+      ? { busy: bot.busy, activity: bot.activity, waitingForTeammates: bot.waitingForTeammates }
+      : undefined);
+  const liveStatus = resolveLiveThreadStatus(handoff, liveTask, queued, ref.threadId, message.at);
   const exchange = openExchange && !direct && asker && bot && asker.botId !== bot.id && workThread
     ? { asker, helper: { botId: bot.id, name: bot.name, color: bot.color }, threadId: ref.threadId, ...(handoff ? { id: handoff.id, sentAt: message.at, ...(ended ? { endedAt: handoff.at } : {}) } : {}) }
     : null;
@@ -80,7 +120,7 @@ export function ThreadChip({ message, threadId }: { message: Message; threadId?:
         <ChevronRight size={13} />
       </button>
     )}
-    {message.handoff && <HandoffStatusChip line={message.handoff} />}
+    {liveStatus && <HandoffStatusChip line={liveStatus} />}
     </span>
   );
   if (ref.questionRequestId) return <DelegatedQuestion target={ref} asker={message.from}>{chip}</DelegatedQuestion>;
