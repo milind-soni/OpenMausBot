@@ -26,7 +26,7 @@ import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, setting
 import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
-import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
+import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveChatLink, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
 import { openMediaCopy } from "./message-media-click";
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe"; import { OutsideFileSaveButton } from "./OutsideWorkspacePreview";
@@ -37,8 +37,8 @@ import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
-import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "../../shared/place-ids";
-import { resolveChatLink } from "../lib/resolve-chat-link";
+import { useRevealOriginalMenu } from "./RevealOriginalMenu";
+import { isPlaceId } from "../../shared/place-ids";
 
 import { mermaidCache, rememberDiagram } from "./diagram-cache";
 export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
@@ -659,6 +659,7 @@ interface MessageScope {
   sourceStart?: number;
   threads: ThreadRefsValue["threads"];
   currentBotId?: string;
+  originThreadId?: string;
   delivered?: DeliveredFiles;
   originals?: DeliveredFiles;
 }
@@ -715,7 +716,7 @@ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
 function MarkdownLink({ href, children, ...rest }: { href?: string; children?: ReactNode }) {
   // SAFETY: react-markdown hands hast data-* attributes through as string props
   const props = rest as Record<string, unknown>;
-  const { threads, currentBotId, message, delivered, originals } = useContext(MessageScopeContext);
+  const { threads, currentBotId, originThreadId, message, delivered, originals } = useContext(MessageScopeContext);
   const linkMenu = useThreadLinkMenu(href), openPage = usePageOpener({ beside: true });
   const address = href ? parseThreadRefUrl(href) : null; useLinkedThreads([address]);
   if (!href) return <span className="break-words">{children}</span>;
@@ -723,8 +724,8 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
   if (ref) return <ThreadLink target={ref} ambiguous={ref.ambiguous}>{children}</ThreadLink>;
   if (address || looksLikeThreadRefUrl(href)) return <span className="break-words">{children}</span>;
-  const room = resolveChatLink(href, threads, message?.threadId ?? currentBotId);
-  if (room) return <ThreadLink target={room} ambiguous={false}>{children}</ThreadLink>;
+  const chat = resolveChatLink(threads, href, originThreadId ?? currentBotId);
+  if (chat) return <ThreadLink target={chat} ambiguous={false}>{children}</ThreadLink>;
   const localPath = localFilePath(href);
   if (localPath) {
     const copy = delivered && Object.hasOwn(delivered, fileName(localPath)) ? delivered[fileName(localPath)] : undefined;
@@ -959,7 +960,7 @@ function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_M
     return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
   };
   // A message still streaming has no saved files to fetch yet.
-  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
+  const scope = { originThreadId: message?.threadId, message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
       <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { StreamingReplyContext } from "@/state/live-reply";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -666,11 +667,14 @@ describe("#Title thread links in markdown", () => {
     expect(markup).toContain('data-thread-link="' + placed.threadId + '"');
   });
 
-  it("keeps links from a local message local even with a remote selection", () => {
+  it.each([true, false])("keeps local links local with My Cloud selected (streaming: %s)", (streaming) => {
     const placed = { botId: "cloud:ada", botName: "Ada", threadId: "cloud:review-42", title: "Remote review" };
+    const message = { threadId: "source", messageId: "msg" };
+    const currentBotId = placed.botId;
     const markup = renderToStaticMarkup(createElement(StoreProvider, null,
-      createElement(ThreadRefsContext.Provider, { value: { threads: [...threads, placed], currentBotId: placed.botId } },
-        createElement(ChatMarkdown, { text: "[Review](/chat/review-42)", message: { threadId: "source", messageId: "msg" } }))));
+      createElement(ThreadRefsContext.Provider, { value: { threads: [...threads, placed], currentBotId } },
+        createElement(StreamingReplyContext.Provider, { value: streaming },
+          createElement(ChatMarkdown, { text: "[Review](/chat/review-42)", message })))));
     expect(markup).toContain('data-thread-link="review-42"');
   });
 
