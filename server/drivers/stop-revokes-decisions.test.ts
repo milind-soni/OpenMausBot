@@ -337,6 +337,35 @@ describe("Codex stop revokes pending and inbound decisions", () => {
     vi.restoreAllMocks();
   });
 
+  it("aborts a late approval after a kept turn completes without opening a card", async () => {
+    const decisions = join(codex.scratch, "late.jsonl");
+    vi.stubEnv("OMB_CODEX_SESSION_KEEP", "1");
+    vi.stubEnv("FAKE_CODEX_DECISION_LOG", decisions);
+    await codex.create({ mode: "late-request" });
+    await codex.instance.adapter.sendTurn({ threadId: "t-late-request", text: "finish" });
+    await expect(codex.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: true });
+    await expect.poll(() => readJsonLines(decisions)).toEqual([{ id: 100, result: { decision: "abort" } }]);
+    expect(codex.recorder.events.some((e) => e.type === "request.opened")).toBe(false);
+    expect(codex.recorder.events.filter((e) => e.type === "turn.completed")).toHaveLength(1);
+  });
+
+  it("finishes once when a pending approval and a new request are both declined on interrupt", async () => {
+    const transcript = join(codex.scratch, "interrupt.jsonl");
+    vi.stubEnv("FAKE_CODEX_DECISION_LOG", transcript);
+    vi.stubEnv("FAKE_CODEX_TERMINAL_LOG", transcript);
+    vi.stubEnv("FAKE_CODEX_REQUEST_ON_INTERRUPT", JSON.stringify({ method: "item/fileChange/requestApproval" }));
+    await codex.create({ mode: "approval", fullAuto: false });
+    await codex.instance.adapter.sendTurn({ threadId: "pending", text: "edit", approvalMode: "ask" });
+    await codex.recorder.until((e) => e.type === "request.opened");
+    await codex.instance.adapter.interruptTurn("pending");
+    await codex.recorder.until((e) => e.type === "turn.completed");
+    expect(readJsonLines(transcript)).toEqual([
+      { id: 100, result: { decision: "abort" } },
+      { id: 102, result: { decision: "decline" } },
+      { method: "turn/completed", status: "interrupted" },
+    ]);
+  });
+
   it("drains a pending approval on stop, refuses allow, and emits zero accept frames", async () => {
     const decisionLog = join(codex.scratch, "codex-decisions.jsonl");
     process.env.FAKE_CODEX_DECISION_LOG = decisionLog;
@@ -485,10 +514,10 @@ describe("Codex stop revokes pending and inbound decisions", () => {
   });
 
   it("sends turn/interrupt before draining a pending approval after Windows worker capture", async () => {
-    const dump = join(codex.scratch, "codex-win-stop.json");
-    const decisionLog = join(codex.scratch, "codex-win-decisions.jsonl");
-    process.env.FAKE_CODEX_DUMP = dump;
-    process.env.FAKE_CODEX_DECISION_LOG = decisionLog;
+    const transcript = join(codex.scratch, "codex-win-stop.jsonl");
+    vi.stubEnv("FAKE_CODEX_CALL_LOG", transcript);
+    vi.stubEnv("FAKE_CODEX_DECISION_LOG", transcript);
+    const stopFrames = () => readJsonLines(transcript).filter((frame) => frame.method === "turn/interrupt" || !frame.method);
     await codex.create({ mode: "approval", fullAuto: false });
     await codex.instance.adapter.sendTurn({ threadId: "t-codex-win-stop", text: "run", approvalMode: "ask" });
     const opened = await codex.recorder.until((e) => e.type === "request.opened");
@@ -505,15 +534,17 @@ describe("Codex stop revokes pending and inbound decisions", () => {
       stopping = codex.instance.adapter.interruptTurn("t-codex-win-stop");
       await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
       await expect(codex.instance.adapter.respondToRequest("t-codex-win-stop", requestId, { behavior: "allow" })).resolves.toBe("unavailable");
-      expect(readJsonLines(decisionLog)).toEqual([]);
+      expect(stopFrames()).toEqual([]);
     } finally {
       Object.defineProperty(process, "platform", platform);
       releaseCapture();
     }
     await stopping;
     await expect(codex.recorder.until((e) => e.type === "turn.completed")).resolves.toMatchObject({ ok: false, stopReason: "interrupted" });
-    expect(JSON.parse(readFileSync(dump, "utf8")).calls.some((c: { method: string }) => c.method === "turn/interrupt")).toBe(true);
-    expect(readJsonLines(decisionLog)).toEqual([{ id: 100, result: { decision: "abort" } }]);
+    expect(stopFrames()).toEqual([
+      expect.objectContaining({ method: "turn/interrupt" }),
+      { id: 100, result: { decision: "abort" } },
+    ]);
   });
 });
 

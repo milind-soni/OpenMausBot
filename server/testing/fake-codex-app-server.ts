@@ -321,15 +321,20 @@ const startedThreadId = () => {
   if (process.env.FAKE_CODEX_THREAD_IDS === "distinct") nativeThreadId = `codex-thread-${process.pid}-${threadsStarted}`;
   return nativeThreadId;
 };
-const notify = (method: string, params: any) => out({
-  jsonrpc: "2.0", method,
-  params: {
-    threadId: nativeThreadId,
-    ...(method.startsWith("turn/") ? {} : { turnId: nativeTurnId }),
-    ...params,
-    ...(params.turn ? { turn: { id: nativeTurnId, ...params.turn } } : {}),
-  },
-});
+const notify = (method: string, params: any) => {
+  if (method === "turn/completed" && process.env.FAKE_CODEX_TERMINAL_LOG) {
+    appendFileSync(process.env.FAKE_CODEX_TERMINAL_LOG, JSON.stringify({ method, status: params.turn.status }) + "\n");
+  }
+  return out({
+    jsonrpc: "2.0", method,
+    params: {
+      threadId: nativeThreadId,
+      ...(method.startsWith("turn/") ? {} : { turnId: nativeTurnId }),
+      ...params,
+      ...(params.turn ? { turn: { id: nativeTurnId, ...params.turn } } : {}),
+    },
+  });
+};
 
 // The response and restored usage notification may share one stdout chunk; force that ordering.
 const resolvedSandbox = (params: Record<string, unknown>) => {
@@ -668,7 +673,7 @@ const drainStdin = () => {
         appendFileSync(process.env.FAKE_CODEX_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
       }
       decision = msg.result ?? { error: msg.error };
-      if (turnInterrupted) {
+      if (turnInterrupted || mode === "late-request") {
         dump();
       } else if ((mode === "question" || mode === "multi-question" || mode === "empty-question") && process.env.FAKE_CODEX_ASK_HOLD === "1") {
         // Completing the turn would start the driver's child-reap timers, which freeze on a fake clock.
@@ -904,6 +909,7 @@ const drainStdin = () => {
       case "turn/interrupt":
         dump();
         streamTurn += 1;
+        turnInterrupted = true;
         if (process.env.FAKE_CODEX_REQUEST_ON_INTERRUPT && pendingCancelRequestId === null) {
           const req = JSON.parse(process.env.FAKE_CODEX_REQUEST_ON_INTERRUPT);
           pendingInterruptId = msg.id;
@@ -911,11 +917,7 @@ const drainStdin = () => {
           out({ jsonrpc: "2.0", id: pendingCancelRequestId, method: req.method, params: req.params ?? {} });
           break;
         }
-        if (process.env.FAKE_CODEX_INTERRUPT_SILENT) {
-          turnInterrupted = true;
-          break;
-        }
-        turnInterrupted = true;
+        if (process.env.FAKE_CODEX_INTERRUPT_SILENT) break;
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
         if (compactingTurn && msg.params?.turnId === compactingTurn) {
           notify("turn/completed", { turn: { id: compactingTurn, status: "interrupted" } });

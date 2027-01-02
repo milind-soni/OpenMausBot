@@ -1078,9 +1078,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
 
       const message = (msg: any) => {
-        if (abandoned || state.settled) return;
-        const loggedMessage = codexNativeIncomingLogMessage(msg, connection.sensitiveResponseIds);
-        appendNative(threadId, { dir: "in", source: "codex.app-server", msg: loggedMessage });
+        if (abandoned) return;
+        if (state.settled) return void connection.absorb(msg);
+        appendNative(threadId, { dir: "in", source: "codex.app-server", msg: codexNativeIncomingLogMessage(msg, connection.sensitiveResponseIds) });
         if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined)) {
           const pend = rpcPending.get(msg.id);
           if (pend) {

@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { findCliCandidates } from "../env-path.ts";
 import { captureCliTree, killCliTree } from "../procs.ts";
+import { codexStoppedServerReply } from "./codex-app-approval.ts";
 import { keepStopping } from "./codex-process.ts";
 import { codexLoginStamp, knownCodexAccount, refreshCodexAccount } from "./codex-login.ts";
 import { mcpStartupTracker, type McpStartupTracker } from "./codex-mcp-startup.ts";
@@ -176,7 +177,7 @@ export class CodexConnection {
    * is kept. True when the message was one of those. */
   absorb(message: any): boolean {
     if (message?.id !== undefined && message.method) {
-      this.write({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "No OpenMausBot turn is running on this thread." } });
+      this.write(codexStoppedServerReply(message));
       return true;
     }
     const total = message?.method === "thread/tokenUsage/updated" && message.params?.threadId === this.nativeThreadId

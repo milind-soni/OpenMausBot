@@ -922,13 +922,6 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     expect(await threadStart("room.json", "t-room", true)).toEqual([true]);
   });
 
-  it("ignores requests received after turn completion", async () => {
-    await fx.create({ mode: "late-request" });
-    await fx.instance.adapter.sendTurn({ threadId: "t-late-request", text: "finish" });
-    await fx.recorder.until((event) => event.type === "turn.completed");
-    expect(fx.recorder.events.some((event) => event.type === "request.opened")).toBe(false);
-  });
-
   it("keeps the parent working after helper completion and ignores foreign output and usage", async () => {
     await fx.create({ mode: "helper-events" });
     await fx.instance.adapter.sendTurn({ threadId: "t-helper-events", text: "use a helper then continue" });
