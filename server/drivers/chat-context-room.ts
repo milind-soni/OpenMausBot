@@ -60,7 +60,7 @@ export function cutOffMessage(window: number | undefined, usage: { input: number
  * same failure from its decoder. */
 const SERVER_OUT_OF_ROOM = /\bcontext size has been exceeded\b|\bfailed to find (?:a )?(?:free )?(?:memory|kv) slot\b|\bno (?:free |idle )?slots? (?:is )?available\b/i;
 
-export const serverOutOfRoom = (error: Error): boolean => SERVER_OUT_OF_ROOM.test(error.message);
+export const serverOutOfRoom = (failure: { message: string }): boolean => SERVER_OUT_OF_ROOM.test(failure.message);
 
 interface Measured { sent: readonly OpenAIChatMessage[]; tools: string; tokens: number }
 
