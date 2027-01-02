@@ -26,7 +26,7 @@ import { GITHUB_REF_CLASS, isUseMyComputerUrl, LINK_CLASS, SettingsLink, setting
 import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
-import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
+import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveChatLink, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe"; import { OutsideFileSaveButton } from "./OutsideWorkspacePreview";
 import { canRevealHostPath, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
@@ -36,7 +36,7 @@ import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
-import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId, placeId, placeKeyOf } from "../../shared/place-ids";
+import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "../../shared/place-ids";
 
 import { mermaidCache, rememberDiagram } from "./diagram-cache";
 export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
@@ -720,13 +720,8 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
   if (ref) return <ThreadLink target={ref} ambiguous={ref.ambiguous}>{children}</ThreadLink>;
   if (address || looksLikeThreadRefUrl(href)) return <span className="break-words">{children}</span>;
-  const chatId = /^\/chat\/([\w-]+)$/.exec(href)?.[1];
-  if (chatId) {
-    const key = placeKeyOf(message?.threadId ?? "") ?? placeKeyOf(currentBotId ?? "");
-    const targetId = key ? placeId(chatId, key) : chatId;
-    const matches = threads.filter((thread) => thread.threadId === targetId);
-    if (matches.length === 1) return <ThreadLink target={matches[0]} ambiguous={false}>{children}</ThreadLink>;
-  }
+  const chat = resolveChatLink(threads, href, message?.threadId ?? currentBotId);
+  if (chat) return <ThreadLink target={chat} ambiguous={false}>{children}</ThreadLink>;
   const localPath = localFilePath(href);
   if (localPath) {
     const copy = delivered && Object.hasOwn(delivered, fileName(localPath)) ? delivered[fileName(localPath)] : undefined;

@@ -1,3 +1,4 @@
+import { placeId, placeKeyOf } from "../../shared/place-ids";
 import { isWebLink } from "./paste-link";
 import { replaceUrl } from "./replace-url";
 
@@ -236,6 +237,15 @@ export function looksLikeThreadRefUrl(value: string): boolean {
 
 export function isThreadUuid(value: string): boolean {
   return UUID.test(value.trim());
+}
+
+export function resolveChatLink(threads: ThreadRefCandidate[], href: string, origin?: string) {
+  const chatId = /^\/chat\/([\w-]+)$/.exec(href)?.[1];
+  if (!chatId) return null;
+  const key = placeKeyOf(origin ?? "");
+  const targetId = key ? placeId(chatId, key) : chatId;
+  const matches = threads.filter((thread) => thread.threadId === targetId);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export function resolveThreadRefAddress(
