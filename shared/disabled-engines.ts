@@ -19,6 +19,7 @@ export const ENGINE_DRIVER_DISPLAY_NAMES = {
   kiroAgent: "Kiro",
   devinAgent: "Devin",
   ompAgent: "OMP",
+  primeAgent: "Prime Agent",
   mistralVibeAgent: "Mistral (Vibe)",
   customAcp: "Custom (ACP)",
   piAgent: "pi",
