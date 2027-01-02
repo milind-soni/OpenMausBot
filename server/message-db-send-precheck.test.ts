@@ -206,15 +206,20 @@ describe("cold-thread send prechecks", () => {
   });
 
   it("falls back cleanly when a legacy JSON transcript file has not been imported yet", () => {
-    const store = new Store(() => selection);
-    const bot = store.createBot({ name: "Legacy fallback" }, { seedMessages: false });
-    writeFileSync(join(DATA_DIR, `messages-${bot.threadId}.json`), JSON.stringify([
-      { id: "leg-1", role: "user", kind: "text", text: "Legacy send", sendId: "send_id_legacy_0001", at: 1 },
-      { id: "leg-2", role: "bot", kind: "app", text: "Legacy app", at: 2, app: { v: 1, source: "html", title: "Legacy", doc: "d", rev: 0, bytes: 1, context: { text: "Legacy ctx", at: 2, delivered: false } } },
-    ]));
     const cold = new Store(() => selection);
-    expect(cold.messageBySendId(bot.threadId, "send_id_legacy_0001")?.id).toBe("leg-1");
-    expect(appContextBlock(cold, bot.threadId)?.block).toContain("Legacy ctx");
+    const botSend = cold.createBot({ name: "Legacy send fallback" }, { seedMessages: false });
+    const botApp = cold.createBot({ name: "Legacy app fallback" }, { seedMessages: false });
+
+    writeFileSync(join(DATA_DIR, `messages-${botSend.threadId}.json`), JSON.stringify([
+      { id: "leg-1", role: "user", kind: "text", text: "Legacy send", sendId: "send_id_legacy_0001", at: 1 },
+    ]));
+    writeFileSync(join(DATA_DIR, `messages-${botApp.threadId}.json`), JSON.stringify([
+      { id: "leg-2", role: "bot", kind: "app", text: "Legacy app", at: 2, app: { v: 1, source: "html", title: "Legacy", doc: "d", rev: 0, bytes: 1, border: true, network: { connect: [], resources: [] }, context: { text: "Legacy ctx", at: 2, delivered: false } } },
+    ]));
+
+    expect(cold.messageBySendId(botSend.threadId, "send_id_legacy_0001")?.id).toBe("leg-1");
+    expect(cache(cold).get(botApp.threadId)).toBeUndefined();
+    expect(appContextBlock(cold, botApp.threadId)?.block).toContain("Legacy ctx");
   });
 
   it("normalizes legacy omitted parentId on edit retries while keeping explicit-parent edit retries cold", async () => {
