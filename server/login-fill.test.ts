@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 type Login = Partial<LoginPlace> & { id?: string; host?: string; username: string; password?: string; totp?: TotpKey | null };
-function setup(url: string, html: string, saved: Login[], options: { submit?: boolean; frames?: FillLoginDeps["frames"]; afterSleep?: (now: number) => void } = {}) {
+function setup(url: string, html: string, saved: Login[], options: { submit?: boolean; frames?: FillLoginDeps["frames"]; afterSleep?: (now: number) => void; document?: () => string | null } = {}) {
   page = new FakeLoginPage(url, html);
   const remembered: Array<[string, string]> = [];
   const logins = saved.map((login, index): FillCandidate => ({
@@ -40,6 +40,7 @@ function setup(url: string, html: string, saved: Login[], options: { submit?: bo
     remember: (value, kind) => { remembered.push([kind, value]); },
     now: () => clock,
     sleep: async (ms) => { clock += ms; options.afterSleep?.(clock); },
+    ...(options.document ? { document: options.document } : {}),
   };
   const fill = (username?: string) => fillLogin({
     username, submit: options.submit,
@@ -87,6 +88,15 @@ describe("fill_login fills and submits in one call", () => {
     expect(remembered).toContainEqual(["password", PASSWORD]);
     expect(outcome.held).toEqual({ url: "https://accounts.example.com/login", ms: SECRET_HOLD_MS });
     expectNoSecret(outcome, page, [PASSWORD]);
+  });
+
+  it("ties the hold to the document the password was typed into when the engine names it", async () => {
+    let documentId = "L1";
+    const { page, fill } = setup("https://accounts.example.com/login", LOGIN_FORM, [{ site: "example.com", hosts: ["example.com"], username: "alice@example.com" }], { document: () => documentId });
+    // The password is typed in L1; submitting it loads the next document (L2).
+    page.answer = () => { documentId = "L2"; return { navigate: DASHBOARD }; };
+    const outcome = await fill();
+    expect(outcome.held).toMatchObject({ url: "https://accounts.example.com/login", ms: SECRET_HOLD_MS, document: "L1" });
   });
 
   it("presses the form's sign-in button when Enter sends nothing", async () => {

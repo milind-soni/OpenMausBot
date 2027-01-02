@@ -37,6 +37,9 @@ export interface FillLoginDeps {
   press(key: string): Promise<void>;
   /** A real click on the element a CSS selector names. */
   click(selector: string): Promise<void>;
+  /** The document in front (the engine's document id): the hold for a typed secret follows that document, so a
+   * same-document URL change does not end it. Absent: the hold follows the address. */
+  document?(): string | null;
   remember(value: string, kind: "password" | "code", bots?: LoginBots): void;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -55,7 +58,7 @@ export interface LoginFrame {
   gone(topOrigin: string): Promise<boolean>;
 }
 
-export type LoginBrowserInput = Pick<FillLoginDeps, "engine" | "frames" | "closeFrames" | "insertText" | "press" | "click">;
+export type LoginBrowserInput = Pick<FillLoginDeps, "engine" | "frames" | "closeFrames" | "insertText" | "press" | "click" | "document">;
 
 /** What the page says about where its code went. */
 export type CodeVia = "email" | "other" | "unknown";
@@ -489,6 +492,7 @@ class LoginRun {
   private secrets: { password: string; totp: TotpKey | null } | null = null;
   private clearPending = false;
   private secretUrl: string | null = null;
+  private secretDocument: string | null = null;
 
   constructor(login: FillCandidate, options: { submit: boolean; host: string; topUrl: string; deps: FillLoginDeps; now: () => number; sleep: (ms: number) => Promise<void>; addressOnly?: boolean; wantedUsername?: string }) {
     this.login = login;
@@ -556,6 +560,7 @@ class LoginRun {
       this.clearPending = !topCleared;
       if (topCleared) {
         this.secretUrl = null;
+        this.secretDocument = null;
         await this.inDocument(undefined, UNMARK, this.nonce);
       }
     }
@@ -770,6 +775,7 @@ class LoginRun {
     return {
       url: this.secretUrl ?? this.topUrl,
       ms: SECRET_HOLD_MS,
+      ...(this.secretDocument ? { document: this.secretDocument } : {}),
       ...(embedded ? { wholeTab: true } : {}),
       ...(expire || embedded || this.clearPending ? { clear: async () => {
         try {
@@ -792,7 +798,10 @@ class LoginRun {
     if (!focus || typeof focus.href !== "string" || !this.stillHere(focus.href)) return "moved";
     if (focus.same === true) return "kept";
     if (focus.focused !== true) return "missed";
-    if (!key.endsWith(":username")) this.secretUrl = focus.href;
+    if (!key.endsWith(":username")) {
+      this.secretUrl = focus.href;
+      this.secretDocument = this.deps.document?.() ?? null;
+    }
     await this.deps.insertText(text);
     this.checkActive();
     return "typed";
