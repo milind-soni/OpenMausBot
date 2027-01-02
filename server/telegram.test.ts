@@ -445,6 +445,19 @@ it("renders only bold entities with UTF-16 offsets and leaves code and unmatched
   });
 });
 
+it.each([false, true])("keeps the first live preview ahead of a queued follow-up (delegated predecessor: %s)", async delegated => {
+  vi.useFakeTimers();
+  const saved = account();
+  const ids = delegated ? ["parked", "live", "queued"] : ["live", "queued"];
+  saved.members[0]!.pending = ids.map(id => ({ id, person: "owner" }));
+  const { telegram, drafts } = fixture((_bot, _thread, id) => ({
+    state: "working", delegated: id === "parked", preview: id === "live" ? "Still streaming" : undefined,
+  }), saved);
+  telegram.start();
+  await vi.advanceTimersByTimeAsync(3800);
+  expect(drafts[0]).toMatchObject({ text: "Still streaming" });
+});
+
 it("renews typing, previews private progress under one draft ID, and sends the durable final once", async () => {
   vi.useFakeTimers();
   let result: ReturnType<TelegramChat["result"]> = { state: "working" };
