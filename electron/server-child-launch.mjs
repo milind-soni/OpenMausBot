@@ -1,6 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+/** libuv looks names up on at most half of its pool's threads, 4 by default, and waits about 10 s for a name server that
+ * doesn't answer: two such names hold up every other lookup, `localhost` too. Windows reads the size only as the process starts. */
+export const SERVER_POOL_THREADS = "16";
+
 /** Node keys compile-cache entries by full path, and an AppImage or a translocated macOS app runs from a new path each launch: no cache there. */
 export function serverChildLaunch({ resourcesPath, userData, env = process.env, exists = fs.existsSync }) {
   const serverDir = path.join(resourcesPath, "server");

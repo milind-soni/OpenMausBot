@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { serverChildLaunch } from "./server-child-launch.mjs";
+import { SERVER_POOL_THREADS, serverChildLaunch } from "./server-child-launch.mjs";
 
 const bootstrapSource = fileURLToPath(new URL("../scripts/desktop-server-entry.mjs", import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -237,4 +237,27 @@ test("nothing is pruned when Node keeps its cache somewhere else", (t) => {
   const result = runEntry(dir, cacheRoot, { NODE_COMPILE_CACHE: path.join(dir, "elsewhere") });
   assert.equal(result.status, 0, result.stderr);
   assert.ok(existsSync(stale));
+});
+
+test("main gives the server 16 pool threads unless the person chose a number", () => {
+  const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
+  const start = main.indexOf("async function startServerOn(port,");
+  assert.match(main.slice(start, main.indexOf("utilityProcess.fork(entry", start)), /UV_THREADPOOL_SIZE: process\.env\.UV_THREADPOOL_SIZE \|\| SERVER_POOL_THREADS,/);
+});
+
+const REPORTING_POOL = `
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+const child = execFileSync(process.execPath, ["-p", "process.env.UV_THREADPOOL_SIZE ?? null"], { encoding: "utf8" }).trim();
+const tasks = "/proc/self/task";
+console.log(JSON.stringify({ child, threads: existsSync(tasks) ? readdirSync(tasks).length : null }));
+`;
+
+test("the server's pool has the desktop's threads, and what it starts does not inherit them", (t) => {
+  const dir = stage(t, REPORTING_POOL);
+  const usual = runEntry(dir, undefined, { UV_THREADPOOL_SIZE: "" });
+  const desktop = runEntry(dir, undefined, { UV_THREADPOOL_SIZE: SERVER_POOL_THREADS });
+  assert.equal(desktop.report.child, "null");
+  if (process.platform === "linux") assert.ok(desktop.report.threads >= usual.report.threads + 12, JSON.stringify([usual.report, desktop.report]));
+  assert.equal(runEntry(dir, undefined, { UV_THREADPOOL_SIZE: "24" }).report.child, "24");
 });
