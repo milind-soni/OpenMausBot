@@ -13,7 +13,7 @@ import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-u
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path"; import { homedir } from "node:os";
-import { codexConfigMcp, codexConfigRunsServer, codexMcpDisableArgs, namedMcpMounts } from "./codex-mcp-names.ts";
+import { codexConfigMcp, codexConfigRunsServer, codexAskedMcpTool, codexMcpDisableArgs, configuredMcpServerName, namedMcpMounts } from "./codex-mcp-names.ts";
 
 import { stripCredentialEnv, stripWorkspaceCredentialEnv } from "../config.ts";
 import { laterStartup, openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
@@ -723,10 +723,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           });
           return;
         }
-        // Codex asks 'Allow the <server> MCP server to run tool "<tool>"?'. The tool runs from the
-        // first quote to the closing `"?`, so `web_search" …` cannot pass for web_search.
         const mcpMessage = typeof params.message === "string" ? params.message : "";
-        const mcpTool = isLegacyMcpPermission ? / to run tool "(.*)"\?$/.exec(mcpMessage)?.[1] : undefined;
+        const mcpTool = isLegacyMcpPermission ? codexAskedMcpTool(mcpMessage) : undefined;
         const searchedServer = isLegacyMcpPermission && typeof params.serverName === "string" && directoryMounts.has(params.serverName);
         const asksAbout = (tool: string) => mcpMessage === `Allow the ${params.serverName} MCP server to run tool "${tool}"?`;
         if (searchedServer && (asksAbout(SEARCH_TOOL) || asksAbout(DESCRIBE_TOOL))) {
@@ -746,6 +744,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             : isQuestion
               ? "ask_user"
               : "shell";
+        const customServer = isLegacyMcpPermission && !mcpAppApproval ? configuredMcpServerName(params.serverName, Object.keys(turn.integrations?.custom ?? {}), customMounts) : undefined;
+        const askedTool = searchedServer && asksAbout(CALL_TOOL) ? runs : mcpTool && asksAbout(mcpTool) ? mcpTool : undefined;
         const permissionResult = (allow: boolean) =>
           isMcpPermission
             ? allow
@@ -803,7 +803,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           requestId,
           requestType: isQuestion ? "question" : "permission",
           tool,
-          summary, ...mcpAppApprovalText(mcpAppApproval),
+          summary, ...mcpAppApprovalText(mcpAppApproval), ...(customServer && askedTool ? { mcpTool: { server: customServer, tool: askedTool } } : {}),
           ...shellRequest(shell, params.cwd ?? (
             !params.threadId || params.threadId === codexThreadId ? commandCwd : undefined
           )),
