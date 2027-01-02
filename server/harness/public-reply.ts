@@ -13,7 +13,10 @@ export function publicReplyEvent(event: RuntimeEvent, speakerId?: string, botId?
     const { command: _command, commandLine: _commandLine, reads: _reads, raw: _raw, ...request } = event;
     return request;
   }
-  if (event.type === "item.completed" && event.itemType === "assistant_text" && event.text.includes("openmaus-goal>")) return { ...event, text: savedReplyText(event.text, botId) };
+  if (event.type === "item.completed" && event.itemType === "assistant_text") {
+    const text = savedReplyText(event.text, botId);
+    return text === event.text ? event : { ...event, text };
+  }
   if (event.type === "content.delta" && event.streamKind === "assistant_text" && speakerId) return { ...event, botId: speakerId };
   return event;
 }
