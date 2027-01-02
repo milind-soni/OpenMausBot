@@ -1317,6 +1317,40 @@ describe("createOpenAIChatRuntime transient retries", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   });
 
+  it.each([500, 502, 503, 529])("retries a %i reported inside a successful reply before the first token", async (code) => {
+    for (const failed of [
+      () => sse(`: OPENROUTER PROCESSING\n\ndata: ${JSON.stringify({ error: { code, message: "Upstream gave up" }, choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }] })}\n\n`),
+      () => new Response(JSON.stringify({ error: { code, message: "Upstream gave up" } }), { headers: { "content-type": "application/json" } }),
+    ]) {
+      let requests = 0;
+      const events = await runRetryTurn(() => ++requests === 1 ? failed() : answer());
+      expect(requests).toBe(2);
+      expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason: "server_error" });
+      expect(events.some((event) => event.type === "runtime.error")).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+    }
+  }, 20_000);
+
+  it.each([
+    [400, "Upstream gave up"],
+    [403, "Upstream gave up"],
+    [502, "You exceeded your current quota."],
+    [500, "The request was cancelled by the client."],
+  ])("does not retry a %i inside a reply that says %s", async (code, message) => {
+    let requests = 0;
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(`data: ${JSON.stringify({ error: { code, message } })}\n\n`) : answer());
+    expect(requests).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+  });
+
+  it("never replays a partial reply when a 502 ends the stream", async () => {
+    let requests = 0;
+    const partial = 'data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}\n\n';
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(partial + 'data: {"error":{"code":502,"message":"Upstream gave up"}}\n\n') : answer());
+    expect(requests).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+  });
+
   it.each(["", "The upstream service rejected this request. ".repeat(5)])("keeps an exhausted quota terminal even with a 429 inside the reply (%#)", async (prefix) => {
     let requests = 0;
     const error = { code: 429, message: prefix + "You exceeded your current quota." };
