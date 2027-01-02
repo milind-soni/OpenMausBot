@@ -47,9 +47,14 @@ export function routineScheduleState(routine: Routine): string {
   return routine.enabled ? t("routines.activeSchedule") : t("routines.pausedSchedule");
 }
 
-/** Why OpenMausBot keeps this routine paused, while it does (its owner left: shared/routines.ts RoutineHoldCause). */
+export function pausedAfterFiringNote(at: number): string {
+  return t("routines.pausedAfterFiring", { date: routineDateTime(at) });
+}
+
+/** Why OpenMausBot keeps this routine paused, while it does: a hold cause, or pausing after its report fired. */
 export function routineHeldNote(routine: Routine): string | null {
-  return routine.heldFor ? t(`routines.heldFor.${routine.heldFor}`) : null;
+  if (routine.heldFor) return t(`routines.heldFor.${routine.heldFor}`);
+  return !routine.enabled && routine.pausedAfterFiringAt != null ? pausedAfterFiringNote(routine.pausedAfterFiringAt) : null;
 }
 
 /** The app it needs that the person is signed out of, while it is on. */

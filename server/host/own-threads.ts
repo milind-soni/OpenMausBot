@@ -1,5 +1,6 @@
 // A bot's own threads: list_models, start_thread and the thread's turn start share one check, so a model the list offers
 // always opens, and a second opinion never quietly comes from the opener's own model.
+import { sameModelSelection } from "../../shared/thread-model.ts";
 import type { ModelSelection } from "../../shared/wire.ts";
 import { modelMenu, type MenuEngine, type ModelMenu } from "../routes/internal-models.ts";
 import type { BotRecord, Store } from "../store.ts";
@@ -12,7 +13,7 @@ type Placed = { botId: string; threadId: string; groupId?: string };
 type Node = Omit<Placed, "threadId"> & { parentId?: string };
 
 export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "mayRaise" | "bridged"> & {
-  store: Pick<Store, "bot" | "taskByThread" | "projectBotForTask">;
+  store: Pick<Store, "activePath" | "bot" | "taskByThread" | "projectBotForTask">;
   registry: { instances(): readonly MenuEngine[]; cliTarget(instanceId: string): { driverKind: string } | null | undefined };
   node(id: string): Node | undefined;
   current(botId: string, threadId: string): ModelSelection | undefined;
@@ -20,6 +21,8 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
   proposalRefusal(selection: ModelSelection, bot: BotRecord): string | null;
   /** Why turn start would run a thread chosen on `selection` on the bot's own model instead. */
   givesWay(selection: ModelSelection, botModel: ModelSelection): ThreadModelFallback | null;
+  /** Whether `selection`'s own engine can run it now, without falling back to another model. */
+  unavailable?(selection: ModelSelection): ThreadModelFallback | null;
   modelName(selection: ModelSelection): string;
   /** Why an engine can't run now and how the person connects it (engine-hints.ts). */
   hint(instanceId: string): EngineHint;
@@ -37,14 +40,31 @@ export function createOwnThreads(deps: Pick<SpawnLevelDeps, "sourceLevel" | "may
     const givesWay = deps.givesWay(selection, bot.modelSelection);
     return givesWay && `${deps.modelName(selection)} can't run now: ${givesWay === "signed-out" ? "it is signed out" : "its engine is unavailable"}.`;
   };
+  const cannotRunNow = (selection: ModelSelection, bot: BotRecord): string | null => {
+    const direct = deps.unavailable?.(selection) ?? null;
+    if (!direct) return cannotRun(selection, bot);
+    return `${deps.modelName(selection)} can't run now: ${direct === "signed-out" ? "its engine is signed out" : "its engine is unavailable"}.`;
+  };
   const refusal = (selection: ModelSelection, bot: BotRecord): string | null => deps.proposalRefusal(selection, bot) ?? cannotRun(selection, bot);
+  const pickedRefusal = (selection: ModelSelection, bot: BotRecord): string | null => deps.proposalRefusal(selection, bot) ?? cannotRunNow(selection, bot);
   return {
     own,
     refusal,
-    /** A report-back thread whose model can no longer run fails with this reason instead of running on the bot's own model. */
-    swapRefusal(bot: BotRecord, threadId: string): string | null {
-      const chosen = store.taskByThread(bot.id, threadId)?.modelSelection;
-      const reason = chosen && cannotRun(chosen, bot);
+    pickedRefusal,
+    /** A thread whose chosen model can no longer run fails with this reason instead of running on the bot's own model. */
+    swapRefusal(bot: BotRecord, threadId: string, ownThread = true): string | null {
+      const task = store.taskByThread(bot.id, threadId), chosen = task?.modelSelection, picked = task?.openedBy?.pickedModel;
+      let reason = chosen && ownThread ? cannotRun(chosen, bot) : null;
+      if (picked) {
+        const now = store.projectBotForTask(bot.id, threadId)?.modelSelection;
+        // Moved off its choice (a retired engine, used-up credit) before it said anything: that is a swap too. Only the
+        // teammate's own text is an answer; the hand-off's request row is from the sender and marked "request". Once
+        // it has answered, a thread someone moved runs on where it was moved to.
+        reason = sameModelSelection(now, picked) ? cannotRunNow(picked, bot)
+          : store.activePath(threadId).some((message) => message.role === "bot" && message.kind === "text"
+            && message.roomRequest?.phase !== "request" && (!message.from || message.from.botId === bot.id)) ? null
+          : `This thread no longer runs on ${deps.modelName(picked)}, the model chosen for it.`;
+      }
       return reason ? `${reason} Nothing ran on another model in its place; open it again on a model list_models offers.` : null;
     },
     /** `thread` is a report-back thread `botId` opened from `fromThreadId`: its opener may steer it or send it follow-ups. */

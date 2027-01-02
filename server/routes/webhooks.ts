@@ -2,6 +2,7 @@
 // exposes the rest of the control surface. Only the list is a client route; the rest, the address included, needs admin.
 import { randomUUID } from "node:crypto";
 
+import type { WebhookIngressStatus } from "../../shared/webhooks.ts";
 import { webhookVisible } from "../bot-visibility.ts";
 import { fromPairedDevice, type RequestAuth } from "../request-auth.ts";
 import { webhookCredential } from "../webhook-ingress.ts";
@@ -10,7 +11,7 @@ import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 export interface WebhookRouteDeps {
   webhooks: WebhookManager;
-  ingress: () => { available: boolean; baseUrl: string; error?: string };
+  ingress: () => WebhookIngressStatus;
   visible: (auth: RequestAuth) => { everything: boolean; bot(id: string): boolean; group(id: string): boolean };
   /** On a team, the person a webhook made by this request is the work of. */
   maker?: (auth: RequestAuth) => string | undefined;

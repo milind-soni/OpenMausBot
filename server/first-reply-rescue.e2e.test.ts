@@ -63,3 +63,56 @@ it("posts one rescue notice into a silent first reply, readable as plain text, a
     removeTempDir(scratch);
   }
 }, 120_000);
+
+it("offers a room's message again only to a bot it asked, and checks a new AI for it without stopping the turn", async () => {
+  const fixture = await launchVerificationServer({ ...process.env, FAKE_CLAUDE_MODE: "hang", OMB_FIRST_REPLY_NOTICE_MS: "1500" },
+    undefined, undefined, undefined, undefined, undefined, ["codex"]);
+  const { url } = fixture.info;
+  const request = async (method: string, path: string, body?: unknown) => {
+    const response = await fetch(`${url}${path}`, { method, headers: { origin: url, "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const api = async (method: string, path: string, body?: unknown) => {
+    const result = await request(method, path, body);
+    expect(result.status, JSON.stringify(result.body)).toBeLessThan(300);
+    return result.body;
+  };
+  const codexModel = ((await api("GET", "/api/instances")).instances as any[]).find((instance) => instance.instanceId === "codex").models.options[0].id;
+  const codex = { instanceId: "codex", model: codexModel };
+  const newBot = async (name: string, fields = {}) => (await api("POST", "/api/bots", { name, ...fields })).bot;
+  /** Sends `text` to a new room of these bots and returns the notice of the one that stays quiet. */
+  const quiet = async (members: any[], text: string) => {
+    const { group } = await api("POST", "/api/groups", { name: "Task", memberIds: members.map((bot) => bot.id), setup: { defaultResponder: { kind: "everyone" }, bulletin: "" } });
+    await api("POST", `/api/groups/${group.id}/messages`, { threadId: group.threadId, text });
+    const messages = await vi.waitFor(async () => {
+      const list = (await api("GET", `/api/threads/${group.threadId}/messages?limit=100`)).messages as any[];
+      if (!list.some((message) => message.tool?.rescue)) throw new Error("waiting for the rescue notice");
+      return list;
+    }, { timeout: 20_000, interval: 200 });
+    return { group, asked: messages.find((message) => message.role === "user"), rescue: messages.find((message) => message.tool?.rescue).tool.rescue };
+  };
+  try {
+    const pip = await newBot("Pip"), scout = await newBot("Scout");
+    const both = await quiet([pip, scout], "Draft a lead tracker");
+    expect(both.rescue).toMatchObject({ botId: pip.id, groupId: both.group.id, requestMessageId: both.asked.id });
+
+    const model = `/api/bots/${pip.id}/tasks/${pip.threadId}`;
+    const check = { modelSelection: codex, updateBotDefault: true, checkBeforeStopping: both.group.threadId };
+    const pipNow = async () => (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === pip.id);
+    expect(await request("PATCH", model, { modelSelection: codex, updateBotDefault: true })).toMatchObject({ status: 409 });
+    expect(await request("PATCH", model, check)).toEqual({ status: 200, body: { ok: true } });
+    expect((await pipNow()).modelSelection).toEqual(pip.modelSelection);
+    expect(await request("PATCH", model, { ...check, checkBeforeStopping: "another-thread" })).toMatchObject({ status: 409 });
+    expect(await request("PATCH", model, { checkBeforeStopping: both.group.threadId })).toMatchObject({ status: 400 });
+    await api("POST", `/api/bots/${pip.id}/messages`, { text: "Are you there?" });
+    expect(await request("PATCH", model, check)).toMatchObject({ status: 409, body: { errorKey: "serverError.model.botBusy" } });
+
+    const ada = await newBot("Ada", { modelSelection: codex }), ben = await newBot("Ben");
+    expect((await quiet([ada, ben], "Plan my week")).rescue).toMatchObject({ botId: ben.id, requestMessageId: expect.any(String) });
+    const tagged = await quiet([ada, ben], "@Ada email the client. @Ben draft the plan");
+    expect(tagged.rescue).toMatchObject({ botId: ben.id, groupId: tagged.group.id });
+    expect(tagged.rescue.requestMessageId).toBeUndefined();
+  } finally {
+    await fixture.close();
+  }
+}, 120_000);

@@ -22,8 +22,8 @@ import {
 import { MULTI_ACCOUNT_CONFIG, authConfigRefusal, ensureProjectSession, projectApiKey, raiseAccountCap, sessionForToolkit } from "./composio-session.ts";
 import { excludeAccounts, excludedAccounts, foreignUser, includeToolkit, onlyHidesHere } from "./composio-user-choice.ts";
 import { authConfigUseLine, noManagedAuthToolkit, withNoManagedAuthNote } from "./connector-auth-config-hint.ts";
-import { planAccountLink, retryLabel } from "../shared/connector-account-link.ts";
-import { revokesOnDelete } from "../shared/connector-accounts.ts";
+import { planAccountLink, retryLabel, type NamedAccount } from "../shared/connector-account-link.ts";
+import { nameInApp, revokesOnDelete } from "../shared/connector-accounts.ts";
 import { CONNECTOR_TOOL_NAME_PATTERN, type ConnectorToolGrant } from "../shared/wire.ts";
 import {
   CONNECTOR_ALLOWED_TOOLS_ENV,
@@ -54,11 +54,7 @@ function toolkitBase() {
   return (process.env.OMB_COMPOSIO_TOOLKITS_API ?? `${DEFAULT_BACKEND_ORIGIN}/api/v3`).replace(/\/$/, "");
 }
 
-export interface ConnectedAccountSummary {
-  id: string;
-  alias?: string;
-  status: string;
-}
+export interface ConnectedAccountSummary extends NamedAccount { status: string }
 
 export interface ConnectorServiceState {
   connected: boolean;
@@ -76,7 +72,7 @@ const connectorServiceSchema = z.object({
   connected: z.boolean(),
   pending: z.boolean().optional(),
   status: z.string().optional(),
-  accounts: z.array(z.object({ id: z.string(), alias: z.string().optional(), status: z.string() })).optional(),
+  accounts: z.array(z.object({ id: z.string(), alias: z.string().optional(), name: z.string().transform(nameInApp).optional().catch(undefined), status: z.string() })).optional(),
 });
 const connectorServicesResponseSchema = z.object({ services: z.record(z.string(), connectorServiceSchema).optional(), complete: z.boolean().optional() });
 const removalResponseSchema = z.object({ removed: z.number() });
@@ -375,6 +371,8 @@ function summarizeAccounts(accounts: ConnectedAccountResponse[], slugs: string[]
       updatedAt: account.updated_at ?? "",
     };
     if (printableAliasSchema.safeParse(alias).success) summary.alias = alias;
+    const name = nameInApp(account.state?.val.displayName);
+    if (name) summary.name = name;
     const list = bySlug.get(slug) ?? [];
     list.push(summary);
     bySlug.set(slug, list);
@@ -383,9 +381,10 @@ function summarizeAccounts(accounts: ConnectedAccountResponse[], slugs: string[]
   return bySlug;
 }
 
-function publicAccount({ id, alias, status }: ConnectedAccountSummary): ConnectedAccountSummary {
+function publicAccount({ id, alias, name, status }: ConnectedAccountSummary): ConnectedAccountSummary {
   const account: ConnectedAccountSummary = { id, status };
   if (alias) account.alias = alias;
+  if (name) account.name = name;
   return account;
 }
 

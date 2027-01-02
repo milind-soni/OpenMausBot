@@ -192,6 +192,8 @@ describe("connected-app status races", () => {
     expect(disconnectAccountConfirmation("GitHub", { id: "ca_personal" })).toContain(
       "Disconnect “ca_personal” from GitHub? Only this GitHub account will be disconnected.",
     );
+    expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", alias: "work", name: "ada@example.com" })).toContain("Disconnect “work” (ada@example.com, ca_work) from Gmail?");
+    expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", name: "ada@example.com" })).toContain("Disconnect “ada@example.com” (ca_work) from Gmail?");
   });
 
   it("recognizes the existing-account alias guard and ignores unrelated errors", () => {

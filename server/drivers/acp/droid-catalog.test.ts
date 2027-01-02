@@ -231,4 +231,10 @@ describe("droid built-in catalog", () => {
     expect(end.type).toBe("turn.completed");
     expect(calls).toContainEqual({ method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } });
   });
+
+  it("runs a picked model on a CLI that lists no models", async () => {
+    const { end, calls } = await runDroidTurn("unlisted", "claude-sonnet-5");
+    expect(end.type).toBe("turn.completed");
+    expect(calls).toContainEqual({ method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } });
+  });
 });

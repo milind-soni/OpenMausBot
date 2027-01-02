@@ -50,8 +50,7 @@ beforeAll(async () => {
   writeFileSync(`${release}-calls.json`, JSON.stringify({ "SLOWLY": [{ name: "Bash", input: { command: "sleep" }, hold: true, release }] }));
   const engine = `process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = ${JSON.stringify(`${release}-calls.json`)}; process.env.FAKE_CLAUDE_MARKERS_LATEST = "1";`;
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-leaving-${Date.now()}`, env: { OMB_ENVIRONMENT_LABEL: "Work laptop" }, desktopEngine: engine, cloudEngine: engine, ownPlaces: true });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
-  await fx.call("one-home:keep-set", "local", true);
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   desk = await fx.addDesk({ label: "Mac mini", place: true });
   homeKey = await keyOf(desk);
   await fx.placesKnown();
@@ -60,7 +59,6 @@ afterEach((context) => { done(true); fx.intercept = null; if (context.task.resul
 afterAll(async () => { await fx?.close(); for (const end of ["", "-calls.json"]) rmSync(`${release}${end}`, { force: true }); });
 
 it("its app moves one bot to My Cloud: the copy is there already, and this computer can't take that bot too", async () => {
-  await desk.call("one-home:keep-set", true);
   const bot = await atHome("Scout");
   done(false);
   await write(desk.local, bot, "SLOWLY: take your time.");
@@ -100,7 +98,7 @@ it("this computer holds a bot first: the move of everything waits for it, and co
   const seen = new Set<string>();
   // The first thing this computer reads there once it holds the bot: the home computer's own app starts just then.
   fx.intercept = (url) => {
-    if (!kicked && url.startsWith(desk.base) && move(bot.id)?.step === "final") { kicked = true; void desk.call("one-home:keep-set", false); }
+    if (!kicked && url.startsWith(desk.base) && move(bot.id)?.step === "final") { kicked = true; desk.account.state = { ...desk.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } }; void desk.call("one-home:keep-set", false); }
     return null;
   };
   await fx.call("place-move:start", "local", bot.id, "computer");
@@ -114,6 +112,7 @@ it("this computer holds a bot first: the move of everything waits for it, and co
 it("its app sends everything to My Cloud: this computer can't take a bot from under it, nor bring one there", async () => {
   // A third computer, whose bots nobody has decided about yet.
   desk = await fx.addDesk({ label: "Studio Mac", place: true });
+  desk.account.state = { ...desk.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   homeKey = await keyOf(desk);
   await fx.placesKnown();
   const bot = await atHome("Otter"), slow = await made(desk.local, "Slow"), here = await made(fx.local, "Finch");

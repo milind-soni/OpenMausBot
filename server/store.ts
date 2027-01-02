@@ -454,7 +454,7 @@ export class Store {
         botsMigrated = true;
       }
       for (const task of b.tasks) {
-        if (clearModelCopies && task.modelSelection !== undefined && sameModelSelection(task.modelSelection, b.modelSelection)) {
+        if (clearModelCopies && task.modelSelection !== undefined && task.openedBy?.pickedModel === undefined && sameModelSelection(task.modelSelection, b.modelSelection)) {
           delete task.modelSelection;
           botsMigrated = true;
         }
@@ -1613,7 +1613,7 @@ export class Store {
       if (touches(bot.resumeCursors)) { bot.resumeCursors = rename(bot.resumeCursors); dirty = true; }
       for (const task of bot.tasks ?? []) {
         const taskSelected = task.modelSelection && ids.get(task.modelSelection.instanceId);
-        if (task.modelSelection && taskSelected) { task.modelSelection = { ...task.modelSelection, instanceId: taskSelected }; dirty = true; }
+        if (task.modelSelection && taskSelected) { task.modelSelection = { ...task.modelSelection, instanceId: taskSelected }; dirty = true; } const picked = task.openedBy?.pickedModel, pickedSelected = picked && ids.get(picked.instanceId); if (task.openedBy && picked && pickedSelected) { task.openedBy = { ...task.openedBy, pickedModel: { ...picked, instanceId: pickedSelected } }; dirty = true; }
         if (touches(task.resumeCursors)) { task.resumeCursors = rename(task.resumeCursors); dirty = true; }
         if (task.handedMessages && touches(task.handedMessages)) { task.handedMessages = rename(task.handedMessages); dirty = true; }
         const last = task.lastInstanceId && ids.get(task.lastInstanceId);

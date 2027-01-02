@@ -24,9 +24,11 @@ export function linkOverSelection(selection: string, pasted: string): string | n
   const url = pastedWebLink(pasted);
   const label = selection.trim();
   if (!url || !label || /[\r\n]/.test(selection) || pastedWebLink(label)) return null;
+  const destination = url.replace(/\\|&(?=(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+);)/gi, "\\$&")
+    .replace(/\(/g, "%28").replace(/\)/g, "%29");
   const lead = selection.slice(0, selection.indexOf(label));
   const trail = selection.slice(lead.length + label.length);
-  return `${lead}[${label.replace(/[[\]\\]/g, "\\$&")}](${url.replace(/\(/g, "%28").replace(/\)/g, "%29")})${trail}`;
+  return `${lead}[${label.replace(/[[\]\\]/g, "\\$&")}](${destination})${trail}`;
 }
 
 /**

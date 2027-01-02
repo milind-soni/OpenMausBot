@@ -134,7 +134,7 @@ describe("the header model chip and Switch AI", () => {
     const { useAiSwitchKeeper, AI_SWITCH_SETTLE_MS } = await import("@/lib/ai-switch");
     const { forgetStops, noteRuntimeTurn } = await import("@/lib/stop-turn");
     forgetStops();
-    const Keeper = ({ bot }: { bot: Bot }) => { useAiSwitchKeeper({ bots: [bot], dispatch: fixture.dispatch as never }); return null; };
+    const Keeper = ({ bot }: { bot: Bot }) => { useAiSwitchKeeper({ bots: [bot], groups: [], sidePanel: null, dispatch: fixture.dispatch as never }); return null; };
     const show = (bot: Bot) => act(() => root.render(createElement("div", null, createElement(ModelRows, { bot, show: "model" }), createElement(Keeper, { bot }))));
     const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
     return {

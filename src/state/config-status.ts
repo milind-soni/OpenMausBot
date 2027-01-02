@@ -119,6 +119,10 @@ export interface ConfigStatus {
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
   /** config.json teammateSkills: what a lead bot's change to its teammates' skills does. Absent from older servers. */
   teammateSkills?: "apply" | "ask" | "off";
+  /** Engine driver kinds turned completely off (config.json `disabledEngines` unioned with `OMB_DISABLED_ENGINES`). */
+  disabledEngines?: string[];
+  /** Subset of `disabledEngines` pinned by `OMB_DISABLED_ENGINES` so Settings cannot re-enable them. */
+  disabledEnginesEnv?: string[];
   localVm: { mode: "shared" | "per-bot" | "pool"; maxInstances: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };
   /** `providerKeys`: names of the keys saved for OpenCode's other
    * providers, never the keys. */

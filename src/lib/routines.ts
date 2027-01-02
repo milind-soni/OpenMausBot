@@ -17,7 +17,7 @@ export type {
   RoutineScript,
   RoutineScriptRun,
 } from "../../shared/routines";
-export { ROUTINE_GOAL_RUN_LIMIT_MINUTES, ROUTINE_HANDOFF_WAIT, ROUTINE_PUSH_LINE_MAX, ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MINUTES, isCountedSkip, isRoutineProblemRun, type RoutineRunLimits, type RoutineRunStatusFilter } from "../../shared/routines";
+export { canPauseAfterFiring, ROUTINE_GOAL_RUN_LIMIT_MINUTES, ROUTINE_HANDOFF_WAIT, ROUTINE_PUSH_LINE_MAX, ROUTINE_RUN_LIMIT_MAX_MINUTES, ROUTINE_RUN_LIMIT_MINUTES, isCountedSkip, isRoutineProblemRun, type RoutineRunLimits, type RoutineRunStatusFilter } from "../../shared/routines";
 
 export function runsByRoutine(runs: readonly RoutineRun[]): Map<string, RoutineRun[]> {
   const groups = new Map<string, RoutineRun[]>();

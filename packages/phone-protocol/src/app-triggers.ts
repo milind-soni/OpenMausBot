@@ -115,7 +115,8 @@ export interface AppEventType {
 }
 
 export interface AppEventCatalog {
-  apps: Array<{ app: string; name: string; accounts: Array<{ id: string; alias?: string }>; events: AppEventType[]; error?: string }>;
+  /** An account goes by its `alias`, the label the person gave it, else by its `name` in the app, such as an address. */
+  apps: Array<{ app: string; name: string; accounts: Array<{ id: string; alias?: string; name?: string }>; events: AppEventType[]; error?: string }>;
   /** Popular apps with events that are not connected yet. */
   notConnected: Array<{ app: string; name: string }>;
   unavailable?: string;

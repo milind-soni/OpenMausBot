@@ -3,13 +3,13 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Action, Bot, Message } from "@/state/store";
+import type { Action, Bot, Group, Message } from "@/state/store";
 import type { RuntimeEvent } from "../../shared/runtime-events";
 
 const api = vi.hoisted(() => vi.fn());
 vi.mock("@/state/api", () => ({ api, ApiError: Error }));
 
-const { requestAiSwitch, resetAiSwitch, useAiSwitch, useAiSwitchKeeper, useAiSwitchRow, AI_SWITCH_SETTLE_MS } = await import("./ai-switch");
+const { requestAiSwitch, resetAiSwitch, switchRoomAi, useAiSwitch, useAiSwitchKeeper, useAiSwitchRow, AI_SWITCH_SETTLE_MS } = await import("./ai-switch");
 const { forgetStops, noteRuntimeTurn } = await import("./stop-turn");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -43,13 +43,13 @@ function Picker(props: { bot: Bot; contained?: boolean; threadId?: string; setOp
   return null;
 }
 /** Stands in for the rescue row on screen. */
-function Row(props: { live?: boolean }) {
-  useAiSwitchRow({ threadId: "thread-1", turnId: "turn-1", live: props.live ?? true });
+function Row(props: { live?: boolean; threadId?: string }) {
+  useAiSwitchRow({ threadId: props.threadId ?? "thread-1", turnId: "turn-1", live: props.live ?? true });
   return null;
 }
 /** Stands in for the app, which carries a pick through whatever is on screen. */
-function Keeper(props: { bot: Bot }) {
-  useAiSwitchKeeper({ bots: [props.bot], dispatch: store });
+function Keeper(props: { bot: Bot; others?: Bot[]; group?: Group; sidePanel?: Pick<Group, "threadId" | "messages"> }) {
+  useAiSwitchKeeper({ bots: [props.bot, ...(props.others ?? [])], groups: props.group ? [props.group] : [], sidePanel: props.sidePanel ?? null, dispatch: store });
   return null;
 }
 const show = (...children: ReturnType<typeof createElement>[]) => act(() => root.render(createElement("div", null, ...children)));
@@ -288,5 +288,104 @@ describe("Switch AI", () => {
     act(() => requestAiSwitch(intent));
     show(createElement(Picker, { bot: bot(true) }));
     expect(seen!.bot.busy).toBe(true);
+  });
+});
+
+describe("Switch AI in a room", () => {
+  const room = (busy: boolean, messages: Message[] = [asked], threadId = "room-thread") =>
+    ({ id: "room-1", threadId, name: "Plan", memberIds: ["bot-1", "bot-2"], messages, busyBotId: busy ? "bot-1" : null, working: busy }) as unknown as Group;
+  const askAgain: Action = { type: "sendGroup", groupId: "room-1", threadId: "room-thread", text: "Plan my week", mentions: ["bot-1", "bot-2"] };
+  const scout = { ...bot(false), id: "bot-2", name: "Scout", threadId: "thread-2" };
+  const change = { modelSelection: { instanceId: "claude", model: "opus" }, updateBotDefault: true };
+  const patch = (body: object) => ["/api/bots/bot-1/tasks/thread-1", { method: "PATCH", body: JSON.stringify(body) }];
+  const check = patch({ ...change, checkBeforeStopping: "room-thread" });
+  const showError = vi.fn();
+  const pick = async (outcome?: string, askIds = ["bot-1", "bot-2"]) => {
+    stopAnswer = outcome ? { ok: true, outcome } : { ok: true };
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(true) }));
+    act(() => switchRoomAi({ botId: "bot-1", threadId: "room-thread", turnId: "turn-1", requestMessageId: "ask-1", room: { groupId: "room-1", askIds } },
+      bot(false), { instanceId: "claude", model: "opus" }, showError));
+    await settle(0);
+  };
+
+  it("asks the server first, stops the room's turn, sets the quiet bot's own model once the room is idle, and asks it and whoever waited behind it again", async () => {
+    await pick();
+    expect(api.mock.calls).toEqual([check, ["/api/groups/room-1/interrupt", { method: "POST", body: JSON.stringify({ threadId: "room-thread", turnId: "turn-1" }) }]]);
+    await settle();
+    expect(saves()).toEqual([check]);
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
+    expect(saves()).toEqual([check, patch(change)]);
+    expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
+  });
+
+  it.each([
+    ["the bot is busy in its own chat", Object.assign(new Error("the bot is working — stop it before changing models"), { status: 409, body: { errorKey: "serverError.model.botBusy" } }), "Maus is working in another thread"],
+    ["any other reason", Object.assign(new Error("On this Cloud only its owner can change it."), { status: 403 }), "On this Cloud only its owner can change it."],
+  ])("stops nothing and says why, once, when the server would refuse: %s", async (_why, refusal, said) => {
+    showError.mockReset();
+    saveAnswers = [() => Promise.reject(refusal)];
+    await pick();
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
+    expect(api.mock.calls).toEqual([check]);
+    expect(showError.mock.calls).toEqual([[said]]);
+    expect(store).not.toHaveBeenCalled();
+  });
+
+  it("keeps a pick already under way when a second one is refused", async () => {
+    await pick();
+    saveAnswers = [() => Promise.reject(busyRefusal())];
+    act(() => switchRoomAi({ botId: "bot-1", threadId: "room-thread", turnId: "turn-1", requestMessageId: "ask-1", room: { groupId: "room-1", askIds: ["bot-1", "bot-2"] } },
+      bot(false), { instanceId: "claude", model: "haiku" }, showError));
+    await settle(0);
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
+    expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
+  });
+
+  it("sends the message again on the old AI, after one save, when something takes the bot after the check", async () => {
+    saveAnswers = [() => Promise.resolve({ ok: true }), () => Promise.reject(busyRefusal())];
+    await pick();
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle(AI_SWITCH_SETTLE_MS * 10);
+    expect(saves()).toEqual([check, patch(change)]);
+    expect(store.mock.calls).toEqual([[{ type: "error", message: busyRefusal().message }], [askAgain]]);
+  });
+
+  it("asks again when the person has gone to another chat while the turn stops", async () => {
+    await pick();
+    show(createElement(Keeper, { bot: bot(false), others: [scout], group: room(false) }));
+    await settle();
+    expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
+  });
+
+  it("asks again in a thread open beside the room's feed", async () => {
+    await pick();
+    show(createElement(Row, { threadId: "room-thread" }),
+      createElement(Keeper, { bot: bot(false), others: [scout], group: room(false, [], "another-thread"), sidePanel: { threadId: "room-thread", messages: [asked] } }));
+    await settle();
+    expect(store.mock.calls).toEqual([[switched()], [askAgain]]);
+  });
+
+  it.each([
+    ["the turn was already over", "already-stopped", [asked]],
+    ["the person has said something since", undefined, [asked, { ...asked, id: "ask-2", text: "Never mind" }]],
+  ])("switches without asking again when %s", async (_why, outcome, messages) => {
+    await pick(outcome);
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false, messages) }));
+    await settle();
+    expect(store.mock.calls).toEqual([[switched()]]);
+  });
+
+  it.each([
+    ["does not ask a bot that already answered a second time", "@Maus @Scout Plan my week", "@Maus Scout Plan my week"],
+    ["tags the quiet bot when the others already answered", "Plan my week", "@Maus Plan my week"],
+    ["keeps the person's words when they already tag it", "@maus plan my week", "@maus plan my week"],
+  ])("%s", async (_why, text, sent) => {
+    await pick(undefined, ["bot-1"]);
+    show(createElement(Row, { threadId: "room-thread" }), createElement(Keeper, { bot: bot(false), others: [scout], group: room(false, [{ ...asked, text }]) }));
+    await settle();
+    expect(store.mock.calls).toEqual([[switched()], [{ ...askAgain, text: sent, mentions: ["bot-1"] }]]);
   });
 });

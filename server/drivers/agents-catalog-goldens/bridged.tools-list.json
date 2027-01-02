@@ -75,6 +75,10 @@
             "maxLength": 80,
             "description": "With thread \"new\": its short sidebar name."
           },
+          "model_selection": {
+            "type": "string",
+            "description": "With thread \"new\": its model from list_models, as JSON: {\"instanceId\":\"codex\",\"model\":\"gpt-5\"}, plus effort or variant."
+          },
           "in_my_folder": {
             "type": "boolean",
             "description": "Default true."

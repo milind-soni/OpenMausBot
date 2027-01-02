@@ -993,7 +993,10 @@ describe("applyDroidLocalAuthEnv", () => {
     const instance = await DroidAgentDriver.create({
       instanceId: "droid-overlay",
       displayName: "Droid",
-      environment: { HOME: home, FACTORY_HOME_OVERRIDE: home, FAKE_ACP_DUMP: dump, FACTORY_API_KEY: "" },
+      environment: {
+        HOME: home, FACTORY_HOME_OVERRIDE: home, FAKE_ACP_DUMP: dump, FACTORY_API_KEY: "",
+        FAKE_ACP_SESSION_MODELS: "claude-opus-5|Claude Opus 5,custom:openmausbot-ollama-ornith-35b-bf16|ornith",
+      },
       enabled: true,
       config: { cli: FAKE_ACP, fullAuto: false },
     });

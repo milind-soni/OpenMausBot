@@ -1,6 +1,7 @@
 import type { Action, Bot, Group, Message } from "@/state/store";
 
 export interface ComposerProps {
+  inPanel?: boolean;
   bot?: Bot;
   group?: Group;
   members?: Bot[];
@@ -8,6 +9,7 @@ export interface ComposerProps {
   replyTo?: Message | null;
   onClearReply?: () => void;
   onConsumeReply?: () => void;
+  inPanel?: boolean;
   onRestoreReply?: (message: Message, threadId: string) => void;
   /** Takes a room's send instead of the store: the room feed starts a new thread with it. */
   onSendGroup?: (action: Extract<Action, { type: "sendGroup" }>) => void;

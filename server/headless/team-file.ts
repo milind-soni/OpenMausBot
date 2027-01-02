@@ -99,6 +99,7 @@ const teamFileSchema = z.object({
     enabled: z.boolean().optional(),
     overlap: z.enum(["skip", "queue"]).optional(),
     sameConversation: z.boolean().optional(),
+    continuity: z.boolean().optional(),
     runOn: z.enum(["maus", "cloud"]).optional(),
     timeoutMinutes: z.number().int().min(ROUTINE_RUN_LIMIT_MIN_MINUTES).max(ROUTINE_RUN_LIMIT_MAX_MINUTES).optional(),
   }).strict()).optional(),
@@ -141,6 +142,7 @@ export interface DesiredRoutine {
   enabled?: boolean;
   overlap?: "skip" | "queue";
   sameConversation?: boolean;
+  continuity?: boolean;
   runOn?: "maus" | "cloud";
   timeoutMinutes?: number;
 }
@@ -329,6 +331,7 @@ export function checkTeamFile(input: TeamFileInput, file: string, dir: string): 
       ...(routine.enabled !== undefined ? { enabled: routine.enabled } : {}),
       ...(routine.overlap !== undefined ? { overlap: routine.overlap } : {}),
       ...(routine.sameConversation !== undefined ? { sameConversation: routine.sameConversation } : {}),
+      ...(routine.continuity !== undefined ? { continuity: routine.continuity } : {}),
       ...(routine.runOn !== undefined ? { runOn: routine.runOn } : {}),
       ...(routine.timeoutMinutes !== undefined ? { timeoutMinutes: routine.timeoutMinutes } : {}),
     };

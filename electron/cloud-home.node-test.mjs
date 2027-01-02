@@ -19,6 +19,8 @@ const code = "ABCD-EFGH-JK23";
 test("the Admin says whether this account may move to its Cloud, and when an ended Cloud it still holds is deleted", () => {
   assert.deepEqual(parseCloudSummary({ state: "ready", origin, moves: true }), { status: "ready", origin, moves: true });
   assert.deepEqual(parseCloudSummary({ state: "ready", origin, moves: "yes" }), { status: "ready", origin });
+  assert.deepEqual(parseCloudSummary({ state: "ready", origin, botMoves: true }), { status: "ready", origin, botMoves: true }, "single bots only");
+  assert.deepEqual(parseCloudSummary({ state: "ready", origin, botMoves: "yes" }), { status: "ready", origin });
   assert.deepEqual(parseCloudSummary({ state: "stopped", hold: { until: NOW + 86_400_000 } }), { status: "stopped", hold: { until: NOW + 86_400_000 } });
   assert.deepEqual(parseCloudSummary({ state: "stopped", hold: { until: "soon" } }), { status: "stopped" });
 });

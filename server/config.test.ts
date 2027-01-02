@@ -1104,6 +1104,7 @@ describe("saving the newer sections", () => {
       teammateSkills: "review",
       maxTurnToolCalls: 42,
       attachmentsMaxBytes: 1073741824,
+      disabledEngines: ["claudeAgent"],
       vpsIdle: { timeoutMinutes: 30 },
       localVm: { maxInstances: 2 },
       features: { showToolCalls: true },

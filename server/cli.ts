@@ -46,7 +46,7 @@ import { personsTerminal } from "./headless/bot-shell.ts"; import type { Termina
 import { checkReach, envPublicUrl, lanProblem, localLinkBase, noRouteLines, publicUrlProblem, reachLines, waitForReach, type Route } from "./cli-reach.ts";
 import { lanUrl } from "./lan-address.ts"; import { requireDeclaredNode } from "./old-node.mjs";
 import { isLoopbackHost } from "../electron/server-address.mjs";
-import { describeMs, parseDuration, serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts";
+import { describeMs, parseDuration, serveReadyTimeoutMs, uiDirectory } from "./headless/args.ts"; import { createServeChildStopper, drainOnStopEnabled } from "./drain-on-stop.ts";
 import type { AppConfig } from "./config.ts"; import { signInFromEnv } from "./sign-in-env.ts";
 import {
   cleanupTunnelOrigin,
@@ -125,6 +125,8 @@ export interface CliOptions {
   pairTtlMs?: number;
   /** `pair` and `devices`: a file with an admin's token, for a server that does not take this machine as its owner. */
   tokenFile?: string;
+  /** `serve --drain-on-stop`: wait for active turns to finish on SIGTERM/SIGINT; a second signal forces stop. */
+  drainOnStop?: boolean;
 }
 
 const COMMANDS = ["setup", "start", "serve", "pair", "sessions", "devices", "status", "login", "logout", "access", "service", "browser", "fleet", "help", "--help", "-h", "--version", "-v", "version"];
@@ -181,6 +183,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, 
       else if (arg === "--help" || arg === "-h") options.command = "help";
       else if (arg === "--no-pair") options.pair = false;
       else if (arg === "--no-open") options.open = false;
+      else if (arg === "--drain-on-stop") options.drainOnStop = true;
       else if (arg === "--local") options.local = true;
       else if (arg === "--json") options.json = true;
       else if (arg === "--email") options.email = value();
@@ -679,11 +682,12 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
   }
   const entry = serverEntry();
   const staticDir = uiDirectory(entry.staticDir); if (!staticDir) log("note: no built UI found next to the server; the API runs but browsers get no page (build with `pnpm exec vite build`)");
+  const drainOnStop = options.drainOnStop === true || drainOnStopEnabled(process.env);
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     OMB_DATA_DIR: options.dataDir,
     OMB_PORT: String(options.port),
-    OMB_WEBHOOK_PORT: process.env.OMB_WEBHOOK_PORT || String(options.port + 1), ...(options.relay ? { OMB_PHONE_RELAY: "1" } : {}),
+    OMB_WEBHOOK_PORT: process.env.OMB_WEBHOOK_PORT || String(options.port + 1), ...(options.relay ? { OMB_PHONE_RELAY: "1" } : {}), ...(drainOnStop ? { OMB_DRAIN_ON_STOP: "1" } : {}),
   };
   const webhookPublicUrl = webhookPublicUrlForEdge({ configured: env.OMB_WEBHOOK_PUBLIC_URL, edge: Boolean(plan || options.domain), publicUrl }); if (webhookPublicUrl) env.OMB_WEBHOOK_PUBLIC_URL = webhookPublicUrl; if (options.local) delete env.OMB_PUBLIC_URL;
   // The per-launch secret goes over stdin, not the environment that every engine the server starts inherits.
@@ -726,7 +730,11 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     }
     if (startupCancelled) throw new SetupCancelled();
     if (publicUrl) env.OMB_PUBLIC_URL = publicUrl;
-    child = spawn(entry.command, entry.args, { env, stdio: [ownerToken ? "pipe" : "ignore", logFd ?? "inherit", logFd ?? "inherit"], windowsHide: true });
+    // A terminal interrupt reaches the whole foreground group. Only the launcher should forward it.
+    child = spawn(entry.command, entry.args, {
+      env, detached: drainOnStop, windowsHide: true,
+      stdio: [ownerToken ? "pipe" : "ignore", logFd ?? "inherit", logFd ?? "inherit", ...(drainOnStop ? ["ipc" as const] : [])],
+    });
     if (ownerToken) {
       child.stdin?.on("error", () => {});
       child.stdin?.end(`${ownerToken}\n`);
@@ -747,33 +755,27 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     process.removeListener("SIGTERM", cancelStartup);
   }
   let exited: number | null = null;
-  const childExit = new Promise<number>((done) => {
-    child.once("error", () => { exited = 1; done(1); });
-    child.once("exit", (code, signal) => { exited = stopping ? 0 : code ?? (signal === "SIGTERM" || signal === "SIGINT" ? 0 : crashed(null, signal) ? CRASH_EXIT_CODE : 1); done(exited); }); // However it ends during a stop, that is the stop: a server killed over a log it cannot finish is not started again.
-  });
   let tunnel: RunningTunnel | null = null;
   let caddy: RunningCaddy | null = null;
-  let stopping: Promise<void> | null = null;
-  const stop = () => {
-    stopping ??= (async () => {
+  let stopper: ReturnType<typeof createServeChildStopper> | undefined;
+  const childExit = new Promise<number>((done) => {
+    child.once("error", () => { exited = 1; done(1); });
+    child.once("exit", (code, signal) => { exited = stopper?.isStopping() ? 0 : code ?? (signal === "SIGTERM" || signal === "SIGINT" ? 0 : crashed(null, signal) ? CRASH_EXIT_CODE : 1); done(exited); }); // However it ends during a stop, that is the stop: a server killed over a log it cannot finish is not started again.
+  });
+  stopper = createServeChildStopper({
+    child, childExit, isExited: () => exited !== null, drainOnStop, isReady: () => ready,
+    stopEdges: async () => {
       serving.tunnel = null;
       plan?.account?.service.dispose();
       // The gateway and the edge stop accepting before the server they forward to goes away.
       if (tunnel) await tunnel.stop().catch(() => undefined);
       if (caddy) await caddy.stop().catch(() => undefined);
       await tailscaleShare?.stop().catch(() => undefined);
-      if (exited === null) {
-        child.kill("SIGTERM");
-        const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
-        timer.unref();
-        await childExit;
-        clearTimeout(timer);
-      }
-      if (plan) cleanupTunnelOrigin(plan.origin);
-    })();
-    return stopping;
-  };
-  let ready = false; const onSignal = () => { void stop(); }, onReload = () => { if (ready && exited === null && !stopping) try { child.kill("SIGHUP"); } catch {} };
+    },
+    afterExit: () => { if (plan) cleanupTunnelOrigin(plan.origin); },
+  });
+  const stop = stopper.stop;
+  let ready = false; const onSignal = stopper.onSignal, onReload = () => { if (ready && exited === null && !stopper.isStopping()) try { child.kill("SIGHUP"); } catch {} };
   // The guided server lives in this window and goes with it, even when a write to the closed window ends this process first.
   const onHangUp = options.guided ? onSignal : onReload, onGone = () => { if (options.guided && exited === null) child.kill("SIGTERM"); };
   process.on("SIGINT", onSignal);
@@ -783,7 +785,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
   const settle = options.guided ? starting(terminal, log) : () => undefined;
   try {
     const readyTimeoutMs = serveReadyTimeoutMs(env);
-    for (const deadline = Date.now() + readyTimeoutMs; Date.now() < deadline && exited === null && !stopping; await new Promise((r) => setTimeout(r, 250))) {
+    for (const deadline = Date.now() + readyTimeoutMs; Date.now() < deadline && exited === null && !stopper.isStopping(); await new Promise((r) => setTimeout(r, 250))) {
       if (await serverUp(options.port, child.pid)) break;
     }
     settle();
@@ -791,19 +793,19 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
       if (exited !== 0) log(`OpenMausBot could not start.${logPath ? ` Details: ${logPath}` : " See the output above."}`);
       return exited;
     }
-    if (stopping) return await childExit;
+    if (stopper.isStopping()) return await childExit;
     if (!(await serverUp(options.port, child.pid))) {
       console.error(`OpenMausBot did not become ready within ${describeMs(readyTimeoutMs)}.${logPath ? ` Details: ${logPath}` : " See its output above."}`);
       await stop();
       return 1;
     }
-    ready = true; if (stopping || exited !== null) return await childExit;
+    ready = true; if (stopper.isStopping() || exited !== null) return await childExit;
     if (options.domain && caddyBinary) {
       try {
         caddy = await startCaddy({ binary: caddyBinary, dataDir: options.dataDir, domain: options.domain, appPort: options.port, webhookPort: Number(env.OMB_WEBHOOK_PORT), log });
         log(`https: Caddy serves ${publicUrl} → http://127.0.0.1:${options.port}; it gets the certificate from Let's Encrypt once DNS for ${options.domain} points at this machine`);
         void caddy.exited.then((code) => {
-          if (!stopping) log(`caddy: stopped (exit ${code ?? "signal"}); ${publicUrl} is no longer served. Stop and start the server again.`);
+          if (!stopper.isStopping()) log(`caddy: stopped (exit ${code ?? "signal"}); ${publicUrl} is no longer served. Stop and start the server again.`);
         });
       } catch (error) {
         console.error(`--domain: ${message(error)}`);
@@ -829,7 +831,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     const origin = route === "lan" ? lanUrl(options.port, env) : publicUrl ?? null;
     if (options.guided) {
       await sayStarted({ version: serverVersion(), address: `http://127.0.0.1:${options.port}`, log: logPath }, {
-        mint: options.pair && !stopping && exited === null ? () => mintCode(place, options.label ? { label: `${options.label} owner` } : {}) : undefined,
+        mint: options.pair && !stopper.isStopping() && exited === null ? () => mintCode(place, options.label ? { label: `${options.label} owner` } : {}) : undefined,
         open: async () => options.open !== false && openDashboard(options.port),
       }, terminal, log);
     } else {
@@ -843,7 +845,7 @@ export async function runServe(options: CliOptions, log: (line: string) => void 
     if (route && origin && !(options.guided && options.phone && reach?.ok)) for (const line of ["", ...reachLines(route, origin, options.port, command, reach)].slice(options.guided ? 0 : 1)) say(line);
     if (options.pair && (options.phone || options.relay)) {
       if (options.relay) log("");
-      if (!stopping && exited === null) await showPhonePairing(place, publicUrl, log, terminal).catch((error: unknown) => say(`no pairing code: ${message(error)}`));
+      if (!stopper.isStopping() && exited === null) await showPhonePairing(place, publicUrl, log, terminal).catch((error: unknown) => say(`no pairing code: ${message(error)}`));
     } else if (options.guided ? options.pair && route : mintsAtTerminal) {
       log("");
       try {
@@ -979,7 +981,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     case "service":
       return runServiceCommand({
         action: options.serviceAction ?? "install", dataDir: options.dataDir, port: options.port, domain: options.domain, tunnel: options.tunnel,
-        tailscale: options.tailscale, publicUrl: options.publicUrl, lan: options.lan, relay: options.relay, label: options.label, sentinel: options.sentinel, script: process.argv[1] ?? "", node: process.execPath,
+        tailscale: options.tailscale, publicUrl: options.publicUrl, lan: options.lan, relay: options.relay, label: options.label, sentinel: options.sentinel, drainOnStop: options.drainOnStop, script: process.argv[1] ?? "", node: process.execPath,
       }, { log: (line) => console.log(line), error: (line) => console.error(line) });
     case "fleet":
       if (options.fleetAction === "agent") {

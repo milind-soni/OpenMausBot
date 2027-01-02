@@ -1,6 +1,7 @@
 import { isCitationAttachment, serializeCitation, type CitationAttachment } from "./citations.ts";
 import { randomUuid } from "./random-uuid.ts";
 import { escapeAttribute } from "../../shared/escape-attribute.ts";
+import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
 import { serverFetch } from "./relay-server.ts";
 import { withUploadDeadline } from "./upload-deadline.ts";
@@ -556,7 +557,7 @@ export function byteLength(text: string): number {
 }
 
 export function composeMessage(text: string, attachments: Attachment[]): string {
-  const parts = [text.trim()];
+  const parts = [attachments.length ? closeUnfinishedCodeFence(text.trim()) : text.trim()];
   attachments.forEach((a, i) => {
     if (a.kind === "citation") {
       parts.push(serializeCitation(a));

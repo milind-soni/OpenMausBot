@@ -202,6 +202,11 @@ posixOnly("engine hooks e2e: compaction", () => {
     expect(replies.at(-1)!.text).toContain("[What ");
     expect(replies.at(-1)!.text).toContain("did in an earlier turn");
     expect(replies.at(-1)!.text).toContain("Bash ×1");
+    // A compaction summarizes the changing half of the bot's instructions away, so it comes back with the digests, whole.
+    const launch = JSON.stringify(JSON.parse(readFileSync(join(h.home(), "prompts.ndjson"), "utf8").split("\n")[0]!));
+    const volatile: string = JSON.parse(`"${launch.slice(launch.indexOf("It replaces any earlier copy:\\n\\n") + 33, launch.indexOf("\\n</system-reminder>"))}"`);
+    expect(volatile.length).toBeGreaterThan(200);
+    expect(replies.at(-1)!.text).toContain(volatile);
   }, 90_000);
 });
 

@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { SIGN_IN_SCHEMES } from "../../../shared/connector-accounts";
+
 export interface InstallationRow {
   id: string;
   composio_user_id: string;
@@ -190,6 +192,8 @@ const connectedAccountResponseSchema = z.object({
   // Read only in the shape expected: another one must never fail the listing.
   auth_config: z.object({ id: z.string(), is_disabled: z.boolean().optional().catch(undefined) }).optional().catch(undefined),
   is_disabled: z.boolean().optional().catch(undefined),
+  // Security: `state` holds the account's credentials as well. Only its name in the app is ever taken from it.
+  state: z.object({ authScheme: z.enum(SIGN_IN_SCHEMES), val: z.object({ displayName: z.string() }) }).optional().catch(undefined),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 const connectedAccountsPageSchema = z.object({

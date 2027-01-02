@@ -666,6 +666,16 @@ describe("one coordinate_bots call", () => {
     expect(files.reserveDay("ana", HANDOFF_FILES_PER_DAY, 0)).toBeNull();
   });
 
+  it("recognises a repeat that names the picked model at the end of its receipt", async () => {
+    const files = setup();
+    write("report.pdf");
+    files.sent("a1", ANA, [{ kind: "file", path: join(ATTACHMENTS_DIR, "earlier.pdf"), name: "earlier.pdf", mime: "application/pdf", bytes: 1 }]);
+    const result = await files.coordinate({ paths: ["report.pdf"], senderId: "ana", recipients: 1, saveOne: saver(),
+      send: async () => ({ status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "injected", requestId: "a1",
+        detail: "already sent: it is under way and its result will resume you · Verification fixture · Claude Opus 5" }] } }) });
+    expect(result.body.files).toBe("Not passed to @Ben: the same work is already with them and was not sent again, so these files did not go. Pass them in a message of its own, or with rework true once that work has finished.");
+  });
+
   it("says the record of the files could not be saved, so nobody is promised a notice that will not come", async () => {
     const files = setup();
     write("report.pdf");
