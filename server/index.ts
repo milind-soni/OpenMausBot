@@ -7234,7 +7234,7 @@ async function beginTurn(
   },
 ) {
   workspaceMaintenance.assertAvailable(); moveFreeze.assertTurns(); restartHold.assertTurns(); drainOnStop.assertTurns();
-  const profile = store.bot(botId); assertBotHere(profile);
+  const profile = store.bot(botId), dispatchTenant = botApiManager.platform(botId)?.tenant; assertBotHere(profile);
   if (!profile) throw Object.assign(new Error("no such bot"), { status: 404 });
   const threadId = opts?.threadId ?? profile.threadId, paused = botHolds.text(botId, threadLanguage(threadId)) ?? starterCaps.pausedText(botId, threadLanguage(threadId), threadId, opts?.automationSource !== undefined || opts?.cardContinuation === true || opts?.continuesRun === true); if (paused) throw Object.assign(new Error(paused), { status: 409, code: botHolds.held(botId) ? BOT_HELD_CODE : BOT_PAUSED_CODE });
   const continuingRoutine = opts?.cardContinuation ? activeRoutineRunForThread(threadId) : null;
@@ -8112,8 +8112,8 @@ async function beginTurn(
       if (strictResume && !(opts?.cardContinuation && continuingRoutine) && dispatchedConfig !== plannedConfig) dispatchContext = decideContext(dispatchedConfig);
       // Before sendTurn: an adapter may emit the whole turn before it resolves.
       handoffs.dispatching(threadId, dispatchClaimId, dispatchContext.handoff);
-      const waitedFor = routines?.waitTenantOf(directRequestOwners.get(threadId)?.automationRunId);
-      usageTrace.dispatching(threadId, opts?.coordination ? { node: opts.coordination.id, resumed: opts.coordination.resumed } : waitedFor ? { tenant: waitedFor } : undefined);
+      const turnTenant = dispatchTenant ?? routines?.waitTenantOf(directRequestOwners.get(threadId)?.automationRunId);
+      usageTrace.dispatching(threadId, opts?.coordination ? { node: opts.coordination.id, resumed: opts.coordination.resumed } : turnTenant ? { tenant: turnTenant } : undefined);
       const comingBackNote = comingBackApplies({ conversations: recallConversations && requestOrigin.kind === "user" && !confined && !guestConfined && !linkLimited, personLine, recoveryRetry: Boolean(opts?.attemptedRecoveryModels?.length || opts?.incidentRetry), memoryEnabled: builtInMemoryOn(bot, threadId), owner: !cloudGuestDriven(threadId) && ownerSent(userMessage.sender), slashCommand: userTurnText.trimStart().startsWith("/") }) ? comingBack.note(bot.id, threadId, { skills: skillAuthoring, text: resolvedImages.text, attached: resolvedImages.images.length + resolvedImages.videos.length > 0 || Boolean(userMessage.attachments?.length) }) : "";
       const guidance = [comingBackNote, recallConversations && lookupPersonLine && requestOrigin.kind === "user" && !confined && !guestConfined && !linkLimited && wantsBatches(userMessage.text ?? "") ? [BATCH_NOTE, recalled].filter(Boolean).join("\n\n") : recalled].filter(Boolean).join("\n\n");
       const clock = takesTurnClock(userTurnText) ? turnClockLine(Date.now(), hostTimeZone()) + nearLimitNote(runsOnOwnSubscription(instanceId) ? undefined : limitClock.limit(instanceId), engineName(instanceId), hostTimeZone()) : "";
