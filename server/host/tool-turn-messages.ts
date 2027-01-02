@@ -1,9 +1,14 @@
 import type { LiveStep } from "../../shared/turn-progress.ts";
-import type { WireMessage } from "../../shared/wire.ts";
+import type { WireMessage, WireToolDiff } from "../../shared/wire.ts";
 import { nativeToolIdentity } from "../harness/event-redaction.ts";
+import { redactWireToolDiff } from "../drivers/acp/edit-diff-redact.ts";
 import { redactSecretsInText } from "../redact.ts";
 
 type ToolActivity = NonNullable<WireMessage["tool"]>;
+
+function cleanDiff(diff: WireToolDiff, clean: (text: string) => string): WireToolDiff {
+  return redactWireToolDiff(diff, clean);
+}
 
 export interface ToolActivityPatch {
   name?: string;
@@ -11,6 +16,7 @@ export interface ToolActivityPatch {
   summary?: string;
   input?: string;
   step?: LiveStep;
+  diff?: WireToolDiff;
   whose?: { person: string; app: string };
 }
 
@@ -28,6 +34,7 @@ export function patchToolActivity(existing: ToolActivity, patch: ToolActivityPat
       }
     : undefined;
   const spoken = patch.spoken !== undefined ? clean(patch.spoken) : existing.spoken;
+  const diff = patch.diff !== undefined ? cleanDiff(patch.diff, clean) : existing.diff;
   const whose = patch.whose ?? existing.whose;
   return {
     ...existing,
@@ -36,6 +43,7 @@ export function patchToolActivity(existing: ToolActivity, patch: ToolActivityPat
     ...(summary !== undefined ? { summary } : {}),
     ...(input !== undefined ? { input } : {}),
     ...(step !== undefined ? { step } : {}),
+    ...(diff !== undefined ? { diff } : {}),
     ...(whose !== undefined ? { whose } : {}),
   };
 }
@@ -60,6 +68,7 @@ export interface ToolActivityStartEvent {
   summary?: string;
   input?: string;
   step?: LiveStep;
+  diff?: WireToolDiff;
 }
 
 export interface ToolActivityUpdateEvent {
@@ -70,6 +79,7 @@ export interface ToolActivityUpdateEvent {
   summary?: string;
   input?: string;
   step?: LiveStep;
+  diff?: WireToolDiff;
 }
 
 export type PushToolMessage = (message: { role: "bot"; kind: "activity"; tool: ToolActivity; turnId?: string }) => { id: string };
@@ -88,6 +98,7 @@ export function startToolActivity(
   const canonicalName = native
     ? host.bridgedTitle(event.threadId, native.title ?? "tool", native.input)
     : name;
+  const diff = event.diff ? cleanDiff(event.diff, (text) => host.scrub(redactSecretsInText(text, botId), botId)) : undefined;
   const message = pushMessage({
     role: "bot",
     kind: "activity",
@@ -95,6 +106,7 @@ export function startToolActivity(
       name,
       spoken: host.narrate(name) ?? undefined,
       ...(event.step ? { step: event.step } : {}),
+      ...(diff !== undefined ? { diff } : {}),
       summary: event.summary,
       input: event.input === undefined ? undefined : host.scrub(event.input, botId),
       itemId: event.itemId ?? event.eventId,
@@ -115,7 +127,7 @@ export function applyToolItemUpdate(
   if (
     event.itemType !== "tool" ||
     !event.itemId ||
-    (event.title === undefined && event.summary === undefined && event.input === undefined && event.step === undefined)
+    (event.title === undefined && event.summary === undefined && event.input === undefined && event.step === undefined && event.diff === undefined)
   ) {
     return;
   }
@@ -135,6 +147,7 @@ export function applyToolItemUpdate(
       ...(event.summary !== undefined ? { summary: event.summary } : {}),
       ...(event.input !== undefined ? { input: event.input } : {}),
       ...(event.step !== undefined ? { step: event.step } : {}),
+      ...(event.diff !== undefined ? { diff: event.diff } : {}),
       ...whose,
     },
     botId,
