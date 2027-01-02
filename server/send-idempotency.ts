@@ -28,14 +28,12 @@ export type AcceptedSendMatch =
   | { kind: "match"; message: Message }
   | { kind: "conflict" };
 
-export function acceptedSendMatch(
-  messages: Message[],
-  sendId: string,
+export function matchAcceptedSend(
+  message: Message | undefined,
   text: string,
   replyToId?: string,
   channelMode?: "chat" | "goal",
 ): AcceptedSendMatch {
-  const message = messages.find((candidate) => candidate.sendId === sendId);
   if (!message) return { kind: "none" };
   if (
     message.role !== "user" ||
@@ -47,6 +45,16 @@ export function acceptedSendMatch(
     return { kind: "conflict" };
   }
   return { kind: "match", message };
+}
+
+export function acceptedSendMatch(
+  messages: Message[],
+  sendId: string,
+  text: string,
+  replyToId?: string,
+  channelMode?: "chat" | "goal",
+): AcceptedSendMatch {
+  return matchAcceptedSend(messages.find((candidate) => candidate.sendId === sendId), text, replyToId, channelMode);
 }
 
 /** The sequencer key of a send to one bot's thread (acceptDirectSend). */
