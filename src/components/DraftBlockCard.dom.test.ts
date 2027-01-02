@@ -195,6 +195,13 @@ describe("the draft block", () => {
       expect(buttons()).not.toContain("Open my unsaved version");
     });
 
+    it("offers no older version that is the saved text by now", async () => {
+      await shown(); await write("My version."); await leave(); await shown(changed);
+      expect(buttons()).toContain("Open my unsaved version");
+      await shown({ ...block, draftBlock: { ...block.draftBlock!, text: "My version." } });
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
     it.each(["before", "after"])("offers no older version after a save whose new text arrives %s the answer", async (order) => {
       let answer = () => {};
       await shown(); await write("An old version."); await leave(); await shown(changed);

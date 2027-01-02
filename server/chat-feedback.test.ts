@@ -69,12 +69,16 @@ it("avoids a background model call for trivial exchanges without bypassing conse
   expect(generateText).toHaveBeenCalledOnce();
 });
 
-it("does not infer intent from English phrases when the model is absent or offline", async () => {
+it("does not infer intent from English phrases when the model is offline", async () => {
   const edit = { ...line, text: "No, use bullets instead." };
-  for (const model of [null, { generateText: async () => { throw new Error("offline"); } }]) {
-    const check = createFeedbackChecks(() => model);
-    expect(await check("bot", "thread", [answer, edit], edit)!.decide()).toEqual({ kind: "uncertain", preference: "" });
-  }
+  const check = createFeedbackChecks(() => ({ generateText: async () => { throw new Error("offline"); } }));
+  expect(await check("bot", "thread", [answer, edit], edit)!.decide()).toEqual({ kind: "uncertain", preference: "" });
+});
+
+it("makes no check for a bot whose engine has no model call to answer it", () => {
+  const check = createFeedbackChecks(() => null);
+  expect(check("bot", "thread", history, line)).toBeUndefined();
+  expect(check("bot", "thread", history, line, "The owner now comes first in the update.")).toBeUndefined();
 });
 
 it.each(["ordinary", "temporary", "save", "uncertain"])("never drafts a preference for %s", kind => {

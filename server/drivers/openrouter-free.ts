@@ -6,6 +6,7 @@ import { checkProviderKey } from "../provider-key-check.ts";
 import { httpStatusOf } from "./engine-errors.ts";
 import { ChatHttpError } from "./openai-chat-refusals.ts";
 import { waitForCatalog } from "./compat-reasoning.ts";
+import { RETRY_AFTER_MAX_MS } from "./retry.ts";
 
 /** Free models that call tools well, best first; when none is listed, the first free tool-capable model wins. */
 export const FREE_MODEL_PREFERENCE: readonly string[] = [
@@ -42,6 +43,17 @@ export function isOpenRouterOrigin(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** How long OpenRouter's per-minute limit on free models still lasts. Its refusal sends no Retry-After, only
+ * `X-RateLimit-Reset`: the Unix time in milliseconds at which a request can succeed again
+ * (https://openrouter.ai/blog/tutorials/llm-api-rate-limits, read 2027-01-02). It is read against the reply's own Date,
+ * so a computer clock that is off changes nothing. The daily limit sends the same header; its reset is not waited for. */
+export function freeMinuteLeft(status: number, headers: Headers): number | undefined {
+  const reset = headers.get("x-ratelimit-reset")?.trim();
+  if (status !== 429 || !reset || !/^\d{13}$/.test(reset)) return undefined;
+  const left = Number(reset) - Date.parse(headers.get("date") ?? "");
+  return left > 0 && left <= RETRY_AFTER_MAX_MS ? left : undefined;
 }
 
 const freeId = (id: unknown): id is string => typeof id === "string" && id.endsWith(":free");

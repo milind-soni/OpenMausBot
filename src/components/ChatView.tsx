@@ -91,6 +91,7 @@ import { CancelledTurnRow } from "./CancelledTurnRow";
 import { ActivityRun } from "./ActivityRun";
 import { TurnNarrationRun } from "./TurnNarrationRun";
 import { BubbleEditor } from "./BubbleEditor";
+import { useMessageEdit } from "@/hooks/use-message-edit";
 import { ReplyBlocks } from "./ReplyBlocks";
 import { webhookMessageView } from "@/lib/webhook-message";
 import { routineMessageView } from "@/lib/routine-message";
@@ -155,7 +156,7 @@ const Bubble = memo(function Bubble({
   pinned: boolean;
   versions?: readonly Message[];
   onStartEdit?: (messageId: string) => void;
-  onCancelEdit: () => void;
+  onCancelEdit: (messageId: string) => void;
   onSubmitEdit: (messageId: string, text: string) => void;
   onRegenerate?: () => void;
   replyTarget?: Message;
@@ -236,7 +237,7 @@ const Bubble = memo(function Bubble({
   if (user && editing && !webhookView && !hasAttachments) {
     return (
       <div className="flex w-full justify-end">
-        <BubbleEditor initial={text} bubbleStyle={bubbleStyle} onCancel={onCancelEdit} onSubmit={(edited) => onSubmitEdit(message.id, edited)} />
+        <BubbleEditor key={`${threadId} ${message.id}`} threadId={threadId} messageId={message.id} initial={text} bubbleStyle={bubbleStyle} onCancel={() => onCancelEdit(message.id)} onSubmit={(edited) => onSubmitEdit(message.id, edited)} />
       </div>
     );
   }
@@ -452,7 +453,7 @@ const MessagesList = memo(function MessagesList({
   unreadDividerId: string | null;
   unreadDividerFading: boolean;
   onStartEdit?: (id: string) => void;
-  onCancelEdit: () => void;
+  onCancelEdit: (messageId: string) => void;
   onSubmitEdit: (id: string, text: string) => void;
   onRegenerate: () => void;
   onReply?: (message: Message) => void;
@@ -682,17 +683,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
     [bot.id, bot.threadId, bot.name, bot.color, bot.voice, bot.voicePlaybackRate, tts, localVoice, hasMore, bots, mentionPeers, state.config?.profile?.name, focus, showToolCalls, locale, dispatch, onBranch, bubbleStyle, bot.replyStyle, advanced, mayWrite, openedAt, speakerViewer, phone, inTeam, privateChat, shell],
   );
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  useEffect(() => setEditingId(null), [bot.id, bot.threadId]);
-  const startEdit = useCallback((id: string) => setEditingId(id), []);
-  const cancelEdit = useCallback(() => setEditingId(null), []);
-  const submitEdit = useCallback(
-    (messageId: string, text: string) => {
-      setEditingId(null); // closes the editor first — a double Enter can't fork twice
-      dispatch({ type: "editMessage", botId: bot.id, threadId: bot.threadId, messageId, text });
-    },
-    [bot.id, bot.threadId, dispatch],
-  );
+  const { editingId, startEdit, cancelEdit, submitEdit } = useMessageEdit(bot.id, bot.threadId, dispatch);
   const { answered: lastUserMessage, typed: lastTypedMessage } = useMemo(() => lastRequests(messages), [messages]);
   const lastTypedMessageHasAttachments = useMemo(() => {
     if (!lastTypedMessage?.text) return false;
@@ -979,7 +970,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
         onConsumeReply={consumeReply}
         onRestoreReply={restoreReply}
         onEditLast={lastTypedMessage && !lastTypedMessageHasAttachments && !bot.busy && !lastTypedMessage.id.startsWith("optimistic-")
-          ? () => setEditingId(lastTypedMessage.id)
+          ? () => startEdit(lastTypedMessage.id)
           : undefined}
       />
       )}

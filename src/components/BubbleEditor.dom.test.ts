@@ -30,7 +30,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const draw = () => act(async () => root.render(createElement("div", null,
-  createElement(BubbleEditor, { initial: "Book it", onCancel, onSubmit }), createElement("div", { "data-tour": "composer" }, createElement("textarea")))));
+  createElement(BubbleEditor, { threadId: "t1", messageId: "m1", initial: "Book it", onCancel, onSubmit }), createElement("div", { "data-tour": "composer" }, createElement("textarea")))));
 
 it("names its field and gives the focus to the composer when the edit is over", async () => {
   await draw();

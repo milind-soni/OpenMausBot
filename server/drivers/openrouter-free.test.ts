@@ -7,7 +7,7 @@ import type { MemoryModelRun } from "../../shared/memory-model.ts";
 import { engineFailureKind } from "./engine-errors.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
 import {
-  FREE_MODEL_PREFERENCE, OPENROUTER_FAILURES, freeDefault, freeLabel, freeToolModels, openRouterFailure,
+  FREE_MODEL_PREFERENCE, OPENROUTER_FAILURES, freeDefault, freeLabel, freeMinuteLeft, freeToolModels, openRouterFailure,
   type OpenRouterModelRow,
 } from "./openrouter-free.ts";
 import { classifyError } from "./retry.ts";
@@ -20,6 +20,30 @@ const FREE_TOOL_IDS = CATALOG
   .map((row) => row.id);
 const PREFERRED = "nvidia/nemotron-3-super-120b-a12b:free";
 const OPENROUTER = "https://openrouter.ai/api/v1";
+
+describe("the minute of OpenRouter's free models", () => {
+  // Another year than this computer's: only the reply's own clock counts.
+  const sent = Date.parse("2031-05-04T10:00:20Z");
+  const left = (reset: string | undefined, date = new Date(sent).toUTCString(), status = 429) =>
+    freeMinuteLeft(status, new Headers({ ...(date ? { date } : {}), ...(reset ? { "x-ratelimit-reset": reset } : {}) }));
+
+  it("lasts from the reply's own time to the reset it names", () => {
+    expect(left(String(sent + 40_000))).toBe(40_000);
+    expect(left(String(sent + 60_000))).toBe(60_000);
+  });
+
+  it.each([
+    ["a day's limit", String(sent + 9 * 3_600_000)], ["just over a minute", String(sent + 60_001)], ["a reset in the past", String(sent - 5_000)],
+    ["seconds since 1970", String((sent + 40_000) / 1_000)], ["a number of seconds", "40"], ["a duration", "6m0s"], ["a date", "2031-05-04T10:01:00Z"],
+    ["words", "soon"], ["nothing", undefined],
+  ])("is not read from %s", (_what, reset) => expect(left(reset)).toBeUndefined());
+
+  it("is not read from a reply without a usable time, or from another refusal", () => {
+    expect(left(String(sent + 40_000), "")).toBeUndefined();
+    expect(left(String(sent + 40_000), "yesterday")).toBeUndefined();
+    expect(left(String(sent + 40_000), undefined, 503)).toBeUndefined();
+  });
+});
 
 let keys = 0;
 const fixtureKey = () => `sk-or-v1-fixture-${++keys}-0123456789abcdef`;

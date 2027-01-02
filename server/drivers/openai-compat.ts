@@ -527,6 +527,7 @@ export const OpenAICompatDriver: ProviderDriver<OpenAICompatConfig> = {
       billing: servesLocalModel(config) ? "local" : "metered",
       includeUsageInCompleted: true,
       retryScale: Number(process.env.FAKE_OPENAI_COMPAT_RETRY_SCALE ?? "1"),
+      retriesAfterSilence: true,
       nativeLog: {
         source: "openai-compat.chat.completions",
         outgoing: (_turn, messages, model, tools) => ({

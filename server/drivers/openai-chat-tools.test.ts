@@ -133,6 +133,7 @@ afterEach(async () => {
   mountSettled.servers.clear();
   mountSettled.gates = undefined;
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+  vi.unstubAllEnvs();
 });
 
 async function fixture(script: Script, provider: Provider = "openai-compat", apiKey = API_KEY_CANARY) {
@@ -1556,6 +1557,50 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
   });
 
+  it.each<Provider>(["cerebras", "minimax", ...Object.keys(KEYED_DRIVERS) as Array<keyof typeof KEYED_DRIVERS>])("asks %s again when it is busy for a moment", async (provider) => {
+    const f = await fixture((_body, response, round) => {
+      if (round > 1) return answer(response);
+      response.writeHead(429, { "retry-after": "0" });
+      response.end('{"error":{"message":"Rate limit reached"}}');
+    }, provider);
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]).toEqual(f.requests[0]);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason: "rate_limited" })]);
+  });
+
+  it.each<[string, Provider, number, Record<string, string>, unknown]>([
+    ["a limit per day", "groq", 429, { "retry-after": "25920" }, { error: { message: "Rate limit reached for model on tokens per day (TPD). Please try again in 7h12m0s.", code: "rate_limit_exceeded" } }],
+    ["a limit of 0", "mistral", 429, { "x-ratelimit-limit-req-minute": "0" }, { object: "error", message: "Rate limit exceeded", type: "rate_limited", code: "1300", raw_status_code: 429 }],
+    ["no credit", "mistral", 402, {}, { object: "error", message: "Your credit balance is empty.", type: "billing_wallet_depleted", code: "2301", raw_status_code: 402 }],
+    ["no credit", "cerebras", 402, {}, { message: "Payment required.", type: "payment_required_error" }],
+    ["no credit", "minimax", 200, {}, { base_resp: { status_code: 1008, status_msg: "insufficient balance" } }],
+    ["no credit", "modelgo", 402, {}, { error: { code: "billing_insufficient", message: "Insufficient balance" } }],
+    ["no credit", "meta", 402, {}, { error: { message: "Payment required" } }],
+    ["no credit", "greenference", 402, {}, { error: { message: "Payment required", code: "payment_required" } }],
+  ])("sends a request that cannot succeed only once: %s at %s", async (_why, provider, status, headers, body) => {
+    const f = await fixture((_body, response) => {
+      response.writeHead(status, { "content-type": "application/json", ...headers });
+      response.end(JSON.stringify(body));
+    }, provider);
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(1);
+    expect(f.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+  });
+
+  it.each([1002, 1039])("asks MiniMax again after its own code %i for a full minute", async (code) => {
+    const f = await fixture((_body, response, round) => {
+      if (round > 1) return answer(response);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ base_resp: { status_code: code, status_msg: "rate limit" } }));
+    }, "minimax");
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+  });
+
   it("ends the turn once, after three tries, when the service stays down after a step ran", async () => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
@@ -1567,6 +1612,31 @@ describe("structured tool execution boundaries", () => {
     expect(f.requests).toHaveLength(4);
     expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toHaveLength(1);
     expect(f.recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
+  });
+
+  it.each([
+    ["the connection drops", "stream_cut", (response: ServerResponse) => { response.write(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); setTimeout(() => response.destroy(), 50); }],
+    ["the stream ends early", "stream_truncated", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
+    ["the service reports an error", "server_error", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 503, message: "unavailable" } }])],
+    ["the service reports a rate limit", "rate_limited", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 429, message: "Synthetic limit" } }])],
+    ["the service goes silent", "timeout", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.write(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
+  ])("asks for the step again when %s while the model is still thinking", async (_scenario, reason, fail) => {
+    vi.stubEnv("OPENMAUS_OPENAI_COMPAT_IDLE_TIMEOUT_MS", "1000");
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
+      else if (round === 2) fail(response);
+      else answer(response);
+    });
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.effects()).toHaveLength(1);
+    expect(f.requests).toHaveLength(3);
+    expect(f.requests[2]).toEqual(f.requests[1]);
+    const thought = f.recorder.events.findIndex((event) => event.type === "content.delta" && event.streamKind === "reasoning_text");
+    expect(thought).toBeGreaterThan(-1);
+    expect(f.recorder.events.findIndex((event) => event.type === "turn.retrying")).toBeGreaterThan(thought);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason })]);
+    expect(f.recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toHaveLength(1);
   });
 
   it("does not ask again after a step ran when the key is refused or words already streamed", async () => {

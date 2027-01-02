@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BACKOFF_BASE_MS, RETRY_AFTER_MAX_MS, RETRY_MAX_ATTEMPTS, classifyError, computeBackoff, mayResendTurn, providerRetryDelay } from "./retry.ts";
+import { BACKOFF_BASE_MS, NO_TRY_IN_TIME, RETRY_AFTER_MAX_MS, RETRY_MAX_ATTEMPTS, classifyError, computeBackoff, mayResendTurn, providerRetryDelay } from "./retry.ts";
 
 describe("classifyError", () => {
   it.each([
@@ -382,7 +382,22 @@ describe("providerRetryDelay", () => {
   });
 
   it("caps a long wait", () => {
-    expect(providerRetryDelay(429, headers({ "retry-after": "3600" }), now)).toBe(RETRY_AFTER_MAX_MS);
+    expect(providerRetryDelay(429, headers({ "retry-after": "90" }), now)).toBe(RETRY_AFTER_MAX_MS);
+  });
+
+  it("names a 429 that no try can get past", () => {
+    expect(providerRetryDelay(429, headers({ "retry-after": "120" }), now)).toBe(RETRY_AFTER_MAX_MS);
+    expect(providerRetryDelay(429, headers({ "retry-after": "121" }), now)).toBe(NO_TRY_IN_TIME);
+    expect(providerRetryDelay(429, headers({ "retry-after-ms": "120000" }), now)).toBe(RETRY_AFTER_MAX_MS);
+    expect(providerRetryDelay(429, headers({ "retry-after-ms": "121000" }), now)).toBe(NO_TRY_IN_TIME);
+    expect(providerRetryDelay(429, headers({ "retry-after-ms": "1500", "retry-after": "121" }), now)).toBe(1_500);
+    expect(providerRetryDelay(429, headers({ "x-ratelimit-limit-req-minute": "0" }), now)).toBe(NO_TRY_IN_TIME);
+    expect(providerRetryDelay(429, headers({ "x-ratelimit-limit-req-minute": "60" }), now)).toBeUndefined();
+  });
+
+  it("still tries after a long wait that is only an estimate or depends on this computer's clock", () => {
+    expect(providerRetryDelay(503, headers({ "retry-after": "3600" }), now)).toBe(RETRY_AFTER_MAX_MS);
+    expect(providerRetryDelay(429, headers({ "retry-after": "Tue, 15 Dec 2026 18:00:00 GMT" }), now)).toBe(RETRY_AFTER_MAX_MS);
   });
 
   it("leaves the schedule alone without a usable header or for another status", () => {

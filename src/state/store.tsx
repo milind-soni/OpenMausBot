@@ -653,7 +653,7 @@ export type Action =
   | { type: "steerQueued"; botId: string; queueId: string; threadId?: string; onError?: () => void; onSettled?: () => void }
   | { type: "cancelGroupQueued"; groupId: string; threadId: string; queueId: string; onCancelled?: () => void }
   | { type: "steerGroupQueued"; groupId: string; queueId: string; threadId?: string; force?: boolean; onError?: () => void; onSettled?: () => void }
-  | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string; advancedRetry?: true; /** Redo this step: its files go back first (server/routes/put-back-files.ts). */ redoTurnId?: string }
+  | { type: "editMessage"; botId: string; messageId: string; text: string; threadId?: string; sendId?: string; advancedRetry?: true; /** Redo this step: its files go back first (server/routes/put-back-files.ts). */ redoTurnId?: string; onFailed?: () => void }
   | { type: "switchBranch"; botId: string; messageId: string; threadId?: string }
   | { type: "threadActive"; threadId: string; activeLeafId: string }
   | { type: "loadOlderMessages"; threadId: string } | { type: "trimHeldMessages"; threadId: string; keepFromId?: string }
@@ -2324,7 +2324,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               if (threadId) {
                 rawDispatch({ type: "optimisticMessageRemoved", threadId, sendId, restoreLeafId: leafBeforeEdit });
               }
-              showError(error);
+              showError(error); action.onFailed?.();
             });
           break;
         }
