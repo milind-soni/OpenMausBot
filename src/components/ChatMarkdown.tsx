@@ -36,7 +36,7 @@ import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
-import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat";
+import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId, placeId, placeKeyOf } from "../../shared/place-ids";
 
 import { mermaidCache, rememberDiagram } from "./diagram-cache";
 export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
@@ -722,7 +722,9 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   if (address || looksLikeThreadRefUrl(href)) return <span className="break-words">{children}</span>;
   const chatId = /^\/chat\/([\w-]+)$/.exec(href)?.[1];
   if (chatId) {
-    const matches = threads.filter((thread) => thread.threadId === chatId);
+    const key = placeKeyOf(message?.threadId ?? "") ?? placeKeyOf(currentBotId ?? "");
+    const targetId = key ? placeId(chatId, key) : chatId;
+    const matches = threads.filter((thread) => thread.threadId === targetId);
     if (matches.length === 1) return <ThreadLink target={matches[0]} ambiguous={false}>{children}</ThreadLink>;
   }
   const localPath = localFilePath(href);
