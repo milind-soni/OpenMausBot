@@ -90,7 +90,7 @@ import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { discardParkedFiles, landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts"; import { createChiefReviews, decideReviewVisibility, isPrivateChiefResult, parkChiefFile, unclaimedReviewCards, visibleFinishedReply, type ChiefReview } from "./host/chief-review.ts";
 import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
-import { liveDenialMessage, oneAnswerPerRequest, runtimeRequestCardFields } from "./request-card.ts";
+import { liveDenialMessage, oneAnswerPerRequest, runtimeRequestCardFields, type AnswerRequestOutcome } from "./request-card.ts";
 import { createCardAnswering } from "./card-answering.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { atLeast } from "../shared/bot-access.ts";
@@ -266,7 +266,7 @@ import {
   directSendKey, sendFingerprint,
   SendSequencer,
 } from "./send-idempotency.ts";
-import { EventBus } from "./harness/bus.ts"; import { formatCompletedReply, publicReplyEvent, wantsJsonOnly } from "./harness/public-reply.ts";
+import { EventBus } from "./harness/bus.ts"; import { nativeAssistantText, requestForPolicy, requestWithNativeCommand, safeGoalReply } from "./harness/event-redaction.ts"; import { formatCompletedReply, publicReplyEvent, wantsJsonOnly } from "./harness/public-reply.ts"; import { createQuestionAnswerMap } from "./harness/question-answer-map.ts";
 import { watchSelectedModelVariants } from "./model-variant-discovery.ts"; import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
 import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
@@ -1484,7 +1484,9 @@ utilityParentPort?.on("message", (event) => {
 
 const burgerDesk = createBurgerDesk({ enabled: () => skillBurgerEnabled(cfg), replayToken: (token) => { const turn = internalCapabilities.get(token); return turn?.kind === "computer" ? mintInternalCapability({ ...turn, replay: true }, { perTurn: true }) : null; } }); const savedSteps = createSavedSteps({ desk: burgerDesk, enabled: () => savedStepsEnabled(cfg), bot: (id) => store.bot(id), publish: (event) => bus.publish(event), engines: { get: (threadId) => runningTurnEngines.get(threadId), set: (threadId, engine) => { runningTurnEngines.set(threadId, engine); } }, stopped: (threadId) => directRequestOwners.get(threadId)?.stopped === true, generation: (threadId) => directTurnGenerationByThread.get(threadId), patchMessage: (threadId, messageId, patch) => { store.patchMessage(threadId, messageId, patch); }, withholdHandoff: (threadId) => handoffs.withhold(threadId), contextChanged: (botId, threadId) => { const owner = store.bot(botId); if (owner) markTaskContextExternallyUpdated(owner, threadId); } });
 const quickFallback = new QuickModelFallback({ file: join(DATA_DIR, "refused-quick-models.json"), publish: (event) => { if (!savedSteps.dispatch.take(event)) bus.publish(event); }, stopped: (threadId) => directRequestOwners.get(threadId)?.stopped === true });
-const bus = new EventBus(undefined, (event) => quickFallback.take(event) || savedSteps.dispatch.take(event));
+const groupSpeakers = new Map<string, RoomSpeaker>();
+const bus = new EventBus(undefined, (event) => quickFallback.take(event) || savedSteps.dispatch.take(event), undefined,
+  (threadId) => groupSpeakers.get(threadId)?.botId ?? store.botByThread(threadId)?.id);
 bus.attach(registry.instances()); bus.subscribe((event) => savedSteps.observe(event));
 let companyRuntimeReady!: () => void;
 const companyRuntimeStarted = new Promise<void>(resolve => { companyRuntimeReady = resolve; });
@@ -3436,7 +3438,6 @@ type GroupTurnOperation = {
 // Wider than busyBotId (setup and queued responders too), so polling clients never mistake a handoff for completion.
 const groupTurnOperations = new Map<string, Set<GroupTurnOperation>>();
 const roomReplyJournal = createRoomReplyJournal();
-const groupSpeakers = new Map<string, RoomSpeaker>();
 const roomSetupEngines = createRoomSetupEngines();
 const roomSpeakers = createRoomSpeakers({
   speakers: groupSpeakers, operations: groupTurnOperations, group: (id) => store.group(id), groupTasks: (id) => store.groupTasks(id), groupByThread: (threadId) => store.groupByThread(threadId),
@@ -4623,6 +4624,7 @@ const askMessageByRequest = new Map<string, string>();
 const unansweredApprovals = new UnansweredApprovals(); const approvalAsk = (botId: string | undefined, threadId: string, turnId: string | undefined): { approvalAsk?: string } => { const asked = botId ? unansweredApprovals.ask(threadId, turnId, store.bot(botId)?.name ?? "A teammate", threadLanguage(threadId)) : undefined; return asked ? { approvalAsk: asked } : {}; };
 // Only native, live permission metadata becomes a remembered grant, never an imported transcript or display summary.
 const pendingCommandRules = new Map<string, { botId: string; candidate: CommandAllowlistCandidate }>();
+const pendingQuestionAnswers = createQuestionAnswerMap();
 const turnAllows = new TurnAllowStore();
 
 const commandRememberRefusal = (auth: RequestAuth, threadId: string, requestId: string, behavior: string) => rememberCommandRefusal(canManageCommandAllowlist(auth), pendingCommandRules.has(`${threadId}:${requestId}`), behavior);
@@ -4633,13 +4635,15 @@ async function answerRequestNow(
   threadId: string, instanceId: string, requestId: string, behavior: "allow" | "deny" | "answer",
   message?: string, decidedFor?: { id: string; name: string }, always?: boolean, rememberCommand?: boolean, allowTurn?: boolean,
   notificationMessageId?: string,
-): Promise<RequestOutcome> {
+): Promise<AnswerRequestOutcome> {
   // Snapshot the card BEFORE delivering: delivery synchronously consumes the askMessageByRequest entry.
   const thread = store.messagesFor(threadId); const cardMessageId = askMessageByRequest.get(`${threadId}:${requestId}`);
   const cardMessage = notificationMessageId !== undefined
     ? liveDenialMessage(thread, cardMessageId, requestId, notificationMessageId, behavior)
     : cardMessageId ? thread.find((m) => m.id === cardMessageId) : thread.find((m) => m.card?.requestId === requestId);
   if (notificationMessageId !== undefined && !cardMessage) return "unavailable";
+  const translated = behavior === "answer" && message !== undefined ? pendingQuestionAnswers.translate(threadId, requestId, message) : message;
+  if (translated === null) return "ambiguous";
   const card = cardMessage?.card;
   const pendingTurnAllow = turnAllows.consumePending(threadId, requestId);
   const remembered = rememberCommand ? pendingCommandRules.get(`${threadId}:${requestId}`) : undefined;
@@ -4648,7 +4652,7 @@ async function answerRequestNow(
   let outcome: RequestOutcome = "unavailable";
   if (instance) {
     // Only a card that offered "Allow for this session" can keep one: never a guest's turn, a sandbox widening or the person's own computer.
-    try { outcome = await instance.adapter.respondToRequest(threadId, requestId, { behavior, message, always: always && behavior === "allow" && card?.allowSession === true }); }
+    try { outcome = await instance.adapter.respondToRequest(threadId, requestId, { behavior, message: translated, always: always && behavior === "allow" && card?.allowSession === true }); }
     catch { outcome = "unavailable"; }
   }
   turnAllows.grantIfAllowed(pendingTurnAllow, allowTurn, outcome, behavior, card?.allowTurn);
@@ -4693,7 +4697,7 @@ async function answerRequestNow(
     }
     const asker = store.botByThread(threadId)?.id ?? groupSpeakers.get(threadId)?.botId;
     if (asker && !persistentQuestion) turnRequestSettled(store, asker, threadId, requestId); // no card is left to answer
-    if (messageId) askMessageByRequest.delete(`${threadId}:${requestId}`);
+    if (messageId) { askMessageByRequest.delete(`${threadId}:${requestId}`); pendingQuestionAnswers.delete(threadId, requestId); }
     if (!persistentQuestion && !existing?.card?.answered) store.appendMessage(threadId, {
       role: "bot",
       kind: "activity",
@@ -4756,7 +4760,7 @@ async function respondToCard(input: {
 }
 
 function closeOpenApprovals(threadId: string, keepSkillBatches = false): void {
-  for (const key of pendingCommandRules.keys()) if (key.startsWith(`${threadId}:`)) pendingCommandRules.delete(key);
+  for (const key of pendingCommandRules.keys()) if (key.startsWith(`${threadId}:`)) pendingCommandRules.delete(key); pendingQuestionAnswers.clearThread(threadId);
   cancelYourComputerAsks(threadId); computerAsks?.asks.cancel(threadId); moveAsks?.cancel(threadId);
   for (const message of store.messagesFor(threadId)) {
     const card = message.card;
@@ -6091,7 +6095,7 @@ bus.subscribe((event: RuntimeEvent) => {
   // Its artifacts are private too; never leak one into the public room.
   if ((goalCoordinatorTurn || ambiguousCoordinatorText) && isReplyOutput(event)) {
     if (goalCoordinatorTurn?.discard) return;
-    if (goalCoordinatorTurn && event.type === "item.completed" && event.itemType === "assistant_text") goalCoordinatorTurn.assistantItems.push(event.text);
+    if (goalCoordinatorTurn && event.type === "item.completed" && event.itemType === "assistant_text") { goalCoordinatorTurn.assistantItems.push(event.text); goalCoordinatorTurn.nativeAssistantItems?.push(nativeAssistantText(event)); }
     return heldOutput.arrived(event);
   }
   const coordinatorVisibleText = goalCoordinatorTurn && !goalCoordinatorTurn.discard && event.type === "turn.completed"
@@ -6113,8 +6117,7 @@ bus.subscribe((event: RuntimeEvent) => {
   }
   const privateImageEvent = event.type === "item.completed" && event.itemType === "assistant_image";
   if (!privateImageEvent) {
-    // Exact executable input is internal; the bus's persistence redactor does not scrub the live event.
-    const publicEvent = event.type === "request.opened" ? { ...event, command: undefined, commandLine: undefined, reads: undefined } : publicReplyEvent(event, groupSpeakers.get(event.threadId)?.botId, eventBotId);
+    const publicEvent = publicReplyEvent(event, roomSpeaker?.botId, eventBotId);
     broadcast({ kind: "runtime", event: publicEvent });
   }
   if (event.type === "turn.completed") { const note = runComputers.turnEnded(event.threadId, event.ok); if (note) store.appendMessage(event.threadId, { role: "bot", kind: "activity", tool: { name: `recovery: ${note}`, ok: true } }); } const routineRun = privateImageEvent ? null : (routines?.handleRuntimeEvent(withHeldReason(event), groupSpeakers.get(event.threadId)?.botId) ?? null);
@@ -6244,14 +6247,15 @@ bus.subscribe((event: RuntimeEvent) => {
       // No command the owner saved answers for a guest-driven turn.
       const guestDriven = cloudGuestDriven(event.threadId) || botApiThread(event.threadId), linkHeld = linkLimits.held(event.threadId); // work from the far side: its own capped level, no saved grant, never a card
       const ownApprovalMode = (who: BotRecord) => liveApprovalMode(who, event.threadId, isInternalTurn(event.threadId));
-      const effectiveApprovalMode = !asker || guestDriven ? "ask" : linkHeld ? linkHeld.level(ownApprovalMode(asker), event.tool)
+      const policy = requestForPolicy(event);
+      const effectiveApprovalMode = !asker || guestDriven ? "ask" : linkHeld ? linkHeld.level(ownApprovalMode(asker), policy.tool)
         : group && speaker?.botId === asker.id ? roomTurnLevels.forRequest(event.threadId, asker.id, () => ownApprovalMode(asker))
           : ownApprovalMode(asker);
-      const notAsked = !permission && asker && event.requestId ? questionRouting.notAsked({ botId: asker.id, threadId: event.threadId, level: effectiveApprovalMode, question: event.summary, asks: event.questions, choices: event.choices, tool: event.tool, declinable: event.declinable, requiresExplicitApproval: event.requiresExplicitApproval }) : undefined;
+      const notAsked = !permission && asker && event.requestId ? questionRouting.notAsked({ botId: asker.id, threadId: event.threadId, level: effectiveApprovalMode, question: policy.summary, asks: policy.questions, choices: policy.choices, tool: policy.tool, declinable: event.declinable, requiresExplicitApproval: event.requiresExplicitApproval }) : undefined;
       if (notAsked !== undefined && asker && event.requestId) { void answerRequest(event.threadId, event.providerInstanceId ?? asker.modelSelection.instanceId, event.requestId, "answer", notAsked); const decider = effectiveApprovalMode === "full" ? undefined : questionRouting.decider(asker.id, event.threadId); if (effectiveApprovalMode === "full" || decider) pushMessage({ role: "bot", kind: "activity", tool: { name: decider ? serverLine(threadLanguage(event.threadId), "server.questions.toRequester", { name: decider, question: event.summary.slice(0, 160) }) : serverLine(threadLanguage(event.threadId), "server.questions.notAsked", { question: event.summary.slice(0, 160) }), ok: true } }); break; }
       // Shell descriptors are distinct from computer/MCP permissions: a local desktop must not disable an exact shell grant.
-      const command = permission && asker && event.requestId && !event.requiresExplicitApproval && event.command && !guestDriven && !linkHeld
-        ? commandAllowlistCandidate({ ...event.command, providerInstanceId: event.providerInstanceId ?? asker.modelSelection.instanceId })
+      const command = permission && asker && event.requestId && !event.requiresExplicitApproval && policy.command && !guestDriven && !linkHeld
+        ? commandAllowlistCandidate({ ...policy.command, providerInstanceId: event.providerInstanceId ?? asker.modelSelection.instanceId })
         : null;
       // Bound to provider and server config, so a switch or edit invalidates the grant; a built-in bridge is named, never its turn token, and a local-computer ask is never remembered.
       const providerInstanceId = asker ? event.providerInstanceId ?? asker.modelSelection.instanceId : "";
@@ -6259,16 +6263,16 @@ bus.subscribe((event: RuntimeEvent) => {
       // A shorter MCP server prefix must never claim a tool from a mount removed mid-turn.
       const mountedNow = permission && asker ? turnMountedMcp.resolve(event.threadId, [...mcpServersHost.given(asker), ...lentMcp.given(asker)]) : undefined;
       const providerTool = permission && asker && event.requestId && !event.requiresExplicitApproval && !guestDriven && !linkHeld && event.approvalScope !== "local-computer"
-        ? providerRequestTool(event.tool, event.summary, Object.fromEntries((mountedNow ?? []).map((name) => [name, null])), event.mcpTool)
+        ? providerRequestTool(policy.tool, policy.summary, Object.fromEntries((mountedNow ?? []).map((name) => [name, null])), event.mcpTool)
         : null;
       const configuredMcp = providerTool && asker ? providerToolConfig(providerTool.server, engineMcp, event.provider) : undefined;
       const toolAllowKey = configuredMcp === undefined ? null : providerResolvedToolAllowKey(providerInstanceId, providerTool, configuredMcp);
-      const turnAllowKey = turnAllowKeyForRequest(event, liveTurnId, permission, Boolean(asker), providerInstanceId, toolAllowKey, guestDriven, Boolean(linkHeld));
+      const turnAllowKey = turnAllowKeyForRequest(policy, liveTurnId, permission, Boolean(asker), providerInstanceId, toolAllowKey, guestDriven, Boolean(linkHeld));
       const verdict = permission && asker && event.requestId
-        ? heldAtSafetyFloor(event, autoVerdict(effectiveApprovalMode, event.tool, {
+        ? heldAtSafetyFloor(policy, autoVerdict(effectiveApprovalMode, policy.tool, {
           requiresExplicitApproval: event.requiresExplicitApproval,
           commandAllowed: Boolean(command && commandAllowlist.matches(asker.id, command)),
-          summary: event.summary, resolvedMcpTool: providerTool?.tool, resolvedMcpServer: providerTool?.server, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), turnAllowed: Boolean(turnAllowKey && liveTurnId && turnAllows.allows(event.threadId, liveTurnId, turnAllowKey)), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, event, !event.reads?.length && !event.command ? undefined : carriedUploads(conversationAttachments(store.messagesFor(event.threadId)).map((file) => file.path), ATTACHMENTS_DIR, [boxUploadsDir(DATA_DIR, asker.id, event.threadId)])), // never in a guest's turn: the folder holds its owner's memory
+          summary: policy.summary, resolvedMcpTool: providerTool?.tool, resolvedMcpServer: providerTool?.server, toolAllowed: savedToolGrant(toolAllowKey, asker.alwaysAllow, store.bot(asker.id)?.alwaysAllow), turnAllowed: Boolean(turnAllowKey && liveTurnId && turnAllows.allows(event.threadId, liveTurnId, turnAllowKey)), ownFilesRead: !guestDriven && !linkHeld && readsOwnFiles(DATA_DIR, asker.id, policy, !policy.reads?.length && !policy.command ? undefined : carriedUploads(conversationAttachments(store.messagesFor(event.threadId)).map((file) => file.path), ATTACHMENTS_DIR, [boxUploadsDir(DATA_DIR, asker.id, event.threadId)])), // never in a guest's turn: the folder holds its owner's memory
         }))
         : null;
       // Claude accepts --permission-mode auto for any model but silently starts in Manual where auto is unavailable (Haiku 4.5, Sonnet 4.5, an org that disabled it).
@@ -6303,7 +6307,7 @@ bus.subscribe((event: RuntimeEvent) => {
           (sourceSpeaker !== undefined && groupSpeakers.get(event.threadId) === sourceSpeaker)
         );
         // Security: a never-list command is denied in place of any automatic allow.
-        if (denyAtSafetyFloor({ event, requestId, bot: asker, adapter: instance?.adapter, isCurrent, say: pushMessage,
+        if (denyAtSafetyFloor({ event: requestWithNativeCommand(event), requestId, bot: asker, adapter: instance?.adapter, isCurrent, say: pushMessage,
           release: () => watchdog.requestSettled(event.threadId, requestId) })) break;
         // The chip is written only AFTER the provider takes the answer.
         void (async () => {
@@ -6350,13 +6354,13 @@ bus.subscribe((event: RuntimeEvent) => {
                 : "Your bot has a question",
           ...runtimeRequestCardFields(event, {
             permission, guestDriven, commandAllowlist: command ?? undefined, allowKey: toolAllowKey ?? undefined, allowTurn: Boolean(turnAllowKey && liveTurnId) || undefined,
-            asksAPerson: permission ? asksAPerson(event.tool, event.summary, providerTool?.tool) : undefined,
+            asksAPerson: permission ? asksAPerson(policy.tool, policy.summary, providerTool?.tool) : undefined,
             held: recordHeldReason(event.threadId, event.requestId, approvalHeldReason(heldContext) ?? (permission && guestDriven && routineRun ? confinedWhy(event.threadId) : undefined)),
             heldCode: approvalHeldNote(heldContext),
           }),
         },
       });
-      if (event.requestId) { askMessageByRequest.set(`${event.threadId}:${event.requestId}`, message.id); if (!permission && asker) askCards.askedAgain(event.threadId, event.requestId, asker.id); }
+      if (event.requestId) { askMessageByRequest.set(`${event.threadId}:${event.requestId}`, message.id); if (!permission) { pendingQuestionAnswers.record(event.threadId, event.requestId, event, policy); if (asker) askCards.askedAgain(event.threadId, event.requestId, asker.id); } }
       if (command && asker && event.requestId) pendingCommandRules.set(`${event.threadId}:${event.requestId}`, { botId: asker.id, candidate: command });
       if (turnAllowKey && liveTurnId && event.requestId) turnAllows.stagePending(event.threadId, event.requestId, liveTurnId, turnAllowKey);
       appendDecision(DATA_DIR, {
@@ -6391,7 +6395,7 @@ bus.subscribe((event: RuntimeEvent) => {
       break;
     }
     case "request.resolved": {
-      if (event.requestId) pendingCommandRules.delete(`${event.threadId}:${event.requestId}`);
+      if (event.requestId) { pendingCommandRules.delete(`${event.threadId}:${event.requestId}`); pendingQuestionAnswers.delete(event.threadId, event.requestId); }
       if (event.requestId) askCards.settleWaitingOnPersonChips(event.threadId, event);
       const waiting = bot ?? (speaker ? store.bot(speaker.botId) : undefined);
       if (waiting) turnRequestSettled(store, waiting.id, event.threadId, event.requestId ?? "");
@@ -6808,7 +6812,7 @@ const repeats = createUnattendedTurns({
     await interruptDirectThread(bot.id, threadId, cause);
   },
 });
-bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) repeats.onEvent(event); });
+bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) repeats.onEvent(event.type === "request.opened" ? requestWithNativeCommand(event) : event); });
 const personFirst = createPersonFirst({ firstMs: Number(process.env.OMB_PERSON_FIRST_MS) || undefined, waiting: (threadId) => watchdog.waiting(threadId) || activeRoutineRunForThread(threadId) !== null,
   stop: async (threadId, line) => { const bot = store.botByThread(threadId); if (!bot) return; store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: line, ok: true } }); turnStops.stopping(threadId, liveTurnByThread.get(threadId), line); await interruptDirectThread(bot.id, threadId, line); } });
 bus.subscribe((event: RuntimeEvent) => { if (!shouldIgnoreProviderEvent(event)) { personFirst.onEvent(event); teamFilesHost.onEvent(event); } }); const runOwners = createRunOwners({ shared: (threadId) => CLOUD_TEAM !== null && audienceMember(teamHost.audienceOf(threadId)) === null, directRequest: (threadId) => directRequestOwners.get(threadId), roomRequestMessageId: (threadId) => [...(groupTurnOperations.get(store.groupByThread(threadId)?.id ?? "") ?? [])].find((operation) => operation.threadId === threadId && !operation.cancelled && operation.requestMessageId)?.requestMessageId, isRoom: (threadId) => Boolean(store.groupByThread(threadId)), messages: (threadId) => store.messagesFor(threadId), personName: (person) => teamHost.personName(person), language: threadLanguage }), runActor = (auth: RequestAuth) => runActorOf(auth, actorKey);
@@ -9870,7 +9874,7 @@ async function runClaimedGroupMemberTurn(
   }
   // Claim the skill share only once this turn dispatches, so a failed, held or cancelled first responder does not consume it.
   if (roomSkills.claims) takeRoomSkills(skillAuthoringClaim, hop, bot.id, true);
-  const turnTexts: string[] = [];
+  const turnTexts: string[] = [], goalNativeTexts: string[] = [];
   let turnCompletedOk = false;
   let turnCompleted: Extract<RuntimeEvent, { type: "turn.completed" }> | undefined, oneTimeInputTaken = false;
   let providerTurnId: string | undefined;
@@ -9935,7 +9939,7 @@ async function runClaimedGroupMemberTurn(
       if (e.threadId !== threadId) return;
       if (providerTurnId && e.turnId && e.turnId !== providerTurnId) return;
       deadline.observe(e);
-      if (e.type === "item.completed" && e.itemType === "assistant_text" && workflows.allowOutput(threadId)) turnTexts.push(e.text);
+      if (e.type === "item.completed" && e.itemType === "assistant_text" && workflows.allowOutput(threadId)) { turnTexts.push(e.text); if (orchestration) goalNativeTexts.push(nativeAssistantText(e)); }
       else if (e.type === "turn.completed") {
         turnCompletedOk = e.ok; turnCompleted = e;
         const end = roomTurnEnd(e, Boolean(orchestration), roomClaimFailure);
@@ -10043,7 +10047,7 @@ async function runClaimedGroupMemberTurn(
   if (!retainRoomVmLease) releaseRoomVmLease();
   roomOutcome = outcome;
   roomReply = unansweredApprovals.annotate(threadId, providerTurnId,
-    (orchestration ? turnTexts.map((text) => `\n${text}`).join("") : replyText).trim(), outcome === "settled");
+    (orchestration ? safeGoalReply(goalNativeTexts.map((text) => `\n${text}`).join(""), turnTexts.map((text) => `\n${text}`).join(""), bot.id) : replyText).trim(), outcome === "settled");
   if (orchestration) {
     orchestration.result.replyText = roomReply; Object.assign(orchestration.result, approvalAsk(bot.id, threadId, providerTurnId));
     orchestration.result.outcome = outcome;

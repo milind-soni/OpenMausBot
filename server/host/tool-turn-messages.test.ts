@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { HELD_SECRET_MASK, addHeldSecretScrubber } from "../redact.ts";
+import { redactRuntimeEvent } from "../harness/event-redaction.ts";
+import { HELD_SECRET_MASK, addHeldSecretScrubber, addHeldWordScrubber } from "../redact.ts";
 import { applyToolItemUpdate, createToolTurnMessages, patchToolActivity, startToolActivity, type ToolActivityHost } from "./tool-turn-messages.ts";
 
 it("retires only the associations owned by the ended turn or detached engine", () => {
@@ -142,4 +143,50 @@ it("preserves canonical tool identity for completion handling while upgrading ge
   startToolActivity(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "tool" }, "turn-1", "bot-1", push);
   applyToolItemUpdate(host, { threadId: "t1", itemId: "g1", itemType: "tool", title: "mcp__computer__screenshot" }, "turn-1", "bot-1");
   expect(turnMessages.takeEntry("t1", "turn-1", "g1")).toEqual({ messageId: "m-2", toolName: "mcp__computer__screenshot" });
+});
+
+it("keeps display tool titles redacted while retaining the native tool identity for internal classification", () => {
+  const remove = addHeldWordScrubber((text) => text.replaceAll("click", HELD_SECRET_MASK));
+  try {
+    const turnMessages = createToolTurnMessages();
+    const rows: Array<{ id: string; tool?: Parameters<typeof patchToolActivity>[0] }> = [];
+    const seenWhose: string[] = [];
+    const host: ToolActivityHost = {
+      turnMessages,
+      messagesFor: () => rows,
+      patchMessage: (_t, id, patch) => {
+        const hit = rows.find((r) => r.id === id);
+        if (hit) hit.tool = patch.tool;
+      },
+      bridgedTitle: (_t, title) => title,
+      narrate: (name) => `running ${name}`,
+      scrub: (text) => text,
+      whose: (_t, name) => { seenWhose.push(name); return {}; },
+    };
+    const push = (m: { tool: Parameters<typeof patchToolActivity>[0] }) => {
+      const msg = { id: `m-${rows.length + 1}`, tool: m.tool };
+      rows.push(msg);
+      return msg;
+    };
+    const started = redactRuntimeEvent({
+      eventId: "e-click",
+      provider: "fake",
+      threadId: "t1",
+      createdAt: "2027-01-01T00:00:00.000Z",
+      type: "item.started",
+      itemType: "tool",
+      itemId: "c-click",
+      title: "mcp__computer__click",
+    });
+    if (started.type !== "item.started") throw new Error("expected item.started");
+    startToolActivity(host, started, "turn-1", "bot-1", push);
+    expect(rows[0]?.tool?.name).toBe(`mcp__computer__${HELD_SECRET_MASK}`);
+    expect(seenWhose).toEqual(["mcp__computer__click"]);
+    expect(turnMessages.takeEntry("t1", "turn-1", "c-click")).toEqual({
+      messageId: "m-1",
+      toolName: "mcp__computer__click",
+    });
+  } finally {
+    remove();
+  }
 });

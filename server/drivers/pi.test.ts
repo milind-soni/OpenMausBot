@@ -5,6 +5,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { MAX_QUESTION_TEXT } from "../../shared/ask-question.ts";
+import { COMMAND_SUMMARY_MAX } from "../tool-summary.ts";
+import { mask } from "../redact.ts";
 import { DATA_DIR, ensureDirs, NATIVE_DIR } from "../config.ts";
 import { flushNativeLog } from "./native.ts";
 import type { ProviderInstance, RuntimeEvent } from "../contracts.ts";
@@ -1372,6 +1375,18 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-select", value: "Green" });
   });
 
+  it.each([["confirm", COMMAND_SUMMARY_MAX], ["input", MAX_QUESTION_TEXT]] as const)("masks credentials before shortening a %s title", async (method, limit) => {
+    const secret = "sk-" + "x".repeat(32);
+    const prefix = "q".repeat(limit - 11) + " ";
+    await create("question-input", { FAKE_PI_ASK_METHOD: method, FAKE_PI_ASK_TITLE: prefix + secret });
+    const threadId = "t-pi-masked";
+    await instance.adapter.sendTurn({ threadId, botId: "bot-pi", text: "go" });
+    const opened = await recorder.until(e => e.type === "request.opened");
+    await instance.adapter.respondToRequest(threadId, opened.requestId!, { behavior: "deny" });
+    await recorder.until(e => e.type === "turn.completed");
+    expect(opened).toMatchObject({ summary: (prefix + mask(secret)).slice(0, limit) });
+  });
+
   it("returns typed text verbatim for a free-text input ask", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-input-"));
     const dump = join(dir, "dump.jsonl");
@@ -1392,16 +1407,20 @@ describe("PiDriver turns (fake CLI)", () => {
     expect(rows.find((row) => row.uiResponse)?.uiResponse).toMatchObject({ id: "ask-input", value: "  Toronto  " });
   });
 
-  it.each([false, true])("returns original capped options, refusing ambiguous display labels (%s)", async collision => {
+  it.each(["plain", "collision", "masked"])("returns original capped options, refusing ambiguous display labels (%s)", async scenario => {
     const dir = mkdtempSync(join(tmpdir(), "omb-pi-capped-question-"));
     const dump = join(dir, "dump.jsonl");
-    const label = "  Green ".repeat(30);
+    const collision = scenario === "collision";
+    const prefix = "g".repeat(109) + " ";
+    const label = scenario === "masked" ? prefix + "sk-" + "x".repeat(24) : "  Green ".repeat(30);
+    const displayed = scenario === "masked" ? prefix + "«redacted" : label.trim().slice(0, 120).trim();
     await create("question-select", { FAKE_PI_DUMP: dump,
       FAKE_PI_QUESTION_OPTIONS: JSON.stringify([label, collision ? label + "other" : "Blue"]) });
     await instance.adapter.sendTurn({ threadId: "t-pi-capped", text: "go" });
     const opened = await recorder.until(e => e.type === "request.opened");
+    expect(opened).toMatchObject({ choices: expect.arrayContaining([displayed]) });
     await instance.adapter.respondToRequest("t-pi-capped", (opened as { requestId: string }).requestId, {
-      behavior: "answer", message: `The user answered your questions.\n\nQ: Which color?\nA: ${label.trim().slice(0, 120)}`,
+      behavior: "answer", message: `The user answered your questions.\n\nQ: Which color?\nA: ${displayed}`,
     });
     await recorder.until(e => e.type === "turn.completed");
     const rows = readFileSync(dump, "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));

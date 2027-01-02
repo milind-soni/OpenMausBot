@@ -8,7 +8,7 @@ import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, wr
 import { describeSpawnFailure, spawnCli, killCliTree } from "../procs.ts";
 import { instanceEnvNames } from "../bot-box/env.ts";
 import { deletePromptSplitReceipt, writePromptSplitReceipt } from "./prompt-split.ts";
-import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
+import { COMMAND_SUMMARY_MAX, commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import type {
   DriverCreateInput,
   ModelCatalog,
@@ -385,10 +385,12 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               const isQuestion = isSelect || evt.method === "input";
               const selectOptions: string[] = isSelect && Array.isArray(evt.options)
                 ? evt.options.filter((option): option is string => typeof option === "string") : [];
-              const summary = String(evt.title ?? (isQuestion ? "pi has a question" : "pi wants confirmation")).slice(0, isQuestion ? MAX_QUESTION_TEXT : 200);
+              const labels = selectOptions.map(option => redactSecretsInText(option, turn.botId));
+              const title = String(evt.title ?? (isQuestion ? "pi has a question" : "pi wants confirmation"));
+              const summary = redactSecretsInText(title, turn.botId).slice(0, isQuestion ? MAX_QUESTION_TEXT : COMMAND_SUMMARY_MAX);
               const question = isSelect
                 ? (parseAskQuestions({
-                    questions: [{ question: summary, options: selectOptions }],
+                    questions: [{ question: summary, options: labels }],
                   }) ?? [])[0]
                 : undefined;
               const choices = question?.options.length ? question.options.map((option) => option.label) : undefined;
@@ -405,7 +407,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
                     ? questionAnswersByQuestion(decision.message ?? "", [question])[question.question] ?? decision.message ?? ""
                     : decision.message ?? "";
                   // pi expects the original option, not the capped display label; never guess between two.
-                  const matched = selectOptions.filter(option => parseChoices([option], 1)?.[0] === value);
+                  const matched = selectOptions.filter((_, index) => parseChoices([labels[index]], 1)?.[0] === value);
                   send(matched.length > 1
                     ? { type: "extension_ui_response", id: reqId, cancelled: true }
                     : { type: "extension_ui_response", id: reqId, value: matched[0] ?? value });

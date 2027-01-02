@@ -202,7 +202,7 @@ function fileOrNothing(path: string): boolean {
 /** An ACP permission request's exact operation, for the driver's own session allow; null for a generic title with no input. */
 export function acpSessionOperationKey(toolCall: any): string | null {
   const rawInput = toolCall?.rawInput;
-  const command = typeof rawInput?.command === "string" ? rawInput.command : undefined;
+  const command = acpCommands(rawInput).find((value) => typeof value === "string");
   const hasInput = rawInput && typeof rawInput === "object" && Object.keys(rawInput).length > 0;
   if (!command && !hasInput) return null;
   const stable = (value: unknown): unknown =>
