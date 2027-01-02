@@ -269,7 +269,7 @@ export class Store {
     this.groupsUnreadable = !groupsRoster.loaded && !groupsRoster.missing; this.groups = groupsRoster.list;
     this.rememberSections([...this.bots, ...this.groups].map((record) => record.section));
     // Before the grant recovery below sets a thread to Ask: that Ask is not the legacy default's.
-    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); const stampRouting = taskRoutingMigrationPending(this.botsUnreadable); let botsMigrated = Boolean(legacyWork?.changed) || (stampRouting && botsLoaded && migrateStoredTaskRouting(this.bots));
+    const legacyWork = repairLegacyWorkThreads(DATA_DIR, this.bots, !this.botsUnreadable); const stampRouting = taskRoutingMigrationPending(this.botsUnreadable); const routingMigrated = stampRouting && botsLoaded && migrateStoredTaskRouting(this.bots); let botsMigrated = Boolean(legacyWork?.changed) || routingMigrated;
     const browserProfileAliases = loadBrowserProfileIdAliases();
     const chiefSectionsSeen = new Set<string>();
     let groupsMigrated = false;
