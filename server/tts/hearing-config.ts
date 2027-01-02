@@ -55,7 +55,8 @@ export function sttSavePatch<T extends SttKeyFields>(current: SttKeyFields | und
     return { ...asked, sttKeyFor: nextOrigin } as T;
   }
   if (asked.sttKey !== undefined) return { ...asked, sttKey: "", sttKeyFor: NOWHERE } as T;
-  if (asked.sttBaseUrl !== undefined && nextOrigin !== sttKeyOrigin(current?.sttBaseUrl)) {
+  const previousOrigin = sttKeyOrigin(current?.sttBaseUrl);
+  if (asked.sttBaseUrl !== undefined && previousOrigin !== null && nextOrigin !== previousOrigin) {
     return { ...asked, sttKey: "", sttKeyFor: NOWHERE } as T;
   }
   return asked as T;

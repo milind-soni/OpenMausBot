@@ -103,7 +103,8 @@ export function SpeechToTextServerPanel() {
     }
     const nextModel = modelDraft.trim();
     const store = desktopStore("sttApiKey");
-    const originChanged = sttOrigin(nextUrl) !== sttOrigin(savedUrl);
+    const previousOrigin = sttOrigin(savedUrl);
+    const originChanged = previousOrigin !== null && sttOrigin(nextUrl) !== previousOrigin;
     setSaving(true);
     setError(null);
     try {

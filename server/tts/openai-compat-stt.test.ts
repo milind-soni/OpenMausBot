@@ -227,6 +227,25 @@ describe("openai-compat STT config hygiene", () => {
     expect(() => sttSavePatch(undefined, { sttKey: "orphan" })).toThrow();
   });
 
+  it("keeps an environment-provided OMB_STT_API_KEY on the first address save while keeping cleared origins invalidated", () => {
+    const envOnly = { sttKey: "env-stt-secret" };
+    const firstAddress = sttSavePatch(envOnly, { sttBaseUrl: "https://a.example.com/v1" });
+    expect(firstAddress).toEqual({ sttBaseUrl: "https://a.example.com/v1" });
+    const afterFirst = { ...envOnly, ...firstAddress };
+    expect(usableSttKey(afterFirst)).toBe("env-stt-secret");
+    expect(describeVoice({ tts: afterFirst } as AppConfig).sttKeyConfigured).toBe(true);
+
+    // Clearing the address still writes sttKeyFor="nowhere", and setting a new address afterwards does not revive the old key.
+    const cleared = sttSavePatch(afterFirst, { sttBaseUrl: "" });
+    expect(cleared).toEqual({ sttBaseUrl: "", sttKey: "", sttKeyFor: "nowhere" });
+    const afterClear = { ...afterFirst, ...cleared };
+    const secondAddress = sttSavePatch(afterClear, { sttBaseUrl: "https://b.example.com/v1" });
+    expect(secondAddress).toEqual({ sttBaseUrl: "https://b.example.com/v1" });
+    const afterRestart = { ...afterClear, ...secondAddress, sttKey: "env-stt-secret" };
+    expect(usableSttKey(afterRestart)).toBeUndefined();
+    expect(describeVoice({ tts: afterRestart } as AppConfig).sttKeyConfigured).toBeUndefined();
+  });
+
   it("strips OMB_STT_API_KEY from child agent environments", () => {
     expect(WORKSPACE_CREDENTIAL_ENV).toContain("OMB_STT_API_KEY");
     const env: Record<string, string | undefined> = { OMB_STT_API_KEY: "secret", PATH: "/usr/bin" };
