@@ -79,6 +79,7 @@ export interface WarmSummaryHostDeps {
   resumes(target: WarmSummaryTarget, session: string): boolean;
   /** A turn is running or being set up in this conversation, or the bot is busy elsewhere. */
   busy(botId: string, threadId: string): boolean;
+  threadBusy?(botId: string, threadId: string): boolean;
   memoryShort(): boolean;
   /** What can wake a conversation without the person: a queued message, a teammate's answer, a wait, a routine. */
   queued(botId: string, threadId: string): boolean;
@@ -189,7 +190,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     if (!deps.resumes(target, session)) return { ok: false, reason: "the next turn would not carry on this session", nothingToDo: true };
     if (!deps.instance(instanceId)?.adapter.compactSession) return { ok: false, reason: "this engine cannot compact in place", nothingToDo: true };
     const check: EngineCompactCheck = { model: selection.model, compactAtSet: false, resumes: (candidate) => deps.resumes(target, candidate),
-      selectionNow: () => deps.currentSelection(target), current: () => !deps.busy(botId, threadId) };
+      selectionNow: () => deps.currentSelection(target), current: () => !(deps.threadBusy ?? deps.busy)(botId, threadId) && !deps.compactAtSet() };
     const result = await compactInPlace(target, session, check, control.signal, "idle compaction");
     if (result.outcome === "done") return { ok: true };
     if (result.outcome === "stale") return { ok: false, reason: result.reason ?? "the conversation moved on while compacting", nothingToDo: true };

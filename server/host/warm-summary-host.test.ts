@@ -439,6 +439,15 @@ describe("Codex idle compaction", () => {
     expect(f.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
   });
 
+  it("accepts idle compaction when a different thread starts work", async () => {
+    let elsewhere = false;
+    const f = setup({ nativeCompactAt: () => 244_800, busy: () => elsewhere, threadBusy: () => false },
+      { codex: true, tokens: 150_000, inPlace: async () => { elsewhere = true; return ok(); } });
+    f.finishTurn();
+    await f.advance(WARM_SUMMARY_IDLE_MS);
+    expect(f.appended).toHaveLength(1);
+  });
+
   it("discards an idle compaction when the model changes while Codex compacts", async () => {
     let model = "m";
     const f = setup({ nativeCompactAt: () => 244_800, currentSelection: () => ({ instanceId: "codex", model }) },

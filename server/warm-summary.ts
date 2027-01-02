@@ -205,7 +205,17 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
         deps.log?.(`warm summary ${threadId}: a turn that does not need it starts now`);
         overtake(p);
         run.controller.abort();
-        if (p.plan.way === "codex-idle" && stillWanted()) await run.done;
+        if (p.plan.way === "codex-idle") {
+          // An in-place compaction holds the thread in the driver until its interrupt and process discard settle.
+          const deadline = deps.now() + WARM_SUMMARY_TURN_WAIT_MS;
+          let settled = false;
+          void run.done.then(() => { settled = true; });
+          while (!settled && stillWanted() && deps.now() < deadline) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([run.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 250); })]);;
+            clearTimeout(timer);
+          }
+        }
         return "abandoned";
       }
       deps.log?.(`warm summary ${threadId}: a turn waits for it`);
