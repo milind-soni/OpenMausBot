@@ -81,16 +81,7 @@ function Breakdown({ rows }: { rows: ContextRow[] }) {
 
 /** A reading taken before the conversation was summarized says nothing about its size now. */
 function currentContext(bot: Bot, messages: readonly Message[]) {
-  return compactedSinceReading(messages) ? undefined : bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage?.context;
-}
-
-/** A summary only reaches the engine's session with the next turn, so until that turn has ended the engine still counts
- * the conversation as it was before. */
-function summaryNotCounted(messages: readonly Message[], busy: boolean): boolean {
-  if (!busy) return compactedSinceReading(messages);
-  const summary = messages.findLastIndex((message) => message.kind === "compaction");
-  const asked = messages.findLastIndex((message) => message.role === "user");
-  return compactedSinceReading(messages.slice(0, Math.max(asked, summary + 1)));
+  return compactedSinceReading(messages, bot.busy) ? undefined : bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage?.context;
 }
 
 const lastBreakdown = new Map<string, { moment: string; breakdown: ContextBreakdown }>();
@@ -107,7 +98,7 @@ function useContextBreakdown(bot: Bot | undefined, open: boolean): ContextBreakd
   const busy = Boolean(bot?.busy);
   const messages = bot ? visibleMessages(bot) : [];
   const slot = `${id}:${threadId ?? ""}`;
-  const withheld = summaryNotCounted(messages, busy);
+  const withheld = compactedSinceReading(messages, busy);
   const leaf = messages.at(-1)?.id;
   const [path, setPath] = useState({ slot, leaf, switches: 0 });
   if (path.slot !== slot || path.leaf !== leaf) {

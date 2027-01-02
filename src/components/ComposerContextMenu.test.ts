@@ -142,6 +142,28 @@ describe("the composer's context button", () => {
     expect(panel()!.querySelector<HTMLButtonElement>("[data-context-fresh]")!.disabled).toBe(false);
   });
 
+  it("allows manual compaction after watchdog cleanup while keeping stale usage hidden", async () => {
+    const messages = [
+      line("m1", "bot", "compaction"),
+      line("m2", "user"),
+      line("m3", "bot", "text", { turnId: "stalled" }),
+      line("m4", "bot", "activity"),
+    ];
+    await render({ bot: chat({ tokens: 110_000, window: 200_000 }, { messages }) });
+    await press(trigger());
+    expect(words()).toContain("No reading yet");
+    expect(panel()!.querySelector<HTMLButtonElement>("[data-context-compact]")!.disabled).toBe(false);
+  });
+
+  it("keeps the previous percentage hidden through interim text after engine compaction", async () => {
+    const messages = [line("m1", "user"), line("m2", "bot", "compaction", { engineCompaction: true }), line("m3", "bot")];
+    await render({ bot: chat({ tokens: 110_000, window: 200_000 }, { messages, busy: true }) });
+    await press(trigger());
+    expect(words()).toContain("No reading yet");
+    await render({ bot: chat({ tokens: 122_000, window: 200_000 }, { messages }) });
+    expect(words()).toContain("61% used");
+  });
+
   it("offers neither action while a thread switch is pending", async () => {
     await render({ bot: chat({ tokens: 136_000, window: 200_000 }, { switchingTo: "t2" }) });
     await press(trigger());

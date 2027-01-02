@@ -20,6 +20,12 @@ describe("context warning", () => {
     expect(threadContextWarning(usage(180_000), history)).toBeNull();
     expect(threadContextWarning(undefined, history)).toBeNull();
     const compacted = [...history, line("bot", "compaction")];
+    const interim = [...compacted, line("user", "text"), line("bot", "text")];
+    expect(threadContextWarning(usage(180_000, 200_000), interim, true)).toBeNull();
+    expect(threadContextWarning(usage(180_000, 200_000), [...interim, line("user", "text")], true)?.percent).toBe(90);
+    const progress = { ...line("bot", "text"), turnId: "t" };
+    expect(compactedSinceReading([...compacted, progress, line("user", "text")], true)).toBe(true);
+    expect(compactedSinceReading([...compacted, { ...progress, turnTerminal: true }], true)).toBe(false);
     expect(compactedSinceReading(compacted)).toBe(true);
     expect(threadContextWarning(usage(180_000, 200_000), compacted)).toBeNull();
     expect(compactedSinceReading([...compacted, line("user", "text"), line("bot", "activity"), line("bot", "text")])).toBe(false);

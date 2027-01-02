@@ -47,7 +47,7 @@ export function ThreadContextWarningView({ name, tokens, window, percent, busy, 
 
 export function ThreadContextWarning({ bot, messages }: { bot: Bot; messages: readonly Message[] }) {
   const usage = bot.tasks?.find((task) => task.threadId === bot.threadId)?.usage;
-  const reading = threadContextWarning(usage, messages);
+  const reading = threadContextWarning(usage, messages, bot.busy);
   const { pending, run } = useContextAction();
   if (!reading) return null;
   return (
