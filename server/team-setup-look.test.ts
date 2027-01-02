@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { rmSync } from "node:fs";
 
+import { teamSetupMascotExpression } from "./team-setup-look.ts";
 import { TeamSetupRequestService } from "./team-setup-requests.ts";
 import { hasTeamAuthority } from "./peer-roster.ts";
 import { DATA_DIR } from "./config.ts";
@@ -92,6 +93,13 @@ describe("team setup applies a chosen built-in look", () => {
       botId: h.chief.id, threadId: h.chief.threadId,
       plan: { reason: "Bad look", operations: [{ action: "update", botId: h.peer.id, fields: { mascotExpression: "sparkling" } }] },
     })).toThrow(/mascotExpression must be/);
+  });
+
+  it("refuses expression names that only exist on Object.prototype", () => {
+    for (const value of ["constructor", "toString", "__proto__"]) {
+      expect(() => teamSetupMascotExpression(value)).toThrow(/mascotExpression must be/);
+    }
+    expect(teamSetupMascotExpression("deadpan")).toBe("idle");
   });
 
   it("writes the chosen look onto a bot created by team setup and leaves its picture unset", () => {

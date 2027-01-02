@@ -32,7 +32,6 @@ export function teamSetupMascotBody(value: string): BotBodyId {
 export function teamSetupMascotExpression(value: string): string {
   const lower = value.trim().toLowerCase();
   if (PICKABLE.has(lower)) return lower;
-  const legacy = LEGACY_EXPRESSIONS[lower];
-  if (legacy) return legacy;
+  if (Object.hasOwn(LEGACY_EXPRESSIONS, lower)) return LEGACY_EXPRESSIONS[lower]!;
   throw new Error(`mascotExpression must be ${PICKABLE_EXPRESSIONS.slice(0, -1).join(", ")}, or ${PICKABLE_EXPRESSIONS.at(-1)}`);
 }
