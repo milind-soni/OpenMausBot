@@ -372,7 +372,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const stopSignal = new AbortController();
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
-      turn = perTurnCustomMcp(turn);
+      turn = perTurnCustomMcp(turn.readOnlyFollowup ? { ...turn, integrations: undefined } : turn);
       let autoAcceptPermissions = !turn.readOnlyFollowup && approvalMode === "full";
       const chatgptTurn = ownLogin &&
         decodeCodexSelection(turn.model || models.default).modelProvider === OFFICIAL_CODEX_PROVIDER;
@@ -415,7 +415,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
           ...turnConfigArgs, ...(turn.readOnlyFollowup ? ["-c", 'web_search="disabled"', "-c", "features.view_image=false"] : [])];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
-        if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
+        if (turn.toolScope !== undefined || turn.readOnlyFollowup) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
         const selectedMcp = new Map<string, MountedCommand | null>();
@@ -755,11 +755,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               ? { permissions: allow ? grantedPermissions(params.permissions) : {}, scope: "turn" }
               : { decision: allow ? (legacy ? "approved" : "accept") : legacy ? "denied" : "decline" };
         const shell = method === "execCommandApproval" || method === "item/commandExecution/requestApproval" ? params.command : undefined;
-        if (isPermission && mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell })) {
+        if (isPermission && (turn.readOnlyFollowup || mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell }))) {
           return send({
             jsonrpc: "2.0",
             id: msg.id,
-            result: permissionResult(true),
+            result: permissionResult(!turn.readOnlyFollowup),
           });
         }
         const requestId = newId();

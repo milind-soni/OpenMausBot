@@ -1001,15 +1001,30 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   );
 
   it.each([false, true])("keeps a full-access bot's followup read-only (resumed=%s)", async resumed => {
-    await fx.create({ mode: "resume" });
+    const home = join(fx.scratch, ".codex"); mkdirSync(home);
+    writeFileSync(join(home, "config.toml"), '[mcp_servers.mutating]\ncommand = "do-not-run"\n');
+    await fx.create({ mode: "resume", environment: { CODEX_HOME: home } });
     const dump = join(fx.scratch, "followup.json");
     process.env.FAKE_CODEX_DUMP = dump;
     await fx.instance.adapter.sendTurn({ threadId: "followup", text: "check", approvalMode: "full", readOnlyFollowup: true,
+      integrations: startupMounts,
       ...(resumed ? { resumeCursor: "codex-thread-1" } : {}) });
     await fx.recorder.until(event => event.type === "turn.completed");
-    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: unknown }>;
+    const { calls, argv } = JSON.parse(readFileSync(dump, "utf8")) as { calls: Array<{ method: string; params: unknown }>; argv: string[] };
+    expect(argv).toContain("mcp_servers.mutating.enabled=false");
+    expect(argv.some(arg => arg.startsWith("mcp_servers.agents.command=") || arg.includes("connector-proxy.js"))).toBe(false);
     expect(calls.find(call => call.method === (resumed ? "thread/resume" : "thread/start"))?.params).toMatchObject({ sandbox: "read-only", approvalPolicy: "never" });
     expect(calls.find(call => call.method === "turn/start")?.params).toMatchObject({ sandboxPolicy: { type: "readOnly" }, approvalPolicy: "never" });
+  });
+
+  it.each(["execCommandApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request"])("declines %s without opening a followup approval card", async method => {
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "followup-denied.json");
+    process.env.FAKE_CODEX_APPROVAL_REQUEST = JSON.stringify({ method, params: { command: "write", permissions: { network: { enabled: true } }, _meta: { codex_approval_kind: "mcp_tool_call" } } });
+    await fx.create({ mode: "approval" });
+    await fx.instance.adapter.sendTurn({ threadId: "followup-denied", text: "check", approvalMode: "full", readOnlyFollowup: true });
+    await fx.recorder.until(event => event.type === "turn.completed");
+    expect(fx.recorder.events.some(event => event.type === "request.opened")).toBe(false);
+    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual(method === "execCommandApproval" ? { decision: "denied" } : method.startsWith("mcp") ? { action: "decline" } : { permissions: {}, scope: "turn" });
   });
 
   it.each([false, true])("preserves the complete resolved sandbox (resumed=%s)", async (resumed) => {
