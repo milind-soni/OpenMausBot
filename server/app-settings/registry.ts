@@ -283,6 +283,7 @@ export function createSettingsRegistry(deps: RegistryDeps): SettingEntry[] {
       current: () => cfg().openaiCompat?.model ?? "", write: config((model: string) => ({ openaiCompat: { ...cfg().openaiCompat, model } })),
     }),
     provider("voice.baseUrl", "Voice server address", ["tts", "voice", "speech", "chatterbox"], () => cfg().tts?.baseUrl, (text) => ({ tts: { baseUrl: text } })),
+    provider("voice.kokoroUrl", "Kokoro server address", ["tts", "voice", "speech", "kokoro"], () => cfg().tts?.kokoroUrl, (text) => ({ tts: { kokoroUrl: text } })),
   ];
 
   const secret: SettingEntry[] = (Object.keys(CREDENTIAL_TARGETS) as CredentialTargetId[]).map((credentialId) => {

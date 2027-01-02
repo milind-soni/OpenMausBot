@@ -32,6 +32,7 @@ const PANELS: Partial<Record<KeyId, (visible: boolean) => ReactNode>> = {
   ollama: (visible) => <OllamaServer visible={visible} />,
   lmStudio: () => <LmStudioServer heading={false} />,
   chatterbox: () => <VoiceServerUrl />,
+  kokoro: () => <VoiceServerUrl provider="kokoro" />,
   vps: () => <VpsConnection />,
 };
 

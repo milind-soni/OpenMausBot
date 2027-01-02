@@ -32,6 +32,7 @@ function ttsServiceName(provider: TtsProvider, windows: boolean): string {
     case "fish": return t("voice.fish.label");
     case "xai": return t("voice.grok.label");
     case "chatterbox": return t("voice.chatterboxLocal");
+    case "kokoro": return t("voice.kokoroLocal");
     case "system": return t(windows ? "voice.windowsBuiltIn" : "voice.macBuiltIn");
     case "openai": return "OpenAI";
     case "gemini": return "Gemini";

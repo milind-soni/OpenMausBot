@@ -185,11 +185,12 @@ export function OpenAiCompatUrl() {
   );
 }
 
-/** Exposes tts.baseUrl in AI › Other services so stale voice server addresses can be viewed, changed, or cleared. */
-export function VoiceServerUrl() {
+/** Exposes local voice server URLs (`tts.baseUrl` or `tts.kokoroUrl`) in AI › Other services so stale addresses can be viewed, changed, or cleared. */
+export function VoiceServerUrl({ provider = "chatterbox" }: { provider?: "chatterbox" | "kokoro" } = {}) {
+  const isKokoro = provider === "kokoro";
   const state = useStoreSelector((s) => ({ config: s.config }), sameFields),
     dispatch = useStoreDispatch();
-  const saved = state.config?.tts?.baseUrl?.trim() ?? "";
+  const saved = (isKokoro ? state.config?.tts?.kokoroUrl : state.config?.tts?.baseUrl)?.trim() ?? "";
   const [value, setValue] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -208,14 +209,14 @@ export function VoiceServerUrl() {
     savingRef.current = true;
     setSaving(true);
     setError(null);
-    api("/api/config", { method: "PUT", body: JSON.stringify({ tts: { baseUrl: next } }) })
+    api("/api/config", { method: "PUT", body: JSON.stringify({ tts: isKokoro ? { kokoroUrl: next } : { baseUrl: next } }) })
       .then((status: ConfigStatus) => dispatch({ type: "configStatus", config: status }))
       .catch((e: Error) => setError(e.message))
       .finally(() => { savingRef.current = false; setSaving(false); });
   };
 
   return (
-    <div data-voice-server-url className="flex flex-col gap-1.5">
+    <div {...(isKokoro ? { "data-kokoro-server-url": "" } : { "data-voice-server-url": "" })} className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-2">
         <input
           type="url"
@@ -223,8 +224,8 @@ export function VoiceServerUrl() {
           onChange={(e) => { setError(null); setValue(e.target.value); }}
           onKeyDown={(e) => e.key === "Enter" && dirty && submit(trimmed)}
           disabled={saving}
-          placeholder="http://127.0.0.1:4123"
-          aria-label={t("voice.chatterboxAddress")}
+          placeholder={isKokoro ? "http://127.0.0.1:8880" : "http://127.0.0.1:4123"}
+          aria-label={t(isKokoro ? "voice.kokoroAddress" : "voice.chatterboxAddress")}
           autoComplete="off"
           spellCheck={false}
           className={cn(KEY_FIELD, "w-auto min-w-[min(100%,12rem)] flex-1")}

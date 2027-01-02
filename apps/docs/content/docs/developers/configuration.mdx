@@ -266,9 +266,10 @@ These go under `features`, as `true` or `false`.
 
 | Setting | What it does | Default |
 |---|---|---|
-| `tts.provider` | Who speaks: `elevenlabs`, `fish`, `system`, `chatterbox`, `xai`, `gemini`, `openai`, `deepseek` or `cartesia` | `elevenlabs` |
+| `tts.provider` | Who speaks: `elevenlabs`, `fish`, `system`, `chatterbox`, `kokoro`, `xai`, `gemini`, `openai`, `deepseek` or `cartesia` | `elevenlabs` |
 | `tts.voice`, `tts.model` | The voice and model to use there | the service’s own |
 | `tts.baseUrl` | The address of your Chatterbox server | none |
+| `tts.kokoroUrl`, `tts.kokoroModel` | The address and optional model ID of your local Kokoro server (such as Kokoro-FastAPI on `http://127.0.0.1:8880`) | none / `kokoro` |
 | `tts.cartesiaModel`, `tts.cartesiaLanguage`, `tts.fishModel`, `tts.fishSynthesis` | Options for those two services | their own |
 | `tts.everyReply` | Read every reply aloud | `false` |
 | `tts.playbackRate` | `0.75`, `1`, `1.25`, `1.5`, `1.75` or `2` | `1` |

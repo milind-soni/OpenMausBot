@@ -2,6 +2,7 @@ import type { AppConfig } from "../config.ts";
 import { voiceCredential } from "../included-services.ts";
 import { connectionKey } from "../media-connections.ts";
 import * as chatterbox from "./chatterbox.ts";
+import * as kokoro from "./kokoro.ts";
 import * as elevenlabs from "./elevenlabs.ts";
 import * as openai from "./openai.ts";
 import * as grok from "./grok.ts";
@@ -59,6 +60,7 @@ export function providerConfigured(cfg: AppConfig): boolean {
   if (provider === "xai") return Boolean(cfg.xai?.key);
   if (provider === "system") return systemVoices.systemVoicesAvailable();
   if (provider === "chatterbox") return Boolean(cfg.tts?.baseUrl?.trim());
+  if (provider === "kokoro") return Boolean(cfg.tts?.kokoroUrl?.trim());
   if (provider === "fish") return Boolean(cfg.tts?.fishKey);
   return Boolean(elevenLabs(cfg));
 }
@@ -79,6 +81,7 @@ export function voiceConfigured(cfg: AppConfig): boolean {
     return systemVoices.systemVoicesAvailable() && (Boolean(cfg.tts?.voice) || systemVoices.speaksWithoutPick());
   }
   if (provider === "chatterbox") return Boolean(cfg.tts?.baseUrl?.trim() && cfg.tts?.voice);
+  if (provider === "kokoro") return Boolean(cfg.tts?.kokoroUrl?.trim() && cfg.tts?.voice);
   if (provider === "fish") return Boolean(cfg.tts?.fishKey && cfg.tts?.voice);
   return Boolean(elevenLabs(cfg) && cfg.tts?.voice);
 }
@@ -100,6 +103,7 @@ export function voiceReady(cfg: AppConfig, voiceId?: string): boolean {
     return systemVoices.systemVoicesAvailable() && (Boolean(voiceId || cfg.tts?.voice) || systemVoices.speaksWithoutPick());
   }
   if (provider === "chatterbox") return Boolean(cfg.tts?.baseUrl?.trim() && (voiceId || cfg.tts?.voice));
+  if (provider === "kokoro") return Boolean(cfg.tts?.kokoroUrl?.trim() && (voiceId || cfg.tts?.voice));
   if (provider === "fish") return Boolean(cfg.tts?.fishKey && (voiceId || cfg.tts?.voice));
   return Boolean(elevenLabs(cfg) && (voiceId || cfg.tts?.voice));
 }
@@ -124,7 +128,8 @@ export function describeVoice(cfg: AppConfig) {
     voice: cfg.tts?.voice ?? "",
     provider,
     baseUrl: cfg.tts?.baseUrl ?? "",
-    model: provider === "gemini" ? (cfg.tts?.model || gemini.DEFAULT_GEMINI_MODEL) : provider === "chatterbox" ? (cfg.tts?.model ?? "") : "",
+    ...(provider === "kokoro" || cfg.tts?.kokoroUrl ? { kokoroUrl: cfg.tts?.kokoroUrl ?? "" } : {}),
+    model: provider === "gemini" ? (cfg.tts?.model || gemini.DEFAULT_GEMINI_MODEL) : provider === "chatterbox" ? (cfg.tts?.model ?? "") : provider === "kokoro" ? (cfg.tts?.kokoroModel ?? "") : "",
     ...(provider === "fish" ? {
       fishModel: cfg.tts?.fishModel ?? fish.DEFAULT_FISH_MODEL,
       ...(cfg.tts?.fishSynthesis ? { fishSynthesis: cfg.tts.fishSynthesis } : {}),
@@ -173,6 +178,10 @@ export async function listVoices(
   if (provider === "chatterbox") {
     const baseUrl = cfg.tts?.baseUrl?.trim();
     return baseUrl ? chatterbox.listChatterboxVoices(baseUrl) : [];
+  }
+  if (provider === "kokoro") {
+    const baseUrl = cfg.tts?.kokoroUrl?.trim();
+    return baseUrl ? kokoro.listKokoroVoices(baseUrl) : [];
   }
   if (provider === "fish") {
     const key = cfg.tts?.fishKey;
@@ -248,6 +257,18 @@ export function speak(cfg: AppConfig, text: string, voiceId?: string, run?: syst
     const voice = voiceId || cfg.tts?.voice;
     if (!voice) throw new NoVoiceConfigured("voice");
     return chatterbox.synthesizeChatterbox(text, voice, baseUrl, cfg.tts?.model, signal);
+  }
+  if (provider === "kokoro") {
+    const baseUrl = cfg.tts?.kokoroUrl?.trim();
+    if (!baseUrl) {
+      throw new NoVoiceConfigured(
+        "key",
+        "Add the address of your Kokoro server in Settings on the computer to turn on voice.",
+      );
+    }
+    const voice = voiceId || cfg.tts?.voice;
+    if (!voice) throw new NoVoiceConfigured("voice");
+    return kokoro.synthesizeKokoro(text, voice, baseUrl, cfg.tts?.kokoroModel, signal);
   }
   if (provider === "fish") {
     const key = cfg.tts?.fishKey;

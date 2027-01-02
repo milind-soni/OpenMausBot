@@ -63,12 +63,12 @@ afterAll(async () => {
 });
 
 describe("stopping read aloud", () => {
-  it.each(["elevenlabs", "fish", "gemini", "xai", "chatterbox"] as const)(
+  it.each(["elevenlabs", "fish", "gemini", "xai", "chatterbox", "kokoro"] as const)(
     "closes the in-flight %s request when the reader disconnects", async (kind) => {
       config = {
         xai: { key: "local-fixture-only" },
         tts: {
-          provider: kind, voice: kind === "gemini" ? "Kore" : "test-voice", baseUrl: providerUrl,
+          provider: kind, voice: kind === "gemini" ? "Kore" : "test-voice", baseUrl: providerUrl, kokoroUrl: providerUrl,
           key: "local-fixture-only", fishKey: "local-fixture-only", geminiKey: "local-fixture-only",
         },
       };

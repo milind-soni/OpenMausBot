@@ -127,15 +127,16 @@ export interface ConfigStatus {
    * providers, never the keys. */
   opencodeGo?: SavedKey & { providerKeys?: string[] };
   /** Voice. `configured` = the engine has what it needs (an ElevenLabs or
-   * Fish Audio, Gemini or xAI key, or a Chatterbox server address); `ready` = that AND a voice, which is
+   * Fish Audio, Gemini or xAI key, or a local Chatterbox or Kokoro server address); `ready` = that AND a voice, which is
    * what it takes to actually speak. The key itself is never echoed back;
-   * `baseUrl` is the Chatterbox address; `model` selects Chatterbox or Gemini speech. */
+   * `baseUrl` is the Chatterbox address, `kokoroUrl` is the Kokoro address, and `model` selects Chatterbox, Kokoro, or Gemini speech. */
   tts?: {
     configured: boolean;
     ready: boolean;
     voice: string;
-    provider?: "elevenlabs" | "fish" | "system" | "chatterbox" | "xai" | "gemini" | "openai" | "deepseek" | "cartesia";
+    provider?: "elevenlabs" | "fish" | "system" | "chatterbox" | "kokoro" | "xai" | "gemini" | "openai" | "deepseek" | "cartesia";
     baseUrl?: string;
+    kokoroUrl?: string;
     model?: string;
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;

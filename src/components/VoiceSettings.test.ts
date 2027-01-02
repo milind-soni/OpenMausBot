@@ -119,9 +119,9 @@ describe("VoiceSettings", () => {
     fixture.api.mockResolvedValue({ voices: [] });
     await render(bot("pepper"), vi.fn());
     const radios = [...host.querySelectorAll<HTMLElement>('[role="radiogroup"] [role="radio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "DeepSeek", "Cartesia"]);
+    expect(radios.map((radio) => radio.textContent)).toEqual(["ElevenLabs", "Fish Audio", "OpenAI", "Grok (xAI)", "Gemini", "Built-in Mac voices", "Chatterbox (local)", "Kokoro (local)", "DeepSeek", "Cartesia"]);
     expect(radios.map((radio) => radio.className.match(/col-span-\d/)?.[0])).toEqual([
-      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
+      "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1", "col-span-1",
     ]);
   });
 
@@ -365,4 +365,42 @@ it("lets a saved Chatterbox server address be cleared", async () => {
   expect(save.disabled).toBe(false);
   await act(async () => { save.click(); });
   expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ tts: { baseUrl: "", model: "" } }) });
+});
+
+it("saves and clears a Kokoro local server address and model in its own fields", async () => {
+  fixture.config = { tts: { provider: "kokoro", configured: false, kokoroUrl: "", model: "" } };
+  fixture.api.mockResolvedValue({ tts: { provider: "kokoro", configured: true, kokoroUrl: "http://127.0.0.1:8880", model: "kokoro" } });
+  await render(bot("pepper"), vi.fn());
+  const urlInput = host.querySelector<HTMLInputElement>('input[aria-label="Kokoro server address"]')!;
+  const modelInput = host.querySelector<HTMLInputElement>('input[aria-label="Kokoro model"]')!;
+  const save = host.querySelector<HTMLButtonElement>('input[aria-label="Kokoro server address"] + button')!;
+  expect(urlInput.placeholder).toBe("http://127.0.0.1:8880");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(urlInput, "http://127.0.0.1:8880");
+    urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(modelInput, "kokoro");
+    modelInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { save.click(); });
+  expect(fixture.api).toHaveBeenCalledWith("/api/config", {
+    method: "PUT",
+    body: JSON.stringify({ tts: { kokoroUrl: "http://127.0.0.1:8880", kokoroModel: "kokoro" } }),
+  });
+
+  fixture.api.mockClear();
+  fixture.config = { tts: { provider: "kokoro", configured: true, kokoroUrl: "http://127.0.0.1:8880", model: "kokoro" } };
+  fixture.api.mockResolvedValue({ tts: { provider: "kokoro", configured: false, kokoroUrl: "", model: "" } });
+  await render(bot("pepper"), vi.fn());
+  const savedInput = host.querySelector<HTMLInputElement>('input[aria-label="Kokoro server address"]')!;
+  const clearSave = host.querySelector<HTMLButtonElement>('input[aria-label="Kokoro server address"] + button')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(savedInput, "");
+    savedInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(clearSave.disabled).toBe(false);
+  await act(async () => { clearSave.click(); });
+  expect(fixture.api).toHaveBeenCalledWith("/api/config", {
+    method: "PUT",
+    body: JSON.stringify({ tts: { kokoroUrl: "", kokoroModel: "kokoro" } }),
+  });
 });
