@@ -23,7 +23,6 @@ vi.mock("@/state/store", async (importOriginal) => {
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude", capabilities: { agentsMcp: true },
     }] },
     dispatch,
-    flushBotPatches: async () => null,
   }) };
 });
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));

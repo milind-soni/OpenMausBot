@@ -463,7 +463,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     // The CLI settles a turn with `result` while the query's input stays open, takes the next input message as a new
     // turn, and folds one sent mid-turn into the running turn before its next model call (2.1.221).
     interface Session {
-      requestedModel?: string;
       child: ClaudeChild;
       lastTurnModel?: string;
       query: ClaudeQuery;
@@ -1047,7 +1046,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       let markClosed!: () => void;
       session = {
         closed: new Promise<void>((resolve) => { markClosed = resolve; }),
-        child: spawned, requestedModel: turn.model,
+        child: spawned,
         query,
         input: queryInput,
         started,
