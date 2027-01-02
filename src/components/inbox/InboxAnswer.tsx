@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, ExternalLink } from "lucide-react";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { holdsCredential } from "../../../shared/redact";
 import { useKeepDraft } from "@/hooks/use-keep-draft";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { keptDraft, sendDraft, type DraftSpot } from "@/lib/kept-drafts";
+import { keptDraft, onSendRefused, sendDraft, type DraftSpot } from "@/lib/kept-drafts";
 import { isTechnicalError } from "@/lib/plain-error";
 import { ApiError } from "@/state/api";
 import type { Bot } from "@/state/store";
@@ -88,6 +88,10 @@ function ReplyAnswer(props: AnswerProps) {
   useKeepDraft(threadId ?? undefined, row.id, "reply", keepable);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => threadId ? onSendRefused({ threadId, id: row.id, part: "reply" }, (text, reason) => {
+    setReply((now) => now || ((text as string | undefined) ?? ""));
+    setFailed(reason ?? null);
+  }) : undefined, [threadId, row.id]);
   const send = async (text: string) => {
     if (sending) return;
     setSending(true);
@@ -97,8 +101,9 @@ function ReplyAnswer(props: AnswerProps) {
       await replyToInboxRow(view, row, text);
       setReply("");
     } catch (error) {
-      refused?.();
-      setFailed(error instanceof ApiError && !isTechnicalError(error.message) ? error.message : t("ask.error"));
+      const reason = error instanceof ApiError && !isTechnicalError(error.message) ? error.message : t("ask.error");
+      refused?.(reason);
+      setFailed(reason);
     } finally {
       setSending(false);
     }

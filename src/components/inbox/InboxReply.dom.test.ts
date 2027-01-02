@@ -79,7 +79,11 @@ it.each([["away", null], ["back", null], ["away", new TypeError("Failed to fetch
     if (where === "away") await read("b");
     server.fails = fails;
     await act(async () => answer());
-    if (where === "back") { expect(box().value).toBe("Or Monday?"); await read("b"); }
+    if (where === "back") {
+      expect(box().value).toBe("Or Monday?");
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe(fails ? "Couldn't send your answer. Try again." : undefined);
+      await read("b");
+    }
     await read("a");
     expect(box().value).toBe("Or Monday?");
     expect(server.sent).toHaveLength(1);
@@ -95,13 +99,29 @@ it("keeps a reply that did not go while another line was read", async () => {
   expect(box().value).toBe("Friday works.");
 });
 
-it("keeps nothing of a reply that did not go once everything was forgotten", async () => {
+it("shows a reply that did not go, and why, to a person who came back before the answer", async () => {
+  let answer = () => {};
+  server.when = new Promise((done) => { answer = done; });
+  server.fails = new ApiError("Noa was deleted.", 404);
+  await read("a"); await write("Friday works."); await send(); await read("b"); await read("a");
+  expect(box().value).toBe("");
+  await act(async () => answer());
+  expect(box().value).toBe("Friday works.");
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("Noa was deleted.");
+  await read("b");
+  expect(box().value).toBe("");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it.each(["away", "back"])("keeps nothing of a reply that did not go once everything was forgotten (%s)", async (where) => {
   let answer = () => {};
   server.when = new Promise((done) => { answer = done; });
   server.fails = new TypeError("Failed to fetch");
   await read("a"); await write("Friday works."); await send(); await read("b");
+  if (where === "back") await read("a");
   forgetKeptDrafts();
   await act(async () => answer());
+  expect(host.querySelector('[role="alert"]')).toBeNull();
   await read("a");
   expect(box().value).toBe("");
 });

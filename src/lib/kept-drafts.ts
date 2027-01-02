@@ -20,6 +20,8 @@ export interface DraftSpot { threadId: string; id: string; part: AnswerPart | Ed
 export const MAX_KEPT_DRAFTS = 200;
 const kept = new Map<string, DraftSpot & { value: unknown }>();
 const onTheirWay = new Map<string, DraftSpot & { send: symbol }>();
+type OnRefused = (value: unknown, reason: string | undefined) => void;
+const waiting = new Map<string, Set<OnRefused>>();
 const keyOf = ({ threadId, id, part }: DraftSpot) => JSON.stringify([threadId, id, part]);
 
 export const keptDraft = (spot: DraftSpot): unknown => kept.get(keyOf(spot))?.value;
@@ -40,14 +42,27 @@ export function forgetSent(spot: DraftSpot, sent: unknown): void {
 
 /** Forgets a text that is being sent. Call the result when it is refused: true once the text is kept again. It stays
  * forgotten after a newer send or newer words there, and after everything of that conversation or account was forgotten. */
-export function sendDraft(spot: DraftSpot, value: unknown): () => boolean {
+export function sendDraft(spot: DraftSpot, value: unknown): (reason?: string) => boolean {
   const key = keyOf(spot), send = Symbol();
   kept.delete(key);
   onTheirWay.set(key, { ...spot, send });
+  return (reason) => {
+    if (onTheirWay.get(key)?.send !== send) return false;
+    const newer = kept.has(key);
+    if (!newer) keepDraft(spot, value);
+    for (const listener of waiting.get(key) ?? []) listener(newer ? undefined : value, reason);
+    return !newer;
+  };
+}
+
+/** Hears when a text sent from that spot was refused, for an editor opened there meanwhile. `value`: the text, or undefined
+ * when newer words are kept there. Silent once everything of that conversation or account was forgotten. */
+export function onSendRefused(spot: DraftSpot, listener: OnRefused): () => void {
+  const key = keyOf(spot), listeners = waiting.get(key) ?? new Set();
+  waiting.set(key, listeners.add(listener));
   return () => {
-    if (onTheirWay.get(key)?.send !== send || kept.has(key)) return false;
-    keepDraft(spot, value);
-    return true;
+    listeners.delete(listener);
+    if (!listeners.size && waiting.get(key) === listeners) waiting.delete(key);
   };
 }
 
