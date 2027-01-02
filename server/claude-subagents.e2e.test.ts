@@ -34,7 +34,7 @@ it("persists parallel Claude subagents with parent links and redaction across a 
       expect(response.status).toBe(200);
       return ((await response.json()) as { messages: any[] }).messages;
     };
-    const check = (messages: any[]) => {
+    const check = async (messages: any[]) => {
       const children = messages.filter((message) => message.kind === "subagent");
       expect(children).toHaveLength(2);
       expect(children[0]).toMatchObject({
@@ -42,9 +42,16 @@ it("persists parallel Claude subagents with parent links and redaction across a 
         subagent: {
           agentId: "task-explore", parentItemId: "task-explore", description: "Inspect the code", subagentType: "Explore", model: "haiku",
           status: "done", output: "CHILD_ONE_REPORT", usage: { input: 12, output: 5, cachedInput: 2 },
-          entries: [{ kind: "text", text: "CHILD_ONE_TEXT" }, { kind: "tool", itemId: "child-bash", name: "Bash", ok: true }],
+          entryCount: 2, entries: [],
         },
       });
+      const response = await fetch(`${url}/api/threads/${threadId}/messages/${children[0].id}/subagent`);
+      expect(response.status).toBe(200);
+      const detail = await response.json();
+      expect(detail).toMatchObject({
+        entries: [{ kind: "text", text: "CHILD_ONE_TEXT" }, { kind: "tool", itemId: "child-bash", name: "Bash", ok: true }],
+      });
+      expect(JSON.stringify(detail)).not.toContain(secret);
       expect(children[1]).toMatchObject({ subagent: { agentId: "task-plan", parentItemId: "task-plan", status: "failed", output: "CHILD_TWO_FAILURE" } });
       expect(messages.filter((message) => message.kind === "activity" && ["Agent", "Task"].includes(message.tool?.name)).map((message) => message.tool.itemId))
         .toEqual(["task-explore", "task-plan"]);
@@ -54,7 +61,7 @@ it("persists parallel Claude subagents with parent links and redaction across a 
       expect(JSON.stringify(messages)).not.toContain(secret);
     };
     const beforeRestart = await read();
-    check(beforeRestart);
+    await check(beforeRestart);
     evidence.push({ beforeRestart });
     const interrupted = beforeRestart.find((message) => message.subagent?.agentId === "task-plan")!;
     const events = readFileSync(join(dataDir, "events", `${threadId}.ndjson`), "utf8");
@@ -83,7 +90,7 @@ it("persists parallel Claude subagents with parent links and redaction across a 
       try { return (await fetch(`${url}/api/health`)).ok; } catch { return false; }
     }, { timeout: 20_000 }).toBe(true);
     const repaired = await read();
-    check(repaired);
+    await check(repaired);
     evidence.push({ repaired });
     await control("messages", "--bot", bot.id, "--limit", "20");
     expect(repaired.find((message) => message.id === interrupted.id)?.subagent).toMatchObject({

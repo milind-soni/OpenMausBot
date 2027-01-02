@@ -17,6 +17,27 @@ const event = (threadId: string, turnId: string, seconds: number, fields: Record
 describe("subagent messages", () => {
   beforeEach(() => rmSync(DATA_DIR, { recursive: true, force: true }));
 
+  it("advances the revision for merged results and replacements at the entry cap", () => {
+    const store = new Store(selection);
+    const bot = store.createBot({ name: "Parent" });
+    const messages = createSubagentMessages(store);
+    const send = (time: number, fields: Record<string, unknown>) => messages.onEvent(event(bot.threadId, "turn", time, { agentId: "child", ...fields }));
+    const record = () => store.messagesFor(bot.threadId).find(m => m.kind === "subagent")!.subagent!;
+    send(1, { type: "subagent.started", parentItemId: "child", description: "Inspect" });
+    send(2, { type: "subagent.updated", entries: [{ kind: "tool", name: "Bash", itemId: "tool" }] });
+    const initial = record().entryRevision;
+    send(3, { type: "subagent.updated", entries: [{ kind: "tool", itemId: "tool", ok: true }] });
+    expect(record().entries).toHaveLength(1);
+    expect(record().entryRevision).not.toBe(initial);
+    send(4, { type: "subagent.updated", entries: Array.from({ length: 499 }, (_, i) => ({ kind: "text", text: String(i) })) });
+    expect(record().entries).toHaveLength(500);
+    const capped = record().entryRevision;
+    send(5, { type: "subagent.updated", entries: [{ kind: "text", text: "newest" }] });
+    expect(record().entries).toHaveLength(500);
+    expect(record().entries.at(-1)).toMatchObject({ text: "newest" });
+    expect(record().entryRevision).not.toBe(capped);
+  });
+
   it("persists parallel children with parent links, redacted records and no child threads", () => {
     const store = new Store(selection);
     const bot = store.createBot({ name: "Parent" });

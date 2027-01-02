@@ -1,12 +1,15 @@
 import { Check, ChevronRight, GitBranch, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import type { SubagentRecord, SubagentStatus } from "../../shared/subagents";
+import type { SubagentEntry, SubagentRecord, SubagentStatus } from "../../shared/subagents";
+import { api } from "@/state/api";
 import { formatElapsed } from "@/lib/working-time";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/cn";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { WorkingDots, WorkingTimer } from "./WorkingIndicator";
+
+export type SubagentRow = SubagentRecord & { messageId?: string };
 
 export function subagentCounts(agents: readonly SubagentRecord[]) {
   const running = agents.filter((agent) => agent.status === "running").length;
@@ -21,9 +24,52 @@ function StatusIcon({ status }: { status: SubagentStatus }) {
   return status === "done" ? <Check size={13} className="text-success" aria-hidden="true" /> : <X size={13} className="text-danger" aria-hidden="true" />;
 }
 
-function SubagentRecordRow({ agent, advanced }: { agent: SubagentRecord; advanced: boolean }) {
+type LoadedEntries = { state: "idle" | "loading" | "done" | "failed"; entries?: readonly SubagentEntry[]; omittedEntries?: number };
+
+/** Full subagent activity omitted from conversation pages, fetched when the record is opened. */
+function useSubagentEntries(active: boolean, threadId: string | undefined, agent: SubagentRow): LoadedEntries {
+  const omitted = agent.entries.length === 0 && (agent.entryCount ?? 0) > 0;
+  const url = active && omitted && threadId && agent.messageId
+    ? `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(agent.messageId)}/subagent`
+    : undefined;
+  const [loaded, setLoaded] = useState<LoadedEntries & { url?: string }>({ state: "idle" });
+  const refresh = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!url) return;
+    const abort = new AbortController();
+    let running = false;
+    let queued = false;
+    // Apply each response, coalescing any updates during the read into one follow-up.
+    async function read(path: string) {
+      if (running) { queued = true; return; }
+      running = true;
+      do {
+        queued = false;
+        setLoaded(previous => ({ ...(previous.url === path ? previous : {}), state: "loading", url: path }));
+        try {
+          const body = await api<{ entries: SubagentEntry[]; omittedEntries?: number }>(path, { signal: abort.signal });
+          if (!abort.signal.aborted) setLoaded({ state: "done", url: path, entries: body.entries, omittedEntries: body.omittedEntries });
+        } catch {
+          if (!abort.signal.aborted) setLoaded(previous => ({ ...previous, state: "failed" }));
+        }
+      } while (queued && !abort.signal.aborted);
+      running = false;
+    }
+    refresh.current = () => void read(url);
+    return () => { refresh.current = null; abort.abort(); };
+  }, [url]);
+  useEffect(() => {
+    refresh.current?.();
+  }, [url, agent.entryCount, agent.entryRevision, agent.omittedEntries, agent.status]);
+  return url && loaded.url === url ? loaded : { state: "idle" };
+}
+
+function SubagentRecordRow({ agent, advanced, threadId }: { agent: SubagentRow; advanced: boolean; threadId?: string }) {
   const [expanded, setExpanded] = useState(false);
   const status = statusText(agent.status);
+  const fetched = useSubagentEntries(expanded, threadId, agent);
+  const entries = agent.entries.length > 0 ? agent.entries : (fetched.entries ?? agent.entries);
+  const omittedEntries = fetched.omittedEntries ?? agent.omittedEntries;
   return (
     <details
       data-testid="subagent-record"
@@ -54,10 +100,10 @@ function SubagentRecordRow({ agent, advanced }: { agent: SubagentRecord; advance
             <h4 className="mb-1 text-[12px] font-medium">{t("subagents.prompt")}</h4>
             <pre dir="auto" className="max-h-52 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.prompt}</pre>
           </section>}
-          {(agent.omittedEntries ?? 0) > 0 && <p className="text-[12px]">{t("subagents.omitted", { count: agent.omittedEntries! })}</p>}
-          {agent.entries.length > 0 && <section data-testid="subagent-entries" className="space-y-2">
-            <h4 className="text-[12px] font-medium">{t("subagents.activity")}</h4>
-            {agent.entries.map((entry, index) => entry.kind === "text" ? (
+          {(omittedEntries ?? 0) > 0 && <p className="text-[12px]">{t("subagents.omitted", { count: omittedEntries! })}</p>}
+          {entries.length > 0 && <section data-testid="subagent-entries" className="space-y-2">
+            <h4 className="mb-1 text-[12px] font-medium">{t("subagents.activity")}</h4>
+            {entries.map((entry, index) => entry.kind === "text" ? (
               <p key={index} dir="auto" className="whitespace-pre-wrap break-words text-ink">{entry.text}</p>
             ) : (
               <div key={entry.itemId} data-testid="subagent-tool" className="space-y-1 border-s-2 border-hairline ps-2">
@@ -70,8 +116,9 @@ function SubagentRecordRow({ agent, advanced }: { agent: SubagentRecord; advance
               </div>
             ))}
           </section>}
+          {(fetched.state === "loading" || fetched.state === "failed") && <p className="text-[12px]" role="status">{t(fetched.state === "loading" ? "subagents.loading" : "subagents.loadFailed")}</p>}
           {agent.liveText && <p dir="auto" aria-live="polite" data-testid="subagent-live-text" className="whitespace-pre-wrap break-words text-ink">{agent.liveText}</p>}
-          {!agent.entries.length && !agent.liveText && agent.status === "running" && <p className="text-[12px]">{t("subagents.noActivity")}</p>}
+          {!entries.length && fetched.state === "idle" && !agent.liveText && agent.status === "running" && <p className="text-[12px]">{t("subagents.noActivity")}</p>}
           {agent.output && <section>
             <h4 className="mb-1 text-[12px] font-medium">{t("subagents.finalReport")}</h4>
             <pre dir="auto" className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-ink">{agent.output}</pre>
@@ -82,12 +129,12 @@ function SubagentRecordRow({ agent, advanced }: { agent: SubagentRecord; advance
   );
 }
 
-export function SubagentList({ agents }: { agents: readonly SubagentRecord[] }) {
+export function SubagentList({ agents, threadId }: { agents: readonly SubagentRow[]; threadId?: string }) {
   const advanced = useAdvancedMode();
   if (!agents.length) return null;
   return (
     <div data-testid="subagent-list" className="space-y-2">
-      {agents.map((agent) => <SubagentRecordRow key={agent.agentId} agent={agent} advanced={advanced} />)}
+      {agents.map((agent) => <SubagentRecordRow key={agent.agentId} agent={agent} advanced={advanced} threadId={threadId} />)}
     </div>
   );
 }

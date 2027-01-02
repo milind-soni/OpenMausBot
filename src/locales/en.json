@@ -1827,6 +1827,8 @@
   "subagents.tokens": "{input} input · {output} output tokens",
   "subagents.omitted": "{count} earlier entries omitted",
   "subagents.noActivity": "No activity recorded yet.",
+  "subagents.loading": "Loading subagent activity…",
+  "subagents.loadFailed": "Could not load subagent activity. Close and open again to retry.",
   "toolDetail.label": "{name} · {status} · Tool details",
   "toolDetail.input": "Input",
   "toolDetail.output": "Result",

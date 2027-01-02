@@ -131,4 +131,77 @@ describe("subagent activity", () => {
     expect(host.textContent).toContain("haiku");
     expect(host.textContent).toContain("120 input · 30 output tokens");
   });
+
+  it("lazy-loads omitted subagent entries only when expanded and retries after a failed fetch", async () => {
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        entries: [{ kind: "text", text: "Fetched child entry" }],
+        omittedEntries: 2,
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const lazy = {
+        ...agents[0]!,
+        entries: [],
+        entryCount: 1,
+        messageId: "msg-sub-1",
+      };
+      act(() => root.render(createElement(ToolActivity, {
+        tool: { name: "Agent" },
+        source: { threadId: "th-1", messageId: "msg-tool-1" },
+        subagents: [lazy],
+      })));
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      const summary = host.querySelector<HTMLElement>("[data-testid=subagent-record] summary")!;
+      await act(async () => { summary.click(); });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(String(fetchMock.mock.calls[0]![0])).toContain("/api/threads/th-1/messages/msg-sub-1/subagent");
+      expect(host.textContent).toContain("Could not load subagent activity");
+
+      // Close and reopen to retry.
+      await act(async () => { summary.click(); });
+      await act(async () => { summary.click(); });
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(host.textContent).toContain("Fetched child entry");
+      expect(host.textContent).toContain("2 earlier entries omitted");
+      let finish!: (response: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+        .mockRejectedValueOnce(new Error("refresh failed"));
+      const updated = { ...lazy, entryRevision: 2 };
+      await act(async () => { root.render(createElement(ToolActivity, {
+        tool: { name: "Agent" },
+        source: { threadId: "th-1", messageId: "msg-tool-1" },
+        subagents: [updated],
+      })); });
+      for (const entryRevision of [3, 4]) {
+        await act(async () => { root.render(createElement(ToolActivity, {
+          tool: { name: "Agent" },
+          source: { threadId: "th-1", messageId: "msg-tool-1" },
+          subagents: [{ ...updated, entryRevision }],
+        })); });
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(host.textContent).toContain("Fetched child entry");
+      await act(async () => {
+        finish(new Response(JSON.stringify({ entries: [{ kind: "text", text: "Slow response" }] }),
+          { headers: { "content-type": "application/json" } }));
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(host.textContent).toContain("Could not load subagent activity");
+      expect(host.textContent).toContain("Slow response");
+      fetchMock.mockRejectedValueOnce(new Error("different message"));
+      await act(async () => { root.render(createElement(ToolActivity, {
+        tool: { name: "Agent" },
+        source: { threadId: "th-1", messageId: "msg-tool-1" },
+        subagents: [{ ...updated, messageId: "msg-sub-2" }],
+      })); });
+      expect(host.textContent).not.toContain("Slow response");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

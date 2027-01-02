@@ -95,6 +95,7 @@ export function createSubagentMessages(store: SubagentStore, options: {
           ...message.subagent,
           ...(event.model ? { model: event.model } : {}),
           ...mergeEntries(message.subagent, event.entries ?? []),
+          ...(event.entries?.length ? { entryRevision: (message.subagent.entryRevision ?? 0) + 1 } : {}),
           ...(event.usage ? { usage: addUsage(message.subagent.usage, event.usage) } : {}),
           ...(event.liveText !== undefined ? { liveText: event.liveText || undefined } : {}),
         });

@@ -33,11 +33,15 @@ export function slimMessage(stored: Message): Message | Record<string, unknown> 
  * since Node 24.24 structuredClone gives a string back as it is, so the copy goes through a buffer. */
 const ownCopy = (text: string) => Buffer.from(text, "utf16le").toString("utf16le");
 
-/** A message as a conversation page and a live `message` or `message.patch` frame carry it: slimmed, and a plain tool
- * step's long output cut to a preview marked `clipped`. Input stays whole (labels parse it), and so do rows whose tool output is the reply itself (a teammate's
- * result, a relayed message, a handoff). */
+/** A message as a conversation page and a live `message` or `message.patch` frame carry it: slimmed, a subagent row's
+ * activity entries omitted until expanded (`entryCount` records how many exist), and a plain tool step's long output
+ * cut to a preview marked `clipped`. Input stays whole (labels parse it), and so do rows whose tool output is the
+ * reply itself (a teammate's result, a relayed message, a handoff). */
 export function pageMessage(message: Message): Message | Record<string, unknown> {
   const slim = slimMessage(message);
+  if (message.kind === "subagent" && message.subagent && message.subagent.entries.length > 0) {
+    return { ...slim, subagent: { ...message.subagent, entries: [], entryCount: message.subagent.entries.length } };
+  }
   const tool = message.tool;
   if (!tool || message.kind !== "activity" || message.relay || message.roomRequest || message.comm || message.threadRef) return slim;
   const output = tool.output;

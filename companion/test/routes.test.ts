@@ -176,6 +176,7 @@ describe("what the app may do", () => {
     ["GET", "/api/threads/th_1/goals"],
     ["GET", "/api/threads/th_1/messages/msg_2/image"],
     ["GET", "/api/threads/th_1/messages/msg_2/tool"],
+    ["GET", "/api/threads/th_1/messages/msg_2/subagent"],
     ["GET", "/api/threads/th_1/messages/msg_2/app"],
     ["GET", "/api/threads/th_1/messages/msg_2/app/download"],
     ["POST", "/api/bots/bot_123/apps/msg_2/rpc"],
@@ -859,6 +860,7 @@ describe("what it may not", () => {
     expect(allowed("GET", "/api/bots")).toBe(true);
     expect(allowed("DELETE", "/api/bots")).toBe(false);
     expect(allowed("POST", "/api/threads/th_1/messages")).toBe(false);
+    expect(allowed("POST", "/api/threads/th_1/messages/msg_2/subagent")).toBe(false);
     expect(allowed("GET", "/api/threads/th_1/messages/msg_2/file")).toBe(false);
     expect(allowed("POST", "/api/threads/th_1/messages/msg_2/file/extra")).toBe(false);
     expect(allowed("GET", "/api/groups/room-1")).toBe(false);
