@@ -541,6 +541,41 @@ describe("review fixes", () => {
     expect(manager.authState("docs", mcp.url)).toBe("signed-in");
   });
 
+  it("gives a repeated callback during the code exchange the same success page, and exchanges the code once", async () => {
+    await setup({ tokenDelayMs: 150 });
+    const started = await manager.start("docs", mcp.url);
+    const approved = await fetch(started.authorizationUrl!, { redirect: "manual" });
+    const callback = approved.headers.get("location")!;
+    const first = fetch(callback);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const repeated = fetch(callback);
+    for (const response of await Promise.all([first, repeated])) {
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("Signed in. You can close this tab and return to OpenMausBot.");
+    }
+    expect(oauth.counts.token).toBe(1);
+    expect(manager.status("docs", started.flowId)?.phase).toBe("succeeded");
+    expect(manager.authState("docs", mcp.url)).toBe("signed-in");
+  });
+
+  it("gives a repeated callback during a refused code exchange the same failure page", async () => {
+    await setup({ tokenDelayMs: 150 });
+    const started = await manager.start("docs", mcp.url);
+    const approved = await fetch(started.authorizationUrl!, { redirect: "manual" });
+    const callback = new URL(approved.headers.get("location")!);
+    callback.searchParams.set("code", "refused_code");
+    const first = fetch(callback);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const repeated = fetch(callback);
+    for (const response of await Promise.all([first, repeated])) {
+      expect(response.status).toBe(400);
+      expect(await response.text()).toBe("The server did not accept this sign-in. Start again. You can close this tab.");
+    }
+    expect(oauth.counts.token).toBe(1);
+    expect(manager.status("docs", started.flowId)?.phase).toBe("failed");
+    expect(manager.authState("docs", mcp.url)).toBe("none");
+  });
+
   it("stays signed in when a refresh fails for a reason other than a dead grant", async () => {
     await setup({ expiresIn: 60, refreshStatus: 429 });
     const started = await manager.start("docs", mcp.url);
@@ -1046,6 +1081,23 @@ describe("McpOAuthManager sign-in from a browser on another computer", () => {
     expect(replay.status).toBe(409);
     expect(replay.text).not.toContain(callback.searchParams.get("code"));
     expect(oauth.counts.token).toBe(1);
+  });
+
+  it("gives two callbacks that overlap while the code is being exchanged the same success page", async () => {
+    await setup({ tokenDelayMs: 150 });
+    mcp = { ...mcp, url: await withFreeSignInPort(mcp.url) };
+    const started = await manager.start("docs", mcp.url, undefined, "alice", elsewhere);
+    const callback = await returnAddress(started);
+    const pages = await Promise.all([
+      manager.publicCallback("cloud.example", callback.search),
+      manager.publicCallback("cloud.example", callback.search),
+    ]);
+    expect(pages).toEqual([
+      { status: 200, text: "Signed in. You can close this tab and return to OpenMausBot." },
+      { status: 200, text: "Signed in. You can close this tab and return to OpenMausBot." },
+    ]);
+    expect(oauth.counts.token).toBe(1);
+    expect(manager.status("docs", started.flowId, "alice")?.phase).toBe("succeeded");
   });
 
   it("answers a wrong state or another address with a plain 400 and keeps waiting", async () => {

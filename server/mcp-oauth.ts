@@ -111,6 +111,8 @@ interface Flow {
   meta: McpAuthMetadata;
   listener: Listener | null;
   consumed: boolean;
+  /** The one exchange of this sign-in's code, and how it arrived; a repeated browser callback shares it. */
+  completion?: { from: "http" | "paste"; done: Promise<void> };
   expiry: ReturnType<typeof setTimeout>;
   scopes: string[] | undefined;
 }
@@ -866,7 +868,7 @@ export class McpOAuthManager {
   /** Words fit for a plain page: never the code or the server's own text. */
   private async answer(flow: Flow, callback: URL): Promise<{ status: number; text: string }> {
     try {
-      await this.acceptCallback(flow, callback);
+      await this.acceptCallback(flow, callback, "http");
       return flow.status.phase === "failed"
         ? { status: 400, text: `${flow.status.message} You can close this tab.` }
         : { status: 200, text: "Signed in. You can close this tab and return to OpenMausBot." };
@@ -875,12 +877,19 @@ export class McpOAuthManager {
     }
   }
 
-  private async acceptCallback(flow: Flow, callback: URL): Promise<void> {
+  private async acceptCallback(flow: Flow, callback: URL, from: "http" | "paste" = "paste"): Promise<void> {
     if (!this.isOwnerLive(flow.owner)) this.finish(flow, "cancelled", "Your session ended. Start again.");
     if (flow.status.phase === "waiting" && !flow.consumed && Date.now() >= Date.parse(flow.status.expiresAt)) {
       this.finish(flow, "expired", "Sign-in expired. Start again.");
     }
     if (flow.consumed || flow.status.phase !== "waiting" || this.flows.get(flow.name) !== flow) {
+      // Browsers can request a callback address again while the first request is still exchanging the code
+      // (Edge does this on the redirect to 127.0.0.1). A repeat of the same browser callback shares the one
+      // exchange and its page, rather than saying "Invalid or expired sign-in" for a sign-in that is succeeding.
+      // A pasted URL racing a browser callback is still refused: they are two different ways in.
+      if (from === "http" && flow.completion?.from === "http" && flow.status.phase === "waiting" && this.flows.get(flow.name) === flow) {
+        return flow.completion.done;
+      }
       throw new McpSignInError("This sign-in has ended or is already being completed. Start again if needed.", 409);
     }
     const expected = new URL(flow.redirectUri);
@@ -896,6 +905,11 @@ export class McpOAuthManager {
     }
     flow.consumed = true;
     clearTimeout(flow.expiry);
+    flow.completion = { from, done: this.settleCallback(flow, params) };
+    return flow.completion.done;
+  }
+
+  private async settleCallback(flow: Flow, params: URLSearchParams): Promise<void> {
     const failure = await this.complete(flow, params);
     if (failure === DISCARDED) throw new McpSignInError("This sign-in was cancelled. Start again.", 409);
     this.finish(flow, failure ? "failed" : "succeeded", failure ?? undefined);
