@@ -245,7 +245,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+$/ },
   // Read-only conversation paging, title search, unread counts and single-thread fetch: narrowed to the same bots and
-  // conversations GET /api/bots already shows, carrying no settings or transcripts.
+  // conversations GET /api/bots already shows, carrying the same conversation fields and no transcripts.
   { method: "GET", path: /^\/api\/bots\/[\w-]+\/threads(?:\/(?!follow-model$)[\w-]+)?$/ },
   // Fork from a message and Rename with AI: the owner's own conversations, never a room's, and no settings.
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/tasks\/[\w-]+\/forks$/ },
