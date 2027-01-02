@@ -1,3 +1,4 @@
+import { debuglog } from "node:util";
 import { type ServerText } from "../shared/server-text.ts";
 // Security invariants: only an "answer" may name an engine (a decline, or typed words matching no option, is "Not now"),
 // so a bot's own shell with decline-only service trust can never switch the engine or resend the person's message.
@@ -45,8 +46,16 @@ export interface QuotaRequest {
 
 export type SettledTurn = Parameters<TurnStops["failureCause"]>[0] & { [partialProviderFailure]?: PartialProviderFailure };
 
-export function incidentAfterRecovery(event: SettledTurn, switched: Promise<Message | null>, report: () => void, current: () => QuotaRequest | undefined) {
-  if (event[partialProviderFailure] === undefined) return report;
+export type BackupReceipt = { id: string; queued: boolean };
+
+export function incidentAfterRecovery(event: SettledTurn, switched: Promise<BackupReceipt | null>, report: () => void, current: () => QuotaRequest | undefined) {
+  if (event[partialProviderFailure] === undefined) return async () => {
+    if ((await switched)?.queued === false) {
+      debuglog("omb-quota")("Chief incident skipped after backup dispatch for %s", event.threadId);
+      return;
+    }
+    report();
+  };
   const owner = current();
   return async () => {
     if (await switched !== null) return;
@@ -105,7 +114,7 @@ export interface QuotaSwitchDeps {
   busy: (botId: string, threadId: string) => boolean;
   request: (threadId: string) => QuotaRequest | undefined;
   /** A line spoken on a Live call is resent as spoken, so its words stay out of the log. */
-  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }, attemptedRecoveryModels?: readonly ModelSelection[], recoveryLimits?: RecoveryLimit[]) => Promise<{ dispatched: Promise<boolean> }>;
+  resend: (botId: string, threadId: string, message: Message, replyTo: Message | undefined, spoken: { via?: "call"; callId?: string }, attemptedRecoveryModels?: readonly ModelSelection[], recoveryLimits?: RecoveryLimit[]) => Promise<{ dispatched: Promise<boolean>; queued?: boolean }>;
   enabled?: () => boolean;
   after?: (ms: number, run: () => void) => { cancel(): void };
   /** The notice telling the person to sign `instanceId` in again, as this conversation shows it. */
@@ -114,9 +123,9 @@ export interface QuotaSwitchDeps {
 
 export interface QuotaSwitch {
   recoveryPending(threadId: string): boolean;
-  /** Returns the resent request, or null if nothing was resent. Never rejects. Nothing moves to a backup before `settled` resolves: until the turn's conversation has settled, and
+  /** Returns the resend receipt, or null if nothing was resent. Never rejects. Nothing moves to a backup before `settled` resolves: until the turn's conversation has settled, and
    * its send to the engine has returned, it still reads busy, and a busy conversation's model cannot change. */
-  turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<Message | null>;
+  turnFailed(bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<BackupReceipt | null>;
   /** Never throws. */
   turnSucceeded(bot: BotRecord, threadId: string): void;
   /** Null when `requestId` is not an open quota card of this thread. "unavailable": refused, and the offer stays open. Never rejects. */
@@ -240,7 +249,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
    * there; the resend outcome once it switches, else why that AI cannot take it now. No await from the readiness check to the resend: the
    * gate, the switch and the resend see one state. */
   const continueOn = async (botId: string, threadId: string, selection: ModelSelection, request: QuotaRequest, build: { stale: boolean; from: ModelSelection; ran: boolean; refused: boolean }, resetsAt: number | undefined,
-    scope: TakeoverScope, partial?: SettledTurn): Promise<Omit<SkippedBackup, "selection"> | { resent: Message | null }> => {
+    scope: TakeoverScope, partial?: SettledTurn): Promise<Omit<SkippedBackup, "selection"> | { resent: BackupReceipt | null }> => {
     const engines = deps.registry.instances();
     const engine = engines.find((candidate) => candidate.instanceId === selection.instanceId);
     const before = store.projectBotForTask(botId, threadId);
@@ -292,7 +301,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
         const receipt = partial || request.attemptedRecoveryModels?.length
           ? await deps.resend(botId, threadId, original, replyTo, spoken, recoveryAttempts([...(request.attemptedRecoveryModels ?? [])], build.from, checked.selection), policy.limits)
           : await deps.resend(botId, threadId, original, replyTo, spoken);
-        return { resent: await receipt.dispatched ? original : null };
+        return { resent: await receipt.dispatched ? { id: original.id, queued: Boolean(receipt.queued) } : null };
       } catch (error) {
         if (store.taskByThread(botId, threadId)) notice(threadId, `could not continue on ${name}: ${(error instanceof Error ? error.message : String(error)).slice(0, 200)}`, false, false, { key: "chat.notice.backupCouldNotContinue", params: { name, error: (error instanceof Error ? error.message : String(error)).slice(0, 200) } });
       }
@@ -304,7 +313,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
    * first AI that can take it, the person hears once for this stretch what carries on meanwhile (a sign-out also in this
    * conversation, where signing in fixes it), and the AI's later turns go there too until the limit resets or it is
    * signed in again (the turn start's own check). */
-  const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<Message | null> => {
+  const turnFailed = async (bot: BotRecord, event: SettledTurn, internal: boolean, settled?: Promise<unknown>): Promise<BackupReceipt | null> => {
     const { threadId } = event;
     try {
       // Read before any await: the record is this turn's only now.

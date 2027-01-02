@@ -6,7 +6,7 @@ import type { DirectLine } from "../direct-send.ts";
 import type { InstanceConfigMap, ModelSelection } from "../contracts.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
-import { recoveredFailures, createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
+import { type BackupReceipt, recoveredFailures, createQuotaSwitch, type QuotaRequest, type QuotaSwitchDeps } from "../quota-switch.ts";
 import { supportsWorkspaceFiles } from "../workspace.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { resolveYourComputerAsk } from "../your-computer-consent.ts";
@@ -45,7 +45,7 @@ export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"
       ...(message.wordsFrom !== undefined ? { app: { wordsFrom: message.wordsFrom } } : {}),
     });
     if (receipt.queued) onDispatch(true);
-    return { dispatched };
+    return { dispatched, queued: receipt.queued };
   };
 }
 
@@ -114,7 +114,7 @@ export function settleRecovery(store: Store, threadId: string, owner: QuotaReque
   }
 }
 
-export function settleAfterRecovery(recovery: Promise<Message | null> | undefined, isCurrent: () => boolean, settle: () => void) {
+export function settleAfterRecovery(recovery: Promise<BackupReceipt | null> | undefined, isCurrent: () => boolean, settle: () => void) {
   if (!recovery) return settle();
   void recovery.then(sent => {
     if (!sent && isCurrent()) settle();

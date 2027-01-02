@@ -17,12 +17,13 @@ const FAKE_CLI = fileURLToPath(new URL("./testing/fake-claude-cli.ts", import.me
 const FAKE_CODEX = fileURLToPath(new URL("./testing/fake-codex-app-server.ts", import.meta.url));
 
 async function withQuotaFixture(
-  options: { env?: Record<string, string>; otherSignInOnly?: boolean },
+  options: { limitedCodex?: boolean; env?: Record<string, string>; otherSignInOnly?: boolean },
   check: (fixture: {
     api: (method: string, path: string, body?: unknown) => Promise<any>;
     control: (...args: string[]) => Promise<any>;
     respond: (threadId: string, body: unknown) => Promise<{ status: number; body: any }>;
     backupPrompts: () => any[];
+    logPath: string;
     dataDir: string;
   }) => Promise<void>,
 ) {
@@ -38,10 +39,10 @@ async function withQuotaFixture(
     ({ driver: "claudeAgent", displayName, config: { cli: FAKE_CLI }, environment });
   writeFileSync(join(dataDir, "config.json"), JSON.stringify({
     instances: {
-      claude: engine(LIMITED, { FAKE_CLAUDE_MODE: "usage-limit" }),
+      claude: engine(LIMITED, { FAKE_CLAUDE_MODE: options.limitedCodex ? "happy" : "usage-limit", FAKE_CLAUDE_TOOL_CALLS: "[]" }),
       ...(options.otherSignInOnly
         ? { backup: engine(OTHER_SIGN_IN, { FAKE_CLAUDE_MODE: "happy", FAKE_CLAUDE_PROMPTS: backupFile, FAKE_CLAUDE_TOOL_CALLS: "[]" }) }
-        : { codex: { driver: "codex", config: { cli: FAKE_CODEX }, environment: { FAKE_CODEX_DUMP: backupFile } } }),
+        : { codex: { driver: "codex", config: { cli: FAKE_CODEX }, environment: { FAKE_CODEX_DUMP: backupFile, FAKE_CODEX_MODE: options.limitedCodex ? "usage-limit" : "happy" } } }),
     },
   }));
   const evidence: unknown[] = [{ url, options }];
@@ -90,7 +91,7 @@ async function withQuotaFixture(
       if (options.otherSignInOnly) return jsonLines(backupFile);
       try { return (JSON.parse(readFileSync(backupFile, "utf8")).calls as any[]).filter((call) => call.method === "turn/start"); } catch { return []; }
     };
-    await check({ api, control, respond, backupPrompts: sent, dataDir });
+    await check({ api, control, respond, backupPrompts: sent, logPath, dataDir });
   } finally {
     evidence.push({ backupPrompts: existsSync(backupFile) ? readFileSync(backupFile, "utf8").slice(0, 20_000) : null, roots: readHandoffs(dataDir) });
     const evidencePath = `${logPath}.quota-switch.json`;
@@ -107,7 +108,7 @@ async function meetTheLimit(api: (method: string, path: string, body?: unknown) 
   const { bot } = await control("new-bot", "--name", "Out of quota");
   const threadId = bot.activeTaskId as string;
   const limited = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === bot.id).modelSelection;
-  await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: { ...limited, instanceId: "claude" }, updateBotDefault: true });
+  await api("PATCH", `/api/bots/${bot.id}/tasks/${threadId}`, { modelSelection: { ...limited, instanceId: backup === "claude" ? "codex" : "claude" }, updateBotDefault: true });
   if (backup) {
     const { instances } = await api("GET", "/api/instances") as { instances: any[] };
     await api("PATCH", `/api/bots/${bot.id}`, { fallback: [{ instanceId: backup, model: instances.find((instance) => instance.instanceId === backup).models.default }] });
@@ -175,5 +176,19 @@ it("moves nothing when OMB_QUOTA_SWITCH=0 switches it off", async () => {
     expect((await messages()).filter((message) => message.role === "user")).toHaveLength(1);
     expect((await state()).tasks.find((task: any) => task.threadId === threadId).modelSelection?.instanceId ?? "claude").toBe("claude");
     expect(backupPrompts()).toHaveLength(0);
+  });
+}, 240_000);
+
+it("does not file a Chief incident when a backup takes over a started turn", async () => {
+  await withQuotaFixture({ limitedCodex: true, env: { NODE_DEBUG: "omb-quota" } }, async ({ api, control, logPath, dataDir }) => {
+    const { bot: chief } = await control("new-bot", "--name", "Chief");
+    await api("PATCH", `/api/bots/${chief.id}`, { chiefOfStaff: true });
+    const { bot, threadId, messages } = await meetTheLimit(api, control, "BACKUP_AFTER_START", true, "claude");
+    await expect.poll(async () => (await messages()).findLast((message) => message.role === "bot" && message.kind === "text")?.text, { timeout: 30_000 }).toBe("hello from fake claude");
+    await expect.poll(() => readFileSync(logPath, "utf8").includes(`Chief incident skipped after backup dispatch for ${threadId}`), { timeout: 30_000 }).toBe(true);
+    const notices = JSON.parse(readFileSync(join(dataDir, "limit-notices.json"), "utf8"));
+    expect(Object.keys(notices).some(key => key.startsWith(`incident\u0000${bot.id}\u0000`))).toBe(false);
+    const chiefState = (await api("GET", "/api/bots")).bots.find((entry: any) => entry.id === chief.id);
+    expect(chiefState.tasks.some((task: any) => task.title === "Problems to look at")).toBe(false);
   });
 }, 240_000);
