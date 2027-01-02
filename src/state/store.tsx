@@ -70,7 +70,7 @@ import { useShowThreads } from "@/lib/thread-preferences";
 import { speechOwner, spokenReplyStream } from "@/lib/spoken-reply-stream";
 import { t } from "@/lib/i18n";
 export { formatTime } from "@/lib/clock-time";
-import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, taskRoutingSaved, type BotUpdatePatch } from "./bot-patch-queue"; import { mcpClicksSettled } from "@/lib/mcp-switch-queue"; import { settingsSaved } from "./settings-saved"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
+import { createBotPatchQueue, flushWhenLeaving, keepaliveFits, taskRoutingSaved, type BotUpdatePatch } from "./bot-patch-queue"; import { mcpClicksSettled } from "@/lib/mcp-switch-queue"; import { flushThreadSettings, settingsSaved } from "./settings-saved"; import { createNewTaskOnce } from "./new-task-once"; import { createNewChat, reduceNewChat, type NewChatAction, type NewChat } from "./new-chat";
 import { liveCallFromFrame, nextLiveCallLookup } from "./live-call";
 import { isNoAiRefusal, useChatErrorClear } from "./chat-error"; import { useAwaitedChat } from "./awaited-chat";
 import { openLiveEvents, placeFrames, publishLiveFrame, publishMissedFrames, withoutScreenPixels } from "@/lib/live-events"; import { isPlaceId, keptPlaceBots } from "@/lib/place-chat";
@@ -3140,8 +3140,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [refreshInstances]);
 
   const flushBotPatches = useCallback(
-    (botId: string) => botPatchQueue.flush(botId),
-    [botPatchQueue],
+    (botId: string, threadId?: string) => threadId
+      ? flushThreadSettings(botPatchQueue.flush(botId), taskWrites, botId, threadId)
+      : botPatchQueue.flush(botId),
+    [botPatchQueue, taskWrites],
   );
   const value = useMemo(
     () => ({ state, dispatch, flushBotPatches, refreshInstances, refreshModels }),
