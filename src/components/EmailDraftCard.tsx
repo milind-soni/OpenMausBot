@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useKeepDraft } from "@/hooks/use-keep-draft";
 import { openExternalLink } from "@/lib/app-links";
 import { t } from "@/lib/i18n";
-import { keepDraft, keptDraft } from "@/lib/kept-drafts";
+import { forgetSent, keptDraft } from "@/lib/kept-drafts";
 import { api, ApiError, type Message } from "@/state/store";
 import { EMAIL_DRAFT_PATH, splitAddresses, type EmailDraftCardData, type EmailDraftEdit, type EmailDraftFrom } from "../../shared/email-draft";
 import { holdsCredential } from "../../shared/redact";
@@ -98,7 +98,8 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
   const [editing, setEditing] = useState<Edit | null>(current ? kept : null);
   /** An edit of a draft that has changed since. The card shows the draft as it is now, and this one opens on request. */
   const [older, setOlder] = useState<Edit | null>(current ? null : kept);
-  const unsaved = editing ?? older;
+  const written = editing && !same(editOf(editing.fields), editing.base) ? editing : null;
+  const unsaved = written ?? older;
   useKeepDraft(keptIn, message.id, "mail", useMemo(() => (unsaved && !Object.values(unsaved.fields).some(holdsCredential) ? unsaved : undefined), [unsaved]));
   const [running, setRunning] = useState<PressBody["action"] | null>(null);
   const saving = running !== null;
@@ -126,13 +127,16 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
     setError(null);
     try {
       await api(EMAIL_DRAFT_PATH, { method: "POST", body: JSON.stringify({ threadId, messageId: message.id, ...body }) });
-      if (keptIn && editing) keepDraft({ threadId: keptIn, id: message.id, part: "mail" }, undefined);
+      if (keptIn && written) {
+        forgetSent({ threadId: keptIn, id: message.id, part: "mail" }, written);
+        setOlder(null);
+      }
       return true;
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
       // Changed in Gmail meanwhile: the card now shows that version.
       if (failure instanceof ApiError && failure.body?.errorKey === "serverError.emailDraft.changed" && editing) {
-        setOlder(editing);
+        if (written) setOlder(written);
         setEditing(null);
       }
       return false;

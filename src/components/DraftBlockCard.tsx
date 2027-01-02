@@ -4,7 +4,7 @@ import { useKeepDraft } from "@/hooks/use-keep-draft";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { appendComposerDraft } from "@/lib/drafts";
 import { t } from "@/lib/i18n";
-import { keepDraft, keptDraft } from "@/lib/kept-drafts";
+import { forgetSent, keptDraft } from "@/lib/kept-drafts";
 import { api, type Message } from "@/state/store";
 import { DRAFT_BLOCK_LIMITS, DRAFT_BLOCK_PATH } from "../../shared/draft-block";
 import { holdsCredential } from "../../shared/redact";
@@ -48,11 +48,13 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
   const open = (next: string) => { setText(next); setBase(block.text); setOlder(null); setError(null); };
 
   const save = async () => {
+    const sent: Edit = { text, base };
     setSaving(true);
     setError(null);
     try {
       await api(DRAFT_BLOCK_PATH, { method: "POST", body: JSON.stringify({ threadId, messageId: message.id, text }) });
-      keepDraft({ threadId: threadId!, id: message.id, part: "block" }, undefined);
+      forgetSent({ threadId: threadId!, id: message.id, part: "block" }, sent);
+      setOlder(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {

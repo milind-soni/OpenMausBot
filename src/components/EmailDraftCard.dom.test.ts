@@ -334,6 +334,44 @@ describe("the Gmail draft card", () => {
       expect(body()).toBeUndefined();
     });
 
+    it.each(["away", "back on the card"])("keeps newer words when a slow save of older ones ends while the person is %s", async (where) => {
+      let answer = () => {};
+      answered.when = new Promise((done) => { answer = done; });
+      const saved: Message = { ...draft, emailDraft: { ...draft.emailDraft!, body: "My own words." } };
+      await edit(); await click("Save"); await leave();
+      await shown(); await write("My newer words.");
+      if (where === "away") await leave();
+      await act(async () => answer());
+      if (where !== "away") {
+        await shown(saved);
+        expect(body()).toBe("My newer words.");
+        await leave();
+      }
+      await shown(saved);
+      await click("Open my unsaved version");
+      expect(body()).toBe("My newer words.");
+    });
+
+    it("is still offered after Edit was opened and nothing typed, also when that Save finds the draft changed", async () => {
+      const { ApiError } = await import("@/state/store");
+      await edit(); await leave(); await shown(rewritten);
+      await click("Edit"); await leave(); await shown(rewritten);
+      answered.fail = new ApiError("changed", 409, { error: "changed", errorKey: "serverError.emailDraft.changed" });
+      await click("Edit"); await click("Save");
+      await click("Open my unsaved version");
+      expect(body()).toBe("My own words.");
+    });
+
+    it("is offered no longer once a fresh edit is saved", async () => {
+      await edit(); await leave(); await shown(rewritten);
+      await click("Edit"); await write("A fresh edit."); await click("Save");
+      const saved: Message = { ...draft, emailDraft: { ...draft.emailDraft!, body: "A fresh edit." } };
+      await shown(saved);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+      await leave(); await shown(saved);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+    });
+
     it("is forgotten once the draft is sent from elsewhere, and never kept with a key in it", async () => {
       const stop = followKeptDrafts();
       const spot = { threadId: "t1", id: "card-1", part: "mail" } as const;

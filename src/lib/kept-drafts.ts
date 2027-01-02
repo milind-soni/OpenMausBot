@@ -29,6 +29,12 @@ export function keepDraft(spot: DraftSpot, value: unknown): void {
   if (kept.size > MAX_KEPT_DRAFTS) kept.delete(kept.keys().next().value!);
 }
 
+/** Forgets what was saved or sent, unless something newer was written there since. Compared by value: a card that was
+ * left and opened again made its own copy. */
+export function forgetSent(spot: DraftSpot, sent: unknown): void {
+  if (JSON.stringify(keptDraft(spot)) === JSON.stringify(sent)) keepDraft(spot, undefined);
+}
+
 function forget(gone: (spot: DraftSpot) => boolean): void {
   for (const [key, spot] of kept) if (gone(spot)) kept.delete(key);
 }

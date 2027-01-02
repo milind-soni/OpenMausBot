@@ -13,10 +13,11 @@ vi.mock("@/state/store-select", async (original) => ({
 }));
 
 const posted = vi.hoisted(() => [] as Array<{ path: string; body: unknown }>);
+const answered = vi.hoisted(() => ({ when: Promise.resolve() }));
 const composed = vi.hoisted(() => [] as Array<{ id: string; text: string }>);
 vi.mock("@/state/store", async (original) => ({
   ...await original<typeof import("@/state/store")>(),
-  api: async (path: string, init?: { body?: string }) => { posted.push({ path, body: JSON.parse(init?.body ?? "null") }); return { ok: true }; },
+  api: async (path: string, init?: { body?: string }) => { posted.push({ path, body: JSON.parse(init?.body ?? "null") }); await answered.when; return { ok: true }; },
 }));
 vi.mock("@/lib/drafts", async (original) => ({
   ...await original<typeof import("@/lib/drafts")>(),
@@ -35,6 +36,7 @@ beforeEach(() => {
   posted.length = 0;
   composed.length = 0;
   forgetKeptDrafts();
+  answered.when = Promise.resolve();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -152,6 +154,39 @@ describe("the draft block", () => {
       expect(text()).toBe("My version.");
       await leave(); await shown(changed);
       expect(text()).toBe("My version.");
+    });
+
+    it.each(["away", "back on the card"])("keeps newer words when a slow save of older ones ends while the person is %s", async (where) => {
+      let answer = () => {};
+      answered.when = new Promise((done) => { answer = done; });
+      const saved: Message = { ...block, draftBlock: { ...block.draftBlock!, text: "My version." } };
+      await shown(); await write("My version."); await click("Save"); await leave();
+      await shown(); await write("My newer version.");
+      if (where === "away") await leave();
+      await act(async () => answer());
+      if (where !== "away") {
+        await shown(saved);
+        expect(text()).toBe("My newer version.");
+        await leave();
+      }
+      await shown(saved);
+      await click("Open my unsaved version");
+      expect(text()).toBe("My newer version.");
+    });
+
+    it.each(["before", "after"])("offers no older version after a save whose new text arrives %s the answer", async (order) => {
+      let answer = () => {};
+      await shown(); await write("An old version."); await leave(); await shown(changed);
+      await write("A fresh version.");
+      answered.when = new Promise((done) => { answer = done; });
+      await click("Save");
+      const saved: Message = { ...block, draftBlock: { ...block.draftBlock!, text: "A fresh version." } };
+      if (order === "before") await shown(saved);
+      await act(async () => answer());
+      await shown(saved);
+      expect(buttons()).not.toContain("Open my unsaved version");
+      await leave(); await shown(saved);
+      expect(buttons()).not.toContain("Open my unsaved version");
     });
   });
 });
