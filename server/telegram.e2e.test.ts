@@ -50,16 +50,29 @@ it("pairs a private Telegram account and carries messages through the real direc
     await expect.poll(async () => (await api()).working).toBe(false);
     const first = await api();
     expect(first.threadId).toBeTruthy();
-    send(update(6, "/status"), update(7, "/new"), update(8, "again"));
+    const again = update(8, "Explain this");
+    const command = update(6, "/status");
+    send({ ...command, message: { ...command.message, reply_to_message: { text: "not a task" } } }, update(7, "/new"), {
+      ...again, message: { ...again.message, reply_to_message: { from: { id: 4567, is_bot: true }, text: "FIRST OPTION\nSECOND OPTION" },
+        quote: { text: "SECOND OPTION", position: 13 } },
+    });
     await expect.poll(() => replies().length, { timeout: 15_000 }).toBe(2);
     const next = (await api()).threadId;
     expect(next).toBeTruthy();
     expect(next).not.toBe(first.threadId);
+    const dumpPrompt = () => JSON.stringify(JSON.parse(readFileSync(join(dataDir, "fake-claude-dump.json"), "utf8")).prompt);
+    expect(dumpPrompt()).toContain("Explain this");
+    expect(dumpPrompt()).toContain("Telegram reply context");
+    expect(dumpPrompt()).toContain("SECOND OPTION");
+    expect(dumpPrompt()).not.toContain("FIRST OPTION");
+    expect(dumpPrompt()).not.toContain("not a task");
     expect(sent().filter(row => row.action === "typing")).toHaveLength(2);
     const photo = update(9, "");
-    send({ ...photo, message: { ...photo.message, photo: [{ file_id: "fixture" }], caption: "What is in this picture?" } });
+    send({ ...photo, message: { ...photo.message, photo: [{ file_id: "fixture" }], caption: "What is in this picture?",
+      reply_to_message: { caption: "Earlier photo caption" } } });
     await expect.poll(() => replies().length, { timeout: 15_000 }).toBe(3);
     expect((await api()).threadId).toBe(next);
+    expect(dumpPrompt()).toContain("Earlier photo caption");
     expect(readdirSync(join(dataDir, "attachments")).some(file => file.endsWith(".png"))).toBe(true);
     expect(sent().every(row => row.chat_id === 123)).toBe(true);
     const note = (id: number, duration: number) => ({ update_id: id, message: {
@@ -85,10 +98,12 @@ it("pairs a private Telegram account and carries messages through the real direc
     expect(groups).toHaveLength(1);
     expect(groups[0]?.threadId).not.toBe(next);
     const reply = group(19, "");
-    send({ ...reply, message: { ...reply.message, reply_to_message: { from: { id: 4567, is_bot: true } },
+    send({ ...reply, message: { ...reply.message, reply_to_message: { from: { id: 4567, is_bot: true }, rich_message: { blocks: [{ type: "paragraph", text: "Previous group reply" }] } },
       voice: { file_id: "tone", duration: 1 } } });
     await expect.poll(() => replies().length, { timeout: 20_000 }).toBe(6);
     expect(replies().at(-1)).toMatchObject({ chat_id: -22, message_thread_id: 5 });
+    expect(dumpPrompt()).toContain("Previous group reply");
+    expect(dumpPrompt()).toContain("synthetic spoken question");
     expect(sent().filter(row => row.bytes > 0)).toHaveLength(1);
     expect((await api({ action: "removeGroup", key: groups[0]!.key })).groups).toEqual([]);
     send(group(20, "@FixtureMausBot after removal"), update(21, "/status"));

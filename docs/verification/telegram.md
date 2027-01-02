@@ -28,6 +28,8 @@ Send `/status` to check pending work, `/new` to start fresh once the current wor
 
 ## Replies and progress
 
+- Reply to an earlier message in the same chat or linked topic to include its text as reference context for your new request. A selected quote takes precedence over the whole original message; text, captions and supported rich text are included up to 4,096 characters. The connector does not fetch older chat history, cross-chat replies or quoted media. Local commands still work as before.
+
 - Standard Markdown bold is rendered as Telegram bold entities. Code, unsupported formatting and links are not interpreted as arbitrary Telegram markup.
 - While a Telegram request is active, the connector renews the typing indicator. In a private chat it can also use [ephemeral Telegram drafts](https://core.telegram.org/bots/api#sendmessagedraft) for the parent bot’s completed text fragments and a generic coordination status. With Check before done enabled or a handoff outstanding, preliminary text is not previewed. A provider that emits only a final text item may show typing until its reply is ready. Older Bot API servers fall back to typing.
 - The parent bot’s final response is sent as a regular message. Drafts do not contain raw model deltas, teammate transcripts, activity cards, tools, or approvals. Groups and topics receive typing and final text, not private draft previews; group access controls are unchanged.
