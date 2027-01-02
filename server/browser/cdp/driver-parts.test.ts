@@ -47,7 +47,15 @@ describe("keyboard", () => {
     expect(editingCommands("a", 4, false)).toEqual([]);
   });
 
-  it("accepts only Command+A and Command+C as extra viewer shortcuts on non-Mac hosts", () => {
+  it("supports Mac viewer undo and redo without changing the host keyboard shortcuts", () => {
+    expect(viewerEditingCommands("z", 4, false)).toEqual(["undo"]);
+    expect(viewerEditingCommands("Z", 4 | 8, false)).toEqual(["redo"]);
+    expect(viewerEditingCommands("z", 4 | 1, false)).toEqual([]);
+    expect(viewerEditingCommands("z", 4 | 2, false)).toEqual([]);
+    expect(editingCommands("z", 4, false)).toEqual([]);
+  });
+
+  it("accepts Command+A and Command+C as extra viewer shortcuts on non-Mac hosts", () => {
     expect(viewerEditingCommands("a", 4, false)).toEqual(["selectAll"]);
     expect(viewerEditingCommands("C", 4, false)).toEqual(["copy"]);
     expect(viewerEditingCommands("c", 2, false)).toEqual(["copy"]);

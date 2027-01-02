@@ -22,6 +22,7 @@ const suite = CHROME ? describe : describe.skip;
 const LOOPBACK = { kind: "loopback", scopes: ["admin", "client"] } as RequestAuth;
 /** CDP modifier bits. */
 const META = 4;
+const SHIFT = 8;
 const CONTROL = 2;
 const COPY_MODIFIER = process.platform === "darwin" ? META : CONTROL;
 
@@ -327,6 +328,24 @@ suite("the v2 stream on real Chrome", () => {
     expect(await probe(30, 270)).toBe(false);
     expect(await probe(25, 333)).toBe(true);
     await client.close();
+  }, hostTimeout(90_000));
+
+  it("undoes and redoes typing from a Mac viewer regardless of the browser host", async () => {
+    await opened("/mac-undo", '<!doctype html><title>undo</title><textarea id="edit"></textarea>');
+    const client = await connect("width=1280&height=800&maxWidth=2560&maxHeight=1600");
+    const value = () => real.peek<string>(target, 'document.getElementById("edit").value');
+    try {
+      await takeControl(client);
+      click(client, 25, 20);
+      client.send({ type: "text", text: "draft" });
+      await until(value, (text) => text === "draft");
+      for (const [key, modifiers, expected] of [["z", META, ""], ["Z", META | SHIFT, "draft"]] as const) {
+        for (const action of ["down", "up"]) client.send({ type: "key", action, key, code: "KeyZ", modifiers });
+        await until(value, (text) => text === expected);
+      }
+    } finally {
+      await client.close();
+    }
   }, hostTimeout(90_000));
 
   it("selects all and copies from a Mac viewer regardless of the browser host", async () => {
