@@ -5,6 +5,11 @@ import { noRecordedWork, turnEvidence } from "../turn-outcome.ts";
 
 type Settler<T> = { nodeId: string; botApi?: "owner" | "outside"; settle: (result: T) => void };
 
+export function hasDirectRoot(coordinator: Pick<Coordinator, "active">, threadId: string, state: "queued" | "pending"): boolean {
+  return coordinator.active().some(node => !node.parentId && !node.groupId && node.threadId === threadId &&
+    (node.status === "queued" || (state === "pending" && (node.status === "waiting" || node.status === "resume" || node.checkingReply))));
+}
+
 export function settleDirectRoot<T extends HostTurnResult>(
   generation: string,
   outcome: T,

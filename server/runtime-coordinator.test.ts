@@ -12,7 +12,12 @@ import { ENVELOPE_MARK } from "./runtime/envelope.ts";
 import { TURN_CUT, type Assignment, type Level, type Limits } from "./runtime/types.ts";
 import { createHandedClose, type HandedCloseDeps, STOP_GRACE_MS, SYSTEM_STOP } from "./host/finished-work.ts";
 import { cardsToStop } from "./host/resumable-cards.ts";
-import type { TaskRecord } from "./store.ts";
+import type { Message, TaskRecord } from "./store.ts";
+import { createLocalReplyCheck, createReplyCheck } from "./host/reply-check.ts";
+import { createDecider } from "./decider/index.ts";
+import { decideReply } from "./host/resume-request.ts";
+import { toolDetailPreview } from "./tool-summary.ts";
+import { toolResult } from "./tool-result-receipt.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -104,6 +109,123 @@ const send = (w: World, source: RoomAddress, generation: string, parentId: strin
 
 const ended = (w: World, generation: string, ok = true) =>
   w.coordinator.endTurn(generation, { ok, text: ok ? "" : "The originating turn ended before its teammates returned." });
+
+describe("checking an unfinished direct reply", () => {
+  function setup(dataDir = ":memory:", now = Date.now) {
+    const source: Message = { id: "request", role: "user", kind: "text", at: 1, text: "How much is 31 plus 48?", requestPending: true };
+    const path = [source], host = fakeHost();
+    const write = vi.fn(async (prompt: string): Promise<string> => prompt.startsWith("Audit") ? "PASS" : "CONTINUE");
+    host.replyCheck = createReplyCheck({ snapshot: () => ({ path, scope: "original" }), text: (_, prompt) => write(prompt),
+      settle: () => { source.requestPending = false; return true; } });
+    const open = () => new RuntimeCoordinator({ host, dataDir, now }), runtime = open();
+    runtime.beginTurn({ id: "root", address: chief, level: "ask", brief: source.text!, origin: { kind: "user", request: source.text! }, sourceMessageId: source.id });
+    const reply = (text = "Let me calculate.", turnId = "first"): HostTurnResult => {
+      path.push({ role: "bot", kind: "text", text, at: 2, turnId, requestMessageId: source.id, id: turnId, turnTerminal: true, turnSucceeded: true });
+      return { ok: true, text };
+    };
+    const record = (turnId: string, input = "original", name = "lookup", status = "verified") => {
+      const output = { exitCode: 0, output: status === "verified" ? 79 : { status, padding: "x".repeat(7000) } };
+      path.push({ id: turnId + name, turnId, requestMessageId: source.id, role: "bot", kind: "activity", at: 2,
+        tool: { name, input, itemId: turnId + name, ok: true, output: toolDetailPreview(output), resultReceipt: toolResult(output) } });
+    };
+    host.script = () => reply("79", "second");
+    return { runtime, host, source, path, write, reply, record, open,
+      end: (text?: string, evidence?: HostTurnResult["evidence"]) => runtime.endTurn("root", { ...reply(text), evidence }) };
+  }
+
+  it.each(["progress", "diagnosis", "original", "complete", "consult"])("settles the original request after %s", async scenario => {
+    const { runtime, host, source, path, write, reply, end } = setup();
+    if (scenario === "original") write.mockResolvedValueOnce("DONE");
+    if (scenario === "consult") {
+      const resume = host.script;
+      host.script = (node, text) => node.parentId ? { ok: true, text: "Calculator offline." } : node.checkingReply ? resume(node, text) : reply("Diagnosis only. Not resolved.");
+      runtime.enqueue(chief, "root", undefined, builder, "Diagnose the outage", { mode: "consult" });
+    }
+    end(({ diagnosis: "Diagnosis only. Not resolved.", original: "The calculator timed out. The sum is 79.", complete: "79", consult: "Waiting for diagnosis." } as Record<string, string>)[scenario]);
+    for (let step = 0; step < 5; step++) { runtime.tick(); await flush(); }
+    expect(runtime.node("root")).toMatchObject({ status: "completed", executions: scenario === "complete" ? 1 : scenario === "consult" ? 3 : 2 });
+    expect(path.at(-1)?.requestMessageId).toBe(source.id);
+    expect(host.runs.filter(run => run.node.checkingReply)).toHaveLength(["complete", "original"].includes(scenario) ? 0 : 1);
+    if (scenario !== "complete") expect(source.requestPending).toBe(false);
+    runtime.close();
+  });
+
+  it.each(["cancel", "permission", "edited", "newer", "unknown", "sending", "input", "repeat", "reject", "claim", "unproven", "wait", "native", "provider", "outward", "files", "raw", "expired", "wrong-answer"])("guards %s without another attempt", async scenario => {
+    let now = 1000;
+    const { runtime, host, source, path, write, reply, end } = setup(":memory:", () => now);
+    if (scenario === "repeat" || scenario === "claim") host.script = () => reply(scenario === "claim" ? "I sent the report." : "Let me calculate.", "second");
+    if (scenario === "reject") write.mockResolvedValueOnce("CONTINUE").mockResolvedValueOnce("BLOCK");
+    if (scenario === "wrong-answer") { host.script = () => reply("78", "second"); write.mockResolvedValueOnce("CONTINUE").mockResolvedValueOnce("FAIL"); }
+    if (scenario === "wait") write.mockResolvedValueOnce("WAIT");
+    const evidence = ({ outward: { outward: ["sent"] }, files: { filesChanged: ["report.txt"] }, raw: { errors: ["delivery unknown"] } } as Record<string, HostTurnResult["evidence"]>)[scenario];
+    end(({ unknown: "Delivery unknown", sending: "Sending", input: "Missing data.", native: '{"verification_error":"missing"}' } as Record<string, string>)[scenario], evidence);
+    if (scenario === "unproven") delete path.at(-1)!.turnSucceeded;
+    if (scenario === "provider") path.at(-1)!.turnSucceeded = false;
+    if (scenario === "expired") now += 600001;
+    runtime.tick();
+    if (scenario === "cancel") runtime.cancelDirect(chief.threadId);
+    if (scenario === "edited") source.text = "Changed request";
+    if (scenario === "newer") runtime.beginTurn({ id: "new", address: chief, level: "ask", brief: "Next", origin: userOrigin });
+    if (scenario === "permission") host.levels.chief = { level: "full" };
+    await flush(); runtime.tick();
+    expect(runtime.node("root")?.status).toBe(scenario === "cancel" ? "cancelled" : "failed");
+    expect(source.requestPending).toBe(true);
+    expect(host.runs.length).toBeLessThanOrEqual(1);
+    if (["unknown", "sending", "input", "native"].includes(scenario)) expect(write).not.toHaveBeenCalled();
+    runtime.close();
+  });
+
+  it.each(["matching", "different-input", "different-tool", "earlier-failure", "pending", "accepted", "unknown", "failed", "done"])("requires matching fresh evidence (%s)", async scenario => {
+    const { runtime, host, source, write, end, record, reply } = setup();
+    const unresolved = ["pending", "accepted", "unknown"].includes(scenario);
+    record("first", "original", "lookup", unresolved ? scenario : "source_unavailable");
+    if (scenario === "earlier-failure") record("first", "original", "clock");
+    if (scenario === "done") write.mockResolvedValueOnce("DONE");
+    host.script = () => {
+      record("second", scenario === "different-input" ? "unrelated" : "original", scenario === "different-tool" || scenario === "earlier-failure" ? "clock" : "lookup", scenario === "failed" ? "source_unavailable" : "verified");
+      return { ...reply("79", "second"), evidence: { toolCalls: 1, okToolCalls: 1 } };
+    };
+    end("The lookup finished."); runtime.tick(); await flush();
+    expect(runtime.node("root")?.status).toBe(scenario === "matching" ? "completed" : "failed");
+    expect(source.requestPending).toBe(scenario !== "matching");
+    if (unresolved) expect(write).not.toHaveBeenCalled();
+    runtime.close();
+  });
+
+  it("keeps unpinned Auto and guest tasks out of followups", () => {
+    const { runtime, path, reply } = setup(); reply();
+    const root = { ...runtime.node("root"), origin: { kind: "person", source: "chat" }, requester: { kind: "person" }, assignee: { botId: "chief", destination: { threadId: chief.threadId } } } as Assignment;
+    const bot = { modelSelection: { instanceId: "codex", model: "fake" }, taskRouting: true }, task = { modelSelection: undefined as typeof bot.modelSelection | undefined, outside: false };
+    vi.stubEnv("OMB_FINISH_REQUESTS", "chief");
+    try {
+      const check = createLocalReplyCheck({ store: { projectBotForTask: () => bot, taskByThread: () => task, activePath: () => path }, registry: { get: () => ({ enabled: true, driverKind: "codex" }) }, owner: () => undefined, allowed: () => true } as unknown as Parameters<typeof createLocalReplyCheck>[0])!;
+      expect(check.select(root, "Let me calculate.")).toBeUndefined(); task.modelSelection = bot.modelSelection;
+      expect(check.select(root, "Let me calculate.")?.kind).toBe("continue"); task.outside = true;
+      expect(check.select(root, "Let me calculate.")).toBeUndefined();
+    } finally { vi.unstubAllEnvs(); runtime.close(); }
+  });
+
+  it.each([false, true])("does not replay an interrupted check after restart (dispatched=%s)", async dispatched => {
+    const directory = mkdtempSync(join(tmpdir(), "reply-restart-"));
+    const { runtime, end, host, source, open, write } = setup(directory);
+    write.mockImplementationOnce(() => new Promise(() => {}));
+    end(); if (dispatched) { runtime.tick(); await flush(); } runtime.close();
+    const next = open();
+    try {
+      next.tick(); await flush();
+      expect(next.node("root")).toMatchObject({ status: "failed", outcome: "interrupted" });
+      expect(host.runs).toHaveLength(0); expect(source.requestPending).toBe(true);
+    } finally { next.close(); await removeTempDir(directory); }
+  });
+
+  it("uses the native Decisions adapter without leaking the request", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ answers: [{ type: "choice", choice: "CONTINUE", probabilities: [{ value: "CONTINUE", probability: 1 }, { value: "WAIT", probability: 0 }] }] }));
+    const decider = createDecider({ fetch, config: () => ({ decider: { provider: "custom", enabled: true, customApi: "decisions", customBaseUrl: "https://api.openai.com/v1", customKey: "fixture", customModel: "fixture" } }) });
+    expect(await decideReply("progress", "Private request", "Let me check.", new AbortController().signal, async () => "BLOCKED", decider)).toBe("CONTINUE");
+    expect(String(fetch.mock.calls[0]![0])).toBe("https://api.openai.com/v1/decisions");
+    expect(JSON.parse(JSON.parse(String(fetch.mock.calls[0]![1]?.body)).input)).toEqual({ reason: "progress", transient: false, shortReply: true });
+  });
+});
 
 const base: Assignment = {
   id: "as_1", rootId: "gen-1", parentId: "gen-1", depth: 1,

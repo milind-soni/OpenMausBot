@@ -49,6 +49,12 @@ queued ──admit──> running ──turn ends──> completed | failed | ca
 - **Stop awaiting** (the person stops the requester's conversation, a bot's thread or a room thread): children that never started are cancelled; running children keep their process and still report; the requester's node is cancelled and nothing resumes it. Stop in a room is this for the room thread, then the room's remaining rows are cancelled.
 - **A goal run routes its own steps.** A room goal step's node (`goalRunId`) ends plainly however its turn ended: the run reassigns around a member that could not get its seat, and a step that left a card open ends; the runtime never runs a step a second time, and after a restart a step's rerun is refused (the run ended with the restart), silently.
 
+### Unfinished personal requests
+
+On a local single-user server, `OMB_FINISH_REQUESTS` opts in selected Codex bot IDs; default off. A short progress reply, unresolved diagnosis or failed read can keep the original assignment pending for one read-only continuation without another user message.
+The configured Decider sees only a trigger and two flags; Jev or custom Decisions providers, including OpenAI, use the existing adapter. Ambiguous decisions fall back to the thread's own model without tools. Every failed read needs matching fresh evidence and the answer is audited.
+Stop, new messages, permission changes, uncertain effects and missing input win. No writes, MCP, web search, images, guest/API requests or unpinned Auto routes are allowed. Native result checks remain exclusive. A requested wait or a restart ends the check unresolved without replay; this slice does not restore services.
+
 ### Scheduled business results
 
 On a local single-user server, `OMB_VERIFY_ROUTINES=routine:<id>=<tool-name>` opts one scheduled bot routine into result verification. The default is off; manual runs, rooms and webhooks are unchanged.

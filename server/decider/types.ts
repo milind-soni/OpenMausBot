@@ -20,7 +20,7 @@ export type DeciderJob = "roomRouting" | "inboxTriage" | "turnEffort" | "turnMod
 export const DECIDER_JOBS: readonly DeciderJob[] = ["roomRouting", "inboxTriage", "turnEffort", "turnModel"];
 
 /** botDecide: a bot's own `decide` tool call. */
-export type DeciderSeam = DeciderJob | "meetingRouting" | "keyCheck" | "botDecide";
+export type DeciderSeam = DeciderJob | "meetingRouting" | "keyCheck" | "botDecide" | "replyCheck";
 
 /** Every failure means "use today's rule". */
 export type DeciderFailure =
