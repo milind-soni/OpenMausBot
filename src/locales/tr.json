@@ -95,6 +95,7 @@
   "chat.draftBlock.copied": "Kopyalandı",
   "chat.draftBlock.copyFailed": "Kopyalanamadı",
   "chat.draftBlock.useInMessage": "Mesajda kullan",
+  "chat.unsavedVersion": "Kaydedilmemiş sürümümü aç",
   "activity.tool.team.showDraft": "Taslağı göster",
   "serverError.draftBlock.notHere": "Bu taslak bu konuşmada yok.",
   "chat.emailDraft.title": "Gmail taslağı",

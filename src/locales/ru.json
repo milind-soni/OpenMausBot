@@ -19,6 +19,7 @@
   "chat.draftBlock.copied": "Скопировано",
   "chat.draftBlock.copyFailed": "Не удалось скопировать",
   "chat.draftBlock.useInMessage": "Вставить в сообщение",
+  "chat.unsavedVersion": "Открыть мою несохранённую версию",
   "activity.tool.team.showDraft": "Показать черновик",
   "serverError.draftBlock.notHere": "Этого черновика нет в этом разговоре.",
   "chat.emailDraft.title": "Черновик Gmail",

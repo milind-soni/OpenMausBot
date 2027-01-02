@@ -9336,6 +9336,7 @@
   "chat.draftBlock.copied": "Gekopieerd",
   "chat.draftBlock.copyFailed": "Kopiëren mislukt",
   "chat.draftBlock.useInMessage": "Gebruiken in bericht",
+  "chat.unsavedVersion": "Mijn niet-opgeslagen versie openen",
   "activity.tool.team.showDraft": "Concept tonen",
   "activity.tool.team.pinWidget": "Widget vastzetten",
   "activity.tool.team.unpinWidget": "Widget losmaken",

@@ -15,6 +15,7 @@
   "chat.draftBlock.copied": "已复制",
   "chat.draftBlock.copyFailed": "无法复制",
   "chat.draftBlock.useInMessage": "用在消息中",
+  "chat.unsavedVersion": "打开我未保存的版本",
   "activity.tool.team.showDraft": "显示草稿",
   "serverError.draftBlock.notHere": "这份草稿不在此对话中。",
   "chat.emailDraft.title": "Gmail 草稿",

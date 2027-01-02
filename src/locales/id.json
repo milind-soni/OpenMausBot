@@ -9358,6 +9358,7 @@
   "chat.draftBlock.copied": "Disalin",
   "chat.draftBlock.copyFailed": "Tidak dapat menyalin",
   "chat.draftBlock.useInMessage": "Gunakan dalam pesan",
+  "chat.unsavedVersion": "Buka versi saya yang belum disimpan",
   "activity.tool.team.showDraft": "Tampilkan draf",
   "activity.tool.team.pinWidget": "Sematkan widget",
   "activity.tool.team.unpinWidget": "Lepas sematan widget",

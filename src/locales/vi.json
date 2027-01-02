@@ -19,6 +19,7 @@
   "chat.draftBlock.copied": "Đã sao chép",
   "chat.draftBlock.copyFailed": "Không sao chép được",
   "chat.draftBlock.useInMessage": "Dùng trong tin nhắn",
+  "chat.unsavedVersion": "Mở bản chưa lưu của tôi",
   "activity.tool.team.showDraft": "Hiện bản nháp",
   "serverError.draftBlock.notHere": "Bản nháp đó không có trong cuộc trò chuyện này.",
   "chat.emailDraft.title": "Thư nháp Gmail",

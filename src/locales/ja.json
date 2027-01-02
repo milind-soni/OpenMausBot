@@ -8800,6 +8800,7 @@
   "chat.draftBlock.copied": "コピーしました",
   "chat.draftBlock.copyFailed": "コピーできませんでした",
   "chat.draftBlock.useInMessage": "メッセージに使う",
+  "chat.unsavedVersion": "保存していない自分の版を開く",
   "activity.tool.team.showDraft": "下書きを表示",
   "serverError.draftBlock.notHere": "その下書きはこの会話にありません。",
   "chat.emailDraft.title": "Gmail の下書き",

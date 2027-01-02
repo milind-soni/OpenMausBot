@@ -109,7 +109,7 @@ import { usePresence } from "@/hooks/use-presence"; import { useFeature } from "
 import { ChatNotice } from "@/components/ChatErrorBanner";
 import { loadingLine } from "@/lib/app-loading";
 import { useAiSwitchKeeper } from "@/lib/ai-switch";
-import { followKeptAnswers } from "@/lib/kept-answers";
+import { followKeptDrafts } from "@/lib/kept-drafts";
 import { useSessionEnded } from "@/lib/session-ended";
 import { PairPage } from "./pair/PairPage";
 import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
@@ -720,7 +720,7 @@ function Application() {
     initAnalytics();
   }, []);
   useEffect(followUnsentSender, []);
-  useEffect(followKeptAnswers, []);
+  useEffect(followKeptDrafts, []);
   const viewer = useWelcomeViewer();
   return (
     <DesktopCapabilitiesProvider>

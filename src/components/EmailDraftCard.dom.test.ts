@@ -3,6 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
+import { followKeptDrafts, forgetKeptDrafts, keptDraft } from "@/lib/kept-drafts";
+import { publishLiveFrame } from "@/lib/live-events";
 import type { Message } from "@/state/store";
 import { menuOptions, openSelect, pickOption, selectBehind } from "../testing/select";
 
@@ -24,6 +26,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   setLocale("en");
   posted.length = 0;
+  forgetKeptDrafts();
   answered.when = Promise.resolve();
   answered.fail = undefined;
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
@@ -275,5 +278,119 @@ describe("the Gmail draft card", () => {
   it("says in which accounts an old draft or a copy may still be", async () => {
     await shown(withFrom({ account: "ca_home", name: "me@home.com", others: [], left: [WORK, "me@old.com"], copy: ["me@office.com"] }));
     for (const line of [`The old draft is still in ${WORK}.`, "The old draft is still in me@old.com.", "A copy may also be in me@office.com."]) expect(container.textContent).toContain(line);
+  });
+
+  describe("an edit that is not saved", () => {
+    const body = () => container.querySelector("textarea")?.value;
+    const write = (text: string) => act(async () => type(container.querySelector("textarea")!, text));
+    const leave = () => act(async () => root.render(null));
+    const rewritten: Message = { ...draft, emailDraft: { ...draft.emailDraft!, body: "The bot's new words." } };
+    const edit = async (text = "My own words.") => { await shown(); await click("Edit"); await write(text); };
+
+    it("is open as it was after a look at another chat", async () => {
+      await edit(); await leave(); await shown();
+      expect(body()).toBe("My own words.");
+      expect(document.activeElement).toBe(document.body);
+      expect(posted).toEqual([]);
+      await click("Cancel"); await leave(); await shown();
+      expect(body()).toBeUndefined();
+    });
+
+    it("waits behind a button when the bot wrote the draft anew, and then saves over the new one", async () => {
+      await edit(); await leave(); await shown(rewritten);
+      expect(body()).toBeUndefined();
+      expect(container.textContent).toContain("The bot's new words.");
+      await leave(); await shown(rewritten);
+      await click("Open my unsaved version");
+      expect(body()).toBe("My own words.");
+      await click("Save");
+      expect(posted).toEqual([{ path: "/api/email-draft", body: { threadId: "t1", messageId: "card-1", action: "save", base: { ...base, body: "The bot's new words." }, draft: { ...base, body: "My own words." } } }]);
+      await leave(); await shown(rewritten);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+    });
+
+    it("is not lost when Save finds the draft changed in Gmail", async () => {
+      const { ApiError } = await import("@/state/store");
+      answered.fail = new ApiError("changed", 409, { error: "changed", errorKey: "serverError.emailDraft.changed" });
+      await edit(); await click("Save"); await shown(rewritten);
+      expect(container.textContent).toContain("The bot's new words.");
+      await click("Open my unsaved version");
+      expect(body()).toBe("My own words.");
+    });
+
+    it("stays when Save fails in another chat, and is forgotten when it works there", async () => {
+      let answer = () => {};
+      answered.when = new Promise((done) => { answer = done; });
+      answered.fail = new Error("The server is not reachable.");
+      await edit(); await click("Save"); await leave();
+      await act(async () => answer());
+      await shown();
+      expect(body()).toBe("My own words.");
+      answered.fail = undefined;
+      answered.when = new Promise((done) => { answer = done; });
+      await click("Save"); await leave();
+      await act(async () => answer());
+      await shown();
+      expect(body()).toBeUndefined();
+    });
+
+    it.each(["away", "back on the card"])("keeps newer words when a slow save of older ones ends while the person is %s", async (where) => {
+      let answer = () => {};
+      answered.when = new Promise((done) => { answer = done; });
+      const saved: Message = { ...draft, emailDraft: { ...draft.emailDraft!, body: "My own words." } };
+      await edit(); await click("Save"); await leave();
+      await shown(); await write("My newer words.");
+      if (where === "away") await leave();
+      await act(async () => answer());
+      if (where !== "away") {
+        await shown(saved);
+        expect(body()).toBe("My newer words.");
+        await leave();
+      }
+      await shown(saved);
+      await click("Open my unsaved version");
+      expect(body()).toBe("My newer words.");
+    });
+
+    it("is still offered after Edit was opened and nothing typed, also when that Save finds the draft changed", async () => {
+      const { ApiError } = await import("@/state/store");
+      await edit(); await leave(); await shown(rewritten);
+      await click("Edit"); await leave(); await shown(rewritten);
+      answered.fail = new ApiError("changed", 409, { error: "changed", errorKey: "serverError.emailDraft.changed" });
+      await click("Edit"); await click("Save");
+      await click("Open my unsaved version");
+      expect(body()).toBe("My own words.");
+    });
+
+    it("is still offered when something else typed is cancelled, and no longer when it is cancelled itself", async () => {
+      await edit(); await leave(); await shown(rewritten);
+      await click("Edit"); await write("x"); await click("Cancel"); await leave(); await shown(rewritten);
+      await click("Open my unsaved version");
+      expect(body()).toBe("My own words.");
+      await click("Cancel"); await leave(); await shown(rewritten);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+    });
+
+    it("is offered no longer once a fresh edit is saved", async () => {
+      await edit(); await leave(); await shown(rewritten);
+      await click("Edit"); await write("A fresh edit."); await click("Save");
+      const saved: Message = { ...draft, emailDraft: { ...draft.emailDraft!, body: "A fresh edit." } };
+      await shown(saved);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+      await leave(); await shown(saved);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+    });
+
+    it("is forgotten once the draft is sent from elsewhere, and never kept with a key in it", async () => {
+      const stop = followKeptDrafts();
+      const spot = { threadId: "t1", id: "card-1", part: "mail" } as const;
+      await edit(); await leave();
+      expect(keptDraft(spot)).toBeDefined();
+      publishLiveFrame({ kind: "message.patch", threadId: "t1", message: { ...draft, emailDraft: { ...draft.emailDraft!, sentAt: 5 } } } as never);
+      expect(keptDraft(spot)).toBeUndefined();
+      await edit("The key is ghp_abcdefghijklmnopqrstuvwxyz0123456789"); await leave();
+      expect(keptDraft(spot)).toBeUndefined();
+      stop();
+    });
   });
 });
