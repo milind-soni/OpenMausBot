@@ -369,7 +369,8 @@ export function editingCommands(key: string, modifiers: number, mac: boolean): s
 
 export function viewerEditingCommands(key: string, modifiers: number, macHost: boolean): string[] {
   const commandSelectOrCopy = modifiers === MODIFIER_BITS.Meta && /^[ac]$/i.test(key);
-  return editingCommands(key, modifiers, macHost || commandSelectOrCopy);
+  const commandUndoOrRedo = (modifiers & ~MODIFIER_BITS.Shift) === MODIFIER_BITS.Meta && key.toLowerCase() === "z";
+  return editingCommands(key, modifiers, macHost || commandSelectOrCopy || commandUndoOrRedo);
 }
 
 interface KeyDescription {
