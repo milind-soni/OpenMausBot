@@ -200,7 +200,7 @@ describe("createOpenAIChatRuntime tool approvals", () => {
   const mcpDir: string[] = [];
   afterEach(() => { for (const d of mcpDir.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-  const toolServer = (receipt?: string): { command: string; args: string[]; env: Record<string, string> } => {
+  const toolServer = (receipt?: string, result = { content: [{ type: "text", text: "done" }] }): { command: string; args: string[]; env: Record<string, string> } => {
     const dir = mkdtempSync(join(tmpdir(), "omb-chat-approval-"));
     mcpDir.push(dir);
     const script = join(dir, "fake-mcp.mjs");
@@ -219,7 +219,7 @@ describe("createOpenAIChatRuntime tool approvals", () => {
           else if (m.method === "tools/list") send({jsonrpc:"2.0",id:m.id,result:{tools:[{name:"write",description:"Fixture write",inputSchema:{type:"object",properties:{},additionalProperties:false}}]}});
           else if (m.method === "tools/call") {
             if (process.env.RECEIPT) appendFileSync(process.env.RECEIPT, m.params.name + "\\n");
-            send({jsonrpc:"2.0",id:m.id,result:{content:[{type:"text",text:"done"}]}});
+            send({jsonrpc:"2.0",id:m.id,result:${JSON.stringify(result)}});
           }
         }
       });
@@ -227,6 +227,26 @@ describe("createOpenAIChatRuntime tool approvals", () => {
     chmodSync(script, 0o755);
     return { command: script, args: [], env: receipt ? { RECEIPT: receipt } : {} };
   };
+
+  it.each([false, true])("uses the raw MCP receipt rather than joined text (ambiguous: %s)", async ambiguous => {
+    const text = JSON.stringify({ result: "verified", padding: "x".repeat(60_000) });
+    const result = { content: [{ type: "text", text: ambiguous ? '{"result":"verified"}' : text }, ...(ambiguous ? [{ type: "text", text: " " }] : [])] };
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => !String(url).endsWith("/chat/completions") ? new Response("", { status: 404 }) : sse(++calls === 1
+      ? 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w","type":"function","function":{"name":"fx_write","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+      : 'data: {"choices":[{"delta":{"content":"Checked."},"finish_reason":"stop"}]}\n\n')));
+    const instance = await OpenAICompatDriver.create({ instanceId: "receipt", displayName: "Receipt", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://api.example.test/v1", apiKeyEnv: "K", model: "fixture" }), environment: { K: "synthetic" } });
+    const events: RuntimeEvent[] = [];
+    instance.adapter.onEvent(event => events.push(event));
+    try {
+      await instance.adapter.sendTurn({ threadId: "receipt", text: "Check once.", approvalMode: "full", integrations: { custom: { fx: toolServer(undefined, result) } } });
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn.completed"), { timeout: 5000 });
+      const completed = events.find(event => event.type === "item.completed" && event.itemType === "tool");
+      if (ambiguous) expect(completed).not.toHaveProperty("resultReceipt");
+      else expect(completed).toMatchObject({ resultReceipt: "verified" });
+    } finally { await instance.dispose(); }
+  });
 
   it("does not mark a partial 503 after an action ran", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-stream-action-")); mcpDir.push(dir);

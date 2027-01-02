@@ -1,6 +1,6 @@
 import type { WireToolDiff } from "../../../shared/wire.ts";
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
-import { commandSummary, toolDetailPreview, toolTitleSummary } from "../../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolResultPreview, toolTitleSummary } from "../../tool-summary.ts";
 import { captureAcpEditDiff } from "./edit-diff.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
@@ -151,7 +151,7 @@ export class AcpToolTracker {
 }
 
 export type AcpToolEndEvent = { type: "item.completed" } & (
-  | { itemType: "tool"; itemId: string | undefined; ok: boolean; output?: string }
+  | ({ itemType: "tool"; itemId: string | undefined; ok: boolean } & ReturnType<typeof toolResultPreview>)
   | { itemType: "assistant_image"; data: string; fromTool: true }
   | { itemType: "assistant_image"; data: string; alt: string }
 );
@@ -183,8 +183,19 @@ export function acpToolEndEvents(
   const imageEvents: AcpToolEndEvent[] = madeImages.length
     ? madeImages.map((data) => ({ type: "item.completed", itemType: "assistant_image", data, alt: "Generated image" }))
     : (ownScreen ? [] : toolResultImages(update)).map((img) => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true }));
+  const content = Array.isArray(update.content) ? update.content.map(part => part?.type === "content" ? part.content : part) : update.content;
+  const result = toolResultPreview(update.rawOutput ?? content, update.status !== "failed");
+  if (update.status === "failed" && update.rawOutput != null && content !== undefined) {
+    const other = toolResultPreview(content, false).resultReceipt;
+    if (other === "blocked" || other === "pending" || other === "uncertain") result.resultReceipt = other;
+  }
+  if (result.resultReceipt === "verified" && update.rawOutput != null && content !== undefined) {
+    const other = toolResultPreview(content, update.status !== "failed");
+    result.resultReceipt = Array.isArray(content) && content.length > 1 ? undefined : other.resultReceipt ?? result.resultReceipt;
+    if (!result.resultReceipt) result.output = JSON.stringify({ result: result.output });
+  }
   return [
-    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", output: toolDetailPreview(update.rawOutput ?? update.content) },
+    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", ...result },
     ...imageEvents,
   ];
 }

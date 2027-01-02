@@ -271,7 +271,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       trackSuppressedToolUpdate(current, raw, filtered, u, Boolean(support.trackFilteredTools)); if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
       const finished = u.status === "completed" || u.status === "failed";
       const toolEnded = (itemId: string | undefined) => {
-        for (const event of acpToolEndEvents(u, itemId, current.endedToolIds, { ids: current.ownScreenToolIds, servers: current.ownScreen }, support.toolMedia && ((update) => support.toolMedia!(update, { env, cwd })))) {
+        for (const event of acpToolEndEvents({ ...u, ...current.toolDetails.merged(u) }, itemId, current.endedToolIds, { ids: current.ownScreenToolIds, servers: current.ownScreen }, support.toolMedia && ((update) => support.toolMedia!(update, { env, cwd })))) {
           trackToolEndShown(current.state);
           emit({ ...base(threadId, current.turnId), ...event });
         }

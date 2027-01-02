@@ -20,6 +20,7 @@ import { piSessionDir } from "./pi-session.ts";
 import { buildMcpServers } from "./pi-mcp-servers.ts";
 import { createPiCommandCache } from "./pi-commands.ts";
 import { agentsStartupMs } from "./chat-mcp-tools.ts";
+import { toolReceipt } from "../host/result-check.ts";
 import {
   applyPiLocalCatalog,
   decodePiFrame,
@@ -1233,6 +1234,21 @@ describe("PiDriver turns (fake CLI)", () => {
     ) as { text: string } | undefined;
     expect(text?.text).toBe("done");
     expect(instance.adapter.hasSession("t-tool")).toBe(false);
+  });
+
+  it.each(["verified", "pending", "uncertain", null])("forwards the extension's %s receipt without reclassifying its shortened output", async resultReceipt => {
+    const result = { details: { resultReceipt }, content: [{ type: "text", text: '{"data":{"id":42,"subject":"Invoice"}}' }], structuredContent: { result: "verified" } };
+    await create("tooluse", { FAKE_PI_TOOLS: JSON.stringify([{ name: "audit", args: {}, result }]) });
+    await instance.adapter.sendTurn({ threadId: "receipt", text: "check" });
+    await recorder.until(event => event.type === "turn.completed");
+    const completed = recorder.events.find(event => event.type === "item.completed" && event.itemType === "tool");
+    expect(completed && "output" in completed && JSON.parse(completed.output ?? "{}").result).toContain('"id": 42');
+    expect(completed && "output" in completed && JSON.parse(completed.output ?? "{}").result).toContain('"subject": "Invoice"');
+    if (resultReceipt) expect(completed).toMatchObject({ resultReceipt });
+    else {
+      expect(completed).not.toHaveProperty("resultReceipt");
+      expect(toolReceipt(completed && "output" in completed ? { name: "audit", output: completed.output } : undefined)).toBeUndefined();
+    }
   });
 
   it("emits each assistant text block before the tool that follows it", async () => {

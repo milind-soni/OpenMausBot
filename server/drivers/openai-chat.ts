@@ -7,6 +7,7 @@ import { ASK_USER_TOOL, ASK_USER_TOOL_DEFINITION, askQuestionSummary, parseAskQu
 import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
 import { toolDetailPreview } from "../tool-summary.ts";
+import { toolResult } from "../tool-result-receipt.ts";
 import { ChatToolSessionError, FIRST_TURN_START_GRACE_MS, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
 import { taskModelLimited } from "../task-routing-limits.ts"; import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
 import { chatToolLimitFor, chatToolLimitKey } from "../tool-count-limit.ts";
@@ -773,8 +774,11 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           };
           const recordOutcome = (call: ChatToolCall, title: string, result: ChatToolResult, skipRepeatCount: boolean, gateRefused: boolean, fatal?: Error) => {
             const repeatNote = skipRepeatCount ? undefined : repeats?.noteAfter(call.function.name, call.function.arguments, result);
-            const text = safeText(result.text), output = preview({ ok: result.ok, result: text });
-            emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output });
+            const text = safeText(result.text);
+            const classified = Object.hasOwn(result, "resultReceipt");
+            const output = preview(classified ? { ok: result.ok, text } : { ok: result.ok, result: text });
+            const resultReceipt = classified ? result.resultReceipt : toolResult(result.text, !result.ok);
+            emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output, ...(resultReceipt ? { resultReceipt } : {}) });
             if (!result.ok) { toolFailed = true; failedCalls.push(title); repliedBeforeFailure ||= replied; if (gateRefused) refusedAfterReply ||= replied; else unrefused += 1; }
             messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: result.ok, result: repeatNote ? `${text}\n\n${repeatNote}` : text }) });
             screenshotParts.push(...chatToolImages(call.id, result.images));

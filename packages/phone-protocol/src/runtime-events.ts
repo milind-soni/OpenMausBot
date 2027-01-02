@@ -167,7 +167,7 @@ export type RuntimeEvent = RuntimeEventBase &
     /** What the engine is doing right now (a tool call being written or run), for the chat's status line. Live only:
      * the bus coalesces it and never writes it to the event log; nothing stores it. */
     | Omit<TurnProgressFields, "itemId">
-    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string }
+    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string; resultReceipt?: import("./wire-tool.ts").ToolResultReceipt }
     | { type: "item.completed"; itemType: "assistant_text"; text: string }
     /** Provider-generated raster bytes, folded into the private attachment
      * store and never forwarded to renderer SSE. `fromTool`: a tool's result

@@ -365,17 +365,19 @@ describe("rename_thread on the conversation the turn speaks in", () => {
 describe("set_main_thread on the sender's own threads", () => {
   const leadTasks = [
     task("t-own", "Today"),
-    task("t-yesterday", "Yesterday"),
+    { ...task("t-yesterday", "Yesterday"), projectId: "f-clients" } as TaskRecord,
     { ...task("t-run", "Daily brief run"), routineRunId: "run-1" } as TaskRecord,
     { ...task("t-archived", "Old"), archivedAt: 3 } as TaskRecord,
   ];
   async function setMain(body: unknown, opts: { owns?: boolean } = {}) {
     const patched: Array<[string, Partial<BotRecord>]> = [];
+    const taskPatched: Array<[string, string, Partial<TaskRecord>]> = [];
     const route = createInternalThreadRoutes({
       store: {
         bot: () => lead, bots: [lead, ops], tasks: (id: string) => id === lead.id ? leadTasks : tasks[id] ?? [],
         taskByThread: (botId: string, threadId: string) => (botId === lead.id ? leadTasks : tasks[botId] ?? []).find((one) => one.threadId === threadId),
         patchBot: (botId: string, patch: Partial<BotRecord>) => { patched.push([botId, patch]); return lead; },
+        patchTask: (botId: string, threadId: string, patch: Partial<TaskRecord>) => { taskPatched.push([botId, threadId, patch]); return leadTasks[0]; },
       } as never,
       coordinator: {} as never,
     roomFeedsBot: () => true,
@@ -387,16 +389,18 @@ describe("set_main_thread on the sender's own threads", () => {
     let status = 0;
     let answer: Record<string, unknown> | undefined;
     await route({ res: {}, path: "/api/internal/main-thread", method: "POST", json: (_res: unknown, code: number, value: never) => { status = code; answer = value; } } as never);
-    return { status, answer: answer!, patched };
+    return { status, answer: answer!, patched, taskPatched };
   }
 
   it("makes the thread it speaks in, or one of its own it names, its main thread", async () => {
     const here = await setMain({});
     expect(here.status).toBe(200);
     expect(here.patched).toEqual([["bot-lead", { mainThreadChoice: "t-own", mainThreadKept: undefined }]]);
+    expect(here.taskPatched).toEqual([]);
     const named = await setMain({ mainThreadId: "t-yesterday" });
     expect(named.answer).toMatchObject({ threadId: "t-yesterday", title: "Yesterday" });
     expect(named.patched).toEqual([["bot-lead", { mainThreadChoice: "t-yesterday", mainThreadKept: undefined }]]);
+    expect(named.taskPatched).toEqual([["bot-lead", "t-yesterday", { projectId: undefined }]]);
   });
 
   it("clears its own choice so the main thread goes back to the default", async () => {
@@ -417,7 +421,7 @@ describe("set_main_thread on the sender's own threads", () => {
 });
 
 describe("chat_folders on the sender's own folders and threads", () => {
-  function setup(opts: { owns?: boolean } = {}) {
+  function setup(opts: { owns?: boolean; mainThreadId?: string } = {}) {
     const bot = { ...lead, projects: [{ id: "f-clients", name: "Clients", emoji: "💼" }, { id: "f-a", name: "Same" }, { id: "f-b", name: "same" }] } as BotRecord;
     const own = [{ ...task("t-own", "Today"), projectId: "f-clients" } as TaskRecord, task("t-old", "Acme review"), { ...task("t-hidden", "Owner only"), projectId: "f-clients" } as TaskRecord];
     const created: Array<[string, string, string | null | undefined]> = [];
@@ -440,6 +444,7 @@ describe("chat_folders on the sender's own folders and threads", () => {
         store: store as never, coordinator: {} as never,
     roomFeedsBot: () => true,
         from: lead, fromThreadId: "t-own", ownsThread: () => opts.owns ?? true, shown: (id) => id !== "t-hidden", mainThreadTasks: () => [],
+        ...(opts.mainThreadId !== undefined ? { mainThreadId: () => opts.mainThreadId } : {}),
         threadBusy: () => false, queuedThreadPosition: () => null, queuedReason: () => "",
         readBody: async () => body,
       });
@@ -503,6 +508,23 @@ describe("chat_folders on the sender's own folders and threads", () => {
     expect((await call("POST", "/api/internal/folders/move", { moveThreadId: 3, folder: "Clients" })).status).toBe(400);
     expect((await setup({ owns: false }).call("POST", "/api/internal/folders/move", { folder: "Clients" })).status).toBe(403);
     expect(patched).toEqual([]);
+  });
+
+  it("refuses moving the bot's main thread into a folder, allows ungrouping it, and omits it from folder lists", async () => {
+    const { call, patched } = setup({ mainThreadId: "t-own" });
+    const listed = await call("GET", "/api/internal/folders");
+    expect(listed.status).toBe(200);
+    expect(listed.answer.folders).toEqual([
+      { id: "f-clients", name: "Clients", emoji: "💼", threads: [] },
+      { id: "f-a", name: "Same", threads: [] },
+      { id: "f-b", name: "same", threads: [] },
+    ]);
+    const refused = await call("POST", "/api/internal/folders/move", { moveThreadId: "t-own", folder: "Clients" });
+    expect(refused.status).toBe(409);
+    expect(patched).toEqual([]);
+    const ungrouped = await call("POST", "/api/internal/folders/move", { moveThreadId: "t-own", folder: "" });
+    expect(ungrouped.status).toBe(200);
+    expect(patched).toEqual([["bot-lead", "t-own", { projectId: undefined }]]);
   });
 });
 
