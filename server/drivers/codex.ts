@@ -610,10 +610,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           interruptRequested = true;
           if (process.platform === "win32") await captureWindowsChildren(child);
           const graceMs = Math.max(1, Number(process.env.FAKE_CODEX_INTERRUPT_GRACE_MS ?? 750) || 750);
-          const interrupting = !state.settled && child.exitCode === null && child.signalCode === null
-            ? request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs)
-            : undefined;
-          drainAsks();
+          const interrupting = connection.batch(() => {
+            const pending = !state.settled && child.exitCode === null && child.signalCode === null
+              ? request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs) : undefined;
+            drainAsks();
+            return pending;
+          });
           try { await interrupting; } catch {}
           const deadline = Date.now() + graceMs;
           while (!state.settled && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 15));

@@ -121,6 +121,31 @@ describe("a Codex app-server's replies", () => {
     connection.read('"result":"c"}\n');
     expect(got).toEqual(["b", "c"]);
   });
+
+  it("flushes batched writes in one stdin write and restores unbatched writes after an error", () => {
+    const child = idleChild();
+    const writes: string[] = [];
+    vi.spyOn(child.stdin, "write").mockImplementation(((chunk: unknown) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof child.stdin.write);
+    const connection = new CodexConnection(child);
+
+    const result = connection.batch(() => {
+      connection.write({ method: "turn/interrupt" });
+      connection.write({ id: 100, result: { decision: "abort" } });
+      return "batched";
+    });
+    expect(result).toBe("batched");
+    expect(writes).toEqual(['{"method":"turn/interrupt"}\n{"id":100,"result":{"decision":"abort"}}\n']);
+
+    expect(() => connection.batch(() => {
+      connection.write({ id: 1 });
+      throw new Error("boom");
+    })).toThrow("boom");
+    connection.write({ id: 2 });
+    expect(writes.slice(1)).toEqual(['{"id":1}\n', '{"id":2}\n']);
+  });
 });
 
 describe("kept Codex app-servers", () => {

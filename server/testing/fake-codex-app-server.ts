@@ -635,8 +635,7 @@ let buf = "";
 let pendingInterruptId: unknown = null;
 let pendingCancelRequestId: number | null = null;
 process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buf += chunk;
+const drainStdin = () => {
   let nl;
   while ((nl = buf.indexOf("\n")) !== -1) {
     const line = buf.slice(0, nl);
@@ -1425,6 +1424,15 @@ process.stdin.on("data", (chunk) => {
       default:
         if (msg.id !== undefined) out({ jsonrpc: "2.0", id: msg.id, result: {} });
     }
+  }
+};
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  process.stdout.cork();
+  try {
+    drainStdin();
+  } finally {
+    process.stdout.uncork();
   }
 });
 
