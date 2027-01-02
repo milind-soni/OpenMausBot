@@ -879,6 +879,17 @@ describe("ClaudeDriver turns (fake CLI)", () => {
     expect(nativeLog).not.toMatch(/control_re(quest|sponse)|context-usage|get_context_usage/);
   });
 
+  it("keeps live context reads for the saved selection after automatic routing", async () => {
+    const usage = { categories: [{ id: "messages", name: "Messages", tokens: 4100, kind: "used" }], totalTokens: 4100, maxTokens: 200000 };
+    await fx.create(undefined, { FAKE_CLAUDE_CONTEXT_USAGE: JSON.stringify(usage) });
+    const threadId = "t-context-routed";
+    await fx.instance.adapter.sendTurn({ threadId, text: "hi", model: "haiku", selectedModel: "opus" });
+    await fx.recorder.until((e) => e.type === "turn.completed" && e.ok === true);
+    await expect(fx.instance.adapter.contextBreakdown!(threadId, { model: "sonnet" })).resolves.toBeNull();
+    await expect(fx.instance.adapter.contextBreakdown!(threadId, { model: "haiku" })).resolves.toBeNull();
+    await expect(fx.instance.adapter.contextBreakdown!(threadId, { model: "opus" })).resolves.toMatchObject({ tokens: 4100, window: 200000 });
+  });
+
   it("sends attached images as native blocks before text without logging their bytes", async () => {
     await fx.create();
     const dump = join(fx.scratch, "dump-images.json");
