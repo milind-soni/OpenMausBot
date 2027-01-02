@@ -18,6 +18,7 @@ import { createDecider } from "./decider/index.ts";
 import { decideReply } from "./host/resume-request.ts";
 import { toolDetailPreview } from "./tool-summary.ts";
 import { toolResult } from "./tool-result-receipt.ts";
+import { taskCheck, settleTask } from "./harness/task-outcome.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
@@ -111,11 +112,12 @@ const ended = (w: World, generation: string, ok = true) =>
   w.coordinator.endTurn(generation, { ok, text: ok ? "" : "The originating turn ended before its teammates returned." });
 
 describe("checking an unfinished direct reply", () => {
-  function setup(dataDir = ":memory:", now = Date.now) {
+  function setup(dataDir = ":memory:", now = Date.now, native = false) {
     const source: Message = { id: "request", role: "user", kind: "text", at: 1, text: "How much is 31 plus 48?", requestPending: true };
     const path = [source], host = fakeHost();
+    let check = native ? taskCheck("chief", chief.threadId, source.id, source.text!, undefined, true) : undefined;
     const write = vi.fn(async (prompt: string): Promise<string> => prompt.startsWith("Audit") ? "PASS" : "CONTINUE");
-    host.replyCheck = createReplyCheck({ snapshot: () => ({ path, scope: "original" }), text: (_, prompt) => write(prompt),
+    host.replyCheck = createReplyCheck({ snapshot: () => ({ path, scope: "original", check }), text: (_, prompt) => write(prompt),
       settle: () => { source.requestPending = false; return true; } });
     const open = () => new RuntimeCoordinator({ host, dataDir, now }), runtime = open();
     runtime.beginTurn({ id: "root", address: chief, level: "ask", brief: source.text!, origin: { kind: "user", request: source.text! }, sourceMessageId: source.id });
@@ -130,6 +132,7 @@ describe("checking an unfinished direct reply", () => {
     };
     host.script = () => reply("79", "second");
     return { runtime, host, source, path, write, reply, record, open,
+      loseCheck: () => { check = undefined; },
       end: (text?: string, evidence?: HostTurnResult["evidence"]) => runtime.endTurn("root", { ...reply(text), evidence }) };
   }
 
@@ -150,13 +153,12 @@ describe("checking an unfinished direct reply", () => {
     runtime.close();
   });
 
-  it.each(["cancel", "permission", "edited", "newer", "unknown", "sending", "input", "repeat", "reject", "claim", "unproven", "wait", "native", "provider", "outward", "files", "raw", "expired", "wrong-answer"])("guards %s without another attempt", async scenario => {
+  it.each(["cancel", "permission", "edited", "newer", "unknown", "sending", "input", "repeat", "reject", "claim", "unproven", "native", "provider", "outward", "files", "raw", "expired", "wrong-answer"])("guards %s without another attempt", async scenario => {
     let now = 1000;
     const { runtime, host, source, path, write, reply, end } = setup(":memory:", () => now);
     if (scenario === "repeat" || scenario === "claim") host.script = () => reply(scenario === "claim" ? "I sent the report." : "Let me calculate.", "second");
     if (scenario === "reject") write.mockResolvedValueOnce("CONTINUE").mockResolvedValueOnce("BLOCK");
     if (scenario === "wrong-answer") { host.script = () => reply("78", "second"); write.mockResolvedValueOnce("CONTINUE").mockResolvedValueOnce("FAIL"); }
-    if (scenario === "wait") write.mockResolvedValueOnce("WAIT");
     const evidence = ({ outward: { outward: ["sent"] }, files: { filesChanged: ["report.txt"] }, raw: { errors: ["delivery unknown"] } } as Record<string, HostTurnResult["evidence"]>)[scenario];
     end(({ unknown: "Delivery unknown", sending: "Sending", input: "Missing data.", native: '{"verification_error":"missing"}' } as Record<string, string>)[scenario], evidence);
     if (scenario === "unproven") delete path.at(-1)!.turnSucceeded;
@@ -171,7 +173,7 @@ describe("checking an unfinished direct reply", () => {
     expect(runtime.node("root")?.status).toBe(scenario === "cancel" ? "cancelled" : "failed");
     expect(source.requestPending).toBe(true);
     expect(host.runs.length).toBeLessThanOrEqual(1);
-    if (["unknown", "sending", "input", "native"].includes(scenario)) expect(write).not.toHaveBeenCalled();
+    if (["unknown", "sending", "input"].includes(scenario)) expect(write).not.toHaveBeenCalled();
     runtime.close();
   });
 
@@ -205,17 +207,70 @@ describe("checking an unfinished direct reply", () => {
     } finally { vi.unstubAllEnvs(); runtime.close(); }
   });
 
-  it.each([false, true])("does not replay an interrupted check after restart (dispatched=%s)", async dispatched => {
+  it.each(["queued", "dispatched", "aborted", "resuming", "published"])("reconciles %s across restart without replay", async scenario => {
     const directory = mkdtempSync(join(tmpdir(), "reply-restart-"));
-    const { runtime, end, host, source, open, write } = setup(directory);
-    write.mockImplementationOnce(() => new Promise(() => {}));
-    end(); if (dispatched) { runtime.tick(); await flush(); } runtime.close();
+    const { runtime, end, host, source, path, open, write } = setup(directory);
+    if (scenario === "dispatched") write.mockImplementationOnce(() => new Promise(() => {}));
+    if (scenario === "resuming") host.script = () => "hold";
+    const abort = vi.fn();
+    if (scenario === "aborted") host.replyCheck = createReplyCheck({ snapshot: () => ({ path, scope: "original" }),
+      text: (_, prompt, signal) => { void write(prompt); return new Promise((_, reject) => signal.addEventListener("abort", () => { abort(); reject(new Error("Shutdown")); }, { once: true })); }, settle: () => false });
+    if (scenario === "published") { const finish = host.replyCheck!.finish; host.replyCheck!.finish = async (...args) => { await finish(...args); return new Promise(() => {}); }; }
+    end(); if (scenario !== "queued") { runtime.tick(); await flush(); } runtime.close();
+    if (scenario === "aborted") expect(abort).toHaveBeenCalledOnce();
     const next = open();
     try {
       next.tick(); await flush();
-      expect(next.node("root")).toMatchObject({ status: "failed", outcome: "interrupted" });
-      expect(host.runs).toHaveLength(0); expect(source.requestPending).toBe(true);
+      const interrupted = ["dispatched", "aborted", "resuming"].includes(scenario);
+      expect(next.node("root")?.status).toBe(interrupted ? "failed" : "completed");
+      expect(host.runs).toHaveLength(scenario === "dispatched" || scenario === "aborted" ? 0 : 1);
+      expect(source.requestPending).toBe(interrupted);
     } finally { next.close(); await removeTempDir(directory); }
+  });
+
+  it.each([false, true].flatMap(wait => [0, 599999, 600001].map(delay => ({ wait, delay }))))("preserves one wait and freshness across restart ($wait, $delay)", async ({ wait, delay }) => {
+    const directory = mkdtempSync(join(tmpdir(), "reply-wait-"));
+    let now = 1000;
+    const { runtime, end, host, source, open, write } = setup(directory, () => now);
+    now += 700000; end();
+    if (wait) { write.mockResolvedValueOnce("WAIT"); runtime.tick(); await flush(); }
+    runtime.close(); now += Math.max(delay, wait ? 15000 : 0);
+    const next = open();
+    try {
+      if (wait && delay === 0) { now--; next.tick(); expect(host.runs).toHaveLength(0); now++; }
+      next.tick(); await flush();
+      expect(next.node("root")).toMatchObject({ status: delay > 600000 ? "failed" : "completed", executions: wait ? 3 : 2 });
+      expect(source.requestPending).toBe(delay > 600000);
+      expect(host.runs).toHaveLength(delay > 600000 ? 0 : 1);
+      expect(write).toHaveBeenCalledTimes(delay > 600000 ? Number(wait) : 2);
+    } finally { next.close(); await removeTempDir(directory); }
+  });
+
+  it.each([false, true].flatMap(restart => [false, true].map(valid => ({ restart, valid }))))("keeps native checks after losing the owner ($restart, $valid)", async ({ restart, valid }) => {
+    const directory = mkdtempSync(join(tmpdir(), "reply-native-"));
+    const { runtime, end, host, source, path, reply, record, open, loseCheck } = setup(directory, Date.now, true);
+    end("Let me check."); loseCheck();
+    host.script = () => { record("second"); return { ...reply(valid ? '{"sum":79}' : "The sum is 79.", "second"), evidence: { toolCalls: 1, okToolCalls: 1 } }; };
+    if (restart) runtime.close();
+    const next = restart ? open() : runtime;
+    try {
+      next.tick(); await flush();
+      expect(next.node("root")?.status).toBe(valid ? "completed" : "failed");
+      expect(host.runs[0]?.node.replyTaskCheck).toMatchObject({ requestId: source.id, botId: "chief", threadId: chief.threadId, json: true });
+      expect(source.requestPending).toBe(!valid); expect(path.at(-1)?.requestMessageId).toBe(source.id);
+    } finally { next.close(); await removeTempDir(directory); }
+  });
+
+  it.each([false, true])("rechecks a native verification failure rather than a provider failure (%s)", async valid => {
+    const { runtime, host, source, path, reply, record } = setup(":memory:", Date.now, true);
+    const original = "The answer is 79.";
+    path.push({ id: "first", role: "bot", kind: "text", text: original, at: 2, turnId: "first", requestMessageId: source.id });
+    host.script = () => { record("second"); return { ...reply(valid ? '{"sum":79}' : '{"verification_error":"missing"}', "second"), evidence: { toolCalls: 1, okToolCalls: 1 } }; };
+    runtime.endTurn("root", { ok: true, text: original });
+    Object.assign(path.at(-1)!, settleTask(taskCheck("chief", chief.threadId, source.id, source.text!, undefined, true), original, () => path), { turnTerminal: true });
+    runtime.tick(); await flush();
+    expect(runtime.node("root")?.status).toBe(valid ? "completed" : "failed");
+    expect(source.requestPending).toBe(!valid); runtime.close();
   });
 
   it("uses the native Decisions adapter without leaking the request", async () => {

@@ -128,7 +128,7 @@ export class Runtime {
           this.safe("park", () => this.runner.park(n, n.question ?? "", true));
           continue;
         }
-        if (n.status !== "running" && !n.evidence?.replyCheck) continue;
+        if (n.status !== "running") continue;
         const carried = n.carrying ?? [];
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;

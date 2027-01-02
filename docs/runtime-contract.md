@@ -53,7 +53,8 @@ queued ──admit──> running ──turn ends──> completed | failed | ca
 
 On a local single-user server, `OMB_FINISH_REQUESTS` opts in selected Codex bot IDs; default off. A short progress reply, unresolved diagnosis or failed read can keep the original assignment pending for one read-only continuation without another user message.
 The configured Decider sees only a trigger and two flags; Jev or custom Decisions providers, including OpenAI, use the existing adapter. Ambiguous decisions fall back to the thread's own model without tools. Every failed read needs matching fresh evidence and the answer is audited.
-Stop, new messages, permission changes, uncertain effects and missing input win. No writes, MCP, web search, images, guest/API requests or unpinned Auto routes are allowed. Native result checks remain exclusive. A requested wait or a restart ends the check unresolved without replay; this slice does not restore services.
+Stop, new messages, permission changes, uncertain effects and missing input win. No writes, MCP, web search, images, guest/API requests or unpinned Auto routes are allowed; this does not restore services.
+One brief wait is persisted with a ten-minute freshness limit. A queued check can reopen; a dispatched check is not replayed. A settled reply is reconciled without another model call. Native JSON/file requirements remain bound to the original request across restarts and are checked again before settlement.
 
 ### Scheduled business results
 

@@ -30,6 +30,19 @@ const open = (path = ":memory:") => { const s = openRuntimeStore(path); stores.p
 afterEach(() => { for (const s of stores.splice(0)) s.close(); });
 
 describe("runtime store", () => {
+  it("round-trips a queued reply check while older readers see a no-replay running row", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "reply-storage-")), file = join(directory, "runtime.db");
+    const store = openRuntimeStore(file);
+    const root = assignment("root", { evidence: { replyCheck: { key: "a".repeat(64), attempt: 2, reason: "tool", selectedAt: 1000, dueAt: 16000,
+      taskCheck: { botId: "chief", threadId: "chief-chat", requestId: "request", rule: false, json: true } } }, continuation: { note: "Check", count: 1 } });
+    try {
+      store.insert(root, { kind: "enqueued" }); expect(store.get(root.id)).toEqual(root);
+      const db = new DatabaseSync(file, { readOnly: true });
+      try { expect(JSON.parse(String(db.prepare("SELECT json FROM assignments WHERE id = ?").get(root.id)!.json))).toMatchObject({ status: "running", restart: "rerun" }); }
+      finally { db.close(); }
+    } finally { store.close(); await removeTempDir(directory); }
+  });
+
   it("round-trips a row with its event, and reads children in createdAt order", () => {
     const store = open();
     const root = assignment("root", { status: "running", startedAt: 1_000, budgets: { since: 1_000, requests: 0, executions: 1, wakes: 0 } });

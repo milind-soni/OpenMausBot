@@ -48,6 +48,7 @@ export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resum
 
 export interface HandoffView {
   checkingReply?: true;
+  replyTaskCheck?: import("./harness/task-outcome.ts").TaskCheck;
   routineRunId?: string;
   id: string;
   rootId: string;

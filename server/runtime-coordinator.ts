@@ -125,7 +125,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.independent) node.independent = true;
   if (a.reviewDeferred) node.reviewDeferred = true;
   if (a.pendingAmendments?.length) node.hasPendingAmendments = true;
-  if (a.status === "running" && a.evidence?.replyCheck) node.checkingReply = true;
+  if (a.status === "running" && a.evidence?.replyCheck) { node.checkingReply = true; node.replyTaskCheck = a.evidence.replyCheck.taskCheck; }
   if (a.requester.kind === "routine_run") node.routineRunId = a.requester.runId;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
@@ -230,6 +230,13 @@ export class RuntimeCoordinator implements Coordinator {
       } catch (error) {
         this.log(`delegations.json not imported: ${String(error)}`);
       }
+    }
+    if (this.host.replyCheck) for (const root of this.store.all({ nonTerminal: true, roots: true })) {
+      if (root.status !== "running" || !root.evidence?.replyCheck) continue;
+      try {
+        const saved = this.currentRequest(root) && this.host.replyCheck.receipt(root);
+        if (saved) this.runtime.end(root.id, { ok: true, text: saved });
+      } catch { this.log(`Could not reconcile the answer for ${root.id}`); }
     }
     this.runtime.open();
   }
@@ -762,6 +769,7 @@ export class RuntimeCoordinator implements Coordinator {
       checkReply: host.replyCheck?.select,
       validate: (a, parent) => host.validate(view(a, parent), parent && this.project(parent)),
       canStart: a => {
+        if ((a.evidence?.replyCheck?.dueAt ?? 0) > this.now()) return false;
         const node = this.project(a);
         return host.busy(node) ? host.holdReason?.(node) ?? false : true;
       },

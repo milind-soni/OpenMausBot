@@ -12,6 +12,9 @@ const evidenceSchema = z.object({
   replyCheck: z.object({
     key: z.string().regex(/^[a-f0-9]{64}$/), attempt: z.number().int().positive(),
     reason: z.enum(["error", "progress", "diagnosis", "tool"]), selectedAt: z.number().int().nonnegative(),
+    dueAt: z.number().int().positive().optional(),
+    taskCheck: z.object({ botId: z.string(), threadId: z.string(), requestId: z.string(), root: z.string().optional(),
+      rule: z.boolean(), json: z.boolean(), output: z.string().optional() }).optional(),
   }).optional(),
   commands: z.number().int().nonnegative().optional(),
   filesChanged: z.array(z.string()).optional(),

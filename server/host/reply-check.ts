@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { narrowsNativeTools } from "../../shared/tool-scope.ts";
 import type { HostTurnResult } from "../coordinator.ts";
 import type { Decider } from "../decider/index.ts";
-import { requestProgress, type TaskCheck } from "../harness/task-outcome.ts";
+import { requestProgress, settleTask, type TaskCheck } from "../harness/task-outcome.ts";
 import { supportsReadOnlyFollowup } from "../runtime/capabilities.ts";
 import { requestNeedsInput } from "../guarded-requests.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
@@ -45,18 +45,24 @@ function capture(root: Assignment, host: Host) {
   if (!snapshot || !source?.text || source.id !== root.sourceMessageId || source.kind !== "text" ||
       source.automated || source.steered || source.peerAsk || source.relayed || source.via || source.fromApp ||
       source.requestCancelled || source.aside || source.peopleOnly || source.attachments?.length) return;
+  const check = root.evidence?.replyCheck?.taskCheck ?? snapshot.check;
+  if (check && (check.requestId !== source.id || check.botId !== root.assignee.botId || check.threadId !== root.assignee.destination.threadId)) return;
   const rows = snapshot.path.slice(snapshot.path.indexOf(source) + 1).filter(row => row.kind !== "digest");
   if (rows.some(row => row.card || row.threadPost || row.peopleOnly || row.attachments?.length || requestNeedsInput(row) ||
     (row.turnId && row.requestMessageId !== source.id))) return;
   const reply = rows.findLast(row => row.role === "bot" && row.kind === "text");
-  if (!reply?.text || !reply.turnId || reply.from || reply.roomRequest || reply.turnSucceeded === false ||
+  if (!reply?.text || !reply.turnId || reply.from || reply.roomRequest || (reply.turnSucceeded === false &&
+      (!check || !(verificationError(reply.text) || reply.text.startsWith("Verification failed.")))) ||
       (root.evidence?.replyCheck && (!reply.turnTerminal || reply.turnSucceeded === undefined)) ||
       rows.at(-1)?.turnId !== reply.turnId || reply.requestMessageId !== source.id) return;
   const scope = digest([root.id, root.level, root.assignee, snapshot.scope, source.id, source.text]);
-  const key = (count = rows.length) => digest([scope, rows.slice(0, count).map(row => [row.id, row.turnId, row.text, row.tool])]);
+  const assessment = settleTask(check, reply.text, () => snapshot.path);
+  const issue = assessment.turnSucceeded === false || verificationError(reply.text) || reply.turnSucceeded === false;
+  const key = (count = rows.length) => digest([scope, rows.slice(0, count).map(row =>
+    [row.id, row.turnId, row === reply && !reply.turnTerminal ? assessment.text ?? row.text : row.text, row.tool])]);
   const failedTools = new Set(rows.flatMap(({ tool }) => tool?.itemId && (tool.ok === false || toolReceipt(tool) === "failed")
     ? [digest([tool.name, tool.input ?? null])] : []));
-  return { key, source, rows, failedTools, check: snapshot.check, turn: reply.turnId, request: source.text, previous: reply.text };
+  return { key, source, rows, failedTools, issue, failed: issue || failedTools.size > 0, check, turn: reply.turnId, request: source.text, previous: reply.text };
 }
 
 export function createReplyCheck(host: Host) {
@@ -65,8 +71,7 @@ export function createReplyCheck(host: Host) {
         root.origin.kind !== "person" || root.origin.source !== "chat" || root.requester.kind !== "person") return;
     const context = capture(root, host);
     if (!context?.source.requestPending || context.previous.trim() !== answer.trim() || stop.test(context.request)) return;
-    const reason = context.failedTools.size ? "tool" : reasonFor(answer.trim(), root.evidence);
-    if (context.check || verificationError(answer)) return stalled("The native result check remains unresolved.");
+    const reason = context.failed ? "tool" : reasonFor(answer.trim(), root.evidence);
     if (context.rows.some(row => row.tool?.itemId && ["blocked", "pending", "uncertain", "partial"].includes(toolReceipt(row.tool) ?? ""))) {
       return stalled("Check the previous outcome or required input before continuing.");
     }
@@ -79,7 +84,14 @@ export function createReplyCheck(host: Host) {
     }
     if (!reason || action.test(context.request.trim()) || context.request.length + answer.length > 12000) return stalled("Needs input or action.");
     return { kind: "continue", note: `Check the unfinished reply (${reason}).`, text: answer,
-      evidence: { ...root.evidence, replyCheck: { key: context.key(), attempt: root.executions + 1, reason, selectedAt } } };
+      evidence: { ...root.evidence, replyCheck: { key: context.key(), attempt: root.executions + 1, reason, selectedAt, ...(context.check ? { taskCheck: context.check } : {}) } } };
+  }
+
+  function receipt(root: Assignment) {
+    const context = capture(root, host), check = root.evidence?.replyCheck;
+    if (!context || context.issue || !check || context.source.requestPending !== false || root.executions !== check.attempt) return;
+    const index = context.rows.findIndex(row => row.turnId === context.turn);
+    if (context.key() === check.key || (index > 0 && context.key(index) === check.key)) return context.previous;
   }
 
   async function finish(root: Assignment, signal: AbortSignal, allowed: () => boolean, now: () => number,
@@ -89,11 +101,13 @@ export function createReplyCheck(host: Host) {
     try {
       const context = current();
       if (!context?.source.requestPending || context.key() !== check.key || now() - check.selectedAt > 600_000) return stalled("Stale request.");
-      const decision = await decideReply(check.reason, context.request, context.previous, signal, text, host.decider);
+      const decision = check.dueAt ? "CONTINUE" : await decideReply(check.reason, context.request, context.previous, signal, text, host.decider);
       const live = current();
       if (!live?.source.requestPending || live.key() !== check.key) return stalled("The original request changed.");
+      if (decision === "WAIT") return { kind: "continue", note: "Wait briefly before one read-only continuation.", text: context.previous,
+        evidence: { replyCheck: { ...check, dueAt: now() + 15_000, attempt: root.executions + 1 } } };
       if (decision !== "CONTINUE" && decision !== "DONE") return stalled("The request needs more input or action.");
-      const result = decision === "CONTINUE" ? await resume(resumeNote + "\n" + requestProgress(context.source, undefined, context.rows)) : undefined;
+      const result = decision === "CONTINUE" ? await resume(resumeNote + "\n" + requestProgress(context.source, context.check?.root, context.rows)) : undefined;
       const next = current();
       if (!next?.source.requestPending || next.key(context.rows.length) !== check.key || claim.test(next.previous) || uncertain.test(next.previous) ||
           (result && (next.turn === context.turn || next.previous.trim() !== result.text.trim() ||
@@ -101,15 +115,15 @@ export function createReplyCheck(host: Host) {
       const rows = result ? next.rows.slice(context.rows.length) : next.rows;
       const fresh = new Set(rows.flatMap(({ tool, turnId }) => turnId === next.turn && tool?.itemId && tool.ok === true &&
         (!toolReceipt(tool) || toolReceipt(tool) === "verified") ? [digest([tool.name, tool.input ?? null])] : []));
-      if (context.failedTools.size && (!result || [...context.failedTools].some(name => !fresh.has(name)))) return stalled("Missing a matching tool result.");
+      if (context.failed && (!result || !fresh.size || [...context.failedTools].some(name => !fresh.has(name)))) return stalled("Missing a matching tool result.");
       const key = next.key();
-      if (verificationError(next.previous) || !await verifyReply(context.request, context.previous, rows, result, text) || current()?.key() !== key ||
+      if (next.issue || !await verifyReply(context.request, context.previous, rows, result, text) || current()?.key() !== key ||
           !trackedRequestCompletion([next.source, ...next.rows], new Set(), { messageId: next.source.id, turnId: next.turn }) ||
           !host.settle(root.assignee.destination.threadId, next.source.id, next.turn)) return stalled("Could not verify the answer.");
       return { kind: "completed", text: next.previous, evidence: { ...result?.evidence, replyCheck: check } };
     } catch { return stalled("The answer check was interrupted or unavailable."); }
   }
-  return { select, finish };
+  return { select, finish, receipt };
 }
 
 export type ReplyCheck = ReturnType<typeof createReplyCheck>;
