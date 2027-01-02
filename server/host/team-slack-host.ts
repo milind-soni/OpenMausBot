@@ -9,6 +9,7 @@
 // checked against the conversation's own, so a channel's message never lands in a private chat and a direct message
 // never in a shared one; a bot the member can't chat with answers as one that doesn't exist; nothing in a report's
 // answer stops or starts anything.
+import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { isPersistentQuestionCard } from "../../shared/ask-question.ts";
 import { atLeast } from "../../shared/bot-access.ts";
 import { defaultBotPerson } from "../../shared/default-bot.ts";
@@ -120,8 +121,11 @@ export function teamSlackPhase(
   const run = next < 0 ? after : after.slice(0, next);
   // A later parked root can prevent idle settlement of an earlier receipt.
   const parkedReply = next >= 0 && !live.busy && live.handedOn && !live.requestHandedOn
-    && after.some(message => message.requestMessageId === line.id && message.role === "bot" && message.kind === "text" && message.turnTerminal);
-  if (line.requestPending === false || parkedReply) {
+    ? after.findLast(message => message.requestMessageId === line.id && message.role === "bot"
+      && (message.turnSucceeded === false || (message.kind === "text" && message.turnTerminal)
+        || (message.kind === "activity" && message.tool && failedTurnCause(message.tool.name) !== null)))
+    : undefined;
+  if (line.requestPending === false || (parkedReply?.kind === "text" && parkedReply.turnSucceeded !== false)) {
     const reply = lines.request === lines.at
       ? (after.findLast((message) => message.requestMessageId === line.id && message.role === "bot" && message.kind === "text" && message.turnTerminal)
         ?? run.findLast((message) => !message.requestMessageId && message.role === "bot" && message.kind === "text" && message.turnTerminal))

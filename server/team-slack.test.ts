@@ -1,3 +1,4 @@
+import { failedTurnTool } from "../shared/failed-turn.ts";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +88,11 @@ describe("teamSlackPhase", () => {
     const parked = [...path, reply("Earlier answer", { requestMessageId: first.id })];
     expect(teamSlackPhase(parked, ID, { ...idle, handedOn: true })).toEqual({ state: "completed", text: "Earlier answer" });
     expect(teamSlackPhase(parked, ID, { ...busy, requestHandedOn: true })).toEqual({ state: "running" });
+    const waiting = { ...idle, handedOn: true };
+    const failure = row({ role: "bot", kind: "activity", requestMessageId: first.id, tool: failedTurnTool("resume failed") });
+    expect(teamSlackPhase([...parked, failure], ID, waiting)).toEqual({ state: "failed" });
+    expect(teamSlackPhase([...parked, reply("partial", { requestMessageId: first.id, turnSucceeded: false })], ID, waiting)).toEqual({ state: "failed" });
+    expect(teamSlackPhase([...parked, { ...failure, requestMessageId: second.id }], ID, waiting)).toEqual({ state: "completed", text: "Earlier answer" });
     const settled = [
       { ...first, requestPending: false },
       row({ role: "bot", kind: "text", requestMessageId: first.id, text: "Working on it…" }),
