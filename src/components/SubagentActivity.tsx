@@ -32,20 +32,21 @@ function useSubagentEntries(active: boolean, threadId: string | undefined, agent
   const url = active && omitted && threadId && agent.messageId
     ? `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(agent.messageId)}/subagent`
     : undefined;
-  const key = url && `${url}#${agent.entryCount ?? 0}`;
-  const [loaded, setLoaded] = useState<LoadedEntries & { key?: string }>({ state: "idle" });
-  const have = loaded.key === key && loaded.state === "done";
+  const [loaded, setLoaded] = useState<LoadedEntries & { url?: string }>({ state: "idle" });
   useEffect(() => {
-    if (!url || have) return;
-    let current = true;
+    if (!url) return;
     const abort = new AbortController();
-    setLoaded({ state: "loading", key });
+    setLoaded(previous => ({ ...(previous.url === url ? previous : {}), state: "loading", url }));
     api<{ entries: SubagentEntry[]; omittedEntries?: number }>(url, { signal: abort.signal })
-      .then((body) => { if (current) setLoaded({ state: "done", key, entries: body.entries, omittedEntries: body.omittedEntries }); })
-      .catch(() => { if (current) setLoaded({ state: "failed", key }); });
-    return () => { current = false; abort.abort(); };
-  }, [url, key, have]);
-  return loaded.key === key ? loaded : { state: "idle" };
+      .then(body => {
+        if (!abort.signal.aborted) setLoaded({ state: "done", url, entries: body.entries, omittedEntries: body.omittedEntries });
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setLoaded(previous => ({ ...previous, state: "failed" }));
+      });
+    return () => abort.abort();
+  }, [url, agent.entryCount, agent.entryRevision, agent.omittedEntries, agent.status]);
+  return url && loaded.url === url ? loaded : { state: "idle" };
 }
 
 function SubagentRecordRow({ agent, advanced, threadId }: { agent: SubagentRow; advanced: boolean; threadId?: string }) {

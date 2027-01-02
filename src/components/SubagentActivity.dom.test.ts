@@ -168,6 +168,16 @@ describe("subagent activity", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(host.textContent).toContain("Fetched child entry");
       expect(host.textContent).toContain("2 earlier entries omitted");
+      fetchMock.mockRejectedValueOnce(new Error("refresh failed"));
+      const updated = { ...lazy, entryRevision: 2 };
+      await act(async () => { root.render(createElement(ToolActivity, {
+        tool: { name: "Agent" },
+        source: { threadId: "th-1", messageId: "msg-tool-1" },
+        subagents: [updated],
+      })); });
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(host.textContent).toContain("Could not load subagent activity");
+      expect(host.textContent).toContain("Fetched child entry");
     } finally {
       vi.unstubAllGlobals();
     }
