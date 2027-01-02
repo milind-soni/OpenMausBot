@@ -138,9 +138,7 @@ describe("meetings", () => {
       [{ ...at(3), type: "stt", status: "connected" }, { ...at(4), type: "audio", n: 1, start: 5_000, ms: 900, b64: Buffer.from("first").toString("base64") }, { ...at(5), type: "audio", n: 2, start: 7_000, ms: 600, b64: Buffer.from("second").toString("base64") }],
       [], [], [],
     ]);
-    const heard: string[] = [];
     const transcribe = vi.fn(async (audio: Buffer) => {
-      heard.push(audio.toString());
       if (audio.toString() === "second") throw new Error("Groq refused the transcription request with the key in Settings (401).");
       return [{ w: "Hello", s: 0, e: 400 }];
     });
@@ -149,7 +147,8 @@ describe("meetings", () => {
     const { record } = meetings.join({ botId: "b1", botName: "Ada", threadId: "t1", owner: "b1", link: MEET });
     await until(() => (engine.heard as ReturnType<typeof vi.fn>).mock.calls.length === 2);
     expect(engine.join).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ speech: { kind: "chunks" } }));
-    expect(heard).toEqual(["first", "second"]);
+    expect(transcribe).toHaveBeenNthCalledWith(1, Buffer.from("first"), 900);
+    expect(transcribe).toHaveBeenNthCalledWith(2, Buffer.from("second"), 600);
     expect((engine.heard as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[2])).toEqual([
       { start: 5_000, words: [{ w: "Hello", s: 0, e: 400 }] },
       { start: 7_000, words: [] },

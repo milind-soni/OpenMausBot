@@ -31,14 +31,15 @@ Everyone else uses their own keys, in this order, from the keys already in Setti
 
 1. their **ElevenLabs** key (Settings → Voice): realtime transcription;
 2. their **Groq** key: `whisper-large-v3-turbo`;
-3. their **OpenAI** key: `whisper-1`;
+3. their **OpenAI** key: `gpt-transcribe`;
 4. otherwise **Whisper on the cloud computer** (faster-whisper `small.en`, CPU), which installs itself on first use;
    the card shows "Setting up transcription (one-time, about a minute)…".
 
 No provider key ever reaches the cloud computer. ElevenLabs gives the computer single-use 15-minute tokens minted on the
 MausBot server (or by the Cloud's relay). With Groq or OpenAI, the computer cuts the meeting audio into short pieces at
 the pauses and hands them back to the MausBot server over the same channel it reports events on; the server
-transcribes them and hands the words back, so the computer can label each word with who was speaking.
+transcribes them and hands the words back. Groq can time each word. OpenAI returns text without word times, so the
+computer labels the whole piece with whoever was speaking at its midpoint. It can miss a change of speaker without a pause.
 
 ## Limits
 
