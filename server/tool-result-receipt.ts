@@ -6,11 +6,10 @@ function parsed(value: unknown): unknown {
   try { return JSON.parse(value); } catch {}
 }
 
-export function toolResult(output?: unknown): ToolResultReceipt | undefined {
+export function toolResult(output?: unknown, failedCall = false): ToolResultReceipt | undefined {
   try {
     const envelope = parsed(output);
-    if (record(envelope) && envelope.isError) return "failed";
-    const failed = record(envelope) && (envelope.ok === false || envelope.error || envelope.failure_code ||
+    const failed = failedCall || record(envelope) && (envelope.isError || envelope.ok === false || envelope.error || envelope.failure_code ||
       ("exitCode" in envelope && envelope.exitCode !== 0));
     const content = Array.isArray(envelope) ? envelope : record(envelope) ? envelope.content : undefined;
     const result = record(envelope) && "exitCode" in envelope ? parsed(envelope.output)

@@ -120,8 +120,14 @@ export function acpToolEndEvents(
     ? madeImages.map((data) => ({ type: "item.completed", itemType: "assistant_image", data, alt: "Generated image" }))
     : (ownScreen ? [] : toolResultImages(update)).map((img) => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true }));
   const content = Array.isArray(update.content) ? update.content.map(part => part?.type === "content" ? part.content : part) : update.content;
+  const result = toolResultPreview(update.rawOutput ?? content, update.status !== "failed");
+  if (result.resultReceipt === "verified" && update.rawOutput != null && content !== undefined) {
+    const other = toolResultPreview(content, update.status !== "failed");
+    result.resultReceipt = Array.isArray(content) && content.length > 1 ? undefined : other.resultReceipt ?? result.resultReceipt;
+    if (!result.resultReceipt) result.output = JSON.stringify({ result: result.output });
+  }
   return [
-    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", ...toolResultPreview(update.rawOutput ?? content) },
+    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", ...result },
     ...imageEvents,
   ];
 }

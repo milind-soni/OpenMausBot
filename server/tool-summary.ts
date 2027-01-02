@@ -3,8 +3,8 @@ import { MAX_QUESTION_TEXT } from "../shared/ask-question.ts";
 import { HELD_SECRET_MASK, redactSecrets, redactSecretsInText } from "./redact.ts";
 import { toolResult } from "./tool-result-receipt.ts";
 
-export function toolResultPreview(value: unknown) {
-  const resultReceipt = toolResult(value);
+export function toolResultPreview(value: unknown, ok = true) {
+  const resultReceipt = toolResult(value, !ok);
   return { output: toolDetailPreview(value), ...(resultReceipt ? { resultReceipt } : {}) };
 }
 

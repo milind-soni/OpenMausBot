@@ -375,7 +375,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
               itemId: evt.toolCallId,
               ok: !evt.isError,
               ...(result?.details && Object.hasOwn(result.details, "resultReceipt")
-                ? { output: toolDetailPreview({ result: evt.result }), ...(resultReceipt ? { resultReceipt } : {}) }
+                ? { output: JSON.stringify({ result: toolDetailPreview(evt.result) }), ...(resultReceipt ? { resultReceipt } : {}) }
                 : toolResultPreview(evt.result)),
             });
             return;

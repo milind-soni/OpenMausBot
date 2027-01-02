@@ -8,6 +8,12 @@ import type { Message } from "../store.ts";
 import { routineResultCheck, toolReceipt } from "./result-check.ts";
 
 describe("tool result receipts", () => {
+  it.each(["partial", "pending", "unknown", "missing_data"])("includes Claude failed-call evidence without replaying %s", result => {
+    const events: Array<Message["tool"]> = [];
+    handleClaudeUserFrame({ frame: { message: { content: [{ type: "tool_result", tool_use_id: "call", is_error: true, content: JSON.stringify({ result, verified: false }) }] } },
+      subagents: createClaudeSubagents(() => {}), ownScreenToolIds: new Set(), emit: event => events.push(event) });
+    expect(events[0]).toMatchObject({ ok: false, resultReceipt: result === "partial" ? "failed" : result === "unknown" ? "uncertain" : result === "missing_data" ? "blocked" : result });
+  });
   it("checks legacy scheduled runs but leaves manual and webhook runs alone", () => {
     const run = { routineId: "job", target: "bot", threadId: "thread", resultTurnId: "turn", createdAt: 10 } as RoutineRun;
     const check = routineResultCheck("routine:job=verify", () => []);
