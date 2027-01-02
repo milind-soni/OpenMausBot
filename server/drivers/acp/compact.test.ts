@@ -267,6 +267,76 @@ describe("ACP compactSession", () => {
     expect(attempt).toBe(3);
   });
 
+  it("starts the cancel grace period when Stop arrives and does not wait for the compact timeout", async () => {
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "2000";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "40";
+    const sent: unknown[] = [];
+    const retired: string[] = [];
+    const held = session(
+      () => new Promise(() => {}),
+      (obj) => { sent.push(obj); },
+    );
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      retire: (threadId) => { retired.push(threadId); held.closing = true; held.dead = true; },
+    });
+    const abort = new AbortController();
+    const pending = compact("t1", { session: "s1", signal: abort.signal });
+    const started = Date.now();
+    abort.abort();
+    await expect(pending).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(sent).toEqual([{ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "s1" } }]);
+    expect(retired).toEqual(["t1"]);
+    expect(held.compacting).toBe(false);
+  });
+
+  it("keeps the session when Stop is confirmed before the cancel grace period ends", async () => {
+    process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "2000";
+    process.env.OMB_ACP_COMPACT_CANCEL_MS = "200";
+    const retired: string[] = [];
+    let finish: ((value: unknown) => void) | undefined;
+    const held = session(
+      () => new Promise((resolve) => { finish = resolve; }),
+      () => { finish?.({ stopReason: "cancelled" }); },
+    );
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+      retire: (threadId) => { retired.push(threadId); },
+    });
+    const abort = new AbortController();
+    const pending = compact("t1", { session: "s1", signal: abort.signal });
+    abort.abort();
+    await expect(pending).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(retired).toEqual([]);
+    expect(held.dead).toBe(false);
+    expect(held.compacting).toBe(false);
+  });
+
+  it("compacts a session that only advertises compact", async () => {
+    const methods: string[] = [];
+    const compact = createAcpCompactSession({
+      native: false,
+      sessions: new Map([["t1", session(async (method) => {
+        methods.push(method);
+        return { stopReason: "end_turn" };
+      })]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+    });
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: true, usage: null, model: null });
+    expect(methods).toEqual(["session/prompt"]);
+  });
+
   it("retires a timed-out compact that ignores cancel and leaves the other session alone", async () => {
     process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "30";
     process.env.OMB_ACP_COMPACT_CANCEL_MS = "30";

@@ -630,17 +630,18 @@ const recordMethod = (method: string, sessionId?: unknown, meta?: unknown, id?: 
     } catch {}
   }
 };
-let hangingCompactId: unknown = null;
-const compactHold = async (msg: { id?: unknown }) => {
+const hangingCompacts = new Map<string, unknown>();
+const compactHold = async (msg: { id?: unknown; params?: { sessionId?: unknown } }) => {
   const gate = process.env.FAKE_ACP_COMPACT_GATE;
   if (!gate) return false;
-  hangingCompactId = msg.id;
-  while (!existsSync(gate) && hangingCompactId === msg.id) await new Promise((resolve) => setTimeout(resolve, 20));
-  if (hangingCompactId !== msg.id) {
+  const sessionId = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : "";
+  hangingCompacts.set(sessionId, msg.id);
+  while (!existsSync(gate) && hangingCompacts.get(sessionId) === msg.id) await new Promise((resolve) => setTimeout(resolve, 20));
+  if (hangingCompacts.get(sessionId) !== msg.id) {
     result(msg.id, { stopReason: "cancelled" });
     return true;
   }
-  hangingCompactId = null;
+  hangingCompacts.delete(sessionId);
   return false;
 };
 const compactAck = () => process.env.FAKE_ACP_COMPACT_STOP ? { stopReason: process.env.FAKE_ACP_COMPACT_STOP } : {};
@@ -2419,7 +2420,9 @@ function handle(msg: any) {
       sessionSteering(msg);
       break;
     case "session/cancel":
-      if (hangingCompactId !== null && process.env.FAKE_ACP_IGNORE_CANCEL !== "1") hangingCompactId = null;
+      if (typeof msg.params?.sessionId === "string" && hangingCompacts.has(msg.params.sessionId) && process.env.FAKE_ACP_IGNORE_CANCEL !== "1") {
+        hangingCompacts.delete(msg.params.sessionId);
+      }
       if (gatedTurn) {
         for (const id of gatedTurn.pending) result(id, { stopReason: "cancelled", _meta: {} });
         gatedTurn = null;

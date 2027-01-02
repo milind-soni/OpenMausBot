@@ -90,39 +90,53 @@ export function createAcpCompactSession(deps: {
     const requestCompact = async (method: string, params: unknown): Promise<unknown> => {
       const pending = session.acp.request(method, params);
       void pending.catch(() => {});
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<"timeout">((resolve) => {
-        timer = setTimeout(() => resolve("timeout"), envMs("OMB_ACP_COMPACT_TIMEOUT_MS", COMPACT_TIMEOUT_MS));
+      const settled = pending.then(
+        (reply) => ({ kind: "reply" as const, reply }),
+        (error: unknown) => ({ kind: "error" as const, error }),
+      );
+      let requestTimer: ReturnType<typeof setTimeout> | undefined;
+      let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+      let onAbort: (() => void) | undefined;
+      const arm = (ms: number, slot: "request" | "cancel") => new Promise<"timeout" | "unconfirmed">((resolve) => {
+        const timer = setTimeout(() => resolve(slot === "request" ? "timeout" : "unconfirmed"), ms);
         timer.unref?.();
+        if (slot === "request") requestTimer = timer;
+        else cancelTimer = timer;
       });
+      const aborted = options.signal
+        ? new Promise<"abort">((resolve) => {
+          if (options.signal!.aborted) { resolve("abort"); return; }
+          onAbort = () => resolve("abort");
+          options.signal!.addEventListener("abort", onAbort, { once: true });
+        })
+        : null;
       try {
         const first = await Promise.race([
-          pending.then((reply) => ({ kind: "reply" as const, reply }), (error: unknown) => ({ kind: "error" as const, error })),
-          timeout,
+          settled,
+          arm(envMs("OMB_ACP_COMPACT_TIMEOUT_MS", COMPACT_TIMEOUT_MS), "request"),
+          ...(aborted ? [aborted] : []),
         ]);
-        if (first !== "timeout") {
+        if (first !== "timeout" && first !== "abort") {
           if (first.kind === "error") throw first.error;
           return first.reply;
         }
+        if (requestTimer) { clearTimeout(requestTimer); requestTimer = undefined; }
+        if (first === "timeout") cancel();
+        const confirmed = await Promise.race([
+          settled,
+          arm(envMs("OMB_ACP_COMPACT_CANCEL_MS", COMPACT_CANCEL_MS), "cancel"),
+        ]);
+        if (confirmed === "unconfirmed") {
+          await deps.retire?.(threadId);
+          throw Object.assign(new Error(options.signal?.aborted ? "stopped" : `${method} timed out`), { acpSessionFailure: true });
+        }
+        if (confirmed.kind === "error") throw confirmed.error;
+        return confirmed.reply;
       } finally {
-        if (timer) clearTimeout(timer);
+        if (requestTimer) clearTimeout(requestTimer);
+        if (cancelTimer) clearTimeout(cancelTimer);
+        if (onAbort) options.signal?.removeEventListener("abort", onAbort);
       }
-      cancel();
-      let cancelTimer: ReturnType<typeof setTimeout> | undefined;
-      const confirmed = await Promise.race([
-        pending.then((reply) => ({ kind: "reply" as const, reply }), (error: unknown) => ({ kind: "error" as const, error })),
-        new Promise<{ kind: "unconfirmed" }>((resolve) => {
-          cancelTimer = setTimeout(() => resolve({ kind: "unconfirmed" }), envMs("OMB_ACP_COMPACT_CANCEL_MS", COMPACT_CANCEL_MS));
-          cancelTimer.unref?.();
-        }),
-      ]);
-      if (cancelTimer) clearTimeout(cancelTimer);
-      if (confirmed.kind === "unconfirmed") {
-        await deps.retire?.(threadId);
-        throw Object.assign(new Error(`${method} timed out`), { acpSessionFailure: true });
-      }
-      if (confirmed.kind === "error") throw confirmed.error;
-      return confirmed.reply;
     };
     try {
       if (native()) {
