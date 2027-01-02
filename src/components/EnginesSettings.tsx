@@ -10,6 +10,7 @@ import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
 import type { EngineCliReason } from "../../shared/engine-cli-reason";
+import { requiresVerifiedSignIn } from "../../shared/engine-sign-in";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
 import { ApiKeyEngineManage, EngineSetup, EngineWarningNotice, isApiKeyEngine } from "./EngineSetup";
@@ -447,7 +448,7 @@ function EngineRow({ instance, bare = false }: { instance: InstanceInfo; bare?: 
   return (
     <EngineCard instance={instance} bare={bare}>
       {policyNote}
-      {!engineReady(instance) && <EngineSetup instance={instance} intent={instance.access === "custom" ? "inject" : "cloud"} description={instance.codexEndpoint ? t("agentEndpoints.codexHint") : undefined} unframed />}
+      {!engineReady(instance) && <EngineSetup instance={instance} intent={instance.access === "custom" && !requiresVerifiedSignIn(instance) ? "inject" : "cloud"} description={instance.codexEndpoint ? t("agentEndpoints.codexHint") : undefined} unframed />}
       {engineReady(instance) && <ApiKeyEngineManage instance={instance} className="mt-3" />}
       {engineReady(instance) && instance.serverKind === "ollama" && <OllamaModels instance={instance} className="mt-3" />}
       {/* A server added by address (LM Studio, Ollama, a gateway) is removed here too, not only from API keys. */}

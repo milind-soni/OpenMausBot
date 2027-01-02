@@ -125,13 +125,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         support.transformEnv?.(env, activeConfig, instanceId, input.environment);
         return withEngineTelemetryChoice(env);
       };
-      const modelContext = support.modelCatalogContext;
+      const modelContext = support.modelCatalogContext, boxEnv = support.boxAllowEnv ? [...(support.credentialEnv ?? []), ...support.boxAllowEnv] : support.credentialEnv;
       const catalog = acpModelCatalog({
         instanceId,
         prepare: modelContext && (() => { const env = childEnv(); return { env, context: modelContext(env) }; }),
         fixed: support.models,
         startFromSaved: Boolean(support.resolveModels) && support.resolveModelsOnCreate === false, withdrawn: support.withdrawnModels,
-        resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, support.credentialEnv))),
+        resolve: support.resolveModels && ((fresh, env = childEnv()) => support.resolveModels!(env, config, instanceId, fresh, spawnAllowEnv(input.environment, env, boxEnv))),
         explain: (error) => acpDiscoveryProblem(error, support.classifyError) });
       const refreshModels = (fresh?: boolean) => catalog.refresh(fresh); const targetedVariants = createTargetedModelVariantDiscovery({ resolve: support.resolveModelVariants, environment: () => childEnv(), config, instanceId, catalog, agentDefault: support.selectModel?.agentDefault });
       let startupModelRefresh: Promise<void> | null = null, startupSaved = false;
@@ -591,7 +591,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   await loadUntilReplayQuiet({
                     link: session.acp, sessionId: cursor, quietMs: support.loadReplayQuietMs?.(turn), replayed: () => session.sessionConfigResult ?? {},
                     send: (receive) => restoreAcpSession(support, init, (method) => request(method,
-                      { sessionId: cursor, cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp) },
+                      { sessionId: cursor, cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp, cwd, spawnEnv) },
                       support.sessionSetupTimeoutMs ?? LOAD_SESSION_TIMEOUT, receive)),
                     receive: (result) => {
                       if (result) {
@@ -608,6 +608,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                   const liveReloadRefused = liveSessionId === cursor && !support.closeBeforeLiveLoad
                     && (error as any)?.code === -32000 && /\balready active\b/i.test(acpVendorMessage(error) ?? "");
                   if (classification === "invalid_credentials" || classification === "inactive_subscription"
+                      || (support.reportedFailure?.(error) as { acpKeepResumeFailure?: boolean } | undefined)?.acpKeepResumeFailure
                       || (!missingSession && ((error as any)?.code === -32602 || (support.strictResumeErrors && !liveReloadRefused)))) throw error;
                 }
               }
@@ -633,7 +634,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
                 promptTurn = { ...turn, text: recovery.text };
                 rebuiltFromReplay = recovery.replayed;
               }
-              await sessionNewRetried(() => request("session/new", { cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp) }, support.sessionSetupTimeoutMs ?? NEW_SESSION_TIMEOUT, (result) => {
+              await sessionNewRetried(() => request("session/new", { cwd, mcpServers: sessionMcp, ...selectionParams, ...support.sessionSetupParams?.(init, heldSystem(), sessionMcp, cwd, spawnEnv) }, support.sessionSetupTimeoutMs ?? NEW_SESSION_TIMEOUT, (result) => {
                 session.sessionId = typeof result?.sessionId === "string" ? result.sessionId : null;
                 session.sessionKey = liveSessionKey(sessionKey, heldSystem());
                 receiveModelVariants(result, true);
@@ -885,7 +886,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           const spawnEnv = launch.env ?? env;
           return await runAcpOneShot({
             displayName: support.displayName,
-            spawn: (...args) => { const child = spawnCli(...args); support.processStarted?.(child, instanceId); return child; }, kill: killCliTree, box: { allowEnv: spawnAllowEnv(input.environment, spawnEnv, support.credentialEnv), ro: launch.ro, rw: launch.rw, engine: DRIVER_KIND },
+            spawn: (...args) => { const child = spawnCli(...args); support.processStarted?.(child, instanceId); return child; }, kill: killCliTree, box: { allowEnv: spawnAllowEnv(input.environment, spawnEnv, boxEnv), ro: launch.ro, rw: launch.rw, engine: DRIVER_KIND },
             command: launch.command,
             argv: [...(launch.args ?? []), ...support.spawnArgs(turnConfig, turn)],
             env: spawnEnv,
@@ -932,7 +933,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         get modelsUnreadable() { return catalog.unreadable; },
         refreshModels: support.resolveModels ? () => refreshModels(true) : undefined, ...(targetedVariants.discover ? { discoverModelVariants: targetedVariants.discover } : {}),
         ...(startupModelRefresh ? { startupModelRefresh } : {}),
-        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, support.credentialEnv)); } } : {}), ...(support.freeOfPlanLimit ? { freeOfPlanLimit: support.freeOfPlanLimit } : {}),
+        ...(support.deviceSignIn && deviceSignIn ? deviceAuthInstanceSurface(deviceSignIn, support.deviceSignIn) : {}), ...(support.browserSignIn && browserSignIn ? acpBrowserAuthInstanceSurface(browserSignIn, support.browserSignIn) : {}), ...(support.readPlanUsage ? { readPlanUsage: () => { const env = childEnv(); return support.readPlanUsage!(env, config, instanceId, spawnAllowEnv(input.environment, env, boxEnv)); } } : {}), ...(support.freeOfPlanLimit ? { freeOfPlanLimit: support.freeOfPlanLimit } : {}),
         snapshot,
         adapter: {
           provider: DRIVER_KIND,

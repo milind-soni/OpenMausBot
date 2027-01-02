@@ -76,7 +76,7 @@ thread exactly as in any other.
 | --- | --- |
 | **Ask for approval** | Requests approval for commands and file changes, the way the provider's supervised mode does. |
 | **Auto-accept edits** | Approves file edits automatically; other actions can still require approval. Offered where the provider has such a mode (Claude, Antigravity, GitHub Copilot). |
-| **Approve for me** | Uses the provider's automatic review on Codex, Claude and GitHub Copilot to approve routine actions and ask about others. On Grok Build the SDK's own reviewer checks each action, and nothing comes to you. DeepSeek Harness keeps the sandbox and uses the session model to review requests to go outside it. Providers without an equivalent fall back to asking. |
+| **Approve for me** | Uses the provider's automatic review on Codex, Claude, fx and GitHub Copilot to approve routine actions and ask about others. On Grok Build the SDK's own reviewer checks each action, and nothing comes to you. DeepSeek Harness keeps the sandbox and uses the session model to review requests to go outside it. Providers without an equivalent fall back to asking. |
 | **Full access** | Enables the provider's permissive mode for commands, edits, and selected-computer actions, including potentially destructive or sensitive work. Residual native permission prompts are answered for you. OMB profile changes, routine actions, team setup, bot deletion, and enabled skill authoring apply without a second approval. Peer-review prompts are skipped within the bot's authorized scope. Sends through connected apps (email, messages, posts, payments) follow the bot's Sending on your behalf setting: Ask every time requires consent, and Send without asking, or no setting at all, sends with no daily limit. Apps outside the bot's connected-app scope are still refused. Work handed on with `coordinate_bots` runs at the level of the receiving bot's thread: a new thread or work thread it opens takes the sending conversation's own level (above), and a Chief of Staff's level flows down (below). Actual questions and missing credentials still need your input. |
 | **Custom (`config.toml`)** | Codex only. OpenMausBot reads and reapplies the effective approval and sandbox settings from your Codex configuration. |
 
@@ -106,7 +106,7 @@ that reaches depends on who runs the tools:
   Groq, Greenference, ModelGo, Meta): OMB's tool gate reads the level before each tool call, so the
   change applies from the next call, up or down.
 - **Engines with their own modes** (Codex, Claude, Antigravity, Grok
-  Build, DeepSeek Harness, Qwen Code, Gemini CLI, Droid, Pi's custom MCP tools): the engine got
+  Build, DeepSeek Harness, Qwen Code, fx, Gemini CLI, Droid, Pi's custom MCP tools): the engine got
   its mode when the turn started and keeps it to the end of the turn. A
   permission request it still sends is answered at the new level, so raising
   to Full access applies to the next request. Lowering from Full access, and
@@ -380,6 +380,7 @@ travels:
 | Grok Build | None: the SDK sends OpenMausBot no question, so no question card appears | — |
 | GitHub Copilot | Structured round-trip: its own `ask_user`, and forms from its MCP servers. A form that asks for a password or key, or for more than a card can hold, is declined with a line in the chat | Yes — up to 6 |
 | Grok (API), MiniMax, OpenAI-compatible endpoints | The injected `ask_user` tool | Yes — up to 6 |
+| fx | Its `ask_user_question` form offers one choice per question. Picking **Other** sends that exact choice. | Yes, up to 20 |
 | Other ACP engines (Antigravity, Gemini CLI, Qwen Code, OpenCode, …) | Option-match round-trip on the ACP permission request | One at a time — the request carries one choice set |
 | Pi | The injected `ask_user` tool over `extension_ui_request`; each question is its own card | Up to 6 per call, shown one after another. One pick per question, no multi-select |
 
@@ -408,6 +409,7 @@ multi-question card renders its structured form on current apps instead.
 | GitHub Copilot | Its `manual` mode: you review edits, and commands it does not consider read-only | `manual`, with edits in the chat's folder allowed | Its own reviewer (`assisted`): you are asked about what it is unsure of, and in any case about never-list commands, leaving Copilot's sandbox, and sends through MCP servers of your own; Ask, with a line in the chat, where a company forbids it | `manual`, answered for you, never-list commands excepted. What Copilot or a company wants a person to confirm still asks, and so does leaving Copilot's sandbox |
 | OpenCode | Ask | not offered | Ask | Approve individual ACP permission requests, never task questions |
 | DeepSeek Harness | Runs in the `workspace-write` sandbox and asks you about escalations | not offered | On dsh 0.2.2-rc.2 or later, OMB loads one plugin it writes locally, without loading or downloading any dsh plugins. The sandbox confines workspace writes to this conversation's task directory and this bot's memory directory. Each escalation costs one review request to the session model. Approval allows that call once. If review declines or fails, OMB asks you. Older or unrecognized versions keep dsh's usual sandbox and ask you about escalations. | Keeps the sandbox. OMB answers remaining permission requests. |
+| fx | `fx acp --permission-mode ask` | not offered | `fx acp --permission-mode auto` uses the fx reviewer | `fx acp --permission-mode full-access` |
 | Qwen Code | Native `default` | Native `--approval-mode auto-edit` | Native `--approval-mode auto` (Qwen's LLM classifier approves safe actions, blocks risky ones) | `--yolo`, plus automatic approval of remaining ACP permission requests |
 | Gemini CLI | Native `default` | Native `--approval-mode auto_edit` | Ask (no reviewer) | `--yolo`, plus automatic approval of remaining ACP permission requests |
 | Cline | `--auto-approve false`, you review | not offered | Ask (no reviewer) | Approve individual ACP permission requests, never task questions |
@@ -424,6 +426,8 @@ to a different provider while on Custom requires leaving Custom first;
 choose Ask. Switching models within Antigravity keeps the selected level.
 Native modes require a CLI version that supports them; OpenMausBot does not
 silently substitute unrestricted access when a mode is rejected.
+For fx, OpenMausBot starts a new process when the level changes. The flag
+applies to that process alone and leaves your terminal’s fx settings unchanged.
 The command allowlist and the never-run list do not cover Grok Build's
 built-in shell, which raises no permission requests.
 

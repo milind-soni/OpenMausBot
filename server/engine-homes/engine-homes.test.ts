@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -64,6 +64,118 @@ describe("engine homes at run time", () => {
     expect(existsSync(join(dataDir, "engine-homes", ".migrated"))).toBe(true);
   });
 
+  it("propagates settled fx noSymlink credential refreshes across audiences and clears copies after team .fx removal", () => {
+    const putRevision = (dir: string, revision: number) => {
+      const file = join(dir, ".fx", "credentials", "acct-1.json");
+      mkdirSync(join(dir, ".fx", "credentials"), { recursive: true, mode: 0o700 });
+      writeFileSync(file, JSON.stringify({ revision }), { mode: 0o600 });
+      utimesSync(file, revision * 100, revision * 100);
+    };
+    putRevision(home, 1);
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const env = { HOME: home };
+    const bob = homes.within("t-bob", () => homes.forSpawn(env)!.home);
+    putRevision(bob, 2);
+    const owner = homes.within("t-owner", () => homes.forSpawn(env)!.home);
+    expect([bob, home, owner].map((dir) => JSON.parse(readFileSync(join(dir, ".fx", "credentials", "acct-1.json"), "utf8")).revision)).toEqual([2, 2, 2]);
+
+    rmSync(join(home, ".fx"), { recursive: true, force: true });
+    homes.within("t-bob", () => homes.forSpawn(env));
+    homes.within("t-owner", () => homes.forSpawn(env));
+    expect(existsSync(join(bob, ".fx", "credentials"))).toBe(false);
+    expect(existsSync(join(owner, ".fx", "credentials"))).toBe(false);
+  });
+
+  it("refuses a symlinked audience .fx directory during forSpawn and afterExit so outside host files stay untouched", () => {
+    if (process.platform === "win32") return;
+    const outside = join(root, "outside-host");
+    mkdirSync(join(outside, "credentials"), { recursive: true });
+    writeFileSync(join(outside, "credentials", "keep.json"), '{"keep":"cred"}');
+    writeFileSync(join(outside, "auth.json"), '{"keep":"auth"}');
+    const teamAuth = join(home, ".fx", "auth.json");
+    mkdirSync(join(home, ".fx", "credentials"), { recursive: true });
+    writeFileSync(teamAuth, '{"team":"fx"}');
+    writeFileSync(join(home, ".fx", "credentials", "acct.json"), '{"team":"acct"}');
+    const older = new Date(Date.now() - 60_000);
+    utimesSync(teamAuth, older, older);
+
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const bobHome = audienceHome(dataDir, "member:p_bob");
+    mkdirSync(bobHome, { recursive: true });
+    symlinkSync(outside, join(bobHome, ".fx"));
+
+    const homed = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    homes.afterExit(homed);
+    expect(readFileSync(join(outside, "credentials", "keep.json"), "utf8")).toBe('{"keep":"cred"}');
+    expect(existsSync(join(outside, "credentials", "acct.json"))).toBe(false);
+    expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe('{"keep":"auth"}');
+    expect(readFileSync(teamAuth, "utf8")).toBe('{"team":"fx"}');
+  });
+
+  it("takes back a same-millisecond fx noBind refresh on afterExit without clobbering concurrent team updates", () => {
+    const teamAuth = join(home, ".fx", "auth.json");
+    mkdirSync(join(home, ".fx"), { recursive: true, mode: 0o700 });
+    writeFileSync(teamAuth, JSON.stringify({ token: "v1" }), { mode: 0o600 });
+    const tiedAt = new Date(Date.now() - 5_000);
+    utimesSync(teamAuth, tiedAt, tiedAt);
+
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const homed = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    const audienceAuth = join(homed.home, ".fx", "auth.json");
+    const tmpAuth = join(homed.home, ".fx", ".auth.json.tmp");
+    writeFileSync(tmpAuth, JSON.stringify({ token: "v2-refreshed" }), { mode: 0o600 });
+    renameSync(tmpAuth, audienceAuth);
+    utimesSync(audienceAuth, tiedAt, tiedAt);
+    expect(Math.floor(statSync(audienceAuth).mtimeMs)).toBe(Math.floor(statSync(teamAuth).mtimeMs));
+
+    homes.afterExit(homed);
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("v2-refreshed");
+    expect(JSON.parse(readFileSync(audienceAuth, "utf8")).token).toBe("v2-refreshed");
+
+    const homed2 = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    writeFileSync(teamAuth, JSON.stringify({ token: "v3-team" }), { mode: 0o600 });
+    utimesSync(teamAuth, tiedAt, tiedAt);
+    utimesSync(audienceAuth, tiedAt, tiedAt);
+    homes.afterExit(homed2);
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("v3-team");
+    expect(JSON.parse(readFileSync(audienceAuth, "utf8")).token).toBe("v3-team");
+  });
+
+  it("fans out a taken-back fx noBind refresh on afterExit to existing peer audiences without creating missing copies", () => {
+    const teamChatgpt = join(home, ".fx", "chatgpt-auth.json");
+    mkdirSync(join(home, ".fx"), { recursive: true, mode: 0o700 });
+    writeFileSync(teamChatgpt, JSON.stringify({ token: "token-1" }), { mode: 0o600 });
+    const older = new Date(Date.now() - 10_000);
+    utimesSync(teamChatgpt, older, older);
+
+    const homes = new EngineHomes();
+    homes.start(setup());
+    const homedA = homes.within("t-bob", () => homes.forSpawn({ HOME: home }))!;
+    const homedB = homes.within("t-owner", () => homes.forSpawn({ HOME: home }))!;
+    const audienceCHome = audienceHome(dataDir, "team");
+    mkdirSync(audienceCHome, { recursive: true, mode: 0o700 });
+
+    const authA = join(homedA.home, ".fx", "chatgpt-auth.json");
+    const authB = join(homedB.home, ".fx", "chatgpt-auth.json");
+    const authC = join(audienceCHome, ".fx", "chatgpt-auth.json");
+    expect(JSON.parse(readFileSync(authA, "utf8")).token).toBe("token-1");
+    expect(JSON.parse(readFileSync(authB, "utf8")).token).toBe("token-1");
+    expect(existsSync(authC)).toBe(false);
+
+    const tmpA = join(homedA.home, ".fx", ".chatgpt-auth.json.tmp");
+    writeFileSync(tmpA, JSON.stringify({ token: "token-2" }), { mode: 0o600 });
+    renameSync(tmpA, authA);
+
+    homes.afterExit(homedA);
+    expect(JSON.parse(readFileSync(teamChatgpt, "utf8")).token).toBe("token-2");
+    expect(JSON.parse(readFileSync(authA, "utf8")).token).toBe("token-2");
+    expect(JSON.parse(readFileSync(authB, "utf8")).token).toBe("token-2");
+    expect(existsSync(authC)).toBe(false);
+  });
+
   it("wrap every turn, keep-warm ping and warm summary in its conversation", async () => {
     const homes = new EngineHomes();
     homes.start(setup());
@@ -120,5 +232,22 @@ posix("a bot's engine spawned on a Team Cloud", () => {
     expect(await homeOf("bot")).toBe(home);
     engineHomes.stop();
     expect(await engineHomes.within("t-bob", () => homeOf("bot"))).toBe(home);
+  });
+
+  it("takes back rename-replaced fx auth files immediately when a homed child exits", async () => {
+    const teamAuth = join(home, ".fx", "auth.json");
+    mkdirSync(join(home, ".fx"), { recursive: true, mode: 0o700 });
+    writeFileSync(teamAuth, JSON.stringify({ token: "old" }), { mode: 0o600 });
+    const older = new Date(Date.now() - 60_000);
+    utimesSync(teamAuth, older, older);
+
+    engineHomes.start(setup());
+    const script = 'printf \'{"token":"refreshed"}\' > "$HOME/.fx/.auth.json.tmp" && mv "$HOME/.fx/.auth.json.tmp" "$HOME/.fx/auth.json"';
+    await engineHomes.within("t-bob", () => new Promise<void>((resolve, reject) => {
+      const child = spawnCli("/bin/sh", ["-c", script], { env: { PATH: "/usr/bin:/bin", HOME: home }, stdio: ["ignore", "pipe", "pipe"] }, "bot");
+      child.once("error", reject);
+      child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`exit ${code}`)));
+    }));
+    expect(JSON.parse(readFileSync(teamAuth, "utf8")).token).toBe("refreshed");
   });
 });

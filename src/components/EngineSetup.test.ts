@@ -2,7 +2,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EngineSetup, EngineUpdateNotice, installCommandFor, needsCli, needsSignIn } from "./EngineSetup";
+import { EngineSetup, EngineUpdateNotice, installCommandFor, needsCli, needsSignIn, needsVerifiedAuth, unverifiedInstall } from "./EngineSetup";
+import { heldSnapshot } from "../../server/harness/probe-hold";
 import { engineStatus } from "./ModelPickerFull";
 import { StoreProvider, type AppState, type InstanceInfo } from "@/state/store";
 import { StoreSourceContext, type StoreSource } from "@/state/store-context";
@@ -490,5 +491,88 @@ describe("a Team Cloud member's own Claude sign-in", () => {
     expect(pairingMarkup).not.toContain("browser that just opened");
     expect(browserMarkup).toContain("Sign in to Mistral in the browser that just opened");
     expect(browserMarkup).not.toContain("pairing link");
+  });
+});
+
+describe("fx Windows install guard", () => {
+  it("omits any one-line installer on win32 and points to the setup guide instead", () => {
+    vi.stubGlobal("window", { ogb: { platform: "win32", remoteClient: { active: false } } });
+    const fxInstall = {
+      platform: "win32" as const,
+      command: {
+        darwin: "curl -fsSL https://fx.sh/setup.sh | bash",
+        linux: "curl -fsSL https://fx.sh/setup.sh | bash",
+      },
+      docsUrl: "https://github.com/vercel-labs/fx",
+      signInCommand: "fx login",
+    };
+    expect(installCommandFor(fxInstall)).toBeNull();
+    const engine: InstanceInfo = {
+      instanceId: "fx",
+      driverKind: "fxAgent",
+      displayName: "fx",
+      access: "custom",
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+      install: fxInstall,
+      snapshot: { state: "unavailable", reason: "fx requires macOS or Linux." },
+    };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine })));
+    expect(markup).toContain("There isn’t a one-line installer for this platform");
+    expect(markup).not.toContain("fx.sh/setup.sh");
+    expect(markup).toContain("https://github.com/vercel-labs/fx");
+  });
+
+  it("shows fx login instead of the installer when fx is installed but signed out", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux", remoteClient: { active: false } } });
+    const engine: InstanceInfo = {
+      instanceId: "fx",
+      driverKind: "fxAgent",
+      displayName: "fx",
+      access: "custom",
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+      install: {
+        platform: "linux",
+        command: {
+          darwin: "curl -fsSL https://fx.sh/setup.sh | bash",
+          linux: "curl -fsSL https://fx.sh/setup.sh | bash",
+        },
+        docsUrl: "https://github.com/vercel-labs/fx",
+        signInCommand: "fx login",
+      },
+      snapshot: { state: "available", version: "0.0.21", authenticated: false },
+    };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine, intent: "inject" })));
+    expect(markup).toContain("fx login");
+    expect(markup).not.toContain("fx.sh/setup.sh");
+    expect(markup).not.toContain("No cloud sign-in required.");
+  });
+
+  it("shows recheck instead of the installer when an installed fx CLI is still unverified", () => {
+    vi.stubGlobal("window", { ogb: { platform: "linux", remoteClient: { active: false } } });
+    const snapshot = heldSnapshot(undefined, { state: "unavailable", busy: true }, () => true);
+    const engine: InstanceInfo = {
+      instanceId: "fx",
+      driverKind: "fxAgent",
+      displayName: "fx",
+      access: "custom",
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+      install: {
+        platform: "linux",
+        command: {
+          darwin: "curl -fsSL https://fx.sh/setup.sh | bash",
+          linux: "curl -fsSL https://fx.sh/setup.sh | bash",
+        },
+        docsUrl: "https://github.com/vercel-labs/fx",
+        signInCommand: "fx login",
+      },
+      snapshot,
+    };
+    expect(unverifiedInstall(engine)).toBe(true);
+    expect(needsVerifiedAuth(engine)).toBe(true);
+    expect(engineStatus(engine)).toBe("Setup required");
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: engine, intent: "cloud" })));
+    expect(markup).toContain("Check again");
+    expect(markup).not.toContain("fx.sh/setup.sh");
+    expect(markup).not.toContain("fx login");
   });
 });

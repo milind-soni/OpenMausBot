@@ -56,6 +56,7 @@ export const DEFAULT_FLEET: InstanceConfigMap = {
   hermes: { driver: "hermesAgent" },
   cline: { driver: "clineAgent" },
   pi: { driver: "piAgent" },
+  fx: { driver: "fxAgent" },
   omp: { driver: "ompAgent" },
 };
 
@@ -64,6 +65,7 @@ const CUSTOM_ONLY = {
   hermes: { driver: "hermesAgent" },
   cline: { driver: "clineAgent" },
   pi: { driver: "piAgent" },
+  fx: { driver: "fxAgent" },
   omp: { driver: "ompAgent" },
   mistralVibe: { driver: "mistralVibeAgent" },
 } as const;

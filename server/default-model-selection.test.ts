@@ -43,6 +43,27 @@ describe("new bot default model selection", () => {
     const preferred = { instanceId: "codex", model: "selected-model" };
     expect(selectDefaultModelSelection([claude, instance], preferred)).toEqual(preferred);
   });
+  it("requires verified sign-in for fx even though its access is custom", () => {
+    const omp: SelectableInstance = {
+      instanceId: "omp", driverKind: "ompAgent", access: "custom",
+      snapshot: { state: "available", authenticated: true },
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "OMP default", custom: true }] },
+    };
+    const fx = (authenticated?: boolean): SelectableInstance => ({
+      instanceId: "fx", driverKind: "fxAgent", access: "custom",
+      snapshot: { state: "available", ...(authenticated === undefined ? {} : { authenticated }) },
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+    });
+    const saved = { instanceId: "fx", model: "agent-default" };
+    for (const signedOutFx of [fx(false), fx(undefined)]) {
+      expect(readyToRun(signedOutFx)).toBe(false);
+      expect(selectDefaultModelSelection([signedOutFx, omp])).toEqual({ instanceId: "omp", model: "agent-default" });
+      expect(selectDefaultModelSelection([signedOutFx, omp], saved)).toEqual({ instanceId: "", model: "" });
+    }
+    const readyFx = fx(true);
+    expect(readyToRun(readyFx)).toBe(true);
+    expect(selectDefaultModelSelection([readyFx], saved)).toEqual(saved);
+  });
   it("preserves an intentional variant for ACP validation, including variants absent from the preview catalog", () => {
     const preferred = { instanceId: "codex", model: "selected-model", variant: "default" };
     expect(selectDefaultModelSelection([{ ...codex, capabilities: { modelVariants: true } }], preferred))

@@ -20,6 +20,7 @@ import { MinimaxCodeAgentDriver } from "./acp/minimax-code.ts";
 import { QoderAgentDriver } from "./acp/qoder.ts";
 import { KiroAgentDriver } from "./acp/kiro.ts";
 import { DevinAgentDriver } from "./acp/devin.ts";
+import { FxAgentDriver } from "./acp/fx.ts";
 import { OmpAgentDriver } from "./acp/omp.ts";
 import { MistralVibeAgentDriver } from "./acp/mistral-vibe.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
@@ -50,6 +51,7 @@ export const BUILT_IN_DRIVERS: readonly AnyProviderDriver[] = [
   QoderAgentDriver,
   KiroAgentDriver,
   DevinAgentDriver,
+  FxAgentDriver,
   OmpAgentDriver,
   MistralVibeAgentDriver,
   CustomAcpDriver,

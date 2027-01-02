@@ -448,6 +448,8 @@ const dumpEnv = Object.fromEntries(
     "COMMAND_CODE_API_KEY",
     "KIRO_API_KEY",
     "WINDSURF_API_KEY",
+    "AI_GATEWAY_API_KEY",
+    "VERCEL_OIDC_TOKEN",
   ].flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]] as const)),
 );
 const dumpState: Record<string, unknown> = { argv, env: dumpEnv, pid: process.pid };

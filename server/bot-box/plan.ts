@@ -82,11 +82,11 @@ export interface BoxRequest {
   /** A Team Cloud audience's engine home, bound read-write in place of the server's HOME, none of which the box then has
    * but the team's sign-in folders (`signInFolders`). */
   home?: string;
-  /** Files bound read-write over their names in `home`: the team's engine sign-ins. */
-  shared?: ReadonlyArray<{ source: string; target: string }>;
+  /** Files bound read-write over their names in `home`: the team's engine sign-ins (unless `noBind`, kept as copies so rename works). */
+  shared?: ReadonlyArray<{ source: string; target: string; noBind?: boolean }>;
   /** The team's sign-in folders that `home` links to (engine-homes/sign-ins.ts), each bound read-write at its own path so
    * the link reaches it and an engine can rename a refresh into it. */
-  signInFolders?: ReadonlyArray<{ source: string; target: string }>;
+  signInFolders?: ReadonlyArray<{ source: string; target: string; noSymlink?: boolean }>;
   /** The command, its arguments and its environment are a server someone configured (an MCP server a bot may have
    * added), not ones OpenMausBot built. Security: none of them puts anything of the data folder in the box but the
    * bot's own folders, so an environment value naming a folder there is not made writable. */
@@ -117,6 +117,9 @@ export interface SignInMasks {
   /** The spawn's own sign-in files, bound over themselves read-write: a refresh then writes in place instead of renaming a
    * new file over the old one, which would lift that file's mask in every other running box. */
   own: readonly string[];
+  /** The spawn's own sign-in files left unbound because the engine replaces them by temp-file + rename (avoiding EBUSY),
+   * tracked so `hidden` tmpfs mounts never cover them or their parent folder. */
+  ownUnbound?: readonly string[];
   /** Other engines' and accounts' sign-in files, each replaced by an empty read-only file. */
   masked: readonly string[];
   /** Folders only the server reads, replaced by an empty private one. */
@@ -214,7 +217,7 @@ export function argvPaths(args: readonly string[]): string[] {
 }
 
 /** Environment values that name folders the engine writes: its own config and caches. */
-export const PATH_ENV_NAMES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "GROK_HOME", "OPENCODE_HOME", "HERMES_HOME", "GEMINI_HOME", "PI_CODING_AGENT_DIR", "TMPDIR"] as const;
+export const PATH_ENV_NAMES = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "GROK_HOME", "OPENCODE_HOME", "HERMES_HOME", "GEMINI_HOME", "FX_HOME", "PI_CODING_AGENT_DIR", "TMPDIR"] as const;
 
 /** The only part of /sys the box has: how many CPUs the machine has. Programs built with TCMalloc (Google's Antigravity
  * runtime) read `possible` at start and stop themselves (SIGABRT, exit 134) when it is missing. */
@@ -323,6 +326,7 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
     rw(join(dataDir, "task-workspaces"));
   }
   for (const name of PATH_ENV_NAMES) {
+    if (name === "FX_HOME" && request.engine !== "fxAgent") continue;
     const value = request.env[name];
     // A temp folder stays the box's own private one; anything else the engine writes is put back.
     if (!value || !isAbsolute(value) || covered(resolve(value)) || privateBoxPath(resolve(value))) continue;
@@ -332,10 +336,12 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   for (const path of request.rw ?? []) if (!covered(resolve(path))) rw(resolve(path));
   if (ownHome) {
     for (const file of request.shared ?? []) {
-      if (under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
+      if (!file.noBind && under(resolve(file.target), ownHome)) mounts.push({ kind: "bind", source: resolve(file.source), target: resolve(file.target), optional: true });
     }
     for (const folder of request.signInFolders ?? []) {
-      if (under(resolve(folder.target), ownHome)) mounts.push({ kind: "bind", source: resolve(folder.source), target: resolve(folder.source), optional: true });
+      if (!under(resolve(folder.target), ownHome)) continue;
+      const target = folder.noSymlink ? resolve(folder.target) : resolve(folder.source);
+      mounts.push({ kind: "bind", source: resolve(folder.source), target, optional: true });
     }
   }
   // After every read-write line, so none of them can make an engine another conversation also runs writable.
@@ -395,9 +401,14 @@ export function planBox(setup: BoxSetup, request: BoxRequest, signIns?: SignInMa
   // Security: last, so no line above puts another engine's or account's sign-in back. Only in the server's HOME.
   if (!ownHome && signIns) {
     const inHome = (path: string) => under(path, home) && !under(path, dataDir);
+    const owned = [...signIns.own, ...(signIns.ownUnbound ?? [])];
     for (const file of signIns.own) if (inHome(file)) mounts.push({ kind: "bind", source: file, target: file, optional: true });
     for (const file of signIns.masked) if (inHome(file)) mounts.push({ kind: "mask", target: file });
-    for (const folder of signIns.hidden) if (inHome(folder)) mounts.push({ kind: "tmpfs", target: folder });
+    for (const folder of signIns.hidden) {
+      if (inHome(folder) && folder !== home && !under(dataDir, folder) && !owned.some((file) => under(file, folder))) {
+        mounts.push({ kind: "tmpfs", target: folder });
+      }
+    }
   }
 
   const options = ["--unshare-user", "--unshare-ipc", "--unshare-uts", "--unshare-cgroup-try", "--die-with-parent", "--hostname", BOX_HOSTNAME];

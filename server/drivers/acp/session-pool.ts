@@ -69,6 +69,7 @@ interface SessionPoolContext {
 export function createAcpSessionPool(context: SessionPoolContext) {
   const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle, noteManualCompaction } = context;
   const { instanceId } = input;
+  const boxEnv = support.boxAllowEnv ? [...(support.credentialEnv ?? []), ...support.boxAllowEnv] : support.credentialEnv;
   const nativeLogMessage = (msg: any): unknown => acpNativeLogMessage(msg, support.sanitizeToolPayload === true);
   const hosts = new Set<AcpHost>(), signIn = new SignInRequests(support, instanceId);
   const refuse = (msg: any, send: (obj: unknown) => void) => {
@@ -91,7 +92,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     hostKey: string | null, freshHost = false): AcpHost => {
     const running = freshHost ? null : sharedHost(hostKey, threadId, cwd);
     if (running) return running;
-    const child = spawnCli(launch.command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: spawnAllowEnv(input.environment, env, support.credentialEnv), botThreads: hostKey !== null, ro: launch.ro, rw: launch.rw, engine: support.driverKind } }, "bot");
+    const child = spawnCli(launch.command, argv, { cwd, env, stdio: ["pipe", "pipe", "pipe"], box: { allowEnv: spawnAllowEnv(input.environment, env, boxEnv), botThreads: hostKey !== null, ro: launch.ro, rw: launch.rw, engine: support.driverKind } }, "bot");
     const host = new AcpHost(child, hostKey, { source: support.nativeSource, logMessage: nativeLogMessage, unrouted: refuse, promptCompletion: support.promptCompletion });
     hosts.add(host); signIn.watch(host); if (support.stderrFailure) watchStderrFailure(host, support.stderrFailure);
     child.once("close", () => hosts.delete(host));

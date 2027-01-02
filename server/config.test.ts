@@ -1708,6 +1708,22 @@ describe("saving OpenCode provider keys", () => {
     expect(instances.grokBuild.environment).toEqual({});
   });
 
+  it("preserves Vercel AI_GATEWAY_API_KEY for OpenCode while still refusing VERCEL_OIDC_TOKEN", () => {
+    const existing: AppConfig = { opencodeGo: { providerKeys: { AI_GATEWAY_API_KEY: "gw-secret", VERCEL_OIDC_TOKEN: "oidc-secret" } } };
+    expect(openCodeProviderKeys(existing)).toEqual({ AI_GATEWAY_API_KEY: "gw-secret" });
+    expect(mergeOpenCodeProviderKeys({}, { AI_GATEWAY_API_KEY: "gw-secret" })).toEqual({ ok: true, keys: { AI_GATEWAY_API_KEY: "gw-secret" } });
+    expect(mergeOpenCodeProviderKeys(existing, { VENICE_API_KEY: "venice" })).toEqual({
+      ok: true,
+      keys: { AI_GATEWAY_API_KEY: "gw-secret", VENICE_API_KEY: "venice" },
+    });
+    expect(mergeOpenCodeProviderKeys({}, { VERCEL_OIDC_TOKEN: "oidc-secret" }).ok).toBe(false);
+    const instances = instanceConfigs({ opencodeGo: { providerKeys: { AI_GATEWAY_API_KEY: "gw-secret" } }, instances: {
+      opencode: { driver: "opencodeGo" }, fx: { driver: "fxAgent" },
+    } });
+    expect(instances.opencode.environment).toMatchObject({ AI_GATEWAY_API_KEY: "gw-secret" });
+    expect(instances.fx.environment).toEqual({});
+  });
+
   it("saves, replaces and removes one name at a time, keeping the rest", () => {
     expect(mergeOpenCodeProviderKeys(saved, { VENICE_API_KEY: "  new-venice ", DEEPSEEK_API_KEY: "deep" }))
       .toEqual({ ok: true, keys: { DEEPSEEK_API_KEY: "deep", GROQ_API_KEY: "groq", VENICE_API_KEY: "new-venice" } });

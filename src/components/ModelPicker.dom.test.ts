@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Bot, InstanceInfo } from "@/state/store";
 import { forgetFavoriteModelsForTest, toggleFavoriteModel } from "@/lib/favorite-models";
+import { heldSnapshot } from "../../server/harness/probe-hold";
 
 const fixture = vi.hoisted(() => ({
   advanced: false,
@@ -808,4 +809,87 @@ describe("older models behind Show all", () => {
     flushSync(() => menuRow("Show suggested")!.click());
     expect(document.activeElement).toBe(menuRow("Show all"));
   });
+});
+
+describe("fx verified sign-in gating in Simple and Advanced pickers", () => {
+  const clickEl = async (el: Element | null) => {
+    expect(el).toBeTruthy();
+    flushSync(() => (el as HTMLElement).click());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  const fxInstance = (auth: "signed out" | "unverified" | "signed in"): InstanceInfo => ({
+    instanceId: "fx",
+    driverKind: "fxAgent",
+    displayName: "fx",
+    access: "custom",
+    cliDefault: "fx",
+    models: { default: "agent-default", options: [{ id: "agent-default", label: "fx default", custom: true }] },
+    install: {
+      platform: "linux",
+      command: {
+        darwin: "curl -fsSL https://fx.sh/setup.sh | bash",
+        linux: "curl -fsSL https://fx.sh/setup.sh | bash",
+      },
+      docsUrl: "https://github.com/vercel-labs/fx",
+      signInCommand: "fx login",
+    },
+    snapshot: auth === "unverified"
+      ? heldSnapshot(undefined, { state: "unavailable", busy: true }, () => true)
+      : { state: "available", version: "0.0.21", authenticated: auth === "signed in" },
+  });
+
+  for (const auth of ["signed out", "unverified", "signed in"] as const) {
+    for (const advanced of [false, true] as const) {
+      it(`${advanced ? "Advanced" : "Simple"} picker enforces ${auth} fx`, async () => {
+        fixture.advanced = advanced;
+        fixture.instances = [claude(three), fxInstance(auth)];
+        render(scout());
+        await clickEl(chip());
+        if (!advanced) await clickEl(menu()?.querySelector('[data-simple-go="ai"]') ?? null);
+        const target = menu()?.querySelector(advanced ? 'button[aria-label="fx"]' : '[data-simple-ai="fx"]') ?? null;
+        await clickEl(target);
+        const model = [...(menu()?.querySelectorAll("[data-model-list] button") ?? [])]
+          .find((button) => button.textContent?.includes("fx default"));
+        if (model) await clickEl(model);
+
+        const setModelCalls = fixture.dispatch.mock.calls.map(([action]) => action).filter((action) => action.type === "setModel");
+        if (auth === "signed in") {
+          expect(setModelCalls).toContainEqual(expect.objectContaining({ selection: { instanceId: "fx", model: "agent-default" } }));
+        } else {
+          expect(setModelCalls).toEqual([]);
+          expect(menu()?.textContent).not.toContain("fx.sh/setup.sh");
+          if (auth === "signed out") expect(menu()?.textContent).toContain("fx login");
+          if (auth === "unverified") expect(menu()?.textContent).toContain("Check again");
+        }
+      });
+
+      it(`${advanced ? "Advanced" : "Simple"} picker guards Use bot's model for ${auth} fx default`, async () => {
+        fixture.advanced = advanced;
+        fixture.instances = [claude(three), fxInstance(auth)];
+        const threadSelection = { instanceId: "claude", model: "claude-opus-5-5" };
+        fixture.bots = [{
+          ...scout(),
+          modelSelection: { instanceId: "fx", model: "agent-default" },
+          tasks: [{ threadId: "thread-scout", title: "thread-scout", createdAt: 1, modelSelection: threadSelection, followsBotModel: false }],
+        }];
+        render(scout("claude-opus-5-5"));
+        await clickEl(chip());
+        if (!advanced) await clickEl(menu()?.querySelector('[data-simple-go="model"]') ?? null);
+        await clickEl(menu()?.querySelector("[data-follow-bot-model]") ?? null);
+
+        const setModelCalls = fixture.dispatch.mock.calls.map(([action]) => action).filter((action) => action.type === "setModel");
+        if (auth === "signed in") {
+          expect(setModelCalls).toContainEqual(expect.objectContaining({
+            updateBotDefault: false,
+            selection: { instanceId: "fx", model: "agent-default" },
+          }));
+        } else {
+          expect(setModelCalls).toEqual([]);
+          expect(menu()?.textContent).not.toContain("fx.sh/setup.sh");
+          if (auth === "signed out") expect(menu()?.textContent).toContain("fx login");
+          if (auth === "unverified") expect(menu()?.textContent).toContain("Check again");
+        }
+      });
+    }
+  }
 });

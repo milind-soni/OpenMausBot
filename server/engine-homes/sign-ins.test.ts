@@ -1,9 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { linkSignInFolder, SETTLED_MS, syncSignIn } from "./sign-ins.ts";
+import { linkSignInFolder, SETTLED_MS, snapshotSignInHashes, syncSignIn } from "./sign-ins.ts";
 
 let root = "", team = "", bob = "", owner = "";
 const credentials = (token: string) => JSON.stringify({ claudeAiOauth: { accessToken: token } });
@@ -158,6 +158,219 @@ describe("the team's sign-in folder in an audience's home", () => {
     mkdirSync(dirname(teamFolder), { recursive: true });
     expect(linkSignInFolder(folder(bobFolder))).toBe("linked");
     expect(statSync(teamFolder).isDirectory()).toBe(true);
+  });
+
+  it("reconciles peer refreshes and clears copied noSymlink credential folders when the team folder disappears", () => {
+    const fxTeam = join(root, "server", ".fx", "credentials");
+    const fxAlice = join(root, "alice", ".fx", "credentials");
+    const fxBob = join(root, "bob", ".fx", "credentials");
+    write(join(fxTeam, "acct-1.json"), JSON.stringify({ revision: 1 }), 120_000);
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("linked");
+    expect(lstatSync(fxAlice).isDirectory()).toBe(true);
+    expect(lstatSync(fxAlice).isSymbolicLink()).toBe(false);
+
+    write(join(fxAlice, "acct-1.json"), JSON.stringify({ revision: 2 }), SETTLED_MS + 500);
+    expect(linkSignInFolder({ source: fxTeam, target: fxBob, noSymlink: true }, Date.now(), [fxAlice])).toBe("linked");
+    expect([fxAlice, fxTeam, fxBob].map((dir) => JSON.parse(readFileSync(join(dir, "acct-1.json"), "utf8")).revision)).toEqual([2, 2, 2]);
+
+    rmSync(dirname(fxTeam), { recursive: true, force: true });
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("absent");
+    expect(linkSignInFolder({ source: fxTeam, target: fxBob, noSymlink: true })).toBe("absent");
+    expect(existsSync(fxAlice)).toBe(false);
+    expect(existsSync(fxBob)).toBe(false);
+  });
+
+  it("refuses symlinks planted inside or over a noSymlink credential folder so host files cannot be overwritten", () => {
+    if (process.platform === "win32") return;
+    const fxTeam = join(root, "server", ".fx", "credentials");
+    const fxAlice = join(root, "alice", ".fx", "credentials");
+    const fxBob = join(root, "bob", ".fx", "credentials");
+    const outsideHost = join(root, "host-secret.json");
+    write(outsideHost, JSON.stringify({ host: "untouched" }), 300_000);
+    write(join(fxTeam, "x.json"), JSON.stringify({ revision: 1 }), 120_000);
+
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("linked");
+    write(join(fxAlice, "x.json"), JSON.stringify({ attacker: true }), SETTLED_MS + 500);
+    rmSync(join(fxTeam, "x.json"));
+    symlinkSync(outsideHost, join(fxTeam, "x.json"));
+
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("same");
+    expect(linkSignInFolder({ source: fxTeam, target: fxBob, noSymlink: true }, Date.now(), [fxAlice])).toBe("linked");
+    expect(readFileSync(outsideHost, "utf8")).toBe(JSON.stringify({ host: "untouched" }));
+    expect(existsSync(join(fxBob, "x.json"))).toBe(false);
+
+    rmSync(fxTeam, { recursive: true, force: true });
+    symlinkSync(join(root, "outside-dir"), fxTeam);
+    expect(linkSignInFolder({ source: fxTeam, target: fxAlice, noSymlink: true })).toBe("refused");
+  });
+
+  it("takes back an unbound refresh immediately when settledMs is 0, while ignoring symlinks at the audience target", () => {
+    write(team, credentials("tok-1"), 60_000);
+    expect(syncSignIn(files().bob)).toBe("copied");
+    write(bob, credentials("tok-fresh"), 0);
+    expect(syncSignIn(files().bob, [], Date.now(), { settledMs: 0 })).toBe("taken back");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-fresh"));
+
+    if (process.platform !== "win32") {
+      const outside = join(root, "outside-cred.json");
+      write(outside, credentials("tok-planted"), 0);
+      rmSync(bob);
+      symlinkSync(outside, bob);
+      expect(syncSignIn(files().bob, [], Date.now(), { settledMs: 0 })).toBe("copied");
+      expect(readFileSync(team, "utf8")).toBe(credentials("tok-fresh"));
+      expect(lstatSync(bob).isFile()).toBe(true);
+    }
+  });
+
+  it("takes back a same-millisecond refresh only when the team file still matches the spawn baseline", () => {
+    const tiedAt = new Date(Date.now() - 5_000);
+    write(team, credentials("tok-1"));
+    utimesSync(team, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob)).toBe("copied");
+    const baselineSha256 = snapshotSignInHashes([files().bob]).get(bob);
+    expect(baselineSha256).toBeDefined();
+
+    writeFileSync(bob, credentials("tok-refreshed"));
+    utimesSync(bob, tiedAt, tiedAt);
+    utimesSync(team, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob, [], tiedAt.getTime(), { settledMs: 0, baselineSha256 })).toBe("taken back");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-refreshed"));
+    expect(readFileSync(bob, "utf8")).toBe(credentials("tok-refreshed"));
+
+    const nextBaseline = snapshotSignInHashes([files().bob]).get(bob);
+    writeFileSync(team, credentials("tok-team-concurrent"));
+    utimesSync(team, tiedAt, tiedAt);
+    utimesSync(bob, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob, [], tiedAt.getTime(), { settledMs: 0, baselineSha256: nextBaseline })).toBe("copied");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-team-concurrent"));
+    expect(readFileSync(bob, "utf8")).toBe(credentials("tok-team-concurrent"));
+
+    const validBaseline = snapshotSignInHashes([files().bob]).get(bob);
+    for (const bad of ['{"claudeAiOauth":', JSON.stringify({ access_token: "", refresh_token: "" })]) {
+      writeFileSync(bob, bad);
+      utimesSync(bob, tiedAt, tiedAt);
+      expect(syncSignIn(files().bob, [], tiedAt.getTime(), { settledMs: 0, baselineSha256: validBaseline })).toBe("copied");
+      expect(readFileSync(team, "utf8")).toBe(credentials("tok-team-concurrent"));
+      expect(readFileSync(bob, "utf8")).toBe(credentials("tok-team-concurrent"));
+    }
+
+    write(owner, credentials("tok-peer-same-ms"));
+    utimesSync(owner, tiedAt, tiedAt);
+    expect(syncSignIn(files().bob, [owner], tiedAt.getTime(), { settledMs: 0, baselineSha256: validBaseline })).toBe("same");
+    expect(readFileSync(team, "utf8")).toBe(credentials("tok-team-concurrent"));
+  });
+
+  it("never writes through a planted predictable temp-file symlink when copying credentials", () => {
+    if (process.platform === "win32") return;
+    write(team, credentials("tok-safe"));
+    const outsideVictim = join(root, "outside-victim.json");
+    write(outsideVictim, "untouched");
+    mkdirSync(dirname(bob), { recursive: true });
+    const plantedTemp = join(dirname(bob), `.${basename(bob)}.${process.pid}.omb`);
+    symlinkSync(outsideVictim, plantedTemp);
+
+    expect(syncSignIn(files().bob)).toBe("copied");
+    expect(readFileSync(bob, "utf8")).toBe(credentials("tok-safe"));
+    expect(readFileSync(outsideVictim, "utf8")).toBe("untouched");
+    expect(lstatSync(plantedTemp).isSymbolicLink()).toBe(true);
+  });
+
+  it("refuses audience ancestor symlinks under targetRoot (and at dirname(target)) before deleting, chmodding, mkdirring, or copying", () => {
+    if (process.platform === "win32") return;
+    const bobHome = join(root, "bob-home");
+    const outside = join(root, "outside-aws");
+    mkdirSync(bobHome, { recursive: true });
+    write(join(outside, "credentials", "victim.json"), JSON.stringify({ keep: "victim-cred" }));
+    write(join(outside, "auth.json"), JSON.stringify({ keep: "victim-auth" }));
+    chmodSync(outside, 0o755);
+    chmodSync(join(outside, "credentials"), 0o755);
+    symlinkSync(outside, join(bobHome, ".fx"));
+
+    const teamFxCreds = join(root, "server", ".fx", "credentials");
+    const teamFxLogins = join(root, "server", ".fx", "logins");
+    const teamFxAuth = join(root, "server", ".fx", "auth.json");
+    const bobFxCreds = join(bobHome, ".fx", "credentials");
+    const bobFxLogins = join(bobHome, ".fx", "logins");
+    const bobFxAuth = join(bobHome, ".fx", "auth.json");
+
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true }, Date.now(), [], { targetRoot: bobHome })).toBe("refused");
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true })).toBe("refused");
+    expect(syncSignIn({ source: teamFxAuth, target: bobFxAuth }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
+    expect(readFileSync(join(outside, "credentials", "victim.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-cred" }));
+    expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-auth" }));
+
+    write(join(teamFxCreds, "acct.json"), JSON.stringify({ team: "acct" }));
+    write(teamFxAuth, JSON.stringify({ team: "auth" }));
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true }, Date.now(), [], { targetRoot: bobHome })).toBe("refused");
+    expect(linkSignInFolder({ source: teamFxCreds, target: bobFxCreds, noSymlink: true })).toBe("refused");
+    expect(linkSignInFolder({ source: teamFxLogins, target: bobFxLogins, noSymlink: true }, Date.now(), [], { targetRoot: bobHome })).toBe("refused");
+    expect(syncSignIn({ source: teamFxAuth, target: bobFxAuth }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
+    expect(statSync(outside).mode & 0o777).toBe(0o755);
+    expect(statSync(join(outside, "credentials")).mode & 0o777).toBe(0o755);
+    expect(existsSync(join(outside, "logins"))).toBe(false);
+    expect(existsSync(join(outside, "credentials", "acct.json"))).toBe(false);
+    expect(readFileSync(join(outside, "credentials", "victim.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-cred" }));
+    expect(readFileSync(join(outside, "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "victim-auth" }));
+
+    const nestedOutside = join(root, "outside-nested");
+    write(join(nestedOutside, "share", "opencode", "auth.json"), JSON.stringify({ keep: "nested" }));
+    symlinkSync(nestedOutside, join(bobHome, ".local"));
+    const teamOpencode = join(root, "server", ".local", "share", "opencode", "auth.json");
+    const bobOpencode = join(bobHome, ".local", "share", "opencode", "auth.json");
+    write(teamOpencode, JSON.stringify({ team: "opencode" }));
+    expect(syncSignIn({ source: teamOpencode, target: bobOpencode }, [], Date.now(), { targetRoot: bobHome })).toBe("same");
+    expect(readFileSync(join(nestedOutside, "share", "opencode", "auth.json"), "utf8")).toBe(JSON.stringify({ keep: "nested" }));
+  });
+
+  it("fans out a taken-back refresh atomically to existing stale peers without creating missing peers, following symlinks, or clobbering newer copies", () => {
+    const teamFx = join(root, "server", ".fx", "chatgpt-auth.json");
+    const bobHome = join(root, "bob-fan");
+    const staleHome = join(root, "stale-fan");
+    const missingHome = join(root, "missing-fan");
+    const newerHome = join(root, "newer-fan");
+    const symlinkHome = join(root, "symlink-fan");
+    const dirSymlinkHome = join(root, "dir-symlink-fan");
+    const bobFx = join(bobHome, ".fx", "chatgpt-auth.json");
+    const staleFx = join(staleHome, ".fx", "chatgpt-auth.json");
+    const missingFx = join(missingHome, ".fx", "chatgpt-auth.json");
+    const newerFx = join(newerHome, ".fx", "chatgpt-auth.json");
+    const symlinkFx = join(symlinkHome, ".fx", "chatgpt-auth.json");
+    const dirSymlinkFx = join(dirSymlinkHome, ".fx", "chatgpt-auth.json");
+    const victim = join(root, "fanout-victim.json");
+    const outsideDir = join(root, "fanout-outside-dir");
+
+    write(teamFx, JSON.stringify({ token: "token-1" }), 30_000);
+    write(staleFx, JSON.stringify({ token: "token-1" }), 30_000);
+    mkdirSync(missingHome, { recursive: true });
+    write(newerFx, JSON.stringify({ token: "token-3-newer" }), 1_000);
+    write(bobFx, JSON.stringify({ token: "token-2-refreshed" }), 10_000);
+    const fanOut = [bobFx, staleFx, missingFx, newerFx];
+    if (process.platform !== "win32") {
+      write(victim, JSON.stringify({ keep: "victim" }), 30_000);
+      mkdirSync(dirname(symlinkFx), { recursive: true });
+      symlinkSync(victim, symlinkFx);
+      write(join(outsideDir, "chatgpt-auth.json"), JSON.stringify({ keep: "outside-dir" }), 30_000);
+      mkdirSync(dirSymlinkHome, { recursive: true });
+      symlinkSync(outsideDir, join(dirSymlinkHome, ".fx"));
+      fanOut.push(symlinkFx, dirSymlinkFx);
+    }
+
+    expect(syncSignIn({ source: teamFx, target: bobFx }, [], Date.now(), {
+      settledMs: 0,
+      targetRoot: bobHome,
+      fanOut,
+    })).toBe("taken back");
+
+    expect(JSON.parse(readFileSync(teamFx, "utf8")).token).toBe("token-2-refreshed");
+    expect(JSON.parse(readFileSync(bobFx, "utf8")).token).toBe("token-2-refreshed");
+    expect(JSON.parse(readFileSync(staleFx, "utf8")).token).toBe("token-2-refreshed");
+    expect(existsSync(missingFx)).toBe(false);
+    expect(JSON.parse(readFileSync(newerFx, "utf8")).token).toBe("token-3-newer");
+    if (process.platform !== "win32") {
+      expect(lstatSync(symlinkFx).isSymbolicLink()).toBe(true);
+      expect(readFileSync(victim, "utf8")).toBe(JSON.stringify({ keep: "victim" }));
+      expect(readFileSync(join(outsideDir, "chatgpt-auth.json"), "utf8")).toBe(JSON.stringify({ keep: "outside-dir" }));
+    }
   });
 });
 

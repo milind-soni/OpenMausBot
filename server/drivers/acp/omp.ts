@@ -11,8 +11,8 @@ import { discoverAcpModels, type AcpDiscoveryOptions } from "./custom-model-cata
 
 const AGENT_DEFAULT = { id: "agent-default", label: "OMP default (configured)" };
 const MODELS: ModelCatalog = { default: AGENT_DEFAULT.id, options: [{ ...AGENT_DEFAULT, custom: true }] };
-const WORKSPACE_CREDENTIALS = new Set<string>(WORKSPACE_CREDENTIAL_ENV);
-const CREDENTIAL_ENV = PROVIDER_CREDENTIAL_ENV.filter((key) => !WORKSPACE_CREDENTIALS.has(key));
+const EXCLUDED_CREDENTIALS = new Set<string>([...WORKSPACE_CREDENTIAL_ENV, "VERCEL_OIDC_TOKEN"]);
+const CREDENTIAL_ENV = PROVIDER_CREDENTIAL_ENV.filter((key) => !EXCLUDED_CREDENTIALS.has(key));
 const MAX_DISCOVERED_MODELS = 4096;
 const VARIANT_DISCOVERY_MODEL_LIMIT = 128;
 const DISCOVERY: AcpDiscoveryOptions = {

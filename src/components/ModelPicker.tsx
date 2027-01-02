@@ -17,11 +17,11 @@ import type { Typeahead } from "@/lib/menu-keys";
 import { usePopoverDismiss } from "@/hooks/use-popover-dismiss";
 import { InstanceProviderMark } from "./ProviderIcons";
 import { ELEVATED_FLOAT, ELEVATED_HOVER } from "./elevated";
-import { ApiKeyHint, EngineSetup, EngineUpdateNotice, InstanceAccountNotes, needsCli, needsSignIn, openKeysFor } from "./EngineSetup";
+import { ApiKeyHint, EngineSetup, EngineUpdateNotice, InstanceAccountNotes, needsCli, needsSignIn, needsVerifiedAuth, openKeysFor } from "./EngineSetup";
 import { offersLocalModels, probeLocalModels } from "./local-model-probe";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { ChatGptPlanStatus } from "./ChatGptPlanStatus";
-import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
+import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode"; import { requiresVerifiedSignIn } from "../../shared/engine-sign-in";
 import { cn } from "@/lib/cn";
 import { useMenuMotion } from "./MenuMotion";
 import { returnMenuFocus, useMenuPress } from "./menu-press";
@@ -459,14 +459,13 @@ export function ModelPicker({
 
   const pickBotModel = () => {
     if (bot.busy) return;
-    if (follows !== false) {
-      close(true);
+    if (follows !== false) { close(true); return; }
+    if (botModelInstance && needsVerifiedAuth(botModelInstance)) {
+      if (simpleView) openFull(botModelInstance, press.last.current === "keyboard"); else selectRail(botModelInstance);
       return;
     }
     const target = currentTaskBot(profile, threadId ?? bot.threadId);
-    if (modelSwitchNeedsAsk(approvalModeFor(target),
-      state.instances.find((candidate) => candidate.instanceId === target.modelSelection.instanceId)?.driverKind,
-      botModelInstance?.driverKind)) {
+    if (modelSwitchNeedsAsk(approvalModeFor(target), state.instances.find((candidate) => candidate.instanceId === target.modelSelection.instanceId)?.driverKind, botModelInstance?.driverKind)) {
       close(false);
       setPendingSwitch({ botId: bot.id, threadId: threadId ?? bot.threadId, selection: profile.modelSelection, updateBotDefault: false, name: botModelName });
       return;
@@ -518,9 +517,9 @@ export function ModelPicker({
   const { favorites: customFavorites, rest: customUnstarred } = splitFavorites(filteredCustom, modelInstanceId, starred);
   const { pinned, rest } = partitionCustomModels(customUnstarred);
   const blocked = railInstance
-    ? pane === "custom"
+    ? pane === "custom" && !requiresVerifiedSignIn(railInstance)
       ? needsCli(railInstance)
-      : needsCli(railInstance) || needsSignIn(railInstance)
+      : needsCli(railInstance) || needsSignIn(railInstance) || needsVerifiedAuth(railInstance)
     : false;
   const canOpenCustom = Boolean(railInstance && !needsCli(railInstance));
   const canReturnToOfficial = official.length > 0;
@@ -584,7 +583,7 @@ export function ModelPicker({
   const attention = !active ? undefined
     : active.policy ? t("policy.managedBy", { organization: active.policy.organizationName })
       : needsCli(active) ? t("model.setupRequired")
-        : needsSignIn(active) && !isCustomOnly(active) && !currentOption?.custom ? t("model.signInRequired") : currentOption?.orgBlocked ? t("model.orgBlocked") : currentOption?.needsCliUpdate ? t("engines.updateClaude") : undefined;
+        : needsVerifiedAuth(active) ? t(needsSignIn(active) ? "model.signInRequired" : "model.setupRequired") : needsSignIn(active) && !isCustomOnly(active) && !currentOption?.custom ? t("model.signInRequired") : currentOption?.orgBlocked ? t("model.orgBlocked") : currentOption?.needsCliUpdate ? t("engines.updateClaude") : undefined;
   const summary = active
     ? `${engineDisplayName(active)} · ${modelLabel(active, selection.model)}${
         modelProvider(active, selection.model) ? ` · ${modelProvider(active, selection.model)}` : ""
@@ -768,7 +767,7 @@ export function ModelPicker({
                 </div>
               ) : blocked ? (
                 <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
-                  <EngineSetup instance={railInstance} intent={pane === "custom" ? "inject" : "cloud"} quiet={!advanced} onHost={remote} />
+                  <EngineSetup instance={railInstance} intent={pane === "custom" && !requiresVerifiedSignIn(railInstance) ? "inject" : "cloud"} quiet={!advanced} onHost={remote} />
                   <p className="mt-2 text-center text-[12px] leading-4 text-ink-tertiary">
                     {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && official.length > 0
                       ? official.length === 1
