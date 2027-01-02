@@ -1,3 +1,4 @@
+import { threadContextBreakdown } from "../thread-context-breakdown.ts";
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { guardedSendSchema } from "./guarded-send-schema.ts";
@@ -42,7 +43,7 @@ import type { UsageTrigger } from "../usage-ledger.ts";
 import { forgetSendingSession, noteSendingSession } from "../sending-sessions.ts";
 import { ownWindowSendStarting, settingsSendStarting } from "../own-window-sends.ts";
 import { noteTypedSend } from "../typed-sends.ts";
-import { engineSessionOutdated, startFresh } from "../fresh-start.ts";
+import { startFresh } from "../fresh-start.ts";
 import { parseMentionPicks } from "../../shared/room-mentions.ts";
 import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import { refusalBody, refusalText, userError } from "../user-errors.ts";
@@ -176,7 +177,6 @@ export interface BotMessageRouteDeps extends RequestAnswers {
 /** Plain-send option: `answer: "never"` keeps the line from answering a card, and refuses while one waits. */
 const ANSWER_NEVER = "never";
 
-const CONTEXT_BREAKDOWN_WAIT_MS = 5_000;
 
 export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler {
   const {
@@ -618,12 +618,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const bot = requestedTaskBot(m[1], body?.threadId);
       const notYours = cloudThreadRefusal(auth, bot.threadId);
       if (notYours) return json(res, 403, { error: notYours });
-      // The engine process answers for the conversation it last read, which the next turn may be about to replace:
-      // already when asked, or by a Start fresh, rewind or summary that lands while it counts.
-      const stale = () => engineSessionOutdated(store, bot.id, bot.threadId);
-      const breakdown = stale() ? null : await registry.get(bot.modelSelection.instanceId)?.adapter
-        .contextBreakdown?.(bot.threadId, { model: bot.modelSelection.model, signal: AbortSignal.timeout(CONTEXT_BREAKDOWN_WAIT_MS) }) ?? null;
-      return json(res, 200, { threadId: bot.threadId, breakdown: stale() ? null : breakdown });
+      const breakdown = await threadContextBreakdown(store, registry, bot);
+      return json(res, 200, { threadId: bot.threadId, breakdown });
     }
 
     m = path.match(/^\/api\/bots\/([\w-]+)\/messages\/([\w-]+)\/edit$/);

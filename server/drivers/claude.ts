@@ -465,6 +465,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     interface Session {
       requestedModel?: string;
       child: ClaudeChild;
+      lastTurnModel?: string;
       query: ClaudeQuery;
       input: ClaudeInput;
       /** Resolves once the CLI answered `initialize` and took its MCP servers; the first message waits for it. */
@@ -880,6 +881,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!turn.sessionReset && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
         const engineStart = live.spare ? "prestarted" : "warm"; if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
+        live.lastTurnModel = turn.model;
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
         active.set(threadId, { stop: () => interrupt(threadId, live, retry, retryAbort), turnId, asks: live.asks });
         emit({ ...base(threadId, turnId), type: "turn.started", engineStart });
@@ -1053,6 +1055,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         elicit,
         systemPromptPath: null,
         settingsPath,
+        lastTurnModel: spare ? undefined : turn.model,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
         volatile: spare ? null : turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
         sessionId: sessionId ?? newSessionId,
@@ -1723,7 +1726,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
             void spares.get(threadId)?.then(close);
           },
         },
-        contextBreakdown: async (threadId, options) => { const session = sessions.get(threadId); return options?.model && session?.requestedModel !== options.model ? null : liveContextBreakdown(session, options?.signal); },
+        contextBreakdown: async (threadId, options) => liveContextBreakdown(sessions.get(threadId), options?.signal, options?.model),
         stopAll: async () => {
           for (const { stop } of active.values()) stop();
           for (const threadId of Array.from(sessions.keys())) closeSession(threadId, "stopAll");
