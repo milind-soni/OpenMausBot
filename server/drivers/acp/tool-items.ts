@@ -1,11 +1,14 @@
+import type { WireToolDiff } from "../../../shared/wire.ts";
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
-import { commandSummary, toolDetailPreview, toolTitleSummary } from "../../tool-summary.ts";
+import { commandSummary, toolDetailPreview, toolResultPreview, toolTitleSummary } from "../../tool-summary.ts";
+import { captureAcpEditDiff } from "./edit-diff.ts";
 import type { ToolCallFields } from "./tool-call-details.ts";
 
 export interface AcpToolDetailFields {
   title: string;
   summary?: string;
   input?: string;
+  diff?: WireToolDiff;
 }
 
 export type AcpToolUpdateEvent = {
@@ -55,20 +58,63 @@ export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields
   return { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
 }
 
+function isTerminalStatus(status: string): boolean {
+  return status === "completed" || status === "failed";
+}
+
 /** Tracks started ACP tool items so follow-up tool_call_update payloads enrich without downgrading or repeating after completion. */
 export class AcpToolTracker {
-  private readonly shown = new Map<string, AcpToolDetailFields>();
+  private readonly readWorkspace: boolean;
+  constructor(readWorkspace = true) { this.readWorkspace = readWorkspace; }
 
-  start(itemId: string, fields: ToolCallFields): AcpToolDetailFields {
-    const details = acpToolDetailFields(fields);
-    this.shown.set(itemId, details);
+  private readonly shown = new Map<string, AcpToolDetailFields>();
+  private readonly statuses = new Map<string, string>();
+  private readonly diskReadAttempted = new Set<string>();
+
+  private clear(itemId: string): void {
+    this.shown.delete(itemId);
+    this.statuses.delete(itemId);
+    this.diskReadAttempted.delete(itemId);
+  }
+
+  start(itemId: string, fields: ToolCallFields, cwd?: string): AcpToolDetailFields {
+    this.diskReadAttempted.delete(itemId);
+    const rawStatus = (fields as { status?: unknown }).status;
+    const effectiveStatus = typeof rawStatus === "string" && rawStatus ? rawStatus : "pending";
+    const terminal = isTerminalStatus(effectiveStatus);
+    const base = acpToolDetailFields(fields);
+    const diff = captureAcpEditDiff(fields, {
+      cwd,
+      allowDiskRead: this.readWorkspace && !terminal,
+      status: effectiveStatus,
+      onDiskRead: () => this.diskReadAttempted.add(itemId),
+    });
+    const details: AcpToolDetailFields = { ...base, ...(diff !== undefined ? { diff } : {}) };
+    if (terminal) {
+      this.clear(itemId);
+    } else {
+      this.statuses.set(itemId, effectiveStatus);
+      this.shown.set(itemId, details);
+    }
     return details;
   }
 
-  update(itemId: string, fields: ToolCallFields, ended: ReadonlySet<string>): AcpToolUpdateEvent | null {
-    if (ended.has(itemId)) return null;
+  update(
+    itemId: string,
+    fields: ToolCallFields,
+    ended: ReadonlySet<string>,
+    cwd?: string,
+    status?: unknown,
+  ): AcpToolUpdateEvent | null {
+    if (ended.has(itemId)) {
+      this.clear(itemId);
+      return null;
+    }
     const previous = this.shown.get(itemId);
     if (!previous) return null;
+    const effectiveStatus = typeof status === "string" && status ? status : (this.statuses.get(itemId) ?? "pending");
+    const terminal = isTerminalStatus(effectiveStatus);
+    if (!terminal && typeof status === "string" && status) this.statuses.set(itemId, status);
     const candidate = acpToolDetailFields(fields);
     const summary = candidate.summary ?? previous.summary;
     const input = candidate.input ?? previous.input;
@@ -79,15 +125,33 @@ export class AcpToolTracker {
         : candidate.title === "tool" && previous.title !== "tool"
           ? previous.title
           : candidate.title;
-    if (title === previous.title && summary === previous.summary && input === previous.input) return null;
-    const next: AcpToolDetailFields = { title, ...(summary !== undefined ? { summary } : {}), ...(input !== undefined ? { input } : {}) };
-    this.shown.set(itemId, next);
+    let diff = previous.diff;
+    if (diff === undefined && effectiveStatus !== "failed") {
+      const allowDiskRead = this.readWorkspace && effectiveStatus === "pending" && !this.diskReadAttempted.has(itemId);
+      const captured = captureAcpEditDiff(fields, {
+        cwd,
+        allowDiskRead,
+        status: effectiveStatus,
+        onDiskRead: () => this.diskReadAttempted.add(itemId),
+      });
+      if (captured !== undefined) diff = captured;
+    }
+    const unchanged = title === previous.title && summary === previous.summary && input === previous.input && diff === previous.diff;
+    if (terminal) this.clear(itemId);
+    if (unchanged) return null;
+    const next: AcpToolDetailFields = {
+      title,
+      ...(summary !== undefined ? { summary } : {}),
+      ...(input !== undefined ? { input } : {}),
+      ...(diff !== undefined ? { diff } : {}),
+    };
+    if (!terminal) this.shown.set(itemId, next);
     return { type: "item.updated", itemType: "tool", itemId, ...next };
   }
 }
 
 export type AcpToolEndEvent = { type: "item.completed" } & (
-  | { itemType: "tool"; itemId: string | undefined; ok: boolean; output?: string }
+  | ({ itemType: "tool"; itemId: string | undefined; ok: boolean } & ReturnType<typeof toolResultPreview>)
   | { itemType: "assistant_image"; data: string; fromTool: true }
   | { itemType: "assistant_image"; data: string; alt: string }
 );
@@ -119,8 +183,16 @@ export function acpToolEndEvents(
   const imageEvents: AcpToolEndEvent[] = madeImages.length
     ? madeImages.map((data) => ({ type: "item.completed", itemType: "assistant_image", data, alt: "Generated image" }))
     : (ownScreen ? [] : toolResultImages(update)).map((img) => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true }));
+  const content = Array.isArray(update.content) ? update.content.map(part => part?.type === "content" ? part.content : part) : update.content;
+  const result = toolResultPreview(update.rawOutput ?? content, update.status !== "failed");
+  if ((result.resultReceipt === "verified" || result.resultReceipt === "failed") && update.rawOutput != null && content !== undefined) {
+    const other = toolResultPreview(content, update.status !== "failed");
+    if (result.resultReceipt === "verified") result.resultReceipt = Array.isArray(content) && content.length > 1 ? undefined : other.resultReceipt ?? result.resultReceipt;
+    else if (other.resultReceipt === "uncertain" || other.resultReceipt === "blocked" || other.resultReceipt === "pending") result.resultReceipt = other.resultReceipt;
+    if (!result.resultReceipt) result.output = JSON.stringify({ result: result.output });
+  }
   return [
-    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", output: toolDetailPreview(update.rawOutput ?? update.content) },
+    { type: "item.completed", itemType: "tool", itemId, ok: update.status !== "failed", ...result },
     ...imageEvents,
   ];
 }

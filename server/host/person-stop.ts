@@ -41,7 +41,7 @@ export interface TypedStop {
   /** This thread's turn is running now. */
   busy: boolean;
   /** The rest of the person's message row, as the busy branch would have recorded it. */
-  row: Pick<Message, "replyToId" | "sendId" | "sender" | "via" | "callId">;
+  row: Pick<Message, "replyToId" | "sendId" | "sender" | "via" | "callId" | "telegramReplyContext">;
   /** Who typed it. */
   by?: Actor;
 }

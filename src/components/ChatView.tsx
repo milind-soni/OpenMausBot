@@ -190,7 +190,7 @@ const Bubble = memo(function Bubble({
     viewRaw,
     onFinding: () => setTeaching("finding"), onRepeat: () => setTeaching("repeat"), onExplain: () => setTeaching("why"), onTeach: (!team || privateChat) && onReply && canReact && !user && !peer && !isLiveReply(message) && message.kind === "text" && message.role === "bot" ? () => setTeaching("teach") : undefined,
     onToggleRaw: () => setViewRaw((raw) => !raw),
-    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at },
+    onRegenerate, reply: user || shell ? undefined : { author: peer?.name ?? message.from?.name ?? botName, at: message.at, text: fixListOpen === undefined ? stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }) : splitChangeList(stripLeakedSystemHarnessMessages(rawText, { preserveIndentation: true }), fixListOpen, { preserveIndentation: true }).answer },
     pin: !pinnable ? undefined : {
       pinned,
       onToggle: () => dispatch({ type: "updateTask", botId, threadId, patch: { pinnedMessageId: pinned ? "" : message.id } }),

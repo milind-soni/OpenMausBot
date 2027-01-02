@@ -54,6 +54,7 @@ where they belong instead of adding new places.
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
   Settings. Don't add a second home for the same setting.
+- **Shared defaults.** Voice playback and Auto routing apply across bots. Keep their defaults in Voice and AI Settings. Saving additional private chats to an existing external memory account requires separate consent in External memory and starts off.
 - **No new settings.** No new global settings, toggles or hidden flags. Make
   the behaviour automatic with a good default. An optional field on something
   the person sets up is fine. One exception: **Settings → Features**, a short
@@ -109,6 +110,12 @@ part wins for those screens (`src/components/team/`).
 - **A new thing starts in a menu or in the bot's settings,** and only when a
   team needs it most weeks; anything rarer stays in Advanced. Never a new button
   at rest, and no banner, card, tip or welcome page over a chat.
+- **A group chat is a feed of posts.** Each is a card: writer and time, a title
+  only where it says more than the post's own words, the words, the last reply
+  under a line, then the reply count and the bot at work. The whole card opens
+  the post beside the feed; its menu waits for hover, focus or a right-click.
+  The column is 45rem, as wide as its composer. Chats with one bot or one person
+  keep their bubbles.
 - **One dialog, one question** (`Sheet`): a centred title and at most one
   action. Choices that can be taken back save as they are made, with Done to
   close.

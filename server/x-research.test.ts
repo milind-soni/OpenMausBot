@@ -258,6 +258,21 @@ describe("toPost", () => {
     ].join("\n\n"));
   });
 
+  it("keeps the first line of indented code in article Markdown and quoted articles", () => {
+    const code = "    if ready:\n        ship()";
+    const markdown = " \r\n\n" + code + "\n";
+    const post = toPost({
+      id: "88",
+      article: { content: {
+        blocks: [{ type: "atomic", text: " ", entityRanges: [{ key: 0 }] }],
+        entityMap: { 0: { type: "MARKDOWN", data: { markdown } } },
+      } },
+      quoted_tweet: { id: "87", article: { markdown } },
+    });
+    expect(post?.articleMarkdown).toBe(code);
+    expect(post?.quoted?.articleMarkdown).toBe(code);
+  });
+
   it("extracts X Article from object entityMap, plain_text fallback, and quoted articles", () => {
     const objectMap = toPost({
       id: "89",

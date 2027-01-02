@@ -347,7 +347,7 @@ let mcpStartup: Record<string, McpStartup> | undefined;
 /** codex-cli 0.160.1's initialize for every server it connects. */
 const CODEX_MCP_HANDSHAKE = { protocolVersion: "2025-06-18", capabilities: { elicitation: { form: {}, url: {} } }, clientInfo: { name: "codex-mcp-client", title: "Codex", version: "0.160.1" } };
 const mcpMounts = (): Record<string, Record<string, unknown>> => {
-  const mounts: Record<string, Record<string, unknown>> = {};
+  const mounts: Record<string, Record<string, unknown>> = process.env.FAKE_CODEX_MCP_CONFIG ? JSON.parse(process.env.FAKE_CODEX_MCP_CONFIG) : {};
   process.argv.forEach((arg, index) => {
     const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.=]+)=(.*)$/.exec(arg) : null;
     if (!match) return;
@@ -425,9 +425,11 @@ let mcpReadyAtTurnStart: boolean | undefined;
 const announceMcpStartup = () => {
   const report = (name: string, status: string, error: string | null = null) =>
     out({ jsonrpc: "2.0", method: "mcpServer/startupStatus/updated", params: { threadId: null, name, status, error, failureReason: null } });
+  const cancelled = process.env.FAKE_CODEX_MCP_CANCELLED;
+  if (cancelled) report(cancelled, "cancelled");
   mcpPending = Object.entries(mcpMounts())
     // Every server it starts, by command or by URL (OpenMausBot's own, with OMB_OWN_MCP_HTTP=1).
-    .filter(([name, fields]) => ("command" in fields || "url" in fields) && fields.enabled !== false && name !== process.env.FAKE_CODEX_MCP_FAILED)
+    .filter(([name, fields]) => ("command" in fields || "url" in fields) && fields.enabled !== false && name !== process.env.FAKE_CODEX_MCP_FAILED && name !== cancelled)
     .map(([name]) => name);
   for (const name of mcpPending) report(name, "starting");
   const settle = (name: string) => {
@@ -548,6 +550,7 @@ const finishTurn = () => {
   dump();
   if (mode === "late-request") process.stdout.cork();
   notify("turn/completed", { turn: { status: "completed" } });
+  if (process.env.FAKE_CODEX_MCP_AFTER_TURN) notify("mcpServer/startupStatus/updated", JSON.parse(process.env.FAKE_CODEX_MCP_AFTER_TURN));
   if (mode === "late-request") {
     out({ jsonrpc: "2.0", id: 100, method: "execCommandApproval", params: { command: "echo too late" } });
     process.stdout.uncork();
@@ -1011,6 +1014,11 @@ process.stdin.on("data", (chunk) => {
           const message = "This task was blocked by our safety systems.";
           if (mode === "safety-notification") notify("error", { message });
           notify("turn/completed", { turn: { status: "failed", error: { message } } });
+          break;
+        }
+        if (msg.params?.permissions && process.env.FAKE_CODEX_MCP_ON_FALLBACK) {
+          notify("mcpServer/startupStatus/updated", { name: process.env.FAKE_CODEX_MCP_ON_FALLBACK, status: "cancelled" });
+          out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown field permissions" } });
           break;
         }
         if (msg.params?.permissions && (!experimentalApi || mode === "config-profile-unsupported")) {

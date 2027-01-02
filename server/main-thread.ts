@@ -78,3 +78,12 @@ export function withMainThreadTitle<T extends TitledThread>(tasks: T[], mainThre
   const automatic = (task: T) => task.titleMode === "automatic" || (task.titleMode === undefined && (task.titleFromFirstMessage === true || task.title === UNTITLED_THREAD || task.title === UNTITLED_TASK));
   return tasks.map((task) => (task.threadId === mainThreadId && automatic(task) ? { ...task, title: MAIN_THREAD_TITLE } : task));
 }
+
+/** A bot's main thread stays outside folders: strip any legacy projectId before sending tasks to clients. */
+export function withoutMainThreadFolder<T extends { threadId: string; projectId?: string }>(tasks: T[], mainThreadId: string | undefined): T[] {
+  return tasks.map((task) => {
+    if (task.threadId !== mainThreadId || task.projectId === undefined) return task;
+    const { projectId: _projectId, ...rest } = task;
+    return rest as T;
+  });
+}

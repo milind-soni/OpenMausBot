@@ -266,7 +266,15 @@ describe("an answer the server was not sure about", () => {
 });
 
 describe("connected apps setup notice", () => {
-  const base = { configured: false, stale: false, remoteClient: false };
+  const base = { configured: false, stale: false, remoteClient: false, localDesktop: false };
+
+  it("offers a project key on a local desktop only once the managed service is unavailable", () => {
+    const desktop = { ...base, localDesktop: true, setup: "service-unavailable" as const };
+    expect(connectorSetupNotice(desktop)).toEqual({ key: "connectors.desktopUnavailable", tone: "warning" });
+    expect(connectorSetupNotice({ ...desktop, remoteClient: true })?.key).toBe("connectors.notConfigured");
+    expect(connectorSetupNotice({ ...desktop, setup: "service-retrying" })?.key).toBe("connectors.serviceRetrying");
+    expect(connectorSetupNotice({ ...desktop, stale: true })).toBeNull();
+  });
 
   it("tells a fresh install what to do instead of reporting an outage", () => {
     expect(connectorSetupNotice({ ...base, setup: "needs-setup" })).toEqual({

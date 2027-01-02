@@ -1235,11 +1235,11 @@ describe("structured tool execution boundaries", () => {
   });
 
   it.each([
-    [400, { error: { message: "Invalid request body." } }],
-    [400, { error: { message: "reasoning_content is required for thinking-mode tool calls." } }],
-    [401, reasoningRejection],
-    [500, reasoningRejection],
-  ])("keeps reasoning_content and fails on unrelated HTTP %s error %j", async (status, error) => {
+    [400, { error: { message: "Invalid request body." } }, 1],
+    [400, { error: { message: "reasoning_content is required for thinking-mode tool calls." } }, 1],
+    [401, reasoningRejection, 1],
+    [500, reasoningRejection, 3],
+  ])("keeps reasoning_content and fails on unrelated HTTP %s error %j", async (status, error, tries) => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) return reasoningToolRound(response);
       response.writeHead(status as number, { "content-type": "application/json" });
@@ -1247,8 +1247,8 @@ describe("structured tool execution boundaries", () => {
     });
     await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: false });
-    expect(f.requests).toHaveLength(2);
-    expect(f.requests[1].messages.find((message) => message.role === "assistant")).toMatchObject({ reasoning_content: "Synthetic reasoning." });
+    expect(f.requests).toHaveLength(1 + tries);
+    expect(f.requests.at(-1)!.messages.find((message) => message.role === "assistant")).toMatchObject({ reasoning_content: "Synthetic reasoning." });
     expect(f.effects()).toEqual([{ name: "receipt", value: "done" }]);
   });
 
@@ -1536,18 +1536,50 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.some((event) => event.type === "runtime.error" || (event.type === "item.completed" && event.itemType === "tool" && !event.ok))).toBe(true);
   });
 
-  it("never retries a provider error after a tool's effect has already happened", async () => {
+  it.each([
+    ["a busy service", "rate_limited", (response: ServerResponse) => { response.writeHead(429, { "retry-after": "0" }); response.end('{"error":{"message":"Rate limit reached"}}'); }],
+    ["a server error", "server_error", (response: ServerResponse) => { response.writeHead(503); response.end("Synthetic provider unavailable"); }],
+    ["a dropped connection", "connection_reset", (response: ServerResponse) => { response.destroy(); }],
+  ])("asks only for the next step again after %s, without repeating the step that ran", async (_scenario, reason, refuse) => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
-      else { response.writeHead(503); response.end("Synthetic provider unavailable"); }
+      else if (round === 2) refuse(response);
+      else answer(response);
     }, "grok");
-    await f.start();
-    await f.decide();
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.effects()).toHaveLength(1);
+    expect(f.requests).toHaveLength(3);
+    expect(f.requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "call_write" });
+    expect(f.requests[2]).toEqual(f.requests[1]);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason })]);
+    expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
+  });
+
+  it("ends the turn once, after three tries, when the service stays down after a step ran", async () => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
+      else { response.writeHead(429, { "retry-after": "0" }); response.end("Synthetic rate limit reached"); }
+    }, "grok");
+    await f.start({ approvalMode: "full" });
     expect(await f.completed()).toMatchObject({ ok: false });
     expect(f.effects()).toHaveLength(1);
-    expect(f.requests).toHaveLength(2);
-    expect(f.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(f.requests).toHaveLength(4);
+    expect(f.recorder.events.filter((event) => event.type === "runtime.error")).toHaveLength(1);
     expect(f.recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
+  });
+
+  it("does not ask again after a step ran when the key is refused or words already streamed", async () => {
+    for (const refuse of [
+      (response: ServerResponse) => { response.writeHead(401); response.end("Synthetic key refused"); },
+      (response: ServerResponse) => sse(response, [chunk({ content: "Half an " }), { error: { code: 503, message: "unavailable" } }]),
+    ]) {
+      const f = await fixture((_body, response, round) => round === 1 ? sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]) : refuse(response), "grok");
+      await f.start({ approvalMode: "full" });
+      expect(await f.completed()).toMatchObject({ ok: false });
+      expect(f.requests).toHaveLength(2);
+      expect(f.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    }
   });
 
   it("resends a refused tool call after a step ran without repeating it, and ends asking only for what's left", async () => {

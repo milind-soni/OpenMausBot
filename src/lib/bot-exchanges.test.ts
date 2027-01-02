@@ -32,22 +32,31 @@ describe("the exchanges in a job", () => {
     const done = node("a", { parentId: "root", botId: "pessoal", botName: "Pessoal", threadId: "work", status: "completed", createdAt: 1_100, finishedAt: 1_900 });
     const deeper = node("b", { parentId: "a", botId: "research", botName: "Research", threadId: "work-2", createdAt: 1_200 });
     expect(exchangesOf(job([root, done, deeper], ["b"]), "A teammate")).toEqual([
-      { id: "b", asker: { botId: "pessoal", name: "Pessoal" }, helper: { botId: "research", name: "Research" }, threadId: "work-2",
+      { kind: "handoff", id: "b", asker: { botId: "pessoal", name: "Pessoal" }, helper: { botId: "research", name: "Research" }, threadId: "work-2",
         state: "needs-you", createdAt: 1_200 },
-      { id: "a", asker: { botId: "maestro", name: "Maestro" }, helper: { botId: "pessoal", name: "Pessoal" }, threadId: "work",
+      { kind: "handoff", id: "a", asker: { botId: "maestro", name: "Maestro" }, helper: { botId: "pessoal", name: "Pessoal" }, threadId: "work",
         state: "answered", createdAt: 1_100, finishedAt: 1_900 },
     ]);
   });
 
-  it("leave out a bot's thread on itself, room work and the conversation's own turn", () => {
-    const own = node("self", { parentId: "root", threadId: "side" });
+  it("include a bot's own reporting subthreads with trimmed titles", () => {
+    const titled = node("self-1", { parentId: "root", threadId: "side-1", threadTitle: "  Audit PR  ", createdAt: 1_150 });
+    const untitled = node("self-2", { parentId: "root", threadId: "side-2", threadTitle: "   ", status: "completed", createdAt: 1_100, finishedAt: 1_500 });
+    expect(exchangesOf(job([root, untitled, titled]), "A teammate")).toEqual([
+      { kind: "self", id: "self-1", bot: { botId: "maestro", name: "Maestro" }, threadId: "side-1", title: "Audit PR", state: "working", createdAt: 1_150 },
+      { kind: "self", id: "self-2", bot: { botId: "maestro", name: "Maestro" }, threadId: "side-2", state: "answered", createdAt: 1_100, finishedAt: 1_500 },
+    ]);
+  });
+
+  it("leave out same-thread rows, room work and the conversation's own turn", () => {
+    const sameThread = node("self-same", { parentId: "root", threadId: "chat" });
     const room = node("room", { parentId: "root", botId: "pessoal", groupId: "g1" });
-    expect(exchangesOf(job([root, own, room]), "A teammate")).toEqual([]);
+    expect(exchangesOf(job([root, sameThread, room]), "A teammate")).toEqual([]);
   });
 
   it("name the asker a teammate when its row is hidden from the reader", () => {
     const [entry] = exchangesOf(job([node("a", { parentId: "unseen", botId: "pessoal", botName: "Pessoal" })]), "A teammate");
-    expect(entry!.asker).toEqual({ name: "A teammate" });
+    expect(entry?.kind === "handoff" ? entry.asker : undefined).toEqual({ name: "A teammate" });
   });
 
 });

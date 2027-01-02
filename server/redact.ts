@@ -15,8 +15,8 @@ import { mask, redactSecretsInText } from "../shared/redact.ts";
 
 export { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK, heldSecretSources, mask, redactParams, redactSecretsInText, scrubHeldCredentials, scrubHeldSecrets, scrubHeldWords, setHeldSecretMates } from "../shared/redact.ts";
 
-export function redactSecrets(input: unknown, depth = 0): unknown {
-  if (typeof input === "string") return redactSecretsInText(input);
+export function redactSecrets(input: unknown, botId?: string, depth = 0): unknown {
+  if (typeof input === "string") return redactSecretsInText(input, botId);
   if (depth > 12 || input === null || typeof input !== "object") return input;
 
   if (Array.isArray(input)) {
@@ -32,9 +32,9 @@ export function redactSecrets(input: unknown, depth = 0): unknown {
         // A non-secret name does not clear the value: it still gets the content pass.
         return isSecretName(entry.name)
           ? { ...entry, value: mask(entry.value) }
-          : { ...entry, value: redactSecretsInText(entry.value) };
+          : { ...entry, value: redactSecretsInText(entry.value, botId) };
       }
-      return redactSecrets(item, depth + 1);
+      return redactSecrets(item, botId, depth + 1);
     });
   }
 
@@ -44,7 +44,7 @@ export function redactSecrets(input: unknown, depth = 0): unknown {
       out[key] = mask(value);
       continue;
     }
-    out[key] = redactSecrets(value, depth + 1);
+    out[key] = redactSecrets(value, botId, depth + 1);
   }
   return out;
 }

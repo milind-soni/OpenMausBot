@@ -31,7 +31,7 @@ export interface TelegramChat {
   choices(viewer: TelegramViewer): { id: string; name: string }[];
   allowed(member: TelegramMember, route: TelegramRoute): boolean;
   thread(member: TelegramMember, route: TelegramRoute): string | undefined;
-  submit(member: TelegramMember, route: TelegramRoute, id: string, text: string, photo?: Buffer): Promise<void>;
+  submit(member: TelegramMember, route: TelegramRoute, id: string, text: string, photo?: Buffer, replyContext?: string): Promise<void>;
   result(botId: string, threadId: string, id: string, pending: readonly { id: string }[]): { state: "joined" | "working" | "unsettled" | "waiting" | "ended"; text?: string; preview?: string; delegated?: boolean };
 }
 
@@ -145,8 +145,11 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     const lane = s.delivery.lane(route);
     if (lane.issue === "blocked") { lane.issue = undefined; void s.delivery.flush(route); }
     if (!input && !photo && !voice) return send("Please send text, a photo or a voice note.");
-    if (input === "/status") return send(route.pending[0]?.notified
-      ? "Open the Telegram conversation in OpenMausBot to continue." : route.pending.length ? "MausBot is working on your messages." : "MausBot is ready.");
+    if (input === "/status") {
+      const status = route.pending[0]?.notified ? "Open the Telegram conversation in OpenMausBot to continue."
+        : route.pending.length ? "MausBot is working on your messages." : "MausBot is ready.";
+      return send(direct && route.pending.length ? `${status} Pending requests: ${route.pending.length}.` : status);
+    }
     if (input === "/new") {
       if (!direct && !chat.manager(actor)) return;
       if (route.pending.length) return send("Let the current work finish before starting a new conversation.");
@@ -161,6 +164,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
       return send(actor.spoken ? "Spoken replies enabled for short answers in this chat." : "Spoken replies disabled.");
     }
     if (input.startsWith("/")) return send(help);
+    // Keep new queues readable by the previous release until the format 4 reader has shipped.
     if (route.pending.length >= 8) return send("Your queue is full. Please send this again when the current work finishes.");
     let image: Buffer | undefined;
     if (voice) {
@@ -193,7 +197,9 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     save(s);
     void s.delivery.flush(route);
     try {
-      await chat.submit(actor, route, id, input, image);
+      // Do not let earlier chat text become a local command or a new request by itself.
+      // The current sender's message remains the request; the quote is reference data.
+      await chat.submit(actor, route, id, input, image, msg.replyContext);
     } catch {
       if (!current(s, route)) return;
       route.pending = route.pending.filter(item => item.id !== id);

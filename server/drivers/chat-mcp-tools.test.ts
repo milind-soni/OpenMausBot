@@ -587,7 +587,7 @@ describe("Chat MCP session", () => {
   it("returns ordinary MCP tool errors while keeping the session available", async () => {
     const f = fixture(`if(message.method === "tools/call" && message.params.arguments.value === "fail") { reply(message,{isError:true,content:[{type:"text",text:"fixture operation refused"}]}); continue; }`);
     const session = await f.mount();
-    await expect(session.execute("audit_write", {value:"fail"}, f.controller.signal)).resolves.toEqual({ok:false,text:"fixture operation refused"});
+    await expect(session.execute("audit_write", {value:"fail"}, f.controller.signal)).resolves.toEqual({ok:false,text:"fixture operation refused",resultReceipt:"failed"});
     await expect(session.execute("audit_write", {value:"valid"}, f.controller.signal)).resolves.toMatchObject({ok:true});
   });
 
@@ -762,6 +762,21 @@ describe("Chat MCP session", () => {
     expect(Buffer.byteLength(result.text)).toBeLessThan(52_000);
     expect(result.text).toContain("truncated");
     expect(result.text).not.toContain("�");
+  });
+
+  it.each(["verified", "pending", "unknown"])("retains %s before joining and shortening MCP text", async result => {
+    const receipt = { result, padding: "x".repeat(60_000) };
+    const current = fixture(`if(message.method === "tools/call") { reply(message,${JSON.stringify({ content: [{ type: "text", text: JSON.stringify(receipt) }], structuredContent: receipt })}); continue; }`);
+    const session = await current.mount();
+    expect((await session.execute("audit_write", { value: "test" }, current.controller.signal)).resultReceipt).toBe(result === "unknown" ? "uncertain" : result);
+  });
+
+  it("does not certify joined text from ambiguous MCP blocks", async () => {
+    const current = fixture(`if(message.method === "tools/call") { reply(message,{content:[{type:"text",text:'{"result":"verified"}'},{type:"text",text:" "}]}); continue; }`);
+    const session = await current.mount();
+    const result = await session.execute("audit_write", { value: "test" }, current.controller.signal);
+    expect(Object.hasOwn(result, "resultReceipt")).toBe(true);
+    expect(result.resultReceipt).toBeUndefined();
   });
 
   describe("a result over 50KB with a working folder", () => {

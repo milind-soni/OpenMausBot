@@ -93,8 +93,8 @@ export function InboxReading({ view, row, now, position, onStep }: {
             </div>
             {row.via && <div className="truncate text-[12px] text-ink-tertiary">{t("inbox.via", { name: row.via.name })}</div>}
             <div data-inbox-words className="mt-1 space-y-2 text-[14px] leading-6 text-ink">
-              {said.map((message) => <ChatMarkdown key={message.id} text={message.text!} />)}
-              {words && <ChatMarkdown text={words} />}
+              {said.map((message) => <ChatMarkdown key={message.id} text={message.text!} originThreadId={row.origin?.threadId} />)}
+              {words && <ChatMarkdown text={words} originThreadId={row.origin?.threadId} />}
             </div>
           </div>
         </section>

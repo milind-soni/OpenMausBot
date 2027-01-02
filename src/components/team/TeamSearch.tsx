@@ -3,6 +3,7 @@ import { Archive, FolderOpen, MessageCircle, Search, Settings, UsersRound, Zap, 
 
 import { useMessageSearch } from "@/hooks/use-message-search";
 import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { popoutAddress } from "@/lib/chat-popout";
 import { cn } from "@/lib/cn";
 import { useViewerEmail } from "@/lib/default-bot";
 import { landOnSearchHit } from "@/lib/focus-message";
@@ -83,7 +84,9 @@ export function TeamSearch({ onClose }: { onClose: () => void }) {
   const store = useStoreRef(), { dispatch } = store;
   const { bots, groups, selectedId } = useStoreSelector((state) => ({ bots: state.bots, groups: state.groups, selectedId: state.activeView === "chat" ? state.selectedId : null }), sameFields);
   const viewer = useViewerEmail() ?? null;
-  const people = useTeamPeople()?.people;
+  const everyone = useTeamPeople()?.people;
+  // A chat's own window has no list of direct messages to open one beside, so it offers no person.
+  const people = popoutAddress() ? undefined : everyone;
   const pages = usePages();
   const { rows } = useTeamRows(false);
   const [typed, setTyped] = useState("");

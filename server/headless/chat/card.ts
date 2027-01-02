@@ -50,6 +50,9 @@ export interface Card {
   readonly kind: "approval" | "question";
   readonly requestId: string;
   focused: boolean;
+  readonly resize: "wider" | "taller" | undefined;
+  invalidate?(): void;
+  painted?(): void;
   /** An answer is on its way. */
   sending: Said["behavior"] | undefined;
   /** What is written in the box answers it. */

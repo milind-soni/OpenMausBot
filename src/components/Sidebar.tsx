@@ -470,7 +470,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
   const draggingFolder = useRef<string | null>(null);
   const [showAll, setShowAll] = useSidebarShowAllThreads(bot.id);
   const [permissionRefresh, setPermissionRefresh] = useState<{ threadId: string; kind: "local-auto" } | null>(null);
-  const currentProjectId = tasks.find((task) => task.threadId === bot.threadId)?.projectId;
+  const currentProjectId = bot.threadId === bot.mainThreadId ? undefined : tasks.find((task) => task.threadId === bot.threadId)?.projectId;
   useOpenCurrentFolder(bot.id, selected ? bot.threadId : null, currentProjectId, reveal, preserveFolder);
   useSnoozeExpiry(tasks);
   const bulk = useBulkSelect();
@@ -506,7 +506,7 @@ export function BotThreadList({ bot, selected, drafting, query, pendingQueued, r
       activityLabel={task.threadId === bot.threadId ? activityLabel : undefined} now={stampClock(threadRecency(task), now)} locale={locale} {...actions} onOpenBeside={task.threadId === bot.switchingTo || (selected && !drafting && task.threadId === bot.threadId) ? undefined : actions.onOpenBeside}
       selectMode={bulk.active} checked={selection.has(task.threadId)} onToggleSelect={bulk.toggle} draggable={!bulk.active && projects.length > 0 && task.threadId !== bot.mainThreadId} />;
   };
-  const ungroupedTasks = listedTasks.filter((task) => !projects.some((project) => project.id === task.projectId));
+  const ungroupedTasks = listedTasks.filter((task) => task.threadId === bot.mainThreadId || !projects.some((project) => project.id === task.projectId));
   const ungrouped = visibleSidebarThreads(ungroupedTasks, bot.threadId, query, [], showAll || bulk.active, routineRuns, bot.mainThreadId, ungroupedTasks.length > 10 ? 10 : 5, threadSort)
     .filter((task) => task !== mainTask);
   const shownRows = [...(mainTask ? [mainTask] : []), ...orderedProjects.filter((project) => query || bulk.active || !isCollapsed(project.id)).flatMap((project) => visibleTasks.filter((task) => task !== mainTask && task.projectId === project.id)), ...ungrouped]

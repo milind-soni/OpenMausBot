@@ -35,6 +35,15 @@ describe("which SDK tenant a usage row was spent for", () => {
     expect(attribute(row("payroll", { kind: "bot", botId: "helpdesk" }, "turn-early", "turn-running"))).toMatchObject({ tenant: "north" });
   });
 
+  it("keeps the dispatch tenant when the installation disappears before the first engine event", () => {
+    const { attribute, began, installed } = north();
+    const tenant = installed.helpdesk;
+    delete installed.helpdesk;
+    began({ botId: "helpdesk", turnId: "in-flight", tenant });
+    expect(attribute(row("helpdesk", { kind: "user" }, "in-flight"))).toMatchObject({ tenant: "north" });
+    expect(attribute(row("helpdesk", { kind: "user" }, "later"))).not.toHaveProperty("tenant");
+  });
+
   it("stops naming a tenant once the bot is no longer installed for it", () => {
     const { attribute, installed } = north();
     delete installed.helpdesk;

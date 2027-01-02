@@ -31,11 +31,13 @@ export function sessionEnded(): boolean {
   return ended;
 }
 
+export function onSessionEnded(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 export function useSessionEnded(): boolean {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  }, sessionEnded, sessionEnded);
+  return useSyncExternalStore(onSessionEnded, sessionEnded, sessionEnded);
 }
 
 /** This tab saw its session end before it reloaded: the pairing page says so. */

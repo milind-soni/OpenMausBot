@@ -24,7 +24,7 @@ export function ExternalMemorySettings() {
   if (!hindsight) return null;
   const on = hindsight.enabled;
   const state = !on ? null : !hindsight.configured ? "needsKey" : hindsight.rejected ? "rejected" : "on";
-  const save = async (change: { enabled?: boolean; replaceMemory?: boolean; bank?: "perBot" | "shared" }) => {
+  const save = async (change: { enabled?: boolean; replaceMemory?: boolean; bank?: "perBot" | "shared"; saveAllChats?: boolean }) => {
     if (saving) return;
     setSaving(true);
     setError("");
@@ -39,6 +39,7 @@ export function ExternalMemorySettings() {
   };
   const replaces = hindsight.replacesMemory === true;
   const shared = hindsight.bank === "shared";
+  const allChats = hindsight.saveAllChats === true;
   const message = error ? <p role="alert" className="text-danger">{error}</p>
     : state ? <p data-hindsight-state={state} className={state === "rejected" ? "text-danger" : state === "on" ? "text-success" : undefined}>{t(STATE_LINE[state])}</p> : null;
   return (
@@ -60,6 +61,12 @@ export function ExternalMemorySettings() {
         {on && (
           <SettingRow title={t("settings.externalMemory.hindsight.shared")} subtitle={t(shared ? "settings.externalMemory.hindsight.sharedOn" : "settings.externalMemory.hindsight.sharedHint")}>
             <Switch data-hindsight-shared="" checked={shared} aria-label={t("settings.externalMemory.hindsight.shared")} disabled={saving} onClick={() => void save({ bank: shared ? "perBot" : "shared" })}
+              className="disabled:cursor-wait disabled:opacity-50" />
+          </SettingRow>
+        )}
+        {on && (
+          <SettingRow title={t("settings.externalMemory.hindsight.allChats")} subtitle={t("settings.externalMemory.hindsight.allChatsHint")}>
+            <Switch data-hindsight-all-chats="" checked={allChats} aria-label={t("settings.externalMemory.hindsight.allChats")} disabled={saving} onClick={() => void save({ saveAllChats: !allChats })}
               className="disabled:cursor-wait disabled:opacity-50" />
           </SettingRow>
         )}
