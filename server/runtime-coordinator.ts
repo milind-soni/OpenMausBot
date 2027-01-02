@@ -694,7 +694,7 @@ export class RuntimeCoordinator implements Coordinator {
       if (!parent || parent.assignee.botId === n.assignee.botId) continue;
       const groupId = n.assignee.destination.groupId;
       links.push({ sourceBotId: parent.assignee.botId, targetBotId: n.assignee.botId, threadId: n.assignee.destination.threadId,
-        ...(groupId !== undefined ? { groupId } : {}), brief: n.brief });
+        sourceThreadId: parent.assignee.destination.threadId, ...(groupId !== undefined ? { groupId } : {}), brief: n.brief });
     }
     return links;
   }

@@ -4,9 +4,11 @@ import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { MausColor } from "@/lib/mascot";
+import { useOtherPlaceBots } from "@/lib/place-rows";
 import { useStoreSelector } from "@/state/store-select";
+import { placeKeyOf } from "../../shared/place-ids";
 import { HOVER_CLOSE_GRACE_MS, HOVER_OPEN_DELAY_MS, LONG_PRESS_MS, placeCard } from "./LinkHoverCard";
-import { sidebarLinkPairs, useSidebarLinks, type SidebarLink } from "@/lib/sidebar-links";
+import { resolveSidebarLinks, sidebarLinkPairs, useSidebarLinks, type SidebarLink } from "@/lib/sidebar-links";
 
 export interface RowBox { id: string; left: number; top: number; width: number; height: number }
 
@@ -133,8 +135,11 @@ function measure(sidebar: HTMLElement, links: readonly SidebarLink[]): SidebarLi
 
 /** The sidebar's hand-off links: an animated curve from one bot to another, and a card on hover, focus or a long press. */
 export function SidebarLinksLayer({ enabled }: { enabled: boolean }) {
-  const links = useSidebarLinks(enabled);
   const bots = useStoreSelector((state) => state.bots);
+  const selectedId = useStoreSelector((state) => state.selectedId);
+  const otherBots = useOtherPlaceBots("");
+  const activePlace = selectedId ? placeKeyOf(selectedId) : null;
+  const links = useSidebarLinks(enabled, activePlace);
   const [geometry, setGeometry] = useState<SidebarLinksGeometry | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -143,9 +148,23 @@ export function SidebarLinksLayer({ enabled }: { enabled: boolean }) {
   const pressed = useRef(false);
   const pressStart = useRef<{ x: number; y: number } | null>(null);
   const gradientPrefix = `sidebar-link-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const pairs = useMemo(() => sidebarLinkPairs(links), [links]);
-  const pairsKey = pairs.map((link) => `${link.sourceBotId}:${link.targetBotId}:${link.summary}`).join("|");
-  const botById = useMemo(() => new Map(bots.map((bot) => [bot.id, { id: bot.id, name: bot.name, color: bot.color as MausColor }])), [bots]);
+  const addressToRowId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const bot of otherBots) {
+      if (bot.placedFrom.address) map.set(bot.placedFrom.address, bot.id);
+    }
+    return map;
+  }, [otherBots]);
+  const pairs = useMemo(() => sidebarLinkPairs(resolveSidebarLinks(links, addressToRowId)), [links, addressToRowId]);
+  const pairsKey = pairs.map((link) => `${link.sourceBotId}\u0000${link.targetBotId}\u0000${link.summary}`).join("|");
+  const botById = useMemo(() => {
+    const map = new Map<string, { id: string; name: string; color: MausColor }>();
+    for (const bot of bots) map.set(bot.id, { id: bot.id, name: bot.name, color: bot.color as MausColor });
+    for (const bot of otherBots) {
+      if (!map.has(bot.id)) map.set(bot.id, { id: bot.id, name: bot.name, color: bot.color as MausColor });
+    }
+    return map;
+  }, [bots, otherBots]);
 
   useLayoutEffect(() => {
     if (!enabled) { setGeometry(null); return; }

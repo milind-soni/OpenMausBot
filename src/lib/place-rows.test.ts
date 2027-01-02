@@ -135,6 +135,13 @@ describe("what a row of the other place does", () => {
     expect(openInPlace).toHaveBeenCalledTimes(1);
     expect(open.mock.calls.at(-1)).toEqual(["render", "s0123abcd"]);
   });
+  it("carries a linked bot's address onto placedFrom, and derives an own server's address from its key", () => {
+    expect(placedBot(row("cloud", "scout", { address: "link-a1b2c3d4-scout" }), "ready").placedFrom.address).toBe("link-a1b2c3d4-scout");
+    expect(placedBot(row("computer", "atlas", { address: "link-11223344-atlas" }), "ready").placedFrom.address).toBe("link-11223344-atlas");
+    expect(placedBot(row("cloud", "scout"), "ready").placedFrom.address).toBeUndefined();
+    const rack: Place = { key: "s0123abcd", kind: "own-server", label: "Basement server" };
+    expect(placedBot({ ...row("cloud", "render"), home: "s0123abcd" } as never, "ready", rack).placedFrom.address).toBe("link-0123abcd-render");
+  });
 });
 
 describe("the device mark", () => {

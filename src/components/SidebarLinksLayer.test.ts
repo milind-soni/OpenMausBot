@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sidebarLinkLines, type RowBox, type SidebarLinkLine } from "./SidebarLinksLayer";
-import type { SidebarLink } from "@/lib/sidebar-links";
+import { resolveSidebarLinks, sidebarLinkPairs, type SidebarLink } from "@/lib/sidebar-links";
 
 const WIDTH = 280;
 const row = (id: string, top: number, left = 16, width = 248, height = 54): RowBox => ({ id, left, top, width, height });
@@ -107,5 +107,37 @@ describe("sidebar hand-off lines", () => {
     const boxes = new Map([["a", row("a", 100)]]);
     expect(sidebarLinkLines([link("a", "b")], boxes, false, WIDTH)).toEqual([]);
     expect(sidebarLinkLines([link("a", "a")], boxes, false, WIDTH)).toEqual([]);
+  });
+
+  it("maps linked cross-place bot addresses to their sidebar rows in both directions", () => {
+    const addressToRowId = new Map([
+      ["link-a1b2c3d4-scout", "cloud:scout"],
+      ["link-11223344-atlas", "computer:atlas"],
+      ["link-0123abcd-ada", "s0123abcd:ada"],
+    ]);
+    const resolved = resolveSidebarLinks([
+      link("atlas", "link-a1b2c3d4-scout", "Check cloud logs"),
+      link("link-a1b2c3d4-scout", "atlas", "Run local build"),
+      link("cloud:scout", "link-0123abcd-ada", "Run on server"),
+      link("link-11223344-atlas", "scout", "From computer to cloud"),
+    ], addressToRowId);
+    expect(resolved.map((item) => [item.sourceBotId, item.targetBotId])).toEqual([
+      ["atlas", "cloud:scout"],
+      ["cloud:scout", "atlas"],
+      ["cloud:scout", "s0123abcd:ada"],
+      ["computer:atlas", "scout"],
+    ]);
+    // Pair deduplication treats placed ids with colons unambiguously.
+    expect(sidebarLinkPairs(resolved.slice(0, 2))).toHaveLength(1);
+    const boxes = new Map([
+      ["atlas", row("atlas", 100)],
+      ["cloud:scout", row("cloud:scout", 220)],
+      ["s0123abcd:ada", row("s0123abcd:ada", 340)],
+    ]);
+    const lines = sidebarLinkLines(resolved, boxes, false, WIDTH);
+    expect(lines.map((line) => [line.sourceBotId, line.targetBotId])).toEqual([
+      ["atlas", "cloud:scout"],
+      ["cloud:scout", "s0123abcd:ada"],
+    ]);
   });
 });

@@ -8,7 +8,7 @@ import { PASS, type RouteHandler } from "./pass.ts";
 const SUMMARY_MAX = 140;
 
 export interface SidebarLinksRouteDeps {
-  store: Pick<Store, "bots">;
+  store: Pick<Store, "bots"> & { standIns?: ReadonlyMap<string, { home?: { gone?: unknown } }> };
   visibleFor: (auth: RequestAuth) => { bot(id: string): boolean; group(id: string): boolean; thread(threadId: string): boolean };
   liveLinks: () => readonly SidebarHandoffLink[];
 }
@@ -22,15 +22,21 @@ export function createSidebarLinksRoutes(deps: SidebarLinksRouteDeps): RouteHand
   const { store, visibleFor, liveLinks } = deps;
   return async ({ res, path, method, auth, json }) => {
     if (method !== "GET" || path !== "/api/sidebar-links") return PASS;
-    // Only visible bots and conversations, and only a masked one-line summary: never the raw brief.
+    // Only visible bots (including live linked stand-ins) and conversations, and only a masked one-line summary.
     const visible = visibleFor(auth);
     const mapped = new Set(store.bots.filter((bot) => !bot.hidden && visible.bot(bot.id)).map((bot) => bot.id));
+    if (store.standIns) {
+      for (const [id, standIn] of store.standIns) {
+        if (!standIn.home?.gone && visible.bot(id)) mapped.add(id);
+      }
+    }
     const links = liveLinks()
       .filter((link) =>
         mapped.has(link.sourceBotId)
         && mapped.has(link.targetBotId)
         && (!link.groupId || visible.group(link.groupId))
-        && visible.thread(link.threadId))
+        && visible.thread(link.threadId)
+        && (!link.sourceThreadId || visible.thread(link.sourceThreadId)))
       .map((link) => ({
         sourceBotId: link.sourceBotId,
         targetBotId: link.targetBotId,
