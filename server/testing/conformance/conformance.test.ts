@@ -121,8 +121,12 @@ describe("H0 JSONL", () => {
     const unchanged = captures.catalogChanged.filter(row => row.seq !== 6).map((row, seq) => ({ ...row, seq }));
     expect(checkTrace(unchanged)).toEqual({ kind: "slice" });
   });
+  it("requires a terminal item before the turn ends", () => {
+    const rows = captures.cold.filter(row => row.seq !== 7).map((row, seq) => ({ ...row, seq }));
+    expect(checkTrace(rows)).toMatchObject({ kind: "gap", contract: "L3.3" });
+  });
   it("requires a new named receipt before a warm prompt", () => {
-    expect(checkTrace(captures.warm)).toEqual({ kind: "gap", contract: "L1.3", index: 11 });
+    expect(checkTrace(captures.warm)).toEqual({ kind: "gap", contract: "L1.3", index: 12 });
   });
   it("requires ordered, time-stamped frames and a final outcome", () => {
     const rows = captures.cold;
@@ -164,7 +168,7 @@ describe("H0 JSONL", () => {
       { dir: "c2h", frame: { id: 3, method: "session/prompt", params: { sessionId: "s" } } },
       { dir: "c2h", frame: { id: "perm", result: { outcome: { outcome: "selected", optionId } } } },
       { dir: "h2c", frame: { method: "session/update", params: {
-        sessionId: "s", update: { sessionUpdate: "tool_call", kind: "execute" },
+        sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "exec", kind: "execute", status: "completed" },
       } } },
       { dir: "h2c", frame: { id: 3, result: { stopReason: "end_turn" } } },
       { dir: "meta", outcome: { status: "pass" } },
@@ -186,7 +190,7 @@ describe("H0 JSONL", () => {
       { dir: "c2h", frame: { id: 2, method: "session/prompt", params: { sessionId: "s" } } },
     ];
     const acpExec = { dir: "h2c", frame: { method: "session/update", params: {
-      sessionId: "s", update: { sessionUpdate: "tool_call", kind: "execute" },
+      sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "exec", kind: "execute", status: "completed" },
     } } };
     expect(checkTrace(sequence([
       ...acpBase,
@@ -210,7 +214,7 @@ describe("H0 JSONL", () => {
       { dir: "h2c", frame: { id: 2, result: { turn: { id: "t2" } } } },
     ];
     const codexCmd = { dir: "h2c", frame: { method: "item/started", params: {
-      threadId: "s", turnId: "t2", item: { type: "commandExecution" },
+      threadId: "s", turnId: "t2", item: { type: "commandExecution", id: "exec" },
     } } };
     expect(checkTrace(sequence([
       ...codexBase,

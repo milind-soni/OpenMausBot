@@ -4,7 +4,8 @@ import { toolResult } from "../tool-result-receipt.ts";
 import { previewIsPartial } from "../tool-summary.ts";
 
 export function toolReceipt(tool?: Message["tool"]) {
-  const receipt = tool?.resultReceipt ?? toolResult(tool?.output);
+  const receipt = tool?.resultReceipt ?? toolResult(tool?.output, tool?.ok === false);
+  if (tool?.ok === false && (receipt === "partial" || receipt === "verified")) return "failed";
   return !tool?.resultReceipt && receipt === "verified" && previewIsPartial(tool?.output ?? "") ? undefined : receipt;
 }
 

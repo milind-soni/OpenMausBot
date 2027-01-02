@@ -605,14 +605,23 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
         if (next.id !== id || next.botId !== state.botId) throw new Error("Run owner or id changed");
         ensureLive();
       };
-      const replace = (next: T, nextPhase: Phase) => {
+      const publishOwned = (next: T, target: string) => {
         check(next);
+        const writing = leasePath(id, current.seq, "w");
+        if (!move(current.path, writing)) throw new Error("Run lease lost");
+        try {
+          write(target, next);
+        } catch (error) {
+          restoreClaimed(writing, current.path, linkSync);
+          throw error;
+        }
+        rmSync(writing, { force: true });
+      };
+      const replace = (next: T, nextPhase: Phase) => {
         const updated = version(current.seq + 1, nextPhase);
-        write(updated.path, next);
-        const previous = current;
+        publishOwned(next, updated.path);
         current = updated;
         state = next;
-        rmSync(previous.path, { force: true });
       };
       return {
         get state() { return state; },
@@ -621,9 +630,7 @@ export function createRunStore<T extends Paused>(dir: string, now: () => number,
         replaceClaimed: (next) => replace(next, "p"),
         saveNext(next) {
           if (!active) return;
-          check(next);
-          write(file(id), next);
-          rmSync(current.path, { force: true });
+          publishOwned(next, file(id));
           active = false;
           sweep();
         },

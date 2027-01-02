@@ -122,7 +122,19 @@ export function createSkillBurgerRuns(deps: {
         checkpoint(state) {
           beforeSend = lease?.phase === "p" && state.delegation?.pendingSend && !state.delegation.requests.length ? lease.state : undefined;
           lease ??= states.saveClaimed(state);
-          lease.checkpoint(state);
+          try {
+            lease.checkpoint(state);
+          } catch (error) {
+            if (state.delegation?.requests.length) {
+              try {
+                lease.saveNext(state);
+              } catch {
+                // Never release an older checkpoint that can resend accepted work.
+                lease.commit();
+              }
+            }
+            throw error;
+          }
         },
         release: () => beforeSend ? lease?.saveNext(beforeSend) : lease?.release(),
       });

@@ -15,6 +15,13 @@ describe("acpToolEndEvents", () => {
     const completed = acpToolEndEvents({ ...update, ...calls.merged(update) }, "verify", new Set(), { ids: new Set(), servers: mounted })[0];
     expect(completed).toMatchObject({ resultReceipt: status === "unknown" ? "uncertain" : status === "missing_data" ? "blocked" : status });
   });
+  it.each([["unknown", "uncertain"], ["blocked", "blocked"], ["pending", "pending"], ["partial", "failed"], ["verified", "failed"]])("uses final %s content on a failed call", (result, expected) => {
+    const content = [{ type: "text", text: JSON.stringify({ result }) }];
+    const update = { status: "failed", rawOutput: { result: "verified" }, content };
+    expect(acpToolEndEvents(update, "verify", new Set(), { ids: new Set(), servers: mounted })[0])
+      .toMatchObject({ ok: false, resultReceipt: expected });
+  });
+
   it("keeps failed partial calls as failures", () => {
     expect(acpToolEndEvents({ status: "failed", rawOutput: { result: "partial", verified: false } }, "verify", new Set(), { ids: new Set(), servers: mounted })[0])
       .toMatchObject({ ok: false, resultReceipt: "failed" });

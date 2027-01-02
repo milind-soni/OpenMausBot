@@ -77,11 +77,15 @@ export function readCapture(rows: readonly unknown[]): Capture {
   let eager = initialEager, lazy = initialLazy;
   const pending = new Map<string, PendingRequest>();
   const sdkCalls = new Set<string>();
+  const inFlight = new Set<string>();
   let session: unknown, turn: unknown, outcome: Frame | undefined;
   let time = 0, starts = 0, ends = 0, tools = 0;
   let cancelled = false, stopped = false, reaped = false, denied = false, opened = false;
 
   function finish(status: unknown, index: number) {
+    if (inFlight.size) findings.gap("L3.3", index);
+    inFlight.clear();
+    sdkCalls.clear();
     if (starts !== ends + 1) findings.fail("L3.1", index);
     if (!text(status)) findings.gap("L3.1", index);
     else if (stopped) {
@@ -92,7 +96,10 @@ export function readCapture(rows: readonly unknown[]): Capture {
     mounts.bind(mounts.generation + 1, eager, lazy, index);
   }
 
-  function toolStart(index: number) {
+  function toolStart(index: number, id: unknown) {
+    if (!text(id)) findings.gap("L3.3", index);
+    else if (inFlight.has(id)) findings.fail("L3.3", index);
+    else inFlight.add(id);
     tools++;
     if (stopped) findings.fail("L3.2", index);
     if (starts === ends) findings.gap("L3.1", index);
@@ -268,21 +275,35 @@ export function readCapture(rows: readonly unknown[]): Capture {
     }
     const update = object(p.update);
     if (method === "session/update" && update.sessionUpdate === "tool_call") {
-      toolStart(index);
+      toolStart(index, update.toolCallId);
       for (const name of acpCalls(update)) call(fixture, name, index);
     }
+    if (method === "session/update" && (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update")
+        && (update.status === "completed" || update.status === "failed") && text(update.toolCallId)) {
+      if (!inFlight.delete(update.toolCallId)) findings.gap("L3.3", index);
+    }
     const item = object(p.item);
+    if (method === "item/completed" && text(item.type) && ["commandExecution", "fileChange", "mcpToolCall"].includes(item.type)) {
+      if (p.threadId !== session || p.turnId !== turn) findings.fail("L3.1", index);
+      if (!text(item.id) || !inFlight.delete(item.id)) findings.gap("L3.3", index);
+    }
     if (method === "item/started" && text(item.type) && ["commandExecution", "fileChange", "mcpToolCall"].includes(item.type)) {
       if (p.threadId !== session || p.turnId !== turn) findings.fail("L3.1", index);
-      toolStart(index);
+      toolStart(index, item.id);
       if (item.type === "mcpToolCall" && item.server === fixture && text(item.tool)) call(fixture, item.tool, index);
+    }
+    if (sdk) {
+      const delta = object(f.update), message = object(f.message);
+      if (f.event === "onDelta" && delta.type === "tool-call-completed" && text(delta.callId)) inFlight.delete(delta.callId);
+      if (f.event === "stream" && message.type === "tool_call" && text(message.call_id) &&
+          (message.status === "completed" || message.status === "failed")) inFlight.delete(message.call_id);
     }
     const tool = sdk && sdkTool(f);
     if (tool) {
       if (!text(tool.id) || !text(tool.type)) return invalid(index);
       if (sdkCalls.has(tool.id)) continue;
       sdkCalls.add(tool.id);
-      toolStart(index);
+      toolStart(index, tool.id);
       if (tool.type === "mcp") {
         const { providerIdentifier, toolName } = tool.args;
         if (!text(providerIdentifier) || !text(toolName)) return invalid(index);

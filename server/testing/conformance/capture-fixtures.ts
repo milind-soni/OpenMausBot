@@ -38,9 +38,9 @@ function codexTurn(id: number, names: string[]) {
   return [
     send({ method: "turn/start", id, params: { threadId: "s" } }),
     receive({ id, result: { turn: { id: turnId } } }),
-    ...names.map(tool => receive({ method: "item/started", params: {
-      threadId: "s", turnId, item: { type: "mcpToolCall", server: fixture, tool },
-    } })),
+    ...names.flatMap(tool => ["item/started", "item/completed"].map(method => receive({ method, params: {
+      threadId: "s", turnId, item: { type: "mcpToolCall", id: turnId + tool, server: fixture, tool },
+    } }))),
     receive({ method: "turn/completed", params: { threadId: "s", turn: { id: turnId, status: "completed" } } }),
   ];
 }
@@ -87,7 +87,7 @@ export const captures = {
     send({ method: "session/prompt", id: 4, params: { sessionId: "s" } }),
     receive({ method: "_x.ai/mcp/tools_changed", params: { sessionId: "s" } }),
     ...tools.map(name => receive({ method: "session/update", params: {
-      sessionId: "s", update: { sessionUpdate: "tool_call", rawInput: { tool_name: fixture + "__" + name } },
+      sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: name, status: "completed", rawInput: { tool_name: fixture + "__" + name } },
     } })),
     receive({ id: 4, result: { stopReason: "end_turn" } }),
   ], receipts, { eagerMcpServers: [fixture] }),

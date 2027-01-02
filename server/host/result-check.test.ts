@@ -79,3 +79,9 @@ describe("tool result receipts", () => {
     }
   });
 });
+
+it("does not treat a failed provider call as partially or fully verified", () => {
+  for (const resultReceipt of ["partial", "verified"] as const) {
+    expect(toolReceipt({ name: "verify", ok: false, resultReceipt })).toBe("failed");
+  }
+});

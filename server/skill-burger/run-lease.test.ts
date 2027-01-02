@@ -444,6 +444,28 @@ describe("publishIfAbsent", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it.each(["checkpoint", "saveNext"] as const)("fences recovery during a slow %s write", operation => {
+    const dir = makeDir("burger-running-writer-");
+    const id = randomUUID();
+    let at = Date.now();
+    const first = createRunStates(dir, () => at);
+    const second = createRunStates(dir, () => at, { pid: 200, isAlive: () => true });
+    const saved = sampleState(id, at);
+    const lease = first.saveClaimed(saved);
+    const updated = { ...saved, name: "after-write" };
+    let raced = false;
+    lease[operation]({ ...updated, toJSON() {
+      raced = true;
+      at += DEFAULT_LEASE_TTL_MS + 1;
+      expect(second.take(id, saved.botId)).toBeNull();
+      return updated;
+    } } as RunState);
+    expect(raced).toBe(true);
+    lease.release();
+    expect(second.take(id, saved.botId)?.name).toBe("after-write");
+    expect(second.take(id, saved.botId)).toBeNull();
+  });
+
   it("restores the original stale lease when recovery fails with a transient error", () => {
     const dir = makeDir("burger-transient-read-");
     const id = randomUUID();
