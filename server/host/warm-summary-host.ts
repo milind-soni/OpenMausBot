@@ -5,6 +5,8 @@
 //   it reads the warm cache and the conversation keeps its tool list. The conversation then moves to the fork, and its
 //   last two exchanges count as not yet seen by it, so the next turn carries them word for word on OpenMausBot's existing
 //   "not seen yet" path, which is saved with the conversation and survives a restart.
+// - Codex (`compactSession`): its own `thread/compact/start` on the kept app-server, in place. With no `context.compactAt`
+//   it shares Claude Code's trigger; the conversation stays on the same thread and the next turn resumes it as before.
 // - Every other engine: OpenMausBot's own fold (the last two exchanges kept, the rest summarized), run now rather than at
 //   the next turn's start, once the conversation is close to where that turn would fold it.
 //
@@ -62,12 +64,19 @@ export interface WarmSummaryHostDeps {
   /** How many background engine jobs run at once, across bots (job-slots.ts). */
   slots?: JobSlots;
   store: Pick<Store, "taskByThread" | "botByThread" | "groupByThread" | "activePath" | "appendMessage" | "setResumeCursor" | "setHandedMessages" | "patchTask">;
-  instance(instanceId: string): { adapter: { cacheKeepWarm?: { compact?: CompactFn; hold(threadId: string, until: number | null): boolean };
-    compactSession?(threadId: string, options: { botId?: string; session: string; model?: string | null; selectionNow?: EngineCompactCheck["selectionNow"]; signal?: AbortSignal }): Promise<EngineCompactResult> } } | null | undefined;
+  instance(instanceId: string): { driverKind?: string; adapter: { cacheKeepWarm?: { compact?: CompactFn; hold(threadId: string, until: number | null): boolean };
+    compactSession?(threadId: string, options: { botId?: string; session: string; model?: string | null; selectionNow?: EngineCompactCheck["selectionNow"]; signal?: AbortSignal }): Promise<EngineCompactResult>;
+    holdSession?(threadId: string, until: number | null): void } } | null | undefined;
   /** Off with `context.autoCompact: false` or OMB_WARM_SUMMARY=0. */
   enabled(): boolean;
-  /** Where the engine summarizes by itself, in tokens (Claude Code's --autocompact); undefined when OpenMausBot set none. */
+  /** Where the engine summarizes by itself, in tokens (Claude Code's --autocompact, Codex at 90% of its window). */
   nativeCompactAt(target: WarmSummaryTarget): number | undefined;
+  /** The person set `context.compactAt`: an engine that compacts in place leaves compacting to the fold. */
+  compactAtSet(): boolean;
+  /** The engine instance and model the conversation's next turn would run on now. */
+  currentSelection(target: WarmSummaryTarget): { instanceId: string; model: string | null } | undefined;
+  /** Whether the conversation's next turn would carry on `session`. */
+  resumes(target: WarmSummaryTarget, session: string): boolean;
   /** A turn is running or being set up in this conversation, or the bot is busy elsewhere. */
   busy(botId: string, threadId: string): boolean;
   memoryShort(): boolean;
@@ -149,24 +158,42 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     return { ok: true };
   };
 
-  const compactInPlace = async (target: WarmSummaryTarget, session: string, check: EngineCompactCheck, signal: AbortSignal): Promise<EngineCompactOutcome> => {
+  const compactInPlace = async (target: WarmSummaryTarget, session: string, check: EngineCompactCheck, signal: AbortSignal, action = "compact now"):
+    Promise<{ outcome: EngineCompactOutcome; reason?: string }> => {
     const { threadId, botId, instanceId } = target;
     const result = await deps.instance(instanceId)!.adapter.compactSession!(threadId, { botId, session, model: check.model, selectionNow: check.selectionNow, signal });
     if (!result.ok) {
-      deps.log?.(`compact now ${threadId}: not by the engine (${result.reason})`);
-      return "skipped";
+      deps.log?.(`${action} ${threadId}: not by the engine (${result.reason})`);
+      return { outcome: "skipped", reason: result.reason };
     }
     deps.bookEngineCompact(target, { ...result, model: result.model ?? check.model });
     const now = check.selectionNow();
     if (store.taskByThread(botId, threadId)?.resumeCursors[instanceId] !== session || !check.current() || signal.aborted || now?.instanceId !== instanceId || now.model !== check.model || !check.resumes(session)) {
-      deps.log?.(`compact now ${threadId}: the engine compacted, but the conversation moved on meanwhile`);
-      return "stale";
+      deps.log?.(`${action} ${threadId}: the engine compacted, but the conversation moved on meanwhile`);
+      return { outcome: "stale", reason: "the conversation moved on while compacting" };
     }
     const task = store.taskByThread(botId, threadId);
     store.patchTask(botId, threadId, { lastContextModel: undefined, ...(task?.usage ? { usage: { ...task.usage, context: undefined } } : {}) });
     store.appendMessage(threadId, { role: "bot", kind: "compaction", engineCompaction: true });
-    deps.log?.(`compact now ${threadId}: compacted in place by the engine`);
-    return "done";
+    deps.log?.(`${action} ${threadId}: compacted in place by the engine`);
+    return { outcome: "done" };
+  };
+
+  const compactCodexWhenIdle = async (target: WarmSummaryTarget, control: { signal: AbortSignal }): Promise<WarmSummaryOutcome> => {
+    if (!deps.enabled() || deps.compactAtSet()) return { ok: false, reason: "automatic compaction is off", nothingToDo: true };
+    const { threadId, botId, instanceId } = target;
+    const session = store.taskByThread(botId, threadId)?.resumeCursors[instanceId];
+    if (typeof session !== "string") return { ok: false, reason: "the conversation has no session to compact", nothingToDo: true };
+    const selection = deps.currentSelection(target);
+    if (!selection || selection.instanceId !== instanceId || !selection.model) return { ok: false, reason: "the conversation no longer uses this session", nothingToDo: true };
+    if (!deps.resumes(target, session)) return { ok: false, reason: "the next turn would not carry on this session", nothingToDo: true };
+    if (!deps.instance(instanceId)?.adapter.compactSession) return { ok: false, reason: "this engine cannot compact in place", nothingToDo: true };
+    const check: EngineCompactCheck = { model: selection.model, compactAtSet: false, resumes: (candidate) => deps.resumes(target, candidate),
+      selectionNow: () => deps.currentSelection(target), current: () => !deps.busy(botId, threadId) };
+    const result = await compactInPlace(target, session, check, control.signal, "idle compaction");
+    if (result.outcome === "done") return { ok: true };
+    if (result.outcome === "stale") return { ok: false, reason: result.reason ?? "the conversation moved on while compacting", nothingToDo: true };
+    return { ok: false, reason: result.reason ?? "the engine did not compact the conversation" };
   };
 
   const warm = createWarmSummary({
@@ -177,6 +204,13 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
       if (!deps.enabled() || store.groupByThread(target.threadId) || !store.taskByThread(target.botId, target.threadId)) return null;
       const instance = deps.instance(target.instanceId);
       if (!instance) return null;
+      if (instance.driverKind === "codex" && instance.adapter.compactSession && !deps.compactAtSet()) {
+        const at = deps.nativeCompactAt(target);
+        if (at === undefined || contextTokens === undefined || contextTokens < Math.min(WARM_SUMMARY_MIN_TOKENS, at / 2)) return null;
+        const session = store.taskByThread(target.botId, target.threadId)?.resumeCursors[target.instanceId];
+        if (typeof session !== "string") return null;
+        return { way: "codex-idle", soon: false, keepSession: true };
+      }
       if (!instance.adapter.cacheKeepWarm?.compact) return { way: "harness", soon: false };
       const at = deps.nativeCompactAt(target);
       if (at === undefined || contextTokens === undefined || contextTokens < Math.min(WARM_SUMMARY_MIN_TOKENS, at / 2)) return null;
@@ -206,10 +240,12 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
         const stale = waited && !control.awaited() ? control.stale() : null;
         if (stale) return { ok: false, reason: `${stale.reason} (after waiting for a free slot)`, retry: stale.retry };
         if (plan.way === "native") return native(target, control);
+        if (plan.way === "codex-idle") return compactCodexWhenIdle(target, control);
         return await deps.fold(target, control.signal) ? { ok: true } : { ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true };
       }, { signal: control.signal, urgent: control.awaited, onWait: () => { waited = true; } });
     },
     waiting: ({ threadId }) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: COMPACTION_STARTED_LINE, ok: true } }); },
+    holdSession: ({ threadId, instanceId }, until) => { deps.instance(instanceId)?.adapter.holdSession?.(threadId, until); },
     log: deps.log,
   });
 
@@ -230,7 +266,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
           deps.log?.(`compact now ${target.threadId}: not by the engine (context.compactAt is set, so the fold compacts)`);
           return "skipped";
         }
-        return compactInPlace(target, session, check, signal);
+        return (await compactInPlace(target, session, check, signal)).outcome;
       }
       const outcome = await native(target, { signal, awaited: () => true }, true);
       if (!outcome.ok) deps.log?.(`compact now ${target.threadId}: not by the engine (${outcome.reason})`);
