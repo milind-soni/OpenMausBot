@@ -1,11 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { AcpToolTracker, acpToolDetailFields, acpToolEndEvents } from "./tool-items.ts";
+import { ToolCallDetails } from "./tool-call-details.ts";
 
 const shot = { status: "completed", content: [{ type: "image", data: "aW1n", mimeType: "image/png" }] };
 const mounted = new Set(["computer", "browser", "agents"]);
 const images = (events: ReturnType<typeof acpToolEndEvents>) => events.filter((e) => e.itemType === "assistant_image");
 
 describe("acpToolEndEvents", () => {
+  it.each(["content", "rawOutput"])("retains earlier %s on a status-only completion", field => {
+    const calls = new ToolCallDetails();
+    const block = { type: "content", content: { type: "text", text: '{"result":"verified"}' } };
+    calls.record({ toolCallId: "verify", [field]: field === "content" ? [block] : { result: "verified" } });
+    const update = { toolCallId: "verify", status: "completed" };
+    const events = acpToolEndEvents({ ...update, ...calls.merged(update) }, "verify", new Set(), { ids: new Set(), servers: mounted });
+    expect(events[0]).toMatchObject({ resultReceipt: "verified" });
+    expect(acpToolEndEvents({ status: "completed", content: [block, block] }, "double", new Set(), { ids: new Set(), servers: mounted })[0]).not.toHaveProperty("resultReceipt");
+  });
   it("lands a custom tool's image, and a same-named server OpenMausBot did not mount", () => {
     expect(images(acpToolEndEvents({ ...shot, title: "mcp__omarchy-bridge__screenshot" }, "a", new Set(), { ids: new Set(), servers: mounted }))).toHaveLength(1);
     expect(images(acpToolEndEvents({ ...shot, title: "mcp__computer__screenshot" }, "a", new Set(), { ids: new Set(), servers: new Set() }))).toHaveLength(1);

@@ -186,7 +186,7 @@ export function museToolOutput(item: MuseItem) {
   const text = item.visibleOutput ?? item.result?.summary ?? item.text ?? item.summary?.join("\n") ?? item.fallbackText ?? "";
   const output = [item.status !== "completed" ? item.failureReason || `Muse reported ${item.status}.` : "", text]
     .filter(Boolean).join("\n");
-  const resultReceipt = toolResult(text);
+  const resultReceipt = toolResult(ok ? text : { exitCode: item.exitCode || 1, output: text });
   return { ok, ...(output ? { output: redactSecretsInText(output).slice(0, MAX_TOOL_OUTPUT) } : {}), ...(resultReceipt ? { resultReceipt } : {}) };
 }
 

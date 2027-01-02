@@ -366,13 +366,17 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             return;
           }
           case "tool_execution_end": {
+            const result = evt.result as { details?: { resultReceipt?: unknown } } | undefined;
+            const resultReceipt = (["verified", "failed", "blocked", "pending", "uncertain", "partial"] as const).find(value => value === result?.details?.resultReceipt);
             emit({
               ...base(threadId, turnId),
               type: "item.completed",
               itemType: "tool",
               itemId: evt.toolCallId,
               ok: !evt.isError,
-              ...toolResultPreview(evt.result),
+              ...(result?.details && Object.hasOwn(result.details, "resultReceipt")
+                ? { output: toolDetailPreview({ result: evt.result }), ...(resultReceipt ? { resultReceipt } : {}) }
+                : toolResultPreview(evt.result)),
             });
             return;
           }
