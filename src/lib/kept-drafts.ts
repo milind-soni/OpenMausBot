@@ -18,7 +18,7 @@ export type EditPart = "mail" | "block" | "message" | "reply";
 export interface DraftSpot { threadId: string; id: string; part: AnswerPart | EditPart }
 
 export const MAX_KEPT_DRAFTS = 200;
-const kept = new Map<string, DraftSpot & { value: unknown }>();
+const kept = new Map<string, DraftSpot & { value: unknown; refusal?: string }>();
 const onTheirWay = new Map<string, DraftSpot & { send: symbol }>();
 type OnRefused = (value: unknown, reason: string | undefined) => void;
 const waiting = new Map<string, Set<OnRefused>>();
@@ -26,11 +26,16 @@ const keyOf = ({ threadId, id, part }: DraftSpot) => JSON.stringify([threadId, i
 
 export const keptDraft = (spot: DraftSpot): unknown => kept.get(keyOf(spot))?.value;
 
-export function keepDraft(spot: DraftSpot, value: unknown): void {
+/** Why the last text sent from that spot was refused, until the next one is sent. */
+export const keptRefusal = (spot: DraftSpot): string | undefined => kept.get(keyOf(spot))?.refusal;
+
+export const keepDraft = (spot: DraftSpot, value: unknown): void => keep(spot, value, keptRefusal(spot));
+
+function keep(spot: DraftSpot, value: unknown, refusal: string | undefined): void {
   const key = keyOf(spot);
   kept.delete(key);
-  if (value === undefined) return;
-  kept.set(key, { ...spot, value });
+  if (value === undefined && refusal === undefined) return;
+  kept.set(key, { ...spot, value, refusal });
   if (kept.size > MAX_KEPT_DRAFTS) kept.delete(kept.keys().next().value!);
 }
 
@@ -49,7 +54,8 @@ export function sendDraft(spot: DraftSpot, value: unknown): (reason?: string) =>
   return (reason) => {
     if (onTheirWay.get(key)?.send !== send) return false;
     const newer = kept.has(key);
-    if (!newer) keepDraft(spot, value);
+    if (!newer) keep(spot, value, reason);
+    else if (reason) keep(spot, keptDraft(spot), reason);
     for (const listener of waiting.get(key) ?? []) listener(newer ? undefined : value, reason);
     return !newer;
   };

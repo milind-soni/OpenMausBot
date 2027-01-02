@@ -5,7 +5,7 @@ import { holdsCredential } from "../../../shared/redact";
 import { useKeepDraft } from "@/hooks/use-keep-draft";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
-import { keptDraft, onSendRefused, sendDraft, type DraftSpot } from "@/lib/kept-drafts";
+import { keptDraft, keptRefusal, onSendRefused, sendDraft, type DraftSpot } from "@/lib/kept-drafts";
 import { isTechnicalError } from "@/lib/plain-error";
 import { ApiError } from "@/state/api";
 import type { Bot } from "@/state/store";
@@ -87,7 +87,7 @@ function ReplyAnswer(props: AnswerProps) {
   const keepable = reply && !holdsCredential(reply) ? reply : undefined;
   useKeepDraft(threadId ?? undefined, row.id, "reply", keepable);
   const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(() => (spot && keptRefusal(spot)) ?? null);
   useEffect(() => threadId ? onSendRefused({ threadId, id: row.id, part: "reply" }, (text, reason) => {
     setReply((now) => now || ((text as string | undefined) ?? ""));
     setFailed(reason ?? null);
