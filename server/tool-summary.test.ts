@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { HELD_SECRET_MASK } from "./redact.ts";
 import { expectLinearGrowth } from "./testing/growth.ts";
-import { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview, toolTitleSummary } from "./tool-summary.ts";
+import { COMMAND_SUMMARY_MAX, DISPLAY_SUMMARY_MAX, TOOL_TITLE_MAX, askInputSummary, commandSummary, previewIsPartial, toolDetailPreview, toolDisplaySummary, toolTitleSummary } from "./tool-summary.ts";
 
 describe("toolDetailPreview", () => {
   it("keeps useful input and results while removing nested credentials and binary data", () => {
@@ -160,13 +160,28 @@ describe("previewIsPartial", () => {
     expect(commandSummary({ command: "x".repeat(260) })).toHaveLength(COMMAND_SUMMARY_MAX);
     expect(commandSummary({ CommandLine: "echo hi", Cwd: "/tmp" })).toBe("echo hi");
   });
+
+  it("only derives a command from a named shell tool", () => {
+    const input = { command: "read notes.md", toolSummary: "Inspect notes" };
+    expect(commandSummary(input, "Read")).toBeUndefined();
+    expect(commandSummary(input, "lookup_data")).toBeUndefined();
+    expect(commandSummary(input, "agents_trigger")).toBeUndefined();
+    expect(commandSummary(input, "sql_execute")).toBeUndefined();
+    expect(commandSummary(input, "computer_click")).toBeUndefined();
+    expect(commandSummary(input, "Bash")).toBe(input.command);
+    expect(commandSummary(input, "mcp__agents__vm_exec")).toBe(input.command);
+    expect(commandSummary(input, "agents_vm_exec")).toBe(input.command);
+    expect(commandSummary(input, "mcp_agents_vm_exec")).toBe(input.command);
+    expect(commandSummary(input, "computer_computer_exec")).toBe(input.command);
+    expect(commandSummary(input, "composio_composio_remote_bash_tool")).toBe(input.command);
+  });
 });
 
 describe("toolTitleSummary", () => {
   it("prefers a redacted command summary capped at TOOL_TITLE_MAX", () => {
-    expect(toolTitleSummary("shell", { CommandLine: "echo ok" })).toBe("echo ok");
+    expect(toolTitleSummary("shell", commandSummary({ CommandLine: "echo ok" }))).toBe("echo ok");
     const token = "ghp_" + "a".repeat(36);
-    const long = toolTitleSummary("shell", { command: "x".repeat(72) + " " + token });
+    const long = toolTitleSummary("shell", commandSummary({ command: "x".repeat(72) + " " + token }));
     expect(long).not.toContain("ghp_");
     expect(long.length).toBeLessThanOrEqual(TOOL_TITLE_MAX);
   });
@@ -191,5 +206,55 @@ describe("a command with a long run of spaces", () => {
 
   it("joins lines and keeps spaces that hold no line break", () => {
     expect(commandSummary({ command: "a  b \t\r\n\n  c\td  \n" })).toBe("a  b c\td");
+  });
+});
+
+describe("toolDisplaySummary", () => {
+  it("lifts toolSummary from args, arguments, rawInput, rawInput.tool_input, and top-level payloads", () => {
+    expect(toolDisplaySummary({ args: { toolSummary: "Fixture alpha lookup" } })).toBe("Fixture alpha lookup");
+    expect(toolDisplaySummary({ arguments: { toolSummary: "Codex MCP lookup" } })).toBe("Codex MCP lookup");
+    expect(toolDisplaySummary({ arguments: { tool: "lookup", arguments: { toolSummary: "Directory wrapped lookup" } } })).toBe("Directory wrapped lookup");
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "Check hello.txt for sentinel" } })).toBe("Check hello.txt for sentinel");
+    expect(toolDisplaySummary({ rawInput: { tool_name: "probe_fixture__probe_lookup", tool_input: { key: "alpha", toolSummary: "Grok wrapped lookup" } } })).toBe("Grok wrapped lookup");
+    expect(toolDisplaySummary({ rawInput: { providerIdentifier: "speedread", toolName: "read", args: { toolSummary: "Grok Build MCP read" } } })).toBe("Grok Build MCP read");
+    expect(toolDisplaySummary({ toolSummary: "Top level summary" })).toBe("Top level summary");
+  });
+
+  it("normalizes to one whitespace-collapsed line, bounds length, and ignores blank or non-string values", () => {
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "  Inspect\n\t the\r\n  schema\u0000now  " } })).toBe("Inspect the schema now");
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "x".repeat(260) } })).toHaveLength(DISPLAY_SUMMARY_MAX);
+    expect(toolDisplaySummary({ rawInput: { toolSummary: "   \n\t  " } })).toBeUndefined();
+    expect(toolDisplaySummary({ rawInput: { toolSummary: 42 } })).toBeUndefined();
+    expect(toolDisplaySummary({ rawInput: { command: "ls -la" } })).toBeUndefined();
+    expect(toolDisplaySummary(null)).toBeUndefined();
+  });
+
+  it("redacts secrets before truncating so a secret straddling the cap never leaks", () => {
+    const token = `ghp_${"a".repeat(36)}`;
+    const summary = toolDisplaySummary({ rawInput: { toolSummary: `${"x".repeat(185)} fetch ${token} done` } })!;
+    expect(summary).not.toContain("ghp_");
+    expect(summary).not.toContain(token);
+    expect(summary.length).toBeLessThanOrEqual(DISPLAY_SUMMARY_MAX);
+    const bearer = toolDisplaySummary({ args: { toolSummary: "Call API with Authorization: Bearer secret-bearer-token-123456" } })!;
+    expect(bearer).not.toContain("secret-bearer-token-123456");
+  });
+
+  it("applies an optional turn scrubber before capping and preserves complete UTF-16 surrogate pairs", () => {
+    const customSecret = "turn-only-secret-xyz987";
+    const scrubbed = toolDisplaySummary(
+      { args: { toolSummary: `${"x".repeat(188)} use ${customSecret} tail` } },
+      (text) => text.replaceAll(customSecret, HELD_SECRET_MASK),
+    )!;
+    expect(scrubbed).not.toContain("turn-only-secret");
+    expect(scrubbed).toContain(HELD_SECRET_MASK);
+    expect(scrubbed.length).toBeLessThanOrEqual(DISPLAY_SUMMARY_MAX);
+
+    const splitBoundary = toolDisplaySummary({ rawInput: { toolSummary: `${"x".repeat(199)}🔎 inspect` } })!;
+    expect(splitBoundary).toBe("x".repeat(199));
+    expect(Buffer.from(splitBoundary, "utf8").toString("utf8")).toBe(splitBoundary);
+
+    const fitsEmoji = toolDisplaySummary({ rawInput: { toolSummary: `${"x".repeat(198)}🔎 inspect` } })!;
+    expect(fitsEmoji).toBe(`${"x".repeat(198)}🔎`);
+    expect(Buffer.from(fitsEmoji, "utf8").toString("utf8")).toBe(fitsEmoji);
   });
 });

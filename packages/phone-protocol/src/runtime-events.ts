@@ -139,6 +139,9 @@ export type RuntimeEvent = RuntimeEventBase &
          * 200 characters, for the chip and the Verify card. Absent for calls
          * that run no command (a Read, a fetch). */
         summary?: string;
+        /** Human-readable display summary supplied by the harness (e.g. `toolSummary`),
+         * on one redacted line of at most 200 characters. Distinct from command-only `summary`. */
+        displaySummary?: string;
         /** Bounded, redacted display preview; never raw tool arguments. */
         input?: string;
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
@@ -154,6 +157,9 @@ export type RuntimeEvent = RuntimeEventBase &
         /** The shell command the call runs, on one redacted line of at most
          * 200 characters, when a tool call update refines the call. */
         summary?: string;
+        /** Human-readable display summary supplied by the harness, on one redacted
+         * line of at most 200 characters, when a tool call update refines the call. */
+        displaySummary?: string;
         /** Bounded, redacted display preview; never raw tool arguments. */
         input?: string;
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */

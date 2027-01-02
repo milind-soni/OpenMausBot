@@ -56,6 +56,20 @@ describe("ToolActivity in Simple mode", () => {
   it("names a Composio slug by its action", () => {
     expect(render({ name: "GITHUB_GET_A_COMMIT", ok: true })).toContain("Get a commit · Completed");
   });
+
+  it("renders displaySummary on non-shell tools without calling them Run a command, keeping the wire name in details", () => {
+    const html = render({ name: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup", ok: true, input: '{"key":"alpha"}' });
+    expect(html).toContain("Fixture alpha lookup · Completed · Tool details");
+    expect(html).not.toContain("Run a command");
+    expect(html).toMatch(/data-testid="tool-name">mcp__probe_fixture__probe_lookup</);
+  });
+});
+
+it.each(["lookup_data", "query_data", "Read"])("shows the display summary for mixed-field %s rows in both modes", (name) => {
+  const tool = { name, summary: name === "Read" ? "read notes.md" : "lookup", displaySummary: "Find alpha", ok: true };
+  expect(render(tool)).toContain("Find alpha · Completed · Tool details");
+  mode.advanced = true;
+  expect(render(tool)).toContain(`${name} — Find alpha · Completed · Tool details`);
 });
 
 describe("ToolActivity in Advanced mode", () => {
@@ -66,6 +80,28 @@ describe("ToolActivity in Advanced mode", () => {
     expect(html).toMatch(/truncate leading-5 font-mono">Bash<\/span>/);
     expect(html).toContain('title="pnpm test"');
     expect(html).not.toContain('data-testid="tool-name"');
+  });
+
+  it("shows the tool name alongside displaySummary for non-shell tools", () => {
+    mode.advanced = true;
+    const html = render({ name: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup", ok: true, input: '{"key":"alpha"}' });
+    expect(html).toContain("mcp__probe_fixture__probe_lookup — Fixture alpha lookup · Completed · Tool details");
+    expect(html).toContain('title="Fixture alpha lookup"');
+    expect(html).not.toContain("Run a command");
+
+    const both = render({ name: "custom_lookup", summary: "lookup alpha", displaySummary: "Find alpha", ok: true });
+    expect(both).toContain("custom_lookup — Find alpha · Completed · Tool details");
+    expect(both).toContain('title="Find alpha"');
+    expect(both).not.toContain('title="lookup alpha"');
+
+    const fallback = render({ name: "custom_lookup", summary: "lookup alpha", ok: true });
+    expect(fallback).toContain("custom_lookup · Completed · Tool details");
+    expect(fallback).toContain('title="lookup alpha"');
+
+    const shell = render({ name: "Bash", summary: "pnpm test", displaySummary: "Run tests", ok: true });
+    expect(shell).toContain("Bash · Completed · Tool details");
+    expect(shell).toContain('title="pnpm test"');
+    expect(shell).not.toContain('title="Run tests"');
   });
 });
 

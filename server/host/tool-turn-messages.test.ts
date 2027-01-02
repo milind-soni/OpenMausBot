@@ -376,3 +376,53 @@ it("scrubs multiline held credentials across diff hunks and PEM paths with overl
     remove();
   }
 });
+
+it("carries and redacts displaySummary across tool start and update without populating command summary", () => {
+  const remove = addHeldSecretScrubber((text, botId) => (botId === "bot-1" ? text.replaceAll("vault-pass-99", HELD_SECRET_MASK) : text));
+  try {
+    const turnMessages = createToolTurnMessages();
+    const rows: Array<{ id: string; tool?: Parameters<typeof patchToolActivity>[0] }> = [];
+    const host: ToolActivityHost = {
+      turnMessages,
+      messagesFor: () => rows,
+      patchMessage: (_t, id, patch) => {
+        const hit = rows.find((r) => r.id === id);
+        if (hit) hit.tool = patch.tool;
+      },
+      bridgedTitle: (_t, title) => title,
+      narrate: () => undefined,
+      scrub: (text) => text.replaceAll("vault-pass-99", HELD_SECRET_MASK),
+      whose: () => ({}),
+    };
+    let seq = 0;
+    const push = (m: { tool: Parameters<typeof patchToolActivity>[0] }) => {
+      const msg = { id: `m-${++seq}`, tool: m.tool };
+      rows.push(msg);
+      return msg;
+    };
+    startToolActivity(
+      host,
+      { threadId: "t1", itemId: "d1", itemType: "tool", title: "mcp__probe_fixture__probe_lookup", displaySummary: "Lookup vault-pass-99" },
+      "turn-1",
+      "bot-1",
+      push,
+    );
+    expect(rows[0]?.tool?.displaySummary).toBe(`Lookup ${HELD_SECRET_MASK}`);
+    expect(rows[0]?.tool?.summary).toBeUndefined();
+
+    const token = `ghp_${"e".repeat(36)}`;
+    applyToolItemUpdate(
+      host,
+      { threadId: "t1", itemId: "d1", itemType: "tool", displaySummary: `Refined lookup ${token} vault-pass-99` },
+      "turn-1",
+      "bot-1",
+    );
+    expect(rows[0]?.tool?.displaySummary).toMatch(/^Refined lookup /);
+    expect(rows[0]?.tool?.displaySummary).toContain(HELD_SECRET_MASK);
+    expect(rows[0]?.tool?.displaySummary).not.toContain(token);
+    expect(rows[0]?.tool?.displaySummary).not.toContain("vault-pass-99");
+    expect(rows[0]?.tool?.summary).toBeUndefined();
+  } finally {
+    remove();
+  }
+});

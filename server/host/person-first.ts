@@ -75,7 +75,7 @@ export function readNote(label: string, ms: number): string {
 
 function toolLabel(event: Extract<RuntimeEvent, { type: "item.started" }>): string {
   const title = (event.title ?? "tool").trim() || "tool";
-  const summary = event.summary?.replace(/\s+/g, " ").trim();
+  const summary = (event.summary ?? event.displaySummary)?.replace(/\s+/g, " ").trim();
   return summary ? `${title}: ${summary}` : title;
 }
 

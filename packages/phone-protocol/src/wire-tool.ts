@@ -23,7 +23,10 @@ export type ToolResultReceipt = "verified" | "failed" | "blocked" | "pending" | 
 
 /** An activity chip serialized beside a transcript line. */
 export interface WireTool extends ServerToolText {
-  name: string; ok?: boolean; spoken?: string; setup?: boolean; terminal?: boolean; summary?: string; input?: string; output?: string;
+  name: string; ok?: boolean; spoken?: string; setup?: boolean; terminal?: boolean; summary?: string;
+  /** Human-readable display summary supplied by the harness, redacted and bounded. Distinct from command-only `summary`. */
+  displaySummary?: string;
+  input?: string; output?: string;
   /** Bounded pre-edit unified diff for file-editing tool calls. */
   diff?: WireToolDiff;
   resultReceipt?: ToolResultReceipt;

@@ -33,6 +33,34 @@ describe("toolStepLabel", () => {
 
   it("names a command-titled chip as a command, not by its command line", () => {
     expect(toolStepLabel({ name: "ls -la /Users/sam/project", summary: "ls -la /Users/sam/project" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "echo ok", summary: "echo ok", displaySummary: "Run echo ok" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "Bash", summary: "pnpm test", displaySummary: "Run tests" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "PowerShell", summary: "Get-ChildItem" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "powershell", summary: "Get-ChildItem -Force" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "local_shell", summary: "pnpm typecheck" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "run_shell_command", summary: "git status" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "exec_command", summary: "ls -la" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "mcp__agents__vm_exec", summary: "uname -a" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "agents_vm_exec", summary: "pwd" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "mcp_agents_vm_exec", summary: "pwd" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "computer_computer_exec", summary: "pwd" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "userShell", summary: "pwd" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "echo vault-pass-99", summary: "echo ••••••" })).toBe("Run a command");
+  });
+
+  it("renders displaySummary for non-shell tools and never collapses non-shell tools to Run a command", () => {
+    const long = "echo " + "x".repeat(240);
+    expect(toolStepLabel({ name: long.slice(0, 80), summary: long.slice(0, 200) })).toBe("Run a command");
+    expect(toolStepLabel({ name: long, summary: long.slice(0, 200) })).toBe("Run a command");
+    expect(toolStepLabel({ name: "lookup_data", summary: "lookup", displaySummary: "Find alpha" })).toBe("Find alpha");
+    expect(toolStepLabel({ name: "grep notes", summary: "KEY=«redacted 38 chars» grep notes" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "Read notes", summary: "please Read notes", displaySummary: "Inspect notes" })).toBe("Inspect notes");
+    expect(toolStepLabel({ name: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup" })).toBe("Fixture alpha lookup");
+    expect(toolStepLabel({ name: "Run mcp_probe_fixture_probe_lookup", displaySummary: "Fixture alpha lookup" })).toBe("Fixture alpha lookup");
+    expect(toolStepLabel({ name: "mcp__speedread__read", displaySummary: "Inspect the interface", whose: { person: "Ada", app: "Repo" } })).toBe("Inspect the interface · using Ada's Repo");
+    expect(toolStepLabel({ name: "mcp__speedread__read", summary: "Inspect the interface" })).toBe("Read a file");
+    expect(toolStepLabel({ name: "Read", summary: "read notes.md" })).toBe("Read a file");
+    expect(toolStepLabel({ name: "mcp__agents__mcp_server", label: "Removed MCP server linear", displaySummary: "Remove linear" })).toBe("Removed MCP server linear");
   });
 
   it("says whose own account a step used, after what it did", () => {

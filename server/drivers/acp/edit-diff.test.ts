@@ -1906,8 +1906,7 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
 
     const tracker = new AcpToolTracker();
     const internal = tracker as unknown as {
-      shown: Map<string, unknown>;
-      statuses: Map<string, string>;
+      shown: Map<string, { details: unknown; status: string; kind?: string }>;
       diskReadAttempted: Set<string>;
     };
     const ended = new Set<string>();
@@ -1925,7 +1924,6 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
     );
     expect(terminalCompleted.diff?.path).toBe("cleanup.ts");
     expect(internal.shown.has("term-start-ok")).toBe(false);
-    expect(internal.statuses.has("term-start-ok")).toBe(false);
     expect(internal.diskReadAttempted.has("term-start-ok")).toBe(false);
 
     tracker.start(
@@ -1939,10 +1937,9 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
       root,
     );
     expect(internal.shown.has("term-start-fail")).toBe(false);
-    expect(internal.statuses.has("term-start-fail")).toBe(false);
     expect(internal.diskReadAttempted.has("term-start-fail")).toBe(false);
 
-    // Terminal update when unchanged (returns null) still clears all maps/sets.
+    // Terminal update when unchanged (returns null) still clears all tracked state.
     const s1 = tracker.start(
       "term-upd-unchanged",
       {
@@ -1953,15 +1950,17 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
       root,
     );
     expect(s1.diff?.patch).toContain("@@ -2,1 +2,1 @@");
-    expect(internal.shown.has("term-upd-unchanged")).toBe(true);
+    expect(internal.shown.get("term-upd-unchanged")?.status).toBe("pending");
     expect(internal.diskReadAttempted.has("term-upd-unchanged")).toBe(true);
+    expect(tracker.update("term-upd-unchanged", { title: "edit_file" }, ended, root, "in_progress")).toBeNull();
+    expect(internal.shown.get("term-upd-unchanged")?.status).toBe("in_progress");
     expect(tracker.update("term-upd-unchanged", { title: "edit_file" }, ended, root, "completed")).toBeNull();
     expect(internal.shown.has("term-upd-unchanged")).toBe(false);
-    expect(internal.statuses.has("term-upd-unchanged")).toBe(false);
     expect(internal.diskReadAttempted.has("term-upd-unchanged")).toBe(false);
 
-    // Terminal update when returning an item.updated event computes it first, then clears all maps/sets.
+    // Terminal update when returning an item.updated event computes it first, then clears all tracked state.
     tracker.start("term-upd-changed", { title: "edit_file", kind: "edit" }, root);
+    expect(internal.shown.get("term-upd-changed")?.status).toBe("pending");
     const updated = tracker.update(
       "term-upd-changed",
       {
@@ -1975,10 +1974,9 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
     );
     expect(updated?.diff?.patch).toContain("+THREE");
     expect(internal.shown.has("term-upd-changed")).toBe(false);
-    expect(internal.statuses.has("term-upd-changed")).toBe(false);
     expect(internal.diskReadAttempted.has("term-upd-changed")).toBe(false);
 
-    // Terminal failed update also clears all maps/sets.
+    // Terminal failed update also clears all tracked state.
     tracker.start(
       "term-upd-failed",
       {
@@ -1988,9 +1986,9 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
       },
       root,
     );
+    expect(internal.shown.get("term-upd-failed")?.status).toBe("pending");
     expect(tracker.update("term-upd-failed", { title: "edit_file" }, ended, root, "failed")).toBeNull();
     expect(internal.shown.has("term-upd-failed")).toBe(false);
-    expect(internal.statuses.has("term-upd-failed")).toBe(false);
     expect(internal.diskReadAttempted.has("term-upd-failed")).toBe(false);
 
     // ended.has(itemId) cleans up retained state.
@@ -2003,10 +2001,10 @@ describe("AcpToolTracker diff lifecycle and sticky capture", () => {
       },
       root,
     );
+    expect(internal.shown.get("ended-item")?.status).toBe("pending");
     ended.add("ended-item");
     expect(tracker.update("ended-item", { title: "edit_file" }, ended, root, "pending")).toBeNull();
     expect(internal.shown.has("ended-item")).toBe(false);
-    expect(internal.statuses.has("ended-item")).toBe(false);
     expect(internal.diskReadAttempted.has("ended-item")).toBe(false);
 
     // Re-calling start() clears stale diskReadAttempted so a fresh pre-edit disk read succeeds.

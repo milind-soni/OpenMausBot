@@ -24,4 +24,20 @@ describe("ToolCallDetails", () => {
     expect(details.merged({ toolCallId: "c1" })).toEqual({ title: "t1" });
     expect(details.merged({ toolCallId: "c256" })).toEqual({ title: "t256" });
   });
+
+  it("retains args, arguments, and toolSummary across follow-up updates that omit or null them", () => {
+    const details = new ToolCallDetails();
+    details.record({
+      toolCallId: "mcp-1",
+      title: "Run mcp_probe_fixture_probe_lookup",
+      args: { toolSummary: "Fixture alpha lookup" },
+      toolSummary: "Fixture alpha lookup",
+    }, true);
+    details.record({ toolCallId: "mcp-1", args: null, toolSummary: null, status: "in_progress" });
+    expect(details.merged({ toolCallId: "mcp-1" })).toEqual({
+      title: "Run mcp_probe_fixture_probe_lookup",
+      args: { toolSummary: "Fixture alpha lookup" },
+      toolSummary: "Fixture alpha lookup",
+    });
+  });
 });

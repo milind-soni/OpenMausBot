@@ -95,6 +95,23 @@ describe("Grok Build updates as ACP", () => {
     expect(started).toEqual({ sessionUpdate: "tool_call", toolCallId: "c1", title: "ls -la", kind: "execute", status: "in_progress", rawInput: { command: "ls -la", cwd: "/w" } });
   });
 
+  it("preserves toolSummary on started and partial tool updates even when rawInput omits large fields", () => {
+    const [started] = interactionUpdates({
+      type: "tool-call-started",
+      callId: "e-sum",
+      modelCallId: "m",
+      toolCall: call({ type: "edit", args: { path: "/a.ts", oldText: "a", newText: "b", toolSummary: "Update a.ts" } }),
+    });
+    expect(started).toMatchObject({ sessionUpdate: "tool_call", toolCallId: "e-sum", toolSummary: "Update a.ts" });
+    const [partial] = interactionUpdates({
+      type: "partial-tool-call",
+      callId: "e-sum",
+      modelCallId: "m",
+      toolCall: call({ type: "edit", args: { path: "/a.ts", oldText: "a", newText: "b", toolSummary: "Update a.ts" } }),
+    });
+    expect(partial).toMatchObject({ sessionUpdate: "tool_call_update", toolCallId: "e-sum", toolSummary: "Update a.ts" });
+  });
+
   it("turns the to-do list into a plan, dropping cancelled items", () => {
     const updates = interactionUpdates({ type: "tool-call-completed", callId: "c2", modelCallId: "m", toolCall: call({
       type: "updateTodos",

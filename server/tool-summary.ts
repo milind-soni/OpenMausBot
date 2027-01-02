@@ -1,5 +1,6 @@
 // Redacted before it is cut: a key sliced in half would slip past the shapes redaction knows.
 import { MAX_QUESTION_TEXT } from "../shared/ask-question.ts";
+import { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX, isShellToolName } from "../shared/tool-name.ts";
 import { HELD_SECRET_MASK, redactSecrets, redactSecretsInText } from "./redact.ts";
 import { toolResult } from "./tool-result-receipt.ts";
 
@@ -94,7 +95,8 @@ export function toolDetailPreview(value: unknown): string | undefined {
   return text.length > 6_000 ? `${text.slice(0, 6_000)}\n[… preview shortened]` : text;
 }
 
-export const COMMAND_SUMMARY_MAX = 200;
+export { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX };
+export const DISPLAY_SUMMARY_MAX = 200;
 const LIMIT = COMMAND_SUMMARY_MAX;
 
 const NOT_SHOWN = /\[(?:redacted|(?:binary|large) content omitted|additional (?:data|items|fields) omitted|… preview shortened)\]|«redacted \d+ chars»/;
@@ -115,17 +117,62 @@ const cut = (text: string, limit: number) => redactSecretsInText(text).trim().sl
  * is read once and not again from each of its spaces. */
 const oneLine = (text: string) => text.replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? " " : space));
 
-export const TOOL_TITLE_MAX = 80;
-
-export function commandSummary(input: unknown): string | undefined {
+export function commandSummary(input: unknown, toolName?: string): string | undefined {
+  if (toolName !== undefined && !isShellToolName(toolName)) return undefined;
   const fields = fieldsOf(input);
   const command = fields?.command ?? fields?.CommandLine;
   if (typeof command !== "string") return undefined;
   return cut(oneLine(command), LIMIT);
 }
 
-export function toolTitleSummary(title: unknown, rawInput?: unknown): string {
-  const summary = commandSummary(rawInput);
+function stringSummary(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function summaryInArgs(source: unknown): string | undefined {
+  const fields = fieldsOf(source);
+  if (!fields) return undefined;
+  return (
+    stringSummary(fields.toolSummary) ??
+    stringSummary(fieldsOf(fields.tool_input)?.toolSummary) ??
+    stringSummary(fieldsOf(fields.args)?.toolSummary) ??
+    stringSummary(fieldsOf(fields.arguments)?.toolSummary)
+  );
+}
+
+function cutCodeUnits(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  const last = text.charCodeAt(end - 1);
+  const next = text.charCodeAt(end);
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
+  return text.slice(0, end).trimEnd();
+}
+
+/** Extracts a harness-supplied `toolSummary` across observed wire locations (`args.toolSummary`,
+ * `arguments.toolSummary`, `rawInput.toolSummary`, `rawInput.tool_input.toolSummary`, or top-level
+ * `toolSummary`), redacting secrets before collapsing whitespace and bounding length. */
+export function toolDisplaySummary(source: unknown, scrub?: (text: string) => string): string | undefined {
+  const fields = fieldsOf(source);
+  if (!fields) return undefined;
+  const raw =
+    stringSummary(fields.toolSummary) ??
+    summaryInArgs(fields.args) ??
+    summaryInArgs(fields.arguments) ??
+    summaryInArgs(fields.rawInput) ??
+    stringSummary(fieldsOf(fields.tool_input)?.toolSummary);
+  if (!raw) return undefined;
+  const normalized = redactSecretsInText(scrub ? scrub(raw) : raw).replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim();
+  if (!normalized) return undefined;
+  return cutCodeUnits(normalized, DISPLAY_SUMMARY_MAX);
+}
+
+export function displaySummaryField(source: unknown): { displaySummary?: string } {
+  const displaySummary = toolDisplaySummary(source);
+  return displaySummary !== undefined ? { displaySummary } : {};
+}
+
+export function toolTitleSummary(title: unknown, summary?: string): string {
   if (summary) return summary.slice(0, TOOL_TITLE_MAX);
   if (title !== undefined && title !== null) {
     const clean = cut(oneLine(String(title)), TOOL_TITLE_MAX);

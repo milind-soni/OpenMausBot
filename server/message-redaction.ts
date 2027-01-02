@@ -22,7 +22,7 @@ export function redactBotAuthored<T extends Omit<WireMessage, "id" | "at"> & { a
   if (out.compaction) out.compaction = { ...out.compaction, summary: clean(out.compaction.summary) };
   if (out.tool) {
     out.tool = { ...out.tool };
-    for (const field of ["name", "summary", "input", "output", "label", "problem", "spoken"] as const) {
+    for (const field of ["name", "summary", "displaySummary", "input", "output", "label", "problem", "spoken"] as const) {
       if (typeof out.tool[field] === "string") out.tool[field] = clean(out.tool[field]);
     }
     if (out.tool.nameParams) out.tool.nameParams = cleanParams(out.tool.nameParams);

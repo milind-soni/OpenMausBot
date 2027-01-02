@@ -1072,6 +1072,14 @@ process.stdin.on("data", (chunk) => {
           finishTurn();
           break;
         }
+        if (mode === "mcp-tool-summary") {
+          out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
+          const summary = process.env.FAKE_CODEX_TOOL_SUMMARY ?? "Fixture alpha lookup";
+          notify("item/started", { item: { id: "mcp-sum-1", type: "mcpToolCall", server: "probe_fixture", tool: "probe_lookup", arguments: { key: "alpha", toolSummary: summary } } });
+          notify("item/completed", { item: { id: "mcp-sum-1", type: "mcpToolCall", server: "probe_fixture", tool: "probe_lookup", status: "completed", result: { ok: true } } });
+          finishTurn();
+          break;
+        }
         if (mode === "legacy-error") {
           out({ jsonrpc: "2.0", id: msg.id, result: { turn: { id: nativeTurnId } } });
           notify("error", { message: "stream disconnected before completion" });

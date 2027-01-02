@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { HELD_SECRET_MASK } from "./redact.ts";
 import { commandTarget, maskAssignments, STEP_TARGET_MAX, toolStep } from "./step-summary.ts";
 import { commandSummary, toolDetailPreview } from "./tool-summary.ts";
 
@@ -123,5 +124,23 @@ describe("toolStep", () => {
     expect(toolStep({ title: "mcp__agents__ask_bot", input: toolDetailPreview({ bot: "Kai" }) })).toBeUndefined();
     expect(toolStep({ title: "WebFetch", input: toolDetailPreview({ url: "file:///etc/passwd" }) })).toBeUndefined();
     expect(toolStep({ title: "WebSearch" })).toBeUndefined();
+  });
+
+  it("never classifies non-shell displaySummary or misplaced non-shell summary as a command", () => {
+    expect(toolStep({ title: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup", input: toolDetailPreview({ key: "alpha" }) })).toBeUndefined();
+    expect(toolStep({ title: "Read", displaySummary: "Inspect api.ts", input: toolDetailPreview({ path: "/work/api.ts" }) })).toEqual({ activity: "read", target: "api.ts" });
+    expect(toolStep({ title: "mcp__speedread__read", summary: "Inspect the interface" })).toBeUndefined();
+    expect(toolStep({ title: "Read", summary: "read notes.md", input: toolDetailPreview({ path: "/work/notes.md" }) })).toEqual({ activity: "read", target: "notes.md" });
+    expect(toolStep({ title: "echo ok", summary: "echo ok", displaySummary: "Run echo ok" })).toEqual({ activity: "command", target: "echo ok" });
+  });
+
+  it("classifies PowerShell, powershell, local_shell, and other driver shell tools as commands", () => {
+    expect(toolStep({ title: "PowerShell", summary: "Get-ChildItem" })).toEqual({ activity: "command", target: "Get-ChildItem" });
+    expect(toolStep({ title: "powershell", summary: "Get-ChildItem -Force" })).toEqual({ activity: "command", target: "Get-ChildItem", detail: "Get-ChildItem -Force" });
+    expect(toolStep({ title: "local_shell", summary: "pnpm typecheck" })).toEqual({ activity: "command", target: "pnpm typecheck" });
+    expect(toolStep({ title: "run_shell_command", summary: "git status --short" })).toEqual({ activity: "command", target: "git status", detail: "git status --short" });
+    expect(toolStep({ title: "exec_command", summary: "pnpm lint" })).toEqual({ activity: "command", target: "pnpm lint" });
+    expect(toolStep({ title: "userShell", summary: "pwd" })).toEqual({ activity: "command", target: "pwd" });
+    expect(toolStep({ title: "echo vault-pass-99", summary: `echo ${HELD_SECRET_MASK}` })).toEqual({ activity: "command", target: `echo ${HELD_SECRET_MASK}` });
   });
 });

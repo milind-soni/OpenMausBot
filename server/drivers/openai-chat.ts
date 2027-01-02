@@ -6,7 +6,7 @@ import { CustomHeaderError, customHeaderSecrets, maskCustomSecrets, resolveCusto
 import { ASK_USER_TOOL, ASK_USER_TOOL_DEFINITION, askQuestionSummary, parseAskQuestions, questionChoices } from "../../shared/ask-question.ts";
 import { allowsTool, parseToolScope } from "../../shared/tool-scope.ts";
 import { redactSecretsInText } from "../redact.ts";
-import { toolDetailPreview } from "../tool-summary.ts";
+import { toolDetailPreview, toolDisplaySummary } from "../tool-summary.ts";
 import { toolResult } from "../tool-result-receipt.ts";
 import { ChatToolSessionError, FIRST_TURN_START_GRACE_MS, UnlistedToolError, chatToolNotices, joinLateChatTools, mountChatTools, refitChatTools, toolLimitNotices, withHostFileTools, type ChatToolDefinition, type ChatToolSession, type ChatToolResult } from "./chat-mcp-tools.ts";
 import { taskModelLimited } from "../task-routing-limits.ts"; import { noteToolBudget } from "../tool-budgets.ts"; import { customAmong } from "./team-tools.ts"; import { connectsItself } from "../mcp-gate-config.ts";
@@ -794,7 +794,10 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             isFullAccess: () => (turn.approvalModeNow?.() ?? turn.approvalMode) === "full",
             isFloored: (shown, summary) => Boolean(approval.floored({ full: (turn.approvalModeNow?.() ?? turn.approvalMode) === "full", threadId: turn.threadId, botId: turn.botId, shown, summary })),
             isRepeatRefused: (name, rawArgs) => Boolean(repeats?.refuses(name, rawArgs)),
-            onStart: (item) => emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: item.call.id, title: item.title, ...(item.inputPreview ? { input: item.inputPreview } : {}) }),
+            onStart: (item) => {
+              const displaySummary = toolDisplaySummary(item.args, safeText);
+              emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: item.call.id, title: item.title, ...(displaySummary !== undefined ? { displaySummary } : {}), ...(item.inputPreview ? { input: item.inputPreview } : {}) });
+            },
             onImages: normalizeImages,
             onComplete: (item, result, fatal) => recordOutcome(item.call, item.title, result, false, false, fatal),
           }, async (call) => {
@@ -832,7 +835,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   ? await approval.askWithSource(shown.permissionTool ?? shown.title, shownPreview ?? "This tool has no arguments.", shown.grant) : undefined;
                 const allowed = !floored && (full || !shown.ask || asked?.allowed === true);
                 abort.signal.throwIfAborted();
-                emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: shown.title, ...(shownPreview ? { input: shownPreview } : {}) });
+                const displaySummary = toolDisplaySummary(shown.input, safeText) ?? toolDisplaySummary(args, safeText);
+                emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: shown.title, ...(displaySummary !== undefined ? { displaySummary } : {}), ...(shownPreview ? { input: shownPreview } : {}) });
                 started = true;
                 if (allowed) {
                   result = normalizeImages(await activeTools.execute(call.function.name, args, abort.signal));
