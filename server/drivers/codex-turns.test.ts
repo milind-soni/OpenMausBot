@@ -13,7 +13,7 @@ import { TEAM_TOOLS_FAILED } from "./team-tools.ts";
 import { unsupportedCallsNotice } from "./codex-unsupported-calls.ts";
 import { instructionsOverflowNotice } from "../resume-recovery.ts";
 import * as procs from "../procs.ts";
-import { CONTROL_PLANE_FIXTURE, codexSandboxSuffix, processIsAlive, useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { CONTROL_PLANE_FIXTURE, FAKE_CLI, codexSandboxSuffix, processIsAlive, useCodexTurns } from "../testing/codex-driver-turns.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -21,6 +21,18 @@ vi.mock("./codex-release.ts", async (importOriginal) => ({
 }));
 describe("CodexDriver turns (fake app-server)", () => {
   const fx = useCodexTurns();
+
+  it("keeps the failure receipt before shortening output and on declined MCP calls", async () => {
+    const cli = join(fx.scratch, "receipt-cli.ts");
+    const output = JSON.stringify({ padding: "x".repeat(300_000), status: "source_unavailable" });
+    writeFileSync(cli, readFileSync(FAKE_CLI, "utf8").replace('aggregatedOutput: "README.md\\nAPI_KEY=codex-output-secret"', `aggregatedOutput: ${JSON.stringify(output)}`)
+      .replace('type: "webSearch", status: "completed"', 'type: "mcpToolCall", status: "declined", result: {result:"partial"}'), { mode: 0o755 });
+    await fx.create({ cli });
+    await fx.instance.adapter.sendTurn({ threadId: "receipt", text: "lookup" });
+    await fx.recorder.until(event => event.type === "turn.completed");
+    expect(fx.recorder.events.filter(event => event.type === "item.completed" && event.itemType === "tool"))
+      .toMatchObject([{ ok: true, resultReceipt: "failed", output: expect.stringContaining("large content omitted") }, { ok: false, resultReceipt: "failed" }]);
+  });
 
   it("says once when its team tools did not start", async () => {
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_FAILED: "agents" } });

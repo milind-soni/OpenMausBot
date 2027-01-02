@@ -40,6 +40,8 @@ describe("tool result receipts", () => {
 
   it("rejects ambiguous or conflicting MCP evidence", () => {
     const receipt = { status: "completed", verified: true };
+    expect(toolResult({ ...receipt, result: "unknown" })).toBe("uncertain");
+    expect(toolResult({ status: "verified", result: "failed" })).toBe("failed");
     expect(toolResult(toolDetailPreview({ isError: true, structuredContent: receipt }))).toBe("failed");
     expect(toolResult(toolDetailPreview({ content: [{ type: "text", text: receipt }, { type: "text", text: receipt }] }))).toBeUndefined();
     expect(toolResult(toolDetailPreview({ structuredContent: "invalid", content: [{ type: "text", text: receipt }] }))).toBeUndefined();

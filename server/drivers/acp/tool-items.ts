@@ -185,13 +185,10 @@ export function acpToolEndEvents(
     : (ownScreen ? [] : toolResultImages(update)).map((img) => ({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true }));
   const content = Array.isArray(update.content) ? update.content.map(part => part?.type === "content" ? part.content : part) : update.content;
   const result = toolResultPreview(update.rawOutput ?? content, update.status !== "failed");
-  if (update.status === "failed" && update.rawOutput != null && content !== undefined) {
-    const other = toolResultPreview(content, false).resultReceipt;
-    if (other === "blocked" || other === "pending" || other === "uncertain") result.resultReceipt = other;
-  }
-  if (result.resultReceipt === "verified" && update.rawOutput != null && content !== undefined) {
+  if ((result.resultReceipt === "verified" || result.resultReceipt === "failed") && update.rawOutput != null && content !== undefined) {
     const other = toolResultPreview(content, update.status !== "failed");
-    result.resultReceipt = Array.isArray(content) && content.length > 1 ? undefined : other.resultReceipt ?? result.resultReceipt;
+    if (result.resultReceipt === "verified") result.resultReceipt = Array.isArray(content) && content.length > 1 ? undefined : other.resultReceipt ?? result.resultReceipt;
+    else if (other.resultReceipt === "uncertain" || other.resultReceipt === "blocked" || other.resultReceipt === "pending") result.resultReceipt = other.resultReceipt;
     if (!result.resultReceipt) result.output = JSON.stringify({ result: result.output });
   }
   return [

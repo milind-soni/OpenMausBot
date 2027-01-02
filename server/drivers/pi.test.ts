@@ -1251,6 +1251,16 @@ describe("PiDriver turns (fake CLI)", () => {
     }
   });
 
+  it("counts failed partial calls as failures with or without extension details", async () => {
+    const calls = [undefined, { resultReceipt: "partial" }].map(details => ({ name: "audit", args: {}, isError: true,
+      result: { details, content: [{ type: "text", text: '{"result":"partial","verified":false}' }] } }));
+    await create("tooluse", { FAKE_PI_TOOLS: JSON.stringify(calls) });
+    await instance.adapter.sendTurn({ threadId: "failed-partial", text: "check" });
+    await recorder.until(event => event.type === "turn.completed");
+    const failed = { ok: false, resultReceipt: "failed" };
+    expect(recorder.events.filter(event => event.type === "item.completed" && event.itemType === "tool")).toMatchObject([failed, failed]);
+  });
+
   it("emits each assistant text block before the tool that follows it", async () => {
     await create("interleave");
     await instance.adapter.sendTurn({ threadId: "t-interleave", text: "go", model: "ollama-cloud/glm-5.2" });
