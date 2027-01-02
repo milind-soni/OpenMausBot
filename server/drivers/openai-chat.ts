@@ -775,9 +775,8 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
           const recordOutcome = (call: ChatToolCall, title: string, result: ChatToolResult, skipRepeatCount: boolean, gateRefused: boolean, fatal?: Error) => {
             const repeatNote = skipRepeatCount ? undefined : repeats?.noteAfter(call.function.name, call.function.arguments, result);
             const text = safeText(result.text);
-            const classified = Object.hasOwn(result, "resultReceipt");
-            const output = preview(classified ? { ok: result.ok, text } : { ok: result.ok, result: text });
-            const resultReceipt = classified ? result.resultReceipt : toolResult(result.text, !result.ok);
+            const resultReceipt = Object.hasOwn(result, "resultReceipt") ? result.resultReceipt : toolResult(result.text, !result.ok);
+            const output = preview(resultReceipt ? { ok: result.ok, result: text } : { ok: result.ok, text });
             emit({ ...base(turn.threadId, turnId), type: "item.completed", itemType: "tool", itemId: call.id, ok: result.ok, output, ...(resultReceipt ? { resultReceipt } : {}) });
             if (!result.ok) { toolFailed = true; failedCalls.push(title); repliedBeforeFailure ||= replied; if (gateRefused) refusedAfterReply ||= replied; else unrefused += 1; }
             messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify({ ok: result.ok, result: repeatNote ? `${text}\n\n${repeatNote}` : text }) });

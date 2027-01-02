@@ -14,6 +14,8 @@ describe("acpToolEndEvents", () => {
     const update = { toolCallId: "verify", status: "completed", content: [{ type: "content", content: { type: "text", text: JSON.stringify({ result: status, verified: false }) } }] };
     const completed = acpToolEndEvents({ ...update, ...calls.merged(update) }, "verify", new Set(), { ids: new Set(), servers: mounted })[0];
     expect(completed).toMatchObject({ resultReceipt: status === "unknown" ? "uncertain" : status === "missing_data" ? "blocked" : status });
+    const failed = acpToolEndEvents({ ...calls.merged(update), status: "failed" }, "verify", new Set(), { ids: new Set(), servers: mounted })[0];
+    expect(failed).toMatchObject({ ok: false, resultReceipt: status === "partial" ? "failed" : status === "unknown" ? "uncertain" : status === "missing_data" ? "blocked" : status });
   });
   it.each([["unknown", "uncertain"], ["blocked", "blocked"], ["pending", "pending"], ["partial", "failed"], ["verified", "failed"]])("uses final %s content on a failed call", (result, expected) => {
     const content = [{ type: "text", text: JSON.stringify({ result }) }];
