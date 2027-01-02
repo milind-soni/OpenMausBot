@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
 
 import type { RemoteMcpSpec } from "../contracts.ts";
+import { startFakeHttpMcp } from "../testing/fake-http-mcp-server.ts";
 import { createMcpUrlChecks, initializeAnswer, RECHECK_AFTER_ENGINE_MS, RECHECK_NOT_MCP_MS, RETRY_LISTED_MS, SAME_OUTAGE_MS, UNREACHABLE, unreachableNotice, type UrlAnswer } from "./mcp-url-checks.ts";
 
 const servers: Server[] = [];
@@ -151,6 +152,15 @@ it("never follows a redirect, so a server's keys never reach another address", a
   const answer = await initializeAnswer({ type: "http", url: `${moved}/mcp`, headers: { "x-api-key": "key-value-1", authorization: "Bearer token-1" } }, { timeoutMs: 10_000 });
   expect(seen).toEqual([]);
   expect(answer).toEqual({ ok: false, status: 307 });
+});
+
+it("accepts a modern-only 2026-07-28 server", async () => {
+  const fake = await startFakeHttpMcp({ modern: true });
+  try {
+    expect(await initializeAnswer({ type: "http", url: fake.url, headers: {} }, { timeoutMs: 10_000 })).toEqual({ ok: true });
+  } finally {
+    await fake.close();
+  }
 });
 
 /** Checks over servers whose addresses take a connection unless their host is in `down`; `tries` lists each try made. */

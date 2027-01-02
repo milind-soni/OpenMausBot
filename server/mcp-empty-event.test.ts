@@ -68,7 +68,9 @@ describe.each(["http", "sse"] as const)("MCP default event type over %s", (trans
     await expect(probeMcpServer(fixture.spec, 5_000)).resolves.toEqual({
       ok: true, tools: [{ name: "read_notes", description: "Read saved notes" }],
     });
-    expect(fixture.methods).toEqual(["initialize", "notifications/initialized", "tools/list"]);
+    expect(fixture.methods).toEqual(transport === "http"
+      ? ["server/discover", "initialize", "notifications/initialized", "tools/list"]
+      : ["initialize", "notifications/initialized", "tools/list"]);
   });
 
   it.each([
