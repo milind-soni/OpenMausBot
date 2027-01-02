@@ -30,7 +30,7 @@ import type { ReplyTarget } from "../replies.ts";
 import { denyNotification, type RequestAnswers } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
-import { matchAcceptedSend, parseSendId } from "../send-idempotency.ts";
+import { matchAcceptedSend, parseSendId, sameEditParent } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, hasQueuedSteeredMessages, holdSteeredQueue, queuedPointed, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue, withQueueHeldBack } from "../steer-queue.ts";
 import { handleBotQueueReorder } from "./bot-queue-reorder.ts";
@@ -648,7 +648,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const sendId = parseSendId(body.sendId);
       if (sendId) {
         const accepted = matchAcceptedSend(store.messageBySendId ? store.messageBySendId(bot.threadId, sendId) : store.messagesFor(bot.threadId).find((msg) => msg.sendId === sendId), text, source.replyToId);
-        if (accepted.kind === "conflict" || (accepted.kind === "match" && (accepted.message.parentId ?? null) !== (source.parentId ?? null))) {
+        if (accepted.kind === "conflict" || (accepted.kind === "match" && !sameEditParent(store, bot.threadId, source, accepted.message))) {
           return json(res, 409, { error: "sendId already belongs to another message" });
         }
         if (accepted.kind === "match") return json(res, 202, { ok: true, message: withoutWordsFrom(accepted.message) });

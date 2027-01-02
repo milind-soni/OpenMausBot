@@ -216,4 +216,95 @@ describe("cold-thread send prechecks", () => {
     expect(cold.messageBySendId(bot.threadId, "send_id_legacy_0001")?.id).toBe("leg-1");
     expect(appContextBlock(cold, bot.threadId)?.block).toContain("Legacy ctx");
   });
+
+  it("normalizes legacy omitted parentId on edit retries while keeping explicit-parent edit retries cold", async () => {
+    const setup = new Store(() => selection);
+    const legacyBot = setup.createBot({ name: "Legacy edit" }, { seedMessages: false });
+    const modernBot = setup.createBot({ name: "Modern edit" }, { seedMessages: false });
+
+    importThread(legacyBot.threadId, [
+      { id: "m-prev", role: "bot", kind: "text", text: "Previous reply", at: 1 },
+      { id: "m-src", role: "user", kind: "text", text: "Original prompt", at: 2 },
+      { id: "m-edit", role: "user", kind: "text", text: "Edited prompt", sendId: "send_id_legacy_edit_01", parentId: "m-prev", at: 3 },
+    ], "m-edit");
+
+    importThread(modernBot.threadId, [
+      { id: "m-prev", role: "bot", kind: "text", text: "Previous reply", parentId: null, at: 1 },
+      { id: "m-src", role: "user", kind: "text", text: "Original prompt", parentId: "m-prev", at: 2 },
+      { id: "m-edit", role: "user", kind: "text", text: "Edited prompt", sendId: "send_id_modern_edit_01", parentId: "m-prev", at: 3 },
+    ], "m-edit");
+
+    const cold = new Store(() => selection);
+    const deps = {
+      store: cold,
+      registry: { get: () => undefined },
+      routines: () => null,
+      handoffs: { current: () => undefined, steered: () => {} },
+      liveTurn: () => undefined,
+      phoneSecretSubmissions: { hasThread: () => false },
+      directTurnDispatchClaims: { get: () => undefined },
+      groupSpeakers: new Map(),
+      desktopManaged: true,
+      cloudHome: false,
+      DirectSendRefused: class extends Error { status = 409; body = {}; },
+      directSendRefusal: () => null,
+      usageTriggerFor: () => ({ kind: "user" as const }),
+      messageSender: () => undefined,
+      cloudGuestSendRefusal: () => null,
+      cloudThreadRefusal: () => null,
+      requestedTaskBot: (botId: string) => cold.bot(botId)!,
+      botForThread: (botId: string) => cold.bot(botId)!,
+      threadBusy: () => false,
+      botAtThreadCapacity: () => false,
+      parksBehindCoordination: () => false,
+      activeGroupTurnForBot: () => null,
+      runningTurnInstance: () => undefined,
+      engineSteersImages: () => false,
+      pendingComputerSelection: () => false,
+      resolveReplyTarget: () => undefined,
+      turnSelection: () => undefined,
+      policyModelRefusal: () => undefined,
+      clearUnattended: () => {},
+      drainQueuedSends: () => {},
+      pressRecords: () => null,
+      serverPress: () => null,
+      fromPhone: () => false,
+      notePhoneSend: () => {},
+      goals: { start: () => { throw new Error("unexpected"); } },
+    } as unknown as BotMessageRouteDeps;
+
+    const routes = [createBotMessageRoutes(deps)];
+    const server = createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://localhost");
+      const auth = { kind: "loopback", scopes: ["admin"] } as RequestAuth;
+      try {
+        const handled = await dispatchRoutes(routes, { req, res, url, path: url.pathname, method: req.method ?? "GET", auth, json, readBody });
+        if (!handled) json(res, 404, { error: "no such route" });
+      } catch (error) {
+        json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      }
+    });
+    servers.push(server);
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+    // Explicit parentId retry stays cold and returns the accepted edit.
+    const modernRes = await fetch(`${base}/api/bots/${modernBot.id}/messages/m-src/edit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: modernBot.threadId, text: "Edited prompt", sendId: "send_id_modern_edit_01" }),
+    });
+    expect(modernRes.status, await modernRes.clone().text()).toBe(202);
+    expect(await modernRes.json()).toMatchObject({ ok: true, message: { id: "m-edit" } });
+    expect(cache(cold).get(modernBot.threadId)).toBeUndefined();
+
+    // Legacy omitted parentId normalizes via messagesFor and returns 202 instead of false 409.
+    const legacyRes = await fetch(`${base}/api/bots/${legacyBot.id}/messages/m-src/edit`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ threadId: legacyBot.threadId, text: "Edited prompt", sendId: "send_id_legacy_edit_01" }),
+    });
+    expect(legacyRes.status, await legacyRes.clone().text()).toBe(202);
+    expect(await legacyRes.json()).toMatchObject({ ok: true, message: { id: "m-edit" } });
+  });
 });
