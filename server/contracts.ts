@@ -145,6 +145,8 @@ export interface SendTurnInput {
   /** Video clips for this user turn only, sent as they are; set only for a driver with `capabilities.nativeVideoBytes`. */
   videos?: TurnVideoInput[];
   model?: string;
+  /** The saved thread model selection this turn ran for, when automatic routing dispatched a different `model`. */
+  selectedModel?: string;
   effort?: EffortLevel;
   variant?: string;
   /** Auto (task-routed) on a driver whose session can switch models: a stronger model for a later step after a tool failure. */

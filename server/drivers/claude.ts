@@ -464,6 +464,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     // turn, and folds one sent mid-turn into the running turn before its next model call (2.1.221).
     interface Session {
       child: ClaudeChild;
+      /** Saved thread selection model for the last dispatched turn (falls back to turn.model). */
       lastTurnModel?: string;
       query: ClaudeQuery;
       input: ClaudeInput;
@@ -880,7 +881,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       if (!turn.sessionReset && !imagesOver && live && !live.turn && !live.closing && live.child.exitCode === null && live.argsKey === argsKey && (sessionId ? sessionId === live.sessionId : !live.resumed)) {
         stopIdleClose(`${instanceId}\0${threadId}`, live.idleTimer); // busy again: no longer idle
         const engineStart = live.spare ? "prestarted" : "warm"; if (live.spare) { live.spare = false; live.resumed = undefined; live.take?.(turnId); appendNative(threadId, { dir: "out", source: "claude.session", msg: { took: "prestarted" } }); }
-        live.lastTurnModel = turn.model;
+        live.lastTurnModel = turn.selectedModel ?? turn.model;
         live.turn = { turnId, input: turn, retryAbort, settled: false, sawStreamDelta: false, awaitingInit: true, pendingSteers: new Set(), deferred: null, continuationGrace: null, continuationSilence: null };
         active.set(threadId, { stop: () => interrupt(threadId, live, retry, retryAbort), turnId, asks: live.asks });
         emit({ ...base(threadId, turnId), type: "turn.started", engineStart });
@@ -1054,7 +1055,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         elicit,
         systemPromptPath: null,
         settingsPath,
-        lastTurnModel: spare ? undefined : turn.model,
+        lastTurnModel: spare ? undefined : turn.selectedModel ?? turn.model,
         argsKey, cliVersion: cliHelpVersion, passedAutocompact,
         volatile: spare ? null : turn.systemVolatile ?? "", roster: { launched: turn.systemRoster ?? "", now: turn.systemRoster ?? "" },
         sessionId: sessionId ?? newSessionId,
