@@ -442,26 +442,15 @@ export function optimisticImageAttachment(file: File): ImageAttachment | null {
   };
 }
 
-/** `place`: a bot of another place opened in place, whose chat the picture is for. It is kept there, where that bot
- * reads it, and comes back under a name of this page's for it (shared/place-ids.ts placeFilePrefix), as any file of that
- * place's does. */
-export async function imageAttachmentFromFile(
-  file: File,
-  optimistic?: Pick<ImageAttachment, "id" | "previewUrl">,
-  place?: PlaceKey,
-): Promise<ImageAttachment | null> {
+/** `place`: keeps the picture at another place, named under `placeFilePrefix`. */
+export async function imageAttachmentFromFile(file: File, optimistic?: Pick<ImageAttachment, "id" | "previewUrl">, place?: PlaceKey): Promise<ImageAttachment | null> {
   if (!isImageFile(file)) return null;
   if (file.size > IMAGE_MAX_BYTES) throw new AttachError(file.name, IMAGE_MAX_BYTES);
   const bytes = new Uint8Array(await file.arrayBuffer());
   const uploadId = newUploadId();
   const saved = await withUploadDeadline(file.size, (signal) => uploadWithRetry<{ path: string; mime: string; bytes: number }>(
     `${place ? placeUploadPath(place, "attachments") : "/api/attachments"}?uploadId=${encodeURIComponent(uploadId)}`,
-    {
-      method: "POST",
-      headers: { "content-type": file.type },
-      body: bytes,
-      signal,
-    },
+    { method: "POST", headers: { "content-type": file.type }, body: bytes, signal },
   ));
   const mime = file.type.split(";", 1)[0]!.trim().toLowerCase();
   if (saved?.mime !== mime || saved.bytes !== file.size || typeof saved.path !== "string" ||
@@ -479,9 +468,7 @@ export async function imageAttachmentFromFile(
   };
 }
 
-/** Copied into the private store so the companion route never sees an arbitrary Finder path.
- * `anyType` sends a file of any other type, which the server keeps as a plain download. `place` keeps it at another
- * place instead, for a bot of that place opened in place, under a name of this page's for it. */
+/** Copied into the private store (or `place`'s store when opened in place); `anyType` keeps any other type as a plain download. */
 export async function fileAttachmentFromFile(file: File, anyType = false, place?: PlaceKey): Promise<FileAttachment | null> {
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
@@ -624,12 +611,9 @@ function transcriptFileName(path: string, suppliedName?: string): string {
   return Array.from(safe || fallback || "Attached file").slice(0, 180).join("");
 }
 
-/** A file of a message's own, read through that message (requestMessageFile) and never by an open address. One kept at
- * another place, a bot of which is open in place, carries that place's key in front. */
 export function isPrivateAttachmentPath(path: string): boolean {
   const name = attachmentBasename(path), key = placeKeyOfFile(name);
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/i
-    .test(key ? name.slice(placeFilePrefix(key).length) : name);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/i.test(key ? name.slice(placeFilePrefix(key).length) : name);
 }
 
 type TranscriptFence = {
@@ -804,8 +788,7 @@ export function splitTranscriptAttachments(
   return { display: trimDisplay ? display.trim() : display, images, files };
 }
 
-/** A file uploaded for a message and taken off it before sending: the server keeps it only while a message uses it. One
- * kept at another place goes by its name there, the place's key in front, and is dropped by that place's own rule. */
+/** A file uploaded for a message and taken off it before sending; one kept at another place carries its key prefix. */
 export function discardUnsentUpload(attachment: Attachment): void {
   if ((attachment.kind !== "image" && attachment.kind !== "file") || !attachment.path) return;
   const name = attachmentBasename(attachment.path);
@@ -889,13 +872,11 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
     /** The file's place on the computer the bot runs on, or "": a file over the upload limits is attached by that place
      * instead, so the bot reads the original there. Only the desktop app on its own server gives one. */
     localPath?: (file: T) => string;
-    /** A bot of another place opened in place: it reads its files there, so every file is kept at that place by
-     * upload, and never named by a place on this computer. */
+    /** Bot of another place opened in place: files are uploaded there and never named by a local path. */
     place?: PlaceKey;
   },
 ): Promise<{ attachments: Attachment[]; problems: AttachProblem[]; notice: string | null }> {
   const { allowImages, uploadImage } = _opts;
-  // Only a bot that runs on this computer can read a file where it lies here.
   const getPath = _opts.place ? () => "" : _opts.getPath, localPath = _opts.place ? undefined : _opts.localPath;
   const images = allowImages ? _files.filter((file) => isImageFile(file)) : [];
   const overflow = new Set(fitImagesToSlots(images, _opts.imageSlots ?? Infinity, _opts.imageBytes).leftOut);
