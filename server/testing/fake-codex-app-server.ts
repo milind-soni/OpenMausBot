@@ -634,6 +634,7 @@ const playRoomPlanTurn = (msg: any, planPath: string) => {
 let buf = "";
 let pendingInterruptId: unknown = null;
 let pendingCancelRequestId: number | null = null;
+let turnInterrupted = false;
 process.stdin.setEncoding("utf8");
 const drainStdin = () => {
   let nl;
@@ -667,7 +668,9 @@ const drainStdin = () => {
         appendFileSync(process.env.FAKE_CODEX_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
       }
       decision = msg.result ?? { error: msg.error };
-      if ((mode === "question" || mode === "multi-question" || mode === "empty-question") && process.env.FAKE_CODEX_ASK_HOLD === "1") {
+      if (turnInterrupted) {
+        dump();
+      } else if ((mode === "question" || mode === "multi-question" || mode === "empty-question") && process.env.FAKE_CODEX_ASK_HOLD === "1") {
         // Completing the turn would start the driver's child-reap timers, which freeze on a fake clock.
         dump();
       } else {
@@ -908,7 +911,11 @@ const drainStdin = () => {
           out({ jsonrpc: "2.0", id: pendingCancelRequestId, method: req.method, params: req.params ?? {} });
           break;
         }
-        if (process.env.FAKE_CODEX_INTERRUPT_SILENT) break;
+        if (process.env.FAKE_CODEX_INTERRUPT_SILENT) {
+          turnInterrupted = true;
+          break;
+        }
+        turnInterrupted = true;
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
         if (compactingTurn && msg.params?.turnId === compactingTurn) {
           notify("turn/completed", { turn: { id: compactingTurn, status: "interrupted" } });
@@ -980,6 +987,7 @@ const drainStdin = () => {
         }
         break;
       case "turn/start": {
+        turnInterrupted = false;
         if (process.env.FAKE_CODEX_MCP_READY_MS) mcpReadyAtTurnStart = mcpPending.length === 0;
         nativeTurnId = `turn-${++turnsStarted}`;
         dump();
