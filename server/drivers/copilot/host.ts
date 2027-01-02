@@ -191,10 +191,11 @@ export class CopilotHost {
     } catch (error) {
       const failure = asBridgeError(error);
       const kind = failure.data?.copilot;
+      const refused = kind === "login_refused" || kind === "account_refused";
       // A model of the person's own refuses with its provider's word, which is not about the GitHub account.
-      if (conversation.ownModel) throw kind === "account_refused" ? copilotError("other", failure.message) : failure;
+      if (conversation.ownModel) throw refused ? copilotError("other", failure.message) : failure;
       // Copilot words a missing sign-in like any other refusal of the model's.
-      const signedOut = (kind === "account_refused" || kind === "other")
+      const signedOut = (refused || kind === "other")
         && await (await this.#client).getAuthStatus().then((status) => !status.isAuthenticated, () => false);
       throw signedOut ? copilotError("signed_out", SIGNED_OUT) : failure;
     }

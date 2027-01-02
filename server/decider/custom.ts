@@ -1,10 +1,10 @@
 // A gateway the person points at, speaking one of two protocols. Error bodies are never read into a message: they can
 // echo the request. Answers from `/decisions` are matched by position: `name` is optional there and may repeat.
-import type { BackendRequest, BackendResult, CustomApi, DeciderBackend, DeciderQuestion } from "./types.ts";
+import type { BackendRequest, BackendResult, CustomApi, DeciderBackend, DeciderQuestion, DeciderReasoning } from "./types.ts";
 import { keySafeUrl } from "../provider-key-check.ts";
 import { JSON_BODY_LIMIT_BYTES, readBoundedJson } from "../drivers/openai-chat-fetch.ts";
 import { jevRequestBody, parseJevResponse, questionsFit, refusal } from "./jev.ts";
-import { chatRequestBody, parseChatResponse } from "./openrouter.ts";
+import { chatRequestBody, parseChatResponse, reasoningParams } from "./openrouter.ts";
 
 export const CUSTOM_DEFAULT_API: CustomApi = "systemone";
 
@@ -19,16 +19,17 @@ export function customEndpoint(baseUrl: string | undefined, api: CustomApi): URL
   return baseUrl?.trim() ? keySafeUrl(baseUrl, CUSTOM_PATH[api]) : null;
 }
 
-function requestBody(api: CustomApi, state: unknown, questions: Record<string, DeciderQuestion>, model: string) {
+function requestBody(api: CustomApi, state: unknown, questions: Record<string, DeciderQuestion>, model: string, reasoning: DeciderReasoning | undefined) {
   if (api === "decisions") return decisionsBody(state, questions, model);
-  return api === "chat" ? customChatBody(state, questions, model) : systemOneBody(state, questions, model);
+  return api === "chat" ? customChatBody(state, questions, model, reasoning) : systemOneBody(state, questions, model);
 }
 
 /** OpenRouter's chat body without its `max_tokens`: a thinking model behind the gateway (Gemini 2.5 and later) counts its thinking
- * against that cap, which is sized for the answer alone, and could answer empty. The gateway's own limit applies instead. */
-function customChatBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string) {
+ * against that cap, which is sized for the answer alone, and could answer empty. The gateway's own limit applies instead. A reasoning
+ * level goes flat, as an OpenAI-compatible server takes it. */
+function customChatBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string, reasoning: DeciderReasoning | undefined) {
   const { max_tokens: _answerOnly, ...body } = chatRequestBody(state, questions, model);
-  return body;
+  return { ...body, ...reasoningParams(reasoning, "openai") };
 }
 
 export function systemOneBody(state: unknown, questions: Record<string, DeciderQuestion>, model: string) {
@@ -98,7 +99,7 @@ async function decide(request: BackendRequest): Promise<BackendResult> {
     response = await request.fetch(endpoint, {
       method: "POST",
       headers: { authorization: `Bearer ${request.key}`, "content-type": "application/json", accept: "application/json" },
-      body: JSON.stringify(requestBody(api, request.state, request.questions, model)),
+      body: JSON.stringify(requestBody(api, request.state, request.questions, model, request.reasoning)),
       signal: request.signal,
       // Never replay the key to wherever a redirect points.
       redirect: "error",

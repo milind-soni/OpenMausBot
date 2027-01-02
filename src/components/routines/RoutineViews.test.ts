@@ -31,6 +31,13 @@ describe("routine list", () => {
     expect(list()).not.toContain("Swap awake bots");
   });
 
+  it("says a routine switched off for failing runs why, and how to bring it back", () => {
+    const markup = list({ routines: [{ ...routine, enabled: false, nextRunAt: null, pausedForFailures: { runs: 10, at: 5, error: "MCP server could not start" } }] });
+    expect(markup).toContain("data-routine-failure-pause");
+    expect(markup).toContain("Switched off after 10 runs in a row failed. Fix the cause, then turn it back on.");
+    expect(list()).not.toContain("data-routine-failure-pause");
+  });
+
   it("says a routine whose cloud desktop keeps failing to start stays on, in the person's language", () => {
     const markup = list({ routines: [{ ...routine, failureStreak: 3, noStartStreak: 3 }] });
     expect(markup).toContain("Its cloud desktop did not start 3 runs in a row. This routine stays on and tries again less often until the cloud desktop starts.");
@@ -40,6 +47,13 @@ describe("routine list", () => {
     try {
       expect(list({ routines: [{ ...routine, noStartStreak: 4 }] })).toContain("O desktop na nuvem não iniciou em 4 execuções seguidas. Esta rotina continua ligada");
     } finally { setLocale("en"); }
+  });
+
+  it("says which app it needs is signed out, while it is on", () => {
+    const signedOut = [{ app: "gmail", name: "Gmail", at: 1 }];
+    expect(list({ routines: [{ ...routine, signedOut }] })).toContain("Gmail needs to be reconnected.");
+    expect(list({ routines: [{ ...routine, enabled: false, signedOut }] })).not.toContain("needs to be reconnected");
+    expect(list()).not.toContain("needs to be reconnected");
   });
 
   it("says a routine may use the person's lent computer only when it opted in", () => {
@@ -133,6 +147,14 @@ describe("routine list", () => {
     const markup = list({ onToggle: vi.fn(), routines: [{ ...routine, schedule: { type: "once", at: 10 }, enabled: false, nextRunAt: null }] });
     expect(markup).not.toContain('role="switch"');
     expect(markup.match(/Finished schedule/g)).toHaveLength(1);
+  });
+
+  it("says a routine paused itself after firing, with the date", () => {
+    const at = Date.UTC(2026, 11, 29, 9, 5);
+    const markup = list({ routines: [{ ...routine, enabled: false, nextRunAt: null, pauseAfterFiring: true, pausedAfterFiringAt: at }] });
+    expect(markup).toContain("Paused after firing on");
+    expect(markup).toContain("data-routine-paused-note");
+    expect(list()).not.toContain("Paused after firing");
   });
 
   it("never advertises a stale next timestamp for a paused routine", () => {

@@ -120,7 +120,7 @@ export async function startFakeConnectedApps(): Promise<FakeConnectedApps> {
     // A Cloud home registers its own installation (electron/managed-composio.mjs) and checks it later.
     if (req.method === "POST" && req.url === "/v1/installations") return res.end(JSON.stringify({ token: "c".repeat(64), installationId: "fake-installation" }));
     if (req.method === "GET" && req.url === "/v1/me") return res.end(JSON.stringify({ installationId: "fake-installation" }));
-    if (req.method === "GET" && req.url === "/v1/connectors/connected") {
+    if (req.method === "GET" && req.url?.split("?")[0] === "/v1/connectors/connected") {
       fake.listReads += 1;
       if (fake.inventoryFailsAfter !== undefined && fake.inventoryFailsAfter-- <= 0) {
         res.statusCode = 503;

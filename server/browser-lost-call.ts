@@ -1,4 +1,6 @@
 // What a bot is told when a browser call of its own got no answer, and what became of it.
+export class TransportError extends Error {}
+export const BROWSER_CONTROL_REFUSAL = "Browser tools are paused while a person controls this browser. Wait for them to hand control back; do not try another browser or execution tool.";
 export const BROWSER_RESTART_TOOL = "restart_browser";
 export const BROWSER_INTERRUPTED = `The browser engine is stuck. Press Restart in the Browser panel, or call ${BROWSER_RESTART_TOOL}, before using browser tools again.`;
 const RESTART_COST = "a restart closes every tab and loses page state such as form input";

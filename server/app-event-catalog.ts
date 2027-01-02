@@ -1,6 +1,7 @@
 // The events a bot (or the person, for a bot) can watch: only connected apps that bot may use, each with its event
 // types from the connected-apps service. Apps it may not use are left out entirely, never listed as refused.
 import { botMayWatchApp, type AppEventCatalog, type AppEventType } from "../shared/app-triggers.ts";
+import { givenLabel, type NamedAccount } from "../shared/connector-account-link.ts";
 import { accountLimit, type ConnectorScopes } from "../shared/connector-scopes.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import type { AppTriggerBroker, BrokerTriggerType } from "./app-trigger-broker.ts";
@@ -12,7 +13,7 @@ const MAX_EVENTS = 25;
 const DESCRIPTION_MAX = 200;
 
 type Bot = { composio?: boolean; connectorTools?: Record<string, ConnectorToolGrant>; connectorScopes?: ConnectorScopes };
-type Connected = Record<string, { connected: boolean; accounts: Array<{ id: string; alias?: string; status: string }> }>;
+type Connected = Record<string, { connected: boolean; accounts: Array<NamedAccount & { status: string }> }>;
 
 const label = (slug: string) => ({ googlecalendar: "Google Calendar", googlesheets: "Google Sheets", github: "GitHub", hubspot: "HubSpot" } as Record<string, string>)[slug]
   ?? slug.split(/[-_]+/).map((part) => part ? part[0]!.toUpperCase() + part.slice(1) : part).join(" ");
@@ -43,6 +44,8 @@ export async function appEventCatalog(input: {
   bot: Bot;
   app?: string;
   search?: string;
+  /** Also what each account is called in its app: for the person's own screens, never for a bot. */
+  names?: boolean;
 }): Promise<AppEventCatalog> {
   // Only the active accounts the bot may use, per its Access settings: an app with none of them is not listed.
   const accounts = (slug: string) => {
@@ -66,7 +69,7 @@ export async function appEventCatalog(input: {
       return {
         app: slug,
         name: label(slug),
-        accounts: accounts(slug).map((account) => ({ id: account.id, ...(account.alias ? { alias: account.alias } : {}) })),
+        accounts: accounts(slug).map(({ id, alias, name }) => ({ id, ...(givenLabel(alias) ? { alias } : {}), ...(input.names && name ? { name } : {}) })),
         events,
         ...(loaded?.error ? { error: loaded.error } : {}),
       };

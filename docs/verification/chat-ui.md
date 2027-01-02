@@ -278,6 +278,17 @@ fake Codex app-server, and `FAKE_CODEX_COMMAND`, `FAKE_CODEX_COMMAND_OUTPUT`
 script its command. A bot moved to the `codex` instance then shows `last
 output just now` and the command's last two lines in the card.
 
+A tool call that has run for two minutes is named on the line with its time, in both
+modes ("Working in Linear · still running, 10 min"), and that takes the place of the
+silence below: Claude Code reports a running tool every 30 seconds, so its turn never
+goes silent. The time spent waiting for the person's answer or for a computer is not
+counted. The calls below never return until the release file exists:
+
+```sh
+FAKE_CLAUDE_TOOL_CALLS='[{"name":"mcp__linear__list_issues","input":{"team":"x"},"ok":true,"hold":true,"release":"/tmp/omb-release"}]' \
+node --experimental-strip-types scripts/control-omb.ts ui launch --mode happy
+```
+
 When the turn has sent nothing at all for two minutes, the line says so in both
 modes ("nothing new for 3 min"), counted from its last frame, never from before
 the turn. It says nothing while no turn has started (a room waiting for a member
@@ -291,6 +302,13 @@ These replies say one sentence and then go silent for 15 minutes:
 FAKE_CLAUDE_REPLIES='[["I will build it now.","Done."]]' FAKE_CLAUDE_STREAM_CADENCE=400:900000 \
 FAKE_CLAUDE_TOOL_CALLS='[]' node --experimental-strip-types scripts/control-omb.ts ui launch --mode happy
 ```
+
+A reply the server holds back until it is checked (a goal lead's turn, a Chief's
+review of a fresh thread's result) counts too: while it is written, `/api/events`
+carries an `item.updated` frame at most every 15 seconds, with none of its words.
+With a long reply, `FAKE_CLAUDE_STREAM_CADENCE=12:200` and a message sent with
+`"mode": "goal"`, three minutes of writing show no silence text. `kill -STOP` on the
+fake engine shows it about two minutes later.
 
 ## A reply as it streams
 

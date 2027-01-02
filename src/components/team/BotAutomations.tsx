@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { t } from "@/lib/i18n";
-import { routineFinished, routineHeldNote, routineScheduleState } from "@/lib/routine-display";
+import { routineFinished, routineHeldNote, routineScheduleState, routineSignedOut } from "@/lib/routine-display";
 import type { Routine } from "@/lib/routines";
 import { automationHold, rowWhen } from "@/lib/team-automations";
 import { SIDEBAR_INLINE, useMediaQuery } from "@/lib/use-media-query";
@@ -14,6 +14,9 @@ import type { BotPageContext } from "./BotPanelHome";
 import { PanelRow, ROW_VALUE, RowGroup, RowNote, StillRow, SwitchRow } from "./PanelRows";
 
 function trouble(routine: Routine): string | null {
+  if (routine.pausedForFailures) return t("botPanel.automations.pausedForFailures", { count: routine.pausedForFailures.runs });
+  const signedOut = routineSignedOut(routine);
+  if (signedOut) return signedOut;
   if (routine.failureStreak) return routine.failureStreak === 1 ? t("botPanel.automations.failedOnce") : t("botPanel.automations.failed", { count: routine.failureStreak });
   if (routine.noStartStreak) return t("botPanel.automations.noStart");
   return routine.warning ?? null;

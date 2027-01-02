@@ -13,6 +13,7 @@ import { launchCloudSendFixture, type CloudSendFixture, type CloudTeamFixture } 
 import { resolveAgentBrowserBinary } from "./browser-engine.ts";
 import { audienceBrowserSuffix } from "./browser/audience.ts";
 import { TEAM_SESSION_MAX_MS } from "./cloud-team.ts";
+import { standaloneEnginesRoot } from "./engine-roots.ts";
 import { personKey } from "./person-key.ts";
 import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
@@ -24,7 +25,7 @@ const MEMBER_C = { email: "cleo@acme.test", role: "member" as const };
 // A conversation's engine stays warm across turns, as in production: it reads its launch files on the first turn, while
 // they are on disk (the dump does), and its scripted calls again on every turn.
 const ENGINE = `process.env.FAKE_CLAUDE_DUMP = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/dump.json";
-process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = process.env.FAKE_CLAUDE_FIXTURE_DIR + "/tool-calls.json";`;
+process.env.FAKE_CLAUDE_TOOL_CALLS_FILE = import.meta.dirname + "/tool-calls.json";`;
 const REAL_BROWSER = process.env.OMB_TEAM_BROWSER_E2E === "1" || (process.platform === "linux" && Boolean(resolveAgentBrowserBinary({ env: process.env })));
 if (!REAL_BROWSER) console.log("skipping the Team Cloud sign-in check: it needs agent-browser and its Chrome on Linux (or OMB_TEAM_BROWSER_E2E=1)");
 
@@ -40,12 +41,16 @@ const stub = REAL_BROWSER ? null : (() => {
 })();
 
 let fx: CloudSendFixture, team: CloudTeamFixture;
+let runtimeDir: string | undefined;
 let owner = "", admin = "", ada = "", cleo = "";
 let bot: { id: string; mainThreadId: string };
 let adaThread = "", cleoThread = "", roomId = "", roomThread = "";
 
 beforeAll(async () => {
-  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, ...(stub ? { env: { OMB_AGENT_BROWSER_PATH: stub.engine } } : {}) } });
+  // agent-browser 0.45 rejects Unix socket paths longer than 103 bytes, including the audience suffix.
+  if (REAL_BROWSER && process.platform === "linux") runtimeDir = mkdtempSync("/tmp/omb-");
+  const env = stub ? { OMB_AGENT_BROWSER_PATH: stub.engine } : { XDG_RUNTIME_DIR: runtimeDir };
+  fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-team-${randomBytes(8).toString("hex")}`, team: { id: "team-acme-1", name: "Acme", engine: ENGINE, env } });
   team = fx.team!;
   owner = (await team.pair(OWNER)).token!;
   admin = (await team.pair(ADMIN)).token!;
@@ -68,6 +73,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fx?.close();
+  if (runtimeDir) rmSync(runtimeDir, { recursive: true, force: true });
   if (stub) rmSync(stub.dir, { recursive: true, force: true });
 });
 
@@ -169,7 +175,7 @@ it("pairs a member's phone with a code she made: her address and role, her chats
 }, hostTimeout(60_000));
 
 const scriptToolCalls = (calls: unknown[] | null) => {
-  const file = join(team.home, "tool-calls.json");
+  const file = join(standaloneEnginesRoot(join(team.home, ".openmausbot")), "tool-calls.json");
   if (calls) writeFileSync(file, JSON.stringify(calls)); else rmSync(file, { force: true });
 };
 const COOKIE_SITE = "https://example.com/";
@@ -183,14 +189,19 @@ async function browserTurn(token: string, threadId: string, text: string, calls:
   const before = ((await read()).body.messages as unknown[]).length;
   const sent = room ? await team.as(token, "POST", `/api/groups/${room}/messages`, { text: `@Scout ${text}` }) : await team.as(token, "POST", `/api/bots/${bot.id}/messages`, { text, threadId });
   expect(sent.status, JSON.stringify(sent.body)).toBe(202);
-  let after: object[] = [];
+  type Reply = { tool?: { name: string; ok?: boolean; output?: string } };
+  let after: Reply[] = [];
   await expect.poll(async () => {
-    after = (await read()).body.messages as object[];
+    after = (await read()).body.messages as Reply[];
     const idle = ((await team.as(token, "GET", "/api/bots")).body.bots as Array<{ id: string; busy?: boolean; activity?: string }>).every((entry) => !entry.busy && entry.activity !== "working");
     return idle && after.length >= before + 2;
   }, { timeout: 120_000, interval: 250 }).toBe(true);
-  expect(failedTurns(after.slice(before))).toEqual([]);
-  return JSON.stringify(after.slice(before));
+  const turn = after.slice(before);
+  expect(failedTurns(turn)).toEqual([]);
+  const tools = turn.flatMap(message => message.tool ? [message.tool] : []);
+  if (!REAL_BROWSER) return tools.map(tool => tool.name).join("\n");
+  expect(tools).toMatchObject([{ name: "agent_browser_open", ok: true }, { name: "agent_browser_eval", ok: true }]);
+  return tools[1]?.output ?? "";
 }
 
 it.skipIf(!REAL_BROWSER)("keeps one member's sign-in out of another member's chat and the group chat, and back in her own", async () => {

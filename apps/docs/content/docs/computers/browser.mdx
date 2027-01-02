@@ -77,6 +77,15 @@ A server set up by the installer downloads its image and doesn’t build one. To
 
 The same menu decides who shares what. **Own browser** keeps sign-ins to one bot. Bots on one shared profile share every site it’s signed in to. **Temporary (don’t save logins)** forgets them when MausBot closes.
 
+## Hardware GPU acceleration on Linux and Docker
+
+When bots use the new Chrome engine (`browserEngine.engine: "chrome"`) on a Linux server or inside Docker, you can opt in to hardware GPU acceleration by setting `browserEngine.gpu` in `config.json` (or `OMB_BROWSER_GPU` in the environment) to `"auto"`, `"gl"`, or `"vulkan"`. If no accessible `/dev/dri` or `/dev/nvidia*` device is present, MausBot logs one warning and falls back to default rendering.
+
+In Docker, build with `BROWSER_GPU=1` (adds the GL/EGL/Vulkan loaders and Mesa DRI/Vulkan libraries) and pass the GPU into the `omb` service with one of the supplied Compose overlays (on `deploy/docker-compose.yml` installs where `./update.sh` pinned `OMB_IMAGE` to a `@sha256:…` digest, set a local tag such as `OMB_IMAGE=openmausbot:local` and persist the overlay in `COMPOSE_FILE` in `.env` before rebuilding):
+
+- **Intel / AMD (`/dev/dri`):** run `stat -c '%g' /dev/dri/renderD128` in your shell, write the printed number as `OMB_GPU_RENDER_GID=<number>` in `.env`, and start with `docker compose -f compose.yaml -f deploy/compose.gpu.yaml up -d --build` (or persist `COMPOSE_FILE=docker-compose.yml:compose.gpu.yaml` in `deploy/.env` and run `docker compose up -d --build`).
+- **NVIDIA (NVIDIA Container Toolkit):** start with `docker compose -f compose.yaml -f deploy/compose.gpu-nvidia.yaml up -d --build` (or persist `COMPOSE_FILE=docker-compose.yml:compose.gpu-nvidia.yaml` in `deploy/.env` and run `docker compose up -d --build`; requires `BROWSER_GPU=1` so the container has the GL/EGL/Vulkan loaders that the NVIDIA Container Toolkit's vendor libraries bind to).
+
 ## When a site doesn’t work
 
 | What happens | What to do |

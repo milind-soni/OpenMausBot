@@ -22,4 +22,7 @@ export interface ConnectorCardData {
   /** Stop ended the turn this card paused: it offers no action, and a
    * connection made afterwards is kept but continues nothing. */
   stopped?: boolean;
+  /** OpenMausBot's own notice that this app was connected and is signed out now. No task is paused on it, so nothing waits
+   * on the person for it and reconnecting continues nothing. */
+  signedOut?: true;
 }

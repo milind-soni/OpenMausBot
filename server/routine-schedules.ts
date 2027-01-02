@@ -242,3 +242,15 @@ export function initialOccurrence(schedule: RoutineSchedule, now: number): numbe
   if (schedule.type === "once" || schedule.type === "limit_reset") return schedule.at;
   return nextOccurrence(schedule, now);
 }
+
+/** Local daily and restricted interval routines whose next run moved with a time-zone change. */
+export function rescheduledLocalTimes<T extends { enabled: boolean; nextRunAt: number | null; schedule: RoutineSchedule }>(routines: T[], now: number): T[] {
+  return routines.filter((routine) => {
+    const local = routine.schedule.type === "daily" || (routine.schedule.type === "interval" && intervalHasRestrictions(routine.schedule));
+    if (!routine.enabled || routine.nextRunAt == null || !local) return false;
+    const next = nextOccurrence(routine.schedule, now);
+    if (next === routine.nextRunAt) return false;
+    routine.nextRunAt = next;
+    return true;
+  });
+}

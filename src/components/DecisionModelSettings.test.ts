@@ -48,6 +48,7 @@ function render() {
     provider: byTestId("decider-provider")[0],
     model: byTestId("decider-model")[0],
     customApi: byTestId("decider-custom-api")[0],
+    reasoning: byTestId("decider-reasoning")[0],
     save: byTestId("decider-save")[0]!,
     test: byTestId("decider-test")[0]!,
     manage: byTestId("decider-manage-keys")[0],
@@ -143,10 +144,30 @@ describe("DecisionModelSettings", () => {
     expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { customApi: "chat" } }) });
   });
 
+  it("offers the effort only beside a chat model, from the provider's default up to high, and saves the one chosen", async () => {
+    type Reasoning = NonNullable<ConfigStatus["decider"]>["reasoning"];
+    const custom = (api: NonNullable<ConfigStatus["decider"]>["api"], ...rest: [reasoning?: Reasoning] | []) =>
+      status({ provider: "custom", model: "m-1", api, baseUrl: "https://gw.example.com/v1", configured: true, enabled: true, jobs: { roomRouting: true }, ...(rest.length ? { reasoning: rest[0] } : {}) });
+    fixture.config = custom("chat", "low");
+    const view = render();
+    expect(view.reasoning!.props.value).toBe("low");
+    expect(optionsOf(view.reasoning!)).toEqual(["default", "off", "low", "medium", "high"]);
+    for (const text of ["Effort", "How hard the model thinks before it answers", "Provider default", "Off", "Low", "Medium", "High"]) expect(view.html).toContain(text);
+    fixture.api.mockResolvedValue(custom("chat", "off"));
+    change(view.reasoning!, "off");
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/config", { method: "PUT", body: JSON.stringify({ decider: { reasoning: "off" } }) });
+    expect(render().reasoning!.props.value).toBe("off");
+    for (const api of ["systemone", "decisions"] as const) { fixture.config = custom(api, "off"); expect(render().reasoning, api).toBeUndefined(); }
+    expect(render().html).not.toContain("How hard the model thinks");
+    fixture.config = status({ provider: "jev", configured: true, enabled: true, jobs: { roomRouting: true }, reasoning: "off" });
+    expect(render().reasoning).toBeUndefined();
+  });
+
   it("lists only the jobs that work: no coming-soon rows", () => {
     const view = render();
     for (const label of ["Browser clicks", "Tool selection", "Where work runs", "Coming soon"]) expect(view.html).not.toContain(label);
-    expect(view.switches).toHaveLength(3);
+    expect(view.switches).toHaveLength(4);
   });
 
   it("offers the per-message reasoning effort job, off until switched on, and saves only that job", async () => {
@@ -215,6 +236,25 @@ describe("DecisionModelSettings", () => {
     expect(view.save.props.disabled).toBe(true);
     expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
     expect(view.test.props.disabled).toBe(false);
+  });
+
+  it("keeps Cloudflare routing active without offering to clear or test a missing Jev key", async () => {
+    fixture.config = status({ provider: "workersai", configured: true, enabled: true, jobs: { roomRouting: true } });
+    const view = render();
+    expect(view.master.props.disabled).toBe(false);
+    expect(view.master.props.checked).toBe(true);
+    expect(view.input.props.placeholder).toBe("Paste your TypeSafe API key");
+    expect(view.save.props.disabled).toBe(true);
+    expect(view.test.props.disabled).toBe(true);
+    expect(view.html).not.toContain("Clear");
+    type(view.input, "draft-jev");
+    expect(render().save.props.disabled).toBe(false);
+    fixture.api.mockResolvedValueOnce({ ok: true, latencyMs: 42 });
+    click(render().test);
+    await flush();
+    expect(fixture.api).toHaveBeenCalledWith("/api/decider/test", {
+      method: "POST", body: JSON.stringify({ key: "draft-jev", provider: "jev" }),
+    });
   });
 
   it("a Gemini key saved for speech or images is switchable here, but has no key to clear", () => {
@@ -327,6 +367,15 @@ describe("DecisionModelSettings", () => {
       expect(view.input.props.placeholder).toBe("Paste your OpenRouter API key");
       expect(view.model).toBeDefined();
       expect(view.master.props.disabled).toBe(true);
+    });
+
+    it("offers the effort on OpenRouter, where extraction always reads a chat model, and not from a server that does not say", () => {
+      fixture.config = openrouter({ api: "chat", reasoning: "default" });
+      expect(render().reasoning!.props.value).toBe("default");
+      fixture.config = openrouter({ api: "decisions", reasoning: "off" });
+      expect(render().reasoning!.props.value).toBe("off");
+      fixture.config = openrouter({ api: "chat" });
+      expect(render().reasoning, "a server that does not say the effort").toBeUndefined();
     });
 
     it("loads the model list once, in recommended and more groups, and keeps an off-list saved model", async () => {

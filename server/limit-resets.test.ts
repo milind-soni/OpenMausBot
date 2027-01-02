@@ -393,6 +393,35 @@ describe("an Antigravity account's usage", () => {
     expect(engineLabel("antigravity", { driverKind: "antigravityAgent" })).toBe("Antigravity");
     expect(engineLabel("antigravity", { driverKind: "antigravityAgent", displayName: "Work Google" })).toBe("Work Google");
   });
+
+  it("reads each Antigravity allowance's own exhausted reset time without blocking on the meter alone", async () => {
+    const geminiWeekly = NOW + 96 * HOUR;
+    const sharedFiveHour = NOW + 3 * HOUR;
+    const sharedWeekly = NOW + 90 * HOUR;
+    const accounts = planAccountsFromInstances({ antigravity: { driver: "antigravityAgent" } });
+    const usage = report(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "5h", remaining_fraction: 0.2, reset_time: iso(NOW + 2 * HOUR) }, { window: "weekly", remaining_fraction: 0, reset_time: iso(geminiWeekly) }] },
+      { name: "Claude and GPT models", buckets: [{ window: "5h", remaining_fraction: 0, reset_time: iso(sharedFiveHour) }, { window: "weekly", remaining_fraction: 0.31, reset_time: iso(sharedWeekly) }] },
+    ] } } })));
+    const instance = new LimitResetClock({ accounts: () => accounts, now: () => NOW, loadUsage: async () => usage });
+    await instance.refresh(true);
+    expect(instance.blockedUntil("antigravity", "gemini-4-argon")).toBeNull();
+    expect(instance.allowanceResetAt("antigravity", "gemini-4-argon"), "falls back to Gemini Models when no separate Argon meter exists").toBe(geminiWeekly);
+    expect(instance.allowanceResetAt("antigravity", "gemini-3.8-pro")).toBe(geminiWeekly);
+    expect(instance.allowanceResetAt("antigravity", "claude-sonnet-5-5"), "uses Claude & GPT's 5h reset, not Gemini's weekly reset").toBe(sharedFiveHour);
+    expect(instance.allowanceResetAt("antigravity", "gpt-6")).toBe(sharedFiveHour);
+
+    const separateArgon = NOW + 5 * HOUR;
+    const split = report(row("antigravity", "antigravity", parseAntigravityUsage({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [{ window: "weekly", remaining_fraction: 0, reset_time: iso(geminiWeekly) }] },
+      { name: "Gemini Argon models", buckets: [{ window: "5h", remaining_fraction: 0, reset_time: iso(separateArgon) }] },
+      { name: "Claude and GPT models", buckets: [{ window: "5h", remaining_fraction: 0.5, reset_time: iso(sharedFiveHour) }] },
+    ] } } })));
+    instance.noteUsage(split);
+    expect(instance.allowanceResetAt("antigravity", "gemini-4-argon"), "prefers the dedicated Argon meter when present").toBe(separateArgon);
+    expect(instance.allowanceResetAt("antigravity", "gemini-3.8-pro")).toBe(geminiWeekly);
+    expect(instance.allowanceResetAt("antigravity", "claude-sonnet-5-5"), "returns null when that allowance still has room").toBeNull();
+  });
 });
 
 describe("codexLimitResetsAt", () => {

@@ -16,7 +16,7 @@ const said = (person: { email: string }) => ({ name: person.email, id: key(perso
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function fixture(over: { team?: null; reachable?: () => boolean; dataDir?: string } = {}) {
+function fixture(over: { team?: null; reachable?: () => boolean; dataDir?: string; signedOut?: boolean } = {}) {
   const dataDir = over.dataDir ?? mkdtempSync(join(tmpdir(), "omb-no-ai-"));
   if (!over.dataDir) dirs.push(dataDir);
   const lines: Array<{ to: string; delivery: Delivery }> = [];
@@ -26,6 +26,7 @@ function fixture(over: { team?: null; reachable?: () => boolean; dataDir?: strin
     people: () => world.people, personName: (person) => (person === key(OLIVE.email) ? "Olive" : undefined),
     inbox: () => ({ deliver: (to, delivery) => { if (over.reachable && !over.reachable()) return null; lines.push({ to, delivery }); return { threadId: `inbox-${to}` }; } }),
     language: () => undefined, threadLanguage: () => undefined, now: () => world.now,
+    ...(over.signedOut === undefined ? {} : { waitingDefault: () => ({ bot: "Pepper", name: "Claude", signedOut: over.signedOut! }) }),
   });
   return { notice: make(), make, lines, world, dataDir };
 }
@@ -112,5 +113,15 @@ describe("a Send with no AI", () => {
     expect(notice.refusal("t1", undefined, "claude")).toBeNull();
     notice.flush();
     expect(lines).toEqual([]);
+  });
+
+  it.each([
+    [true, "Pepper has no AI yet. New bots use Claude, and it isn't signed in. Sign in to Claude, or choose another AI for Pepper."],
+    [false, "Pepper has no AI yet. New bots use Claude, and it isn't ready. Set up Claude, or choose another AI for Pepper."],
+  ])("names the AI saved for new bots while that one can't run (signed out: %s), to whoever can connect one", (signedOut, message) => {
+    expect(fixture({ team: null, signedOut }).notice.refusal("t1", undefined)).toMatchObject({ status: 409, code: "no_ai", message });
+    const { notice } = fixture({ signedOut });
+    expect(notice.refusal("t1", said(BEN))?.message).toBe(message);
+    expect(notice.refusal("t1", said(DANA))?.message).toBe("Olive needs to connect an AI before bots can answer. I've told them.");
   });
 });

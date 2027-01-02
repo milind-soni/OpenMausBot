@@ -39,6 +39,7 @@ export const USER_ERROR = {
   "serverError.email.tooMany": "too many attempts; wait a minute and request a new code",
   "serverError.email.sendLimited": "no new code was sent because too many were asked for; try again at {time}",
   "serverError.email.notSent": "the sign-in email could not be sent; try again in a moment",
+  "serverError.email.notSentLimited": "no code was sent: the last email failed, and too many were asked for; try again at {time}",
   "serverError.email.codeWrong": "that code is wrong or has expired; request a new one",
   "serverError.email.notAllowed": "this email is not on this server's sign-in list; ask the server's owner to add it",
   "serverError.email.unavailable": "the sign-in service could not be reached ({detail}); try again in a moment",
@@ -301,6 +302,9 @@ export const USER_ERROR = {
   "serverError.department.membershipChanged": "Department membership changed. Reopen the dialog and try again.",
   "serverError.mcp.addressAsText": "Send the MCP server address as text.",
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",
+  "serverError.attachment.mediaExpired": "This media link has expired. Open the link in the message again.",
+  "serverError.attachment.mediaUnsupported": "This file type cannot be opened as media.",
+  "serverError.attachment.mediaChanged": "The linked file changed. Open the link in the message again.",
   "serverError.attachment.alreadyInMessage": "This file is already in a message, so it stays.",
   "serverError.attachment.storageFull": "attachments storage is full ({limit} limit)",
   "serverError.attachment.storageFullClear":

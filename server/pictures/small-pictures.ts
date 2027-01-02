@@ -97,10 +97,18 @@ export class SmallPictures {
     const timer = setTimeout(() => this.lost(this.drawer), this.jobMaxMs);
     timer.unref();
     this.current = { job, timer };
+    let drawer: ChildProcess;
     try {
-      (this.drawer ??= this.start()).send({ bytes: job.bytes, side: job.side });
+      drawer = this.drawer ??= this.start();
     } catch {
-      this.lost(this.drawer);
+      this.finish(null, false);
+      for (const queued of this.waiting.splice(0)) queued.done(null);
+      return;
+    }
+    try {
+      drawer.send({ bytes: job.bytes, side: job.side });
+    } catch {
+      this.lost(drawer, false);
     }
   }
 
@@ -125,11 +133,11 @@ export class SmallPictures {
     return drawer;
   }
 
-  private lost(drawer: ChildProcess | null): void {
+  private lost(drawer: ChildProcess | null, keep = true): void {
     if (drawer !== this.drawer) return;
     this.drawer = null;
     drawer?.kill("SIGKILL");
-    this.finish(null, true);
+    this.finish(null, keep);
     this.next();
   }
 

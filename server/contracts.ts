@@ -122,6 +122,9 @@ export interface SendTurnInput {
   /** The recall block the harness put in front of `text`, for this turn. A transcript engine replays it as sent, so each
    * later request starts with this one and the provider's prompt cache keeps matching. */
   recalled?: string;
+  /** The person's turn text before host-prepended wrappers (recall, unread thread posts, turn clock), used when
+   * dispatching native slash commands as typed. */
+  userText?: string;
   /** Reasserted every turn so a resumed native session cannot keep a stale, more permissive mode. */
   approvalMode?: ApprovalMode;
   /** The conversation's level right now, which the person may change while the turn runs. A driver that gates its own
@@ -147,9 +150,17 @@ export interface SendTurnInput {
   model?: string;
   effort?: EffortLevel;
   variant?: string;
+  /** Auto (task-routed) on a driver whose session can switch models: a stronger model for a later step after a tool failure. */
+  stepEscalate?: string;
+  /** Recheck the installation's live provider holds immediately before switching. */
+  canStepEscalate?: () => boolean;
   resumeCursor?: unknown;
   /** Start without the previous native context or retained process; wins over resumeCursor. */
   sessionReset?: boolean;
+  /** Whether the host's session command store currently holds an entry for this thread and instance: false forces a
+   * cached driver list to republish after eviction or clear; true lets an empty list clear stale entries even if the
+   * driver's own cache evicted the thread. */
+  sessionCommandsStored?: boolean;
   /** Keep the native session out of the person's engine history. A warm process may reuse it; a cold one rebuilds from recoveryText. */
   ephemeral?: boolean;
   /** Hold the startup ACK until prompt dispatch (Claude: first model activity); a retired transient setup failure or sign-in refusal may reject with TurnNotStartedError. */
@@ -258,6 +269,9 @@ export type McpServerSpec = StdioMcpSpec | RemoteMcpSpec;
 
 export interface TurnStartResult {
   turnId: TurnId;
+  /** True when the driver sent the turn as a native slash command using `userText`, omitting host-prepended context
+   * such as unread thread posts so the host keeps them unread for the next ordinary turn. */
+  slashCommand?: true;
 }
 
 export interface ProviderAdapter {
@@ -500,7 +514,9 @@ export interface EngineInstall {
 export function clientInstall(install: EngineInstall | undefined): EngineInstall | undefined {
   if (!install) return undefined;
   const { standalone: _pins, ...shown } = install;
-  return shown;
+  const windows = shown.command?.win32;
+  // PowerShell runs npm.ps1 for a bare `npm`, and Windows' default execution policy blocks every .ps1.
+  return windows ? { ...shown, command: { ...shown.command, win32: windows.replace(/^npm /, "npm.cmd ") } } : shown;
 }
 
 /** `${platform}-${arch}`, with `-musl` on a Linux without glibc. */
@@ -725,7 +741,7 @@ export interface ProviderInstance {
   readonly installRuntime?: () => Promise<void>;
   readonly startAuthentication?: () => Promise<ProviderAuthenticationStart>;
   /** Named when the calls an instance offers do not tell its sign-in apart; `callback-url` is a link plus a redirect URL pasted back. */
-  readonly authenticationMethod?: "browser-pkce" | "browser" | "callback-url";
+  readonly authenticationMethod?: "browser-pkce" | "browser" | "browser-url" | "callback-url";
   readonly getAuthentication?: (flowId: string) => Promise<ProviderAuthenticationStatus>;
   readonly completeAuthentication?: (flowId: string, callbackUrl: string) => Promise<void>;
   readonly cancelAuthentication?: () => Promise<void>;
@@ -744,6 +760,8 @@ export interface ProviderInstance {
   readonly readPlanUsage?: () => Promise<unknown>;
   /** Whether the plan lists this model at no charge, so it keeps running once the plan's allowance is used up. */
   readonly freeOfPlanLimit?: (model: string) => boolean;
+  /** The model a turn runs, and says it runs, in place of `model` while the engine's list lacks it; null when none stands in. */
+  standInModel?(model: string): string | null;
   readonly adapter: ProviderAdapter;
   /** `fresh`: something that can change the status happened, or a person asked again. An answer kept from before then does
    * not do. */

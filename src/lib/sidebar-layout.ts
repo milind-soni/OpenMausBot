@@ -76,16 +76,17 @@ export function sidebarGoalRunPreview(run: GroupGoalRunCardData): string {
   return summary ? `${label}: ${summary}` : label;
 }
 
-export type SidebarConnectorPreviewKey = "connectors.card.connected" | "connectors.card.waiting" | "connectors.card.connectSecurely";
+export type SidebarConnectorPreviewKey = "connectors.card.connected" | "connectors.card.waiting" | "connectors.card.signedOut" | "connectors.card.connectSecurely";
 
 export function sidebarConnectorPreview(
-  connector: Pick<ConnectorCardData, "label" | "status" | "dismissed">,
+  connector: Pick<ConnectorCardData, "label" | "status" | "dismissed" | "signedOut">,
   say: (key: SidebarConnectorPreviewKey) => string,
 ): string {
   if (connector.dismissed) return connector.label;
   const key: SidebarConnectorPreviewKey = connector.status === "connected"
     ? "connectors.card.connected"
-    : connector.status === "authorizing" ? "connectors.card.waiting" : "connectors.card.connectSecurely";
+    : connector.status === "authorizing" ? "connectors.card.waiting"
+      : connector.signedOut ? "connectors.card.signedOut" : "connectors.card.connectSecurely";
   return `${connector.label} · ${say(key)}`;
 }
 

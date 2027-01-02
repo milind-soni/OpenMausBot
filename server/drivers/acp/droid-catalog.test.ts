@@ -179,11 +179,11 @@ describe("droid built-in catalog", () => {
       await instance.adapter.sendTurn({ threadId: "t-droid-effort", text: "go", model: "claude-sonnet-5", variant: "off" });
       await recorder.until((e) => e.type === "turn.completed");
       expect(JSON.parse(readFileSync(`${dump}.config.json`, "utf8"))).toEqual([
-        { method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "normal" } },
         {
           method: "session/set_config_option",
           params: { sessionId: "fake-acp-session", configId: "model", value: "claude-sonnet-5" },
         },
+        { method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "normal" } },
         {
           method: "session/set_config_option",
           params: { sessionId: "fake-acp-session", configId: "reasoning_effort", value: "off" },
@@ -228,6 +228,12 @@ describe("droid built-in catalog", () => {
   it("runs a picked model on a CLI that only offers session/set_model", async () => {
     process.env.FAKE_ACP_SESSION_MODELS = "claude-opus-5-5|Opus 5.5,claude-sonnet-5|Sonnet 5";
     const { end, calls } = await runDroidTurn("legacy", "claude-sonnet-5");
+    expect(end.type).toBe("turn.completed");
+    expect(calls).toContainEqual({ method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } });
+  });
+
+  it("runs a picked model on a CLI that lists no models", async () => {
+    const { end, calls } = await runDroidTurn("unlisted", "claude-sonnet-5");
     expect(end.type).toBe("turn.completed");
     expect(calls).toContainEqual({ method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } });
   });

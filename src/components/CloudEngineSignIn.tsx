@@ -28,7 +28,7 @@ export function cloudEngine(instances: readonly InstanceInfo[], driverKind: Choi
 }
 
 export function useCloudEngineChoices() {
-  const instances = useStoreSelector((s) => s.instances);
+  const { instances, disabledEngines } = useStoreSelector((s) => ({ instances: s.instances, disabledEngines: s.config?.disabledEngines }), sameFields);
   const { dispatch, refreshInstances } = useStoreActions();
   const [open, setOpen] = useState<Choice | null>(null);
   const [checking, setChecking] = useState(false);
@@ -40,9 +40,10 @@ export function useCloudEngineChoices() {
       setChecking(false);
     }
   };
-  const choices: Array<{ id: Choice; driverKind: ChoiceKind; label: string; hint: string }> = [
-    { id: "claude", driverKind: "claudeAgent", label: t("cloudSignIn.claude"), hint: t("cloudSignIn.claudeHint") },
-    { id: "codex", driverKind: "codex", label: t("cloudSignIn.codex"), hint: t("cloudSignIn.codexHint") },
+  const disabled = new Set(disabledEngines ?? []);
+  const choices: Array<{ id: Choice; driverKind: ChoiceKind; label: string; hint: string }> = ([
+    { id: "claude" as const, driverKind: "claudeAgent" as const, label: t("cloudSignIn.claude"), hint: t("cloudSignIn.claudeHint") },
+    { id: "codex" as const, driverKind: "codex" as const, label: t("cloudSignIn.codex"), hint: t("cloudSignIn.codexHint") },
     // The server installs OpenCode's own build here, so it is offered before it is installed.
     ...(cloudEngine(instances, "opencodeGo")
       ? [{ id: "opencode" as const, driverKind: "opencodeGo" as const, label: t("cloudSignIn.opencode"), hint: t("cloudSignIn.opencodeHint") }]
@@ -54,9 +55,11 @@ export function useCloudEngineChoices() {
     ...(cloudEngine(instances, "grokAgent")?.snapshot.state === "available"
       ? [{ id: "superGrok" as const, driverKind: "grokAgent" as const, label: t("cloudSignIn.superGrok"), hint: t("cloudSignIn.superGrokHint") }]
       : []),
-  ];
+  ]).filter((choice) => !disabled.has(choice.driverKind));
   const live = useEngineLiveCheck(choices.flatMap((choice) => cloudEngine(instances, choice.driverKind) ?? []));
-  return { instances, dispatch, open, setOpen, checking, recheck, choices, live };
+  const shown = open !== null && choices.some((choice) => choice.id === open) ? open : null;
+  useEffect(() => { if (open !== null && shown === null) setOpen(null); }, [open, shown]);
+  return { instances, dispatch, open: shown, setOpen, checking, recheck, choices, live };
 }
 
 export type CloudEngineChoices = ReturnType<typeof useCloudEngineChoices>;

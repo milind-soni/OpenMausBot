@@ -1,4 +1,23 @@
 import type { AcpLink } from "./host.ts";
+import type { AcpSupport } from "./support.ts";
+
+export async function restoreAcpSession(
+  support: Pick<AcpSupport, "resumeMethod" | "resumeFallback">,
+  init: { agentCapabilities?: { sessionCapabilities?: { resume?: unknown } } } | null,
+  send: (method: "session/resume" | "session/load") => Promise<unknown>,
+): Promise<unknown> {
+  if (support.resumeMethod !== "resume") return send("session/load");
+  if (support.resumeFallback !== "load") return send("session/resume");
+  const resume = init?.agentCapabilities?.sessionCapabilities?.resume;
+  if (resume === true || (resume !== null && typeof resume === "object" && !Array.isArray(resume))) {
+    try {
+      return await send("session/resume");
+    } catch (error) {
+      if ((error as { code?: unknown } | null)?.code !== -32601) throw error;
+    }
+  }
+  return send("session/load");
+}
 
 /** Sends a session/load and settles with its answer or, given `quietMs`, once the agent has replayed updates of
  * `sessionId` and then sent none for that long, for an agent that can leave the load unanswered after its replay. A load

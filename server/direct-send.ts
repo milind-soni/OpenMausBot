@@ -1,4 +1,5 @@
 import { admit, type AdmissionState } from "./admission.ts";
+import type { RecoveryLimit } from "./limit-failover.ts";
 import { refuseSpeech } from "./direct-speech.ts";
 import type { ReplyTarget } from "./replies.ts";
 // What a one-to-one send carries into acceptDirectSend (server/index.ts), and the receipt it answers with.
@@ -7,7 +8,7 @@ import type { ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { DataContext } from "./data-context.ts";
 import type { Message, Store } from "./store.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
-import { newId, type SteerOutcome } from "./contracts.ts";
+import { newId, type ModelSelection, type SteerOutcome } from "./contracts.ts";
 import { spokenLineFields } from "./live-call-record.ts";
 import { cancelledChatFollowup, dispatchingBotFollowup, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
 import { acceptedSendMatch } from "./send-idempotency.ts";
@@ -57,7 +58,7 @@ export interface DirectSendInput {
 
 export type DirectSendReceipt =
   | { ok: true; threadId: string; message: Message; steered?: true }
-  | { ok: true; queued: true; queueId: string; threadId: string; at?: number; reason?: SteerQueueReason; why?: string; blockedBy?: "images" };
+  | { ok: true; queued: true; queueId: string; threadId: string; at?: number; reason?: SteerQueueReason; why?: string; blockedBy?: "images"; modification?: true };
 
 /** A held queue is absent from pending chips, but a retry still owns its original receipt. */
 export function pendingDirectSend(botId: string, threadId: string, sendId: string): { id: string; payload: FollowupPayload } | undefined {
@@ -105,6 +106,7 @@ export function priorDirectSend(
   }
   return {
     ok: true, threadId, queued: true, queueId: id, at: payload.queuedAt, reason: payload.reason, why: why(threadId, payload.reason),
+    ...(payload.modification ? { modification: true } : {}),
     ...(payload.blockedBy === "images" ? { blockedBy: "images" } : {}),
   };
 }
@@ -148,6 +150,9 @@ export class DirectSendRefused extends Error {
 export type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers" | "typedAt"> & {
   replyTo?: ReplyTarget;
   trigger?: UsageTrigger;
+  userMessage?: Message;
+  attemptedRecoveryModels?: readonly ModelSelection[];
+  recoveryLimits?: RecoveryLimit[];
   onDispatch?: (accepted: boolean) => void;
 };
 
@@ -155,13 +160,14 @@ interface DirectHost {
   state: AdmissionState;
   prompt(): string;
   why(threadId: string, reason: SteerQueueReason | undefined): string | undefined;
-  start(botId: string, text: string, options: Omit<DirectLine, "botId" | "text"> & { allowRoomTurnElsewhere: true }): Promise<Message>;
+  start(botId: string, text: string, options: Omit<DirectLine, "botId" | "text" | "attemptedRecoveryModels"> & { attemptedRecoveryModels?: ModelSelection[]; allowRoomTurnElsewhere: true }): Promise<Message>;
 }
 
 export async function deliverDirect(host: DirectHost, line: DirectLine, immediate = false) {
   const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, typedAt } = line;
   const decision = admit("direct", {}, host.state);
   if (decision.action === "queue") {
+    if (line.attemptedRecoveryModels) throw new DirectSendRefused(409, { code: "recovery_busy", error: "Conversation busy" });
     if (immediate) refuseSpeech();
     const queued = queueSteeredMessage(botId, threadId, text, {
       replyToId: replyTo?.id,
@@ -177,7 +183,8 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: host.why(threadId, decision.reason) };
   }
-  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, ...(typedAt !== undefined ? { typedAt } : {}), onDispatch: line.onDispatch, allowRoomTurnElsewhere: true });
+  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, ...(typedAt !== undefined ? { typedAt } : {}), onDispatch: line.onDispatch,
+    ...(line.attemptedRecoveryModels ? { userMessage: line.userMessage, attemptedRecoveryModels: [...line.attemptedRecoveryModels], recoveryLimits: line.recoveryLimits } : {}), allowRoomTurnElsewhere: true });
   return { ok: true as const, threadId, message };
 }
 

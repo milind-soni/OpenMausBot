@@ -57,6 +57,18 @@ describe("classifyQuiet", () => {
     expect(classifyQuiet({ logged: null, context: null, sample: sample(1_050, 0), previous: sample(1_000, 0), sinceMs: 15_000 }).kind).toBe("no-signs");
   });
 
+  it("a process computing flat out is busy, not waiting on its model, whatever connection it holds", () => {
+    expect(classifyQuiet({ logged: null, context: null, sample: sample(16_000, 1), previous: sample(1_000, 1), sinceMs: 15_000 }).kind).toBe("busy");
+    expect(classifyQuiet({ logged: null, context: null, sample: sample(2_000, 1), previous: sample(1_000, 1), sinceMs: 15_000 }).kind).toBe("waiting-model");
+  });
+
+  it("keeps a busy process busy over an open connection until its CPU use drops to idle", () => {
+    const easing = { logged: null, context: null, sample: sample(6_000, 1), previous: sample(1_000, 1), sinceMs: 15_000 };
+    expect(classifyQuiet({ ...easing, wasBusy: true }).kind).toBe("busy");
+    expect(classifyQuiet(easing).kind).toBe("waiting-model");
+    expect(classifyQuiet({ ...easing, sample: sample(1_500, 1), wasBusy: true }).kind).toBe("waiting-model");
+  });
+
   it("never calls an unreadable process idle", () => {
     expect(classifyQuiet({ logged: null, context: null, sample: sample(null, null), previous: null, sinceMs: 0 }).kind).toBe("unknown");
     expect(classifyQuiet({ logged: null, context: null, sample: sample(1_000, 0), previous: null, sinceMs: 0 }).kind).toBe("unknown");

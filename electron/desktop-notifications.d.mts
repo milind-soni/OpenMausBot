@@ -16,6 +16,15 @@ export interface DesktopNotificationNote {
   threadId: string;
 }
 
+/** This device's switches in Settings → Notifications. */
+export interface DesktopNotificationChoices {
+  sounds: boolean;
+  /** Banners for a finished chat reply. */
+  finished: boolean;
+  /** Banners for a finished scheduled run. */
+  reports: boolean;
+}
+
 /** What the system does with this app's notifications, as far as main can tell: `unasked` and `asking` only on macOS. */
 export type SystemNotificationState = "on" | "blocked" | "unasked" | "asking" | "unsupported";
 
@@ -35,6 +44,8 @@ export interface DesktopNotificationTest extends DesktopNotificationStatus {
 export interface DesktopNotificationsBridge {
   /** Resolves false when main shows nothing (no system support, or not this window's page): the page shows its own. */
   show(note: DesktopNotificationNote): Promise<boolean>;
+  /** Keeps this device's choices for the notifications main shows with no window open. Main shows none for a place until its page has called this. Absent in an app older than this page. */
+  keepChoices?(choices: DesktopNotificationChoices): Promise<void>;
   /** A notification action for the page that showed the approval. */
   onDeny?(cb: (target: DesktopNotificationDenial) => void): () => void;
   /** A click on one of them brought this page up: open that thread. */

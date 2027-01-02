@@ -13,6 +13,28 @@ describe("acpMissingSession", () => {
   it("accepts Cursor's session/load message, which names the id and not a data field", () => {
     const error = acpRpcError({ code: -32602, message: `Invalid params: Session "${cursor}" not found` }, "session/load");
     expect(acpMissingSession(error, cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: `Session ${cursor} not found` }, "session/resume"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: `Session not found: ${cursor}` }, "session/resume"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: `Session not found: "${cursor}"` }, "session/resume"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: `Session not found: "${cursor}" (session/load)` }, "session/load"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: 'Session not found: "other-session"' }, "session/resume"), cursor)).toBe(false);
+  });
+
+  it("recognizes cursor-less -32000 missing-session errors on load/resume without swallowing -32603 or auth errors", () => {
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Session not found" }, "session/load"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Conversation not found." }, "session/resume"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Session not found (session/load)" }, "session/load"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Conversation not found", data: { sessionId: cursor } }, "session/resume"), cursor)).toBe(true);
+    expect(acpMissingSession(acpRpcError({ code: -32603, message: "Session not found" }, "session/load"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32603, message: `Session not found: "${cursor}"` }, "session/resume"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32603, message: `Invalid params: Session "${cursor}" not found` }, "session/load"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32603, message: "Internal error", data: { sessionId: cursor } }, "session/resume"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: "Session not found" }, "session/load"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Authentication required" }, "session/resume"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Authentication required", data: { sessionId: cursor } }, "session/resume"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Conversation not found", data: { sessionId: "other" } }, "session/resume"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32602, message: `Session not found: "${cursor}"`, data: { sessionId: "other" } }, "session/resume"), cursor)).toBe(false);
+    expect(acpMissingSession(acpRpcError({ code: -32000, message: "Session not found" }, "session/prompt"), cursor)).toBe(false);
   });
 
   it("does not treat a bare invalidParams or another missing id as this session", () => {

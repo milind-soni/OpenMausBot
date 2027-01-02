@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 
 import { DATA_DIR, type AppConfig } from "./config.ts"; import { loadEnvironmentId } from "./environment.ts";
-import { boatCredential, boatProviderApi, type ServiceCredential } from "./included-services.ts";
+import { boatCredential, type ServiceCredential } from "./included-services.ts";
 import { relayBody } from "./boat-relay.ts"; import { boatCall, boatSignInWords } from "./boat-call.ts"; import { BOAT_SIGN_IN_MARK } from "../shared/boat-sign-in.ts"; import { COMMAND_WALL, runToEnd, type CommandOutcome } from "./boat-command.ts";
 import { boatHealth, DEAD_COMPUTER, unansweredStatus } from "./boat-health.ts"; import { noteDeadline, waitForReady } from "./boat-wake.ts";
 import { CLOUD_COMPUTER_NO_ANSWER } from "../shared/cloud-computer-recovery.ts"; import { cloudLimitFromBody, type CloudLimit } from "../shared/place-view.ts";
@@ -838,27 +838,7 @@ const usesIncludedBoat = (cfg: AppConfig): boolean => boatAccount(cfg)?.included
 export const describeBoatAccount = (cfg: AppConfig): { configured: boolean; included?: true } => {
   const account = boatAccount(cfg); return { configured: Boolean(account), ...(account?.included ? { included: true as const } : {}) }; };
 
-export async function verifyToken(token: string): Promise<{ ok: true } | { ok: false; message: string; rejected?: true }> {
-  try {
-    const res = await fetch(`${boatProviderApi()}/sandboxes?limit=1`, {
-      headers: { authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (res.ok) return { ok: true };
-    if (res.status === 401 || res.status === 403) {
-      // Boat API keys are prefixed boat_ (box_ before v1).
-      return {
-        ok: false, rejected: true,
-        message: /^(boat|box)_/.test(token)
-          ? "boat.dev rejected that key — it may have been revoked or expired. Copy a fresh one from your boat.dev account."
-          : "That doesn't look like a Boat API key: they start with boat_ (older ones with box_). Copy the API key from your boat.dev account (an account or session token won't work here).",
-      };
-    }
-    return { ok: false, message: `boat.dev returned ${res.status} for that token — try again in a moment.` };
-  } catch {
-    return { ok: false, message: "Couldn't reach boat.dev to check that token — check your connection and retry." };
-  }
-}
+export { verifyToken } from "./boat-call.ts";
 
 const INCLUDED_BOAT_UNAVAILABLE = "The cloud computers included with your Cloud plan aren't available right now. Try again later.";
 const boatServiceName = (included: boolean) => included ? "MausBot Cloud's computer service" : "boat.dev";

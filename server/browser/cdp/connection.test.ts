@@ -38,6 +38,18 @@ describe("the quiet rule", () => {
     },
   );
 
+  it("limits the linked button listener check to a single level and keeps breakpoints off", () => {
+    const listeners = "DOMDebugger.getEventListeners";
+    const args = { objectId: "child", depth: 1, pierce: true };
+    for (const kind of ["page", "frame"] as const) {
+      expect(methodRefusal(kind, listeners, args, { readOnly: true })).toBeNull();
+      expect(methodRefusal(kind, listeners, { ...args, depth: -1 }, { readOnly: true })).toBeTruthy();
+      expect(methodRefusal(kind, listeners, args)).toBeTruthy();
+      expect(methodRefusal(kind, "DOMDebugger.setEventListenerBreakpoint", {})).toMatch(/allowlist/);
+    }
+    expect(methodRefusal("worker", listeners, args, { readOnly: true })).toMatch(/allowlist/);
+  });
+
   it("evaluates only in a named context unless the call is an explicit page-world one", () => {
     expect(methodRefusal("page", "Runtime.evaluate", { expression: "1" })).toMatch(/contextId/);
     expect(methodRefusal("page", "Runtime.evaluate", { expression: "1", contextId: 7 })).toBeNull();

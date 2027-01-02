@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
   model: null as Record<string, unknown> | null,
   config: undefined as unknown,
   instances: null as InstanceInfo[] | null,
-  queued: null as Record<string, Array<{ queueId: string; text: string }>> | null,
+  queued: null as Record<string, Array<{ queueId: string; text: string; modification?: true }>> | null,
 }));
 const ENGINE = "claude-3f0c2b1e-9d1a-4c55-8a51-0a3a6f1e2b7c";
 vi.mock("@/state/store", async (importOriginal) => {
@@ -247,21 +247,28 @@ describe("the Advanced composer in a bot chat", () => {
     expect(fixture.call).toMatchObject({ placement: "composer", modeMenu: false });
   });
 
-  it("stops and sends a queued image when the working engine cannot steer images", () => {
+  it.each([["user", "Change the running task"], ["someone-else", "Queue message"]])("labels busy sends for the shared requester %s", (id, label) => {
+    fixture.config = { team: true };
+    fixture.instances = [{
+      instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude",
+      capabilities: { queueing: false }, snapshot: { state: "available" }, models: { default: "fake", options: [] },
+    }];
+    restoreComposerDraft(`bot:${bot.id}:${bot.threadId}`, { text: "follow-up", attachments: [] });
+    render({ bot: { ...bot, busy: true, tasks: [{ threadId: bot.threadId, title: "Shared", createdAt: 1, busy: true, askedBy: { id, name: "Requester" } }] } });
+    expect(container.querySelector(`button[aria-label="${label}"]`)).not.toBeNull();
+  });
+
+  it("keeps a queued image waiting when the working engine cannot steer images", () => {
     fixture.instances = [{
       instanceId: ENGINE, driverKind: "claudeAgent", displayName: "Claude",
       capabilities: { queueing: true, steerImages: false }, snapshot: { state: "available" }, models: { default: "fake", options: [] },
     }];
-    fixture.queued = { [bot.threadId]: [{ queueId: "q-image", text: 'Check this\n\n<attached-image path="/tmp/shot.png" name="shot.png" />' }] };
+    fixture.queued = { [bot.threadId]: [{ queueId: "q-image", text: 'Check this\n\n<attached-image path="/tmp/shot.png" name="shot.png" />', modification: true }] };
     render({ bot: { ...bot, busy: true } });
-    const stop = [...container.querySelectorAll("button")].find((button) => button.textContent === "Stop and send");
-    expect(stop).not.toBeNull();
+    expect([...container.querySelectorAll("button")].find((button) => button.textContent === "Stop and send")).toBeUndefined();
     expect(container.querySelector('button[aria-label="Steer queued message now"]')).toBeNull();
-    click(stop!);
-    expect(fixture.dispatch.mock.calls.map(([action]) => action)).toContainEqual(expect.objectContaining({
-      type: "interrupt", botId: bot.id, threadId: bot.threadId,
-    }));
-    expect(fixture.dispatch.mock.calls.map(([action]) => action).some((action) => action.type === "steerQueued")).toBe(false);
+    expect(container.textContent).toContain("Changes the running task when this turn finishes.");
+    expect(fixture.dispatch.mock.calls.map(([action]) => action).some((action) => action.type === "steerQueued" || action.type === "interrupt")).toBe(false);
   });
 
   it("keeps Steer for a queued image when the engine takes images mid-turn", () => {
