@@ -48,6 +48,13 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
   const line = status.connected
     ? t("settings.vault.bitwarden.connected", { account: status.account ?? status.server ?? "Bitwarden", count: String(status.items ?? 0) })
     : t("settings.vault.bitwarden.line");
+  const emptyHint = status.connected && !status.error && (status.items ?? 0) === 0 && status.empty
+    ? status.empty.total === 0
+      ? t("settings.vault.bitwarden.empty.none")
+      : status.empty.hiddenPasswords > 0
+        ? t("settings.vault.bitwarden.empty.hiddenPasswords", { count: String(status.empty.total) })
+        : t("settings.vault.bitwarden.empty.unsupported", { count: String(status.empty.total) })
+    : null;
   return (
     <section className="flex flex-col gap-2 px-4 py-3" aria-label={t("settings.vault.bitwarden.title")} data-bitwarden>
       <div className="flex items-center gap-6">
@@ -62,6 +69,7 @@ export function BitwardenConnection({ status, disabled, team, onChange }: {
         </> : <button type="button" className="ui-button" disabled={disabled} onClick={() => setOpen(true)}>{t("settings.vault.bitwarden.connect")}</button>}
       </div>
       {team && <p className="text-[12px] leading-4 text-ink-tertiary" data-bitwarden-team>{t("settings.vault.bitwarden.team")}</p>}
+      {emptyHint && <p role="status" className="text-[12px] leading-4 text-ink-tertiary" data-bitwarden-empty>{emptyHint}</p>}
       {status.connected && status.error && <p role="alert" className="text-[12px] leading-4 text-danger">{status.error}</p>}
       {error && !open && <p role="alert" className="text-[12px] leading-4 text-danger">{error}</p>}
       {open && !status.connected && (

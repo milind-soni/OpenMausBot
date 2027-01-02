@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { BwResult, BwRun } from "../host/bitwarden-cli.ts";
 
 export interface FakeBwItem {
-  id: string; name: string; type: 1 | 2; notes?: string | null; collectionIds?: string[];
+  id: string; name: string; type: number; notes?: string | null; collectionIds?: string[]; deletedDate?: string | null;
   fields?: Array<{ name: string; value: string; type: 0 | 1 | 2 }>;
   login?: { uris?: Array<{ uri: string; match?: number | null }>; username?: string | null; password?: string | null; totp?: string | null };
 }

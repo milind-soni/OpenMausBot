@@ -82,6 +82,14 @@ export function onePasswordKeyShape(key: string): Extract<OnePasswordKeyProblem,
   return /\s/u.test(text) || text.length > 8192 ? "incomplete" : null;
 }
 
+/** Why a connected, healthy Bitwarden account currently lists 0 logins and secrets. */
+export interface BitwardenEmptySummary {
+  /** Active (non-trashed) items returned by Bitwarden. */
+  total: number;
+  /** Active login items with no readable password (for example hidden by collection permissions or passkey-only). */
+  hiddenPasswords: number;
+}
+
 /** Bitwarden, connected through its command line tool with an account's API key and master password, none of which
  * leaves the server. `server`: the Bitwarden server's host; `account`: the address the account signs in with. */
 export interface BitwardenStatus {
@@ -90,6 +98,8 @@ export interface BitwardenStatus {
   account?: string;
   /** How many logins and secrets it lists. */
   items?: number;
+  /** Set after a healthy refresh when `items` is 0, so Settings can explain why nothing is listed. */
+  empty?: BitwardenEmptySummary;
   error?: string;
 }
 

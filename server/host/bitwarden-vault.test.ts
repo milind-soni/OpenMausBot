@@ -49,7 +49,7 @@ describe("Bitwarden through its command line tool", () => {
     const { vault, fake } = setup();
     expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
     expect(fake.calls).toEqual(["status", "config server https://vault.bitwarden.com", "login --apikey", "unlock --passwordenv BW_PASSWORD --raw", "status [session]",
-      "sync [session]", "list items [session]"]);
+      "sync --force [session]", "list items [session]"]);
     expect(fake.secretsInArgs, "a secret in an argument").toEqual([]);
     const text = JSON.stringify(vault.items());
     for (const value of [GITHUB_PASSWORD, STRIPE_KEY, NOTE, OAUTH_SECRET, "JBSWY3DPEHPK3PXP", CREDENTIALS.password]) expect(text).not.toContain(value);
@@ -468,9 +468,11 @@ describe("Bitwarden through its command line tool", () => {
     const pendingRefresh = vault.freshForFill();
     await listStarted;
     saved = null;
-    vault.clear();
+    await vault.disconnect();
+    const beforeRelease = fake.calls.length;
     releasePaused!();
     await pendingRefresh;
+    expect(fake.calls.slice(beforeRelease).some(call => /^(login|unlock) /.test(call))).toBe(false);
     expect(vault.items()).toEqual([]);
   });
 
@@ -644,5 +646,153 @@ describe("Bitwarden through its command line tool", () => {
     setSaved(null);
     vault.clear();
     expect(prepared?.login.revalidate?.()).toContain("no longer in Bitwarden");
+  });
+
+  it("retries unlock when bw exits 0 with empty stdout on list or get, and fails clearly if it stays locked", async () => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let emptyOnce = true;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        if (emptyOnce && args[0] === "list") {
+          emptyOnce = false;
+          return { code: 0, stdout: "", stderr: "Master password: ", timedOut: false };
+        }
+        return fake.run(args, env);
+      },
+    });
+    const status = await vault.refresh(CREDENTIALS);
+    expect(status).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(fake.calls.filter((call) => call.startsWith("unlock "))).toHaveLength(2);
+
+    const stuck = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => (args[0] === "list" ? { code: 0, stdout: "   \n", stderr: "", timedOut: false } : fake.run(args, env)),
+    });
+    await stuck.refresh();
+    expect(stuck.status().error).toBe("Bitwarden stayed locked. Connect it again with the master password.");
+    expect(stuck.status().empty).toBeUndefined();
+  });
+
+  it("skips trashed items in listings and refuses a login moved to trash before fill", async () => {
+    const items: FakeBwItem[] = [
+      { id: "i-trashed", name: "Old GitHub", type: 1, deletedDate: "2026-12-01T00:00:00.000Z", login: { uris: [{ uri: "https://github.com/login" }], username: "old", password: "fake-old-password" } },
+      { id: "i-live", name: "Live GitHub", type: 1, deletedDate: null, login: { uris: [{ uri: "https://github.com/login" }], username: "live", password: "fake-live-password" } },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 1 });
+    expect(usernamesOn(vault, "https://github.com/login")).toEqual(["live"]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
+    items[1]!.deletedDate = "2026-12-02T00:00:00.000Z";
+    await expect(candidate!.prepare!("https://github.com/login")).rejects.toThrow("no longer in Bitwarden");
+  });
+
+  it("explains why a connected vault lists 0 items: empty or trashed, hidden passwords, or unsupported item types", async () => {
+    const trashedOnly = await vaultOf([
+      { id: "i-trash", name: "Deleted", type: 1, deletedDate: "2026-12-01T00:00:00.000Z", login: { uris: [{ uri: "https://example.com" }], username: "me", password: "fake-password" } },
+    ]);
+    expect(trashedOnly.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } });
+
+    const hiddenPasswords = await vaultOf([
+      { id: "i-hidden", name: "Shared login", type: 1, login: { uris: [{ uri: "https://example.com" }], username: "me", password: null } },
+    ]);
+    expect(hiddenPasswords.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 1, hiddenPasswords: 1 } });
+
+    const unsupported = await vaultOf([
+      { id: "i-card", name: "Company Card", type: 3 },
+      { id: "i-empty-note", name: "Blank", type: 2, notes: "" },
+    ]);
+    expect(unsupported.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 2, hiddenPasswords: 0 } });
+  });
+
+  it.each([
+    { code: 1, timedOut: false, stdout: '{"status":"unlocked"}' },
+    { code: 0, timedOut: true, stdout: '{"status":"unlocked"}' },
+    { code: 0, timedOut: false, stdout: "invalid" },
+    { code: 0, timedOut: false, stdout: "null" },
+    { code: 0, timedOut: false, stdout: '{"status":"unknown"}' },
+  ])("rejects an unverified session before sync: %j", async result => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => args[0] === "status" && env?.BW_SESSION
+        ? { ...result, stderr: "" } : fake.run(args, env),
+    });
+    await expect(vault.refresh(CREDENTIALS)).rejects.toThrow();
+    expect(fake.calls.some(call => call.startsWith("sync"))).toBe(false);
+  });
+
+  it("does not reconfigure, log in or unlock after disconnect during post-unlock status", async () => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let started!: () => void;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { started = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    const commands: string[] = [];
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        commands.push(args[0]!);
+        if (args[0] === "status" && env?.BW_SESSION) {
+          started();
+          await resume;
+        }
+        return fake.run(args, env);
+      },
+    });
+    const connecting = vault.refresh(CREDENTIALS);
+    await pending;
+    const boundary = commands.length;
+    await vault.disconnect();
+    release();
+    await expect(connecting).rejects.toThrow();
+    expect(commands.slice(boundary).filter(command => ["config", "login", "unlock"].includes(command))).toEqual([]);
+    expect(commands.filter(command => command === "unlock")).toHaveLength(1);
+  });
+
+  it("retries unlock once when post-unlock status briefly reports locked on connect, and keeps manual Refresh forced even during an automatic refresh", async () => {
+    let now = 1_000_000;
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let expireFirstStatus = true;
+    let pauseAutoList = false;
+    let onAutoList: (() => void) | null = null;
+    let releaseAutoList: (() => void) | null = null;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      now: () => now,
+      run: async (args, env) => {
+        if (expireFirstStatus && args[0] === "status" && env?.BW_SESSION) {
+          expireFirstStatus = false;
+          fake.expire();
+        }
+        if (pauseAutoList && args[0] === "list") {
+          const listed = await fake.run(args, env);
+          pauseAutoList = false;
+          onAutoList?.();
+          await new Promise<void>((resolve) => { releaseAutoList = resolve; });
+          return listed;
+        }
+        return fake.run(args, env);
+      },
+    });
+    const connected = await vault.refresh(CREDENTIALS);
+    expect(connected).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(fake.calls.filter((call) => call.startsWith("unlock "))).toHaveLength(2);
+
+    fake.calls.length = 0;
+    now += 6_000;
+    const autoStarted = new Promise<void>((resolve) => { onAutoList = resolve; });
+    pauseAutoList = true;
+    const autoRefresh = vault.freshForFill();
+    await autoStarted;
+    const manualRefresh = vault.refresh();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(fake.calls).not.toContain("sync --force [session]");
+    releaseAutoList!();
+    await Promise.all([autoRefresh, manualRefresh]);
+    expect(fake.calls.indexOf("list items [session]")).toBeGreaterThanOrEqual(0);
+    expect(fake.calls.indexOf("list items [session]")).toBeLessThan(fake.calls.indexOf("sync --force [session]"));
+    expect(fake.calls.filter((call) => call.startsWith("sync"))).toEqual(["sync [session]", "sync --force [session]"]);
   });
 });
