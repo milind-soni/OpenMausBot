@@ -15,6 +15,27 @@ const deepseekSpeech: SpeechBridge = {
 /** DeepSeek voice also hears through DeepSeek, on every computer that can listen at all. */
 const deepseekHears = (config: ConfigStatus | null | undefined) => config?.tts?.provider === "deepseek";
 
+/** An OpenAI-compatible speech-to-text server URL is configured. */
+export const openaiCompatSttConfigured = (config: ConfigStatus | null | undefined) =>
+  Boolean(config?.tts?.sttBaseUrl?.trim());
+
+/** The person chose to be heard through their configured OpenAI-compatible speech-to-text server, on every computer. */
+export const openaiCompatChosen = (config: ConfigStatus | null | undefined) =>
+  config?.tts?.hearWith === "openaiCompat" && openaiCompatSttConfigured(config);
+
+/** An OpenAI-compatible speech-to-text server is available as a URL-only fallback (not explicitly opted out via "device"). */
+export const openaiCompatFallbackActive = (config: ConfigStatus | null | undefined) =>
+  openaiCompatSttConfigured(config) && config?.tts?.hearWith !== "device";
+
+/** Whether OpenAI-compatible speech-to-text is the effective server-side hearing provider (explicitly chosen, or URL-only fallback ahead of no higher-priority key). */
+export function openaiCompatEffective(config: ConfigStatus | null | undefined): boolean {
+  if (openaiCompatChosen(config)) return true;
+  if (!openaiCompatFallbackActive(config)) return false;
+  if (scribeChosen(config) || deepseekHears(config)) return false;
+  if (savedState(keyEntry("fishAudio"), config).configured || ownElevenLabsKey(config)) return false;
+  return true;
+}
+
 /** The person's own ElevenLabs key is saved (not the plan's included voice). */
 export function ownElevenLabsKey(config: ConfigStatus | null | undefined): boolean {
   const eleven = savedState(keyEntry("elevenlabs"), config);
@@ -23,7 +44,7 @@ export function ownElevenLabsKey(config: ConfigStatus | null | undefined): boole
 
 /** The person chose to be heard through their own ElevenLabs key (Scribe), on every computer, the Mac included. */
 export const scribeChosen = (config: ConfigStatus | null | undefined) =>
-  config?.tts?.hearWith === "elevenlabs" && ownElevenLabsKey(config);
+  !openaiCompatChosen(config) && config?.tts?.hearWith === "elevenlabs" && ownElevenLabsKey(config);
 
 /** Windows hears for free on the computer, until the person saves a key the server can hear with: then that key, as
  * before Windows had its own helper. */
@@ -44,7 +65,7 @@ export const pageRecords = (capabilities: DesktopCapabilities, config: ConfigSta
 
 function serverHears(capabilities: DesktopCapabilities, config: ConfigStatus | null | undefined): boolean {
   return pageRecords(capabilities, config)
-    || (capabilities.dictation.available && (deepseekHears(config) || scribeChosen(config)));
+    || (capabilities.dictation.available && (openaiCompatChosen(config) || deepseekHears(config) || scribeChosen(config)));
 }
 
 type End = Parameters<Parameters<SpeechBridge["onSpeechEnd"]>[0]>[0];
@@ -89,6 +110,7 @@ export function helperBridge(helper: NonNullable<Window["ogb"]>): SpeechBridge {
  * Fish Audio or ElevenLabs), or the desktop app's helper. */
 export function speechBridge(config: ConfigStatus | null | undefined): SpeechBridge | Window["ogb"] {
   const capabilities = speechCapabilities(desktopCapabilitiesNow(), config);
+  if (capabilities.dictation.available && openaiCompatChosen(config)) return fishSpeech;
   if (capabilities.dictation.available && scribeChosen(config)) return fishSpeech;
   if (capabilities.dictation.available && deepseekHears(config)) return deepseekSpeech;
   if (pageRecords(capabilities, config)) return fishSpeech;
@@ -114,10 +136,12 @@ export function stopListening(): void {
 /** A key the server listens with: DeepSeek while it is the voice; otherwise Fish Audio, or the person's own
  * ElevenLabs key (not the plan's included voice). */
 export function fishListeningReady(config: ConfigStatus | null | undefined): boolean {
+  if (openaiCompatChosen(config)) return true;
   if (scribeChosen(config)) return true;
   if (deepseekHears(config)) return savedState(keyEntry("deepseek"), config).configured;
   if (savedState(keyEntry("fishAudio"), config).configured) return true;
-  return ownElevenLabsKey(config);
+  if (ownElevenLabsKey(config)) return true;
+  return openaiCompatFallbackActive(config);
 }
 
 /** The key this computer still needs before the server can hear it, if any. */

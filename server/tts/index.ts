@@ -12,6 +12,7 @@ import * as systemVoices from "./system-voices.ts";
 
 import * as cartesia from "./cartesia.ts";
 import { voiceProviders, type VoiceProvider } from "./config.ts";
+import { usableSttKey } from "./hearing-config.ts";
 export type { VoiceProvider } from "./config.ts";
 
 export class NoVoiceConfigured extends Error {
@@ -134,8 +135,11 @@ export function describeVoice(cfg: AppConfig) {
     ...(cfg.tts?.speakOnlyFinal ? { speakOnlyFinal: true as const } : {}),
     ...(cfg.tts?.playbackRate !== undefined ? { playbackRate: cfg.tts.playbackRate } : {}),
     ...(cfg.tts?.callPauseMs !== undefined ? { callPauseMs: cfg.tts.callPauseMs } : {}),
-    ...(cfg.tts?.hearWith === "elevenlabs" ? { hearWith: "elevenlabs" as const } : {}),
+    ...(cfg.tts?.hearWith === "device" || cfg.tts?.hearWith === "elevenlabs" || cfg.tts?.hearWith === "openaiCompat" ? { hearWith: cfg.tts.hearWith } : {}),
     ...(cfg.tts?.hearLanguage ? { hearLanguage: cfg.tts.hearLanguage } : {}),
+    ...(cfg.tts?.sttBaseUrl?.trim() ? { sttBaseUrl: cfg.tts.sttBaseUrl.trim() } : {}),
+    ...(cfg.tts?.sttModel?.trim() ? { sttModel: cfg.tts.sttModel.trim() } : {}),
+    ...(usableSttKey(cfg.tts) ? { sttKeyConfigured: true as const } : {}),
   };
 }
 

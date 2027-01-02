@@ -45,6 +45,17 @@ describe("call mode", () => {
     expect(callModeHint("turns", { config: savedFish })).toBe(t("call.mode.turnsHintFish"));
   });
 
+  it("picks the OpenAI-compatible STT hint on URL-only fallback and keeps higher-priority keys ahead", () => {
+    const dictation = { available: true, engine: "windows-speech", onDevice: true } as const;
+    cacheDesktopCapabilities({ ...initialDesktopCapabilities(), dictation });
+    const urlOnly = { tts: { sttBaseUrl: "http://127.0.0.1:5124" } } as unknown as ConfigStatus;
+    expect(callModeHint("turns", { config: urlOnly })).toBe(t("call.mode.turnsHintOpenAiCompat"));
+    const withFish = { tts: { sttBaseUrl: "http://127.0.0.1:5124" }, savedKeys: { fishAudioKey: { configured: true } } } as unknown as ConfigStatus;
+    expect(callModeHint("turns", { config: withFish })).toBe(t("call.mode.turnsHintFish"));
+    const optedOut = { tts: { hearWith: "device", sttBaseUrl: "http://127.0.0.1:5124" } } as unknown as ConfigStatus;
+    expect(callModeHint("turns", { config: optedOut })).toBe(t("call.mode.turnsHint"));
+  });
+
   it("says the OpenAI key stays on the Cloud when the chat is on the person's Cloud", () => {
     const live = callModeHint("live", { cloudHome: true });
     expect(live).toContain("A Live call sends your voice to OpenAI, along with the chat's recent messages, the bot's answers and the details of any approval it asks for. The OpenAI key stays in the Cloud.");

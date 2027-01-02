@@ -335,6 +335,7 @@ export const USER_ERROR = {
   "serverError.voice.fishKeyRequired": "Add a Fish Audio or ElevenLabs key in Settings → AI → Other services to talk to your bots here.",
   "serverError.voice.fishTranscribeConnection": "Couldn't reach Fish Audio to hear you — check your connection.",
   "serverError.voice.elevenLabsTranscribeConnection": "Couldn't reach ElevenLabs to hear you — check your connection.",
+  "serverError.voice.openaiCompatTranscribeConnection": "Couldn't reach the speech-to-text server to hear you — check its address and that it is running.",
   "serverError.file.tooLarge": "This file is {size}, over the {limit} limit for opening files from chat. The file itself is still saved as {name}.",
   "serverError.vps.tooManyCores": "{server} has {cores} CPU cores in all. Choose {cores} or fewer.",
   "serverError.vps.tooMuchMemory": "{server} has about {memory} GB of memory. Choose {memory} GB or less.",

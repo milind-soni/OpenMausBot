@@ -11,7 +11,7 @@ import { VoiceFinalOnlySetting } from "../VoiceFinalOnlySetting";
 import { LiveDefaultVoiceSetting, ReadAloudDefaultVoiceSetting } from "../VoiceDefaultsSetting";
 import { VoiceEveryReplySetting } from "../VoiceEveryReplySetting";
 import { VoicePlaybackRateSetting } from "../VoicePlaybackRateSetting";
-import { VoiceHearingSetting } from "../VoiceHearingSetting";
+import { SpeechToTextServerPanel, VoiceHearingSetting } from "../VoiceHearingSetting";
 import { MicrophoneSetting } from "../MicrophoneSetting";
 import { BuiltInCustomHeaders } from "../OpenAiCompatCustomHeaders";
 import { BuiltInReplyWait, LmStudioServer, OtherOpenAiCompatServers } from "../OpenAiCompatServers";
@@ -33,6 +33,7 @@ const PANELS: Partial<Record<KeyId, (visible: boolean) => ReactNode>> = {
   ollama: (visible) => <OllamaServer visible={visible} />,
   lmStudio: () => <LmStudioServer heading={false} />,
   chatterbox: () => <VoiceServerUrl />,
+  openaiCompatStt: () => <SpeechToTextServerPanel />,
   vps: () => <VpsConnection />,
 };
 

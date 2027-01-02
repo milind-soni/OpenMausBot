@@ -146,10 +146,16 @@ export interface ConfigStatus {
     /** Quiet after the person stops speaking, in milliseconds, before a Take turns call ends their turn. Absent from older
      * servers, where the 1.7 s default applies. */
     callPauseMs?: number;
-    /** "elevenlabs": the person chose to be heard through their own ElevenLabs key (Scribe). Absent: the default. */
-    hearWith?: "elevenlabs";
-    /** The language the person speaks to Scribe (ISO 639 code); absent lets Scribe detect it. */
+    /** "elevenlabs": Scribe with own ElevenLabs key; "openaiCompat": custom OpenAI-compatible STT server; "device": opt out of overrides and URL fallback. Absent: default. */
+    hearWith?: "device" | "elevenlabs" | "openaiCompat";
+    /** The language the person speaks to Scribe or OpenAI-compatible STT (ISO 639 code); absent lets it detect. */
     hearLanguage?: string;
+    /** Base URL of an OpenAI-compatible speech-to-text server (/v1/audio/transcriptions). */
+    sttBaseUrl?: string;
+    /** Model name sent to the OpenAI-compatible speech-to-text server (default whisper-1). */
+    sttModel?: string;
+    /** Whether an optional write-only API key is saved for the OpenAI-compatible speech-to-text server. */
+    sttKeyConfigured?: boolean;
     /** Fish Audio speech model; present only while Fish is the provider. */
     fishModel?: FishTtsModel;
     fishSynthesis?: FishSynthesis;

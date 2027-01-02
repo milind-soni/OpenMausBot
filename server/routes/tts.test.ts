@@ -608,4 +608,101 @@ describe("phone voice memos", () => {
     expect((await memo(oggSilence(1), "fish", () => true, config, "audio/ogg"))?.[0]).toBe(400);
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("supports OpenAI-compatible STT for voice memos and detects config changes mid-upload", async () => {
+    const compatCfg = () => ({ tts: { hearWith: "openaiCompat", sttBaseUrl: "http://127.0.0.1:5124", sttModel: "moonshine" } } as AppConfig);
+    const send = vi.fn(async () => new Response(JSON.stringify({ text: "memo from local stt" }), { status: 200 }));
+    vi.stubGlobal("fetch", send);
+    expect(await memo(undefined, "openai-compat", () => true, compatCfg)).toEqual([200, { provider: "openai-compat", maxBytes: TRANSCRIBE_MAX_BYTES }]);
+    expect(await memo(wav(1), "openai-compat", () => true, compatCfg)).toEqual([200, { text: "memo from local stt" }]);
+    expect(String((send.mock.calls[0] as unknown[])[0])).toBe("http://127.0.0.1:5124/v1/audio/transcriptions");
+
+    let first = true;
+    expect((await memo(wav(1), "openai-compat", () => true, () => {
+      if (!first) return { tts: { hearWith: "openaiCompat", sttBaseUrl: "http://127.0.0.1:9999", sttModel: "moonshine" } } as AppConfig;
+      first = false;
+      return compatCfg();
+    }))?.[0]).toBe(409);
+  });
+});
+
+describe("OpenAI-compatible STT routing", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const upload = (bytes: Buffer, type = "audio/wav") =>
+    Object.assign(Readable.from([bytes]), { headers: { "content-type": type, "content-length": String(bytes.byteLength) } }) as never;
+
+  it("transcribes through a keyless OpenAI-compatible server when no cloud STT keys are saved", async () => {
+    const seen: Array<{ url: string; auth: string | null; model: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      seen.push({
+        url,
+        auth: new Headers(init.headers).get("authorization"),
+        model: (init.body as FormData).get("model"),
+      });
+      return new Response(JSON.stringify({ text: "local whisper works" }), { status: 200 });
+    }));
+    const cfg = { tts: { sttBaseUrl: "http://127.0.0.1:5124", sttModel: "moonshine-medium" } } as AppConfig;
+    const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(wav(1)));
+    expect(answers).toEqual([[200, { text: "local whisper works" }]]);
+    expect(seen).toEqual([{ url: "http://127.0.0.1:5124/v1/audio/transcriptions", auth: null, model: "moonshine-medium" }]);
+  });
+
+  it("prefers OpenAI-compatible STT over Fish, ElevenLabs, and DeepSeek when hearWith is openaiCompat", async () => {
+    const seen: Array<{ url: string; auth: string | null; language: unknown }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      seen.push({
+        url,
+        auth: new Headers(init.headers).get("authorization"),
+        language: (init.body as FormData).get("language"),
+      });
+      return new Response(JSON.stringify({ text: "chosen compat" }), { status: 200 });
+    }));
+    const cfg = {
+      deepseek: { key: "ds-key" },
+      tts: {
+        provider: "deepseek",
+        fishKey: "fish-key",
+        key: "el-own",
+        hearWith: "openaiCompat",
+        hearLanguage: "en",
+        sttBaseUrl: "http://127.0.0.1:5124/v1",
+        sttKey: "local-token",
+      },
+    } as AppConfig;
+    const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(wav(1)));
+    expect(answers).toEqual([[200, { text: "chosen compat" }]]);
+    expect(seen).toEqual([{ url: "http://127.0.0.1:5124/v1/audio/transcriptions", auth: "Bearer local-token", language: "en" }]);
+  });
+
+  it("falls back to Fish when hearWith is openaiCompat without sttBaseUrl", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ text: "from fish" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const cfg = { tts: { fishKey: "fish-key", hearWith: "openaiCompat" } } as AppConfig;
+    const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(wav(1)));
+    expect(answers).toEqual([[200, { text: "from fish" }]]);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("/v1/asr");
+  });
+
+  it("does not fall back to OpenAI-compatible STT when hearWith is explicitly device", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const cfg = { tts: { hearWith: "device", sttBaseUrl: "http://127.0.0.1:5124" } } as AppConfig;
+    const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(wav(1)));
+    expect(answers[0]?.[0]).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("decodes Ogg Opus to WAV and retries when OpenAI-compatible STT refuses audio/ogg with 415", async () => {
+    const names: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+      const file = (init.body as FormData).get("file") as File;
+      names.push(file.name);
+      if (file.name === "speech.ogg") return new Response(JSON.stringify({ error: "unsupported" }), { status: 415 });
+      return new Response(JSON.stringify({ text: "decoded wav ok" }), { status: 200 });
+    }));
+    const cfg = { tts: { sttBaseUrl: "http://127.0.0.1:5124" } } as AppConfig;
+    const { answers } = await call("POST", "/api/tts/transcribe", {}, cfg, upload(oggSilence(1), "audio/ogg"));
+    expect(answers).toEqual([[200, { text: "decoded wav ok" }]]);
+    expect(names).toEqual(["speech.ogg", "speech.wav"]);
+  });
 });

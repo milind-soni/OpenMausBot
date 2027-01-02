@@ -6,7 +6,7 @@ import { createEndpointer, fishSpeech } from "./fish-speech";
 import { t } from "./i18n";
 import { chooseMicrophone } from "./microphone";
 import { CALL_PAUSE_MS_DEFAULT } from "../../shared/live-call";
-import { callSpeechEndFix, callSpeechEndNote, helperBridge, listenKeyId, fishListeningReady, listensHere, missingListenKey, recordsClips, scribeChosen, speechBridge, speechCapabilities } from "./speech";
+import { callSpeechEndFix, callSpeechEndNote, helperBridge, listenKeyId, fishListeningReady, listensHere, missingListenKey, openaiCompatChosen, openaiCompatEffective, openaiCompatSttConfigured, recordsClips, scribeChosen, speechBridge, speechCapabilities } from "./speech";
 
 const withDictation = (dictation: DesktopCapabilities["dictation"]): DesktopCapabilities =>
   ({ ...initialDesktopCapabilities(), dictation });
@@ -298,5 +298,51 @@ describe("call speech-end note", () => {
     expect(callSpeechEndNote("speech-not-authorized")).toBe("call.turns.speechNotAuthorized");
     expect(callSpeechEndNote("helper-start-failed")).toBe("composer.dictation.failed");
     expect(callSpeechEndNote(undefined)).toBe("composer.dictation.failed");
+  });
+});
+
+describe("hearing through an OpenAI-compatible STT server", () => {
+  const configured = { tts: { sttBaseUrl: "http://127.0.0.1:5124" } } as unknown as ConfigStatus;
+  const chosen = { tts: { hearWith: "openaiCompat", sttBaseUrl: "http://127.0.0.1:5124" } } as unknown as ConfigStatus;
+
+  it("enables server listening with only sttBaseUrl saved (no Fish or ElevenLabs key)", () => {
+    expect(openaiCompatSttConfigured(configured)).toBe(true);
+    expect(openaiCompatChosen(configured)).toBe(false);
+    expect(fishListeningReady(configured)).toBe(true);
+    expect(listensHere(withDictation(FISH), configured)).toBe(true);
+    expect(missingListenKey(withDictation(FISH), configured)).toBeNull();
+  });
+
+  it("records in the page on macOS and overrides Scribe and DeepSeek when hearWith is openaiCompat", () => {
+    const ogb = { speechStart: vi.fn() };
+    vi.stubGlobal("window", { ogb });
+    cacheDesktopCapabilities(withDictation(APPLE));
+    const allThree = {
+      tts: { provider: "deepseek", hearWith: "openaiCompat", sttBaseUrl: "http://127.0.0.1:5124" },
+      savedKeys: { ttsKey: { configured: true } },
+    } as unknown as ConfigStatus;
+    expect(openaiCompatChosen(allThree)).toBe(true);
+    expect(scribeChosen(allThree)).toBe(false);
+    expect(speechBridge(chosen)).toBe(fishSpeech);
+    expect(speechBridge(allThree)).toBe(fishSpeech);
+    expect(listensHere(withDictation(APPLE), allThree)).toBe(true);
+    expect(missingListenKey(withDictation(APPLE), allThree)).toBeNull();
+  });
+
+  it("does not activate openaiCompat without sttBaseUrl", () => {
+    const noUrl = { tts: { hearWith: "openaiCompat" } } as unknown as ConfigStatus;
+    expect(openaiCompatSttConfigured(noUrl)).toBe(false);
+    expect(openaiCompatChosen(noUrl)).toBe(false);
+    expect(fishListeningReady(noUrl)).toBe(false);
+  });
+
+  it("honors explicit hearWith=device opt-out so fallback stops using compatible STT", () => {
+    const optedOut = { tts: { hearWith: "device", sttBaseUrl: "http://127.0.0.1:5124" } } as unknown as ConfigStatus;
+    expect(openaiCompatSttConfigured(optedOut)).toBe(true);
+    expect(openaiCompatChosen(optedOut)).toBe(false);
+    expect(openaiCompatEffective(optedOut)).toBe(false);
+    expect(fishListeningReady(optedOut)).toBe(false);
+    expect(listensHere(withDictation(FISH), optedOut)).toBe(false);
+    expect(listensHere(withDictation(WINDOWS), optedOut)).toBe(true);
   });
 });

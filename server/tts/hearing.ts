@@ -4,6 +4,8 @@ import { AudioRefused, TRANSCRIBE_TIMEOUT_MS, type RecordingMime } from "./audio
 import * as elevenlabs from "./elevenlabs.ts";
 import * as deepseek from "./deepseek.ts";
 import * as fish from "./fish.ts";
+import { usableSttKey } from "./hearing-config.ts";
+import * as openaiCompatStt from "./openai-compat-stt.ts";
 import { voiceProvider } from "./index.ts";
 import { oggOpusFits } from "./ogg-opus.ts";
 
@@ -18,29 +20,47 @@ export type Recording =
 const scribeNoVerbatim = (env: NodeJS.ProcessEnv = process.env): boolean => env.OMB_HEAR_NO_VERBATIM === "1";
 
 function selection(cfg: AppConfig) {
-  // Scribe when the person chose it and their own ElevenLabs key is saved; else DeepSeek voice hears with DeepSeek
-  // alone; otherwise Fish Audio first, then the person's own ElevenLabs key (never the plan's included voice).
+  // Explicit OpenAI-compatible STT when chosen with a server URL; else Scribe when chosen with own ElevenLabs key;
+  // else DeepSeek voice hears with DeepSeek alone; otherwise Fish Audio, then own ElevenLabs key (never the plan's
+  // included voice), and finally OpenAI-compatible STT when a server URL is configured and not opted out via "device".
+  const sttBaseUrl = cfg.tts?.sttBaseUrl?.trim() ?? "";
+  const openaiCompatChosen = cfg.tts?.hearWith === "openaiCompat" && Boolean(sttBaseUrl);
+  const openaiCompatOptedOut = cfg.tts?.hearWith === "device";
   const ownEleven = voiceCredential(cfg.tts?.key);
-  const scribeChosen = cfg.tts?.hearWith === "elevenlabs" && ownEleven !== null && !ownEleven.included;
-  const deepseekKey = !scribeChosen && voiceProvider(cfg) === "deepseek" ? (cfg.deepseek?.key ?? "") : null;
-  const key = deepseekKey === null && !scribeChosen ? cfg.tts?.fishKey : undefined;
-  const own = key || deepseekKey !== null ? null : ownEleven;
+  const scribeChosen = !openaiCompatChosen && cfg.tts?.hearWith === "elevenlabs" && ownEleven !== null && !ownEleven.included;
+  const deepseekKey = !openaiCompatChosen && !scribeChosen && voiceProvider(cfg) === "deepseek" ? (cfg.deepseek?.key ?? "") : null;
+  const key = !openaiCompatChosen && deepseekKey === null && !scribeChosen ? cfg.tts?.fishKey : undefined;
+  const own = openaiCompatChosen || key || deepseekKey !== null ? null : ownEleven;
   const eleven = own?.included ? null : own;
-  return { deepseekKey, key, eleven, scribeChosen };
+  const openaiCompat = openaiCompatChosen || (!openaiCompatOptedOut && !scribeChosen && deepseekKey === null && !key && !eleven && Boolean(sttBaseUrl))
+    ? {
+        baseUrl: sttBaseUrl,
+        model: cfg.tts?.sttModel?.trim() || undefined,
+        key: usableSttKey(cfg.tts),
+        language: cfg.tts?.hearLanguage || undefined,
+      }
+    : null;
+  return { openaiCompat, deepseekKey, key, eleven, scribeChosen };
 }
 
 export function hearing(cfg: AppConfig) {
-  const { deepseekKey, key, eleven, scribeChosen } = selection(cfg);
+  const { openaiCompat, deepseekKey, key, eleven, scribeChosen } = selection(cfg);
   if (deepseekKey === "") return { error: "serverError.voice.deepseekKeyRequired" } as const;
-  if (deepseekKey === null && !key && !eleven) return { error: "serverError.voice.fishKeyRequired" } as const;
-  const send = (audio: Uint8Array, mime: RecordingMime, within: AbortSignal) => key
-    ? fish.transcribe(audio, mime, key, within)
-    : elevenlabs.transcribe(audio, mime, eleven!.token, eleven!.api, within, scribeChosen ? cfg.tts?.hearLanguage : undefined, scribeNoVerbatim());
+  if (!openaiCompat && deepseekKey === null && !key && !eleven) return { error: "serverError.voice.fishKeyRequired" } as const;
+  const send = (audio: Uint8Array, mime: RecordingMime, within: AbortSignal) => openaiCompat
+    ? openaiCompatStt.transcribe(audio, mime, openaiCompat, within)
+    : key
+      ? fish.transcribe(audio, mime, key, within)
+      : elevenlabs.transcribe(audio, mime, eleven!.token, eleven!.api, within, scribeChosen ? cfg.tts?.hearLanguage : undefined, scribeNoVerbatim());
   return {
-    name: deepseekKey ? "deepseek" : key ? "fish" : "elevenlabs",
+    name: openaiCompat ? "openai-compat" : deepseekKey ? "deepseek" : key ? "fish" : "elevenlabs",
     stillSelected(current: AppConfig) {
       const next = selection(current);
-      return next.deepseekKey === deepseekKey && next.key === key && next.eleven?.token === eleven?.token;
+      return next.openaiCompat?.baseUrl === openaiCompat?.baseUrl
+        && next.openaiCompat?.model === openaiCompat?.model
+        && next.openaiCompat?.key === openaiCompat?.key
+        && next.openaiCompat?.language === openaiCompat?.language
+        && next.deepseekKey === deepseekKey && next.key === key && next.eleven?.token === eleven?.token;
     },
     maxBytes: deepseekKey ? deepseek.ASR_MAX_BYTES : TRANSCRIBE_MAX_BYTES,
     async transcribe(recording: Recording, signal: AbortSignal): Promise<string> {
