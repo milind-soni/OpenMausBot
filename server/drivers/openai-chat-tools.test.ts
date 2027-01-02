@@ -1613,6 +1613,26 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.filter((event) => event.type === "turn.completed")).toHaveLength(1);
   });
 
+  it.each([
+    ["the connection drops", "stream_cut", (response: ServerResponse) => { response.write(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); setTimeout(() => response.destroy(), 50); }],
+    ["the stream ends early", "stream_truncated", (response: ServerResponse) => { response.writeHead(200, { "content-type": "text/event-stream" }); response.end(`data: ${JSON.stringify(chunk({ reasoning_content: "Let me think." }))}\n\n`); }],
+    ["the service reports an error", "server_error", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 503, message: "unavailable" } }])],
+    ["the service reports a rate limit", "rate_limited", (response: ServerResponse) => sse(response, [chunk({ reasoning_content: "Let me think." }), { error: { code: 429, message: "Synthetic limit" } }])],
+  ])("asks for the step again when %s while the model is still thinking", async (_scenario, reason, fail) => {
+    const f = await fixture((_body, response, round) => {
+      if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
+      else if (round === 2) fail(response);
+      else answer(response);
+    }, "grok");
+    await f.start({ approvalMode: "full" });
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.effects()).toHaveLength(1);
+    expect(f.requests).toHaveLength(3);
+    expect(f.requests[2]).toEqual(f.requests[1]);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason })]);
+    expect(f.recorder.events.filter((event) => event.type === "item.completed" && event.itemType === "assistant_text")).toHaveLength(1);
+  });
+
   it("does not ask again after a step ran when the key is refused or words already streamed", async () => {
     for (const refuse of [
       (response: ServerResponse) => { response.writeHead(401); response.end("Synthetic key refused"); },

@@ -669,9 +669,9 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 tools.definitions.length = 0;
                 continue;
               }
-              // Never resend once this call streamed (the person already saw or heard it). The request holds the results of the steps that ran, so sending it again repeats none of them.
+              // Never resend once this call's answer streamed (the person already saw or heard it); its thinking alone may be written anew. The request holds the results of the steps that ran, so sending it again repeats none of them.
               const truncation = error instanceof StreamTruncatedError;
-              if (abort.signal.aborted || streamed || error instanceof RuntimeNoticeError || error instanceof CustomHeaderError || (error instanceof StreamIdleTimeout && !options.retriesAfterSilence) || (!truncation && ((error instanceof ChatProtocolError && verdict.reason !== "stream_cut") || !verdict.transient)) || attempt >= RETRY_MAX_ATTEMPTS - 1 || chatRetryDelay(error, attempt) === NO_TRY_IN_TIME) throw error;
+              if (abort.signal.aborted || answerStreamed || error instanceof RuntimeNoticeError || error instanceof CustomHeaderError || (error instanceof StreamIdleTimeout && !options.retriesAfterSilence) || (!truncation && ((error instanceof ChatProtocolError && verdict.reason !== "stream_cut") || !verdict.transient)) || attempt >= RETRY_MAX_ATTEMPTS - 1 || chatRetryDelay(error, attempt) === NO_TRY_IN_TIME) throw error;
               const delayMs = chatRetryDelay(error, attempt++);
               emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs, reason: truncation ? "stream_truncated" : verdict.reason });
               await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;
