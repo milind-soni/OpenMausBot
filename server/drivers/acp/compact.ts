@@ -75,6 +75,7 @@ export function createAcpCompactSession(deps: {
     if (!session || session.closing || session.dead || session.current || session.sessionId !== options.session) {
       return fail("no kept ACP process holds this session");
     }
+    if (session.compacting) return fail("a compaction is already running on this session");
     if (!native() && !advertisesCompact(session.commands)) return fail("this agent does not compact its own session");
 
     session.compacting = true;

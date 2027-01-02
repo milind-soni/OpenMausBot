@@ -202,6 +202,71 @@ describe("ACP compactSession", () => {
     expect(held.compacting).toBe(false);
   });
 
+  it("rejects an overlapping compact without changing the running compaction", async () => {
+    const idle: string[] = [];
+    const sent: unknown[] = [];
+    let finish: ((value: unknown) => void) | undefined;
+    const held = session(
+      () => new Promise((resolve) => { finish = resolve; }),
+      (obj) => { sent.push(obj); finish?.({ stopReason: "cancelled" }); },
+    );
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle: (threadId) => { idle.push(`arm:${threadId}`); },
+      stopIdle: (threadId) => { idle.push(`stop:${threadId}`); },
+    });
+    const firstAbort = new AbortController();
+    const first = compact("t1", { session: "s1", signal: firstAbort.signal });
+    expect(held.compacting).toBe(true);
+    expect(idle).toEqual(["stop:t1"]);
+
+    const secondAbort = new AbortController();
+    await expect(compact("t1", { session: "s1", signal: secondAbort.signal })).resolves.toEqual({
+      ok: false,
+      reason: "a compaction is already running on this session",
+    });
+    expect(held.compacting).toBe(true);
+    expect(idle).toEqual(["stop:t1"]);
+    secondAbort.abort();
+    expect(sent).toEqual([]);
+
+    firstAbort.abort();
+    await expect(first).resolves.toEqual({ ok: false, reason: "stopped" });
+    expect(sent).toEqual([{ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "s1" } }]);
+    expect(held.compacting).toBe(false);
+    expect(idle).toEqual(["stop:t1", "arm:t1"]);
+
+    const later = compact("t1", { session: "s1" });
+    finish?.({});
+    await expect(later).resolves.toEqual({ ok: true, usage: null, model: null });
+    expect(held.compacting).toBe(false);
+  });
+
+  it("lets a later compact run after the previous one completes or fails", async () => {
+    let attempt = 0;
+    const held = session(async () => {
+      attempt += 1;
+      if (attempt === 2) throw new Error("compaction failed");
+      return {};
+    });
+    const compact = createAcpCompactSession({
+      native: true,
+      sessions: new Map([["t1", held]]),
+      active: new Map(),
+      armIdle() {},
+      stopIdle() {},
+    });
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: true, usage: null, model: null });
+    expect(held.compacting).toBe(false);
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: false, reason: "compaction failed" });
+    expect(held.compacting).toBe(false);
+    await expect(compact("t1", { session: "s1" })).resolves.toEqual({ ok: true, usage: null, model: null });
+    expect(held.compacting).toBe(false);
+    expect(attempt).toBe(3);
+  });
+
   it("retires a timed-out compact that ignores cancel and leaves the other session alone", async () => {
     process.env.OMB_ACP_COMPACT_TIMEOUT_MS = "30";
     process.env.OMB_ACP_COMPACT_CANCEL_MS = "30";
