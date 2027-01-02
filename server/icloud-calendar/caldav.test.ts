@@ -172,6 +172,43 @@ describe("CalDAV writes", () => {
     }
   });
 
+  it("reads the complete series by resource when iCloud rejects the UID filter", async () => {
+    const path = "/1234/calendars/home/series.ics";
+    const exception = ["BEGIN:VEVENT", "UID:series", "RECURRENCE-ID;VALUE=DATE:20270201", "DTSTART;VALUE=DATE:20270202", "SUMMARY:Moved", "END:VEVENT"].join("\r\n");
+    const text = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:series", "DTSTART;VALUE=DATE:20270101", "RRULE:FREQ=MONTHLY", "SUMMARY:Old", "END:VEVENT", exception, "END:VCALENDAR", ""].join("\r\n");
+    const fake = storing(() => origin);
+    fake.stored.set(path, { etag: '"7"', text });
+    const { server, origin, seen } = await fakeServer((request) => {
+      if (request.method === "REPORT" && request.body.includes("calendar-query")) return { status: 412, body: "" };
+      return fake.answer(request);
+    });
+    try {
+      const client = createCalDavClient(LOGIN, local(origin));
+      const home = await client.homeOf();
+      const rename = (uid: string) => client.updateEvent(home, "/1234/calendars/home/", uid, { title: "New" }, NOW);
+      await expect(rename("series")).resolves.toMatchObject({ title: "New" });
+      const [read, save] = seen.slice(-2);
+      expect(read!.body).toContain("<c:calendar-multiget");
+      expect(read!.body).toContain("<d:href>/1234/calendars/home/series.ics</d:href>");
+      expect([save!.method, save!.path, save!.headers["if-match"]]).toEqual(["PUT", path, '"7"']);
+      expect(save!.body).toContain(exception);
+      expect(save!.body).toContain("RRULE:FREQ=MONTHLY");
+
+      fake.stored.set(path, { etag: "*", text });
+      await expect(rename("series")).rejects.toMatchObject({ code: "server" });
+      fake.stored.delete(path);
+      fake.stored.set("/1234/calendars/home/other.ics", { etag: '"8"', text });
+      await expect(rename("series")).rejects.toMatchObject({ code: "server" });
+      fake.stored.set(path, { etag: '"8"', text: text.replaceAll("UID:series", "UID:other") });
+      await expect(rename("series")).rejects.toMatchObject({ code: "server" });
+      await expect(rename("../other")).rejects.toMatchObject({ code: "server" });
+      expect(seen.at(-1)!.body).toContain("calendar-query");
+      expect(seen.filter((request) => request.method === "PUT")).toHaveLength(1);
+    } finally {
+      await close(server);
+    }
+  });
+
   it("changes an event over the version it read, and says so when it changed in between", async () => {
     const fake = storing(() => origin);
     let beforePut: ((path: string) => void) | undefined;
