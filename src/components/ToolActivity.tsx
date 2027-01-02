@@ -12,11 +12,10 @@ import { isNoticeCode, routineLineText } from "@/lib/activity-text";
 import type { MessageAttachmentContext } from "./AttachmentPreview";
 import { PlaceIcon } from "./PlaceIcon";
 import { WorkingDots } from "./WorkingIndicator";
-import { SubagentList, SubagentMark } from "./SubagentActivity";
-import type { SubagentRecord } from "../../shared/subagents";
+import { SubagentList, SubagentMark, type SubagentRow } from "./SubagentActivity";
 
 /** Which stored message a step is: a clipped step (its output cut short in conversation pages) loads the rest from it. */
-export function ToolActivity({ tool, place = null, live = false, source, subagents = [] }: { tool: NonNullable<Message["tool"]>; place?: Place | null; live?: boolean; source?: MessageAttachmentContext; subagents?: readonly SubagentRecord[] }) {
+export function ToolActivity({ tool, place = null, live = false, source, subagents = [] }: { tool: NonNullable<Message["tool"]>; place?: Place | null; live?: boolean; source?: MessageAttachmentContext; subagents?: readonly SubagentRow[] }) {
   const [expanded, setExpanded] = useState(false);
   const full = useFullOutput(expanded && tool.clipped ? source : undefined, tool.output);
   const output = full.output ?? tool.output;
@@ -44,7 +43,7 @@ export function ToolActivity({ tool, place = null, live = false, source, subagen
       </summary>
       <div className="space-y-3 border-t border-hairline/40 p-3 text-ink-secondary">
         <div className={cn("text-[11px] font-medium", failed && "text-danger")}>{status}</div>
-        <SubagentList agents={subagents} />
+        <SubagentList agents={subagents} threadId={source?.threadId} />
         {label !== tool.name && !notice && <div>
           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.tool")}</div>
           <p dir="ltr" className="break-words font-mono text-xs text-ink" data-testid="tool-name">{tool.name}</p>

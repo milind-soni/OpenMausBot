@@ -96,7 +96,7 @@ import { GroupHeader } from "./team/PeopleHeader";
 import { Said } from "./team/Said";
 import { TeamRoomMessage } from "./team/TeamRoomMessage";
 
-export const RoomToolChip = memo(function RoomToolChip({ message, roomId, threadId, live = false, subagents = [] }: { message: Message; roomId?: string; threadId?: string; live?: boolean; /** Drawn again in a new language. */ locale?: string; subagents?: readonly import("../../shared/subagents").SubagentRecord[] }) {
+export const RoomToolChip = memo(function RoomToolChip({ message, roomId, threadId, live = false, subagents = [] }: { message: Message; roomId?: string; threadId?: string; live?: boolean; /** Drawn again in a new language. */ locale?: string; subagents?: readonly import("./SubagentActivity").SubagentRow[] }) {
   const bots = useStoreSelector((s) => s.bots), instances = useStoreSelector((s) => s.instances), dispatch = useStoreDispatch(), store = useStoreRef();
   const tool = message.tool;
   if (!tool) return null;
@@ -125,11 +125,11 @@ export const RoomToolChip = memo(function RoomToolChip({ message, roomId, thread
 });
 
 // One shared empty list: a fresh [] makes every memoized chip redraw on each transcript change.
-const NO_SUBAGENTS: readonly import("../../shared/subagents").SubagentRecord[] = [];
+const NO_SUBAGENTS: readonly import("./SubagentActivity").SubagentRow[] = [];
 const subagentsOf = (messages: readonly Message[], step: Message) => {
   const matches = messages.filter((candidate) =>
     candidate.kind === "subagent" && candidate.turnId === step.turnId && candidate.subagent?.parentItemId === step.tool?.itemId);
-  return matches.length ? matches.map((candidate) => candidate.subagent!) : NO_SUBAGENTS;
+  return matches.length ? matches.map((candidate) => ({ ...candidate.subagent!, messageId: candidate.id })) : NO_SUBAGENTS;
 };
 
 /** A text message's speaker; one still streaming names whom it @-mentions as its words arrive. */

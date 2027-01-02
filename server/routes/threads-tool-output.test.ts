@@ -19,8 +19,8 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => new Promise((done) => server.close(done))));
 });
 
-async function serve(store: Store): Promise<string> {
-  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true }), workspaceAccess: () => null,
+async function serve(store: Store, visibleThread: (threadId: string) => boolean = () => true): Promise<string> {
+  const deps = { store, viewerFor: () => ({}), visibleTo: () => ({ bot: () => true, group: () => true, thread: visibleThread }), workspaceAccess: () => null,
     desktopMutationToken: () => undefined, companionMutationToken: () => undefined, cliOwnerToken: () => undefined } as unknown as ThreadRouteDeps;
   const routes = [createThreadRoutes(deps)];
   const server = createServer(async (req, res) => {
@@ -50,6 +50,33 @@ describe("GET /api/threads/:threadId/messages/:messageId/tool", () => {
     expect((await get(`/api/threads/${bot.threadId}/messages/${text.id}/tool`)).status).toBe(404);
     expect((await get(`/api/threads/${bot.threadId}/messages/no-such-message/tool`)).status).toBe(404);
     expect(await get(`/api/threads/no-such-thread/messages/${tool.id}/tool`)).toEqual({
+      status: 404, body: { error: "no such conversation", errorKey: "serverError.chat.missingConversation" },
+    });
+  });
+
+  it("returns a subagent message's stored entries on demand, and 404s hidden threads or non-subagent rows", async () => {
+    const store = new Store(() => sonnet);
+    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const entries = [
+      { kind: "text" as const, text: "Inspecting" },
+      { kind: "tool" as const, itemId: "t1", name: "Read", input: "a.ts", output: "body", ok: true },
+    ];
+    const sub = store.appendMessage(bot.threadId, {
+      role: "bot", kind: "subagent", turnId: "turn-1",
+      subagent: { agentId: "a1", parentItemId: "p1", description: "Inspect", status: "done", startedAt: 1, completedAt: 2, entries, omittedEntries: 4 },
+    });
+    const text = store.appendMessage(bot.threadId, { role: "user", kind: "text", text: "hi" });
+    let allowThread = true;
+    const base = await serve(store, () => allowThread);
+    const get = async (path: string) => { const res = await fetch(`${base}${path}`); return { status: res.status, body: await res.json() }; };
+
+    expect(await get(`/api/threads/${bot.threadId}/messages/${sub.id}/subagent`)).toEqual({
+      status: 200, body: { entries, omittedEntries: 4 },
+    });
+    expect((await get(`/api/threads/${bot.threadId}/messages/${text.id}/subagent`)).status).toBe(404);
+    expect((await get(`/api/threads/${bot.threadId}/messages/no-such-message/subagent`)).status).toBe(404);
+    allowThread = false;
+    expect(await get(`/api/threads/${bot.threadId}/messages/${sub.id}/subagent`)).toEqual({
       status: 404, body: { error: "no such conversation", errorKey: "serverError.chat.missingConversation" },
     });
   });

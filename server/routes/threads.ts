@@ -300,6 +300,19 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       return json(res, 200, { output: message.tool.output });
     }
 
+    m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/subagent$/);
+    if (m && method === "GET") {
+      if (!visible.thread(m[1]!) || (!store.botByThread(m[1]!) && !store.groupByThread(m[1]!))) {
+        return json(res, 404, userError("serverError.chat.missingConversation"));
+      }
+      const message = readMessage(m[1]!, m[2]!);
+      if (message?.kind !== "subagent" || !message.subagent) return json(res, 404, { error: "no subagent record on that message" });
+      return json(res, 200, {
+        entries: message.subagent.entries,
+        ...(message.subagent.omittedEntries !== undefined ? { omittedEntries: message.subagent.omittedEntries } : {}),
+      });
+    }
+
     // Only a file this exact stored message grants; deliberately not a general path reader.
     m = path.match(/^\/api\/threads\/([\w-]+)\/messages\/([\w-]+)\/file$/);
     const streamsMessageImage = Boolean(

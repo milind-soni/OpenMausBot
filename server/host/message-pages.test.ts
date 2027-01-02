@@ -75,4 +75,30 @@ describe("pageMessage", () => {
     const screen = { id: "s1", role: "bot", kind: "screen", at: 1, text: "", png: "iVBOR" } as Message;
     expect(pageMessage(screen)).toEqual({ id: "s1", role: "bot", kind: "screen", at: 1, text: "", hasImage: true });
   });
+
+  it("omits subagent activity entries from paged messages, records entryCount, and leaves the stored row intact", () => {
+    const subagentRow = {
+      id: "sub-1", role: "bot", kind: "subagent", at: 1, turnId: "t1",
+      subagent: {
+        agentId: "a1", parentItemId: "p1", description: "Audit repo", subagentType: "Explore",
+        status: "done", startedAt: 100, completedAt: 500, model: "haiku",
+        entries: [
+          { kind: "text", text: "Checking files" },
+          { kind: "tool", itemId: "tool-1", name: "Read", input: "a.ts", output: "x".repeat(5_000), ok: true },
+        ],
+        omittedEntries: 3, output: "Summary",
+      },
+    } as Message;
+    const paged = pageMessage(subagentRow) as Message;
+    expect(paged.subagent).toEqual({
+      ...subagentRow.subagent,
+      entries: [],
+      entryCount: 2,
+    });
+    expect(subagentRow.subagent!.entries).toHaveLength(2);
+    expect(subagentRow.subagent).not.toHaveProperty("entryCount");
+
+    const emptyRow = { ...subagentRow, id: "sub-empty", subagent: { ...subagentRow.subagent!, entries: [] } } as Message;
+    expect(pageMessage(emptyRow)).toBe(emptyRow);
+  });
 });

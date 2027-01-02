@@ -16,7 +16,7 @@ import { ThreadChip } from "./ThreadChip";
 import { ToolActivity } from "./ToolActivity";
 import { TaskPlanCard } from "./TaskPlanCard";
 import { isPlanStep } from "@/lib/task-plan";
-import type { SubagentRecord } from "../../shared/subagents";
+import type { SubagentRow } from "./SubagentActivity";
 
 export interface ChatRows {
   botId: string; threadId: string; botName: string; botColor: Bot["color"]; voiceId?: string;
@@ -45,7 +45,7 @@ export function useChatRows(): ChatRows {
   return rows;
 }
 
-export const ActivityChip = memo(function ActivityChip({ message, place = "auto", subagents = [] }: { message: Message; place?: EffectivePlace; subagents?: readonly SubagentRecord[] }) {
+export const ActivityChip = memo(function ActivityChip({ message, place = "auto", subagents = [] }: { message: Message; place?: EffectivePlace; subagents?: readonly SubagentRow[] }) {
   const { bots, dispatch, threadId } = useChatRows(), liveTools = use(LiveToolsContext);
   const tool = message.tool;
   if (!tool) return null;

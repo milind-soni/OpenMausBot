@@ -22,6 +22,8 @@ export interface SubagentRecord {
   startedAt: number;
   completedAt?: number;
   entries: SubagentEntry[];
+  /** Number of entries stored on the server when `entries` is omitted from a message page or live frame. */
+  entryCount?: number;
   /** Text streamed while the child runs, cleared when its complete assistant frame lands. */
   liveText?: string;
   omittedEntries?: number;

@@ -55,7 +55,7 @@ const THREAD: ReadonlyArray<readonly [family: string, methods: readonly Method[]
   ["conversations", ["POST"], `/messages/${ID}/reactions`],
   ["conversations", READ, "/(?:job|messages|goals)"],
   ["conversations", ["POST"], `/job/${ID}/stop`],
-  ["conversations", READ, `/messages/${ID}/(?:tool|app)`],
+  ["conversations", READ, `/messages/${ID}/(?:tool|subagent|app)`],
   ["files", READ, `/messages/${ID}/image`, "bytes"],
   // A file a message names: its bytes, a folder's list, or a link a <video> or <audio> element can play (`?media=`).
   ["files", ["GET", "POST"], `/messages/${ID}/file`, "bytes"],
