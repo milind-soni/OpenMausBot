@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { enabledMcpMounts, MCP_STARTUP_WAIT_MS, mcpStartupTracker, mcpStartupWaitMs, supportsMcpStartup } from "./codex-mcp-startup.ts";
+import { enabledMcpMounts, LATE_RETRY_MS, MCP_STARTUP_WAIT_MS, mcpStartupTracker, mcpStartupWaitMs, missingMcpTools, missingToolLines, supportsMcpStartup } from "./codex-mcp-startup.ts";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -144,17 +144,17 @@ describe("mcpStartupTracker", () => {
     expect(mcpStartupWaitMs(["slow"], { mcp_servers: { slow: { startup_timeout_sec: 1e9 } } })).toBe(2_147_483_647);
   });
 
-  it.each(["failed", "cancelled"] as const)("keeps waiting for the other servers after one %s, and says the process is incomplete", async (status) => {
+  it.each(["failed", "cancelled"] as const)("keeps waiting for the other servers after one %s, and says a new process should try again", async (status) => {
     const tracker = mcpStartupTracker(new EventEmitter());
     const wait = tracking(tracker.settled(["waiting", "agents"], live()));
-    expect(tracker.incomplete()).toBe(false);
+    expect(tracker.outdated()).toBe(false);
     tracker.record({ name: "agents", status });
     await flush();
     expect(wait.result).toBeUndefined();
     tracker.record({ name: "waiting", status: "ready" });
     await flush();
     expect(wait.result).toBe(true);
-    expect(tracker.incomplete()).toBe(true);
+    expect(tracker.outdated()).toBe(true);
   });
 
   it("waits through an immediate restart", async () => {
@@ -180,5 +180,104 @@ describe("mcpStartupTracker", () => {
     tracker.record({ name: "agents", status: "ready" });
     await flush();
     expect(wait.result).toBe(true);
+  });
+});
+
+describe("tools that did not connect", () => {
+  const names = ["agents", "web"];
+
+  it("asks for a new process only over a server that was waited for", async () => {
+    const tracker = mcpStartupTracker(new EventEmitter());
+    tracker.record({ name: "unused", status: "failed" });
+    tracker.record({ name: "agents", status: "ready" });
+    await tracker.settled(["agents"], live());
+    expect(tracker.outdated()).toBe(false);
+    tracker.record({ name: "agents", status: "cancelled" });
+    expect(tracker.outdated()).toBe(true);
+  });
+
+  it("names a missing server once per outage", async () => {
+    const tools = missingMcpTools();
+    const wait = (web: string) => {
+      const tracker = mcpStartupTracker(new EventEmitter());
+      tracker.record({ name: "agents", status: "ready" });
+      tracker.record({ name: "web", status: web });
+      return tools.wait("t", tracker, names, live(), 30_000);
+    };
+    expect(await wait("failed")).toEqual(["web"]);
+    expect(await wait("failed")).toEqual([]);
+    expect(await wait("ready")).toEqual([]);
+    expect(await wait("failed")).toEqual(["web"]);
+    expect(await wait("cancelled")).toEqual([]);
+  });
+
+  it.each(["our limit", "Codex's own"])("waits the whole time once for a server that never answers (%s), and again once it was back", async (limit) => {
+    vi.useFakeTimers();
+    const tools = missingMcpTools();
+    const begin = () => {
+      const tracker = mcpStartupTracker(new EventEmitter());
+      const state: { missing?: string[] | null; tracker: typeof tracker } = { tracker };
+      for (const name of names) tracker.record({ name, status: "starting" });
+      tracker.record({ name: "agents", status: "ready" });
+      void tools.wait("t", tracker, names, live(), 30_000).then((missing) => { state.missing = missing; });
+      return state;
+    };
+    const first = begin();
+    await vi.advanceTimersByTimeAsync(29_900);
+    expect(first.missing).toBeUndefined();
+    if (limit === "Codex's own") first.tracker.record({ name: "web", status: "failed" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(first.missing).toEqual(["web"]);
+    expect(first.tracker.failed()).toEqual(limit === "Codex's own" ? ["web"] : []);
+    expect(first.tracker.outdated()).toBe(false);
+    await vi.advanceTimersByTimeAsync(LATE_RETRY_MS);
+    expect(first.tracker.outdated()).toBe(true);
+
+    const second = begin();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(second.missing).toEqual([]);
+    second.tracker.record({ name: "web", status: "ready" });
+    expect(await tools.wait("t", second.tracker, names, live(), 30_000)).toEqual([]);
+
+    const third = begin();
+    await vi.advanceTimersByTimeAsync(29_000);
+    expect(third.missing).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(third.missing).toEqual(["web"]);
+  });
+
+  it("gives the other servers their whole time beside one that never answered", async () => {
+    vi.useFakeTimers();
+    const tools = missingMcpTools();
+    const first = tools.wait("t", mcpStartupTracker(new EventEmitter()), ["web"], live(), 30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await first).toEqual(["web"]);
+    const tracker = mcpStartupTracker(new EventEmitter());
+    let missing: string[] | null | undefined;
+    void tools.wait("t", tracker, names, live(), 30_000).then((value) => { missing = value; });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(missing).toBeUndefined();
+    tracker.record({ name: "agents", status: "ready" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(missing).toEqual([]);
+  });
+
+  it("starts no turn after a stop or the process's exit", async () => {
+    const tools = missingMcpTools();
+    const appServer = new EventEmitter(), stop = new AbortController();
+    const stopped = tools.wait("t", mcpStartupTracker(new EventEmitter()), names, stop.signal, 30_000);
+    const exited = tools.wait("t", mcpStartupTracker(appServer), names, live(), 30_000);
+    stop.abort();
+    appServer.emit("exit");
+    expect([await stopped, await exited]).toEqual([null, null]);
+  });
+
+  it("says it with the names people know", () => {
+    const named = new Map([["wiki_openmausbot", "wiki"]]);
+    const both = missingToolLines(["wiki_openmausbot", "openmausbot_connectors"], named, []);
+    expect(both.person).toContain(": wiki, connected apps.");
+    expect(both.model).toContain(": wiki, connected apps.");
+    expect(missingToolLines(["agents", "wiki_openmausbot"], named, ["agents"]).person).toContain(": wiki.");
+    expect(missingToolLines(["agents"], named, ["agents"])).toEqual({ person: null, model: expect.stringContaining("team tools") });
   });
 });

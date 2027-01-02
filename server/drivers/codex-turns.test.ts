@@ -36,7 +36,7 @@ describe("CodexDriver turns (fake app-server)", () => {
 
   it("says once when its team tools did not start", async () => {
     await fx.create({ environment: { HOME: fx.scratch, CODEX_HOME: join(fx.scratch, ".codex"), FAKE_CODEX_MCP_FAILED: "agents" } });
-    await fx.instance.adapter.sendTurn({ threadId: "team-tools", text: "Fixture" });
+    await fx.instance.adapter.sendTurn({ threadId: "team-tools", text: "Fixture", integrations: { agents: { command: process.execPath, args: ["agents-proxy.js"], env: {} } } });
     await fx.recorder.until((event) => event.type === "turn.completed");
     expect(fx.recorder.events.filter((e) => e.type === "runtime.notice").map((e) => (e as { message: string }).message)).toEqual([TEAM_TOOLS_FAILED]);
   });
@@ -100,7 +100,9 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(await fx.recorder.until((event) => event.type === "turn.completed")).toMatchObject({ ok: true });
     expect(fx.recorder.events.filter((event) => event.type === "runtime.error")).toEqual([]);
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.calls.map((call: { method: string }) => call.method)).toContain("turn/start");
+    const sent = seen.calls.find((call: { method: string }) => call.method === "turn/start");
+    expect(sent.params.input.at(-1).text).toContain("didn't connect, so you don't have them right now: connected apps.");
+    expect(fx.recorder.events.filter((event) => event.type === "runtime.notice")).toMatchObject([{ message: expect.stringContaining("didn't connect: connected apps.") }]);
   });
 
   it("waits for the MCP servers of a resumed thread too", async () => {

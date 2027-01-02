@@ -270,10 +270,8 @@ describe("CodexDriver turns (fake app-server)", () => {
       const { pid } = seen();
       const second = await runTurn({ ...turn, text: "two", resumeCursor: "codex-thread-1" });
       expect(second.done).toMatchObject({ ok: true });
-      expect(seen().pid).toBe(pid);
       expect(methods("thread/start")).toHaveLength(1);
       expect(methods("turn/start")).toHaveLength(2);
-      expect((await runTurn({ ...turn, text: "three", resumeCursor: "codex-thread-1" })).done).toMatchObject({ ok: true });
       if (threadId === "helper") expect(seen().pid).toBe(pid);
       else expect(seen().pid).not.toBe(pid);
     });

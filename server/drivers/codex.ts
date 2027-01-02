@@ -5,7 +5,7 @@ import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, customAmong, teamToolsFailed } from "./team-tools.ts";
-import { enabledMcpMounts, mcpStartupWaitMs, supportsMcpStartup } from "./codex-mcp-startup.ts";
+import { enabledMcpMounts, mcpStartupWaitMs, missingMcpTools, missingToolLines, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountedAsGiven, type MountedCommand, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
 // The `codex` CLI headless over its app-server JSON-RPC (NDJSON on stdio): completion is
@@ -305,7 +305,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     }
     const active = new Map<string, Turn>();
     type Carried = { initialized: { userAgent?: unknown }; approvalParams: CodexApprovalParams; rolloutPath: unknown; legacySkills?: string };
-    const warm = codexWarmSessions<Carried>(instanceId);
+    const warm = codexWarmSessions<Carried>(instanceId), mcpTools = missingMcpTools();
 
     const emit = (event: RuntimeEvent) => {
       for (const l of Array.from(listeners)) l(event);
@@ -636,7 +636,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const failedCustom = [...nativeMounts].filter(name => failed.has(name)).concat(customMounts.filter(({ mountName }) => failed.has(mountName)).map(({ name }) => name));
           emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...customAmong(failedCustom, turn.integrations?.custom), ...(!ok && state.invalidatedSessionId ? { invalidatedSessionId: state.invalidatedSessionId } : {}) });
         };
-        if (ok && contract && keepable && codexThreadId && !stopRequested && !abandoned && !disposed && !connection.mcpStartup?.incomplete()
+        if (ok && contract && keepable && codexThreadId && !stopRequested && !abandoned && !disposed
           && warm.keep(threadId, { connection, contract, nativeThreadId: codexThreadId, ...keepable })) return complete();
         completeStoppedTurn = complete;
         if (await stop()) return;
@@ -1299,8 +1299,13 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         };
         const waitNames = supportsMcpStartup(initialized?.userAgent) ? enabledMcpMounts([...selectedMcp.keys(), ...directMounts, ...nativeMounts], effectiveConfig, turn.toolScope !== undefined) : [];
         for (;;) {
-          const settled = await connection.mcpStartup.settled(waitNames, stopSignal.signal, mcpStartupWaitMs(waitNames, effectiveConfig));
-          if (!settled || stopRequested || state.settled || abandoned || !connection.alive) return releaseSlot();
+          const missing = await mcpTools.wait(threadId, connection.mcpStartup, waitNames, stopSignal.signal, mcpStartupWaitMs(waitNames, effectiveConfig));
+          if (!missing || stopRequested || state.settled || abandoned || !connection.alive) return releaseSlot();
+          if (missing.length) {
+            const lines = missingToolLines(missing, new Map(customMounts.map(({ name, mountName }) => [mountName, name])), teamToolsNoticed ? ["agents"] : []);
+            turnInput.push({ type: "text", text: lines.model });
+            if (lines.person) emit({ ...base(threadId, turnId), type: "runtime.notice", message: lines.person });
+          }
           try { await startTurn(); break; } catch (error) {
             if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
             approvalParams = approvalParams.fallback;

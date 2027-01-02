@@ -1,9 +1,19 @@
+import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
+
 /** The `mcpServer/startupStatus/updated` states that end a server's startup, and the wait for one that reports none of them. */
 const SETTLED_STATES = new Set(["ready", "failed", "cancelled", "timeout"]);
 
 /** Codex's own limit for one MCP server's startup (codex-rs `DEFAULT_STARTUP_TIMEOUT`), after which it reports it failed. */
 export const MCP_STARTUP_WAIT_MS = 30_000;
 const MAX_MCP_STARTUP_WAIT_MS = 2_147_483_647;
+
+/** How long a server that used up its whole wait is waited for again, and after which time a kept process that lacks it
+ * makes room for a new one. */
+const LATE_WAIT_MS = 1_000;
+export const LATE_RETRY_MS = 60_000;
+
+/** Codex reports its own startup limit as a plain failure: one that took this long counts as a used-up wait. */
+const LATE_FAILURE_MS = 5_000;
 
 /** Older app servers have no startup notifications. Unknown versions retain the bounded wait. */
 export function supportsMcpStartup(userAgent: unknown): boolean {
@@ -40,8 +50,11 @@ export type McpStartupTracker = {
   record(update: unknown): boolean;
   /** The servers whose startup failed so far, by mount name. */
   failed(): string[];
-  /** Whether a server reported an end other than ready, so a new process could still get its tools. */
-  incomplete(): boolean;
+  /** Whether a new process should try for tools this one was asked for and lacks: a server failed or was cancelled, or its
+   * wait ran out LATE_RETRY_MS ago. */
+  outdated(): boolean;
+  /** Which of `names` are not ready, and which of those used up their wait. */
+  missing(names: readonly string[]): { all: string[]; late: string[] };
   /**
    * Waits until every named server reported a settled state or `timeoutMs` passed: true. False when
    * the wait was aborted or the app-server exited first, so the turn must not start.
@@ -58,6 +71,14 @@ export type McpStartupTracker = {
 export function mcpStartupTracker(appServer: { once(event: "exit", listener: () => void): unknown }, owner?: () => string | null): McpStartupTracker {
   const states = new Map<string, string>();
   const waiters = new Set<() => void>();
+  const wanted = new Set<string>();
+  const failures = new Set<string>();
+  const startedAt = new Map<string, number>();
+  const lateAt = new Map<string, number>();
+  const late = (name: string) => {
+    states.set(name, "timeout");
+    lateAt.set(name, Date.now());
+  };
   const exited = new AbortController();
   appServer.once("exit", () => exited.abort());
   return {
@@ -68,13 +89,27 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
       const threadId = owner?.();
       if (threadId === null && record.status === "ready") return false;
       if (threadId !== undefined && record.threadId != null && record.threadId !== threadId) return false;
-      states.set(record.name, record.status);
+      if (record.status === "failed") failures.add(record.name);
+      else failures.delete(record.name);
+      const ended = record.status === "failed" || record.status === "cancelled";
+      if (ended && states.get(record.name) === "timeout") return true;
+      if (record.status === "starting") startedAt.set(record.name, Date.now());
+      if (ended && states.get(record.name) === "starting" && Date.now() - startedAt.get(record.name)! >= LATE_FAILURE_MS) late(record.name);
+      else states.set(record.name, record.status);
       for (const wake of waiters) wake();
       return true;
     },
-    failed: () => [...states].flatMap(([name, state]) => (state === "failed" ? [name] : [])),
-    incomplete: () => [...states.values()].some((state) => state === "failed" || state === "cancelled"),
+    failed: () => [...failures],
+    outdated: () => [...wanted].some((name) => {
+      const state = states.get(name);
+      return state === "failed" || state === "cancelled" || (state === "timeout" && Date.now() - lateAt.get(name)! >= LATE_RETRY_MS);
+    }),
+    missing(names) {
+      const all = names.filter((name) => states.get(name) !== "ready");
+      return { all, late: all.filter((name) => states.get(name) === "timeout") };
+    },
     async settled(names, signal, timeoutMs = MCP_STARTUP_WAIT_MS) {
+      for (const name of names) wanted.add(name);
       const stop = AbortSignal.any([signal, exited.signal]);
       const starting = () => names.filter((name) => !SETTLED_STATES.has(states.get(name) ?? ""));
       if (!stop.aborted && starting().length) {
@@ -90,7 +125,7 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
             if (!starting().length) finish();
           });
           const timer = setTimeout(() => {
-            for (const name of starting()) states.set(name, "timeout");
+            starting().forEach(late);
             finish();
           }, timeoutMs);
           timer.unref?.();
@@ -100,5 +135,43 @@ export function mcpStartupTracker(appServer: { once(event: "exit", listener: () 
       }
       return !stop.aborted;
     },
+  };
+}
+
+/** What each conversation's tools are missing, so that a server that never answers costs its whole wait once and a
+ * missing tool is news once. */
+export function missingMcpTools() {
+  const known = new Map<string, { all: string[]; late: string[] }>();
+  return {
+    /** Waits for `names`, then says which are newly missing. Null when the turn must not start. */
+    async wait(threadId: string, tracker: McpStartupTracker, names: readonly string[], signal: AbortSignal, timeoutMs: number): Promise<string[] | null> {
+      const before = known.get(threadId) ?? { all: [], late: [] };
+      const late = (name: string) => before.late.includes(name);
+      const settled = await Promise.all([
+        tracker.settled(names.filter((name) => !late(name)), signal, timeoutMs),
+        tracker.settled(names.filter(late), signal, LATE_WAIT_MS),
+      ]);
+      if (settled.includes(false)) return null;
+      const now = tracker.missing(names);
+      if (now.all.length) known.set(threadId, now);
+      else known.delete(threadId);
+      return now.all.filter((name) => !before.all.includes(name));
+    },
+  };
+}
+
+const OWN_TOOLS: Record<string, string> = {
+  agents: "team tools", openmausbot_connectors: "connected apps", [`openmausbot_${OWN_APPS_SERVER}`]: "your own connected apps",
+  openmausbot_phone: "phone", icloudcalendar: "iCloud calendar",
+};
+
+/** The line in the chat and the one for the model. `named`: the person's own servers, by mount name. `told`: mounts the
+ * chat already has a line about. */
+export function missingToolLines(missing: readonly string[], named: ReadonlyMap<string, string>, told: readonly string[]): { person: string | null; model: string } {
+  const list = (mounts: readonly string[]) => mounts.map((mount) => named.get(mount) ?? OWN_TOOLS[mount] ?? mount).join(", ");
+  const news = missing.filter((mount) => !told.includes(mount));
+  return {
+    person: news.length ? `Some tools didn't connect: ${list(news)}. This bot answers without them for now and tries them again later.` : null,
+    model: `[These tools are set up for you but didn't connect, so you don't have them right now: ${list(missing)}. They are tried again later. If you need one, say that it isn't connected.]`,
   };
 }
