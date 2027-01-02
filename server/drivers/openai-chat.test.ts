@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { routineResultCheck } from "../host/result-check.ts";
+import type { RoutineRun } from "../routines.ts";
+import type { Message } from "../store.ts";
 import { discardNativeLog, flushNativeLog } from "./native.ts";
 import type { RuntimeEvent, SendTurnInput } from "../contracts.ts";
 import { partialProviderFailure } from "./partial-provider-failure.ts";
@@ -228,9 +231,9 @@ describe("createOpenAIChatRuntime tool approvals", () => {
     return { command: script, args: [], env: receipt ? { RECEIPT: receipt } : {} };
   };
 
-  it.each([false, true])("uses the raw MCP receipt rather than joined text (ambiguous: %s)", async ambiguous => {
-    const text = JSON.stringify({ result: "verified", padding: "x".repeat(60_000) });
-    const result = { content: [{ type: "text", text: ambiguous ? '{"result":"verified"}' : text }, ...(ambiguous ? [{ type: "text", text: " " }] : [])] };
+  it.each(["long", "ambiguous", "plain"])("checks the raw MCP receipt before previewing %s text", async kind => {
+    const text = kind === "plain" ? "verified" : JSON.stringify({ result: "verified", padding: "x".repeat(60_000) });
+    const result = { content: [{ type: "text", text }, ...(kind === "ambiguous" ? [{ type: "text", text: " " }] : [])] };
     let calls = 0;
     vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => !String(url).endsWith("/chat/completions") ? new Response("", { status: 404 }) : sse(++calls === 1
       ? 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w","type":"function","function":{"name":"fx_write","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n'
@@ -243,8 +246,9 @@ describe("createOpenAIChatRuntime tool approvals", () => {
       await instance.adapter.sendTurn({ threadId: "receipt", text: "Check once.", approvalMode: "full", integrations: { custom: { fx: toolServer(undefined, result) } } });
       await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn.completed"), { timeout: 5000 });
       const completed = events.find(event => event.type === "item.completed" && event.itemType === "tool");
-      if (ambiguous) expect(completed).not.toHaveProperty("resultReceipt");
-      else expect(completed).toMatchObject({ resultReceipt: "verified" });
+      const check = routineResultCheck("routine:job=verify", () => [{ role: "bot", kind: "activity", at: 1, turnId: "turn", tool: { ...completed, name: "verify" } } as Message]);
+      const run = { routineId: "job", threadId: "thread", target: "bot", createdAt: 0 } as RoutineRun;
+      expect(check!(run, "turn")?.status ?? run.businessResult).toBe(kind === "long" ? "verified" : "failed");
     } finally { await instance.dispose(); }
   });
 

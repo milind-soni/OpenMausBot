@@ -65,7 +65,7 @@ describe("a routine whose runs fail", () => {
       tool: { itemId: "call", name: "verify", ok: true, ...toolResultPreview({ exitCode: 0, output: JSON.stringify({ result: status }) }) },
     }]);
     h.options.hasPendingDelegations = () => pending; h.options.waitsOnPerson = () => restart && pending; h.options.turnLive = () => false;
-    h.options.finalFailure = (_, run, turn) => check?.(run, turn) ?? null;
+    h.options.checkResult = check;
     await h.tickAt(START + 10 * MINUTE);
     const finish = () => h.event("thread-1", "turn.completed", { turnId: "final", ok: true });
     expect(finish()?.status).toBe("waiting");
@@ -81,9 +81,12 @@ describe("a routine whose runs fail", () => {
 
   it.each(["pending", "unknown", "needs_input", "partial"] as const)("keeps the schedule through repeated %s outcomes", async status => {
     const h = harness(); h.manager.create(every(24 * 60));
-    h.options.finalFailure = () => ({ status, text: "Result unresolved" });
+    h.options.checkResult = () => ({ status, text: "Result unresolved" });
     for (let day = 1; day <= 12; day++) {
-      await h.tickAt(START + day * 24 * HOUR); h.done(`thread-${day}`); h.restart();
+      await h.tickAt(START + day * 24 * HOUR);
+      h.event(`thread-${day}`, "turn.completed", { ok: day % 2 === 0, stopReason: "tool_error" });
+      expect(h.failed.at(-1)).toMatchObject({ run: { businessResult: status }, alert: null });
+      h.restart();
     }
     expect(h.runs()).toHaveLength(12); expect(h.routine().enabled).toBe(true);
     expect(h.routine().failedInRow).toBeUndefined();
@@ -176,7 +179,7 @@ describe("a routine whose runs fail", () => {
     const SAID = "\"Fix new bugs\" can't use your PC because it isn't confirmed as yours: it was last changed or made outside your own chats. Open it and save it to make it yours again.";
     const h = harness();
     const refusals = new Set<string>();
-    h.options.finalFailure = (threadId) => (refusals.has(threadId) ? { text: SAID, partial: false, lendingRefused: true } : null);
+    h.options.refusedHandoff = (threadId) => (refusals.has(threadId) ? { text: SAID, partial: false, lendingRefused: true } : null);
     h.restart();
     h.manager.create(every(24 * 60));
     for (const day of [1, 2, 3, 4]) {
