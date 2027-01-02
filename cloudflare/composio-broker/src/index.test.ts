@@ -616,6 +616,22 @@ describe("connected-apps broker boundaries", () => {
     });
   });
 
+  it("treats a redirect from the toolkit catalog as a failed upstream call, with one request only", async () => {
+    const h = brokerHarness();
+    const owner = await h.install();
+    const fetchCalls: Array<{ url: string; init?: RequestInit }> = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      fetchCalls.push({ url: String(input), init });
+      return new Response(null, { status: 302, headers: { location: "https://elsewhere.example/toolkits" } });
+    });
+
+    const response = await h.call(owner, "/v1/catalog?cursor=redirect-once");
+
+    expect(response.status).toBe(503);
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]?.init).toMatchObject({ redirect: "manual" });
+  });
+
   it("validates aliases at the broker boundary", () => {
     expect(normalizeAccountAlias("  work gmail  ")).toBe("work gmail");
     expect(() => normalizeAccountAlias("bad\nalias")).toThrow(/printable/i);

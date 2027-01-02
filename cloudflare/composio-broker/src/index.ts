@@ -17,6 +17,7 @@ import {
   sha256,
   tooManyRequests,
   upstreamError,
+  upstreamFetch,
   type ConnectedAccountResponse,
   eventInstallation,
   type InstallationRow,
@@ -727,7 +728,7 @@ async function proxyMcp(request: Request, installation: InstallationRow, env: En
     upstreamHeaders.set("content-type", request.headers.get("content-type") ?? "application/json");
     upstreamHeaders.set("accept", "application/json, text/event-stream");
     if (incomingMcpSession) upstreamHeaders.set("mcp-session-id", incomingMcpSession);
-    return fetch(target.url, {
+    return upstreamFetch(target.url, {
       method: "POST",
       headers: upstreamHeaders,
       body: forwarded,
@@ -807,7 +808,7 @@ async function catalog(env: Env, url: URL, ctx?: Pick<ExecutionContext, "waitUnt
     keepCatalogPage(cursor, body, contentType, Date.now() - (Number.isFinite(age) ? age * 1_000 : 0));
     return catalogResponse(body, contentType);
   }
-  const response = await fetch(`${env.COMPOSIO_TOOLKIT_BASE}/toolkits?${params}`, {
+  const response = await upstreamFetch(`${env.COMPOSIO_TOOLKIT_BASE}/toolkits?${params}`, {
     headers: { accept: "application/json", "x-api-key": env.COMPOSIO_API_KEY },
     signal: AbortSignal.timeout(20_000),
   });
