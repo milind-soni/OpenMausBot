@@ -107,7 +107,9 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
           s.unsettled?.delete(item.id);
           if (result.state === "working") {
             const preview = result.delegated ? "MausBot is coordinating work." : result.preview;
-            if (!active || (active.delegated && !result.delegated)) active = { item, preview, delegated: result.delegated };
+            if (!active || (!result.delegated && (active.delegated || (!active.preview && preview)))) {
+              active = { item, preview, delegated: result.delegated };
+            }
             continue;
           }
           if (result.state === "waiting" && item.notified) continue;

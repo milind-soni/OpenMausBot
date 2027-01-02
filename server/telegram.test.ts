@@ -445,10 +445,10 @@ it("renders only bold entities with UTF-16 offsets and leaves code and unmatched
   });
 });
 
-it.each([false, true])("keeps the first live preview ahead of a queued follow-up (delegated predecessor: %s)", async delegated => {
+it.each(["none", "parked", "joined"])("keeps the first live preview ahead of a queued follow-up (predecessor: %s)", async predecessor => {
   vi.useFakeTimers();
   const saved = account();
-  const ids = delegated ? ["parked", "live", "queued"] : ["live", "queued"];
+  const ids = predecessor === "none" ? ["live", "queued"] : [predecessor, "live", "queued"];
   saved.members[0]!.pending = ids.map(id => ({ id, person: "owner" }));
   const { telegram, drafts } = fixture((_bot, _thread, id) => ({
     state: "working", delegated: id === "parked", preview: id === "live" ? "Still streaming" : undefined,
