@@ -147,6 +147,23 @@ describe("Spending Overview plan vs billed separation", () => {
     expect(breakdown.textContent).not.toContain("on plan");
   });
 
+  it("keeps local estimates out of Spend in the token breakdown by model and time", () => {
+    const local = modelEntry({ key: "model:openai-compat/qwen-local", costUsd: 0.4, billedCostUsd: 0, localCostUsd: 0.4 });
+    const metered = modelEntry({ costUsd: 1, billedCostUsd: 1 });
+    renderBreakdown(baseInsights([local, metered], { costUsd: 1.4, billedCostUsd: 1 }), "tokens");
+    const rows = () => [...host.querySelectorAll('[data-testid="insight-breakdown"] [role="row"]')].slice(1);
+    const spend = rows().map((row) => row.querySelectorAll('[role="cell"]')[5]!.textContent);
+    expect(spend).toContain("$0$0.40 local · not billed");
+    expect(spend).toContain("$1.00");
+
+    const select = host.querySelector("select")!;
+    flushSync(() => {
+      select.value = "time";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(rows()[0]!.lastElementChild?.textContent).toBe("$1.00$0.40 local · not billed");
+  });
+
   it("does not invent local cost from IEEE-754 residue when metered and plan spend sum", () => {
     const data = baseInsights(
       [modelEntry({ costUsd: 0.1 + 0.2, billedCostUsd: 0.1, planCostUsd: 0.2 })],
