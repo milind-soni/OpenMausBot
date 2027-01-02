@@ -63,6 +63,8 @@ export type Message = WireMessage & /* Server-only: message-pages.ts leaves it o
   checkedFile?: import("./harness/task-file.ts").CheckedFile;
   skipMemoryCapture?: boolean;
   originalRequestId?: string;
+  /** Server-held Telegram reply excerpt, never part of the person's typed text. */
+  telegramReplyContext?: string;
   /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: when a line that waited before it came here was typed. */ typedAt?: number; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
@@ -1155,6 +1157,7 @@ export class Store {
       text,
       parentId: source.parentId ?? null,
       replyToId: source.replyToId,
+      ...(source.telegramReplyContext ? { telegramReplyContext: source.telegramReplyContext } : {}),
       ...(source.reaction && source.text === text ? { reaction: source.reaction } : {}),
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
       ...((source.automated === true || source.peerAsk || source.origin === "routine") && source.text?.trim() === text.trim() ? { ...(source.automated === true ? { automated: true } : {}), ...(source.peerAsk ? { peerAsk: source.peerAsk } : {}), ...(source.origin ? { origin: source.origin } : {}), ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),

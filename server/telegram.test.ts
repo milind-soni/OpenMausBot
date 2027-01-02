@@ -230,12 +230,49 @@ it("routes only explicit requests or replies to this bot within a group", () => 
   expect(read({ text: "/ask@testmausbot what time?" })?.input).toBe("what time?");
   expect(read({ text: "@TestMausBot hi" })?.input).toBe("hi");
   expect(read({ ...reply, text: "continue" })?.input).toBe("continue");
+  expect(read({ text: "ordinary chat", quote: { text: "@TestMausBot hello" } })).toBeUndefined();
+  expect(read({ text: "continue", reply_to_message: { ...reply.reply_to_message, text: "earlier bot answer" } })).toMatchObject({
+    input: "continue", replyContext: "earlier bot answer",
+  });
   expect(read({ ...reply, text: "/ask@OtherBot hello" })).toBeUndefined();
   for (const fields of [{ text: "ordinary chat" }, { text: "@TestMausBotOther hello" }, { sender_chat: {} },
     { from: { id: 55, is_bot: true } }, { via_bot: {} }, { is_topic_message: true },
     { text: "hello", reply_to_message: { from: { id: 124, is_bot: true } } }]) {
     expect(read({ text: "@TestMausBot hi", ...fields })).toBeUndefined();
   }
+});
+
+it("keeps a same-chat Telegram reply separate from the new message", () => {
+  const message = { chat: { id: 55, type: "private" }, date: 10, from: { id: 55, is_bot: false }, text: "详细解释一下" };
+  const read = (fields: object) => telegramMessage({ update_id: 12, message: { ...message, ...fields } }, "TestMausBot", 4567);
+  const original = { from: { id: 4567, is_bot: true }, text: "first line\n引用的内容 🧀" };
+  expect(read({ reply_to_message: original })).toMatchObject({ input: message.text, replyContext: original.text });
+  expect(read({ reply_to_message: original, quote: { text: "引用的内容 🧀", position: 11 } })).toMatchObject({
+    input: message.text, replyContext: "引用的内容 🧀",
+  });
+  expect(read({ reply_to_message: { caption: "previous photo caption" } })?.replyContext).toBe("previous photo caption");
+  expect(read({ reply_to_message: { text: "/new" }, text: "/status" })?.input).toBe("/status");
+  expect(read({ reply_to_message: { text: 123 }, quote: { text: {} } })?.replyContext).toBeUndefined();
+  expect(read({ reply_to_message: { photo: [{ file_id: "not-downloaded" }] } })?.replyContext).toBeUndefined();
+  expect(read({ external_reply: { chat: { id: -99 }, message_id: 10 }, quote: { text: "outside this chat" } })?.replyContext).toBeUndefined();
+});
+
+it("reads visible text in a quoted rich Telegram message without carrying hidden metadata", () => {
+  const message = { chat: { id: 55, type: "private" }, date: 10, from: { id: 55, is_bot: false }, text: "why?" };
+  const rich_message = { blocks: [
+    { type: "heading", text: "Heading" },
+    { type: "paragraph", text: ["A ", { type: "url", text: { type: "bold", text: "visible link" }, url: "https://example.org/hidden" }] },
+    { type: "list", items: [{ blocks: [{ type: "paragraph", text: "Item" }] }] },
+  ] };
+  const read = (fields: object) => telegramMessage({ update_id: 12, message: { ...message, ...fields } }, "TestMausBot", 4567);
+  const reply_to_message = { rich_message };
+  expect(read({ reply_to_message })?.replyContext).toBe("Heading\nA visible link\nItem");
+  expect(read({ reply_to_message, quote: { text: "", rich_texts: ["selected ", { type: "bold", text: "words" }] } })?.replyContext).toBe("selected words");
+  const long = "a".repeat(4095) + "🧀" + "tail";
+  const clipped = read({ reply_to_message: { text: long } })?.replyContext;
+  expect(clipped?.length).toBeLessThanOrEqual(4096);
+  expect(clipped?.endsWith("…")).toBe(true);
+  expect(clipped).not.toMatch(/[\uD800-\uDBFF]…$/);
 });
 
 it("rejects malformed and oversized voice notes before decoding", async () => {

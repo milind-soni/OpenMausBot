@@ -40,6 +40,7 @@ export interface DirectSendInput {
   via?: "call";
   callId?: string;
   dataContext?: DataContext;
+  telegramReplyContext?: string;
   personPresent: boolean;
   app?: DirectApp;
   /** Sent while the bot works: steer into the running turn, queue after it, or restart it (shared/follow-up.ts). */
@@ -115,10 +116,10 @@ export function priorDirectSend(
 
 /** A direct steer must never be restored as pending, even if the host goes away before the adapter answers. */
 export async function sendDirectSteer(input: DirectSendInput, send: () => Promise<SteerOutcome>) {
-  const { botId, threadId, text, sender, replyTo, dataContext, app, via, callId, typedAt = Date.now() } = input;
+  const { botId, threadId, text, sender, replyTo, dataContext, telegramReplyContext, app, via, callId, typedAt = Date.now() } = input;
   const id = newId();
   const payload: FollowupPayload = {
-    directSteer: true, text, sendId: input.sendId ?? id, sender, replyToId: replyTo?.id, dataContext,
+    directSteer: true, text, sendId: input.sendId ?? id, sender, replyToId: replyTo?.id, dataContext, telegramReplyContext,
     fromApp: app?.fromApp, pointedRefs: app?.pointed, typedAt, ...spokenLineFields(via, callId),
   };
   saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload }, "dispatching");
@@ -131,11 +132,11 @@ export async function sendDirectSteer(input: DirectSendInput, send: () => Promis
 }
 
 export function recordDirectSteer(store: Pick<Store, "appendMessage">, threadId: string, payload: FollowupPayload, confirmed = false) {
-  const { text, replyToId, sendId, sender, dataContext, fromApp, pointedRefs, via, callId, typedAt } = payload;
+  const { text, replyToId, sendId, sender, dataContext, telegramReplyContext, fromApp, pointedRefs, via, callId, typedAt } = payload;
   return store.appendMessage(threadId, {
     role: "user", kind: "text", text, replyToId, sendId, sender, steered: true,
     ...(!confirmed ? { steerUnconfirmed: true } : {}), ...spokenLineFields(via, callId),
-    ...(dataContext ? { dataContext } : {}), ...(fromApp ? { fromApp } : {}), ...(pointedRefs ? { pointed: pointedRefs } : {}), ...(typedAt !== undefined ? { typedAt } : {}),
+    ...(dataContext ? { dataContext } : {}), ...(telegramReplyContext ? { telegramReplyContext } : {}), ...(fromApp ? { fromApp } : {}), ...(pointedRefs ? { pointed: pointedRefs } : {}), ...(typedAt !== undefined ? { typedAt } : {}),
   });
 }
 
@@ -149,7 +150,7 @@ export class DirectSendRefused extends Error {
   }
 }
 
-export type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "app" | "mentions" | "apps" | "tagAnswers" | "typedAt"> & {
+export type DirectLine = Pick<DirectSendInput, "botId" | "threadId" | "text" | "sendId" | "sender" | "via" | "callId" | "dataContext" | "telegramReplyContext" | "app" | "mentions" | "apps" | "tagAnswers" | "typedAt"> & {
   replyTo?: ReplyTarget;
   trigger?: UsageTrigger;
   userMessage?: Message;
@@ -166,7 +167,7 @@ interface DirectHost {
 }
 
 export async function deliverDirect(host: DirectHost, line: DirectLine, immediate = false) {
-  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, typedAt } = line;
+  const { botId, threadId, text, replyTo, sendId, sender, trigger, via, callId, dataContext, telegramReplyContext, app, mentions, apps, tagAnswers, typedAt } = line;
   const decision = admit("direct", {}, host.state);
   if (decision.action === "queue") {
     if (line.attemptedRecoveryModels) throw new DirectSendRefused(409, { code: "recovery_busy", error: "Conversation busy" });
@@ -174,7 +175,7 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     const queued = queueSteeredMessage(botId, threadId, text, {
       replyToId: replyTo?.id,
       sendId,
-      dataContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, wordsFrom: app?.wordsFrom, mentions, tagAnswers, typedAt,
+      dataContext, telegramReplyContext, fromApp: app?.fromApp, pointedRefs: app?.pointed, wordsFrom: app?.wordsFrom, mentions, tagAnswers, typedAt,
       reason: decision.reason,
       prompt: host.prompt(),
       sender,
@@ -185,7 +186,7 @@ export async function deliverDirect(host: DirectHost, line: DirectLine, immediat
     });
     return { ok: true as const, queued: true as const, queueId: queued.id, threadId, at: queued.queuedAt, reason: decision.reason, why: host.why(threadId, decision.reason) };
   }
-  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, app, mentions, apps, tagAnswers, ...(typedAt !== undefined ? { typedAt } : {}), onDispatch: line.onDispatch,
+  const message = await host.start(botId, text, { threadId, replyTo, sendId, sender, trigger, via, callId, dataContext, telegramReplyContext, app, mentions, apps, tagAnswers, ...(typedAt !== undefined ? { typedAt } : {}), onDispatch: line.onDispatch,
     ...(line.attemptedRecoveryModels ? { userMessage: line.userMessage, attemptedRecoveryModels: [...line.attemptedRecoveryModels], recoveryLimits: line.recoveryLimits } : {}), allowRoomTurnElsewhere: true });
   return { ok: true as const, threadId, message };
 }

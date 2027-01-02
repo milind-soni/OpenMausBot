@@ -39,7 +39,7 @@ export function quotaResend(directDelivery: QuotaSwitchHostDeps["directDelivery"
     const dispatched = new Promise<boolean>(resolve => { onDispatch = resolve; });
     const receipt = await directDelivery({
       botId, threadId, text: message.text ?? "", replyTo, sender: message.sender,
-      ...spoken, ...(attemptedRecoveryModels ? { userMessage: message, attemptedRecoveryModels, recoveryLimits } : {}), dataContext: message.dataContext, onDispatch,
+      ...spoken, ...(attemptedRecoveryModels ? { userMessage: message, attemptedRecoveryModels, recoveryLimits } : {}), dataContext: message.dataContext, telegramReplyContext: message.telegramReplyContext, onDispatch,
       // The person had seen nothing newer when they wrote it.
       typedAt: message.typedAt ?? message.at,
       ...(message.wordsFrom !== undefined ? { app: { wordsFrom: message.wordsFrom } } : {}),
