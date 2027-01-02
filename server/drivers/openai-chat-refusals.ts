@@ -176,6 +176,9 @@ export function refusedToolCallFailure(error: RejectedToolCallError, earlierStep
   return `The model ${what}. ${next} Provider: ${words.slice(0, 200)}`;
 }
 
+/** MiniMax's codes for a request or token limit per minute (https://platform.minimax.io/docs/api-reference/errorcode). */
+const MINIMAX_BUSY: ReadonlySet<unknown> = new Set([1002, 1039]);
+
 export function completionError(json: ProviderBody, label: string): ChatProtocolError | ChatHttpError | null {
   const message = providerError(json);
   if (!message) return null;
@@ -186,7 +189,7 @@ export function completionError(json: ProviderBody, label: string): ChatProtocol
   const refusal = toolCallRefusal(json.error);
   if (refusal) return new RejectedToolCallError(text, refusal);
   const code = object(json.error)?.code;
-  const status = code === "rate_limit_exceeded" ? 429 : code;
+  const status = code === "rate_limit_exceeded" || MINIMAX_BUSY.has(json.base_resp?.status_code) ? 429 : code;
   const passing = typeof status === "number" && (status === 429 || (status >= 500 && status < 600))
     && !isClientCancellation(message) && !serverOutOfRoom({ message }) && classifyError({ text: `HTTP ${status}: ${message}` }).transient;
   const error = passing ? new ChatHttpError(status, `HTTP ${status}: ${text}`)

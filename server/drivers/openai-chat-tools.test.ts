@@ -1569,6 +1569,37 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason: "rate_limited" })]);
   });
 
+  it.each<[string, Provider, number, Record<string, string>, unknown]>([
+    ["a limit per day", "groq", 429, { "retry-after": "25920" }, { error: { message: "Rate limit reached for model on tokens per day (TPD). Please try again in 7h12m0s.", code: "rate_limit_exceeded" } }],
+    ["a limit of 0", "mistral", 429, { "x-ratelimit-limit-req-minute": "0" }, { object: "error", message: "Rate limit exceeded", type: "rate_limited", code: "1300", raw_status_code: 429 }],
+    ["no credit", "mistral", 402, {}, { object: "error", message: "Your credit balance is empty.", type: "billing_wallet_depleted", code: "2301", raw_status_code: 402 }],
+    ["no credit", "cerebras", 402, {}, { message: "Payment required.", type: "payment_required_error" }],
+    ["no credit", "minimax", 200, {}, { base_resp: { status_code: 1008, status_msg: "insufficient balance" } }],
+    ["no credit", "modelgo", 402, {}, { error: { code: "billing_insufficient", message: "Insufficient balance" } }],
+    ["no credit", "meta", 402, {}, { error: { message: "Payment required" } }],
+    ["no credit", "greenference", 402, {}, { error: { message: "Payment required", code: "payment_required" } }],
+  ])("sends a request that cannot succeed only once: %s at %s", async (_why, provider, status, headers, body) => {
+    const f = await fixture((_body, response) => {
+      response.writeHead(status, { "content-type": "application/json", ...headers });
+      response.end(JSON.stringify(body));
+    }, provider);
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: false });
+    expect(f.requests).toHaveLength(1);
+    expect(f.recorder.events.some((event) => event.type === "turn.retrying")).toBe(false);
+  });
+
+  it.each([1002, 1039])("asks MiniMax again after its own code %i for a full minute", async (code) => {
+    const f = await fixture((_body, response, round) => {
+      if (round > 1) return answer(response);
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ base_resp: { status_code: code, status_msg: "rate limit" } }));
+    }, "minimax");
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+  });
+
   it("ends the turn once, after three tries, when the service stays down after a step ran", async () => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);

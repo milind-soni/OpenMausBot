@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-async function startTurn(first: () => Response) {
+async function startTurn(first: () => Response, until: RuntimeEvent["type"] = "turn.retrying") {
   let requests = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => {
     if (!String(url).endsWith("/chat/completions")) return new Response("", { status: 404 });
@@ -34,7 +34,7 @@ async function startTurn(first: () => Response) {
   const events: RuntimeEvent[] = [];
   instance.adapter.onEvent((event) => events.push(event));
   const sent = await instance.adapter.sendTurn({ threadId: "thread", text: "hi" });
-  await vi.waitFor(() => expect(events.some((event) => event.type === "turn.retrying")).toBe(true));
+  await vi.waitFor(() => expect(events.some((event) => event.type === until)).toBe(true));
   return { instance, events, turnId: sent.turnId, requests: () => requests };
 }
 
@@ -53,11 +53,19 @@ describe("a provider's Retry-After", () => {
     await turn.instance.dispose();
   });
 
-  it("waits at most a minute however long the provider asks", async () => {
-    const turn = await startTurn(() => refused(429, { "retry-after": "3600" }));
+  it.each([[429, "120"], [503, "3600"]])("waits at most a minute when HTTP %i asks for %s seconds", async (status, seconds) => {
+    const turn = await startTurn(() => refused(status, { "retry-after": seconds }));
     expect(turn.events.find((event) => event.type === "turn.retrying")).toMatchObject({ delayMs: 60_000 });
     await vi.advanceTimersByTimeAsync(60_000);
     await vi.waitFor(() => expect(turn.events.at(-1)).toMatchObject({ type: "turn.completed", ok: true }));
+    await turn.instance.dispose();
+  });
+
+  it("ends at once when a 429 asks for longer than all tries together", async () => {
+    const turn = await startTurn(() => refused(429, { "retry-after": "121" }), "turn.completed");
+    expect(turn.events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+    expect(turn.events.some((event) => event.type === "turn.retrying")).toBe(false);
+    expect(turn.requests()).toBe(1);
     await turn.instance.dispose();
   });
 

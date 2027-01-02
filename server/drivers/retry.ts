@@ -277,6 +277,11 @@ export function computeBackoff(attempt: number, random: () => number = Math.rand
 /** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds the waiting for one model request, and so for each step of a turn, to two minutes. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
+/** A 429 that no try of this request can get past: it names a wait longer than all of them together, as a limit per day
+ * does, or a limit of 0, as Mistral's Free mode does for its main chat models
+ * (https://docs.mistral.ai/resources/error-glossary). */
+export const NO_TRY_IN_TIME = Infinity;
+
 /** The wait a 429 or 503 asks for: `retry-after-ms` (OpenAI and Azure OpenAI send it) before RFC 9110 `Retry-After`,
  * which is delay-seconds or an HTTP date. Every HTTP-date format starts with the day's name; Date.parse alone also reads
  * "-2030" as a year. */
@@ -284,6 +289,8 @@ export function providerRetryDelay(status: number, headers: Headers, now = Date.
   if (status !== 429 && status !== 503) return undefined;
   const millis = headers.get("retry-after-ms")?.trim();
   const seconds = headers.get("retry-after")?.trim();
+  if (status === 429 && (Number(seconds) * 1_000 > RETRY_AFTER_MAX_MS * (RETRY_MAX_ATTEMPTS - 1)
+    || headers.get("x-ratelimit-limit-req-minute")?.trim() === "0")) return NO_TRY_IN_TIME;
   const asked = millis && /^\d+(?:\.\d+)?$/.test(millis) ? Number(millis)
     : seconds && /^\d+$/.test(seconds) ? Number(seconds) * 1_000
       : seconds && /^[A-Za-z]/.test(seconds) ? Date.parse(seconds) - now : NaN;
