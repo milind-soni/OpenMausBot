@@ -27,7 +27,7 @@ import { ChatRepeatGuard } from "./chat-repeat-guard.ts";
 import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
 import { appendNative } from "./native.ts";
-import { classifyError, computeBackoff, interruptibleDelay, providerRetryDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
+import { classifyError, computeBackoff, interruptibleDelay, NO_TRY_IN_TIME, providerRetryDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
 import { plainFailure } from "./engine-errors.ts"; import { retiredModelFailure } from "./model-not-found.ts";
 import { noticeFailure } from "../chat-notices.ts";
 import { toolFailureMessage } from "./tool-failure.ts";
@@ -101,6 +101,8 @@ interface RuntimeOptions<Config> {
   includeUsageInCompleted?: boolean;
   noBodyError?: string;
   retryScale?: number;
+  /** Asks again after a reply that went silent for `timeoutMs`. Unset ends the turn there: the service may still be working on it and bill it. */
+  retriesAfterSilence?: boolean;
   tools?: boolean;
   computerUse?: boolean;
   /** A text-only model keeps the computer and browser tools but never receives a screenshot or attachment. */
@@ -666,12 +668,12 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                 tools.definitions.length = 0;
                 continue;
               }
-              // Never resend once this call streamed (the person already saw or heard it). The request holds the results of the steps that ran, so sending it again repeats none of them; without a caller opt-in only a stream cut retries.
-              const truncation = error instanceof StreamTruncatedError, retryScale = truncation ? options.retryScale ?? 1 : options.retryScale;
-              if (retryScale === undefined || abort.signal.aborted || streamed || error instanceof RuntimeNoticeError || error instanceof CustomHeaderError || (!truncation && ((error instanceof ChatProtocolError && verdict.reason !== "stream_cut") || !verdict.transient)) || attempt >= RETRY_MAX_ATTEMPTS - 1) throw error;
+              // Never resend once this call streamed (the person already saw or heard it). The request holds the results of the steps that ran, so sending it again repeats none of them.
+              const truncation = error instanceof StreamTruncatedError;
+              if (abort.signal.aborted || streamed || error instanceof RuntimeNoticeError || error instanceof CustomHeaderError || (error instanceof StreamIdleTimeout && !options.retriesAfterSilence) || (!truncation && ((error instanceof ChatProtocolError && verdict.reason !== "stream_cut") || !verdict.transient)) || attempt >= RETRY_MAX_ATTEMPTS - 1 || chatRetryDelay(error, attempt) === NO_TRY_IN_TIME) throw error;
               const delayMs = chatRetryDelay(error, attempt++);
               emit({ ...base(turn.threadId, turnId), type: "turn.retrying", attempt, delayMs, reason: truncation ? "stream_truncated" : verdict.reason });
-              await interruptibleDelay(delayMs * retryScale, abort.signal).promise;
+              await interruptibleDelay(delayMs * (options.retryScale ?? 1), abort.signal).promise;
               abort.signal.throwIfAborted();
             }
           }

@@ -57,6 +57,7 @@ export const GrokDriver: ProviderDriver<GrokConfig> = {
       unavailableReason: "No xAI API key — open Settings → AI → Providers.",
       timeoutMs: 120_000,
       retryScale: Number(process.env.FAKE_GROK_RETRY_SCALE ?? "1"),
+      retriesAfterSilence: true,
       generateModel: () => "grok-3-mini",
       nativeLog: {
         source: "xai.chat.completions",
