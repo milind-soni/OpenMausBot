@@ -30,7 +30,7 @@ import type { ReplyTarget } from "../replies.ts";
 import { denyNotification, type RequestAnswers } from "../request-card.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import type { RoutineManager } from "../routines.ts";
-import { acceptedSendMatch, parseSendId } from "../send-idempotency.ts";
+import { matchAcceptedSend, parseSendId, sameEditParent } from "../send-idempotency.ts";
 import { pendingDirectSend, settleRecordedSteers, type DirectSendInput, type DirectSendReceipt } from "../direct-send.ts";
 import { cancelSteeredMessage, hasQueuedSteeredMessages, holdSteeredQueue, queuedPointed, queuedSteerSender, restoreHeldSteeredQueue, settleHeldSteeredQueue, withQueueHeldBack } from "../steer-queue.ts";
 import { handleBotQueueReorder } from "./bot-queue-reorder.ts";
@@ -72,7 +72,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   speechReaders?(threadId: string): Array<{ key: string; email: string; name: string }>; speechSingleOwner?(): boolean;
   store: Pick<Store,
     | "activeLeaf" | "activePath" | "appendMessage" | "bot" | "botByThread" | "bots" | "groupByThread" | "messagesFor"
-    | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks">;
+    | "patchMessage" | "patchTask" | "projectBotForTask" | "setActiveLeaf" | "setTaskAskedAt" | "taskByThread" | "tasks"> & Partial<Pick<Store, "appMessagesFor" | "message" | "messageBySendId">>;
   registry: Pick<ProviderRegistry, "get">;
   /** The words for a turn with no AI to answer with; on a team, having told who can connect one. */
   noAiRefusal?(threadId: string, sender: ResolvedSender | undefined, instanceId?: string): Error | null;
@@ -277,7 +277,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         const gone = directSendRefusal(bot.id, threadId, true);
         if (gone) return json(res, gone.status, gone.body);
         const goalSendId = parseSendId(body.sendId);
-        const accepted = goalSendId ? acceptedSendMatch(store.messagesFor(threadId), goalSendId, typed, undefined, "goal") : null;
+        const accepted = goalSendId ? matchAcceptedSend(store.messageBySendId ? store.messageBySendId(threadId, goalSendId) : store.messagesFor(threadId).find((message) => message.sendId === goalSendId), typed, undefined, "goal") : null;
         if (accepted?.kind === "conflict") return json(res, 409, { error: "sendId already belongs to another message" });
         if (accepted?.kind === "match") return json(res, 202, { ok: true, threadId, message: withoutWordsFrom(accepted.message) });
         const goalRefused = directSendRefusal(bot.id, threadId);
@@ -316,7 +316,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const gone = directSendRefusal(bot.id, threadId, true);
       if (gone) return json(res, gone.status, gone.body);
       const queuedAgain = Boolean(sendId && pendingDirectSend(bot.id, threadId, sendId));
-      const alreadySent = queuedAgain || Boolean(sendId && store.messagesFor(threadId).some((message) => message.sendId === sendId));
+      const alreadySent = queuedAgain || Boolean(sendId && (store.messageBySendId ? store.messageBySendId(threadId, sendId) : store.messagesFor(threadId).find((message) => message.sendId === sendId)));
       const refused = alreadySent ? null : directSendRefusal(bot.id, threadId);
       if (refused) return json(res, refused.status, refused.body);
       if (answerNever && !alreadySent && waitsOnCard(store.activePath(threadId))) return json(res, 409, CARD_WAITING_BODY);
@@ -342,7 +342,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
         : appSent && target ? { ...target, appMessage: { title: appSent.title, origin: appSent.origin } }
           : relayed && target ? { ...target, reactedWith: relayed } : target;
       const dataContext = press || appSent ? undefined : parseDataContext(body.dataContext);
-      const retried = alreadySent || Boolean(sendId && (store.messagesFor(threadId).some((message) => message.sendId === sendId) || pendingDirectSend(bot.id, threadId, sendId) || directSendPending?.(bot.id, threadId, sendId)));
+      const retried = alreadySent || Boolean(sendId && ((store.messageBySendId ? store.messageBySendId(threadId, sendId) : store.messagesFor(threadId).find((message) => message.sendId === sendId)) || pendingDirectSend(bot.id, threadId, sendId) || directSendPending?.(bot.id, threadId, sendId)));
       const slot = appSent ? appMessageRate.reserve(`${threadId}:${appSent.messageId}`, sendId) : null;
       if (appSent && !slot) return json(res, 429, { error: "This app has sent too many messages. Wait a while, or type your message." });
       // A relay is not the person at this screen: it never carries what their apps last showed.
@@ -360,7 +360,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const sender = messageSender(auth);
       const refine = !guarded && !press && !appSent && !pointed && !pageAttached ? refineFocus(text) : null;
       // A resent /refine answers with the line already saved and starts no second review.
-      const resent = refine !== null && retried && sendId ? acceptedSendMatch(store.messagesFor(threadId), sendId, text) : null;
+      const resent = refine !== null && retried && sendId ? matchAcceptedSend(store.messageBySendId ? store.messageBySendId(threadId, sendId) : store.messagesFor(threadId).find((message) => message.sendId === sendId), text) : null;
       if (resent?.kind === "match") return json(res, 202, { ok: true, threadId, message: withoutWordsFrom(resent.message) }); const mayNot = refine !== null ? deps.reviewRefusal?.(auth, bot) : null; if (mayNot) return json(res, 403, mayNot);
       const reviewLine = (report: ReviewReport) => {
         const line = reviewLineState(report);
@@ -638,8 +638,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (textRefused) return json(res, 400, { error: textRefused });
       const text = String(body.text ?? "").trim();
       if (!text) return json(res, 400, { error: "text required" });
-      const threadMessages = store.messagesFor(bot.threadId);
-      const source = threadMessages.find((msg) => msg.id === messageId);
+      const source = store.message ? store.message(bot.threadId, messageId) : store.messagesFor(bot.threadId).find((msg) => msg.id === messageId);
       if (!source || source.role !== "user" || source.kind !== "text") {
         return json(res, 404, { error: "only user messages can be edited" });
       }
@@ -648,8 +647,8 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // Before the busy guard: a retried edit's own fork is what is busy.
       const sendId = parseSendId(body.sendId);
       if (sendId) {
-        const accepted = acceptedSendMatch(threadMessages, sendId, text, source.replyToId);
-        if (accepted.kind === "conflict" || (accepted.kind === "match" && (accepted.message.parentId ?? null) !== (source.parentId ?? null))) {
+        const accepted = matchAcceptedSend(store.messageBySendId ? store.messageBySendId(bot.threadId, sendId) : store.messagesFor(bot.threadId).find((msg) => msg.sendId === sendId), text, source.replyToId);
+        if (accepted.kind === "conflict" || (accepted.kind === "match" && !sameEditParent(store, bot.threadId, source, accepted.message))) {
           return json(res, 409, { error: "sendId already belongs to another message" });
         }
         if (accepted.kind === "match") return json(res, 202, { ok: true, message: withoutWordsFrom(accepted.message) });

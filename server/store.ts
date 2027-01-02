@@ -1026,6 +1026,8 @@ export class Store {
 
   messagesFor(threadId: string): Message[] { return this.thread(threadId).messages; }
   message(threadId: string, messageId: string): Message | undefined { const loaded = this.threads.get(threadId); return loaded ? loaded.messages.find((m) => m.id === messageId) : mdb.readMessage(threadId, messageId) ?? undefined; }
+  messageBySendId(threadId: string, sendId: string): Message | undefined { const loaded = this.threads.get(threadId); if (loaded) return loaded.messages.find((m) => m.sendId === sendId); return mdb.readMessageBySendId(threadId, sendId) ?? (existsSync(messagesFile(threadId)) ? this.messagesFor(threadId).find((m) => m.sendId === sendId) : undefined); }
+  appMessagesFor(threadId: string): Message[] { const loaded = this.threads.get(threadId); if (loaded) return loaded.messages.filter((m) => m.kind === "app"); return existsSync(messagesFile(threadId)) ? this.messagesFor(threadId).filter((m) => m.kind === "app") : mdb.readThreadAppMessages(threadId); }
   newestMessageId(threadId: string): string | undefined { return newestMessageId(threadId, this.threads.get(threadId)); }
 
   messagesBefore(threadId: string, before: string, limit: number) {

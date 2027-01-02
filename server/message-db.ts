@@ -11,6 +11,7 @@ import type { UsageTrigger } from "./usage-ledger.ts";
 import type { RoomRoundProgress } from "./room-round-turns.ts";
 import { BOT_TEXT_MESSAGE_INDEXES_SQL } from "./message-db-bot-text-indexes.ts";
 import { GOAL_MESSAGE_INDEXES_SQL } from "./message-db-goals.ts";
+import { readMessageBySendIdOn, readThreadAppMessagesOn, SEND_PRECHECK_INDEXES_SQL } from "./message-db-send-precheck.ts";
 import { ensureMemoryIndex } from "./message-db-memory-index.ts"; import { createAttachmentNameIndex, STORED_UPLOAD_NAME } from "./message-db-attachment-names.ts";
 import { cjkSearchText, cjkTokenParts, ensureSearchIndex, ftsPhrase, hasCjk, withoutSearchMarks } from "./cjk-search.ts";
 import { attentionSelect } from "./message-db-attention.ts";
@@ -80,6 +81,7 @@ function open(): DatabaseSync {
     ${GOAL_MESSAGE_INDEXES_SQL}
     -- For the periodic scans, whose WHERE clauses no index above repeats.
     CREATE INDEX IF NOT EXISTS messages_app ON messages(at) WHERE kind = 'app';
+    ${SEND_PRECHECK_INDEXES_SQL}
     CREATE INDEX IF NOT EXISTS messages_routine_asks ON messages(at) WHERE ${ROUTINE_ASK};
     CREATE INDEX IF NOT EXISTS messages_open_rescue ON messages(at) WHERE kind = 'activity' AND json_extract(json, '$.tool.rescue') IS NOT NULL AND json_extract(json, '$.tool.rescue.settled') IS NULL AND json_extract(json, '$.tool.rescue.over') IS NULL;
     CREATE INDEX IF NOT EXISTS messages_open_subagent ON messages(at) WHERE ${OPEN_SUBAGENT};
@@ -389,6 +391,8 @@ export function readMessage(threadId: string, messageId: string): Message | null
   const row = prepared("SELECT json FROM messages WHERE thread_id = ? AND id = ?").get(threadId, messageId);
   return row ? rowToMessage(row as { json: string }) : null;
 }
+export function readMessageBySendId(threadId: string, sendId: string): Message | null { return readMessageBySendIdOn(prepared, threadId, sendId); }
+export function readThreadAppMessages(threadId: string): Message[] { return readThreadAppMessagesOn(prepared, threadId); }
 
 export interface ThreadTailRows extends ThreadRows {
   hasMore?: boolean;

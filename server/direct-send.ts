@@ -11,7 +11,7 @@ import type { UsageTrigger } from "./usage-ledger.ts";
 import { newId, type ModelSelection, type SteerOutcome } from "./contracts.ts";
 import { spokenLineFields } from "./live-call-record.ts";
 import { cancelledChatFollowup, dispatchingBotFollowup, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
-import { acceptedSendMatch } from "./send-idempotency.ts";
+import { acceptedSendMatch, matchAcceptedSend } from "./send-idempotency.ts";
 import { queueSteeredMessage, queuedSteeredMessage } from "./steer-queue.ts";
 
 /** What came with the person's words for the bot to read, ahead of them in the turn. */
@@ -74,7 +74,7 @@ export function settleRecordedSteers(ids: string[]): void {
 
 /** Called inside the send sequencer, so a direct claim left without a receipt has no live sender. */
 export function priorDirectSend(
-  store: Pick<Store, "messagesFor" | "appendMessage">, input: DirectSendInput,
+  store: Pick<Store, "messagesFor" | "appendMessage"> & Partial<Pick<Store, "messageBySendId">>, input: DirectSendInput,
   why: (threadId: string, reason: SteerQueueReason | undefined) => string | undefined,
 ): DirectSendReceipt | undefined {
   const { botId, threadId, sendId, text, replyTo } = input;
@@ -82,7 +82,9 @@ export function priorDirectSend(
   if (cancelledChatFollowup("bot", botId, threadId, sendId)) {
     throw Object.assign(new Error("this queued sendId was cancelled; send a new message to try again"), { status: 409 });
   }
-  const accepted = acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
+  const accepted = store.messageBySendId
+    ? matchAcceptedSend(store.messageBySendId(threadId, sendId), text, replyTo?.id)
+    : acceptedSendMatch(store.messagesFor(threadId), sendId, text, replyTo?.id);
   if (accepted.kind === "match") {
     const { message } = accepted;
     if (message.steered && !message.queueId) {
