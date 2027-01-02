@@ -11,6 +11,15 @@ import { useMayAct } from "./SharedQueueLine";
 
 interface Props { botId: string; threadId: string; message: Message }
 
+/** A plain reply, or the digest of a turn that called no tools and changed no files or memory. */
+function didNothing({ kind, digest }: Message): boolean {
+  if (kind !== "digest" || !digest) return kind === "text";
+  // A bot with a work folder records its files even when none changed.
+  const { files } = digest;
+  const changed = files && (files.changed.length || files.added.length || files.deleted.length || files.truncated);
+  return !digest.toolCalls && !changed && !digest.memory.length;
+}
+
 /** Whether the request can run again on the advanced tier, and whether doing so could repeat an action. */
 export function advancedRetryState(bot: Bot, threadId: string, message: Message, defaults: Parameters<typeof resolveTaskRouting>[1]): "none" | "run" | "confirm" {
   const tier = message.taskRoute?.tier;
@@ -22,8 +31,8 @@ export function advancedRetryState(bot: Bot, threadId: string, message: Message,
   const path = visibleMessages(bot);
   const { answered, typed } = lastRequests(path);
   if (answered?.id !== message.id || typed?.id !== message.id) return "none";
-  // Anything besides plain replies after the request may mean something was already done.
-  return path.slice(path.findIndex((line) => line.id === message.id) + 1).some((line) => line.kind !== "text") ? "confirm" : "run";
+  // Anything else after the request may mean something was already done.
+  return path.slice(path.findIndex((line) => line.id === message.id) + 1).every(didNothing) ? "run" : "confirm";
 }
 
 /** Runs the latest request once more on the advanced tier, without pinning the conversation's model. */

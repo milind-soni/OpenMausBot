@@ -16,6 +16,16 @@ describe("advanced retry", () => {
     expect(state(bot([{ id: "tool", role: "bot", kind: "activity" } as Message, reply]))).toBe("confirm");
   });
 
+  it("does not ask because of the digest every finished turn leaves, unless it records work", () => {
+    const digest = (work: object) => ({ id: "digest", role: "bot", kind: "digest", digest: { toolCalls: 0, memory: [], ...work } }) as unknown as Message;
+    expect(state(bot([reply, digest({})]))).toBe("run");
+    expect(state(bot([reply, digest({ toolCalls: 1 })]))).toBe("confirm");
+    expect(state(bot([reply, digest({ memory: [{ path: "MEMORY.md", kind: "updated" }] })]))).toBe("confirm");
+    const files = { changed: [], added: [], deleted: [] };
+    expect(state(bot([reply, digest({ files })]))).toBe("run");
+    expect(state(bot([reply, digest({ files: { ...files, added: ["a.txt"] } })]))).toBe("confirm");
+  });
+
   it("is offered only for the latest request that a lower tier ran", () => {
     expect(state(bot([reply, { ...request, id: "next" }]))).toBe("none");
     expect(state(bot([reply], { busy: true }))).toBe("none");
