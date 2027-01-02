@@ -110,6 +110,18 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
 
     const replaced = await api("/api/config", "PATCH", { hindsight: { replaceMemory: true, bank: "shared" } });
     expect(replaced.body.hindsight).toEqual({ configured: true, last4: "ghij", enabled: true, connect: true, replacesMemory: true, bank: "shared" });
+    const { body: { bots: allBots } } = await api("/api/bots") as { body: { bots: WireBot[] } };
+    const chief = allBots.find((candidate) => candidate.chiefOfStaff === true)!;
+    expect(chief, "fixture starter bot is Chief of Staff").toBeTruthy();
+    const replacedPreview = await api(`/api/bots/${chief.id}/system-prompt`);
+    expect(replacedPreview.status).toBe(200);
+    expect(JSON.stringify(replacedPreview.body), "Chief system prompt preview omits memory_update when replaced").not.toContain("memory_update action prefer");
+    rmSync(fixture.fixtureDumpPath, { force: true });
+    await turn(chief, "Check team status.");
+    await expect.poll(() => existsSync(fixture.fixtureDumpPath), { timeout: 30_000 }).toBe(true);
+    const chiefReplacedLaunch = readFileSync(fixture.fixtureDumpPath, "utf8");
+    expect(chiefReplacedLaunch, "Chief live prompt omits memory_update when replaced").not.toContain("memory_update action prefer");
+    expect(JSON.stringify(JSON.parse(chiefReplacedLaunch)), "Chief turn disables built-in memory in agents env").toContain('"OMB_MEMORY_ENABLED":"0"');
     rmSync(fixture.fixtureDumpPath, { force: true });
     const callsBefore = calls.length;
     const promptsBefore = sent().length;
@@ -173,6 +185,9 @@ it("turned on with a checked key, Hindsight's memories reach a 1:1 turn, the exc
     expect(calls.slice(replyCallsBefore).find((call) => call.path === `/v1/default/banks/${shared}/memories/recall`)?.body).toMatchObject({ query: "And where is the after-party now?" });
 
     await api("/api/config", "PATCH", { hindsight: { replaceMemory: false, bank: "perBot" } });
+    const restoredPreview = await api(`/api/bots/${chief.id}/system-prompt`);
+    expect(restoredPreview.status).toBe(200);
+    expect(JSON.stringify(restoredPreview.body), "Chief system prompt preview restores memory_update when fallback/off").toContain("memory_update action prefer");
     rmSync(fixture.fixtureDumpPath, { force: true });
     const backCallsBefore = calls.length;
     await turn(bot, "Where is the launch after-party happening?");
