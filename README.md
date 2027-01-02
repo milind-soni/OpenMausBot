@@ -268,7 +268,7 @@ quality varies outside xAI’s [officially supported languages](https://docs.x.a
 This adds speech synthesis to the existing call flow; microphone transcription remains unchanged.
 
 **Also in the box:** streaming replies with tool-run activity chips · dictation from the
-composer mic (on-device Apple speech recognition on macOS, Fish Audio speech-to-text on Windows and Linux, in the desktop app) · SupaMaus cursor mascots with role-aware
+composer mic (macOS and Windows can use built-in recognition, Linux uses a cloud service, and a saved voice key can send Windows dictation to a cloud service) · SupaMaus cursor mascots with role-aware
 expressions · screenshots of the bot's work folded into the transcript.
 
 ## Powered By
@@ -428,7 +428,7 @@ pnpm package:linux    # Linux x64: .deb + .rpm + AppImage + verified CUA runtime
 | Composio and Boat/cloud computers | Supported | Supported | Beta | Beta |
 | Explicit preview-only local screen capture | Supported | Unavailable | Beta | Beta |
 | Bot control of this computer | Supported | Supported | Beta, explicit opt-in | Disabled: Wayland safety gate (Omarchy with Cua's Hyprland plugin: experimental) |
-| Native on-device dictation | Supported | Unavailable | Planned | Planned |
+| Native on-device dictation | Supported | Supported without cloud dictation (see [voice guide](apps/docs/content/docs/bots/voice.mdx#choose-the-language-you-speak)) | Planned | Planned |
 | Dictation and Take turns calls through Fish Audio (needs a Fish Audio key) | Not used, on-device instead | Supported | Supported | Supported |
 
 On Windows, choose **This computer** to let a bot control the local desktop. The packaged app includes its own
