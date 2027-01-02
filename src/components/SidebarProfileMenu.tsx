@@ -56,7 +56,7 @@ import { updaterMessage, useUpdaterState, type UpdaterState } from "@/lib/update
 import { productName } from "../lib/brand";
 import { cloudColor } from "@/lib/cloud-look";
 import { cn } from "@/lib/cn";
-import { includedUsePercent } from "@/lib/usage-meter";
+import { hasBiggerPlan, includedUsePercent, upgradePath } from "@/lib/usage-meter";
 import { t } from "@/lib/i18n";
 import { profileInitials, profileLabel } from "@/lib/profile-name";
 import { useCloudPhoneDestination } from "./devices/cloud-phone-destination";
@@ -467,7 +467,7 @@ export function profileMenuItems({
     label: updateTop.label,
     subtitle: undefined,
     attention: false,
-    trailing: <span className="ui-button ui-button-sm ui-button-primary pointer-events-none flex h-6 shrink-0 items-center rounded-full px-2.5 text-[12px] font-medium">{updateTop.action}</span>,
+    trailing: <span className={ROW_PILL}>{updateTop.action}</span>,
   } : null;
   const help = helpMenuItems({ update: raised ? null : update, onShortcuts, onAbout, onHelp, onFeedback, onWhatsNew });
   const account: SidebarMenuItem = { key: "account", label: header.name, subtitle: header.line, icon: header.avatar, large: true, chevron: true, onSelect: header.onOpen };
@@ -558,17 +558,22 @@ export function useHelpActions(refocus: () => void): { actions: HelpActions; dia
   };
 }
 
+/** What a menu row's own press does, as a button at its end. */
+const ROW_PILL = "ui-button ui-button-sm ui-button-primary pointer-events-none flex h-6 shrink-0 items-center rounded-full px-2.5 text-[12px] font-medium";
+
 export interface PlanEntry {
   /** "Pro · 8% used this week", "Free · Add a Cloud" or the plan's name; none in a browser */
   line?: string;
   /** the paid Cloud plan's tightest meter, for the sidebar button's dial */
   percent: number | null;
+  /** A bigger plan is there to move to: its row says Upgrade, which opens the same page, where the plan is chosen. */
+  upgrade: boolean;
   open: () => void;
 }
 
 /** Plan & billing, where this window can show it: the desktop app with a Cloud account or plan, or a Cloud's owner in a browser. */
 export function usePlanEntry(session: SessionState | null): PlanEntry | null {
-  const { cloudHome, hasTeam } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, hasTeam: Boolean(state.config?.team) }), sameFields);
+  const { cloudHome, hasTeam, tier } = useStoreSelector((state) => ({ cloudHome: state.config?.cloudHome === true, hasTeam: Boolean(state.config?.team), tier: state.config?.cloudPlan }), sameFields);
   const dispatch = useStoreDispatch();
   const remote = window.ogb?.remoteClient?.active === true;
   const desktop = Boolean(window.ogb);
@@ -580,7 +585,8 @@ export function usePlanEntry(session: SessionState | null): PlanEntry | null {
   const percent = snapshot?.status === "paid" && snapshot.usage?.meters.length ? includedUsePercent(snapshot.usage) : null;
   const line = !desktop ? undefined : percent !== null ? t("sidebar.menu.plan.used", { plan: summary.plan ?? cloudPlanLabel(snapshot?.tier), percent })
     : summary.signedIn === false || summary.plan === t("settings.account.free") ? t("sidebar.menu.plan.free") : summary.plan ?? undefined;
-  return { ...(line ? { line } : {}), percent, open: () => dispatch({ type: "toggleAppSettings", open: true, section: "plan" }) };
+  const upgrade = desktop ? snapshot?.status === "paid" && Boolean(snapshot.usage) && upgradePath(snapshot.usage!) === "app" : hasBiggerPlan(tier);
+  return { ...(line ? { line } : {}), percent, upgrade, open: () => dispatch({ type: "toggleAppSettings", open: true, section: "plan" }) };
 }
 
 /** Whether the window rail's foot holds Plan & billing, Announcements and Help, so the account menu leaves them out. Not
@@ -653,7 +659,8 @@ export function SidebarProfileMenu({ iconOnly = false, rail = false, circle = fa
       onOpen: () => openSettings("account"),
     },
     invite: invite ? () => void openExternalLink(invite) : null,
-    plan: plan ? { key: "plan", label: t("settings.page.plan"), ...(plan.line ? { subtitle: plan.line } : {}), icon: <CreditCard size={16} />, onSelect: plan.open } : null,
+    plan: plan ? { key: "plan", label: t("settings.page.plan"), ...(plan.line ? { subtitle: plan.line } : {}), icon: <CreditCard size={16} />, onSelect: plan.open,
+      ...(plan.upgrade ? { trailing: <span className={ROW_PILL}>{t("usageMeter.upgrade")}</span> } : {}) } : null,
     switchPlace: switchPlaceOffered(places) && desktop && !remote && window.ogb?.workspaces && account?.place.switchable
       ? { key: "switch-place", label: t("sidebar.menu.switchPlace"), icon: <ArrowLeftRight size={16} />, chevron: true, onSelect: account.place.openMenu } : null,
     accounts: accountMenuItems(accounts),

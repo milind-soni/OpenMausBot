@@ -40,6 +40,9 @@ export function nextPlan(usage: CloudUsage): CloudUsage["upgrades"][number] | nu
   return [...usage.upgrades].sort((a, b) => a.amount - b.amount)[0] ?? null;
 }
 
+/** The personal plans with a bigger one above them, for a page that knows only the plan's name (a browser). */
+export const hasBiggerPlan = (tier: string | undefined): boolean => tier === "starter" || tier === "personal" || tier === "pro";
+
 export function upgradePath(usage: CloudUsage): "app" | "browser" | "top" {
   if (nextPlan(usage)) return "app";
   return usage.tier === "max" || TEAM_TIERS.includes(usage.tier) ? "top" : "browser";
