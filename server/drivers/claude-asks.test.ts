@@ -80,7 +80,7 @@ describe("claudeCanUseTool", () => {
     }
   });
 
-  it("settles an already cancelled native question without opening a card or inventing an answer", async () => {
+  it("settles an already cancelled native question with deny instead of allowing empty answers", async () => {
     const { asks, opened, resolved } = harness();
     const abort = new AbortController();
     abort.abort();
@@ -88,7 +88,7 @@ describe("claudeCanUseTool", () => {
     const decision = claudeCanUseTool(asks)("AskUserQuestion", input, { signal: abort.signal, toolUseID: "cancelled-question" } as never);
     try {
       expect(opened).toEqual([]);
-      await expect(decision).resolves.toEqual({ behavior: "allow", updatedInput: { ...input, answers: {} } });
+      await expect(decision).resolves.toEqual({ behavior: "deny", message: "OpenMausBot: the turn is ending — wrap up." });
       expect(asks.has("cancelled-question")).toBe(false);
       expect(resolved).toEqual([]);
     } finally {
@@ -105,6 +105,19 @@ describe("claudeCanUseTool", () => {
     expect(opened[0]).toMatchObject({ kind: "question", tool: "AskUserQuestion" });
     asks.answer(opened[0]!.id, "answer", "The user answered your questions.\n\nQ: Which model?\nA: Opus");
     await expect(decision).resolves.toMatchObject({ behavior: "allow", updatedInput: { ...input, answers: { "Which model?": "Opus" } } });
+  });
+
+  it("denies a drained native AskUserQuestion on stop and refuses late answers while inactive", async () => {
+    const { asks, opened, resolved, stop } = harness();
+    const canUseTool = claudeCanUseTool(asks);
+    const input = { questions: [{ question: "Which model?", options: [{ label: "Opus" }, { label: "Sonnet" }] }] };
+    const decision = canUseTool("AskUserQuestion", input, { signal: signal(), toolUseID: "drained-question" } as never);
+    expect(opened).toHaveLength(1);
+    stop();
+    expect(asks.answer("drained-question", "answer", "Opus")).toBe(false);
+    asks.pause();
+    await expect(decision).resolves.toEqual({ behavior: "deny", message: "OpenMausBot: the turn is ending — wrap up." });
+    expect(resolved).toEqual([{ id: "drained-question", behavior: "answer", source: "system" }]);
   });
 
   it("refuses an AskUserQuestion with no question in it without showing a card", async () => {

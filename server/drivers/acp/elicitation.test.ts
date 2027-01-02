@@ -358,4 +358,41 @@ describe("ACP elicitation", () => {
     ).toBe("answered");
     expect(rMax.sent[1]).toEqual({ jsonrpc: "2.0", id: 203, result: { action: "accept", content: { a: "val-a" } } });
   });
+
+  it("cancels both confirmation and form elicitations if the turn is revoked during flushAssistantText", () => {
+    for (const [id, requestedSchema] of [
+      [301, { type: "object", properties: {} }],
+      [302, { type: "object", properties: { name: { type: "string" } }, required: ["name"] }],
+    ] as const) {
+      const sent: any[] = [];
+      const events: RuntimeEvent[] = [];
+      const asks = new Map<string, AcpAskFinish>();
+      const state = { stopped: false, settled: false };
+      const turn = {
+        asks,
+        controlsHost: false,
+        state,
+        revoked: () => state.stopped || state.settled,
+        flushAssistantText: () => { state.stopped = true; },
+      };
+      const base = () => ({
+        eventId: "ev-flush",
+        provider: "antigravityAgent",
+        threadId: "t-flush",
+        turnId: "turn-flush",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      });
+      expect(openAcpElicitation(
+        { id, method: "elicitation/create", params: { mode: "form", requestedSchema } },
+        { elicitation: true, displayName: "Google Gemini (Antigravity)" },
+        turn,
+        (frame) => sent.push(frame),
+        (event) => events.push(event),
+        base,
+      )).toBe(true);
+      expect(sent).toEqual([{ jsonrpc: "2.0", id, result: { action: "cancel" } }]);
+      expect(asks.size).toBe(0);
+      expect(events).toEqual([]);
+    }
+  });
 });

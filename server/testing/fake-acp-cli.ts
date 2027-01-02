@@ -653,6 +653,7 @@ let permissionPriorSent = false;
 let onPermissionAnswered: ((allowed: boolean) => void) | null = null;
 let lastPermissionCancelled = false;
 let pendingAskQuestionId: number | null = null;
+let pendingCancelRequestId: number | null = null;
 let pendingDroidSignInId: unknown = null;
 let onAskQuestionAnswered: (() => void) | null = null;
 
@@ -1304,8 +1305,24 @@ function hermesPrompt(msg: any) {
 
 /** Applies one ACP message while preserving the fake CLI's launcher-owned MCP behavior. */
 function handle(msg: any) {
+  if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingCancelRequestId) {
+    pendingCancelRequestId = null;
+    if (process.env.FAKE_ACP_DECISION_LOG) {
+      appendFileSync(process.env.FAKE_ACP_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+    }
+    if (hangingPromptId !== null) {
+      result(hangingPromptId, { stopReason: process.env.FAKE_ACP_CANCEL_STOP_REASON ?? "cancelled", _meta: {} });
+      if (hangKeepAlive) clearInterval(hangKeepAlive);
+      hangingPromptId = null;
+      hangKeepAlive = null;
+    }
+    return;
+  }
   if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingAskQuestionId) {
     pendingAskQuestionId = null;
+    if (process.env.FAKE_ACP_DECISION_LOG) {
+      appendFileSync(process.env.FAKE_ACP_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+    }
     if (pendingDroidSignInId !== null) {
       const accepted = msg.result?.action === "accept" || msg.result?.action?.action === "accept";
       const id = pendingDroidSignInId;
@@ -1334,6 +1351,9 @@ function handle(msg: any) {
   }
   if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingPermissionId) {
     pendingPermissionId = null;
+    if (process.env.FAKE_ACP_DECISION_LOG) {
+      appendFileSync(process.env.FAKE_ACP_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+    }
     const chosen = msg.result?.outcome?.optionId;
     lastPermissionCancelled = msg.result?.outcome?.outcome === "cancelled";
     // FAKE_ACP_PERMISSION_ANSWER: the option the client picked.
@@ -2290,12 +2310,21 @@ function handle(msg: any) {
         return;
       }
       if (mode === "permission") {
+        if (JSON.stringify(msg.params?.prompt ?? []).includes("HOLD_FOR_CANCEL")) {
+          hangingPromptId = msg.id;
+          return;
+        }
         pendingPermissionId = 9001;
+        hangingPromptId = msg.id;
+        const reqSessionId = msg.params?.sessionId;
         const priorUpdates = process.env.FAKE_ACP_PERMISSION_PRIOR_UPDATES && !permissionPriorSent ? JSON.parse(process.env.FAKE_ACP_PERMISSION_PRIOR_UPDATES) : [];
         permissionPriorSent = true;
-        for (const update of priorUpdates) out({ jsonrpc: "2.0", method: "session/update", params: { update } });
+        for (const update of priorUpdates) out({ jsonrpc: "2.0", method: "session/update", params: { ...(reqSessionId ? { sessionId: reqSessionId } : {}), update } });
         onPermissionAnswered = () => {
-          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "handled the permission decision" } } } });
+          if (lastPermissionCancelled && process.env.FAKE_ACP_HOLD_ON_CANCELLED === "1") return;
+          if (hangingPromptId === null) return;
+          hangingPromptId = null;
+          out({ jsonrpc: "2.0", method: "session/update", params: { ...(reqSessionId ? { sessionId: reqSessionId } : {}), update: { sessionUpdate: "agent_message_chunk", content: { text: "handled the permission decision" } } } });
           complete();
         };
         out({
@@ -2303,6 +2332,7 @@ function handle(msg: any) {
           id: pendingPermissionId,
           method: "session/request_permission",
           params: {
+            ...(reqSessionId ? { sessionId: reqSessionId } : {}),
             toolCall: process.env.FAKE_ACP_PERMISSION_TOOL_CALL
               ? JSON.parse(process.env.FAKE_ACP_PERMISSION_TOOL_CALL)
               : { kind: "execute", rawInput: { command: "echo hi" }, title: "echo hi" },
@@ -2430,6 +2460,12 @@ function handle(msg: any) {
       if (streamingPromptId !== null) {
         result(streamingPromptId, { stopReason: "cancelled", _meta: {} });
         streamingPromptId = null;
+      }
+      if (hangingPromptId !== null && process.env.FAKE_ACP_REQUEST_ON_CANCEL && pendingCancelRequestId === null) {
+        const req = JSON.parse(process.env.FAKE_ACP_REQUEST_ON_CANCEL);
+        pendingCancelRequestId = 9400;
+        out({ jsonrpc: "2.0", id: pendingCancelRequestId, method: req.method, params: req.params ?? {} });
+        break;
       }
       if (hangingPromptId !== null && process.env.FAKE_ACP_IGNORE_CANCEL !== "1") {
         result(hangingPromptId, { stopReason: process.env.FAKE_ACP_CANCEL_STOP_REASON ?? "cancelled", _meta: {} });

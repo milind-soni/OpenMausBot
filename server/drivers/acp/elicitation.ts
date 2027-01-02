@@ -187,7 +187,7 @@ function declineWithNotice(
 export function openAcpElicitation(
   msg: { id?: unknown; method?: unknown; params?: unknown },
   support: { elicitation?: boolean | AcpElicitationSupport; displayName: string },
-  turn: { asks: Map<string, AcpAskFinish>; controlsHost: boolean; flushAssistantText: () => void },
+  turn: { asks: Map<string, AcpAskFinish>; controlsHost: boolean; flushAssistantText: () => void; state?: { stopped: boolean; settled: boolean }; revoked?: () => boolean },
   send: (message: unknown) => void,
   emit: (event: RuntimeEvent) => void,
   base: () => Pick<RuntimeEvent, "eventId" | "provider" | "threadId" | "turnId" | "createdAt">,
@@ -209,11 +209,17 @@ export function openAcpElicitation(
   const serverName = text(params.serverName);
   const server = text(params.displayName) || serverName;
   const message = text(params.message);
+  const isRevoked = () => Boolean(turn.revoked?.() || turn.state?.stopped || turn.state?.settled);
 
   if (rootConstraints.propertyCount === 0) {
     turn.flushAssistantText();
+    if (isRevoked()) {
+      send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });
+      return true;
+    }
     const requestId = newId();
     const finish: AcpAskFinish = (behavior, source = "user") => {
+      if (source === "user" && isRevoked()) return "unavailable";
       if (!turn.asks.delete(requestId)) return "unavailable";
       if (behavior === "cancel" || source !== "user") {
         send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });
@@ -267,8 +273,13 @@ export function openAcpElicitation(
   }
 
   turn.flushAssistantText();
+  if (isRevoked()) {
+    send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });
+    return true;
+  }
   const requestId = newId();
   const finish: AcpAskFinish = (behavior, source = "user", reply) => {
+    if (source === "user" && isRevoked()) return "unavailable";
     if (!turn.asks.delete(requestId)) return "unavailable";
     if (behavior === "cancel" || source !== "user") {
       send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });

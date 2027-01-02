@@ -1076,6 +1076,7 @@ const playHeldCalls = (calls: ScriptedToolCall[], usage: object, done: () => voi
  * FAKE_CLAUDE_PERMISSION_LOG gets each answer as a JSON line. */
 let announcedInit = false;
 let askedOnce = false;
+let elicitCount = 0;
 type FakeAsk = { tool_name: string; input: Record<string, unknown>; permission_suggestions?: unknown } | { server: string; tool: string; input: Record<string, unknown> };
 const playTurn = (prompt: JsonValue, late = false) => {
   turnTimers.clear();
@@ -1260,7 +1261,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
   if (process.env.FAKE_CLAUDE_USES_CLOUD_COMPUTER === "1") useCloudComputer();
   if (mode === "hang") {
     if (process.env.FAKE_CLAUDE_ELICIT) {
-      out({ type: "control_request", request_id: "elicit-1", request: { subtype: "elicitation", ...JSON.parse(process.env.FAKE_CLAUDE_ELICIT) } });
+      out({ type: "control_request", request_id: `elicit-${++elicitCount}`, request: { subtype: "elicitation", ...JSON.parse(process.env.FAKE_CLAUDE_ELICIT) } });
     }
     const release = process.env.FAKE_CLAUDE_RELEASE;
     const finishGate = process.env.FAKE_CLAUDE_FINISH_GATE;

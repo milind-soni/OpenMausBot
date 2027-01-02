@@ -4,10 +4,10 @@ import { claudeElicitations } from "./claude-elicitation.ts";
 
 /** The SDK's side of `onElicitation`, driven by the CLI's own elicitation frames: each request's answer is recorded as the
  * control_response the SDK writes back for it; the SDK sends nothing back for a request the CLI withdrew. */
-function harness() {
+function harness(isActive?: () => boolean) {
   const written: any[] = [];
   const events: any[] = [];
-  const sdk = claudeElicitations((event) => events.push(event));
+  const sdk = claudeElicitations((event) => events.push(event), () => true, isActive);
   const cancels = new Map<string, AbortController>();
   const elicit = {
     frame(o: any): boolean {
@@ -266,6 +266,20 @@ describe("claudeElicitations", () => {
     elicit.close();
     expect(events.slice(-2)).toEqual([done("a", "deny", "system"), done("b", "deny", "system")]);
     await expect(elicit.answer("elicitation:a", "allow")).resolves.toBe(false);
+  });
+
+  it("declines late elicitations and refuses answers once the turn is inactive", async () => {
+    let active = true;
+    const { elicit, written, events } = harness(() => active);
+    elicit.frame(ask("e-open"));
+    expect(events).toHaveLength(1);
+    active = false;
+    await expect(elicit.answer("elicitation:e-open", "allow")).resolves.toBe(false);
+    elicit.frame(ask("e-late"));
+    await flush();
+    expect(written).toEqual([sent("e-late", { action: "decline" })]);
+    expect(events).toHaveLength(1);
+    elicit.close();
   });
 
   it("leaves other frames and cards alone", async () => {

@@ -72,6 +72,7 @@ export function claudeAsks(opts: {
   return {
     ask,
     answer(askId: string, behavior: AskBehavior, message?: string, always?: boolean): boolean {
+      if (closed || (opts.isActive && !opts.isActive())) return false;
       const p = pending.get(askId);
       if (!p) return false;
       if (p.ask.kind === "question" ? behavior !== "answer" : behavior === "answer") return false;
@@ -107,9 +108,11 @@ async function answerNativeQuestions(asks: ClaudeAsks, input: Record<string, unk
     };
   }
   const answer = await asks.ask("question", ASK_USER_QUESTION_TOOL, { questions }, signal, id);
-  if (answer.behavior === "deny") return { behavior: "deny", message: answer.message || "Denied from OpenMausBot" };
-  // Only the person's own answer fills `answers`: the system's notes (a turn that ended) would read as their choice.
-  const answers = answer.source === "user" && typeof answer.message === "string" ? questionAnswersByQuestion(answer.message, questions) : {};
+  // PermissionResult has no cancel behavior, so any non-user resolution denies the tool call instead of allowing empty answers.
+  if (answer.behavior === "deny" || answer.source !== "user") {
+    return { behavior: "deny", message: answer.message || "OpenMausBot: the turn ended" };
+  }
+  const answers = typeof answer.message === "string" ? questionAnswersByQuestion(answer.message, questions) : {};
   return { behavior: "allow", updatedInput: { ...input, answers } };
 }
 

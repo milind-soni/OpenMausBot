@@ -632,6 +632,8 @@ const playRoomPlanTurn = (msg: any, planPath: string) => {
 };
 
 let buf = "";
+let pendingInterruptId: unknown = null;
+let pendingCancelRequestId: number | null = null;
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   buf += chunk;
@@ -647,7 +649,24 @@ process.stdin.on("data", (chunk) => {
       continue;
     }
 
+    if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingCancelRequestId) {
+      pendingCancelRequestId = null;
+      if (process.env.FAKE_CODEX_DECISION_LOG) {
+        appendFileSync(process.env.FAKE_CODEX_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+      }
+      if (pendingInterruptId !== null) {
+        const replyId = pendingInterruptId;
+        pendingInterruptId = null;
+        out({ jsonrpc: "2.0", id: replyId, result: {} });
+        notify("turn/completed", { turn: { status: "interrupted" } });
+      }
+      continue;
+    }
+
     if ((msg.id === 100 || msg.id === 101) && (msg.result !== undefined || msg.error !== undefined)) {
+      if (process.env.FAKE_CODEX_DECISION_LOG) {
+        appendFileSync(process.env.FAKE_CODEX_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+      }
       decision = msg.result ?? { error: msg.error };
       if ((mode === "question" || mode === "multi-question" || mode === "empty-question") && process.env.FAKE_CODEX_ASK_HOLD === "1") {
         // Completing the turn would start the driver's child-reap timers, which freeze on a fake clock.
@@ -883,6 +902,13 @@ process.stdin.on("data", (chunk) => {
       case "turn/interrupt":
         dump();
         streamTurn += 1;
+        if (process.env.FAKE_CODEX_REQUEST_ON_INTERRUPT && pendingCancelRequestId === null) {
+          const req = JSON.parse(process.env.FAKE_CODEX_REQUEST_ON_INTERRUPT);
+          pendingInterruptId = msg.id;
+          pendingCancelRequestId = 102;
+          out({ jsonrpc: "2.0", id: pendingCancelRequestId, method: req.method, params: req.params ?? {} });
+          break;
+        }
         if (process.env.FAKE_CODEX_INTERRUPT_SILENT) break;
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
         if (compactingTurn && msg.params?.turnId === compactingTurn) {

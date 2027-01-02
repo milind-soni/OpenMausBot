@@ -178,6 +178,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         const session = sessions.get(threadId);
         if (!session || session.closing) return;
         session.closing = true;
+        if (session.current) for (const finish of Array.from(session.current.asks.values())) finish("cancel", "system");
         stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer);
         appendNative(threadId, { dir: "out", source: SOURCE, msg: { close: why } });
         sessions.delete(threadId);
@@ -271,7 +272,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         current.acknowledge();
         current.stopQuietWatch?.();
         if (current.interruptTimer) clearTimeout(current.interruptTimer);
-        for (const finish of current.asks.values()) finish("cancel", "system");
+        for (const finish of Array.from(current.asks.values())) finish("cancel", "system");
         session.acp.failAll(new Error("turn settled"));
       // Detach before the final events: a listener may start the next turn synchronously.
         session.current = null; session.settledAt = Date.now();
@@ -456,6 +457,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           trackAssistantWords(state);
           emit({ ...base(threadId, turnId), type: "item.completed", itemType: "assistant_text", text });
         };
+        const isRevoked = () => state.stopped || state.settled || session.closing;
         const current: AcpTurn = {
           turnId,
           turn: cliTurn,
@@ -470,9 +472,10 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           interruptTimer: null, stopQuietWatch: null,
           observer: createAcpTurnObserver(support.turnObserver, { instanceId, env, turn: cliTurn, sessionId: () => session.sessionId, emit: (event) => emit({ ...base(threadId, turnId), ...event }) }),
           flushAssistantText,
+          revoked: isRevoked,
           receiveModelVariants,
           steering: support.steer && turnSteering(support.steer, {
-            open: () => state.promptSent && !state.settled && !state.stopped && !session.closing,
+            open: () => state.promptSent && !isRevoked(),
             commands: () => session.commands,
             initializeResult: () => session.initResult, env,
             prompt: (text, images) => request("session/prompt", { sessionId: session.sessionId, prompt: [{ type: "text", text }, ...(images ?? [])] }, undefined, undefined, promptIdleTimeoutMs()),
@@ -480,8 +483,12 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           }),
         };
 
+        const drainAsks = () => {
+          for (const finish of Array.from(current.asks.values())) finish("cancel", "system");
+        };
         const interrupt = () => {
           state.stopped = true; stopAbort.abort();
+          drainAsks();
           if (session.sessionId) {
             session.acp.send({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: session.sessionId, ...(support.cancelMeta ? { _meta: support.cancelMeta } : {}) } });
             if (current.interruptTimer) clearTimeout(current.interruptTimer);
@@ -494,7 +501,13 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             closeSession(threadId, "stop");
           }
         };
-        const owner = { stop: () => { state.stopped = true; stopAbort.abort(); closeSession(threadId, "stop"); }, interrupt, turnId, asks };
+        const owner: AcpTurnOwner = {
+          stop: () => { state.stopped = true; stopAbort.abort(); drainAsks(); closeSession(threadId, "stop"); },
+          interrupt,
+          stopped: isRevoked,
+          turnId,
+          asks,
+        };
         if (retry) retry.take(owner); else active.set(threadId, owner);
         if (retryOf === undefined) emit({ ...base(threadId, turnId), type: "turn.started" });
         session.current = current;
@@ -943,7 +956,8 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
             deliverAcpImageSteer(support, sessions.get(threadId), text, images) } : {}),
           respondToRequest: async (threadId, requestId, decision) => {
             const turn = active.get(threadId);
-            const finish = turn?.asks.get(requestId);
+            if (!turn || turn.stopped?.()) return "unavailable";
+            const finish = turn.asks.get(requestId);
             if (!finish) return "unavailable";
             return finish(decision.behavior, "user", decision.message, decision.always === true);
           },

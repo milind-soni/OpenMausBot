@@ -17,7 +17,11 @@ const CARD_PREFIX = "elicitation:";
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 
 /** `alive` false: the CLI that asked is gone, so a question it withdraws is withdrawn by the system, not timed out. */
-export function claudeElicitations(emit: (event: ElicitationEvent) => void, alive: () => boolean = () => true) {
+export function claudeElicitations(
+  emit: (event: ElicitationEvent) => void,
+  alive: () => boolean = () => true,
+  isActive?: () => boolean,
+) {
   // A confirmation stores null fields; a form keeps the fields its answer is read back into.
   const pending = new Map<string, { fields: ElicitationField[] | null; settle: (result: ElicitationResult) => void }>();
   let sent = 0;
@@ -57,7 +61,7 @@ export function claudeElicitations(emit: (event: ElicitationEvent) => void, aliv
         });
         return Promise.resolve({ action: "decline" });
       }
-      if (options.signal.aborted) return Promise.resolve({ action: "decline" });
+      if (options.signal.aborted || (isActive && !isActive())) return Promise.resolve({ action: "decline" });
       const summary = message
         ? server ? { summary: `${server}: ${message}` } : noticeSummary("chat.notice.elicitationMessageGeneric", { message })
         : server ? noticeSummary("chat.notice.elicitationContinue", { server }) : noticeSummary("chat.notice.elicitationContinueGeneric");
@@ -96,6 +100,7 @@ export function claudeElicitations(emit: (event: ElicitationEvent) => void, aliv
      * its schema and the server was told no instead, false when the card is not an open elicitation.
      */
     answer(requestId: string, behavior: Behavior, message?: string): "sent" | "declined" | false {
+      if (isActive && !isActive()) return false;
       const id = requestId.startsWith(CARD_PREFIX) ? requestId.slice(CARD_PREFIX.length) : "";
       const open = pending.get(id);
       if (!open) return false;
@@ -112,11 +117,12 @@ export function claudeElicitations(emit: (event: ElicitationEvent) => void, aliv
     },
     /** The CLI that asked is gone: every open card is withdrawn. */
     close(): void {
-      for (const [id, open] of pending) {
+      const entries = Array.from(pending.entries());
+      pending.clear();
+      for (const [id, open] of entries) {
         resolved(id, "deny", "system");
         open.settle({ action: "decline" });
       }
-      pending.clear();
     },
   };
 }

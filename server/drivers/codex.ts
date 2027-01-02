@@ -55,7 +55,7 @@ import type { ApprovalMode } from "../../shared/approval-mode.ts";
 import { CodexDeviceAuthController } from "./codex-device-auth.ts"; import { messageItem } from "../harness/text-items.ts";
 import { codexAccountEmail, codexHome, readCodexRateLimits } from "./codex-identity.ts";
 import { keepChatsOutOfCodexHistory, linkSharedCodexHome } from "./codex-shared-home.ts";
-import { grantedPermissions, additionalPermissionSummary, mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts"; import { openCodexElicitationForm } from "./mcp-elicitation-form.ts";
+import { grantedPermissions, additionalPermissionSummary, codexStoppedServerReply, mcpAppApprovalForm, mcpAppApprovalText, mcpElicitationDeclined, plainRecord } from "./codex-app-approval.ts"; import { openCodexElicitationForm } from "./mcp-elicitation-form.ts";
 import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXPIRED, CodexRpcError, codexInvalidEncryptedContent, codexLimitFacts, codexNotSignedIn, codexPlanModelRefused, codexPlanUnsupportedInput, codexResumeRebuild, codexSignInExpired, codexSignInRefused, codexUserError, codexUserFailure, type CodexRoute } from "./codex-errors.ts";
 import { codexTierOf } from "./codex-tier.ts"; import { codexChatgptLoginMark, codexLoginCheck, codexLoginStamp, keptCodexLogin, readCodexLogin, refreshCodexAccount } from "./codex-login.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
@@ -302,6 +302,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       turnId: string;
       asks: Map<string, CodexAsk>;
       pid?: number;
+      stopped?: () => boolean;
     }
     const active = new Map<string, Turn>();
     type Carried = { initialized: { userAgent?: unknown }; approvalParams: CodexApprovalParams; rolloutPath: unknown; legacySkills?: string };
@@ -392,7 +393,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const { announce, launchFailed } = codexTurnStart({ threadId, turnId, active, emit: (event) => emit({ ...base(threadId, turnId), ...event }), stopped: () => stopRequested,
         failure: (error) => codexLaunchFailure(error, config.cli, turn.cwd ?? homedir()), release: () => authBridge?.close() });
       const waitForLaunchSlot = async () => {
-        const waiting: Turn = { stop: async () => { stopRequested = true; stopSignal.abort(); return true; }, turnId, asks: new Map() };
+        const waiting: Turn = { stop: async () => { stopRequested = true; stopSignal.abort(); return true; }, turnId, asks: new Map(), stopped: () => stopRequested };
         active.set(threadId, waiting);
         announce();
         emit({ ...base(threadId, turnId), type: "runtime.notice", message: `Waiting for a free Codex slot: ${codexLaunchesStarting()} Codex runs are starting on this computer. This one starts on its own.` });
@@ -541,7 +542,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         usageBaseline: undefined as { input: number; output: number; cachedInput: number } | undefined,
       };
 
-      const asks = new Map<string, CodexAsk>();
+      const asks = new Map<string, CodexAsk>(); const drainAsks = () => { for (const finish of Array.from(asks.values())) void finish("deny", "OpenMausBot: the turn ended", "system"); };
       const rpcPending = new Map<number, {
         resolve: (v: any) => void;
         reject: (e: Error) => void;
@@ -607,17 +608,16 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (!state.settled && !interruptRequested && codexThreadId && codexTurnId &&
             child.exitCode === null && child.signalCode === null) {
           interruptRequested = true;
-          if (process.platform === "win32") await captureWindowsChildren(child);
           const graceMs = Math.max(1, Number(process.env.FAKE_CODEX_INTERRUPT_GRACE_MS ?? 750) || 750);
-          try {
-            if (!state.settled && child.exitCode === null && child.signalCode === null) await request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs);
-          } catch {}
+          const interrupting = process.platform === "win32"
+            ? (drainAsks(), captureWindowsChildren(child).then(() => (!state.settled && child.exitCode === null && child.signalCode === null ? request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs) : undefined)))
+            : request("turn/interrupt", { threadId: codexThreadId, turnId: codexTurnId }, graceMs);
+          drainAsks();
+          try { await interrupting; } catch {}
           const deadline = Date.now() + graceMs;
-          while (!state.settled && Date.now() < deadline) {
-            await new Promise((wake) => setTimeout(wake, 15));
-          }
+          while (!state.settled && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 15));
           // Sign-out must wait until the child holding its token has exited.
-        }
+        } else drainAsks();
         const stopped = await terminate();
         if (stopped) completeStoppedTurn?.();
         return stopped;
@@ -626,7 +626,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const settle = async (ok: boolean, stopReason: string | null) => {
         if (state.settled) return;
         state.settled = true; authBridge?.close();
-        for (const finish of Array.from(asks.values())) finish("deny", "OpenMausBot: the turn ended", "system");
+        drainAsks();
         for (const p of rpcPending.values()) p.reject(new Error("turn settled"));
         rpcPending.clear();
         const complete = () => {
@@ -681,6 +681,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       const controlsHost = turn.integrations?.localComputer?.scope === "local-computer";
       const handleServerRequest = (msg: any) => {
+        if (stopRequested || state.settled) return send(codexStoppedServerReply(msg));
         const method = msg.method as string;
         const params = msg.params ?? {};
         const legacy = method === "execCommandApproval" || method === "applyPatchApproval";
@@ -701,11 +702,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             if (openCodexElicitationForm({ params, cardId: newId(), frameId: msg.id, asks, send, emit: (event) => emit({ ...base(threadId, turnId), ...event }) })) return; send({ jsonrpc: "2.0", id: msg.id, result: { action: "decline" } });
             emit({ ...base(threadId, turnId), type: "runtime.notice", ...mcpElicitationDeclined(params.serverName) });
           } else {
-            send({
-              jsonrpc: "2.0",
-              id: msg.id,
-              error: { code: -32601, message: `Unsupported server request: ${method}` },
-            });
+            send({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported server request: ${method}` } });
           }
           return;
         }
@@ -746,16 +743,16 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               : "shell";
         const customServer = isLegacyMcpPermission && !mcpAppApproval ? configuredMcpServerName(params.serverName, Object.keys(turn.integrations?.custom ?? {}), customMounts) : undefined;
         const askedTool = searchedServer && asksAbout(CALL_TOOL) ? runs : mcpTool && asksAbout(mcpTool) ? mcpTool : undefined;
-        const permissionResult = (allow: boolean) =>
+        const permissionResult = (allow: boolean, abort = false) =>
           isMcpPermission
             ? allow
               ? (mcpAppApproval?.allowResult ?? { action: "accept", content: {} })
               : { action: "decline" }
             : isAdditionalPermission
               ? { permissions: allow ? grantedPermissions(params.permissions) : {}, scope: "turn" }
-              : { decision: allow ? (legacy ? "approved" : "accept") : legacy ? "denied" : "decline" };
+              : { decision: allow ? (legacy ? "approved" : "accept") : legacy ? (abort ? "abort" : "denied") : "decline" };
         const shell = method === "execCommandApproval" || method === "item/commandExecution/requestApproval" ? params.command : undefined;
-        if (isPermission && mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell })) {
+        if (!stopRequested && !state.settled && isPermission && mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell })) {
           return send({
             jsonrpc: "2.0",
             id: msg.id,
@@ -780,8 +777,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 : tool;
         const choices =
           isQuestion && protocolQuestions ? questionChoices(protocolQuestions.map(({ question }) => question)) : undefined;
-        const finish = (behavior: "allow" | "deny" | "answer", message?: string, source: "user" | "timeout" | "system" = "user") => {
-          if (!asks.delete(requestId)) return;
+        const finish: CodexAsk = (behavior, message, source = "user") => {
+          if ((source === "user" && (stopRequested || state.settled)) || !asks.delete(requestId)) return Promise.resolve("unavailable");
           clearTimeout(timer);
           if (isQuestion) {
             send({ jsonrpc: "2.0", id: msg.id, result: codexQuestionReply(behavior, message, source, protocolQuestions ?? []) });
@@ -789,7 +786,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             send({
               jsonrpc: "2.0",
               id: msg.id,
-              result: permissionResult(behavior === "allow"),
+              result: permissionResult(behavior === "allow", source === "system" && (stopRequested || state.settled)),
             });
           }
           emit({ ...base(threadId, turnId), type: "request.resolved", requestId, behavior, source });
@@ -972,7 +969,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
                 state.sawStreamDelta = false;
                 emit({ ...base(threadId, turnId), ...messageItem(item), type: "item.completed", itemType: "assistant_text", text: item.text });
               }
-              openAsyncQuestion(item, asks, steerActiveTurn, (event) => emit({ ...base(threadId, turnId), ...event }));
+              if (!stopRequested && !state.settled) openAsyncQuestion(item, asks, steerActiveTurn, (event) => emit({ ...base(threadId, turnId), ...event }));
             } else if (item.type === "imageGeneration" && item.status !== "failed") {
               // The app-server returns the generated raster as base64 `result` and may expose a local
               // `savedPath`; use the bytes, never the provider-owned path.
@@ -1051,7 +1048,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             }
             if (abandoned) break;
             reportUnsupportedCalls(rolloutAt, (message, text) => emit({ ...base(threadId, turnId), type: "runtime.notice", message, ...(text ? { text } : {}) }));
-            void settle(t.status === "completed", t.status === "completed" ? null :
+            void settle(!stopRequested && t.status === "completed", stopRequested && (t.status === "completed" || t.status === "interrupted") ? "interrupted" : t.status === "completed" ? null :
               (classifyError({ text: state.lastError }).reason === "provider_safety" ? "provider_safety" : (!stopRequested && state.invalidEncrypted ? "invalid_encrypted_content" : (state.lastError || t.status || "failed"))));
             break;
           }
@@ -1129,7 +1126,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       };
       connection.attach({ message, error, close });
 
-      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid });
+      active.set(threadId, { stop, turnId, asks, steer: steerActiveTurn, pid: child.pid, stopped: () => stopRequested || state.settled });
       announce();
 
       try {
@@ -1509,7 +1506,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       respondToRequest: async (threadId, requestId, decision) => {
         const turn = active.get(threadId);
-        const finish = turn?.asks.get(requestId);
+        const finish = !turn || turn.stopped?.() ? undefined : turn.asks.get(requestId);
         if (!finish) return "unavailable";
         return (await finish(decision.behavior, decision.message, "user"))
           ?? (decision.behavior === "allow" ? "allowed-once" : decision.behavior === "answer" ? "answered" : "rejected");
