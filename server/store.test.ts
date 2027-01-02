@@ -630,6 +630,21 @@ describe("Store", () => {
     } finally { database.close(); }
   });
 
+  it("counts a late follower turn without restoring the previous default's context", () => {
+    const store = new Store(selection);
+    const bot = store.createBot();
+    const id = bot.threadId;
+    const dispatched = store.projectBotForTask(bot.id, id)!.modelSelection;
+    const context = { tokens: 500, window: 10000, selection: dispatched };
+    store.addTaskUsage(bot.id, id, { input: 50, costUsd: 1, context });
+    expect(store.taskByThread(bot.id, id)?.lastContextModel).toBe(`${dispatched.instanceId}:${dispatched.model}`);
+    store.applyModelDefault(bot.id, { ...dispatched, model: "new" });
+    const usage = store.addTaskUsage(bot.id, id, { input: 30, output: 10, costUsd: 2, context });
+    expect(usage).toMatchObject({ input: 80, output: 10, costUsd: 3, turns: 2 });
+    expect(usage?.context).toBeUndefined();
+    expect(store.taskByThread(bot.id, id)?.lastContextModel).toBeUndefined();
+  });
+
   it("drops the old model's context on a thread switch without losing settled usage", () => {
     const grok = { instanceId: "grokBuild", model: "grok-4.6" };
     const store = new Store(() => grok);

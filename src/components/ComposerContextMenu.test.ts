@@ -269,10 +269,15 @@ describe("the composer's context button", () => {
     await render({ bot });
     await press(trigger());
     expect(words()).toContain("68% used");
+    let saved!: () => void;
+    vi.mocked(store.flushBotPatches).mockImplementationOnce(() => new Promise((resolve) => { saved = () => resolve(null); }));
     fetched.mockImplementation(() => new Promise<Response>(() => {}));
     await render({ bot: { ...bot, modelSelection: { instanceId: "opencodeGo", model: "deepseek" } } });
     expect(words()).toContain("No reading yet");
     expect(panel()!.querySelector("[data-context-breakdown]")).toBeNull();
+    expect(store.flushBotPatches).toHaveBeenLastCalledWith("switch", "t1");
+    expect(requests().filter(([path]) => path.endsWith("/context"))).toHaveLength(1);
+    await act(async () => saved());
     expect(requests().filter(([path]) => path.endsWith("/context"))).toHaveLength(2);
   });
 

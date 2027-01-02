@@ -18,8 +18,12 @@ export function newTaskIdentity(title: string, creationKey?: string) {
   return { threadId: newId(), title, createdAt, updatedAt: createdAt, ...(creationKey ? { creationKey } : {}) };
 }
 
+export function sameContextModel(from: ModelSelection, to: ModelSelection | undefined): boolean {
+  return from.instanceId === to?.instanceId && from.model === to.model;
+}
+
 export function resetContextOnModelChange(task: TaskRecord, from: ModelSelection, to: ModelSelection): Partial<TaskRecord> {
-  if (from.instanceId === to.instanceId && from.model === to.model) return {};
+  if (sameContextModel(from, to)) return {};
   return {
     lastContextModel: undefined,
     ...(task.usage?.context && { usage: { ...task.usage, context: undefined } }),

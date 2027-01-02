@@ -43,7 +43,7 @@ import { appsFromCreator } from "./inherited-apps.ts"; import { newBotOwner, sha
 import { isLinearPath, ThreadCache, type ThreadState } from "./thread-cache.ts"; import { openCardPath, type JudgedRow } from "./open-card-path.ts"; import { branchEnd, type BranchEnd } from "./branch-end.ts";
 import { lastMessageId, messagesBefore, newestMessageId } from "./thread-history.ts";
 import { titleFromMessage, UNTITLED_TASK } from "./thread-title.ts";
-import { buildTask, clearSurfaces, newTaskIdentity, readUpTo, reopenForAsk, resetContextOnModelChange, taskCountsAsBotUnread, threadTitleFrom, titleFromFirstMessage, type ReadCursor, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
+import { buildTask, clearSurfaces, newTaskIdentity, readUpTo, reopenForAsk, resetContextOnModelChange, sameContextModel, taskCountsAsBotUnread, threadTitleFrom, titleFromFirstMessage, type ReadCursor, unreadTargetTask, UNTITLED_THREAD, type NewThreadLevel } from "./task-record.ts";
 import { repairLegacyWorkThreads } from "./legacy-work-threads.ts";
 import { createBotFork, createGroupFork } from "./store-forks.ts";
 import { branchLeafFrom, branchPath } from "../shared/conversation-branch.ts";
@@ -1742,9 +1742,8 @@ export class Store {
   }
 
   addTaskUsage(
-    botId: string,
-    threadId: string,
-    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; billing?: TaskUsage["billing"]; context?: { tokens?: number; window?: number } },
+    botId: string, threadId: string,
+    turn: { input?: number; output?: number; cachedInput?: number; costUsd: number | null; billing?: TaskUsage["billing"]; context?: { tokens?: number; window?: number; selection?: ModelSelection; routedModel?: string } },
   ): TaskUsage | null {
     const task = this.taskByThread(botId, threadId);
     if (!task) return null;
@@ -1758,7 +1757,10 @@ export class Store {
     const prevInput = clean(prev.input);
     const turnInput = clean(turn.input);
     const nextCachedInput = Math.min(clean(prev.cachedInput), prevInput) + Math.min(clean(turn.cachedInput), turnInput);
-    const contextTokens = clean(turn.context?.tokens);
+    const measured = turn.context?.selection;
+    const current = !measured || sameContextModel(measured, task.modelSelection ?? this.bot(botId)?.modelSelection);
+    const contextTokens = current ? clean(turn.context?.tokens) : 0;
+    if (measured) task.lastContextModel = contextTokens > 0 ? `${measured.instanceId}:${turn.context?.routedModel ?? measured.model}` : undefined;
     const contextWindow = clean(turn.context?.window);
     task.usage = {
       input: prevInput + turnInput,
