@@ -6,7 +6,8 @@
 //   last two exchanges count as not yet seen by it, so the next turn carries them word for word on OpenMausBot's existing
 //   "not seen yet" path, which is saved with the conversation and survives a restart.
 // - Codex (`compactSession` without `context.compactAt`): its own `thread/compact/start` in place on the kept app-server
-//   once the conversation sits idle past the threshold, guarded against model, session, config or turn changes.
+//   once the conversation sits idle past the threshold, guarded against model, session, config or turn changes, falling
+//   back to OpenMausBot's fold when no kept process holds the session.
 // - Every other engine (or when `context.compactAt` is set): OpenMausBot's own fold (the last two exchanges kept, the rest
 //   summarized), run now rather than at the next turn's start, once the conversation is close to where that turn would fold
 //   it.
@@ -187,6 +188,11 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     return { outcome: "done" };
   };
 
+  const foldIdle = async (target: WarmSummaryTarget, signal: AbortSignal): Promise<WarmSummaryOutcome> =>
+    await deps.fold(target, signal)
+      ? { ok: true }
+      : { ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true };
+
   const inPlace = async (target: WarmSummaryTarget, control: { signal: AbortSignal; awaited(): boolean }): Promise<WarmSummaryOutcome> => {
     const { threadId, botId, instanceId } = target;
     const idle = deps.inPlaceIdle;
@@ -211,6 +217,19 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
       current: () => !control.signal.aborted && !deps.busy(botId, threadId) && !idle.compactAtSet(),
     }, control.signal, "warm summary");
     if (outcome === "done") return { ok: true };
+    if (outcome === "skipped" && (reason === "no kept Codex process holds this session" || reason === "the Codex process was closed before the compaction")) {
+      if (control.signal.aborted) return { ok: false, reason: "stopped" };
+      if (!deps.enabled()) return { ok: false, reason: "automatic compaction is off", nothingToDo: true };
+      if (deps.busy(botId, threadId)) return { ok: false, reason: "a turn started while summarizing" };
+      const nowSelection = idle.selectionNow(botId, threadId);
+      if (store.taskByThread(botId, threadId)?.resumeCursors[instanceId] !== session || !nowSelection || nowSelection.instanceId !== instanceId || nowSelection.model !== selection.model) {
+        return { ok: false, reason: "the conversation moved to another engine or model" };
+      }
+      if (!idle.resumes(target, session)) {
+        return { ok: false, reason: "the next turn would not carry on its session" };
+      }
+      return foldIdle(target, control.signal);
+    }
     return { ok: false, reason: reason ?? "the engine did not compact the session", retry: outcome === "skipped" && reason === "a turn is running on this thread" && !control.signal.aborted };
   };
 
@@ -259,7 +278,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
         if (stale) return { ok: false, reason: `${stale.reason} (after waiting for a free slot)`, retry: stale.retry };
         if (plan.way === "native") return native(target, control);
         if (plan.way === "in-place") return inPlace(target, control);
-        return await deps.fold(target, control.signal) ? { ok: true } : { ok: false, reason: "the conversation does not need a summary yet", nothingToDo: true };
+        return foldIdle(target, control.signal);
       }, { signal: control.signal, urgent: control.awaited, onWait: () => { waited = true; } });
     },
     waiting: ({ threadId }) => { store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: COMPACTION_STARTED_LINE, ok: true } }); },

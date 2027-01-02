@@ -692,7 +692,7 @@ describe("idle in-place compaction (Codex)", () => {
     expect(f.task.lastContextModel).toBe("claude:m");
   });
 
-  it("retries when the driver reports a turn is running, and stops cleanly when no kept process holds the session", async () => {
+  it("retries when the driver reports a turn is running, and stops on other refusals without folding", async () => {
     let tries = 0;
     const retrying = setupInPlace({}, {
       inPlace: async () => (++tries === 1 ? { ok: false, reason: "a turn is running on this thread" } : ok()),
@@ -704,12 +704,55 @@ describe("idle in-place compaction (Codex)", () => {
     expect(tries).toBe(2);
     expect(retrying.appended).toEqual([{ role: "bot", kind: "compaction", engineCompaction: true }]);
 
+    const refused = setupInPlace({}, {
+      inPlace: async () => ({ ok: false, reason: "the Codex configuration changed since its last turn" }),
+    });
+    refused.finishCodexTurn(150_000);
+    await refused.advance(WARM_SUMMARY_IDLE_MS + WARM_SUMMARY_RETRY_MS * 2);
+    expect(refused.adapter.compactSession).toHaveBeenCalledTimes(1);
+    expect(refused.fold).not.toHaveBeenCalled();
+    expect(refused.host.state("t1")?.last?.outcome).toBe("failed: the Codex configuration changed since its last turn");
+  });
+
+  it("falls back to OpenMausBot's fold when no kept Codex process holds the session, keeping the same guards", async () => {
     const gone = setupInPlace({}, {
       inPlace: async () => ({ ok: false, reason: "no kept Codex process holds this session" }),
     });
     gone.finishCodexTurn(150_000);
-    await gone.advance(WARM_SUMMARY_IDLE_MS + WARM_SUMMARY_RETRY_MS * 2);
+    await gone.advance(WARM_SUMMARY_IDLE_MS + WARM_SUMMARY_RETRY_MS);
     expect(gone.adapter.compactSession).toHaveBeenCalledTimes(1);
-    expect(gone.host.state("t1")?.last?.outcome).toBe("failed: no kept Codex process holds this session");
+    expect(gone.fold).toHaveBeenCalledTimes(1);
+    expect(gone.fold).toHaveBeenCalledWith(target, expect.any(AbortSignal));
+    expect(gone.host.state("t1")?.last?.outcome).toBe("summarized");
+
+    const closedBefore = setupInPlace({}, {
+      inPlace: async () => ({ ok: false, reason: "the Codex process was closed before the compaction" }),
+    });
+    closedBefore.fold.mockResolvedValueOnce(false);
+    closedBefore.finishCodexTurn(150_000);
+    await closedBefore.advance(WARM_SUMMARY_IDLE_MS);
+    expect(closedBefore.adapter.compactSession).toHaveBeenCalledTimes(1);
+    expect(closedBefore.fold).toHaveBeenCalledTimes(1);
+    expect(closedBefore.host.state("t1")?.last?.outcome).toBe("skipped: the conversation does not need a summary yet");
+
+    let enabled = true;
+    const disabledDuring = setupInPlace({ enabled: () => enabled }, {
+      inPlace: async () => { enabled = false; return { ok: false, reason: "no kept Codex process holds this session" }; },
+    });
+    disabledDuring.finishCodexTurn(150_000);
+    await disabledDuring.advance(WARM_SUMMARY_IDLE_MS);
+    expect(disabledDuring.fold).not.toHaveBeenCalled();
+    expect(disabledDuring.host.state("t1")?.last?.outcome).toBe("skipped: automatic compaction is off");
+
+    const movedDuring = setupInPlace({}, {
+      inPlace: async () => {
+        movedDuring.setSelection({ instanceId: "claude", model: "gpt-5.4-mini" });
+        return { ok: false, reason: "no kept Codex process holds this session" };
+      },
+    });
+    movedDuring.finishCodexTurn(150_000);
+    await movedDuring.advance(WARM_SUMMARY_IDLE_MS);
+    expect(movedDuring.fold).not.toHaveBeenCalled();
+    expect(movedDuring.host.state("t1")?.last?.outcome).toBe("failed: the conversation moved to another engine or model");
   });
 });
