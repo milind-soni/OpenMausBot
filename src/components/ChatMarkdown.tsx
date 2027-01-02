@@ -892,11 +892,11 @@ function markdownParts(text: string, streaming: boolean, streamed: boolean): Mar
   });
 }
 
-function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
+function ChatMarkdownComponent({ text, sourceStart, message, originThreadId, mentionPeers = NO_MENTION_PEERS, everyone = false, mentionPerson, delivered, originals }: {
   text: string;
   /** Where `text` starts in the message's text, when it is one part of the message. */
   sourceStart?: number;
-  message?: MessageAttachmentContext;
+  message?: MessageAttachmentContext; originThreadId?: string;
   mentionPeers?: readonly MentionPeer[]; everyone?: boolean; mentionPerson?: MentionPerson;
   /** Delivered copies by file name, and the originals those copies came from (copy path -> original). */
   delivered?: DeliveredFiles; originals?: DeliveredFiles;
@@ -959,7 +959,7 @@ function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_M
     return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
   };
   // A message still streaming has no saved files to fetch yet.
-  const scope = { originThreadId: message?.threadId, message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
+  const scope = { originThreadId: originThreadId ?? message?.threadId, message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
       <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">
@@ -985,7 +985,7 @@ export const ChatMarkdown = memo(ChatMarkdownComponent, (previous, next) => (
   previous.text === next.text && previous.sourceStart === next.sourceStart
   && samePeers(previous.mentionPeers ?? NO_MENTION_PEERS, next.mentionPeers ?? NO_MENTION_PEERS)
   && previous.everyone === next.everyone && sameMentionPerson(previous.mentionPerson, next.mentionPerson)
-  && previous.message?.threadId === next.message?.threadId
+  && previous.message?.threadId === next.message?.threadId && previous.originThreadId === next.originThreadId
   && previous.message?.messageId === next.message?.messageId
   && sameDelivered(previous.delivered, next.delivered) && sameDelivered(previous.originals, next.originals)
 ));

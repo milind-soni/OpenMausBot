@@ -678,6 +678,14 @@ describe("#Title thread links in markdown", () => {
     expect(markup).toContain('data-thread-link="review-42"');
   });
 
+  it("keeps local links local when originThreadId is provided without message", () => {
+    const placed = { botId: "cloud:ada", botName: "Ada", threadId: "cloud:review-42", title: "Remote review" };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(ThreadRefsContext.Provider, { value: { threads: [...threads, placed], currentBotId: placed.botId } },
+        createElement(ChatMarkdown, { text: "[Review](/chat/review-42)", originThreadId: "source" }))));
+    expect(markup).toContain('data-thread-link="review-42"');
+  });
+
   it("does not guess the owner when two bots share a thread ID", () => {
     const shared = [...threads, { botId: "scout", botName: "Scout", threadId: "review-42", title: "Other review" }];
     const markup = renderToStaticMarkup(createElement(StoreProvider, null,

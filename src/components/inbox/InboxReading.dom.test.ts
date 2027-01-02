@@ -35,6 +35,7 @@ import { initialState, StoreContext, type AppState } from "@/state/store";
 import { closeInbox, currentInboxPanel, currentInbox, openInbox, readInboxLine, setInboxView } from "@/state/inbox";
 import type { InboxRow, InboxView } from "../../../shared/inbox";
 import { InboxPanel } from "./InboxPanel";
+import { ThreadRefsContext } from "../ThreadRefs";
 import { answerKindOf, choicesLine, headlineOf, nextAfter, recommendedOf } from "./inbox-answer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -405,6 +406,34 @@ describe("a line read in full", () => {
     await click('[data-inbox-reading="co2"] [aria-label="Not now"]');
     expect(document.querySelector('[data-inbox-reading="co2"] [role="alert"]')?.textContent).toContain("Card is locked");
     expect(currentInbox()!.rows.find((row) => row.id === "co2")!.tab).toBe("needs-you");
+  });
+
+  it("resolves relative chat links in a local inbox message against its origin even when a cloud bot is selected", async () => {
+    const localMsg: InboxRow = {
+      id: "link1", kind: "result", tab: "info", unread: false, at: AT, from: { name: "Planner", botId: "planner" },
+      origin: { botId: "planner", threadId: "plan-thread", title: "Self-hosting setup", messageId: "link1" },
+      text: "See [Review](/chat/review-42) for details.",
+    };
+    server.context = [
+      { id: "m1", role: "bot", kind: "text", text: "Earlier [Review](/chat/review-42).", at: AT - 5 },
+    ];
+    setInboxView(placeView([localMsg]));
+    await act(async () => { readInboxLine("link1"); });
+    await act(async () => {
+      root.render(createElement(StoreContext.Provider,
+        { value: { state: { ...initialState, bots: [] } as AppState, dispatch, flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never },
+        createElement(ThreadRefsContext.Provider, {
+          value: {
+            currentBotId: "cloud:planner",
+            threads: [
+              { botId: "planner", botName: "Planner", threadId: "review-42", title: "Local review" },
+              { botId: "cloud:planner", botName: "Planner", threadId: "cloud:review-42", title: "Cloud review" },
+            ],
+          },
+        }, createElement(InboxPanel))));
+    });
+    const links = [...document.querySelectorAll<HTMLElement>("[data-inbox-words] [data-thread-link]")].map((el) => el.dataset.threadLink);
+    expect(links).toEqual(["review-42", "review-42"]);
   });
 
   it("settles and refreshes Inbox when skipping a handoff sign-in card", async () => {
