@@ -620,6 +620,14 @@ describe("idle in-place compaction (Codex)", () => {
     await off.advance(WARM_SUMMARY_IDLE_MS * 3);
     expect(off.adapter.compactSession).not.toHaveBeenCalled();
 
+    let enabled = true;
+    const disabledWhileWaiting = setupInPlace({ enabled: () => enabled });
+    disabledWhileWaiting.finishCodexTurn(150_000);
+    enabled = false;
+    await disabledWhileWaiting.advance(WARM_SUMMARY_IDLE_MS);
+    expect(disabledWhileWaiting.adapter.compactSession).not.toHaveBeenCalled();
+    expect(disabledWhileWaiting.host.state("t1")?.last?.outcome).toBe("skipped: automatic compaction is off");
+
     const moved = setupInPlace();
     moved.finishCodexTurn(150_000);
     moved.setSelection({ instanceId: "other-engine", model: "gpt-5.4" });

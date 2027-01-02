@@ -194,6 +194,7 @@ export function createWarmSummaryHost(deps: WarmSummaryHostDeps) {
     if (!idle || !deps.instance(instanceId)?.adapter.compactSession || typeof session !== "string") {
       return { ok: false, reason: "the conversation has no session to compact" };
     }
+    if (!deps.enabled()) return { ok: false, reason: "automatic compaction is off", nothingToDo: true };
     if (idle.compactAtSet()) return { ok: false, reason: "context.compactAt is set, so the fold compacts", nothingToDo: true };
     const selection = idle.selectionNow(botId, threadId);
     if (!selection || selection.instanceId !== instanceId || !selection.model) {
