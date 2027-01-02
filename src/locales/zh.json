@@ -6755,6 +6755,7 @@
   "connectors.tab.connected": "已连接",
   "connectors.searchPlaceholder": "搜索应用",
   "connectors.notConfigured": "已连接的应用暂时不可用。请重启主机后重试，或在那里配置连接服务。",
+  "connectors.desktopUnavailable": "已连接的应用暂时不可用。请重启 MausBot 后重试，或在设置中添加自己的项目密钥。",
   "connectors.serviceRetrying": "目前无法访问已连接的应用。MausBot 会自动持续重试，恢复后此页面会更新。",
   "connectors.openSettings": "打开设置",
   "connectors.featuredBefore": "正在显示精选应用。",
