@@ -1,3 +1,4 @@
+import { bulkModelChange } from "./bulk-model.ts";
 import { approvalModeFor, type ApprovalMode } from "../../shared/approval-mode.ts";
 import { botAvatarUrlFromStoredPath } from "../../shared/bot-avatar.ts";
 import type { CommandAllowlistResponse } from "../../shared/command-allowlist.ts";
@@ -40,6 +41,7 @@ export interface BotSettingsRouteDeps {
   /** The bot changed, and of its conversations only these. */
   botChanged(bot: BotRecord, threadIds: readonly string[]): void;
   notificationListed: NotificationListed;
+  visibleFor(auth: RequestAuth): { thread(id: string): boolean };
   wireBot(bot: BotRecord): WireBot;
   cloudOwnerSession(auth: RequestAuth): boolean;
   /** On a Team Cloud a member who can edit the bot changes its profile as its owner would. */
@@ -64,6 +66,7 @@ export interface BotSettingsRouteDeps {
   personHeldUnread?(auth: RequestAuth, threadId: string): boolean | null;
   /** A bot's model changed (host/no-terminal.ts). */
   modelSwitched?(botId: string, threadId: string, before: ModelSelection, after: ModelSelection, routinesFollow: boolean): void;
+  defaultModelSwitched?: BotSettingsRouteDeps["modelSwitched"];
 }
 
 export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandler {
@@ -75,7 +78,11 @@ export function createBotSettingsRoutes(deps: BotSettingsRouteDeps): RouteHandle
     canManageCommandAllowlist, commandAllowlistResponse, cardAnswerRefusal,
   } = deps;
   const pinnedClientThread = pinnedClientThreadGuard(store);
-  return async ({ req, res, url, path, method, auth, json, readBody }) => {
+  const bulk = bulkModelChange(deps);
+  return async (context) => {
+    const { req, res, url, path, method, auth, json, readBody } = context;
+    const batch = path.match(/^\/api\/bots\/([\w-]+)\/bulk-model$/);
+    if (batch && method === "POST") return bulk(batch[1]!, context);
     let m: RegExpMatchArray | null = null;
     const requirePinnedClientThread = pinnedClientThread(auth, req);
     m = path.match(/^\/api\/bots\/([\w-]+)\/avatar\/generate$/);

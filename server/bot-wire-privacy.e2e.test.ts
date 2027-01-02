@@ -99,7 +99,9 @@ describe("bot wire privacy against the real server", () => {
     // Seed the server-private field the way a flag-off-on-flag-on cycle or
     // an applied pending-assignments sweep leaves it behind on disk.
     const bots = JSON.parse(readFileSync(join(data, "bots.json"), "utf8")) as any[];
-    bots.find((bot) => bot.id === botId)!.assignedSkills = ["some-library-skill"];
+    const seeded = bots.find((bot) => bot.id === botId)!;
+    seeded.bulkModelReceipt = { actor: "test-owner", token: "test-undo" };
+    seeded.assignedSkills = ["some-library-skill"];
     writeFileSync(join(data, "bots.json"), JSON.stringify(bots, null, 2));
 
     for (const flag of [false, true]) {
@@ -108,12 +110,14 @@ describe("bot wire privacy against the real server", () => {
       expect(listed.status, JSON.stringify(listed.body)).toBe(200);
       expect(listed.body.bots.some((bot: any) => bot.id === botId)).toBe(true);
       expect(JSON.stringify(listed.body)).not.toContain("assignedSkills");
+      expect(JSON.stringify(listed.body)).not.toContain("bulkModelReceipt");
       await stop();
     }
 
     // The field was live on the record in the server that produced those
     // payloads — the assertion above was not checking an empty bot.
     const stored = (JSON.parse(readFileSync(join(data, "bots.json"), "utf8")) as any[]).find((bot) => bot.id === botId)!;
+    expect(stored.bulkModelReceipt).toEqual(seeded.bulkModelReceipt);
     expect(stored.assignedSkills).toEqual(["some-library-skill"]);
   });
 
@@ -135,7 +139,9 @@ describe("bot wire privacy against the real server", () => {
     const botId = created.body.bot.id as string;
     await stop();
     const bots = JSON.parse(readFileSync(join(data, "bots.json"), "utf8")) as any[];
-    bots.find((bot) => bot.id === botId)!.assignedSkills = ["route-library-skill"];
+    const seeded = bots.find((bot) => bot.id === botId)!;
+    seeded.bulkModelReceipt = { actor: "test-owner", token: "test-undo" };
+    seeded.assignedSkills = ["route-library-skill"];
     writeFileSync(join(data, "bots.json"), JSON.stringify(bots, null, 2));
 
     await start(false);

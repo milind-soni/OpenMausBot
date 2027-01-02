@@ -57,8 +57,7 @@ export type { BotActivity, GroupDefaultResponder, OptionCardData, Surface } from
 export type GroupTaskRecord = GroupTask & { archiveReadId?: string };
 import type { TaskWireDerivedKeys } from "./task-wire.ts";
 export { toWireTask, toWireGroupTask, taskWireProjectionIsExact, type TaskWireDerivedKeys, type TaskWirePrivateKeys, type TaskWireProjection, type TaskWireProjectionIsExact } from "./task-wire.ts";
-export type { BotProject as BotProjectRecord } from "../shared/wire.ts";
-export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
+export type { BotProject as BotProjectRecord, InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../shared/wire.ts";
 
 export type Message = WireMessage & /* Server-only: message-pages.ts leaves it out. */ WordsFrom & {
   checkedFile?: import("./harness/task-file.ts").CheckedFile;
@@ -148,12 +147,13 @@ export interface BotRecord extends Omit<WireBot, "avatarUrl" | "tasks"> {
     allThreads?: true;
   };
   lastProfileRequestId?: string;
+  bulkModelReceipt?: { actor: string; token: string; before: import("../shared/bulk-model.ts").BulkSnapshot; after: string };
   lastTeamSetupReceipt?: { requestId: string; result: TeamSetupResult; incomplete?: true };
   packageBase?: Partial<Record<AgentPart, PartPair>>;
   assignedSkills?: string[];
 }
 
-export type BotWirePrivateKeys = "resumeCursors" | "home" | "mainThreadChoice" | "mainThreadKept" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "lastTeamSetupReceipt" | "packageBase" | "assignedSkills";
+export type BotWirePrivateKeys = "resumeCursors" | "home" | "mainThreadChoice" | "mainThreadKept" | "tasks" | "avatarUrl" | "approvalGrant" | "lastProfileRequestId" | "bulkModelReceipt" | "lastTeamSetupReceipt" | "packageBase" | "assignedSkills";
 export type BotWireProjection = Pick<BotRecord, Exclude<keyof BotRecord, BotWirePrivateKeys>>;
 export type BotWireProjectionIsExact = AssertExact<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection> & AssertSameKeys<Omit<WireBot, "avatarUrl" | "tasks">, BotWireProjection>;
 export const botWireProjectionIsExact: BotWireProjectionIsExact = true;
@@ -1339,10 +1339,10 @@ export class Store {
     }));
   }
 
-  applyModelDefault(id: string, modelSelection: ModelSelection): BotRecord | null {
-    const previous = this.own(id);
-    if (!previous) return null;
-    const next: BotRecord = { ...previous, modelSelection: structuredClone(modelSelection), newThreadModel: undefined, tasks: this.withDefaultModel(previous, modelSelection) };
+  applyModelDefault(id: string, modelSelection: ModelSelection, checked?: Pick<BotRecord, "tasks" | "newThreadModel" | "bulkModelReceipt">): BotRecord | null {
+    const previous = this.own(id); if (!previous) return null;
+    const next: BotRecord = { ...previous, modelSelection: structuredClone(modelSelection), bulkModelReceipt: checked?.bulkModelReceipt, newThreadModel: checked?.newThreadModel, tasks: checked?.tasks ?? this.withDefaultModel(previous, modelSelection) };
+    const active = checked?.tasks?.find(task => task.threadId === next.threadId); if (active) this.mirrorActiveTask(next, active);
     this.saveBots(this.bots.map((candidate) => candidate.id === id ? next : candidate));
     this.bots = this.bots.map((candidate) => candidate.id === id ? next : candidate);
     this.emit({ type: "bot", botId: id });

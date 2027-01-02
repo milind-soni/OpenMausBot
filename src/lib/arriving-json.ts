@@ -22,7 +22,7 @@ export function requestDeadline(signal?: AbortSignal | null, timeoutMs?: number,
     timer = setTimeout(() => idle.abort(new DOMException("Response stopped arriving", "TimeoutError")), quietMs);
   }
   progress();
-  async function json(res: Response) {
+  async function json(res: Response, writes: boolean) {
     try {
       if (!idle || !res.body) return await res.json();
       progress();
@@ -35,6 +35,7 @@ export function requestDeadline(signal?: AbortSignal | null, timeoutMs?: number,
       return await new Response(stream).json();
     } catch (error) {
       combined?.throwIfAborted();
+      if (writes && res.ok && error instanceof Error && error.name === "TimeoutError") throw error;
       if ((idle || timeoutMs !== undefined) && !(error instanceof SyntaxError)) throw error;
       return {};
     } finally {

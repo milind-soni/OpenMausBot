@@ -1,3 +1,4 @@
+import { useBulkModels } from "@/components/useBulkModels";
 import { Sparkles } from "lucide-react";
 
 import { useAiSwitchPanelThread } from "@/lib/ai-switch";
@@ -21,6 +22,7 @@ type Derived = ReturnType<typeof useBotSettingsDerived>;
  * header picks them for one conversation. A "Switch AI" from a conversation's rescue row opens the picker for that
  * conversation until the person picks, and the pick still sets the bot's model: a room never reads a conversation's. */
 export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning" }) {
+  const bulk = useBulkModels(bot.id);
   const switching = useAiSwitchPanelThread(bot.id);
   if (show === "reasoning") return <EffortRow bot={bot} className="px-1 [&>*:first-child]:mt-0" />;
   // A bot of another place picks among its place's models, with the menu its chat's model button opens.
@@ -31,6 +33,7 @@ export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning"
     </div>
   );
   return (
+    <>
     <div data-panel-row="model" className={rowCls}>
       <ModelPicker
         key={switching ?? "bot"}
@@ -41,6 +44,8 @@ export function ModelRows({ bot, show }: { bot: Bot; show: "model" | "reasoning"
         label={<span className="flex shrink-0 items-center gap-2.5"><RowIcon icon={Sparkles} /><RowText title={t("model.simple.model")} /></span>}
       />
     </div>
+    {bulk.entry(undefined, rowCls)}{bulk.dialog}
+    </>
   );
 }
 
