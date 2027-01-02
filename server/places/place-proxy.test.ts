@@ -128,6 +128,61 @@ describe("the conversation of a My Cloud bot, through this computer's server", (
     expect(seen[0]!.url).toBe("/api/attachments/aa11-bb22.png");
   });
 
+  it("takes a file for the bot as this computer's own server does, streams it to My Cloud, and names what it keeps by the page's own name", async () => {
+    const types: unknown[] = [];
+    answerWith = (req, res) => {
+      types.push(req.headers["content-type"]);
+      const kind = req.url!.startsWith("/api/attachments") ? "attachments" : "files";
+      res.writeHead(201, { "content-type": "application/json" }).end(JSON.stringify({ path: `/data/${kind}/${new URL(req.url!, "http://x").searchParams.get("uploadId")}.bin`, name: "brief.pdf", bytes: 5 }));
+    };
+    const file = await ask("/api/places/cloud/files?name=brief.pdf&uploadId=6d1f0c2e-1111-4222-8333-944455556666", { method: "POST", headers: { "content-type": "application/pdf" }, body: new Uint8Array([1, 2, 3, 4, 5]) });
+    expect(file.status).toBe(201);
+    // Kept where the bot reads it; the page knows it by a name of its own, as any file of My Cloud's, never by where it lies there.
+    expect(await file.json()).toEqual({ path: "cloud--6d1f0c2e-1111-4222-8333-944455556666.bin", name: "brief.pdf", bytes: 5 });
+    const picture = await ask("/api/places/cloud/attachments?uploadId=7c2a1b0d-2222-4333-8444-955566667777", { method: "POST", headers: { "content-type": "image/png", "x-omb-background": "1" }, body: new Uint8Array([1, 2, 3]) });
+    expect(picture.status).toBe(201);
+    expect(seen.map(({ method, url, body, background }) => [method, url, body, background])).toEqual([
+      ["POST", "/api/files?name=brief.pdf&uploadId=6d1f0c2e-1111-4222-8333-944455556666", "\u0001\u0002\u0003\u0004\u0005", undefined],
+      ["POST", "/api/attachments?uploadId=7c2a1b0d-2222-4333-8444-955566667777", "\u0001\u0002\u0003", "1"],
+    ]);
+    expect(types).toEqual(["application/pdf", "image/png"]);
+    expect(seen.every(({ authorization }) => authorization === `Bearer ${TOKEN}`)).toBe(true);
+
+    // The message that sends the file names the page's name for it: My Cloud gets its own path, in the tag as in a `path`.
+    seen.length = 0;
+    answerWith = (req, res, body) => {
+      if (!req.url!.startsWith("/api/bots/scout/messages")) return void res.writeHead(200, { "content-type": "application/json" }).end("{}");
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ threadId: "t1", role: "user", text: JSON.parse(body).text }));
+    };
+    const tag = (path: string) => `<attached-file path="${path}" name="brief.pdf" />`;
+    const sent = await ask("/api/bots/cloud:scout/messages", { method: "POST", body: JSON.stringify({ threadId: "cloud:t1", text: tag("cloud--6d1f0c2e-1111-4222-8333-944455556666.bin") }) });
+    expect(JSON.parse(seen[0]!.body)).toEqual({ threadId: "t1", text: tag("/data/files/6d1f0c2e-1111-4222-8333-944455556666.bin") });
+    // Read back, the person's message names the file as the page does again: where it lies on My Cloud is never shown here.
+    expect(await sent.json()).toEqual({ threadId: "cloud:t1", role: "user", text: tag("cloud--6d1f0c2e-1111-4222-8333-944455556666.bin") });
+  });
+
+  it("asks My Cloud for an upload only from the app's own window, and only by POST", async () => {
+    const bytes = { method: "POST", headers: { "content-type": "text/plain" }, body: "hello" };
+    expect((await ask("/api/places/cloud/files?name=a.txt&uploadId=6d1f0c2e-1111-4222-8333-944455556666", bytes, null)).status).toBe(404);
+    expect((await ask("/api/places/cloud/files?name=a.txt", { method: "GET" })).status).toBe(405);
+    expect((await ask("/api/places/cloud/files?name=a.txt", { method: "POST", headers: { "content-type": "text/plain; boundary=x" }, body: "hello" })).status).toBe(415);
+    expect((await ask("/api/places/cloud/elsewhere?name=a.txt", bytes)).status).toBe(418);
+    expect(seen).toEqual([]);
+    // With no session there is no place to send it to: main is asked for one, as for anything else.
+    proxy.setSession(null);
+    expect((await ask("/api/places/cloud/files?name=a.txt&uploadId=6d1f0c2e-1111-4222-8333-944455556666", bytes)).status).toBe(503);
+    expect(seen).toEqual([]);
+  });
+
+  it("drops an upload the page took off its message before sending, by My Cloud's own answer", async () => {
+    expect((await ask("/api/attachments/cloud--6d1f0c2e-1111-4222-8333-944455556666.pdf", { method: "DELETE" })).status).toBe(200);
+    expect(seen.map(({ method, url }) => [method, url])).toEqual([["DELETE", "/api/attachments/6d1f0c2e-1111-4222-8333-944455556666.pdf"]]);
+    answerWith = (_req, res) => void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "no such attachment" }));
+    const gone = await ask("/api/attachments/cloud--gone.pdf", { method: "DELETE" });
+    expect(gone.status).toBe(404);
+    expect(await codeOf(gone)).toBe("place_refused");
+  });
+
   it("answers nobody but the app's own window, and asks My Cloud nothing for anyone else", async () => {
     for (const owner of [null, "x".repeat(43)]) {
       const answer = await ask("/api/bots/cloud:scout", {}, owner);

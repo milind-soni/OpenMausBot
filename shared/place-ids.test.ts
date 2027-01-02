@@ -1,6 +1,6 @@
 // The boundary between My Cloud's ids and this page's: only ids and file references move, never what anyone wrote.
 import { describe, expect, it } from "vitest";
-import { idsNamed, intoPlace, isPlaceId, isPlaceKey, outOfPlace, ownId, placeEventsPath, placeId, placeKeyOf, placeKeyOfFile, placeOfEventsPath } from "./place-ids.ts";
+import { idsNamed, intoPlace, isPlaceId, isPlaceKey, outOfPlace, ownId, placeEventsPath, placeId, placeKeyOf, placeKeyOfFile, placeOfEventsPath, placeOfUploadPath, placeUploadPath } from "./place-ids.ts";
 
 describe("ids and files cross the boundary, words never do", () => {
   it("leaves a message whose text is exactly a file address as written, both ways", () => {
@@ -93,6 +93,28 @@ describe("a place's key", () => {
     expect(intoPlace({ path: "MEMORY.md", url: "/api/attachments/a.png" }, () => {}, "cloud", false)).toEqual({ path: "MEMORY.md", url: "/api/attachments/a.png" });
     expect(outOfPlace({ path: "cloud--MEMORY.md" }, () => "topics/x.md", "cloud", false)).toEqual({ path: "cloud--MEMORY.md" });
     expect(intoPlace({ routine: { resultsThreadId: "t1", sourceThreadId: "t2" } })).toEqual({ routine: { resultsThreadId: "cloud:t1", sourceThreadId: "cloud:t2" } });
+  });
+
+  it("names an upload for a bot of a place by that place, and takes nothing else for one", () => {
+    expect(placeUploadPath("cloud", "attachments")).toBe("/api/places/cloud/attachments");
+    expect(placeOfUploadPath("/api/places/s0a1b2c3d/files")).toEqual({ place: "s0a1b2c3d", kind: "files" });
+    for (const path of ["/api/places/cloud/files/x", "/api/places/nowhere/files", "/api/places/cloud/events", "/api/files"]) expect(placeOfUploadPath(path), path).toBeNull();
+  });
+
+  it("carries the attachment tag of a person's message across as a file's path goes, both ways, and touches no other words", () => {
+    const kept: Array<[string, string]> = [];
+    const tag = (kind: string, path: string) => `<attached-${kind} path="${path}" name="Lease.pdf" />`;
+    // In: a person's message names its file by the page's name, which is remembered for where the place keeps it.
+    expect(intoPlace({ role: "user", threadId: "t1", text: `See this.\n\n${tag("file", "/data/attachments/aa11.pdf")}` }, (...pair) => kept.push(pair)))
+      .toEqual({ role: "user", threadId: "cloud:t1", text: `See this.\n\n${tag("file", "cloud--aa11.pdf")}` });
+    expect(kept).toEqual([["cloud--aa11.pdf", "/data/attachments/aa11.pdf"]]);
+    // What a bot wrote is never touched, tag or not; nor is a message's other words, a thread id in them included.
+    expect(intoPlace({ role: "bot", text: tag("file", "/data/attachments/aa11.pdf") })).toEqual({ role: "bot", text: tag("file", "/data/attachments/aa11.pdf") });
+    expect(intoPlace({ role: "user", text: "cloud:t1 is the thread" })).toEqual({ role: "user", text: "cloud:t1 is the thread" });
+    // Out: the page's name goes back as the place's own path, escaped as an attribute is; a name the place never gave stays.
+    expect(outOfPlace({ threadId: "cloud:t1", text: tag("image", "cloud--bb22.png") }, (name) => (name === "cloud--bb22.png" ? "/data/attachments/b&b \"22\".png" : undefined)))
+      .toEqual({ threadId: "t1", text: tag("image", "/data/attachments/b&amp;b &quot;22&quot;.png") });
+    expect(outOfPlace({ text: tag("file", "cloud--zz99.pdf") })).toEqual({ text: tag("file", "cloud--zz99.pdf") });
   });
 
   it("names every bot and conversation a body is about, and none inside what anyone wrote", () => {

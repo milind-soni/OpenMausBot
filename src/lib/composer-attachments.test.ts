@@ -21,6 +21,7 @@ import {
   intakeFiles,
   instanceTakesImages,
   isImageFile,
+  isPrivateAttachmentPath,
   optimisticImageAttachment,
   pasteAttachment,
   PREVIEW_MAX_BYTES,
@@ -43,6 +44,17 @@ describe("discardUnsentUpload", () => {
       discardUnsentUpload({ kind: "paste", id: "p", text: "hi", size: 2, lines: 1 });
       discardUnsentUpload({ kind: "image", id: "i", path: "", name: "x.png", size: 0, mime: "image/png", uploading: true });
       expect(fetchMock.mock.calls).toEqual([["/api/attachments/0f1e2d3c-aaaa-4bbb-8ccc-123456789abc.txt", { method: "DELETE" }]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("asks for a file kept at another place by the page's own name for it, so it is dropped there", () => {
+    const fetchMock = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      discardUnsentUpload(fileAttachment("brief.pdf", "cloud--6d1f0c2e-2222-4333-8444-955566667777.pdf", 3));
+      expect(fetchMock.mock.calls).toEqual([["/api/attachments/cloud--6d1f0c2e-2222-4333-8444-955566667777.pdf", { method: "DELETE" }]]);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -176,6 +188,21 @@ describe("splitTranscriptAttachments", () => {
       .toMatchObject({ path: privatePath, name: "Report.pdf", private: true });
     expect(splitTranscriptAttachments('<attached-file path="/Users/me/Desktop/report.pdf" />').files[0]?.private)
       .toBeUndefined();
+  });
+
+  it("marks a file kept at another place, its key in front of the name, as actionable the same way, and nothing else so prefixed", () => {
+    const { images, files } = splitTranscriptAttachments(
+      '<attached-image path="cloud--123e4567-e89b-42d3-a456-426614174000.png" name="Shot.png" />\n<attached-file path="s0a1b2c3d--123e4567-e89b-82d3-a456-426614174000.pdf" name="Lease.pdf" />\n<attached-file path="s0a1b2c3d--report.pdf" name="report.pdf" />',
+    );
+    expect(images).toEqual([{ path: "cloud--123e4567-e89b-42d3-a456-426614174000.png", name: "Shot.png", private: true }]);
+    expect(files).toEqual([
+      { path: "s0a1b2c3d--123e4567-e89b-82d3-a456-426614174000.pdf", name: "Lease.pdf", private: true },
+      { path: "s0a1b2c3d--report.pdf", name: "report.pdf" },
+    ]);
+    expect(isPrivateAttachmentPath("cloud--123e4567-e89b-42d3-a456-426614174000.pdf")).toBe(true);
+    for (const path of ["clouds--123e4567-e89b-42d3-a456-426614174000.pdf", "cloud---123e4567-e89b-42d3-a456-426614174000.pdf", "cloud-123e4567-e89b-42d3-a456-426614174000.pdf", "s0a1b2c3d--123e4567-e89b-42d3-a456-426614174000.pdf/evil.exe"]) {
+      expect(isPrivateAttachmentPath(path), path).toBe(false);
+    }
   });
 
   it("accepts every UUID version supported by the private attachment store", () => {
@@ -647,6 +674,56 @@ describe("private document intake", () => {
       const file = sized("Scan.pdf", "application/pdf", PREVIEW_MAX_BYTES + 1);
       await expect(fileAttachmentFromFile(file)).resolves.toMatchObject({ kind: "file", name: "Scan.pdf", size: PREVIEW_MAX_BYTES + 1 });
       expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/files\?/), expect.objectContaining({ method: "POST", body: file }));
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps a file for a bot of another place at that place by upload, and knows it afterwards only by the page's own name", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const id = new URL(String(input), "http://x").searchParams.get("uploadId");
+      return new Response(JSON.stringify({ path: `cloud--${id}.pdf`, name: "brief.pdf", bytes: 3 }), { status: 201, headers: { "content-type": "application/json" } });
+    });
+    try {
+      const file = new File([new Uint8Array([1, 2, 3])], "brief.pdf", { type: "application/pdf" });
+      const out = await intakeFiles([file], { allowImages: false, place: "cloud", getPath: () => "C:\\Users\\me\\brief.pdf", localPath: () => "C:\\Users\\me\\brief.pdf", uploadImage: async () => null });
+      expect(out.problems).toEqual([]);
+      expect(out.attachments).toEqual([{ kind: "file", id: expect.any(String), path: expect.stringMatching(/^cloud--[0-9a-f-]{36}\.pdf$/), name: "brief.pdf", size: 3 }]);
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/places\/cloud\/files\?name=brief\.pdf&uploadId=[0-9a-f-]{36}$/), expect.objectContaining({ method: "POST", body: file }));
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("keeps a picture for a bot of another place at that place the same way, and takes no answer that names it otherwise", async () => {
+    let answer = (path: string) => path;
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const id = new URL(String(input), "http://x").searchParams.get("uploadId");
+      return new Response(JSON.stringify({ path: answer(`cloud--${id}.png`), mime: "image/png", bytes: 3 }), { status: 201, headers: { "content-type": "application/json" } });
+    });
+    try {
+      const picture = () => imageAttachmentFromFile(new File([new Uint8Array([1, 2, 3])], "flat.png", { type: "image/png" }), undefined, "cloud");
+      await expect(picture()).resolves.toMatchObject({ kind: "image", path: expect.stringMatching(/^cloud--[0-9a-f-]{36}\.png$/), mime: "image/png", size: 3 });
+      expect(fetch).toHaveBeenCalledWith(expect.stringMatching(/^\/api\/places\/cloud\/attachments\?uploadId=[0-9a-f-]{36}$/), expect.objectContaining({ method: "POST" }));
+      // The place's own path, or another place's name, is never taken for the file this page asked for.
+      answer = (path) => path.replace(/^cloud--/, "/data/attachments/");
+      await expect(picture()).rejects.toThrow("upload returned invalid image metadata");
+      answer = (path) => path.replace(/^cloud--/, "s0a1b2c3d--");
+      await expect(picture()).rejects.toThrow("upload returned invalid image metadata");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("for a bot of another place, a file past the upload size is left out and never named by where it lies on this computer", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 201 }));
+    const localPath = vi.fn(() => "C:\\Users\\me\\huge.zip");
+    try {
+      const out = await intakeFiles([sized("huge.zip", "application/zip", FILE_MAX_BYTES + 1)], { allowImages: false, place: "cloud", getPath: () => "C:\\Users\\me\\huge.zip", localPath, uploadImage: async () => null });
+      expect(out.problems).toMatchObject([{ kind: "too-large", name: "huge.zip" }]);
+      expect(out.attachments).toEqual([]);
+      expect(localPath).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
     } finally {
       fetch.mockRestore();
     }

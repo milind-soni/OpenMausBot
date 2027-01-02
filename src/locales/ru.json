@@ -8197,7 +8197,6 @@
   "serverError.group.savingCredential": "В этой группе безопасно сохраняются учётные данные. Попробуйте снова чуть позже.",
   "chat.notice.approve": "Одобрить: {what}",
   "together.openThereAt": "Открыть на странице сервера «{place}»",
-  "together.inPlace.filesAt": "Чтобы отправить файлы боту на сервере «{place}», откройте его на странице сервера «{place}»: через его меню ⋯ в списке.",
   "together.mark.workingOn": "Сейчас работает: {place}",
   "together.mark.offline": "{place} сейчас недоступно. {name} продолжит, когда оно вернётся.",
   "template.publish": "Опубликовать",

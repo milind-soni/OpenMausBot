@@ -19,6 +19,7 @@ import type { CitationAttachment } from "@/lib/citations";
 import { t } from "@/lib/i18n";
 import { attachNoticeText, pasteSummaryText, sizeText } from "@/lib/attach-notice";
 import { localizedTaskTitle } from "@/lib/task-title";
+import type { PlaceKey } from "../../shared/place-ids";
 
 /** Electron 32 removed File.path — only the preload can name a file. */
 export function pathForFile(file: File): string {
@@ -71,6 +72,7 @@ export function ComposerAttachments({
   onNotice,
   onPendingChange,
   uploadImage,
+  place,
 }: {
   items: Attachment[];
   onAdd: (attachments: Attachment[]) => void;
@@ -82,6 +84,8 @@ export function ComposerAttachments({
   onNotice: (notice: string | null) => void;
   onPendingChange?: (pending: boolean) => void;
   uploadImage: (file: File) => Promise<Attachment | null>;
+  /** A bot of another place opened in place: a file dropped here is kept there, where that bot reads it. */
+  place?: PlaceKey;
 }) {
   const [dragging, setDragging] = useState(false);
   // Live queue by id so a failed upload drops its revoked blob instead of leaving it arrowable.
@@ -101,8 +105,8 @@ export function ComposerAttachments({
   // A drop past the images the message can still take is left out with a notice.
   const imageSlots = imageSlotsLeft(items);
   const imageBytes = imageBytesLeft(items);
-  const callbacks = useRef({ onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage });
-  callbacks.current = { onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage };
+  const callbacks = useRef({ onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage, place });
+  callbacks.current = { onAdd, onNotice, onPendingChange, allowImages, imageSlots, imageBytes, uploadImage, place };
   const pendingDrops = useRef(new Set<symbol>());
   // Marks which pane this composer sits in, so a drop is taken only by the composer under it.
   const anchor = useRef<HTMLSpanElement>(null);
@@ -146,6 +150,7 @@ export function ComposerAttachments({
           getPath: pathForFile,
           localPath: localPathForFile,
           uploadImage: callbacks.current.uploadImage,
+          place: callbacks.current.place,
           imageSlots: callbacks.current.imageSlots,
           imageBytes: callbacks.current.imageBytes,
         });

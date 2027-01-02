@@ -1,7 +1,7 @@
 import { groupDisplayName } from "@/lib/group-name";
 import { directMessageSent, roomMessageSent } from "@/lib/product-events";
 import { FollowConversationSide } from "./TeamSideSwitch";
-import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placedWords } from "@/lib/place-chat";
+import { useComposerDictation } from "@/lib/use-composer-dictation"; import { DismissWarning } from "./DismissWarning"; import { composerOrderStyle, useComposerLayout } from "@/lib/composer-layout"; import { isPlaceId, placeKeyOf } from "@/lib/place-chat";
 import { useChatFeedback } from "./workflows/useChatFeedback";
 import type { ComposerProps } from "./composer-props";
 import { ComposerForkError, useComposerFork } from "./ComposerFork"; import { SideQuestionDrawer, useComposerSideQuestion } from "./SideQuestionDrawer";
@@ -493,20 +493,22 @@ export function Composer({
     return () => window.clearTimeout(timeout);
   }, [busy, pendingCount, steering]);
   const fileInput = useRef<HTMLInputElement>(null);
-  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null), placed = isPlaceId(bot?.id), filesThere = () => setAttachmentNotice(placedWords(bot?.id, "files")); // a My Cloud bot open in place takes no files here
+  const [attachmentNotice, setAttachmentNotice] = useState<string | null>(null), placed = isPlaceId(bot?.id);
   const modeBot = group ? undefined : bot;
   const pinPlace = (surface: Place | null) => modeBot && dispatch({ type: "updateTask", botId: modeBot.id, threadId: modeBot.threadId, patch: { surface } });
   const place = modeBot && !remoteClient && advanced ? { bot: modeBot, task: composerTask, disabled: Boolean(modeBot.busy), onPin: pinPlace } : undefined;
   const { choice: approvalChoice, dialogs: approvalDialogs } = useThreadApproval(modeBot);
-  const uploadImage = useCallback((file: File) => (placed ? Promise.resolve(null) : uploadDraftImage(draftId, file)), [draftId, placed]);
+  // A bot of another place reads its files there: what the person attaches is kept at that place by upload.
+  const keptAt = placed && bot ? placeKeyOf(bot.id) ?? undefined : undefined;
+  const uploadImage = useCallback((file: File) => uploadDraftImage(draftId, file, keptAt), [draftId, keptAt]);
   const pickFiles = async (picked: FileList | readonly File[] | null, keep?: (attachment: Attachment) => boolean): Promise<Attachment[]> => {
-    if (!picked?.length) return []; if (placed) { filesThere(); return []; }
+    if (!picked?.length) return [];
     const escapesBefore = escapeBlurs.current;
     changeDraftAttachmentPending(draftId, true);
     let added: Attachment[] = [];
     try {
       const { attachments: taken, notice } = await intakeFilesWithNotice(Array.from(picked), {
-        allowImages: engineSupportsImages, getPath: pathForFile, localPath: localPathForFile, uploadImage,
+        allowImages: engineSupportsImages, getPath: pathForFile, localPath: localPathForFile, uploadImage, place: keptAt,
         imageSlots: imageSlotsLeft(attachments), imageBytes: imageBytesLeft(attachments),
       });
       added = keep ? taken.filter(keep) : taken; discardUnplacedAttachments(taken.filter((each) => !added.includes(each)));
@@ -643,7 +645,7 @@ export function Composer({
 
   useSendOnRequest(draftId, () => send(followUpFor(false), true), !locked && !attachmentPending);
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const pastedFiles = clipboardFilesToAttach(e.clipboardData); if (placed && (pastedFiles.length || clipboardHasImages(e.clipboardData))) { e.preventDefault(); filesThere(); return; }
+    const pastedFiles = clipboardFilesToAttach(e.clipboardData);
     if (pastedFiles.length > 0) {
       e.preventDefault();
       void pickFiles(pastedFiles);
@@ -763,7 +765,7 @@ export function Composer({
         <PointedChips threadId={threadId} onPictureRemoved={(name) => { const picture = attachments.find((attachment) => "name" in attachment && attachment.name === name); if (picture) removeAttachment(picture.id); }} />{!group && bot && !shell && <SetupRequestChip bot={bot} threadId={threadId} />}
         <ComposerAttachments
           items={attachments}
-          onAdd={placed ? filesThere : addAttachments}
+          onAdd={addAttachments}
           onRemove={removeAttachment}
           onChangeCitation={(citation: CitationAttachment) => editAttachments((current) => current.map((attachment) => attachment.id === citation.id ? citation : attachment))}
           onDisplayInChatBox={displayPasteInChatBox}
@@ -772,6 +774,7 @@ export function Composer({
           onNotice={setAttachmentNotice}
           onPendingChange={(pending) => changeDraftAttachmentPending(draftId, pending)}
           uploadImage={uploadImage}
+          place={keptAt}
         />
         <QueuedComposerMessages
           items={queuedMessages} steerable={steerable}

@@ -5024,7 +5024,6 @@
   "serverError.group.savingCredential": "Cette discussion de groupe enregistre un identifiant de façon sécurisée. Réessayez dans un instant.",
   "chat.notice.approve": "Approuver : {what}",
   "together.openThereAt": "Ouvrir sur la page de {place}",
-  "together.inPlace.filesAt": "Pour envoyer des fichiers à un bot de {place}, ouvrez-le sur la page de {place} : son menu ⋯ dans la liste.",
   "together.mark.workingOn": "Travaille sur {place} en ce moment",
   "together.mark.offline": "{place} est injoignable pour le moment. {name} reprendra dès son retour.",
   "template.publish": "Publier",

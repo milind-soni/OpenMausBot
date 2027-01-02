@@ -68,6 +68,9 @@ export const PLACE_ROUTES: readonly PlaceRoute[] = [
   ...BOT.map(([family, methods, rest]) => route(family, methods, `/api/bots/${ID}${rest}`)),
   ...THREAD.map(([family, methods, rest, answer]) => route(family, methods, `/api/threads/${ID}${rest}`, answer)),
   route("files", READ, `/api/attachments/${NAME}`, "bytes"),
+  // An upload the page took off its message before sending: dropped by the place's own rule (only the uploader's, only
+  // while nothing uses it).
+  route("files", ["DELETE"], `/api/attachments/${NAME}`),
 ];
 
 /** Paths about the bot that are never forwarded, and why: each is matched before the table, so no family above can

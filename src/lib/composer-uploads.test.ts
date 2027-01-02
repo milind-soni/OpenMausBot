@@ -117,4 +117,27 @@ describe("draft image uploads", () => {
     expect(getDraftAttachments(store, draftId)).toEqual([]);
     expect(pending.fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps a picture for a bot of another place at that place, and holds it by the page's own name for it", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("abc12345-1111-2222-3333-abcdef123456");
+    const fetchMock = vi.fn(async (_url: string) => Response.json({ path: "cloud--abc12345-1111-2222-3333-abcdef123456.png", mime: "image/png", bytes: 11 }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await uploadDraftImage(draftId, new File(["image bytes"], "photo.png", { type: "image/png" }), "cloud");
+
+    expect(getDraftAttachments(store, draftId)).toEqual([expect.objectContaining({ kind: "image", path: "cloud--abc12345-1111-2222-3333-abcdef123456.png" })]);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/places/cloud/attachments?uploadId=abc12345-1111-2222-3333-abcdef123456"]);
+  });
+
+  it("lets a picture go again when the place's answer names it otherwise than the page does", async () => {
+    vi.spyOn(crypto, "randomUUID").mockReturnValue("abc12345-1111-2222-3333-abcdef123456");
+    // The place's own path for it: never held by the page, and nothing here is asked to drop it.
+    const fetchMock = vi.fn(async () => Response.json({ path: "/data/attachments/abc12345-1111-2222-3333-abcdef123456.png", mime: "image/png", bytes: 11 }, { status: 201 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(uploadDraftImage(draftId, new File(["image bytes"], "photo.png", { type: "image/png" }), "cloud")).rejects.toThrow("upload returned invalid image metadata");
+
+    expect(getDraftAttachments(store, draftId)).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
