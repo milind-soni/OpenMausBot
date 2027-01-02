@@ -152,6 +152,8 @@ export interface Assignment {
   /** While parked: the exact question for the person. */
   /** Its reply only acknowledged: its requester takes no turn for it (status-reply.ts). */
   statusOnly?: boolean;
+  /** The person spoke directly in this child's conversation since it started: root requester stays quiet on completed settlement. */
+  humanIntervened?: boolean;
   question?: string;
   /** While parked: when the person was reminded of it, so a restart never reminds them twice. */
   remindedAt?: number;
@@ -369,6 +371,8 @@ export interface TurnRunner {
   /** The assignee lives in a place that cannot be reached now (a computer that is off or asleep). Queued work for it is
    * held by no window: neither the queue bound nor the tree's stall window runs while this is true. */
   away?(a: Assignment): boolean;
+  /** True when the person spoke directly in this child's conversation since it started. */
+  humanInChild?(a: Assignment, parent?: Assignment): boolean;
 }
 
 export interface Clock {

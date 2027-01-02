@@ -71,6 +71,12 @@ describe("pageMessage", () => {
     }
   });
 
+  it("keeps Telegram reference metadata on the server without changing the client message text", () => {
+    const message: Message = { id: "m1", role: "user", kind: "text", at: 1, text: "Explain this", telegramReplyContext: "Earlier reference" };
+    expect(pageMessage(message)).toEqual({ id: "m1", role: "user", kind: "text", at: 1, text: "Explain this" });
+    expect(message.telegramReplyContext).toBe("Earlier reference");
+  });
+
   it("still drops a screen's picture", () => {
     const screen = { id: "s1", role: "bot", kind: "screen", at: 1, text: "", png: "iVBOR" } as Message;
     expect(pageMessage(screen)).toEqual({ id: "s1", role: "bot", kind: "screen", at: 1, text: "", hasImage: true });

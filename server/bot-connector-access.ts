@@ -58,3 +58,7 @@ export function applyBotConnectorAccessPatch(deps: {
   }
   return changed;
 }
+
+export function addsAppGrant(keys: string[], bot: BotRecord | null | undefined): boolean {
+  return keys.some(key => key.startsWith("app-tool:") && !bot?.alwaysAllow?.includes(key));
+}

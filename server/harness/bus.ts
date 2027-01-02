@@ -4,10 +4,10 @@ import { join } from "node:path";
 
 import { EVENTS_DIR } from "../config.ts";
 import { flushNativeLog, flushNativeLogs, nativeLogQuiet } from "../drivers/native.ts";
-import { redactSecrets } from "../redact.ts";
 import { batchSaves } from "../save-batch.ts";
 import { appendThreadLog, type ThreadLogAppend } from "../thread-log-rotation.ts";
 import { newId, type ProviderAdapter, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener } from "../contracts.ts";
+import { redactRuntimeEvent } from "./event-redaction.ts";
 import { LiveSteps } from "./live-steps.ts";
 import { ProgressGate } from "./progress-gate.ts";
 import { TextItems } from "./text-items.ts";
@@ -92,21 +92,29 @@ export class EventBus {
   // A status-line report is live only: delivered to listeners, never queued for the log.
   private readonly progress = new ProgressGate((event) => {
     if (this.pendingText.has(event.threadId)) this.flushThread(event.threadId);
-    this.deliver(event);
+    this.write(event);
   });
   private readonly adapters = new Map<string, ProviderAdapter>();
   private readonly steps = new LiveSteps({
     offer: (event) => this.progress.offer(event),
+    botForThread: (threadId) => this.botForThread?.(threadId),
     enginePid: (event) => this.adapters.get(event.providerInstanceId ?? "")?.enginePid?.(event.threadId),
   });
 
   private readonly gate?: (event: RuntimeEvent) => boolean;
+  private readonly botForThread?: (threadId: string) => string | undefined;
   private readonly textItems = new TextItems();
 
   /** `gate` sees each adapter event first; true means it took the event and publishes what it chooses. */
-  constructor(appendLog?: ThreadLogAppend, gate?: (event: RuntimeEvent) => boolean, limits: EventLogLimits = eventLogLimits()) {
+  constructor(
+    appendLog?: ThreadLogAppend,
+    gate?: (event: RuntimeEvent) => boolean,
+    limits: EventLogLimits = eventLogLimits(),
+    botForThread?: (threadId: string) => string | undefined,
+  ) {
     this.appendLog = appendLog;
     this.gate = gate;
+    this.botForThread = botForThread;
     // A batch or worker count below one would leave drain() unable to empty the queue.
     this.limits = {
       batchLines: Math.min(EVENT_LOG_MAX.batchLines, Math.max(1, Math.floor(limits.batchLines) || 1)),
@@ -216,17 +224,17 @@ export class EventBus {
     this.write(pending.event);
   }
 
-  private write(event: RuntimeEvent) {
+  private write(raw: RuntimeEvent) {
+    const event = redactRuntimeEvent(raw, this.botForThread?.(raw.threadId));
     // Queue first, then deliver: a listener publishing during delivery queues after this, so the log keeps publication order.
-    this.enqueue(event);
+    if (event.type !== "turn.progress") this.enqueue(event);
     this.deliver(event);
     if (!isTerminalEvent(event)) return;
     void flushNativeLog(event.threadId);
   }
 
   private enqueue(event: RuntimeEvent) {
-    // People paste this log into bug reports: scrub credential-shaped content as the native tee does.
-    const line = JSON.stringify(redactSecrets(event));
+    const line = JSON.stringify(event);
     const bytes = Buffer.byteLength(line);
     const overCount = this.queued.length >= this.limits.queueEvents;
     const overBytes = this.queued.length > 0 && this.queuedBytes + bytes > this.limits.queueBytes;
@@ -247,7 +255,7 @@ export class EventBus {
     this.push(event, line, bytes);
   }
 
-  private push(event: RuntimeEvent, line = JSON.stringify(redactSecrets(event)), bytes = Buffer.byteLength(line)) {
+  private push(event: RuntimeEvent, line = JSON.stringify(event), bytes = Buffer.byteLength(line)) {
     this.enqueued += 1;
     this.queued.push({ event, line, bytes });
     this.queuedBytes += bytes;
@@ -347,7 +355,7 @@ export class EventBus {
     const warning = this.pendingLogWarnings.get(threadId);
     const events = items.map((item) => item.event);
     const lines = items.map((item) => item.line);
-    if (warning) lines.unshift(JSON.stringify(redactSecrets(warning)));
+    if (warning) lines.unshift(JSON.stringify(warning));
     const file = join(EVENTS_DIR, `${threadId}.ndjson`);
     try {
       await appendThreadLog(file, lines.join("\n") + "\n", this.appendLog);

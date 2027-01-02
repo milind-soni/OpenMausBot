@@ -35,6 +35,13 @@ export interface CodexCompactDeps<Carried> {
   providerOf: (model: string | null | undefined) => string | null;
 }
 
+export function codexCompactAdapter<Carried>(deps: CodexCompactDeps<Carried>) {
+  return {
+    compactSession: codexCompactSession(deps),
+    holdSession: (threadId: string, until: number | null) => deps.warm.holdUntil(threadId, until),
+  };
+}
+
 /** A kept process that renewed its own token rewrote auth.json: Codex is asked who that login is before it counts as a change. */
 async function changedOutside<Carried>(session: KeptCodex<Carried>): Promise<string | null> {
   let was: Record<string, unknown>;

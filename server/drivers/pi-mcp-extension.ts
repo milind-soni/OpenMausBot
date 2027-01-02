@@ -13,6 +13,7 @@ import { modelVisible, withUiExtension } from "../mcp-app-observer.ts";
 import { mcpContentToPiContent, type PiToolContent } from "../mcp-tool-content.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
 import { tryCreateDirectPiMcp, type PiMcpClient } from "./pi-direct-mcp.ts";
+import { toolResult } from "../tool-result-receipt.ts";
 
 interface McpServerDef {
   command: string;
@@ -67,6 +68,7 @@ interface ConvertedMcpResult {
   isError: boolean;
   structuredContent?: unknown;
   _meta?: Record<string, unknown>;
+  resultReceipt?: ReturnType<typeof toolResult>;
 }
 
 interface PiToolContext {
@@ -321,6 +323,7 @@ export class StdioMcp {
     return {
       content: [...(boundedText ? [{ type: "text" as const, text: boundedText }] : []), ...images],
       isError: Boolean(res?.isError),
+      resultReceipt: toolResult(res),
       ...(res?.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
       ...(res?._meta && typeof res._meta === "object" && !Array.isArray(res._meta)
         ? { _meta: res._meta as Record<string, unknown> }
@@ -751,7 +754,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     }
     return {
       content: res.content,
-      details: { server: serverName, tool: toolName, ...(res._meta ? { meta: res._meta } : {}) },
+      details: { server: serverName, tool: toolName, ...(res._meta ? { meta: res._meta } : {}), resultReceipt: res.resultReceipt ?? null },
       ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
     };
   };

@@ -4,6 +4,7 @@ import type { AskQuestion } from "./ask-question.ts";
 import type { ServerText, ServerTextParams } from "./server-text.ts";
 import type { LiveStep, TurnProgressFields } from "./turn-progress.ts";
 import type { SubagentEntry, SubagentUsage } from "./subagents.ts";
+import type { WireToolDiff } from "./wire-tool.ts";
 export type { SubagentRecord } from "./subagents.ts";
 
 export type DriverKind = string;
@@ -142,6 +143,8 @@ export type RuntimeEvent = RuntimeEventBase &
         input?: string;
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
+        /** Bounded pre-edit unified diff captured for file-editing tool calls. */
+        diff?: WireToolDiff;
       }
     | {
         type: "item.updated";
@@ -155,6 +158,8 @@ export type RuntimeEvent = RuntimeEventBase &
         input?: string;
         /** What the call works on, read from `summary` and `input` as the event passes the bus. */
         step?: LiveStep;
+        /** Bounded pre-edit unified diff captured for file-editing tool calls. */
+        diff?: WireToolDiff;
       }
     /** Output a running call printed, as its engine streams it: a chunk to append, or with `whole` all of it so far.
      * Live only: the bus folds it into the status line's `tail` and never logs or forwards it. */
@@ -162,7 +167,7 @@ export type RuntimeEvent = RuntimeEventBase &
     /** What the engine is doing right now (a tool call being written or run), for the chat's status line. Live only:
      * the bus coalesces it and never writes it to the event log; nothing stores it. */
     | Omit<TurnProgressFields, "itemId">
-    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string }
+    | { type: "item.completed"; itemType: "tool"; ok: boolean; output?: string; resultReceipt?: import("./wire-tool.ts").ToolResultReceipt }
     | { type: "item.completed"; itemType: "assistant_text"; text: string }
     /** Provider-generated raster bytes, folded into the private attachment
      * store and never forwarded to renderer SSE. `fromTool`: a tool's result
@@ -208,6 +213,9 @@ export type RuntimeEvent = RuntimeEventBase &
         /** The files a read tool's ask reads (absolute): a request that reads only the bot's own files is answered
          * without the person. Like `command`, never broadcast. */
         reads?: string[];
+        /** The configured MCP server and the tool this asks about, when the driver knows both apart from the display
+         * text. `tool` may then be the bare tool name. */
+        mcpTool?: { server: string; tool: string };
         choices?: string[];
         /** A provider's structured ask (Claude's AskUserQuestion): the whole
          * set of questions, each with its own options, so the card can offer

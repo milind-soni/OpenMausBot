@@ -221,7 +221,8 @@ export function isRuntimeEvent(value: unknown): value is RuntimeEvent {
         stringOrMissing(value.input)
       );
     case "item.completed":
-      return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean";
+      return value.itemType === "assistant_text" ? typeof value.text === "string" : value.itemType === "tool" && typeof value.ok === "boolean" &&
+        (value.resultReceipt === undefined || typeof value.resultReceipt === "string" && ["verified", "failed", "blocked", "pending", "uncertain", "partial"].includes(value.resultReceipt));
     case "content.delta":
       return (value.streamKind === "assistant_text" || value.streamKind === "reasoning_text") && typeof value.delta === "string";
     case "subagent.started":

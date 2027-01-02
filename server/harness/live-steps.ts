@@ -3,7 +3,7 @@
 import { stripVTControlCharacters } from "node:util";
 
 import { classifyQuiet, quietNoticeMs, quietTickMs, sampleProcessTree, type ProcessSample } from "../drivers/acp/quiet-status.ts";
-import { redactSecretsInText } from "../redact.ts";
+import { redactSecretsInPrefix } from "../../shared/redact.ts";
 import { toolStep } from "../step-summary.ts";
 import { newId, type RuntimeEvent } from "../contracts.ts";
 import type { StepQuiet } from "../../shared/turn-progress.ts";
@@ -16,11 +16,101 @@ export const TAIL_FRAME_MS = 1_000;
 const TAIL_LINES = 2;
 const TAIL_LINE_MAX = 160;
 const OUTPUT_KEPT = 8 * 1024;
+const OUTPUT_MAX = OUTPUT_KEPT * 2;
+const PEM_CARRY_MAX = 64;
+const PEM_BEGIN_RE = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
+const PEM_END_RE = /-----END [A-Z ]*PRIVATE KEY-----/g;
+
+function trimCut(output: string): { cut: number; midLine: boolean } {
+  const target = output.length - OUTPUT_KEPT;
+  if (target <= 0) return { cut: 0, midLine: false };
+  const prevNl = output.lastIndexOf("\n", target);
+  if (prevNl >= 0 && output.length - (prevNl + 1) <= OUTPUT_MAX) return { cut: prevNl + 1, midLine: false };
+  if (prevNl < 0 && output.length <= OUTPUT_MAX) return { cut: 0, midLine: false };
+  const nextNl = output.indexOf("\n", target);
+  if (nextNl >= 0) return { cut: nextNl + 1, midLine: false };
+  const prevCr = output.lastIndexOf("\r", target);
+  if (prevCr >= 0 && output.length - (prevCr + 1) <= OUTPUT_MAX) return { cut: prevCr + 1, midLine: false };
+  const nextCr = output.indexOf("\r", target);
+  if (nextCr >= 0) return { cut: nextCr + 1, midLine: false };
+  // Security: cutting mid-line must never leave a credential's trailing bytes without its prefix.
+  const ws = output.slice(target).search(/\s/);
+  if (ws < 0) return { cut: output.length, midLine: true };
+  let cut = target + ws + 1;
+  while (cut < output.length && (output[cut] === " " || output[cut] === "\t")) cut += 1;
+  return { cut, midLine: true };
+}
+
+function skipContextRedactedToken(output: string, cut: number, botId?: string): { cut: number; exhausted: boolean } {
+  if (cut >= output.length) return { cut: output.length, exhausted: true };
+  const nextWs = output.slice(cut).search(/\s/);
+  const tokenEnd = nextWs < 0 ? output.length : cut + nextWs;
+  const before = stripVTControlCharacters(output.slice(Math.max(0, cut - 128), cut));
+  const token = stripVTControlCharacters(output.slice(cut, tokenEnd));
+  if (!token || redactSecretsInPrefix(before + token, botId) === redactSecretsInPrefix(before, botId) + redactSecretsInPrefix(token, botId)) {
+    return { cut, exhausted: false };
+  }
+  if (nextWs < 0) return { cut: output.length, exhausted: true };
+  let next = tokenEnd + 1;
+  while (next < output.length && (output[next] === " " || output[next] === "\t")) next += 1;
+  return { cut: next, exhausted: false };
+}
+
+function trackOpenEnv(current: string | null, dropped: string, midLine: boolean): string | null {
+  const lastNl = dropped.lastIndexOf("\n");
+  const base = lastNl >= 0 ? null : current;
+  if (!midLine) return null;
+  if (base) return base;
+  const line = stripVTControlCharacters(lastNl >= 0 ? dropped.slice(lastNl + 1) : dropped);
+  const afterCr = line.includes("\r") ? line.slice(line.lastIndexOf("\r") + 1) : line;
+  return ENV_LINE.exec(afterCr.trimStart())?.[1] ?? null;
+}
+
+function trackOpenPem(current: string | null, carry: string, dropped: string): { open: string | null; carry: string } {
+  const clean = carry + stripVTControlCharacters(dropped);
+  let open = current;
+  let pos = 0;
+  while (pos < clean.length) {
+    if (open === null) {
+      PEM_BEGIN_RE.lastIndex = pos;
+      const match = PEM_BEGIN_RE.exec(clean);
+      if (!match) break;
+      open = match[0];
+      pos = PEM_BEGIN_RE.lastIndex;
+    } else {
+      PEM_END_RE.lastIndex = pos;
+      const match = PEM_END_RE.exec(clean);
+      if (!match) break;
+      open = null;
+      pos = PEM_END_RE.lastIndex;
+    }
+  }
+  const tail = clean.slice(pos);
+  return { open, carry: tail.length > PEM_CARRY_MAX ? tail.slice(-PEM_CARRY_MAX) : tail };
+}
+
+function bridgePemPrefix(openPemHeader: string | null, pemCarry: string, cleanOutput: string): string {
+  if (!pemCarry || !cleanOutput) return "";
+  const window = pemCarry + cleanOutput.slice(0, PEM_CARRY_MAX);
+  const re = openPemHeader === null ? PEM_BEGIN_RE : PEM_END_RE;
+  re.lastIndex = 0;
+  for (let match: RegExpExecArray | null; (match = re.exec(window)); ) {
+    if (match.index < pemCarry.length && match.index + match[0].length > pemCarry.length) {
+      return pemCarry.slice(match.index);
+    }
+    if (match.index >= pemCarry.length) break;
+  }
+  return "";
+}
 
 interface Call {
   frame: ProgressEvent;
   startedAt: number;
   output: string;
+  openPemHeader: string | null;
+  pemCarry: string;
+  openEnvPrefix: string | null;
+  discardMidToken: boolean;
   outputAt: number | null;
   quiet?: StepQuiet;
   tail?: string[];
@@ -33,6 +123,7 @@ interface Call {
 
 export interface LiveStepsOptions {
   offer(event: ProgressEvent): void;
+  botForThread?(threadId: string): string | undefined;
   /** The local process running the engine of this event's turn, when the engine has one. */
   enginePid(event: Pick<RuntimeEvent, "threadId" | "providerInstanceId">): number | undefined;
   sample?: (pid: number, since: number) => Promise<ProcessSample>;
@@ -45,13 +136,27 @@ export interface LiveStepsOptions {
 const ENV_LINE = /^((?:export |declare -x |set )?[A-Za-z_][A-Za-z0-9_]*=).+$/;
 
 /** The last lines a command printed, as a person would read them: no escape codes, a progress bar at its latest state. */
-export function outputTail(output: string): string[] {
-  return stripVTControlCharacters(output).split(/\r?\n/)
+export function outputTail(output: string, botId?: string): string[] {
+  let inPem: string | null = null;
+  const lines = stripVTControlCharacters(output).split(/\r?\n/)
     .map((line) => (line.split("\r").filter((part) => part.trim()).pop() ?? "").replace(/\p{Cc}/gu, "").trim())
+    .map((line) => {
+      if (inPem === null) {
+        const env = ENV_LINE.exec(line);
+        if (env) {
+          const pem = trackOpenPem(null, "", line);
+          inPem = pem.open;
+          return pem.open ? `${env[1]}…\n${pem.open}` : `${env[1]}…`;
+        }
+      }
+      inPem = trackOpenPem(inPem, "", line).open;
+      return line;
+    });
+  return redactSecretsInPrefix(lines.join("\n"), botId).split("\n")
     .filter(Boolean)
     .slice(-TAIL_LINES)
     .map((line) => {
-      const safe = redactSecretsInText(line).replace(ENV_LINE, "$1…");
+      const safe = line.replace(ENV_LINE, "$1…");
       return safe.length > TAIL_LINE_MAX ? `${safe.slice(0, TAIL_LINE_MAX - 1)}…` : safe;
     });
 }
@@ -98,7 +203,7 @@ export class LiveSteps {
       return event;
     }
     if ((event.type !== "item.started" && event.type !== "item.updated") || event.itemType !== "tool" || !event.itemId) return event;
-    const step = toolStep(event);
+    const step = toolStep(event, this.opts.botForThread?.(event.threadId));
     if (!step) return event;
     let calls = this.threads.get(event.threadId);
     if (!calls) this.threads.set(event.threadId, (calls = new Map()));
@@ -112,7 +217,7 @@ export class LiveSteps {
     } else {
       if (existing) this.drop(existing);
       calls.set(event.itemId, {
-        frame, startedAt: this.now(), output: "", outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
+        frame, startedAt: this.now(), output: "", openPemHeader: null, pemCarry: "", openEnvPrefix: null, discardMidToken: false, outputAt: null, sample: null, sampledAt: 0, sampling: false, tailSentAt: 0, tailTimer: null,
       });
       this.timer ??= setInterval(() => void this.tick(), this.opts.tickMs?.() ?? quietTickMs());
       this.timer.unref?.();
@@ -137,9 +242,59 @@ export class LiveSteps {
   output(event: OutputEvent): void {
     const call = event.itemId ? this.threads.get(event.threadId)?.get(event.itemId) : undefined;
     if (!call || !event.text || call.frame.activity !== "command") return;
-    const output = event.whole ? event.text : call.output + event.text;
-    call.output = output.length > OUTPUT_KEPT ? output.slice(-OUTPUT_KEPT) : output;
+    if (event.whole) {
+      call.openPemHeader = null;
+      call.pemCarry = "";
+      call.openEnvPrefix = null;
+      call.discardMidToken = false;
+    }
+    let incoming = event.text;
+    if (!event.whole && call.discardMidToken) {
+      const ws = incoming.search(/\s/);
+      if (ws < 0) {
+        const pem = trackOpenPem(call.openPemHeader, call.pemCarry, incoming);
+        call.openPemHeader = pem.open;
+        call.pemCarry = pem.carry;
+        call.outputAt = this.now();
+        this.scheduleTail(call);
+        return;
+      }
+      let skip = ws + 1;
+      if (incoming[ws] === "\r" && incoming[skip] === "\n") skip += 1;
+      while (skip < incoming.length && (incoming[skip] === " " || incoming[skip] === "\t")) skip += 1;
+      const skipped = incoming.slice(0, skip);
+      const pem = trackOpenPem(call.openPemHeader, call.pemCarry, skipped);
+      call.openPemHeader = pem.open;
+      call.pemCarry = pem.carry;
+      if (skipped.includes("\n") || skipped.includes("\r")) call.openEnvPrefix = null;
+      call.discardMidToken = false;
+      incoming = incoming.slice(skip);
+    }
+    const output = event.whole ? incoming : call.output + incoming;
+    const trimmed = trimCut(output);
+    if (trimmed.cut > 0) {
+      let cut = trimmed.cut;
+      let exhausted = cut >= output.length;
+      if (trimmed.midLine && !exhausted) {
+        const adjusted = skipContextRedactedToken(output, cut, this.opts.botForThread?.(call.frame.threadId));
+        cut = adjusted.cut;
+        exhausted = adjusted.exhausted;
+      }
+      const dropped = output.slice(0, cut);
+      const pem = trackOpenPem(call.openPemHeader, call.pemCarry, dropped);
+      call.openPemHeader = pem.open;
+      call.pemCarry = pem.carry;
+      call.openEnvPrefix = trackOpenEnv(call.openEnvPrefix, dropped, trimmed.midLine);
+      call.discardMidToken = trimmed.midLine && exhausted;
+      call.output = output.slice(cut);
+    } else {
+      call.output = output;
+    }
     call.outputAt = this.now();
+    this.scheduleTail(call);
+  }
+
+  private scheduleTail(call: Call): void {
     if (call.tailTimer) return;
     const wait = call.tailSentAt + TAIL_FRAME_MS - this.now();
     if (wait <= 0) {
@@ -156,7 +311,12 @@ export class LiveSteps {
   private sendTail(call: Call): void {
     if (!this.tracked(call)) return;
     call.tailSentAt = this.now();
-    const tail = outputTail(call.output);
+    const cleanOutput = stripVTControlCharacters(call.output);
+    const bridged = bridgePemPrefix(call.openPemHeader, call.pemCarry, cleanOutput);
+    const withBridge = bridged ? `${bridged}${cleanOutput}` : call.output;
+    const base = call.openEnvPrefix && withBridge ? `${call.openEnvPrefix}${withBridge}` : withBridge;
+    const raw = call.openPemHeader ? `${call.openPemHeader}\n${base}` : base;
+    const tail = outputTail(raw, this.opts.botForThread?.(call.frame.threadId));
     const noticed = this.now() - call.startedAt >= (this.opts.noticeMs?.() ?? quietNoticeMs());
     const quiet: StepQuiet | undefined = noticed && call.outputAt !== null ? { kind: "output", at: call.outputAt } : call.quiet;
     if (tail.join("\n") === call.tail?.join("\n") && sameQuiet(quiet, call.quiet)) return;
