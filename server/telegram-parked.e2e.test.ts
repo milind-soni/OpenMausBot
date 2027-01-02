@@ -42,8 +42,11 @@ it("delivers a delegated Telegram answer while a later question remains parked",
     expect(paired).not.toHaveProperty("startUrl");
     expect(readFileSync(join(dataDir, "telegram.json.enc")).includes(token)).toBe(false);
 
-    const bots = await fetch(url + "/api/bots").then(r => r.json());
-    const chief = bots.bots.find((b: { defaultBot?: unknown }) => b.defaultBot);
+    const response = await fetch(url + "/api/bots");
+    expect(response.ok).toBe(true);
+    const { bots } = await response.json() as { bots: { id: string; defaultBot?: boolean }[] };
+    const chief = bots.find(bot => bot.defaultBot);
+    if (!chief) throw new Error("Missing default bot in Telegram fixture");
     const { bot: lead } = await runControlOmb(["new-bot", "--name", "Reviewer", "--section", "Engineering"], { env: { OPENMAUSBOT_URL: url } }) as { bot: { id: string } };
     const gate = join(dataDir, "release-review");
     const evidence = join(dataDir, "room-plan.json.evidence.jsonl");
