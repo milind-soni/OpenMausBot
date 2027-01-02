@@ -26,6 +26,12 @@ describe("advanced retry", () => {
     expect(state(bot([reply, digest({ files: { ...files, added: ["a.txt"] } })]))).toBe("confirm");
   });
 
+  it("reads a thread as pinned from followsBotModel, as the server sends it", () => {
+    const task = (followsBotModel: boolean) => ({ tasks: [{ threadId: "thread", title: "t", createdAt: 0, modelSelection: model("sonnet"), followsBotModel }] });
+    expect(state(bot([reply], task(true)))).toBe("run");
+    expect(state(bot([reply], task(false)))).toBe("none");
+  });
+
   it("is offered only for the latest request that a lower tier ran", () => {
     expect(state(bot([reply, { ...request, id: "next" }]))).toBe("none");
     expect(state(bot([reply], { busy: true }))).toBe("none");

@@ -46,11 +46,9 @@ export async function resolveTaskRoutedTurn(input: {
   /** The person asked to run this request again on the advanced tier. It holds for this turn only. */
   manual?: boolean;
 }): Promise<TaskRouteTurn> {
-  // A recovery after a failed attempt carries the same flag, and may use any other tier.
-  const manual = Boolean(input.manual) && !input.attempted?.length;
   const noAdvanced = () => Object.assign(new Error("The advanced model can't run this request. Check this bot's advanced model, or send it again without the retry."), { status: 409 });
   const keep: TaskRouteTurn = { route: input.route };
-  if (manual && (!input.enabled || input.pinned || input.imageRoute || !input.tiers?.advanced)) throw noAdvanced();
+  if (input.manual && (!input.enabled || input.pinned || input.imageRoute || !input.tiers?.advanced)) throw noAdvanced();
   if (!input.enabled || input.pinned || input.imageRoute) return keep;
   if (!input.tiers?.free && !input.tiers?.daily && !input.tiers?.advanced) return keep;
   const signals = { ...turnEffortMessage(input.text), priorTurnUsedTools: priorTurnUsedTools(input.path, input.messageId) };
@@ -88,7 +86,7 @@ export async function resolveTaskRoutedTurn(input: {
     contextTokens: input.contextTokens, needsAdvanced: work === "deep" || (input.contextTokens ?? 0) > 120_000, failed,
   };
   const pick = chooseTaskTier(requirements);
-  if (manual && pick?.name !== "advanced") throw noAdvanced();
+  if (input.manual && pick?.name !== "advanced") throw noAdvanced();
   if (!pick) {
     if (input.attempted?.length || taskModelLimited(input.fallback) || input.limited?.(input.fallback)) {
       throw Object.assign(new Error("No task routing model is available. Try again later or choose another model."), { status: 409 });
@@ -105,7 +103,7 @@ export async function resolveTaskRoutedTurn(input: {
   return {
     route: { tier: work === "light" ? "simple" : "complex", model: pick.selection.model, effort, variant: pick.selection.variant, quickModel: undefined },
     selection: { ...pick.selection, ...(effort ? { effort } : {}) },
-    taskRoute: { model: pick.facts?.label ?? pick.selection.model, tier: pick.name === "pin" ? "pin" : pick.name, reason: manual ? "manual" : pick.reason, ...(effort ? { effort } : {}), ...(probability !== undefined ? { probability } : {}) },
+    taskRoute: { model: pick.facts?.label ?? pick.selection.model, tier: pick.name === "pin" ? "pin" : pick.name, reason: input.manual ? "manual" : pick.reason, ...(effort ? { effort } : {}), ...(probability !== undefined ? { probability } : {}) },
     stepEscalate,
   };
 }

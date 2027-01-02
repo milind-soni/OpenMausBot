@@ -656,6 +656,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       }
       // The advanced retry runs the person's own words again, and never puts files back.
       const advancedRetry = body.advancedRetry === true ? true : undefined;
+      if (advancedRetry && (store.activePath(bot.threadId).findLast((msg) => msg.role === "user" && msg.kind === "text")?.id !== messageId || source.automated || source.reaction || (source.taskRoute?.tier !== "free" && source.taskRoute?.tier !== "daily"))) return json(res, 409, { error: "only your latest request, run on a lower tier, can be retried with the advanced model" });
       if (advancedRetry && (source.via === "api" || text !== source.text?.trim() || body.redoTurnId !== undefined)) return json(res, 400, { error: "only your own unchanged message can be retried with the advanced model" });
       const rerunSelection = turnSelection(bot.id, bot.threadId) ?? bot.modelSelection;
       if (!registry.get(rerunSelection.instanceId)) {

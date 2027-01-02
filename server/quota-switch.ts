@@ -36,6 +36,8 @@ export interface QuotaRequest {
   recoveringRowIds?: ReadonlySet<string>;
   attemptedRecoveryModels?: readonly ModelSelection[];
   recoveryLimits?: RecoveryLimit[];
+  /** The person asked for this model by name: a failure is shown, not carried on by another. */
+  noBackup?: boolean;
   generations: ReadonlySet<string>;
   messageId?: string;
   turnId: string | null;
@@ -340,7 +342,7 @@ export function createQuotaSwitch(deps: QuotaSwitchDeps): QuotaSwitch {
       };
       const own = ownRequest(request, event.turnId, internal);
       const relayed = request?.messageId && store.messagesFor(threadId).find((message) => message.id === request.messageId)?.peerAsk;
-      if (!own || !request || relayed || !enabled() || openCard(threadId)) {
+      if (!own || !request || request.noBackup || relayed || !enabled() || openCard(threadId)) {
         if (!transient) deps.takeover?.passedOver(thread, from, scope, skipped);
         tell(backups[0]);
         return null;

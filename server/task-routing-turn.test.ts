@@ -167,10 +167,4 @@ describe("retry on the advanced tier", () => {
     }
   });
 
-  it("lets a recovery attempt use another tier", async () => {
-    const advanced = tiers.advanced;
-    const routed = await resolveTaskRoutedTurn({ ...base, text: "thanks", manual: true, attempted: [advanced] });
-    expect(routed.taskRoute?.tier).not.toBe("advanced");
-    expect(routed.taskRoute?.reason).not.toBe("manual");
-  });
 });

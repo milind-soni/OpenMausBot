@@ -25,12 +25,14 @@ export function advancedRetryState(bot: Bot, threadId: string, message: Message,
   const tier = message.taskRoute?.tier;
   if (bot.busy || bot.threadId !== threadId || (tier !== "free" && tier !== "daily")) return "none";
   if (!message.text || message.via === "api" || message.id.startsWith("optimistic-")) return "none";
-  if (bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection) return "none";
+  // The wire always carries the model a thread runs on; only followsBotModel says it was picked for this thread.
+  if (bot.tasks?.find((task) => task.threadId === threadId)?.followsBotModel === false) return "none";
   const routing = resolveTaskRouting(bot, defaults);
   if (!routing.enabled || !routing.tiers?.advanced) return "none";
   const path = visibleMessages(bot);
-  const { answered, typed } = lastRequests(path);
-  if (answered?.id !== message.id || typed?.id !== message.id) return "none";
+  // The server refuses anything but the newest user line, a peer's included.
+  const newest = path.findLast((line) => line.role === "user" && line.kind === "text");
+  if (newest?.id !== message.id || lastRequests(path).typed?.id !== message.id) return "none";
   // Anything else after the request may mean something was already done.
   return path.slice(path.findIndex((line) => line.id === message.id) + 1).every(didNothing) ? "run" : "confirm";
 }
