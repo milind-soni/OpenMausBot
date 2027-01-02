@@ -16,6 +16,7 @@ import { openInboxWork } from "@/state/inbox";
 import { RoomTopicsDrawer } from "./room-feed/RoomTopicsDrawer";
 import { ThreadPanelHeading } from "./room-feed/ThreadPanelHeading";
 import { useTeamShell } from "@/lib/team-shell";
+import { postTitle, wordsOf } from "./team/post-title";
 import { ROUND_BUTTON } from "./team/look";
 import { TeamHeader } from "./team/TeamHeader";
 import { useRoomFeedHere } from "./room-feed/use-room-feed";
@@ -95,10 +96,12 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
     turnStartedAt, pinnedCwd: groupTask.pinnedCwd, pinnedMessageId: groupTask.pinnedMessageId } : null;
   const fork = !beside || Boolean(task?.origin);
   const replies = shell && !fork && Boolean(group);
+  const first = replies ? panel.messages.find((message) => message.text) : undefined;
   const label = replies ? t("room.feed.replies") : fork ? t("chat.forkPanel") : t("room.thread.panel");
   const close = () => {
     if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
     dispatch({ type: "closeForkPanel" });
+    if (replies) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-feed-thread="${CSS.escape(panel.threadId)}"] [data-feed-replies]`)?.focus());
   };
   const roomThread = beside && !fork && Boolean(group);
   const inPlace = full && roomThread;
@@ -136,7 +139,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
       />}
       {replies ? (
         <TeamHeader end={<button type="button" data-thread-close="" aria-label={t("room.replies.close")} title={t("room.replies.close")} className={ROUND_BUTTON} onClick={close}><X size={16} aria-hidden="true" /></button>}>
-          <h2 data-replies-heading="" className="truncate text-[15px] leading-5 text-ink">{label}</h2>
+          <h2 data-replies-heading="" dir="auto" className="truncate text-[15px] leading-5 text-ink">{(first?.text && postTitle(task?.title, wordsOf({ text: first.text }, first.role === "bot"))) || label}</h2>
         </TeamHeader>
       ) : beside ? (
         <header className="flex shrink-0 items-center gap-2 py-2.5 ps-4 pe-3">

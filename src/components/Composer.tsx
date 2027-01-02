@@ -926,9 +926,9 @@ export function Composer({
             simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
             replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, landsMidTurn: canSteer, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
-            setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup) && !shell, welcome, short: shell,
+            setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup), welcome, short: shell,
           })}
-          aria-label={replies ? t("chat.reply") : t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
+          aria-label={replies ? t("chat.reply") : shell && onSendGroup ? t("composer.placeholder.newPost") : t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
             className={cn(
               "block max-h-[9rem] w-full resize-none overflow-y-auto bg-transparent placeholder:text-ink-tertiary focus:outline-none",
               !simpleDock && cn(stacked ? "px-2" : "px-1", "text-[15px]"),
