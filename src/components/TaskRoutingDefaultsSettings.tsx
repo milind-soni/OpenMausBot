@@ -51,7 +51,7 @@ export function TaskRoutingDefaultsSettings() {
     if (!pending) return;
     const { next, change } = pending;
     setPending(null);
-    void applyTaskRoutingDefaultAfterSave(save(next, change), ownBots(), change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
+    void applyTaskRoutingDefaultAfterSave(save(next, change), ownBots, change, apply, (botId, body) => dispatch({ type: "updateBot", botId, patch: body }));
   };
   const setTier = (tier: TaskTierName, selection: TaskRoutingDefaults[TaskTierName] | undefined) => {
     const next = { ...value };
@@ -99,8 +99,8 @@ export function TaskRoutingDefaultsSettings() {
         title={t("settings.taskRouting.applyTitle")}
         body={t("settings.taskRouting.applyBody")}
         confirmLabel={t("settings.taskRouting.applyAll")}
-        cancelLabel={t("settings.taskRouting.keepBots")}
-        onCancel={() => finish(false)}
+        alternative={{ label: t("settings.taskRouting.keepBots"), onClick: () => finish(false) }}
+        onCancel={() => setPending(null)}
         onConfirm={() => finish(true)}
       />
     </>

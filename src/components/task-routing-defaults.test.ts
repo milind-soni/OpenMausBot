@@ -17,7 +17,7 @@ describe("apply app routing defaults to existing bots", () => {
       ["b", { taskRouting: null }],
     ]);
     expect(followPatchForDefaultChange(bots[0]!, { tier: "free" })).toEqual({
-      taskRoutingTiers: { free: null },
+      taskRoutingTiers: { free: null, daily: false },
     });
   });
 
@@ -32,7 +32,7 @@ describe("apply app routing defaults to existing bots", () => {
     const save = createTaskRoutingDefaultsSaver(() => new Promise<void>((resolve, reject) => writes.push({ resolve, reject })));
     const patch = vi.fn();
     const first = save({ enabled: true });
-    const second = applyTaskRoutingDefaultAfterSave(save({ enabled: false }), bots, { auto: true }, true, patch);
+    const second = applyTaskRoutingDefaultAfterSave(save({ enabled: false }), () => bots, { auto: true }, true, patch);
     expect(patch).not.toHaveBeenCalled();
     await Promise.resolve();
     writes[0]!.resolve();
@@ -46,8 +46,8 @@ describe("apply app routing defaults to existing bots", () => {
     const writesAgain: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
     const saveAgain = createTaskRoutingDefaultsSaver(() => new Promise<void>((resolve, reject) => writesAgain.push({ resolve, reject })));
     const kept = vi.fn();
-    const earlier = applyTaskRoutingDefaultAfterSave(saveAgain({ enabled: true }), bots, { auto: true }, true, kept);
-    const later = applyTaskRoutingDefaultAfterSave(saveAgain({ enabled: false }), bots, { auto: true }, true, kept);
+    const earlier = applyTaskRoutingDefaultAfterSave(saveAgain({ enabled: true }), () => bots, { auto: true }, true, kept);
+    const later = applyTaskRoutingDefaultAfterSave(saveAgain({ enabled: false }), () => bots, { auto: true }, true, kept);
     await Promise.resolve();
     writesAgain[0]!.resolve();
     await earlier;
@@ -59,7 +59,7 @@ describe("apply app routing defaults to existing bots", () => {
 
     const failed = createTaskRoutingDefaultsSaver(async () => { throw new Error("no"); });
     const skipped = vi.fn();
-    await applyTaskRoutingDefaultAfterSave(failed({ enabled: true }), bots, { auto: true }, true, skipped);
+    await applyTaskRoutingDefaultAfterSave(failed({ enabled: true }), () => bots, { auto: true }, true, skipped);
     expect(skipped).not.toHaveBeenCalled();
   });
 });

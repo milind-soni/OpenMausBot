@@ -118,6 +118,13 @@ export function migrateTaskRoutingTiers(bot: {
   return changed;
 }
 
+export function sameTaskRoutingTier(raw: unknown, stored: TaskRoutingTier | null | undefined): boolean {
+  if (!stored || !raw || typeof raw !== "object") return false;
+  const value = raw as Partial<import("./wire.ts").ModelSelection>;
+  return value.instanceId === stored.instanceId && value.model === stored.model
+    && value.effort === stored.effort && value.variant === stored.variant;
+}
+
 export function mergeTaskRoutingTierPatch(
   current: TaskRoutingTiers | undefined,
   patch: { [K in TaskTierName]?: TaskRoutingTier | null },

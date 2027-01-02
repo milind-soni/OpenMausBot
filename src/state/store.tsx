@@ -302,7 +302,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "asOf" | "mascotFac
   busy?: boolean;
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
-  modelSelection: ModelSelection; imageModelSelection?: ModelSelection; taskRouting?: boolean; taskRoutingTiers?: import("../../shared/model-routing").TaskRoutingTiers; taskRoutingVersion?: number;
+  modelSelection: ModelSelection; imageModelSelection?: ModelSelection; taskRouting?: boolean; taskRoutingTiers?: import("../../shared/model-routing").TaskRoutingTiers;
   computer?: "cloud" | "vm" | "local" | "browser" | "off";
   cloudBackend?: CloudBackend;
   autoStartVps?: boolean;

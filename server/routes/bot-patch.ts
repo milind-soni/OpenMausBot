@@ -11,7 +11,7 @@ import { normalizePhoneApps } from "../../shared/phone-apps.ts";
 import { parseToolScope, toolScopeWidens } from "../../shared/tool-scope.ts";
 import type { MemoryModelSelection } from "../../shared/memory-model.ts";
 import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
-import { isMausColor, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts"; import { checkedTaskRoutingTierPatch, mergeTaskRoutingTierPatch } from "../../shared/model-routing.ts";
+import { isMausColor, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts"; import { checkedTaskRoutingTierPatch, mergeTaskRoutingTierPatch, sameTaskRoutingTier } from "../../shared/model-routing.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
 import { recoveryCapabilityError } from "../automatic-recovery.ts";
 import { checkBrowserProfileChange, newlyChoosesOwnChrome, OWN_CHROME_REFUSAL, settleBrowserChange } from "../bot-browser-profile.ts";
@@ -402,7 +402,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           for (const name of ["free", "daily", "advanced"] as const) {
             if (!Object.hasOwn(body.taskRoutingTiers as object, name)) continue;
             const raw = (body.taskRoutingTiers as Record<string, unknown>)[name];
-            if (raw === undefined || raw === null) { delete tiers[name]; continue; } if (raw === false) { tiers[name] = false; continue; }
+            if (raw === undefined || raw === null) { delete tiers[name]; continue; } if (raw === false) { tiers[name] = false; continue; } if (sameTaskRoutingTier(raw, existingBot?.taskRoutingTiers?.[name])) continue;
             const checked = checkedModelSelection(raw);
             if (!checked.ok) return json(res, checked.status, refusalBody(checked));
             if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });
@@ -687,7 +687,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
       if (targetSelection && patch.taskRoutingTiers && body.taskRoutingTiers && typeof body.taskRoutingTiers === "object") {
         const from = registry.get(targetSelection.instanceId);
-        for (const name of ["free", "daily", "advanced"] as const) { const tier = (patch.taskRoutingTiers as Record<string, ModelSelection | false | undefined>)[name]; if (!Object.hasOwn(body.taskRoutingTiers as object, name) || tier == null || tier === false) continue;
+        for (const name of ["free", "daily", "advanced"] as const) { const tier = (patch.taskRoutingTiers as Record<string, ModelSelection | false | undefined>)[name]; if (!Object.hasOwn(body.taskRoutingTiers as object, name) || tier == null || tier === false || sameTaskRoutingTier(tier, existingBot?.taskRoutingTiers?.[name])) continue;
           const to = registry.get(tier.instanceId);
           if (!from || !to || to.enabled === false || recoveryCapabilityError({ driverKind: from.driverKind, capabilities: from.adapter.capabilities }, { driverKind: to.driverKind, capabilities: to.adapter.capabilities }) ||
             !supportsApprovalMode(tier, requestedApprovalMode) || engineSwitchNeedsAsk(requestedApprovalMode, targetSelection, tier))

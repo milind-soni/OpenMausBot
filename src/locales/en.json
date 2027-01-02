@@ -6540,7 +6540,7 @@
   "settings.taskRouting.line": "These defaults apply to new bots and to bots set to follow them. Existing bots keep their current Auto setting until you reset them to follow.",
   "settings.taskRouting.auto": "Auto by default",
   "settings.taskRouting.applyTitle": "Apply this default to existing bots?",
-  "settings.taskRouting.applyBody": "Existing bots can follow this new default, or keep the Auto and tier settings they already have.",
+  "settings.taskRouting.applyBody": "Keep bot settings changes only the default, so bots already following it use the new value. Apply to all bots replaces each bot's own choice for this setting, including a custom model or Off. This can't be undone.",
   "settings.taskRouting.applyAll": "Apply to all bots",
   "settings.taskRouting.keepBots": "Keep bot settings",
   "botPanel.automations.new": "New automation",

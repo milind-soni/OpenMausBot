@@ -203,6 +203,10 @@ describe("PATCH /api/bots/:id task routing", () => {
     store.patchBot(bot.id, { modelSelection: sonnet, taskRoutingTiers: { free: { instanceId: "claude", model: "haiku" }, daily: { instanceId: "gone", model: "old" } } });
     expect((await patch(bot.id, { taskRoutingTiers: { free: null } })).status).toBe(200);
     expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ daily: { instanceId: "gone", model: "old" } });
+    // Settings sends every tier back with the one that changed.
+    expect((await patch(bot.id, { taskRoutingTiers: { free: false, daily: { instanceId: "gone", model: "old" } } })).status).toBe(200);
+    expect(store.bot(bot.id)?.taskRoutingTiers).toEqual({ free: false, daily: { instanceId: "gone", model: "old" } });
+    expect((await patch(bot.id, { taskRoutingTiers: { daily: { instanceId: "gone", model: "other" } } })).status).toBe(400);
   });
 });
 
