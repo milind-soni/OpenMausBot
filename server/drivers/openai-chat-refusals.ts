@@ -1,4 +1,5 @@
 // How a chat-completions provider says no to a request, and what that means for the turn.
+import { isClientCancellation } from "../../shared/client-cancel.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 import { TEXT_ONLY_ATTACHMENT_NOTE, TEXT_ONLY_SCREENSHOT_NOTE } from "./openai-chat-prompts.ts";
 import { ChatProtocolError, object } from "./openai-chat-protocol.ts";
@@ -185,10 +186,10 @@ export function completionError(json: ProviderBody, label: string): ChatProtocol
   if (refusal) return new RejectedToolCallError(text, refusal);
   const code = object(json.error)?.code;
   const status = code === "rate_limit_exceeded" ? 429 : code;
-  if (status === 429 && classifyError({ text: `HTTP 429: ${message}` }).transient) {
-    return new ChatHttpError(status, `HTTP 429: ${text}`);
-  }
-  const error = typeof status === "number" ? new ChatCompletionError(status, text) : new ChatProtocolError(text);
+  const passing = typeof status === "number" && (status === 429 || (status >= 500 && status < 600))
+    && !isClientCancellation(message) && classifyError({ text: `HTTP ${status}: ${message}` }).transient;
+  const error = passing ? new ChatHttpError(status, `HTTP ${status}: ${text}`)
+    : typeof status === "number" ? new ChatCompletionError(status, text) : new ChatProtocolError(text);
   classifyImageError(error, json.error);
   return error;
 }
