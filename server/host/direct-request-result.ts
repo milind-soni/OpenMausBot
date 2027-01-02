@@ -5,6 +5,10 @@ import { slimMessage } from "./message-pages.ts";
 export type ReportAnchor = Readonly<{ nodeId: string; messageId: string }>;
 type RequestTurn = { messageId?: string; turnId: string | null; stopped?: boolean; reportAnchor?: ReportAnchor };
 
+export function ownsBusyReply(owner: Pick<RequestTurn, "messageId" | "reportAnchor" | "stopped"> | undefined, source: string, busy: () => boolean): boolean {
+  return !!owner && !owner.stopped && (owner.reportAnchor?.messageId ?? owner.messageId) === source && busy();
+}
+
 export function resumedReportAnchor(activePath: Message[], nodeId: string, messageId: string): ReportAnchor | undefined {
   return activePath.some(line => line.id === messageId && line.role === "user" && !line.peopleOnly && !line.requestCancelled)
     ? { nodeId, messageId } : undefined;

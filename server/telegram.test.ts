@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
 import { telegramApi, telegramChunks, telegramMarkdown } from "./telegram-api.ts";
 import { telegramFormat } from "./telegram-format.ts";
+import { ownsBusyReply } from "./host/direct-request-result.ts";
 import { telegramReply } from "./host/telegram-reply.ts";
 import type { Message } from "./store.ts";
 import { telegramMessage } from "./telegram-messages.ts";
@@ -452,4 +453,29 @@ it("keeps a delegated Telegram request pending when another message arrives and 
   telegram.changed("task");
   await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
   expect(sent).toEqual(["Answer to second", "Final delegated answer"]);
+});
+
+it("flushes after root completion and delivers the resumed reply once idle with a later request parked", async () => {
+  const first: Message = { id: "a", at: 1, role: "user", kind: "text", sendId: "first", requestPending: true };
+  const later: Message = { ...first, id: "b", at: 2, sendId: "second" };
+  const path: Message[] = [first, later, { id: "answer", at: 3, role: "bot", kind: "text", turnTerminal: true, turnSucceeded: true, requestMessageId: first.id, text: "Resumed answer" }];
+  const owner = { messageId: later.id, reportAnchor: { nodeId: "root", messageId: first.id } };
+  const saved = account();
+  saved.members[0]!.pending = [{ id: "first", person: "owner" }, { id: "second", person: "owner", notified: true }];
+  let busy = true;
+  let checkedLater = false;
+  const { telegram, sent, disk } = fixture((botId, _thread, id, pending) => {
+    if (id === "second") { checkedLater = true; return { state: "waiting" }; }
+    return telegramReply(botId, path, id, {
+      busy, queued: false, handedOn: true, preview: false,
+      requestHandedOn: ownsBusyReply(owner, first.id, () => busy),
+    }, pending);
+  }, saved);
+  telegram.start();
+  await expect.poll(() => checkedLater).toBe(true);
+  expect(sent).toEqual([]);
+  busy = false;
+  telegram.changed("task");
+  await expect.poll(() => sent).toEqual(["Resumed answer"]);
+  expect(disk.load()?.members[0]!.pending.map(item => item.id)).toEqual(["second"]);
 });
