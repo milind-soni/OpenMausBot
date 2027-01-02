@@ -27,6 +27,23 @@ describe("which plan this Cloud is on", () => {
     expect(JSON.parse(readFileSync(join(dataDir, CLOUD_PLAN_TIER_FILE), "utf8"))).toEqual({ v: 1, tier: "pro" });
   });
 
+  it("keeps whether its free trial runs, says so when only that changes, and doesn't know when the Admin didn't say", () => {
+    const dataDir = dir();
+    let changes = 0;
+    const plan = createCloudPlanTier({ dataDir, cloudHome: true, changed: () => { changes += 1; } });
+    expect(plan.trial()).toBeUndefined();
+    plan.set("pro", true);
+    expect(createCloudPlanTier({ dataDir, cloudHome: true }).trial()).toBe(true);
+    plan.set("pro", true);
+    expect(changes).toBe(1);
+    plan.set("pro", false);
+    expect(changes).toBe(2);
+    expect(createCloudPlanTier({ dataDir, cloudHome: true }).trial()).toBe(false);
+    plan.set("pro");
+    expect(plan.trial()).toBeUndefined();
+    expect(createCloudPlanTier({ dataDir, cloudHome: true }).trial()).toBeUndefined();
+  });
+
   it("treats Personal, a damaged file, a malformed tier and a server that is no Cloud as not Starter", () => {
     const dataDir = dir();
     const plan = createCloudPlanTier({ dataDir, cloudHome: true });

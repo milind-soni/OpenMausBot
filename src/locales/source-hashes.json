@@ -6784,7 +6784,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "es": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -15382,7 +15387,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "fr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -21534,7 +21544,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "hi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -27546,7 +27561,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "ja": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -41919,7 +41939,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "pt-br": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -57201,7 +57226,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "zh": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -71464,7 +71494,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "zh-tw": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -86614,7 +86649,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "uk": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -93014,7 +93054,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "vi": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -101271,7 +101316,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "tr": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -116026,7 +116076,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "pl": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -125259,7 +125314,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "ru": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -134542,7 +134602,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "it": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -149091,7 +149156,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "ko": {
       "grokMove.connector.title": "af5ed108322636c217826664e1240a8e3d05c32a6be19d3ca7206493f6412217",
@@ -164844,7 +164914,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "th": {
       "chat.draftBlock.title": "ebf12ef47cf575b3ba9a3cc019c5310146fdac88f6d1be6618d6e91158c2f174",
@@ -178765,7 +178840,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "fa": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -182820,7 +182900,13 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e",
+      "usageMeter.upgrade": "7ec0261b8e8aa3e0b1affde5f18ca1930ae73d81a5303d667aae9ffd2803cbc7"
     },
     "id": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -198183,7 +198269,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "nl": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -213396,7 +213487,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     },
     "ar": {
       "connectedWorkspaces.localTitle": "7d6deafeab011d734c3fdd1bfd6f69544fbb746a004019269bdb48544b01164b",
@@ -228609,7 +228705,12 @@
       "watch.card.offer": "7f9a552adf1e754a3a5db4443ca9a55588386e5044d702ee7bf6582b68fff0ad",
       "watch.card.urgent": "6d02e26179003ad35bc2f2474a4de671cf92d36b1fbd6d64d7d53ec61f327ce6",
       "settings.externalMemory.hindsight.allChatsHint": "26998d8a5dc675bb817c08b2df967a155e210cdeb7a2714bbc73d5b53d9a92b0",
-      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a"
+      "settings.taskRouting.title": "a9ba419f94d20a4f82086adb1e934e33a54a2d27814a0826d65aebbbf2cc507a",
+      "upgradeCard.cause.credit": "a58e747984bb0f0aa39e11ecf7bcc2fb68dcdcd3cb968f707175ecc1f19db5bc",
+      "upgradeCard.cause.voice": "1560d107b3525961d48b128b0858737d905f4d0a0de8c54648bf927d486e3f63",
+      "upgradeCard.offer.credit": "40b334fe6f1925f7824c65033e0c87cb39d23780f4e3a86db398d8ffdedda6a4",
+      "upgradeCard.offer.voice": "e5bf0176cb4975fa7f9a173b21f087dbd1a8f4876d2b15b078cb2f005d1a2484",
+      "upgradeCard.offer.bigger": "62c4f12d1ada3d8fc39734c1aabdbcf5853328a2a16a1056a5763e0fb501fb1e"
     }
   }
 }

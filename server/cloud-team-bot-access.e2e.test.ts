@@ -313,14 +313,16 @@ describe("a team bot shared with a level per person", () => {
     const send = () => fetch(hooks, { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify({ message: "Plan check", wait: 0 }) });
 
     expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "starter" })).status).toBe(200);
-    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudStarter: true });
+    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudStarter: true, cloudPlan: "starter" });
     const refused = await send();
     expect(refused.status).toBe(403);
     expect(await refused.json()).toEqual({ error: "Bot API comes with a higher plan. Upgrade this Cloud to use it." });
     expect((await as("ada", "POST", `${path}/new-key`)).status).toBe(403);
 
-    expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "pro" })).status).toBe(200);
-    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudStarter: false });
+    expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "pro", trial: true })).status).toBe(200);
+    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudStarter: false, cloudPlan: "pro", cloudTrial: true });
+    expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "pro", trial: false })).status).toBe(200);
+    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudPlan: "pro", cloudTrial: false });
     expect((await send()).status).toBeLessThan(300);
     await until(idle);
     expect((await as("ada", "POST", path, { enabled: false })).status).toBe(200);

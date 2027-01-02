@@ -22,6 +22,8 @@ vi.mock("@/state/store", async original => ({ ...await original<typeof import("@
     return store.config;
   } }));
 import { forgetUpgradeCards, UpgradeCardSlot } from "./UpgradeCard";
+import { PageViewerContext } from "@/lib/cloud-sign-in";
+import type { WelcomeViewer } from "@/lib/onboarding";
 
 // The card over the message box of the person's own Cloud, rendered as the chat renders it, against a bridge that answers as main does.
 const DAY = 86_400_000;
@@ -143,6 +145,55 @@ describe("the upgrade card in a chat", () => {
       expect(container.innerHTML, name).toBe(""); expect(store.saved, name).toEqual([]);
       await act(async () => root.unmount()); root = createRoot(container);
     }
+  });
+
+  it("in a browser: what happened, and one way to the Plan page, for the Cloud's owner only", async () => {
+    const opened = vi.fn(() => ({}) as Window);
+    vi.stubGlobal("open", opened); Object.assign(window, { open: opened });
+    const inBrowser = async (viewer: Partial<WelcomeViewer> | null, config: Record<string, unknown> = {}) => {
+      await act(async () => root.unmount()); root = createRoot(container); forgetUpgradeCards(); globalThis.localStorage?.clear();
+      store.config = { cloudHome: true, cloudPlan: "pro", cloudTrial: false, onboarding: { completedAt: "2026-09-01", version: 1, reelSeen: true, hintsSeen: [] }, ...config };
+      Object.assign(window, { ogb: undefined });
+      await act(async () => { root.render(createElement(PageViewerContext.Provider, { value: viewer && { hosted: true, canSave: false, cloudHome: true, ...viewer }, children: createElement(UpgradeCardSlot, { bot: { id: "chief", busy: false }, messages: stopped() }) })); });
+      await settle();
+    };
+    await inBrowser({ canSave: true });
+    expect(card()?.textContent).toContain("This Cloud ran out of memory while this task was running.Consider upgrading your plan: a bigger one has more.");
+    await click(button("Upgrade"));
+    expect(String((opened.mock.calls as unknown[][])[0]?.[0])).toBe("https://cloud.openmausbot.com/cloud?upgrade=1");
+    expect(store.track.mock.calls.map((call: unknown[]) => call[1])).toEqual([{ action: "shown", kind: "memory" }, { action: "clicked", kind: "memory" }]);
+    for (const [name, viewer, config] of [["a guest", {}, {}], ["nobody known yet", null, {}], ["the top plan", { canSave: true }, { cloudPlan: "max" }], ["an older server", { canSave: true }, { cloudPlan: undefined }],
+      ["a free trial", { canSave: true }, { cloudTrial: true }], ["an Admin that never said whether a trial runs", { canSave: true }, { cloudTrial: undefined }],
+      ["a team's Cloud", { canSave: true }, { team: { id: "t", name: "Team" } }]] as Array<[string, Partial<WelcomeViewer> | null, Record<string, unknown>]>) {
+      await inBrowser(viewer, config);
+      expect(card(), name).toBeNull();
+    }
+  });
+
+  it("Claude credit used up: names the next plan's credit, and a full disk is said in the chat though the sidebar says it too", async () => {
+    const plan = bridge({ plans: vi.fn(async () => [PLANS[0]!, { ...PLANS[1]!, allowances: { ...PLANS[1]!.allowances!, claudeCreditUsdPerMonth: 49 } }]) });
+    await show(plan, [stopped()[0]!, { id: "e1", role: "bot", kind: "activity", at: Date.now() - 1_000, tool: { name: "error: words", ok: false, setup: true, trialCredit: "used_up" } } as Message]);
+    expect(card()?.dataset.upgradeCard).toBe("credit");
+    expect(card()?.textContent).toContain("Your included Claude credit is used up.Pro includes $49 of Claude credit every month.");
+    await click(button("Upgrade to Pro"));
+    expect(plan.upgradePreview).toHaveBeenCalledExactlyOnceWith("pro", "app_usage");
+    await act(async () => root.unmount()); root = createRoot(container);
+    document.body.insertAdjacentHTML("beforeend", '<div data-cloud-usage-card=""><i data-meter="storage"></i></div>');
+    for (const [used, shown] of [[9.5, false], [10, true]] as const) {
+      snapshot = { status: "paid", tier: "starter", usage: { ...usage, meters: [{ kind: "storage", used, max: 10 }] } };
+      await show(bridge(), []);
+      expect(Boolean(card()), `${used} of 10 GB`).toBe(shown);
+      await act(async () => root.unmount()); root = createRoot(container);
+    }
+  });
+
+  it("voice running out says so though this month's disk card was already shown", async () => {
+    snapshot = { status: "paid", tier: "starter", usage: { ...usage, meters: [{ kind: "storage", used: 9.5, max: 10 }, { kind: "voice", used: 0.95, max: 1 }] } };
+    store.config.onboarding.hintsSeen = [`upc-disk-s${Date.now() - 2 * DAY}`];
+    await show(bridge({ plans: vi.fn(async () => [PLANS[0]!, { ...PLANS[1]!, allowances: { ...PLANS[1]!.allowances!, voiceCharacters: 60_000 } }]) }), []);
+    expect(card()?.dataset.upgradeCard).toBe("voice");
+    expect(card()?.textContent).toContain("You've used 95% of this month's voice replies.");
+    expect(card()?.textContent).toContain("Pro includes about 60 minutes of voice replies a month.");
   });
 
   it("an open confirmation survives the chat scrolling away from its latest message, and the card comes back with it", async () => {

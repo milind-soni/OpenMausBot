@@ -4,11 +4,11 @@ import { track } from "@/lib/analytics";
 import { cloudPlanLabel, usd } from "@/lib/cloud-plan";
 import { activeLocale, t } from "@/lib/i18n";
 import type { OnboardingStatus } from "@/lib/onboarding";
-import { meterPercent, nextPlan, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
+import { hasBiggerPlan, meterPercent, nextPlan, type CloudOfferPlan, type CloudRoom, type CloudUsage } from "@/lib/usage-meter";
 import type { Message } from "@/state/store";
 import type { RoomWaitCode } from "../../shared/room-wait";
 
-export const UPGRADE_CARD_KINDS = ["wait", "memory", "cpu", "hours", "disk"] as const;
+export const UPGRADE_CARD_KINDS = ["wait", "memory", "cpu", "hours", "credit", "voice", "disk"] as const;
 export type UpgradeCardKind = (typeof UPGRADE_CARD_KINDS)[number];
 
 /** When the card shows and how often: the one place to change it. */
@@ -17,6 +17,9 @@ export const UPGRADE_CARD_RULES = {
   waitMs: 60_000,
   /** The disk is this full, of the most the plan grows it to. */
   diskPercent: 90,
+  /** This much of the month's voice replies is used. Never waited for at 100%: a reply that would pass the end is refused,
+   * so the meter stops a little short of it. */
+  voicePercent: 90,
   /** A stopped turn, or one out of hours, counts for this long after it happened. */
   freshMs: 24 * 60 * 60_000,
   /** Shown at most once in this long per kind, on this Cloud. The disk card: once per billing period. */
@@ -27,8 +30,9 @@ export const UPGRADE_CARD_RULES = {
   keepMs: 35 * 24 * 60 * 60_000,
 } as const;
 
-/** Where its Upgrade started, on the Cloud's funnel: one per kind. */
-export const upgradeCardSource = (kind: UpgradeCardKind) => `upgrade_card_${kind}` as const;
+/** Where its Upgrade started, on the Cloud's funnel: one per kind the installed apps' main knows. It refuses any other
+ * source, so the kinds added since (credit, voice) use the included use's own. */
+export const upgradeCardSource = (kind: UpgradeCardKind) => kind === "credit" || kind === "voice" ? "app_usage" as const : `upgrade_card_${kind}` as const;
 export type UpgradeCardSource = ReturnType<typeof upgradeCardSource>;
 
 export type UpgradeCardAction = "shown" | "clicked" | "dismissed";
@@ -52,6 +56,8 @@ type Row = Pick<Message, "id" | "role" | "kind" | "at" | "tool" | "automated">;
 
 function stoppedKind(tool: NonNullable<Row["tool"]>): UpgradeCardKind | null {
   if (tool.ok !== false) return null;
+  // The Cloud's own included Claude credit, never a person's own Claude or ChatGPT limit: those rows carry no such mark.
+  if (tool.trialCredit === "used_up") return "credit";
   // A free trial's hours come with its first payment, whatever the plan: no bigger plan gives more of them today.
   if (tool.place?.state === "cc-no-hours") return tool.place.params.trial ? null : "hours";
   if (tool.nameCode && MEMORY_STOPS.includes(tool.nameCode)) return "memory";
@@ -60,7 +66,7 @@ function stoppedKind(tool: NonNullable<Row["tool"]>): UpgradeCardKind | null {
 
 /**
  * The limit the chat's latest turn met, from rows the server marks by code (never by their words): a turn stopped for
- * memory, one the Cloud was too busy to start, one out of cloud desktop hours; or the person's own message still waiting
+ * memory, one the Cloud was too busy to start, one out of cloud desktop hours or of the plan's Claude credit; or the person's own message still waiting
  * for room (`busy` and `waitingForRoom`, its wait row the last thing in the chat). A wait under the minute answers with
  * `dueAt` and no card yet; one whose card is already up (`shownWait`, its row) stays the moment once its turn has started.
  */
@@ -86,6 +92,15 @@ export function diskMoment(usage: CloudUsage | null | undefined): LimitMoment | 
   if (!storage || !(storage.max > 0) || (storage.used / storage.max) * 100 < UPGRADE_CARD_RULES.diskPercent) return null;
   return { kind: "disk", key: `disk:${usage!.resetsAt}` };
 }
+
+/** The month's included voice at UPGRADE_CARD_RULES.voicePercent or more: a state of the Cloud, as the disk is. */
+export function voiceMoment(usage: CloudUsage | null | undefined): LimitMoment | null {
+  const voice = usage?.meters.find((meter) => meter.kind === "voice");
+  return voice && voice.max > 0 && meterPercent(voice) >= UPGRADE_CARD_RULES.voicePercent ? { kind: "voice", key: `voice:${usage!.resetsAt}` } : null;
+}
+
+/** The kinds whose cause stands for the whole billing period, so their card is shown once in it. */
+export const standingKind = (kind: UpgradeCardKind): boolean => kind === "disk" || kind === "voice";
 
 type Mark = "s" | "x";
 const prefix = (kind: UpgradeCardKind, mark: Mark) => `upc-${kind}-${mark}`;
@@ -180,6 +195,9 @@ export function withUpgradeCardsHere(record: OnboardingStatus | undefined): Onbo
   return record && here.length ? { ...record, hintsSeen: [...record.hintsSeen, ...here] } : record;
 }
 
+/** What a plan counts out each month, which the sidebar's room card never speaks for. */
+const PLAN_ALLOWANCES: readonly UpgradeCardKind[] = ["hours", "credit", "voice"];
+
 const number = (value: number, digits = 0) => new Intl.NumberFormat(activeLocale(), { maximumFractionDigits: digits }).format(value);
 const gb = (mb: number) => number(mb / 1024, 1);
 
@@ -188,6 +206,9 @@ export interface PlanStep {
   tier: string; amount: number;
   memoryMb?: { from: number; to: number }; cpus?: { from: number; to: number }; computerHours?: { from: number; to: number };
   diskGb?: { from: number; to: number }; computers?: { from: number; to: number };
+  voiceCharacters?: { from: number; to: number };
+  /** Claude credit in US dollars, every month: never a plan's that comes only in the first month. */
+  creditUsd?: { from: number; to: number };
 }
 
 /**
@@ -208,6 +229,8 @@ export function planStep(usage: CloudUsage | null | undefined, plans: readonly C
   raise("cpus", from?.cpus, to?.cpus);
   raise("computers", from?.computers, to?.computers);
   raise("computerHours", from?.computerHours ?? usage.meters.find((meter) => meter.kind === "computerHours")?.max, to?.computerHours);
+  raise("voiceCharacters", from?.voiceCharacters, to?.voiceCharacters);
+  if (from && to && !to.claudeCreditFirstMonthOnly) raise("creditUsd", from.claudeCreditUsdPerMonth ?? 0, to.claudeCreditUsdPerMonth);
   raise("diskGb", from?.maxDiskGb ?? offered?.fromDiskGb ?? usage.meters.find((meter) => meter.kind === "storage")?.max, to?.maxDiskGb ?? offered?.diskGb);
   return step;
 }
@@ -222,6 +245,9 @@ function offerLine(kind: UpgradeCardKind, step: PlanStep): string | null {
   const plan = cloudPlanLabel(step.tier);
   if (kind === "hours") return step.computerHours ? t("upgradeCard.offer.hours", { plan, hours: number(step.computerHours.to) }) : null;
   if (kind === "disk") return step.diskGb ? t("upgradeCard.offer.disk", { plan, gb: number(step.diskGb.to) }) : null;
+  if (kind === "credit") return step.creditUsd ? t("upgradeCard.offer.credit", { plan, amount: usd(step.creditUsd.to) }) : null;
+  // About a thousand characters of speech a minute, as the plans' own cards count it.
+  if (kind === "voice") return step.voiceCharacters ? t("upgradeCard.offer.voice", { plan, minutes: number(step.voiceCharacters.to / 1000) }) : null;
   if (kind === "cpu" && !step.cpus) return null;
   if (!step.memoryMb) return null;
   return step.cpus ? t("upgradeCard.offer.room", { plan, memory: gb(step.memoryMb.to), cpus: number(step.cpus.to) })
@@ -229,6 +255,7 @@ function offerLine(kind: UpgradeCardKind, step: PlanStep): string | null {
 }
 
 function causeLine(kind: UpgradeCardKind, usage: CloudUsage): string {
+  if (kind === "voice") return t("upgradeCard.cause.voice", { percent: String(meterPercent(usage.meters.find((meter) => meter.kind === "voice")!)) });
   if (kind !== "disk") return t(`upgradeCard.cause.${kind}`);
   const storage = usage.meters.find((meter) => meter.kind === "storage")!;
   return t("upgradeCard.cause.disk", { percent: String(meterPercent(storage)), used: number(Math.min(storage.used, storage.max), 1), max: number(storage.max) });
@@ -242,6 +269,8 @@ export interface UpgradeCardView {
   offer: string;
   price: string;
   action: string;
+  /** In a browser: its button opens this page (the Plan page with its Upgrade sheet), for there is no app to upgrade in. */
+  url?: string;
 }
 
 export interface UpgradeCardFacts {
@@ -280,12 +309,38 @@ export function upgradeCardView(facts: UpgradeCardFacts): UpgradeCardView | null
   const step = planStep(usage, facts.plans, facts.room);
   const offer = step && offerLine(moment.kind, step);
   if (!step || !offer) return null;
-  const rest = upgradeCardRest(facts.record, moment.kind, facts.now, moment.kind === "disk" ? periodStart(usage.resetsAt) : undefined);
+  const rest = upgradeCardRest(facts.record, moment.kind, facts.now, standingKind(moment.kind) ? periodStart(usage.resetsAt) : undefined);
   if (rest === "hidden" || (rest === "shown" && facts.showing !== moment.key)) return null;
   const sidebar = facts.sidebar ?? {};
-  if (moment.kind === "disk" ? sidebar.room === "disk" || sidebar.usageHidden || sidebar.meters?.includes("storage") : moment.kind !== "hours" && sidebar.room === "memory") return null;
+  if (moment.kind === "disk" ? sidebar.room === "disk" || sidebar.usageHidden || sidebar.meters?.includes("storage") : !PLAN_ALLOWANCES.includes(moment.kind) && sidebar.room === "memory") return null;
   return {
     kind: moment.kind, key: moment.key, tier: step.tier, cause: causeLine(moment.kind, usage), offer,
     price: planPriceLine(step.amount), action: t("usageMeter.upgradeToShort", { plan: cloudPlanLabel(step.tier) }),
   };
+}
+
+export interface BrowserUpgradeCardFacts {
+  on: boolean;
+  /** This Cloud's plan, as its server was last told. */
+  plan: string | undefined;
+  moment: LimitMoment | null;
+  record: OnboardingStatus | undefined;
+  showing?: string | null;
+  /** A free trial is running, as its server was last told: undefined while nobody said, and then nothing is shown. */
+  trial: boolean | undefined;
+  url: string;
+  now: number;
+}
+
+/**
+ * The same card in a browser on the person's own Cloud, where no app can read the plan's numbers or change it: what just
+ * happened, and the Plan page, which shows each bigger plan with its price. Only for a limit every bigger plan raises
+ * (memory, CPUs, cloud desktop hours), on a plan that has one above it and is known not to be in a free trial. The same rests as in the app.
+ */
+export function browserUpgradeCardView(facts: BrowserUpgradeCardFacts): UpgradeCardView | null {
+  const { moment } = facts;
+  if (!facts.on || facts.trial !== false || !hasBiggerPlan(facts.plan) || !moment || moment.dueAt !== undefined || standingKind(moment.kind) || moment.kind === "credit") return null;
+  const rest = upgradeCardRest(facts.record, moment.kind, facts.now);
+  if (rest === "hidden" || (rest === "shown" && facts.showing !== moment.key)) return null;
+  return { kind: moment.kind, key: moment.key, tier: "", cause: t(`upgradeCard.cause.${moment.kind}` as "upgradeCard.cause.memory"), offer: t("upgradeCard.offer.bigger"), price: "", action: t("usageMeter.upgrade"), url: facts.url };
 }

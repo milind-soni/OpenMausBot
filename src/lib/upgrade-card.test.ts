@@ -7,19 +7,19 @@ import type { Message } from "@/state/store";
 
 vi.mock("@/lib/analytics", () => ({ track: vi.fn() }));
 import {
-  chatLimitMoment, diskMoment, futureMarksPatch, periodStart, planStep, trialRunning, rememberUpgradeCardHere, UPGRADE_CARD_HINT, UPGRADE_CARD_KINDS, UPGRADE_CARD_RULES, upgradeCardMarks, upgradeCardPatch, upgradeCardRest,
-  upgradeCardSource, upgradeCardView, withUpgradeCardsHere, type LimitMoment, type UpgradeCardFacts,
+  browserUpgradeCardView, chatLimitMoment, diskMoment, futureMarksPatch, periodStart, planStep, trialRunning, rememberUpgradeCardHere, UPGRADE_CARD_HINT, UPGRADE_CARD_KINDS, UPGRADE_CARD_RULES, upgradeCardMarks, upgradeCardPatch, upgradeCardRest,
+  upgradeCardSource, upgradeCardView, voiceMoment, withUpgradeCardsHere, type BrowserUpgradeCardFacts, type LimitMoment, type UpgradeCardFacts,
 } from "./upgrade-card";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR, NOW = Date.UTC(2026, 11, 9, 12);
 const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 1, memoryMb: 2048, diskGb: 10, maxDiskGb: 10, computers: 1, computerHours: 10, voiceCharacters: 1, ...extra });
 const PLANS: CloudOfferPlan[] = [
   { tier: "starter", amount: 1500, allowances: sizes({}) },
-  { tier: "pro", amount: 4900, allowances: sizes({ cpus: 2, memoryMb: 4096, maxDiskGb: 100, computers: 2, computerHours: 50 }) },
-  { tier: "max", amount: 9900, allowances: sizes({ cpus: 4, memoryMb: 8192, maxDiskGb: 200, computers: 4, computerHours: 150 }) },
+  { tier: "pro", amount: 4900, allowances: sizes({ cpus: 2, memoryMb: 4096, maxDiskGb: 100, computers: 2, computerHours: 50, voiceCharacters: 60_000, claudeCreditUsdPerMonth: 49 }) },
+  { tier: "max", amount: 9900, allowances: sizes({ cpus: 4, memoryMb: 8192, maxDiskGb: 200, computers: 4, computerHours: 150, voiceCharacters: 180_000, claudeCreditUsdPerMonth: 99 }) },
 ];
 const usage = (extra: Partial<CloudUsage> = {}): CloudUsage => ({ tier: "starter", resetsAt: Date.UTC(2027, 0, 1),
-  meters: [{ kind: "computerHours", used: 10, max: 10, usedUp: true }, { kind: "storage", used: 9.3, max: 10 }],
+  meters: [{ kind: "computerHours", used: 10, max: 10, usedUp: true }, { kind: "storage", used: 9.3, max: 10 }, { kind: "voice", used: 29_000, max: 30_000 }],
   upgrades: [{ tier: "pro", amount: 4900 }, { tier: "max", amount: 9900 }], ...extra });
 const record = (hintsSeen: string[] = []): OnboardingStatus => ({ completedAt: "2026-09-01", version: 1, reelSeen: true, hintsSeen });
 type Row = Pick<Message, "id" | "role" | "kind" | "at" | "tool" | "automated">;
@@ -224,13 +224,13 @@ describe("how often", () => {
     expect(upgradeCardPatch(before, "memory", "s", NOW)).toEqual({ onboarding: { hintsSeen: ["met-chief", `upc-disk-s${NOW - DAY}`, `upc-memory-s${NOW}`] } });
     expect(upgradeCardPatch(record([`upc-memory-s${NOW - 1_000}`]), "memory", "s", NOW), "said a moment ago").toBeNull();
     expect(upgradeCardPatch(record(["met-chief"]), "memory", "x", NOW)?.onboarding.hintsSeen).toEqual(["met-chief", `upc-memory-x${NOW}`]);
-    let filled = record(Array.from({ length: 90 }, (_, index) => `other-${index}`));
+    let filled = record(Array.from({ length: 86 }, (_, index) => `other-${index}`));
     for (let round = 0; round < 60; round++) for (const kind of UPGRADE_CARD_KINDS) for (const mark of ["s", "x"] as const) {
       filled = record(upgradeCardPatch(filled, kind, mark, NOW + round * DAY)!.onboarding.hintsSeen);
     }
     expect(filled.hintsSeen, "sixty days of every card: never more than one of each").toHaveLength(100);
-    expect(upgradeCardMarks(filled)).toHaveLength(10);
-    for (const hint of filled.hintsSeen.slice(90)) { expect(hint).toMatch(UPGRADE_CARD_HINT); expect(hint.length, "a hint is at most 60 characters").toBeLessThanOrEqual(60); }
+    expect(upgradeCardMarks(filled)).toHaveLength(14);
+    for (const hint of filled.hintsSeen.slice(86)) { expect(hint).toMatch(UPGRADE_CARD_HINT); expect(hint.length, "a hint is at most 60 characters").toBeLessThanOrEqual(60); }
   });
 
   describe("in this page's own storage", () => {
@@ -264,7 +264,62 @@ describe("how often", () => {
   });
 });
 
-it("each kind's Upgrade carries its own source, one main lets through", () => {
+it("each kind's Upgrade carries a source that main lets through, its own where installed apps know it", () => {
   for (const kind of UPGRADE_CARD_KINDS) expect(UPGRADE_SOURCES, kind).toContain(upgradeCardSource(kind));
-  expect(new Set(UPGRADE_CARD_KINDS.map(upgradeCardSource)).size).toBe(UPGRADE_CARD_KINDS.length);
+  expect(UPGRADE_CARD_KINDS.map(upgradeCardSource)).toEqual(["upgrade_card_wait", "upgrade_card_memory", "upgrade_card_cpu", "upgrade_card_hours", "app_usage", "app_usage", "upgrade_card_disk"]);
+});
+
+describe("the plan's Claude credit and voice, running out", () => {
+  it("credit is the turn the Cloud's own Claude credit could not pay for, never a person's own Claude or ChatGPT limit", () => {
+    const at = (tool: Partial<NonNullable<Row["tool"]>>) => chatLimitMoment([said("m", NOW - 9_000), failed("f", NOW - 1_000, tool)], waiting)?.kind ?? null;
+    expect(at({ trialCredit: "used_up" })).toBe("credit");
+    for (const other of ["ended", "paused", "too_low"] as const) expect(at({ trialCredit: other }), other).toBeNull();
+    expect(at({ limitResetsAt: NOW + HOUR })).toBeNull();
+    expect(at({ setup: true })).toBeNull();
+  });
+
+  it("voice is the month's included voice from 90%, since a reply that would pass its end is refused, and rests until the next billing period", () => {
+    const voice = (used: number) => usage({ meters: [{ kind: "voice", used, max: 30_000 }] });
+    expect(voiceMoment(voice(26_000))).toBeNull();
+    const moment = voiceMoment(voice(29_700))!;
+    expect(moment.kind).toBe("voice");
+    expect(upgradeCardView(facts(moment, { usage: voice(29_700) }))).toMatchObject({ cause: "You've used 99% of this month's voice replies.", offer: "Pro includes about 60 minutes of voice replies a month." });
+    const seen = record([`upc-voice-s${NOW - 3 * DAY}`]);
+    expect(upgradeCardView(facts(moment, { usage: voice(30_000), record: seen }))).toBeNull();
+  });
+
+  it("credit names the next plan's monthly amount, and says nothing where that plan has no more of it, or only in its first month", () => {
+    const moment: LimitMoment = { kind: "credit", key: "f" };
+    expect(upgradeCardView(facts(moment))).toMatchObject({ cause: "Your included Claude credit is used up.", offer: "Pro includes $49 of Claude credit every month.", action: "Upgrade to Pro" });
+    const pro = (extra: Partial<CloudPlanAllowances>) => PLANS.map((plan) => plan.tier === "pro" ? { ...plan, allowances: { ...plan.allowances!, ...extra } } : plan);
+    expect(upgradeCardView(facts(moment, { plans: pro({ claudeCreditFirstMonthOnly: true }) }))).toBeNull();
+    expect(upgradeCardView(facts(moment, { plans: pro({ claudeCreditUsdPerMonth: undefined }) }))).toBeNull();
+    expect(upgradeCardView(facts(moment, { plans: [] }))).toBeNull();
+    expect(upgradeCardView(facts(moment, { trial: true }))).toBeNull();
+  });
+});
+
+describe("in a browser, where no app can read or change the plan", () => {
+  const moment: LimitMoment = { kind: "memory", key: "f" };
+  const seen = (extra: Partial<BrowserUpgradeCardFacts> = {}) => browserUpgradeCardView({ on: true, plan: "pro", moment, record: record(), trial: false, url: "https://plan.example.test/?upgrade=1", now: NOW, ...extra });
+
+  it("says what happened and opens the Plan page, on every plan that has a bigger one", () => {
+    for (const plan of ["starter", "personal", "pro"]) expect(seen({ plan }), plan).toMatchObject({ kind: "memory", cause: "This Cloud ran out of memory while this task was running.",
+      offer: "Consider upgrading your plan: a bigger one has more.", price: "", action: "Upgrade", url: "https://plan.example.test/?upgrade=1" });
+  });
+
+  it("is not shown on the top plan, a team's, an unknown one, in a trial, before the Admin said whether one runs, or for a limit this page has no numbers for", () => {
+    for (const plan of ["max", "team", "business", undefined]) expect(seen({ plan }), String(plan)).toBeNull();
+    expect(seen({ on: false })).toBeNull();
+    for (const trial of [true, undefined]) expect(seen({ trial }), String(trial)).toBeNull();
+    for (const kind of ["credit", "voice", "disk"] as const) expect(seen({ moment: { kind, key: "f" } }), kind).toBeNull();
+    expect(seen({ moment: { kind: "wait", key: "f", dueAt: NOW + 5_000 } })).toBeNull();
+  });
+
+  it("rests as it does in the app: once a day, and a week once hidden", () => {
+    expect(seen({ record: record([`upc-memory-s${NOW - HOUR}`]) })).toBeNull();
+    expect(seen({ record: record([`upc-memory-s${NOW - HOUR}`]), showing: "f" })).not.toBeNull();
+    expect(seen({ record: record([`upc-memory-x${NOW - 2 * DAY}`]), showing: "f" })).toBeNull();
+    expect(seen({ record: record([`upc-memory-s${NOW - 2 * DAY}`]) })).not.toBeNull();
+  });
 });

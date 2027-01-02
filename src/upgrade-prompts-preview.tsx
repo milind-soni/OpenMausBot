@@ -1,5 +1,5 @@
 // Dev-only gallery of the upgrade prompts, served at /upgrade-prompts-preview.html; not in the packaged app.
-// ?state=wait|memory|cpu|hours|disk|upgraded|declined|cloud|upgrade&layout=desktop|phone&skin=midnight|daylight&lang=de
+// ?state=wait|memory|cpu|hours|credit|voice|disk|browser|upgraded|declined|cloud|upgrade&layout=desktop|phone&skin=midnight|daylight&lang=de
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowUp, Bot, CalendarClock, ChevronLeft, Info, LayoutGrid, MessageSquare, Plus, Search, Settings, TriangleAlert } from "lucide-react";
@@ -10,7 +10,7 @@ import { UpgradeCardView } from "@/components/UpgradeCard";
 import { upgradePopupView } from "@/lib/cloud-popup";
 import { loadLocale, t } from "@/lib/i18n";
 import { SKIN_IDS, type SkinId } from "@/lib/skins";
-import { upgradeCardView, type UpgradeCardKind } from "@/lib/upgrade-card";
+import { browserUpgradeCardView, upgradeCardView, type UpgradeCardKind } from "@/lib/upgrade-card";
 import type { CloudOfferPlan, CloudPlanAllowances, CloudUsage } from "@/lib/usage-meter";
 import "./styles.css";
 
@@ -18,13 +18,13 @@ const NOW = Date.UTC(2026, 11, 9, 12);
 const sizes = (extra: Partial<CloudPlanAllowances>): CloudPlanAllowances => ({ cpus: 4, memoryMb: 2048, diskGb: 6, maxDiskGb: 30, computers: 15, computerHours: 100, voiceCharacters: 30_000, ...extra });
 // The public catalog as it stood when these pictures were taken; the app reads the Admin's own, whatever it says then.
 const PLANS: CloudOfferPlan[] = [
-  { tier: "starter", amount: 1500, allowances: sizes({}) },
-  { tier: "pro", amount: 4900, allowances: sizes({ cpus: 8, memoryMb: 4096, maxDiskGb: 100, computerHours: 300, voiceCharacters: 60_000 }) },
+  { tier: "starter", amount: 1500, allowances: sizes({ claudeCreditUsdPerMonth: 15 }) },
+  { tier: "pro", amount: 4900, allowances: sizes({ cpus: 8, memoryMb: 4096, maxDiskGb: 100, computerHours: 300, voiceCharacters: 60_000, claudeCreditUsdPerMonth: 49 }) },
   { tier: "max", amount: 9900, allowances: sizes({ cpus: 8, memoryMb: 8192, maxDiskGb: 200, computerHours: 800, voiceCharacters: 180_000 }) },
 ];
-const USAGE: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "computerHours", used: 100, max: 100, usedUp: true }, { kind: "storage", used: 27.9, max: 30 }],
+const USAGE: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "computerHours", used: 100, max: 100, usedUp: true }, { kind: "storage", used: 27.9, max: 30 }, { kind: "voice", used: 28_600, max: 30_000 }],
   upgrades: [{ tier: "pro", amount: 4900 }, { tier: "max", amount: 9900 }] };
-const KINDS: readonly string[] = ["wait", "memory", "cpu", "hours", "disk"];
+const KINDS: readonly string[] = ["wait", "memory", "cpu", "hours", "credit", "voice", "disk"];
 const noop = () => {};
 const IDLE = { busy: null, note: null, onUpgrade: noop };
 
@@ -32,13 +32,14 @@ function Card({ state }: { state: string }) {
   if (state === "upgraded") return <UpgradeCardView view={null} upgraded upgrade={{ ...IDLE, note: { tone: "good", text: t("usageMeter.done", { plan: "Pro" }) } }} onDismiss={noop} onDone={noop} />;
   const kind = (KINDS.includes(state) ? state : "memory") as UpgradeCardKind;
   const view = upgradeCardView({ on: true, ownCloud: true, usage: USAGE, plans: PLANS, moment: { kind, key: "preview" }, record: undefined, now: NOW });
+  if (state === "browser") return <UpgradeCardView view={browserUpgradeCardView({ on: true, plan: "starter", moment: { kind: "memory", key: "preview" }, record: undefined, trial: false, url: "#", now: NOW })} upgraded={false} upgrade={IDLE} onDismiss={noop} onDone={noop} />;
   const note = state === "declined" ? { tone: "bad" as const, text: t("usageMeter.err.paymentFailed"), fix: "plan" as const, openPlan: noop } : null;
   return <UpgradeCardView view={view} upgraded={false} upgrade={{ ...IDLE, note }} onDismiss={noop} onDone={noop} />;
 }
 
 const LAST_ROW: Record<string, [typeof Info, string]> = {
   wait: [Info, "server.memory.wait"], memory: [TriangleAlert, "chat.notice.memoryReclaimedTask"], declined: [TriangleAlert, "chat.notice.memoryReclaimedTask"],
-  cpu: [TriangleAlert, "chat.notice.cloudBusyStart"], hours: [TriangleAlert, "place.view.ccNoHours.line"],
+  cpu: [TriangleAlert, "chat.notice.cloudBusyStart"], hours: [TriangleAlert, "place.view.ccNoHours.line"], browser: [TriangleAlert, "chat.notice.memoryReclaimedTask"], credit: [Info, "upgradeCard.cause.credit"],
 };
 
 function Chat({ state, phone }: { state: string; phone: boolean }) {
