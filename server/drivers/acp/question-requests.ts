@@ -25,7 +25,7 @@ export function questionRequestFor(
 export function openQuestionRequest(
   msg: { id?: unknown; params?: unknown },
   request: AcpQuestionRequest,
-  turn: { asks: Map<string, QuestionFinish>; controlsHost: boolean; flushAssistantText: () => void },
+  turn: { asks: Map<string, QuestionFinish>; controlsHost: boolean; flushAssistantText: () => void; state?: { stopped: boolean; settled: boolean }; revoked?: () => boolean },
   send: (message: unknown) => void,
   emit: (event: RuntimeEvent) => void,
   base: () => Pick<RuntimeEvent, "eventId" | "provider" | "threadId" | "turnId" | "createdAt">,
@@ -35,9 +35,15 @@ export function openQuestionRequest(
     send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: `ask needs 1 to ${MAX_QUESTIONS} distinct questions with question text` } });
     return;
   }
+  const isRevoked = () => Boolean(turn.revoked?.() || turn.state?.stopped || turn.state?.settled);
   turn.flushAssistantText();
+  if (isRevoked()) {
+    send({ jsonrpc: "2.0", id: msg.id, result: request.cancelled });
+    return;
+  }
   const requestId = newId();
   const finish: QuestionFinish = (behavior, source = "user", message) => {
+    if (source === "user" && isRevoked()) return "unavailable";
     if (!turn.asks.delete(requestId)) return "unavailable";
     const reply = behavior === "answer" && source === "user" && typeof message === "string" && message.trim()
       ? parsed.answered(message)

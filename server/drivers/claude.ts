@@ -944,7 +944,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       let session!: Session;
       const askTools = new Map<string, string | undefined>();
       const asks = claudeAsks({
-        isActive: () => Boolean(sessions.get(threadId)?.turn && !sessions.get(threadId)?.turn?.stopRequested),
+        isActive: () => { const t = sessions.get(threadId)?.turn; return Boolean(t && !t.stopRequested && !t.settled); },
         onAsk: (ask) => {
           const eventTurnId = sessions.get(threadId)?.turn?.turnId ?? turnId;
           askTools.set(ask.id, typeof ask.tool === "string" ? ask.tool : undefined);
@@ -988,7 +988,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           askTools.delete(resolved.id);
         },
       });
-      const elicit = claudeElicitations((event) => emit({ ...base(threadId, session?.turn?.turnId ?? turnId), ...event }), () => child?.exitCode === null && child?.signalCode === null);
+      const elicit = claudeElicitations((event) => emit({ ...base(threadId, session?.turn?.turnId ?? turnId), ...event }), () => child?.exitCode === null && child?.signalCode === null, () => { const t = sessions.get(threadId)?.turn; return Boolean(t && !t.stopRequested && !t.settled); });
       const queryInput = new ClaudeInput();
       let child: ClaudeChild | undefined, spawnedAt = 0;
       let query: ClaudeQuery;
@@ -1097,7 +1097,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           clearTimeout(t.interruptTimer);
           t.interruptTimer = null;
         }
-        session.asks?.pause();
+        session.asks?.pause(); session.elicit.close();
         if (session.settingsPath) {
           if (removePrivateTempDir(session.settingsPath)) session.settingsPath = null;
         }
@@ -1700,13 +1700,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
         steer: async (threadId, text, images) => await launches.settled(threadId) ? steer(threadId, text, images) : "refused",
         interruptTurn: async (threadId, turnId) => { if (!turnId) launches.stop(threadId); active.get(threadId)?.stop(); }, // a turn whose id is known has its process
         respondToRequest: async (threadId, requestId, decision) => {
-          const elicited = sessions.get(threadId)?.elicit.answer(requestId, decision.behavior, decision.message);
+          const session = sessions.get(threadId);
+          if (session?.turn?.stopRequested || session?.turn?.settled) return "unavailable";
+          const elicited = session?.elicit.answer(requestId, decision.behavior, decision.message);
           if (elicited) return elicited === "declined" || decision.behavior === "deny" ? "rejected" : decision.behavior === "allow" ? "allowed-once" : "answered";
-          const asks = sessions.get(threadId)?.asks ?? active.get(threadId)?.asks;
-          if (!asks) return "unavailable";
-          const behavior = decision.behavior === "answer" ? "answer" : decision.behavior;
-          if (!asks.answer(requestId, behavior, decision.message, decision.always)) return "unavailable";
-          return behavior === "allow" ? "allowed-once" : behavior === "answer" ? "answered" : "rejected";
+          const asks = session?.asks ?? active.get(threadId)?.asks;
+          if (!asks?.answer(requestId, decision.behavior, decision.message, decision.always)) return "unavailable";
+          return decision.behavior === "allow" ? "allowed-once" : decision.behavior === "answer" ? "answered" : "rejected";
         },
         hasSession: (threadId) => active.has(threadId),
         enginePid: (threadId) => (active.has(threadId) ? sessions.get(threadId)?.child.pid : undefined),

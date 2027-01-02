@@ -126,8 +126,9 @@ describe("harness HTTP API", () => {
       writeFileSync(isolatedFinishGate, "finish");
       await expect.poll(async () => (await isolatedApi("GET", "/api/bots?messages=0")).body.bots
         .find((candidate: { id: string }) => candidate.id === bot.id)?.busy, { timeout: 5_000 }).toBe(false);
-      // The turn ended with the question open: Claude gets it back with no answer filled in, never one made up.
-      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
+      // The turn ended with the question open: Claude gets a deny reply with no answer filled in, never one made up.
+      await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "deny", message: "OpenMausBot: the turn is ending — wrap up." });
+      expect(providerReply?.updatedInput).toBeUndefined();
       const settled = (await isolatedApi("GET", `/api/threads/${bot.threadId}/messages`)).body.messages
         .find((message: { id: string }) => message.id === cardId)?.card;
       expect(settled).toMatchObject({ requestType: "question", requestId });

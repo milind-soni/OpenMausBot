@@ -321,15 +321,20 @@ const startedThreadId = () => {
   if (process.env.FAKE_CODEX_THREAD_IDS === "distinct") nativeThreadId = `codex-thread-${process.pid}-${threadsStarted}`;
   return nativeThreadId;
 };
-const notify = (method: string, params: any) => out({
-  jsonrpc: "2.0", method,
-  params: {
-    threadId: nativeThreadId,
-    ...(method.startsWith("turn/") ? {} : { turnId: nativeTurnId }),
-    ...params,
-    ...(params.turn ? { turn: { id: nativeTurnId, ...params.turn } } : {}),
-  },
-});
+const notify = (method: string, params: any) => {
+  if (method === "turn/completed" && process.env.FAKE_CODEX_TERMINAL_LOG) {
+    appendFileSync(process.env.FAKE_CODEX_TERMINAL_LOG, JSON.stringify({ method, status: params.turn.status }) + "\n");
+  }
+  return out({
+    jsonrpc: "2.0", method,
+    params: {
+      threadId: nativeThreadId,
+      ...(method.startsWith("turn/") ? {} : { turnId: nativeTurnId }),
+      ...params,
+      ...(params.turn ? { turn: { id: nativeTurnId, ...params.turn } } : {}),
+    },
+  });
+};
 
 // The response and restored usage notification may share one stdout chunk; force that ordering.
 const resolvedSandbox = (params: Record<string, unknown>) => {
@@ -632,9 +637,11 @@ const playRoomPlanTurn = (msg: any, planPath: string) => {
 };
 
 let buf = "";
+let pendingInterruptId: unknown = null;
+let pendingCancelRequestId: number | null = null;
+let turnInterrupted = false;
 process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buf += chunk;
+const drainStdin = () => {
   let nl;
   while ((nl = buf.indexOf("\n")) !== -1) {
     const line = buf.slice(0, nl);
@@ -647,9 +654,28 @@ process.stdin.on("data", (chunk) => {
       continue;
     }
 
+    if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingCancelRequestId) {
+      pendingCancelRequestId = null;
+      if (process.env.FAKE_CODEX_DECISION_LOG) {
+        appendFileSync(process.env.FAKE_CODEX_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+      }
+      if (pendingInterruptId !== null) {
+        const replyId = pendingInterruptId;
+        pendingInterruptId = null;
+        out({ jsonrpc: "2.0", id: replyId, result: {} });
+        notify("turn/completed", { turn: { status: "interrupted" } });
+      }
+      continue;
+    }
+
     if ((msg.id === 100 || msg.id === 101) && (msg.result !== undefined || msg.error !== undefined)) {
+      if (process.env.FAKE_CODEX_DECISION_LOG) {
+        appendFileSync(process.env.FAKE_CODEX_DECISION_LOG, `${JSON.stringify({ id: msg.id, result: msg.result, error: msg.error })}\n`);
+      }
       decision = msg.result ?? { error: msg.error };
-      if ((mode === "question" || mode === "multi-question" || mode === "empty-question") && process.env.FAKE_CODEX_ASK_HOLD === "1") {
+      if (turnInterrupted || mode === "late-request") {
+        dump();
+      } else if ((mode === "question" || mode === "multi-question" || mode === "empty-question") && process.env.FAKE_CODEX_ASK_HOLD === "1") {
         // Completing the turn would start the driver's child-reap timers, which freeze on a fake clock.
         dump();
       } else {
@@ -883,6 +909,14 @@ process.stdin.on("data", (chunk) => {
       case "turn/interrupt":
         dump();
         streamTurn += 1;
+        turnInterrupted = true;
+        if (process.env.FAKE_CODEX_REQUEST_ON_INTERRUPT && pendingCancelRequestId === null) {
+          const req = JSON.parse(process.env.FAKE_CODEX_REQUEST_ON_INTERRUPT);
+          pendingInterruptId = msg.id;
+          pendingCancelRequestId = 102;
+          out({ jsonrpc: "2.0", id: pendingCancelRequestId, method: req.method, params: req.params ?? {} });
+          break;
+        }
         if (process.env.FAKE_CODEX_INTERRUPT_SILENT) break;
         out({ jsonrpc: "2.0", id: msg.id, result: {} });
         if (compactingTurn && msg.params?.turnId === compactingTurn) {
@@ -955,6 +989,7 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       case "turn/start": {
+        turnInterrupted = false;
         if (process.env.FAKE_CODEX_MCP_READY_MS) mcpReadyAtTurnStart = mcpPending.length === 0;
         nativeTurnId = `turn-${++turnsStarted}`;
         dump();
@@ -1399,6 +1434,15 @@ process.stdin.on("data", (chunk) => {
       default:
         if (msg.id !== undefined) out({ jsonrpc: "2.0", id: msg.id, result: {} });
     }
+  }
+};
+process.stdin.on("data", (chunk) => {
+  buf += chunk;
+  process.stdout.cork();
+  try {
+    drainStdin();
+  } finally {
+    process.stdout.uncork();
   }
 });
 

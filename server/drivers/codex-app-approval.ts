@@ -113,3 +113,14 @@ export function additionalPermissionSummary(permissions: unknown, reason: unknow
   const prefix = typeof reason === "string" && reason.trim() ? `${reason.trim()} — ` : "";
   return `${prefix}Requested permissions: ${exact}`;
 }
+
+/** Typed decline or empty reply for any Codex server request arriving after the turn has stopped or settled. */
+export function codexStoppedServerReply(msg: { id?: unknown; method?: unknown }): Record<string, unknown> {
+  const method = typeof msg.method === "string" ? msg.method : "";
+  if (method === "mcpServer/elicitation/request") return { jsonrpc: "2.0", id: msg.id, result: { action: "decline" } };
+  if (method === "item/permissions/requestApproval") return { jsonrpc: "2.0", id: msg.id, result: { permissions: {}, scope: "turn" } };
+  if (method === "execCommandApproval" || method === "applyPatchApproval") return { jsonrpc: "2.0", id: msg.id, result: { decision: "abort" } };
+  if (method === "item/commandExecution/requestApproval" || method === "item/fileChange/requestApproval") return { jsonrpc: "2.0", id: msg.id, result: { decision: "decline" } };
+  if (method === "item/tool/requestUserInput") return { jsonrpc: "2.0", id: msg.id, result: { answers: {} } };
+  return { jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Unsupported server request: ${method}` } };
+}

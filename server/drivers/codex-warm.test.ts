@@ -121,6 +121,31 @@ describe("a Codex app-server's replies", () => {
     connection.read('"result":"c"}\n');
     expect(got).toEqual(["b", "c"]);
   });
+
+  it("flushes batched writes in one stdin write and restores unbatched writes after an error", () => {
+    const child = idleChild();
+    const writes: string[] = [];
+    vi.spyOn(child.stdin, "write").mockImplementation(((chunk: unknown) => {
+      writes.push(String(chunk));
+      return true;
+    }) as typeof child.stdin.write);
+    const connection = new CodexConnection(child);
+
+    const result = connection.batch(() => {
+      connection.write({ method: "turn/interrupt" });
+      connection.write({ id: 100, result: { decision: "abort" } });
+      return "batched";
+    });
+    expect(result).toBe("batched");
+    expect(writes).toEqual(['{"method":"turn/interrupt"}\n{"id":100,"result":{"decision":"abort"}}\n']);
+
+    expect(() => connection.batch(() => {
+      connection.write({ id: 1 });
+      throw new Error("boom");
+    })).toThrow("boom");
+    connection.write({ id: 2 });
+    expect(writes.slice(1)).toEqual(['{"id":1}\n', '{"id":2}\n']);
+  });
 });
 
 describe("kept Codex app-servers", () => {
@@ -217,8 +242,11 @@ describe("kept Codex app-servers", () => {
     kept.connection.write({ jsonrpc: "2.0", method: "thread/tokenUsage/updated", params: { threadId: "helper-thread", tokenUsage: { total: { inputTokens: 900, outputTokens: 900 } } } });
     kept.connection.write({ jsonrpc: "2.0", method: "thread/tokenUsage/updated", params: { threadId: "native-1", tokenUsage: { total: { inputTokens: 14, outputTokens: 6, cachedInputTokens: 8 } } } });
     kept.connection.write({ jsonrpc: "2.0", id: 100, method: "execCommandApproval", params: { command: "rm -rf scratch" } });
-    await expect.poll(() => replies.find((reply) => reply.id === 100 && reply.error)).toMatchObject({ error: { code: -32601 } });
-    expect(replies.some((reply) => reply.id === 100 && reply.result !== undefined)).toBe(false);
+    kept.connection.write({ jsonrpc: "2.0", id: 101, method: "unknown/request" });
+    await expect.poll(() => replies.filter((reply) => (reply.id === 100 || reply.id === 101) && !reply.method)).toEqual([
+      { jsonrpc: "2.0", id: 100, result: { decision: "abort" } },
+      { jsonrpc: "2.0", id: 101, error: expect.objectContaining({ code: -32601 }) },
+    ]);
     expect(kept.connection.usageTotal).toEqual({ input: 14, output: 6, cachedInput: 8 });
     await warm.closeAll("test");
     expect(kept.connection.alive).toBe(false);

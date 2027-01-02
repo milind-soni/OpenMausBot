@@ -97,7 +97,8 @@ it("keeps live room questions fenced but allows task changes after their turn se
 
     writeFileSync(finishGate, "finish");
     await expect.poll(async () => (await roomState()).working, { timeout: 5_000 }).toBe(false);
-    await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "allow", updatedInput: { answers: {} } });
+    await expect.poll(() => providerReply, { timeout: 5_000 }).toMatchObject({ behavior: "deny", message: "OpenMausBot: the turn is ending — wrap up." });
+    expect(providerReply).not.toHaveProperty("updatedInput");
     expect(await question()).toMatchObject({ requestType: "question", requestId });
     expect((await question())!.answered).toBeUndefined();
     expect((await question())!.dismissed).toBeUndefined();

@@ -3,6 +3,7 @@ import type { AcpAskFinish } from "./turn-state.ts";
 export interface AcpTurnOwner {
   stop(): void;
   interrupt(): void;
+  stopped?(): boolean;
   turnId: string;
   asks: Map<string, AcpAskFinish>;
 }

@@ -114,7 +114,9 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     const acp = host.link(threadId, cwd); const toolCalls = new Map<string, Record<string, any>>();
     const send = (obj: unknown) => acp.send(obj); const nodeVersion = support.minNodeVersion ? readNodeVersion(env) : undefined;
 
+    const isRevoked = (current: AcpTurn) => current.state.stopped || current.state.settled || session.closing;
     const handleServerRequest = (msg: any, current: AcpTurn) => {
+      if (isRevoked(current)) return refuse(msg, send);
       current.state.startupActivity = true; if (current.state.promptSent) current.acknowledge();
       if (msg.method === "fs/read_text_file" || msg.method === "fs/write_text_file") {
         void answerClientFileRequest(msg, { send, cwd, enabled: support.clientFileSystem, readRoots: () => support.clientReadRoots?.(current.turn, { instanceId, sessionId: acp.sessionId }) });
@@ -128,6 +130,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       }
       const params = support.permissionRequest ? support.permissionRequest(msg.params ?? {}, toolCalls) : msg.params ?? {};
       current.flushAssistantText();
+      if (isRevoked(current)) return refuse(msg, send);
       const options: Array<{ optionId?: string; kind?: string; name?: string }> = Array.isArray(params.options) ? params.options : [];
       const optionFor = (want: "allow" | "reject") =>
         options.find((o) => o.kind === `${want}_once` && typeof o.optionId === "string")?.optionId
@@ -179,6 +182,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
         message?: string,
         always?: boolean,
       ): RequestOutcome => {
+        if (source === "user" && isRevoked(current)) return "unavailable";
         if (!current.asks.delete(requestId)) return "unavailable";
         clearTimeout(timer);
         const want = behavior === "allow" ? "allow" : "reject";
@@ -373,7 +377,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     acp.inbound = {
       request: (msg) => {
         const current = session.current;
-        if (!current) refuse(msg, send);
+        if (!current || isRevoked(current)) refuse(msg, send);
         else handleServerRequest(msg, current);
       },
       notification: handleNotification,
