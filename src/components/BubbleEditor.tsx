@@ -1,33 +1,42 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cn } from "@/lib/cn";
+import { keepMessageEdit, keptMessageEdit } from "@/lib/kept-drafts";
 import { t } from "@/lib/i18n";
 import { useAdvancedMode } from "@/lib/interface-mode";
 import { sendsMessage, useSendKey } from "@/lib/send-key";
 import { useTeamShell } from "@/lib/team-shell";
 import type { userBubbleStyle } from "@/lib/user-bubble-tone";
+import { holdsCredential } from "../../shared/redact";
 import { returnFocusToComposer } from "./AskCard";
 import { SIMPLE_BUBBLE_MAX, SIMPLE_USER_BUBBLE } from "./chat-bubble";
 
-/** Edits one of your sent messages in place, in the bubble's own shape; the send key resubmits and Escape cancels. */
+/** Edits one of your sent messages in place, in the bubble's own shape; the send key resubmits and Escape cancels. An
+ * edit left for another chat is there again, without taking the focus. */
 export function BubbleEditor({
+  threadId,
+  messageId,
   initial,
   onCancel,
   onSubmit,
   bubbleStyle,
 }: {
+  threadId: string;
+  messageId: string;
   initial: string;
   onCancel: () => void;
   onSubmit: (text: string) => void;
   bubbleStyle?: ReturnType<typeof userBubbleStyle>;
 }) {
   const simple = !useAdvancedMode(), shell = useTeamShell();
-  const [draft, setDraft] = useState(initial);
+  const [kept] = useState(() => { const edit = keptMessageEdit(threadId); return edit?.messageId === messageId ? edit.text : undefined; });
+  const [draft, setDraft] = useState(kept ?? initial);
+  useEffect(() => keepMessageEdit(threadId, draft !== initial && !holdsCredential(draft) ? { messageId, text: draft } : undefined), [threadId, messageId, draft, initial]);
   const sendKey = useSendKey();
   const ref = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || kept !== undefined) return;
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
   }, []);

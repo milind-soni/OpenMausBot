@@ -371,6 +371,13 @@ describe("the Gmail draft card", () => {
       expect(buttonNamed("Open my unsaved version")).toBeUndefined();
     });
 
+    it("is not offered when the draft says the same by now", async () => {
+      await edit(); await leave(); await shown(rewritten);
+      expect(buttonNamed("Open my unsaved version")).toBeDefined();
+      await shown({ ...draft, emailDraft: { ...draft.emailDraft!, body: "My own words." } });
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+    });
+
     it("is offered no longer once a fresh edit is saved", async () => {
       await edit(); await leave(); await shown(rewritten);
       await click("Edit"); await write("A fresh edit."); await click("Save");

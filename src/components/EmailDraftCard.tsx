@@ -199,7 +199,7 @@ export function EmailDraftCard({ threadId, message, viewOnly }: { threadId?: str
           {!card.sentAt && <div className="flex flex-wrap gap-2">
             {live && !card.html && <button type="button" aria-disabled={saving || undefined} aria-busy={running === "send" || undefined} onClick={() => { if (!saving) send(); }} className={`${button} ui-button-primary aria-disabled:cursor-not-allowed aria-disabled:opacity-50`}>{t(running === "send" ? "chat.emailDraft.sending" : "chat.send")}</button>}
             {live && !card.html && <button type="button" disabled={saving} onClick={() => setEditing({ fields: fieldsOf(card), base: baseOf(card) })} className={button}>{t("chat.emailDraft.edit")}</button>}
-            {live && !card.html && older && <button type="button" disabled={saving} onClick={() => { setEditing({ fields: older.fields, base: baseOf(card) }); setOlder(null); setError(null); }} className={button}>{t("chat.unsavedVersion")}</button>}
+            {live && !card.html && older && !same(editOf(older.fields), baseOf(card)) && <button type="button" disabled={saving} onClick={() => { setEditing({ fields: older.fields, base: baseOf(card) }); setOlder(null); setError(null); }} className={button}>{t("chat.unsavedVersion")}</button>}
             <button type="button" onClick={() => void openExternalLink(card.url ?? GMAIL_DRAFTS)} className={button}>{t("chat.emailDraft.openInGmail")}</button>
           </div>}
         </>
