@@ -88,6 +88,42 @@ describe("shared/skill-md YAML frontmatter parsing", () => {
     expect(parsed.description).toBe("Intro line continues here.\n  - item one\n  - item two");
   });
 
+  describe("descriptions wrapped without a block scalar", () => {
+    const descriptionOf = (...lines: string[]) => {
+      const parsed = parseSkillMd(["---", "name: pdf-forms", ...lines, "license: MIT", "---", "# PDF"].join("\n"));
+      if ("error" in parsed) throw new Error(parsed.error);
+      expect(parsed.license).toBe("MIT");
+      return parsed.description;
+    };
+    const whole = "Use when the user wants a PDF form filled in.";
+
+    it.each([
+      ["plain", ["description: Use when the user wants", "  a PDF form filled in."]],
+      ["plain, starting on the next line", ["description:", "  Use when the user wants", "  a PDF form filled in."]],
+      ["double-quoted", ['description: "Use when the user wants', '  a PDF form filled in."']],
+      ["single-quoted", ["description: 'Use when the user wants", "  a PDF form filled in.'"]],
+      ["double-quoted, starting on the next line", ["description:", '  "Use when the user wants', '  a PDF form filled in."']],
+      ["plain, with a comment after it", ["description: Use when the user wants", "  a PDF form filled in. # wrapped by a formatter", "  # a note"]],
+    ])("reads the whole text: %s", (_style, lines) => {
+      expect(descriptionOf(...lines)).toBe(whole);
+    });
+
+    it("reads a blank line as a line break, and keeps a colon or a quoted # in the text", () => {
+      expect(descriptionOf("description: Fills in forms.", "", "  Triggers: PDF, form")).toBe("Fills in forms.\nTriggers: PDF, form");
+      expect(descriptionOf('description: "Fills in', '  form #12"')).toBe("Fills in form #12");
+    });
+
+    it("ends the text at its closing quote or comment", () => {
+      expect(descriptionOf('description: "Fills in forms."', "  # a note")).toBe("Fills in forms.");
+      expect(descriptionOf("description: Fills in forms. # a note", "  # another")).toBe("Fills in forms.");
+    });
+
+    it("does not read a nested list or mapping as text", () => {
+      const fields = readSkillFrontmatter("---\nname: pdf-forms\nallowed-tools:\n  - Read\n  - Write\nhooks:\n  Stop: run\ndescription: Fills in forms.\n---\n")?.fields;
+      expect(fields).toEqual({ name: "pdf-forms", "allowed-tools": "", hooks: "", description: "Fills in forms." });
+    });
+  });
+
   it("rejects block scalar indicators with no indented body instead of accepting '>' or '|'", () => {
     for (const indicator of [">", ">-", ">+", "|", "|-", "|+"]) {
       const raw = [

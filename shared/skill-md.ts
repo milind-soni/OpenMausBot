@@ -232,7 +232,39 @@ function readBlockScalar(
   return { value: `${text}\n`, nextIndex: cursor };
 }
 
-/** Top-level `key: value` fields (including YAML block scalars) plus shallow 1-level `metadata:` scalars; null without a frontmatter block. */
+const INDENTED_TEXT = /^[ \t]+\S/;
+/** An indented line that starts a YAML list or mapping under its key, not the key's own text. */
+const NESTED_COLLECTION = /^(?:[-?](?:\s|$)|[^"'].*?:(?:\s|$))/;
+
+/** A plain or quoted scalar that may wrap onto indented lines: a line break folds to a space, blank lines to line breaks. */
+function readFlowScalar(lines: readonly string[], startIndex: number, first: string): { value: string; nextIndex: number } {
+  const oneLine = { value: unquoteScalar(first), nextIndex: startIndex };
+  let text = first.trim();
+  if (text.startsWith("#")) text = "";
+  // A closing quote or an inline comment ends the scalar on its own line.
+  if (text && oneLine.value !== text) return oneLine;
+
+  let nextIndex = startIndex;
+  let blankRun = 0;
+  for (let cursor = startIndex + 1; cursor < lines.length; cursor += 1) {
+    const line = lines[cursor]!.trim();
+    if (!line) {
+      blankRun += 1;
+      continue;
+    }
+    if (!INDENTED_TEXT.test(lines[cursor]!)) break;
+    const quoted = /^["']/.test(text);
+    if (!quoted && line.startsWith("#")) break;
+    if (!text && NESTED_COLLECTION.test(line)) break;
+    text += !text ? line : blankRun ? "\n".repeat(blankRun) + line : ` ${line}`;
+    blankRun = 0;
+    nextIndex = cursor;
+    if (!quoted && /[ \t]#/.test(line)) break;
+  }
+  return nextIndex === startIndex ? oneLine : { value: unquoteScalar(text), nextIndex };
+}
+
+/** Top-level `key: value` fields (including wrapped scalars and YAML block scalars) plus shallow 1-level `metadata:` scalars; null without a frontmatter block. */
 export function readSkillFrontmatter(raw: string): { fields: Record<string, string>; metadata?: Record<string, string>; body: string } | null {
   // A byte order mark (Notepad, PowerShell) would hide the opening ---.
   if (raw.charCodeAt(0) === 0xfeff) raw = raw.slice(1);
@@ -290,7 +322,13 @@ export function readSkillFrontmatter(raw: string): { fields: Record<string, stri
       continue;
     }
 
-    fields[key] = unquoteScalar(rest, !strictScalar);
+    if (strictScalar) {
+      fields[key] = unquoteScalar(rest, false);
+      continue;
+    }
+    const parsed = readFlowScalar(lines, i, rest);
+    fields[key] = parsed.value;
+    i = parsed.nextIndex;
   }
   return { fields, metadata, body: match[2] ?? "" };
 }
