@@ -4,8 +4,8 @@
 // My Cloud takes a file in parts (POST, owner's session only), resumable from the bytes it holds, and never writes over
 // a file it has: a file there that is not the one the move put there is a conflict, and the sender keeps both.
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, type Stats } from "node:fs";
-import { link, lstat, mkdir, open, readdir, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { constants, createReadStream, type Stats } from "node:fs";
+import { copyFile, link, lstat, mkdir, open, readdir, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { statfsSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { dirname, join } from "node:path";
@@ -222,16 +222,39 @@ async function setAside(dataDir: string, path: string, hold: string): Promise<{ 
   return null;
 }
 
+async function restoreHeld(held: string, target: string): Promise<void> {
+  try {
+    await link(held, target);
+  } catch {
+    if (!(await lstat(held).catch(() => null))?.isFile()) return;
+    try { await copyFile(held, target, constants.COPYFILE_EXCL); } catch { return; }
+  }
+  await unlink(held).catch(() => {});
+}
+
+export async function moveKnownFile(dataDir: string, from: string, to: string, sha256: string): Promise<boolean> {
+  const place = `${SET_ASIDE_DIR}/${randomUUID()}.held`, held = join(dataDir, place);
+  if (!(await realFolders(dataDir, place))) return false;
+  try { await rename(from, held); } catch { return false; }
+  if ((await lstat(held).catch(() => null))?.isFile() && await sha256Of(held) === sha256) {
+    try {
+      await link(held, to);
+      await unlink(held).catch(() => {});
+      return true;
+    } catch {}
+  }
+  await restoreHeld(held, from);
+  return false;
+}
+
 /** Gives the file at `was` the spelling its name has where the bot comes from, so a folder renamed there only in case stays
  * one folder on a disk that tells the two apart. Only the very file the sender knows (`sha256`), and never over another:
  * false, and both names stay as they are. A folder it leaves empty goes. */
 async function respell(dataDir: string, botId: string, { path, was, sha256 }: z.infer<typeof renameSchema>): Promise<boolean> {
   const from = await unlinked(dataDir, was), to = join(dataDir, path);
   if (!from || await lstat(to).catch(() => null)) return false;
-  if (!(await lstat(from)).isFile() || await sha256Of(from) !== sha256 || !(await realFolders(dataDir, path))) return false;
-  // A link, unlike a rename, never takes the place of a file that came there in this moment.
-  try { await link(from, to); } catch { return false; }
-  await unlink(from);
+  if (!(await lstat(from).catch(() => null))?.isFile() || !(await realFolders(dataDir, path))) return false;
+  if (!(await moveKnownFile(dataDir, from, to, sha256))) return false;
   recordRenamed(dataDir, botId, was, path);
   const own = was.startsWith("workspaces/") ? 2 : 3;
   for (let folder = dirname(was); folder.split("/").length > own; folder = dirname(folder)) {
@@ -302,8 +325,7 @@ async function takePart(deps: MoveFilesDeps, req: IncomingMessage, query: z.infe
     if (!kept) return { status: 409, body: { conflict: true } };
     try { await link(partial, target); }
     catch (error) {
-      // As on a disk without hard links. The place is never left empty; a file that took it in this moment stays.
-      if (!(await lstat(target).catch(() => null))) await rename(kept.aside, target);
+      await restoreHeld(kept.aside, target);
       throw error;
     }
     // An earlier pass's own file is not kept once a newer one arrives, unless it was changed in that moment.

@@ -1,8 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
-import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts";
-import { parseApprovalPolicy } from "../../shared/approval-policy.ts";
+import { approvalModeFor, isApprovalMode, type ApprovalMode } from "../../shared/approval-mode.ts"; import { parseApprovalPolicy } from "../../shared/approval-policy.ts";
 import { normalizeConnectorScopes, widensConnectorScopes } from "../../shared/connector-scopes.ts";
 import { allowsImageInput } from "../../shared/image-input.ts";
 import { isBotLiveVoice } from "../../shared/live-call.ts";
@@ -377,7 +376,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       // The bot's own Live call voice; "" or null: the app's voice again.
       if (body.liveVoice !== undefined) {
-        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live or Gemini Live voice, or empty" });
+        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live, Gemini Live or Codex voice, or empty" });
         patch.liveVoice = body.liveVoice || undefined;
       }
       if (body.liveOverride !== undefined) {
@@ -390,6 +389,26 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.xResearch !== undefined) {
         if (typeof body.xResearch !== "boolean") return json(res, 400, { error: "xResearch must be true or false" });
         patch.xResearch = body.xResearch;
+      }
+      if (body.taskRouting !== undefined) {
+        if (typeof body.taskRouting !== "boolean") return json(res, 400, { error: "taskRouting must be true or false" });
+        patch.taskRouting = body.taskRouting || undefined;
+      }
+      if (body.taskRoutingTiers !== undefined) {
+        if (body.taskRoutingTiers === null) patch.taskRoutingTiers = undefined;
+        else if (!body.taskRoutingTiers || typeof body.taskRoutingTiers !== "object" || Array.isArray(body.taskRoutingTiers)) return json(res, 400, { error: "taskRoutingTiers must be an object of free, daily and advanced models" });
+        else {
+          const tiers: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection } = {};
+          for (const name of ["free", "daily", "advanced"] as const) {
+            const raw = (body.taskRoutingTiers as Record<string, unknown>)[name];
+            if (raw === undefined || raw === null) continue;
+            const checked = checkedModelSelection(raw);
+            if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+            if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });
+            tiers[name] = checked.selection;
+          }
+          patch.taskRoutingTiers = Object.keys(tiers).length ? tiers : undefined;
+        }
       }
       // Lets the bot write the Team Cloud's shared folder from every chat, members' private ones too: an admin decision.
       if (body.teamFilesEdit !== undefined) {
@@ -664,12 +683,17 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         // Older paired apps read autoApprove as exactly Auto.
         patch.autoApprove = requestedApprovalMode === "auto";
       }
-      if (Object.hasOwn(body, "approvalPolicy")) {
-        const parsed = parseApprovalPolicy(body.approvalPolicy);
-        if (!parsed.ok) return json(res, 400, { error: parsed.error });
-        patch.approvalPolicy = parsed.policy;
-      }
+      if (Object.hasOwn(body, "approvalPolicy")) { const parsed = parseApprovalPolicy(body.approvalPolicy); if (!parsed.ok) return json(res, 400, { error: parsed.error }); patch.approvalPolicy = parsed.policy; }
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
+      if (targetSelection && patch.taskRoutingTiers) {
+        const from = registry.get(targetSelection.instanceId);
+        for (const tier of Object.values(patch.taskRoutingTiers)) {
+          const to = registry.get(tier.instanceId);
+          if (!from || !to || to.enabled === false || recoveryCapabilityError({ driverKind: from.driverKind, capabilities: from.adapter.capabilities }, { driverKind: to.driverKind, capabilities: to.adapter.capabilities }) ||
+            !supportsApprovalMode(tier, requestedApprovalMode) || engineSwitchNeedsAsk(requestedApprovalMode, targetSelection, tier))
+            return json(res, 400, { error: "Choose a task routing model that supports this bot's workspace, tools and approval mode." });
+        }
+      }
       if (normalizedSelection && movedTask) {
         const mode = approvalModeFor(movedTask);
         if (mode === "custom" &&

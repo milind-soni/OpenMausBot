@@ -302,6 +302,9 @@ export const USER_ERROR = {
   "serverError.department.membershipChanged": "Department membership changed. Reopen the dialog and try again.",
   "serverError.mcp.addressAsText": "Send the MCP server address as text.",
   "serverError.mcp.addressChanged": "The MCP server address changed. Reload the server and try again.",
+  "serverError.attachment.mediaExpired": "This media link has expired. Open the link in the message again.",
+  "serverError.attachment.mediaUnsupported": "This file type cannot be opened as media.",
+  "serverError.attachment.mediaChanged": "The linked file changed. Open the link in the message again.",
   "serverError.attachment.alreadyInMessage": "This file is already in a message, so it stays.",
   "serverError.attachment.storageFull": "attachments storage is full ({limit} limit)",
   "serverError.attachment.storageFullClear":

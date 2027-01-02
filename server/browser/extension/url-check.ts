@@ -7,9 +7,10 @@ const PRIVATE_SUFFIXES = [".localhost", ".local", ".lan", ".internal", ".intrane
 
 /** An IPv4 address (dotted, as the URL parser writes every IPv4 form) a public site never has. */
 function privateIpv4(octets: readonly number[]): boolean {
-  const [a = 0, b = 0] = octets;
-  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+  const [a = 0, b = 0, c = 0, d = 0] = octets;
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 100 && b === 100 && c === 100 && d === 200)
+    || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0)
+    || (a === 198 && (b === 18 || b === 19)) || a >= 224;
 }
 
 /** The eight 16-bit groups of an IPv6 address the URL parser wrote (compressed, maybe with an IPv4 tail), or null. */
@@ -26,13 +27,16 @@ function ipv6Groups(host: string): number[] | null {
   return groups.length === 8 && groups.every((group) => Number.isInteger(group) && group >= 0 && group <= 0xffff) ? groups : null;
 }
 
-/** An IPv6 address a public site never has: unspecified and loopback, IPv4-compatible and IPv4-mapped (any IPv4 inside),
- * NAT64 (64:ff9b::/96), unique-local (fc00::/7), link-local (fe80::/10), site-local (fec0::/10) and multicast (ff00::/8). */
+/** An IPv6 address a public site never has: unspecified and loopback, IPv4-compatible, IPv4-mapped and IPv4-translated
+ * (any IPv4 inside), NAT64 (64:ff9b::/96, 64:ff9b:1::/48), Teredo (2001::/32), 6to4 (2002::/16), unique-local (fc00::/7),
+ * link-local (fe80::/10), site-local (fec0::/10) and multicast (ff00::/8). */
 function privateIpv6(groups: readonly number[]): boolean {
-  const [g0 = 0, g1 = 0, , , , g5 = 0] = groups;
+  const [g0 = 0, g1 = 0, g2 = 0, , g4 = 0, g5 = 0] = groups;
   const zeroTo = (n: number) => groups.slice(0, n).every((group) => group === 0);
   if (zeroTo(5) && (g5 === 0 || g5 === 0xffff)) return true;
-  if (g0 === 0x64 && g1 === 0xff9b && groups.slice(2, 6).every((group) => group === 0)) return true;
+  if (zeroTo(4) && g4 === 0xffff && g5 === 0) return true;
+  if (g0 === 0x64 && g1 === 0xff9b && (g2 === 1 || groups.slice(2, 6).every((group) => group === 0))) return true;
+  if ((g0 === 0x2001 && g1 === 0) || g0 === 0x2002) return true;
   return (g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0 || (g0 & 0xff00) === 0xff00;
 }
 

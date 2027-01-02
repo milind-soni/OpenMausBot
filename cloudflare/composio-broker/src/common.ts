@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { SIGN_IN_SCHEMES } from "../../../shared/connector-accounts";
+
 export interface InstallationRow {
   id: string;
   composio_user_id: string;
@@ -64,6 +66,11 @@ export async function eventInstallation(env: Env, id: string) {
 
 export function json(value: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(value), { status, headers: { ...JSON_HEADERS, ...headers } });
+}
+
+/** For an installation over SESSION_LIMITER, which counts over the 60 seconds wrangler.jsonc gives it. */
+export function tooManyRequests() {
+  return json({ error: "too many connected-app requests" }, 429, { "retry-after": "60" });
 }
 
 export function utf8(value: string) {
@@ -167,6 +174,14 @@ export function composioRequest(env: Env, path: string, init?: RequestInit) {
   });
 }
 
+/** Waiting changes neither: Composio has project keys without access to auth configs or connected accounts
+ *  (https://docs.composio.dev/reference/authenticating-to-composio/project-api-key-permissions),
+ *  and an answer of another shape keeps it. */
+export function refusedForGood(error: unknown) {
+  const { status } = error as { status?: number };
+  return error instanceof z.ZodError || (status !== undefined && status < 500 && status !== 408 && status !== 429);
+}
+
 const connectedAccountResponseSchema = z.object({
   id: z.string().optional(),
   user_id: z.string().nullable().optional(),
@@ -174,6 +189,11 @@ const connectedAccountResponseSchema = z.object({
   status: z.string().optional(),
   updated_at: z.string().optional(),
   toolkit: z.object({ slug: z.string().optional() }).optional(),
+  // Read only in the shape expected: another one must never fail the listing.
+  auth_config: z.object({ id: z.string(), is_disabled: z.boolean().optional().catch(undefined) }).optional().catch(undefined),
+  is_disabled: z.boolean().optional().catch(undefined),
+  // Security: `state` holds the account's credentials as well. Only its name in the app is ever taken from it.
+  state: z.object({ authScheme: z.enum(SIGN_IN_SCHEMES), val: z.object({ displayName: z.string() }) }).optional().catch(undefined),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 const connectedAccountsPageSchema = z.object({
@@ -195,7 +215,7 @@ export async function listConnectedAccounts(env: Env, userId: string, slugs: str
     if (slugs.length) params.set("toolkit_slugs", slugs.join(","));
     if (cursor) params.set("cursor", cursor);
     const response = await composioRequest(env, `/connected_accounts?${params}`);
-    if (!response.ok) throw new Error(await upstreamError(response, `Account lookup failed (${response.status})`));
+    if (!response.ok) throw Object.assign(new Error(await upstreamError(response, `Account lookup failed (${response.status})`)), { status: response.status });
     const body = connectedAccountsPageSchema.parse(await response.json());
     accounts.push(...body.items);
     const next = body.next_cursor || undefined;

@@ -1,9 +1,9 @@
 cask "openmausbot" do
   arch arm: "arm64", intel: "x64"
 
-  version "0.1.227"
-  sha256 arm:   "5748aa4f0da84f7007ae1ccff3c5875c26705972575debd58f62f929daba585b",
-         intel: "35f7b67341fcb22af5c626a5ca815144b78e69eaf8e496428b755b9bb2a4e94a"
+  version "0.1.228"
+  sha256 arm:   "d068a24a3a58e0cf26ae17b7c4a67ead8c63342df6dba5fc73fc630d3a90e3c9",
+         intel: "f9ad36b7578eddee82a5d89a67e943df54d5943b16477130b5b3600e96b77d24"
 
   url "https://github.com/milind-soni/OpenMausBot/releases/download/v#{version}/OpenMausBot-#{version}-#{arch}.dmg"
   name "OpenMausBot"

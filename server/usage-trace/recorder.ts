@@ -18,6 +18,9 @@ export interface TurnTraceFields {
   steps: number;
   tools: number;
   toolErrors: number;
+  /** How often the engine summarized the conversation during this turn, and whether the turn ran on a session rebuilt from the transcript. */
+  compactions?: number;
+  rebuilt?: true;
   cacheWrite?: number;
   reasoning?: number;
   contextTokens?: number;
@@ -61,6 +64,8 @@ interface Turn {
   status?: TraceStatus;
   reason?: string;
   lastError?: string;
+  compactions?: number;
+  rebuilt?: true;
   lastEventAt: number;
   steps: StepSpan[];
   openStep: StepSpan | null;
@@ -83,7 +88,7 @@ type Expectation = { node: string; resumed?: boolean } | { parent: TraceParent }
 const STALE_MS = 30 * 60_000;
 
 /** Claude reports each model call; Codex a thread's running total; the OpenAI-style chat engines a turn's running total. */
-const PER_CALL = new Set(["claude"]);
+const PER_CALL = new Set(["claudeAgent"]);
 const THREAD_TOTALS = new Set(["codex"]);
 const TURN_TOTALS = new Set(["grok", "groq", "greenference", "modelgo", "cerebras", "mistral", "minimax", "meta", "openai-compat"]);
 const MAX_LINKS = 5_000;
@@ -304,7 +309,12 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
       if (event.turnId && live.get(event.threadId)?.turnId !== event.turnId && !finished.has(`${event.threadId}:${event.turnId}`)) begin(event, event.turnId);
       return;
     }
-    if (event.type === "session.started" || event.type === "session.exited" || event.type === "session.model-variants" || event.type === "session.commands") return;
+    if (event.type === "session.exited" || event.type === "session.model-variants" || event.type === "session.commands") return;
+    if (event.type === "session.started") {
+      const started = event.rebuilt ? turnFor(event) : undefined;
+      if (started) started.rebuilt = true;
+      return;
+    }
     const turn = turnFor(event);
     if (!turn) return;
     turn.lastEventAt = at(event);
@@ -317,6 +327,9 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
         break;
       case "thread.token-usage.updated":
         tokens(turn, event);
+        break;
+      case "context.compacted":
+        turn.compactions = (turn.compactions ?? 0) + 1;
         break;
       case "runtime.error":
         turn.lastError = errorLine(event.message);
@@ -387,6 +400,8 @@ export function createTraceRecorder(options: { dataDir: string; now?: () => numb
       steps: turn.steps.length,
       tools: tools.length,
       toolErrors: tools.filter((tool) => tool.status === "error").length,
+      ...(turn.compactions ? { compactions: turn.compactions } : {}),
+      ...(turn.rebuilt ? { rebuilt: true as const } : {}),
       ...(cacheWrite ? { cacheWrite } : {}),
       ...(reasoning ? { reasoning } : {}),
       ...(turn.contextTokens !== undefined ? { contextTokens: turn.contextTokens } : {}),

@@ -18,7 +18,9 @@ export interface AppTriggerFilter {
 export type AppTriggerDelivery = "instant" | "poll";
 
 export type AppTriggerProblem =
-  | { kind: "reconnect"; at: number }
+  /** `chooseAccount`: its account is not connected any more and there is another one its bot may use. An older server
+   * leaves this out. */
+  | { kind: "reconnect"; at: number; chooseAccount?: true }
   | { kind: "error"; text: string; at: number };
 
 /** Events Composio sent but the connected-apps service did not keep, today (UTC, as the service counts its limit). */
@@ -89,6 +91,8 @@ export interface AppTriggerService {
   /** "self-hosted": this server uses its own Composio key, which app events do not support. "off": OMB_COMPOSIO_BROKER=off. */
   available: boolean;
   reason?: "self-hosted" | "unavailable" | "off";
+  /** PATCH takes `account`. An older server leaves this out and ignores the field. */
+  changesAccount?: true;
   plan?: "desktop" | "cloud";
   eventsPerDay?: number;
   eventsToday?: number;
@@ -111,7 +115,8 @@ export interface AppEventType {
 }
 
 export interface AppEventCatalog {
-  apps: Array<{ app: string; name: string; accounts: Array<{ id: string; alias?: string }>; events: AppEventType[]; error?: string }>;
+  /** An account goes by its `alias`, the label the person gave it, else by its `name` in the app, such as an address. */
+  apps: Array<{ app: string; name: string; accounts: Array<{ id: string; alias?: string; name?: string }>; events: AppEventType[]; error?: string }>;
   /** Popular apps with events that are not connected yet. */
   notConnected: Array<{ app: string; name: string }>;
   unavailable?: string;
@@ -132,7 +137,7 @@ export interface AppTriggerDefinition {
   sameConversation?: boolean;
 }
 
-export type AppTriggerChange = Partial<Pick<AppTriggerDefinition, "name" | "instructions" | "filter" | "config" | "runOn" | "sameConversation">>;
+export type AppTriggerChange = Partial<Pick<AppTriggerDefinition, "name" | "instructions" | "account" | "filter" | "config" | "runOn" | "sameConversation">>;
 
 export type AppTriggerRequestOperation =
   | { action: "create"; trigger: AppTriggerDefinition; forBot?: { botId: string; name: string } }
@@ -152,7 +157,11 @@ export interface AppTriggerRequestCardData {
     name: string;
     /** The automation's revision right after the change; Undo refuses once it moved. */
     appliedUpdatedAt?: number;
-    before?: { name: string; prompt: string; runOn: RoutineRunOn; enabled: boolean; filter?: AppTriggerFilter; config: Record<string, unknown>; sameConversation?: boolean };
+    before?: {
+      name: string; prompt: string; runOn: RoutineRunOn; enabled: boolean; filter?: AppTriggerFilter; config: Record<string, unknown>; sameConversation?: boolean;
+      /** Only when the change chose another account. */
+      account?: { id: string; alias?: string };
+    };
   };
 }
 

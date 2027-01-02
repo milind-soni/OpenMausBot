@@ -18,7 +18,7 @@ type Move = { phase: string; stopped?: boolean; bots: Bot[] };
 let fx: CloudSendFixture, garage: Awaited<ReturnType<CloudSendFixture["addServer"]>>, own: ReturnType<typeof createOwnPlaces>, key: string;
 beforeAll(async () => {
   fx = await launchCloudSendFixture({ onePasswordToken: `ops_fake-twice-${randomBytes(8).toString("hex")}`, env: { ...PLAIN_GIT, OMB_ENVIRONMENT_LABEL: "MacBook Air" } });
-  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, botMoves: true } };
   garage = await fx.addServer("Garage", { env: PLAIN_GIT });
   let seen: unknown = null;
   own = createOwnPlaces({
@@ -296,6 +296,8 @@ it("a leftover not written down as a line, one failed look at My Cloud, and the 
 it("Move everything after a move that stopped half-way: the bot is live on My Cloud, not a line of the computer it left", async () => {
   const bot = await halfway("Uma");
   await expect.poll(() => lineOf(bot), { timeout: 30_000, interval: 50 }).toEqual(THIS_COMPUTER);
+  expect(() => fx.call("cloud-send:move-everything", "local"), "an account that may move single bots only").toThrow("This computer has no My Cloud to keep its bots from.");
+  fx.account.state = { ...fx.account.state, machine: { status: "ready", origin: fx.cloudBase, moves: true } };
   // Stopped once more, just before its switch: the bot is live here alone, and its line there is as it was.
   let failed = false;
   fx.intercept = (url) => {

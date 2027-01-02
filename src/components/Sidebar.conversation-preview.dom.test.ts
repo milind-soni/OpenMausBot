@@ -127,7 +127,7 @@ it("limits concurrent requests and drops queued rows when hidden", async () => {
   const resolve: Array<(value: unknown) => void> = [];
   network.mockImplementation(() => new Promise((done) => { resolve.push(done); }));
   const many = { ...bot, threadId: "open", tasks: [{ threadId: "open", title: "New thread", createdAt: 20 }, ...Array.from({ length: 5 }, (_, i) => ({ threadId: `queued-${i}`, title: "New thread", createdAt: 19 - i }))] };
-  await act(async () => root.render(createElement(BotThreadList, { ...botRowProps(initialState, vi.fn(), many, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true })));
+  await act(async () => root.render(createElement(BotThreadList, { ...botRowProps(initialState, vi.fn(), many, { density: "comfortable", query: "thread", onMenu: vi.fn() }), selected: true })));
   for (let i = 0; i < 5; i++) await visible(`queued-${i}`);
   expect(network).toHaveBeenCalledTimes(4);
   await render(true);
@@ -140,7 +140,7 @@ it("lets the panel load all conversations immediately and share sidebar requests
   network.mockImplementation(() => new Promise((resolve) => { pending.push(resolve); }));
   const many: Bot = { ...bot, tasks: [{ threadId: "open", title: "New thread", createdAt: 20 }, ...Array.from({ length: 7 }, (_, i) => ({ threadId: `shared-${i}`, title: `Thread ${i}`, createdAt: 19 - i }))] };
   const tree = (panel: boolean, hidden = false) => createElement(StoreProvider, null,
-    createElement(BotThreadList, { ...botRowProps(initialState, vi.fn(), many, { density: "comfortable", query: "", onMenu: vi.fn() }), selected: true, hidden }),
+    createElement(BotThreadList, { ...botRowProps(initialState, vi.fn(), many, { density: "comfortable", query: "thread", onMenu: vi.fn() }), selected: true, hidden }),
     panel ? createElement(ThreadsPage, { bot: many }) : null,
   );
   await act(async () => root.render(tree(false)));

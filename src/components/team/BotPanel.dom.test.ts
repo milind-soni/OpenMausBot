@@ -381,6 +381,13 @@ describe("the other pages", () => {
     expect(items()[0]!.textContent).toContain("Didn't work the last 3 times");
     expect(items()[0]!.querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe("true");
   });
+  it("say which app an automation needs is signed out, before anything else that is wrong with it", async () => {
+    const routine = { id: "r1", botId: "triage", name: "Morning summary", prompt: "Sum up", enabled: true, failureStreak: 3, signedOut: [{ app: "gmail", name: "Gmail", at: 1 }], schedule: { kind: "daily", time: "08:00" }, nextRunAt: 9 };
+    await draw(bot(), null, undefined, {}, { routines: [routine] } as never);
+    await click(row("automations"));
+    expect(items()[0]!.textContent).toContain("Gmail needs to be reconnected.");
+    expect(items()[0]!.textContent).not.toContain("Didn't work");
+  });
 });
 
 describe("the name and what it does", () => {

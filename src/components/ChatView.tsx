@@ -359,7 +359,7 @@ const Bubble = memo(function Bubble({
               {message.steered && (!shell || message.steerUnconfirmed) && (
                 <SteerNote message={message} continued={steerContinued} />
               )}
-              {message.quickModel && <QuickModelNote model={message.quickModel} />}
+              {(message.quickModel || message.taskRoute) && <QuickModelNote model={message.quickModel} route={message.taskRoute} />}
               <UserLineNote message={message} />
               {(collapsible || expanded) && (
                 <button onClick={() => setExpanded(!expanded)} className="mt-1 text-[13px] text-ink-secondary hover:text-ink">
@@ -971,7 +971,7 @@ export const ChatView = memo(function ChatView({ bot: profile, inForkPanel = fal
       {canWrite === false ? (
         <NewConversationInstead bot={bot} onNew={() => dispatch({ type: "newTask", botId: bot.id })} />
       ) : paused ? <BotPaused bot={bot} /> : limit && !bot.busy ? <TeamLimit /> : (
-      <Composer
+      <Composer inPanel={inForkPanel}
         key={bot.threadId}
         bot={profile} welcome={welcome}
         replyTo={replyTo}

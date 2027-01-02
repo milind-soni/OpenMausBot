@@ -3,6 +3,7 @@ import { mkdtempSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { instanceConfigs, type AppConfig } from "./config.ts";
+import { isEngineDisabled } from "./disabled-engines.ts";
 import { stripWorkspaceCredentialEnv } from "./credential-env.ts";
 import { codexShellDisabled, GUEST_CONFINED_CODEX_ARGS } from "./drivers/codex-guest.ts";
 import { codexLaunch } from "./drivers/codex-process.ts";
@@ -35,7 +36,7 @@ function liveCodexRefused(config: unknown): boolean {
 
 /** The in-app ChatGPT plan sign-in is never used for voice: its terms do not cover audio. */
 export function localLiveCodex(cfg: AppConfig, allowed: boolean, platform: string = process.platform): LiveCodexCli | null {
-  if (!allowed || !CODEX_VOICE_PLATFORMS.has(platform)) return null;
+  if (!allowed || !CODEX_VOICE_PLATFORMS.has(platform) || isEngineDisabled("codex", cfg)) return null;
   let instance = instanceConfigs(cfg).codex;
   if (!instance) {
     const blocksFallback = Object.values(cfg.instances ?? {}).some(

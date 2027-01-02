@@ -103,6 +103,27 @@ it("tells an Auto turn on the person's own server that it has their lent PC and 
   expect(listed.computers).toEqual([expect.objectContaining({ id: PC.id, name: "OFFICE-PC", computer: true })]);
 }, 60_000);
 
+it("directs a room mention to a one-to-one chat without revealing a lent computer's status", async () => {
+  const helper = (await api("POST", "/api/bots", { name: "Scout" }, asOwner)).body.bot;
+  const other = (await api("POST", "/api/bots", { name: "Ledger" }, asOwner)).body.bot;
+  const room = (await api("POST", "/api/groups", {
+    name: "Planning", memberIds: [helper.id, other.id],
+    setup: { bulletin: "", defaultResponder: { kind: "member", botId: helper.id } },
+  }, asOwner)).body.group;
+  const turn = await turnFor(async () => {
+    const posted = await api("POST", `/api/groups/${room.id}/messages`, {
+      text: "@Scout can you use my PC?", mentions: [helper.id],
+    }, asOwner);
+    expect(posted.status, JSON.stringify(posted.body)).toBe(202);
+  });
+  const tools = await agentTools(turn);
+  const listed = JSON.parse((await tools.call("list_shared_computers")).content[0]!.text);
+  expect(listed.computers).toEqual([]);
+  expect(listed.say).toContain("one-to-one chat");
+  expect(listed.unavailable).toContain("room");
+  expect(JSON.stringify(listed)).not.toMatch(/OFFICE-PC|offline|online/i);
+}, 60_000);
+
 it("tells a conversation a routine started why it can't use the lent PC, instead of an empty list that reads as offline", async () => {
   const bot = (await api("POST", "/api/bots", { name: "Nightly" }, asOwner)).body.bot as { id: string };
   const turn = await turnFor(async () => {

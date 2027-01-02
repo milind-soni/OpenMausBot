@@ -67,6 +67,8 @@ describe("openmausbot command line", () => {
     expect(parseArgs(["pair", "--public-url", "mini.example"], {})).toEqual({ error: "--public-url must start with https:// (or http:// on your own network)" });
     expect(parseArgs(["serve", "--bogus"], {})).toEqual({ error: 'unknown argument "--bogus"' });
     expect(parseArgs(["serve", "--tunnel"], {})).toMatchObject({ command: "serve", tunnel: true });
+    expect(parseArgs(["serve", "--drain-on-stop"], {})).toMatchObject({ command: "serve", drainOnStop: true });
+    expect(parseArgs(["service", "install", "--drain-on-stop"], {})).toMatchObject({ command: "service", serviceAction: "install", drainOnStop: true });
     expect(parseArgs(["setup", "--data-dir", "/tmp/cli-setup"], {})).toMatchObject({ command: "setup", dataDir: resolve("/tmp/cli-setup") });
     expect(parseArgs(["start", "--port", "8125", "--no-pair"], {})).toMatchObject({ command: "start", port: 8125, pair: false });
     expect(parseArgs(["login", "--email", "a@b.test"], {})).toMatchObject({ command: "login", email: "a@b.test" });
@@ -752,6 +754,8 @@ describe("serve readiness wait", () => {
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "  5m " })).toBe(300_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "120000" })).toBe(120_000);
     expect(serveReadyTimeoutMs({ OMB_SERVE_READY_TIMEOUT_MS: "90" })).toBe(60_000);
+    expect(serveReadyTimeoutMs({ OMB_DRAIN_ON_STOP: "1" })).toBe(600_000);
+    expect(serveReadyTimeoutMs({ OMB_DRAIN_ON_STOP: "1", OMB_SERVE_READY_TIMEOUT_MS: "2m" })).toBe(120_000);
   });
 
   it("waits half an hour while a restore is waiting to be installed", async () => {

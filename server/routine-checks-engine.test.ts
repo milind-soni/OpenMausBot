@@ -211,7 +211,7 @@ describe("routines with checks", () => {
     expect(h.asked).toEqual([{ name: "Keep an eye on my day", manual: false }]);
     expect(h.manager.listRuns()).toEqual([]);
     expect(h.started).toEqual([]);
-    expect(h.manager.listRoutines()[0]).toMatchObject({ id: routine.id, checkedAt: h.now() });
+    expect(h.manager.listRoutines()[0]).toMatchObject({ id: routine.id, checkedAt: h.now(), quietAt: h.now() });
     expect(h.manager.listRoutines()[0].nextRunAt).toBeGreaterThan(h.now());
   });
 
@@ -225,6 +225,7 @@ describe("routines with checks", () => {
     expect(h.started).toHaveLength(1);
     expect(h.started[0]!.prompt).toContain("[Records from Gmail]\ntwo new emails");
     expect(h.manager.listRoutines()[0].checkedAt).toBeUndefined();
+    expect(h.manager.listRoutines()[0].quietAt).toBeUndefined();
     h.complete(h.manager.listRuns()[0]!);
     expect(h.settled.map((one) => [one.checkKey, one.status])).toContainEqual(["batch-1", "completed"]);
   });
@@ -268,6 +269,8 @@ describe("routines with checks", () => {
     await past(h, 15 * MINUTE);
     expect(h.asked.at(-1)).toEqual({ name: "Keep an eye on my day", manual: false, hold: "running" });
     expect(h.manager.listRuns()).toHaveLength(1);
+    expect(h.manager.listRoutines()[0]!.checkedAt).toBe(h.now());
+    expect(h.manager.listRoutines()[0]!.quietAt).toBeUndefined();
   });
 
   it("waits two minutes after start before the first check", async () => {

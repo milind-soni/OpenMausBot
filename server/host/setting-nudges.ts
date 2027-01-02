@@ -53,24 +53,39 @@ export function createSettingNudges(deps: { dataDir: string; store: Pick<Store, 
   const answered = (message: Message) => message.role === "bot" && message.kind === "text";
   const indexOf = (messages: readonly Message[], id: string | undefined) => (id ? messages.findIndex((message) => message.id === id) : -1);
 
+  const prepareNote = (threadId: string, turn: NudgeTurn): { text: string; commit: () => void } => {
+    const messages = deps.store.messagesFor(threadId);
+    const last = messages.at(-1);
+    const before = threads[threadId];
+    // Another model since the last turn (Switch model on the row, or a change in chat): what failed before is past.
+    const state: ThreadState = before?.model === turn.model ? before : { ...before, model: turn.model, ...(before && last ? { from: last.id } : {}) };
+    if (state !== before) { threads[threadId] = state; save(); }
+    if (!turn.tools || !last) return { text: "", commit: () => {} };
+    const noted = indexOf(messages, state.noted);
+    if (noted >= 0 && messages.slice(noted + 1).some(answered)) return { text: "", commit: () => {} };
+    const lastAnswer = messages.findLastIndex(answered);
+    const count = messages.slice(Math.max(lastAnswer, indexOf(messages, state.from)) + 1).filter((message) => message.tool && settingFix(message.tool) === "model").length;
+    if (count < AFTER) return { text: "", commit: () => {} };
+    let committed = false;
+    return {
+      text: NOTE(count, turn.owner),
+      commit() {
+        if (committed) return;
+        committed = true;
+        threads[threadId] = { ...state, noted: last.id };
+        save();
+      },
+    };
+  };
+
   return {
+    /** Prepares the note without recording it as sent until `commit()` is called. */
+    prepareNote,
     /** The note for this turn, or empty when nothing current is due. */
     note(threadId: string, turn: NudgeTurn): string {
-      const messages = deps.store.messagesFor(threadId);
-      const last = messages.at(-1);
-      const before = threads[threadId];
-      // Another model since the last turn (Switch model on the row, or a change in chat): what failed before is past.
-      const state: ThreadState = before?.model === turn.model ? before : { ...before, model: turn.model, ...(before && last ? { from: last.id } : {}) };
-      if (state !== before) { threads[threadId] = state; save(); }
-      if (!turn.tools || !last) return "";
-      const noted = indexOf(messages, state.noted);
-      if (noted >= 0 && messages.slice(noted + 1).some(answered)) return "";
-      const lastAnswer = messages.findLastIndex(answered);
-      const count = messages.slice(Math.max(lastAnswer, indexOf(messages, state.from)) + 1).filter((message) => message.tool && settingFix(message.tool) === "model").length;
-      if (count < AFTER) return "";
-      threads[threadId] = { ...state, noted: last.id };
-      save();
-      return NOTE(count, turn.owner);
+      const prepared = prepareNote(threadId, turn);
+      prepared.commit();
+      return prepared.text;
     },
   };
 }

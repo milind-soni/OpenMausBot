@@ -65,7 +65,7 @@ export function VoiceSection({
               }} />
             <span className="text-[12px] text-ink-tertiary">{t("voice.liveCall.fishAgentHelp")}</span>
           </label>}
-          {liveVoicePicker && <BotLiveVoiceSelect bot={bot} gemini={provider === "gemini"} onChange={(liveVoice) => patch({ liveVoice })} />}
+          {liveVoicePicker && <BotLiveVoiceSelect bot={bot} gemini={provider === "gemini"} codex={provider === "codex"} onChange={(liveVoice) => patch({ liveVoice })} />}
           <div className="text-[12px] text-ink-tertiary">{t("call.live.voiceNext")}</div>
         </div>
       )}

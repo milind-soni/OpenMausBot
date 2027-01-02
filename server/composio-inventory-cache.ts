@@ -1,5 +1,6 @@
 // One read of an installation's connected apps for everyone asking together or soon after: the Apps page's list and its
 // suggestions ask within moments of each other. It is for what a person is shown; a bot's tool call never reads it.
+import type { AccountsRead } from "./connected-accounts.ts";
 
 export interface KeptInventory<Service> {
   services: Record<string, Service>;
@@ -78,6 +79,14 @@ export function ownerMayDiffer(): void { ownerChanged += 1; }
 export function connectionStarted(): void { startedAt = Date.now(); }
 /** When this process last started one; null when it has not. */
 export const connectionStartedAt = (): number | null => startedAt;
+
+const readers = new Set<(read: AccountsRead) => void>();
+/** Hears of every read of this installation's own accounts, until the returned function is called. */
+export function onInventoryRead(reader: (read: AccountsRead) => void): () => void {
+  readers.add(reader);
+  return () => { readers.delete(reader); };
+}
+export function inventoryRead(read: AccountsRead): void { for (const reader of readers) reader(read); }
 
 export function forgetInventories(): void {
   kept.clear();

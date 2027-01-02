@@ -35,6 +35,8 @@ overrides:
   # cross-spawn 7.0.x passes a Windows batch file's arguments to cmd.exe in a way that lets them inject a command.
   # Every dependent asks for ^7.0.x, so the patched release is forced here.
   cross-spawn: 7.1.2
+  # miniflare pins a ws inside GHSA-8862-65x6-997w and GHSA-25qv-j4h4-x525 (a remote peer can exhaust or block the process).
+  "miniflare>ws": 8.23.4
   # The Claude engine always gives the official Claude Agent SDK the person's own installed `claude`
   # (pathToClaudeCodeExecutable), so the SDK's bundled Claude Code binaries (about 330 MB each) are never installed.
   "@anthropic-ai/claude-agent-sdk>@anthropic-ai/claude-agent-sdk-darwin-arm64": "-"

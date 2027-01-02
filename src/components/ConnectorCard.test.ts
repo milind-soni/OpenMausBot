@@ -75,6 +75,17 @@ describe("ConnectorCard ask card", () => {
     expect(composio).not.toContain(t("connectors.card.mcpSignInHint"));
   });
 
+  it("offers Reconnect for an app that was signed out, and speaks of no paused task", () => {
+    const description = "Gmail is signed out, so “Morning mail” can't use it.";
+    const html = view({ slug: "gmail", label: "Gmail", description, signedOut: true });
+    for (const text of ["Gmail is signed out, so", t("connectors.action.reconnect"), t("connectors.card.signedOut"), t("connectors.card.signInHint")]) expect(html).toContain(text);
+    for (const text of [t("connectors.card.connectSecurely"), t("connectors.card.requested")]) expect(html).not.toContain(text);
+    expect(view({ signedOut: true, status: "authorizing" })).toContain(t("connectors.card.waiting"));
+    const connected = view({ slug: "gmail", label: "Gmail", signedOut: true, status: "connected" });
+    expect(connected).toContain(t("connectors.card.connected"));
+    for (const text of [t("connectors.card.continueTask"), t("connectors.card.paused"), t("connectors.card.continuing")]) expect(connected).not.toContain(text);
+  });
+
   it("draws nothing once superseded", () => {
     expect(view({ source: "mcp", superseded: true })).toBe("");
   });

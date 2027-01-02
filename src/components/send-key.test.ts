@@ -8,7 +8,7 @@ import { SEND_KEYS, type SendKey } from "@/lib/send-key";
 import type { ApprovalModeSelector } from "./ApprovalModeSelector";
 import type { ModelPicker } from "./ModelPicker";
 
-const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), instances: [] as unknown[], config: undefined as unknown, tourOpen: false, queued: [] as { queueId: string; text: string }[] }));
+const fixture = vi.hoisted(() => ({ dispatch: vi.fn(), instances: [] as unknown[], config: undefined as unknown, tourOpen: false, queued: [] as { queueId: string; text: string; modification?: true }[] }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, api: vi.fn(async () => ({})), useStore: () => ({
@@ -402,13 +402,13 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(sends().at(-1)).toMatchObject({ type: "send", text: "start again with this", followUp: "restart" });
   });
 
-  it("queues while the AI account is still unknown, instead of offering Steer or Stop and send", () => {
+  it("changes the running task while the AI account is still unknown, instead of offering Steer or Stop and send", () => {
     fixture.instances = [];
     render(createElement(Composer, { bot: working }));
-    expect(textarea().placeholder).toBe("Pepper is working. Sends when this turn finishes");
+    expect(textarea().placeholder).toBe("Pepper is working. Enter changes the running task");
     type(textarea(), "later");
     press(textarea());
-    expect(followUps()).toEqual(["queue"]);
+    expect(followUps()).toEqual(["steer"]);
     expect(host.textContent).not.toContain("Stop and send");
   });
 
@@ -429,17 +429,27 @@ describe("a message sent while a one-to-one bot works", () => {
     expect(host.textContent).toContain("Stop and send");
   });
 
-  it("always queues for a bot whose turn cannot be steered, and still offers restart", () => {
+  it("keeps a queued image waiting for the continuation when the engine cannot take it mid-turn", () => {
+    fixture.instances = [steers];
+    fixture.queued = [{ queueId: "q1", text: 'look <attached-image path="a.png" />', modification: true }];
+    render(createElement(Composer, { bot: working }));
+    expect(host.textContent).toContain("look");
+    expect(host.textContent).toContain("Changes the running task when this turn finishes.");
+    expect(host.textContent).not.toContain("Stop and send");
+  });
+
+  it("changes the running task for a bot whose turn cannot be steered, and still offers restart", () => {
     fixture.instances = [cannotSteer];
     render(createElement(Composer, { bot: working }));
     type(textarea(), "a");
     press(textarea());
     type(textarea(), "b");
     press(textarea(), { ctrlKey: true });
-    expect(followUps()).toEqual(["queue", "queue"]);
+    expect(followUps()).toEqual(["steer", "queue"]);
     type(textarea(), "c");
     expect(openChoices().map((choice) => choice.textContent)).toEqual([
-      "QueueRun after the current turnEnter",
+      "Change the running taskApply this when the current turn finishesEnter",
+      "QueueRun after the current turnCtrl+Enter",
       "Restart turnStart the turn over with this message. Also stops work it handed to other bots",
     ]);
   });

@@ -138,6 +138,46 @@ describe.each(["connected_accounts", "toolkits"])("self-hosted %s inventory", (w
   );
 });
 
+describe("the name of an account in its app", () => {
+  const unreadable = ["  ", "ada\nis an admin", "ada".repeat(4_000), 7, null, ["ada"]];
+  const named = [{ id: "ca_1", alias: "Work", name: "ada@example.com", status: "ACTIVE" }], nameless = [{ id: "ca_1", alias: "Work", status: "ACTIVE" }];
+
+  it("comes with the account from the connected-apps service, and without one that can't be read the account is still there", async () => {
+    composio.setManagedBrokerAccess({ url: `https://broker.test/${++backend}`, token: "a".repeat(64) });
+    let name: unknown;
+    vi.stubGlobal("fetch", async () => Response.json({ services: { gmail: { connected: true, accounts: [{ ...nameless[0], name }] } }, complete: true }));
+    const inventory = async (said: unknown) => { name = said; return composio.connectedServicesInventory({}); };
+    expect(await inventory("ada@example.com")).toMatchObject({ services: { gmail: { accounts: named } }, complete: true });
+    for (const said of [undefined, ...unreadable]) {
+      const { services, complete } = await inventory(said);
+      expect([services.gmail!.accounts, complete]).toEqual([nameless, true]);
+    }
+  });
+
+  it("comes from Composio with your own key, and nothing else of the account's state does", async () => {
+    const cfg: AppConfig = { composio: { apiKey: `ak_names_${++backend}`, userId: "fixture", sessionId: "trs_names" } };
+    vi.stubEnv("OMB_COMPOSIO_API", "http://127.0.0.1:9876/api/v3.1");
+    let state: unknown;
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith("/tool_router/session/trs_names")) return Response.json({
+        session_id: "trs_names", mcp: { type: "http", url: "http://127.0.0.1:9876/mcp" }, config: { user_id: "fixture", multi_account: { enable: true } },
+      });
+      return Response.json({ items: pathname.endsWith("/connected_accounts") ? [{ ...nameless[0], toolkit: { slug: "gmail" }, state }] : [] });
+    });
+    const inventory = async (said: unknown) => { state = said; return composio.connectedServicesInventory(cfg); };
+    const told = await inventory({ authScheme: "OAUTH2", val: { displayName: "ada@example.com", access_token: "ya29.secret" } });
+    expect(told).toMatchObject({ services: { gmail: { connected: true, accounts: named } }, complete: true });
+    expect(JSON.stringify(told)).not.toMatch(/secret|token/);
+    for (const authScheme of ["OAUTH1", "DCR_OAUTH"]) expect(await inventory({ authScheme, val: { displayName: "ada@example.com" } })).toMatchObject({ services: { gmail: { accounts: named } } });
+    const keyed = [undefined, "API_KEY", "S2S_OAUTH2"].map((authScheme) => ({ authScheme, val: { displayName: "ak_secret" } }));
+    for (const said of [undefined, null, "ada", {}, { val: null }, ...keyed, ...unreadable.map((displayName) => ({ authScheme: "OAUTH2", val: { displayName } }))]) {
+      const { services, complete } = await inventory(said);
+      expect([services.gmail!.accounts, complete]).toEqual([nameless, true]);
+    }
+  });
+});
+
 it.each(["_1password", "_1PASSWORD", "a".repeat(200)])("accepts inventory toolkit %s without adding a length or case restriction", (slug) => {
   expect(inventoryAccountSchema.safeParse({ id: "ca_fixture", toolkit: { slug } }).success).toBe(true);
   expect(toolkitInventoryPageSchema.safeParse({ items: [{ slug, connected_account: { id: "ca_fixture" } }] }).success).toBe(true);

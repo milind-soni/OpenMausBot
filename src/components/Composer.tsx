@@ -18,6 +18,7 @@ import { ELEVATED_CARD, ELEVATED_COMPOSER, ELEVATED_FLOAT } from "./elevated";
 import { uploadDraftImage } from "@/lib/composer-uploads";
 import { intakeFilesWithNotice } from "@/lib/attach-notice";
 import { activeLocale, t } from "@/lib/i18n";
+import { useReactor } from "@/lib/cloud-guest";
 import { useAdvancedMode } from "@/lib/interface-mode"; import { useTeamShell } from "@/lib/team-shell"; import { teamShell } from "@/lib/team-layout"; import { everyoneCallsBots } from "../../shared/everyone-mention"; import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
 import { isDictationToggle, isMacPlatform } from "@/lib/keyboard-shortcuts";
 import { applyComposerListKey } from "@/lib/composer-list";
@@ -129,7 +130,7 @@ export function Composer({
   onEditLast, welcome = false, replies = false,
   replyTo,
   onClearReply,
-  onConsumeReply,
+  onConsumeReply, inPanel,
   onRestoreReply,
   onSendGroup,
 }: ComposerProps) {
@@ -431,7 +432,7 @@ export function Composer({
     if (group) dispatch({ type: "interruptGroup", groupId: group.id, threadId });
     else if (bot) dispatch({ type: "interrupt", botId: bot.id, threadId });
   };
-  const sendStops = !group && (steerSupport === "no" || (canSteer && queuedNeedStop)), offered = canSteerQueued ? (sendStops ? "stop" : canSteer ? "steer" : null) : null;
+  const sendStops = !group && !(steerable[0] ?? queuedMessages[0])?.modification && (steerSupport === "no" || (canSteer && queuedNeedStop)), offered = canSteerQueued ? (sendStops ? "stop" : canSteer ? "steer" : null) : null;
   // Steer turns into "Stop and send" under the pointer once the messages it took are gone: the second click of a double click stops nothing.
   const offer = useRef({ kind: offered, stopSince: 0 });
   useEffect(() => { offer.current = { kind: offered, stopSince: offered === "stop" && offer.current.kind === "steer" ? Date.now() : 0 }; }, [offered]);
@@ -524,17 +525,18 @@ export function Composer({
   const media = useLiveMedia();
   const callTarget = group?.id ?? bot?.id;
   const calling = callTarget !== undefined && (onCall === callTarget || (isLiveCallRunning(media.phase) && media.botId === callTarget));
-  const mayAct = useMayAct(), mayStop = !sharedChat || mayAct(profile?.tasks?.find((task) => task.threadId === threadId)?.askedBy);
+  const mayAct = useMayAct(), mayStop = !sharedChat || mayAct(composerTask?.askedBy);
+  const reactor = useReactor(), mayModify = !sharedChat || composerTask?.askedBy?.id === reactor;
   const stoppable = (busy || Boolean(!group && bot?.waitingForTeammates)) && mayStop;
   const stopInSlot = simpleDock && stoppable && !locked && !sendable && !calling;
   const callShown = shell ? calling || (mayCall && !(sendable || stoppable || recording)) : singleRow || !sendable || busy || Boolean(!group && bot?.waitingForTeammates) || calling;
   const slot = slotColors(bot?.color, Boolean(group));
   // A bot at work: Enter does the chosen follow-up and Ctrl/⌘ with it the other one. A room joins in when its speaking engine can steer,
   // without the send menu: a room's turn has no restart.
-  const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && (group ? roomSteers : Boolean(bot)), alternate, preferred: followUpDefault, canSteer }) ?? undefined;
+  const followUpFor = (alternate: boolean) => resolveFollowUp({ running: busy && (group ? roomSteers : Boolean(bot) && mayModify), alternate, preferred: followUpDefault, canSteer }) ?? undefined;
   const steersNow = followUpFor(false) === "steer";
   const sendNames = fork.command || side.command ? { label: t(fork.command ? "composer.command.forkDesc" : "composer.command.btwSend"), title: t(fork.command ? "composer.command.forkDesc" : "composer.command.btwSend") }
-    : sendLabels({ simple: !advanced, busy, canSteer: steersNow, name: busyName, sendLabel });
+    : sendLabels({ simple: !advanced, busy, canSteer: steersNow, landsMidTurn: canSteer, name: busyName, sendLabel });
   const retryFailedSend = (failed: FailedComposerSend) => {
     const failedMode = failed.channelMode ?? "chat";
     if (failed.requestText.includes("<attached-image ") && !imageTargetsSupport(failed.requestText, failedMode)) {
@@ -556,7 +558,7 @@ export function Composer({
     if (group) {
       (onSendGroup ?? dispatch)({ type: "sendGroup", groupId: group.id, mode: failedMode, ...(failed.followUp ? { followUp: failed.followUp } : {}), ...retry });
     } else if (bot) {
-      dispatch({ type: "send", botId: bot.id, mode: failedMode, followUp: failed.followUp, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
+      dispatch({ type: "send", botId: bot.id, ...(inPanel ? { inPanel } : {}), mode: failedMode, followUp: failed.followUp, newChat: failed.newChat, ...(failed.pointed ? { pointed: failed.pointed } : {}), ...appsField(failed.requestText, appChoices, bots), ...retry });
     }
   };
   const send = (followUp: FollowUp | undefined = followUpFor(false), fromCiteCard = false, emailAsked = false) => {
@@ -616,7 +618,7 @@ export function Composer({
       checkFeedback(sentDraft.sendId, body, !onSendGroup && !points && !sentAttachments.length && effectiveChannelMode !== "goal");
       roomMessageSent(effectiveChannelMode, busy);
     } else if (bot) {
-      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id });
+      if (freshPrompt && startedThread) dispatch({ type: "newTask", botId: bot.id, left: { held: [] } });
       const points = effectiveChannelMode === "goal" ? null : takeAllPointed(sentThread, attachments); const page = effectiveChannelMode === "goal" ? undefined : openPageFor(sentThread);
       const pointed = points?.pointed;
       const sending: ComposerDraftSnapshot = {
@@ -625,7 +627,7 @@ export function Composer({
       }; if (fromCiteCard) keepReadingPlaceFor(sending.sendId);
       holdUnsentSend(sentDraftId, sending);
       dispatch({
-        type: "send", botId: bot.id, text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
+        type: "send", botId: bot.id, ...(inPanel ? { inPanel } : {}), text: body, sendId: sending.sendId, replyToId: sentThread === threadId ? replyTo?.id : undefined, threadId: sentThread, dataContext, mode: effectiveChannelMode, mentions: sentDraft.mentions,
         ...(pointed ? { pointed } : {}), ...(page ? { openPage: page } : {}), ...(followUp ? { followUp } : {}), ...appsField(body, appChoices, bots),
         onError: (left) => { if (restoreDraft(sending, left || (points ? !points.fits() : false)) === "restored") points?.restore(); },
       });
@@ -769,7 +771,7 @@ export function Composer({
           items={queuedMessages} steerable={steerable}
           oneThreadPerBot={state.config?.cloudStarter === true}
           onSeePlans={() => dispatch({ type: "toggleAppSettings", open: true, section: "cloudAccount" })}
-          onSteer={canSteerQueued && (group ? roomSteers : canSteer || sendStops) ? steerQueued : undefined}
+          onSteer={canSteerQueued && (group ? roomSteers : (canSteer && !queuedNeedStop) || sendStops) ? steerQueued : undefined}
           steerInterrupts={sendStops}
           held={Boolean(group) && busy && !roomSteers}
           steerMode={group ? "next" : "all"}
@@ -922,7 +924,7 @@ export function Composer({
           aria-busy={bot?.awaitingThreadSnapshot || undefined} aria-describedby={suggestion.text ? SUGGESTION_HINT_ID : undefined}
           placeholder={suggestion.text ?? composerPlaceholder({
             simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
-            replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
+            replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, landsMidTurn: canSteer, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
             jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
             setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup) && !shell, welcome, short: shell,
           })}
@@ -977,9 +979,9 @@ export function Composer({
         {callShown && bot && !group && !placed && <CallButton bot={bot} placement="composer" fill={advanced || singleRow ? undefined : slot.fill} ink={slot.ink} inverse={singleRow} modeMenu={!stacked} />}
         {callShown && group && !advanced && <GroupCallButton group={group} members={members ?? []} placement="composer" fill={slot.fill} ink={slot.ink} />}
         {sendable && !locked && (
-          <ComposerSendButton compact={simpleDock} waits={!fork.command && !side.command && busy && !steersNow} label={sendNames.label} title={sendNames.title} look={slot.button}
+          <ComposerSendButton compact={simpleDock} waits={!fork.command && !side.command && busy && !(canSteer && steersNow)} label={sendNames.label} title={sendNames.title} look={slot.button}
             disabled={attachmentPending} onSend={(alternate) => send(followUpFor(alternate))} onChoose={send}
-            menu={!shell && !fork.command && !side.command && !group && followUpFor(false) ? { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey) } : undefined} />
+            menu={!shell && !fork.command && !side.command && !group && followUpFor(false) ? { choices: followUpChoices(followUpDefault, canSteer), name: busyName, sendKey: sendLabel, alternateKey: alternateSendLabel(sendKey), landsMidTurn: canSteer } : undefined} />
           )}
           </div>
         </div>

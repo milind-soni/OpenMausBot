@@ -24,12 +24,16 @@ const bot = (id: string, name: string): Bot => ({
   tasks: [{ threadId: `${id}-old`, title: "Old", createdAt: 1 }],
   messages: [{ id: `${id}-hello`, role: "bot", kind: "text", text: `${name} said hello`, at: 1 }], activeLeafId: `${id}-hello`,
 });
+const FOLDERS = [{ id: "alpha", name: "Alpha" }, { id: "beta", name: "Beta" }];
 const LOOPBACK = { kind: "loopback", environmentId: "this-computer" };
 const signedIn = (person: string) => ({ kind: "session", id: `session-${Math.random()}`, label: "", scopes: ["client"], expiresAt: Date.now() + 1e9, environmentId: "acme", person });
 
 let session: object;
 let stuck: boolean;
-let creates: Array<{ sendId: string }>;
+/** The server makes the conversation, and its answer never arrives. */
+let creationUnheard: boolean;
+let creationRefused: boolean;
+let creates: Array<{ sendId: string; projectId?: string }>;
 let sends: Array<{ text: string; threadId: string; sendId: string }>;
 let page: { root: Root; host: HTMLElement } | null = null;
 
@@ -37,19 +41,22 @@ beforeEach(() => {
   localStorage.clear();
   session = LOOPBACK;
   stuck = false;
+  creationUnheard = creationRefused = false;
   creates = [];
   sends = [];
   vi.stubGlobal("EventSource", FixtureEventSource);
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (stuck) return new Promise(() => {});
     const path = String(url);
-    if (path.startsWith("/api/bots?")) return Response.json({ bots: [bot("pepper", "Pepper"), bot("sage", "Sage")], groups: [] });
+    if (path.startsWith("/api/bots?")) return Response.json({ bots: [{ ...bot("pepper", "Pepper"), projects: FOLDERS }, bot("sage", "Sage")], groups: [] });
     if (path === "/api/auth/session") return Response.json(session);
     if (path === "/api/bots/pepper/tasks") {
       const body = JSON.parse(String(init?.body));
       if (body.prepare) return Response.json({ prepared: null });
+      if (creationRefused) return Response.json({ error: "no room" }, { status: 500 });
       // One conversation per key, as the server makes them.
       if (!creates.some((made) => made.sendId === body.sendId)) creates.push(body);
+      if (creationUnheard) return new Promise(() => {});
       const threadId = `made-${creates.findIndex((made) => made.sendId === body.sendId) + 1}`, task = { threadId, title: "", createdAt: 2 };
       return Response.json({ bot: { ...bot("pepper", "Pepper"), threadId, tasks: [...bot("pepper", "Pepper").tasks!, task], messages: [], activeLeafId: null }, task }, { status: 201 });
     }
@@ -79,7 +86,7 @@ function close() {
 async function launch() {
   close();
   vi.resetModules();
-  stuck = false;
+  stuck = creationUnheard = false;
   const { default: App } = await import("./App");
   const host = document.body.appendChild(document.createElement("div"));
   page = { root: createRoot(host), host };
@@ -100,14 +107,28 @@ const newThread = async () => {
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "N", metaKey: true, shiftKey: true, bubbles: true, cancelable: true }));
   await settle();
 };
-async function sendInto(text: string) {
+const newThreadIn = async (folder: string) => {
+  const bots = page!.host.querySelector<HTMLElement>('[data-sidebar-bot-row="pepper"]')!.parentElement!;
+  const shown = () => page!.host.querySelector<HTMLElement>(`[aria-label="New thread in ${folder}"]`);
+  if (!shown()) flushSync(() => bots.querySelector<HTMLElement>('button[aria-expanded="false"]')!.click());
+  await vi.waitFor(() => expect(shown()).toBeTruthy());
+  flushSync(() => shown()!.click());
+  await settle();
+};
+async function write(text: string) {
   const area = box()!;
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text);
   area.dispatchEvent(new Event("input", { bubbles: true }));
   await settle();
+  return async () => {
+    box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+  };
+}
+async function sendInto(text: string) {
+  const enter = await write(text);
   stuck = true;
-  box()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-  await settle();
+  await enter();
 }
 const retry = () => flushSync(() => [...page!.host.querySelectorAll<HTMLElement>("main button")].find((button) => button.textContent === "Retry")!.click());
 const arrives = async (sent: { text: string; threadId: string; sendId: string }) => {
@@ -130,6 +151,22 @@ it("opens again on the new chat whose first message never left, and Retry sends 
   expect(sends[0]).toMatchObject({ text: "Compare flights to Porto", threadId: "made-1" });
   expect(creates).toHaveLength(1);
   expect(notSent()).toEqual([]);
+});
+
+it("opens on the chat a link names instead, and the bot's row still leads to the new chat", async () => {
+  await launch();
+  await open("pepper");
+  await newThread();
+  await sendInto("Compare flights to Porto");
+
+  history.replaceState(null, "", "?thread=pepper-old&bot=pepper");
+  await launch();
+  expect(page!.host.querySelector("main")!.textContent).toContain("Pepper said hello");
+  expect(notSent()).toEqual([]);
+
+  await open("sage");
+  await open("pepper");
+  expect(notSent()).toEqual([expect.stringContaining("Compare flights to Porto")]);
 });
 
 it("offers it only to the person who sent it", async () => {
@@ -213,4 +250,74 @@ it("takes the row away when another tab delivers the message in a new conversati
   expect(notSent()).toEqual([]);
   await launch();
   expect(notSent()).toEqual([]);
+});
+
+it("keeps a new thread's stuck message out of a new thread in another folder, and that one's out of it", async () => {
+  localStorage.setItem("omb-advanced-mode", "1");
+  await launch();
+  await open("pepper");
+  await newThreadIn("Alpha");
+  const enter = await write("Alpha's plan");
+  creationUnheard = true;
+  await enter();
+  expect(creates).toEqual([expect.objectContaining({ projectId: "alpha" })]);
+
+  await launch();
+  await newThreadIn("Beta");
+  await (await write("Beta's plan"))();
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+
+  await launch();
+  await newThreadIn("Beta");
+  expect(notSent()).toEqual([expect.stringContaining("Alpha's plan")]);
+  retry();
+  await vi.waitFor(() => expect(sends).toHaveLength(2));
+  expect(sends.map((sent) => [sent.text, creates[Number(sent.threadId.slice("made-".length)) - 1]!.projectId])).toEqual([["Beta's plan", "beta"], ["Alpha's plan", "alpha"]]);
+  expect(creates).toHaveLength(2);
+  await launch();
+  expect(notSent()).toEqual([]);
+});
+
+it("keeps a half-written message in the new thread it is written in when Retry sends another folder's message", async () => {
+  localStorage.setItem("omb-advanced-mode", "1");
+  await launch();
+  await open("pepper");
+  await newThreadIn("Alpha");
+  const enter = await write("Alpha's plan");
+  creationUnheard = true;
+  await enter();
+
+  await launch();
+  await newThreadIn("Beta");
+  await write("Beta's");
+  creationRefused = true;
+  retry();
+  await settle();
+  expect(notSent()).toEqual([expect.stringContaining("Alpha's plan")]);
+  creationRefused = false;
+  retry();
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+  await settle();
+  expect(box()!.value).toBe("Beta's");
+  await (await write("Beta's plan"))();
+  await vi.waitFor(() => expect(sends).toHaveLength(2));
+  expect(sends.map((sent) => [sent.text, creates[Number(sent.threadId.slice("made-".length)) - 1]!.projectId])).toEqual([["Alpha's plan", "alpha"], ["Beta's plan", "beta"]]);
+});
+
+it("does not offer a new chat's stuck message on another server, nor give its thread's key to that server", async () => {
+  await launch();
+  await open("pepper");
+  await newThread();
+  await sendInto("For this computer");
+  const [{ newChat }] = JSON.parse(localStorage.getItem("omb-unsent-sends")!);
+
+  session = { kind: "loopback", environmentId: "another-computer" };
+  await launch();
+  await open("pepper");
+  await newThread();
+  expect(notSent()).toEqual([]);
+  await (await write("For the other one"))();
+  await vi.waitFor(() => expect(sends).toHaveLength(1));
+  expect(creates).toHaveLength(1);
+  expect(creates[0]!.sendId).not.toBe(newChat.key);
 });

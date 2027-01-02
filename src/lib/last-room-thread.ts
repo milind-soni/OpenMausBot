@@ -25,7 +25,7 @@ export function openRoomRow(dispatch: (action: Action) => void, group: Group,
   if (feed && state.activeView === "chat" && state.selectedId === group.id && panel?.kind === "group" && panel.ownerId === group.id && available(panel.threadId)) return;
   dispatch({ type: "select", id: group.id });
   const last = feed && lastRoomThread(viewer, group.id);
-  if (!last) return;
+  if (!last || panel?.beside) return;
   if (available(last)) dispatch(openFeedThread(group.id, last));
   else if (group.tasks) rememberRoomThread(viewer, group.id, null);
 }

@@ -4,8 +4,20 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, extname, join } from "node:path";
+import { disabledEnginesFromEnv } from "../shared/disabled-engines.ts";
 import { homeProgramsDistrusted, serverMayRunFrom } from "./bot-box/program-trust.ts";
 import { resolvePortableHermes } from "./portable-hermes.ts";
+
+let disabledPathEngines: ReadonlySet<string> = new Set();
+
+export function setDisabledPathEngines(drivers: Iterable<string>): void {
+  disabledPathEngines = new Set(drivers);
+  resetPathCache();
+}
+
+function isPathEngineDisabled(driverKind: string): boolean {
+  return disabledPathEngines.has(driverKind) || disabledEnginesFromEnv(process.env).includes(driverKind as never);
+}
 
 function nvmBinDirs(home: string): string[] {
   try {
@@ -28,10 +40,10 @@ function knownDirs(home: string = homedir()): string[] {
   return [
     join(home, ".local", "bin"), // claude installer default
     join(home, ".npm-global", "bin"), // npm prefix ~/.npm-global (claude, opencode)
-    join(home, ".kimi-code", "bin"), // kimi-code installer
-    join(home, ".grok", "bin"), // x.ai installer
-    join(home, ".opencode", "bin"), // opencode installer
-    join(home, ".claude", "local"), // claude "local install"
+    ...(isPathEngineDisabled("kimiAgent") ? [] : [join(home, ".kimi-code", "bin")]), // kimi-code installer
+    ...(isPathEngineDisabled("grokAgent") ? [] : [join(home, ".grok", "bin")]), // x.ai installer
+    ...(isPathEngineDisabled("opencodeGo") ? [] : [join(home, ".opencode", "bin")]), // opencode installer
+    ...(isPathEngineDisabled("claudeAgent") ? [] : [join(home, ".claude", "local")]), // claude "local install"
     ...(sealedFixture() ? [] : [
       "/opt/homebrew/bin", // brew, Apple silicon
       "/usr/local/bin", // brew Intel / classic installs
@@ -59,13 +71,13 @@ function windowsKnownDirs(): string[] {
   const programFiles = process.env.ProgramFiles ?? "C:\\Program Files";
   return [
     join(appData, "npm"), // npm -g shims: claude, codex
-    join(home, ".kimi-code", "bin"), // recover Kimi installs after a GUI launch too
-    join(home, ".grok", "bin"), // x.ai installer
-    join(localAppData, "Programs", "OpenAI", "Codex", "bin"), // Codex installer
-    join(localAppData, "agy", "bin"), // Antigravity installer
-    join(localAppData, "devin", "cli", "bin"), // Devin CLI installer
+    ...(isPathEngineDisabled("kimiAgent") ? [] : [join(home, ".kimi-code", "bin")]), // recover Kimi installs after a GUI launch too
+    ...(isPathEngineDisabled("grokAgent") ? [] : [join(home, ".grok", "bin")]), // x.ai installer
+    ...(isPathEngineDisabled("codex") ? [] : [join(localAppData, "Programs", "OpenAI", "Codex", "bin")]), // Codex installer
+    ...(isPathEngineDisabled("antigravityAgent") ? [] : [join(localAppData, "agy", "bin")]), // Antigravity installer
+    ...(isPathEngineDisabled("devinAgent") ? [] : [join(localAppData, "devin", "cli", "bin")]), // Devin CLI installer
     join(home, ".local", "bin"), // claude native installer
-    join(home, ".claude", "local"),
+    ...(isPathEngineDisabled("claudeAgent") ? [] : [join(home, ".claude", "local")]),
     join(home, "bin"), // Factory droid installer (%USERPROFILE%\bin)
     join(home, ".bun", "bin"),
     join(home, ".deno", "bin"),
@@ -206,6 +218,7 @@ export function resetPathCacheForTests(): void {
   loginShellPath = null;
   registeredDirs.length = 0;
   fallbackDirs.length = 0;
+  disabledPathEngines = new Set();
 }
 
 /** Windows CLIs keep state under USERPROFILE; a HOME leaking in from a POSIX-flavoured shell is not it. */

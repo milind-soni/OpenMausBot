@@ -122,7 +122,7 @@ it("turned on after the move, this computer's bots come home with what they did 
   expect(await switches(air), "this computer's automations run here; the other computer's came too, off").toEqual([["Air at every start", true], ["iMac at every start", false]]);
   expect(await hooks(air)).toEqual([["Air orders", true], ["iMac orders", false]]);
   expect((await rows(air, scout.threadId)).map((row) => row.id), "what Scout did on My Cloud came home").toEqual(expect.arrayContaining(cloudScout));
-  const homeLines = async (bot: { threadId: string }, name: string) => (await rows(air, bot.threadId)).filter((row) => row.text === webhookHomeLine(name)).length;
+  const homeLines = async (bot: { threadId: string }, name: string) => (await rows(air, bot.threadId)).filter((row) => row.text === webhookHomeLine(name, "computer")).length;
   expect([await homeLines(scout, "Air orders"), await homeLines(pip, "iMac orders")], "only this computer's webhook says it has an address here again").toEqual([1, 0]);
   expect(kept, "the Admin is told once that this computer no longer counts as moved").toEqual([moved[0]]);
 

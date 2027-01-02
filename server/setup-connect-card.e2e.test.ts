@@ -63,11 +63,12 @@ describe("/setup connects an app through a Connect card, against the real server
     broker = createServer((req, res) => {
       req.resume();
       const path = req.url ?? "";
-      if (path.endsWith("/v1/connectors/gmail/authorize")) gmail = "INITIATED";
+      const signIn = path.split("?")[0]!.endsWith("/v1/connectors/gmail/authorize");
+      if (signIn) gmail = "INITIATED";
       if (gmail && path.includes("/v1/connectors")) {
         if (path.includes("services=")) statusReads += 1;
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(path.endsWith("/authorize") ? { url: "https://connect.composio.dev/fixture" }
+        res.end(JSON.stringify(signIn ? { url: "https://connect.composio.dev/fixture" }
           : { services: { gmail: { connected: gmail === "ACTIVE", pending: gmail !== "ACTIVE", status: gmail } } }));
         return;
       }

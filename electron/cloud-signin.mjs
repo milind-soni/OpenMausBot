@@ -96,6 +96,9 @@ export const settledWithin = (promise, ms) => new Promise((done) => {
  * error's code (a certificate, a name not found, a timeout). Never an address, an email or a token. */
 export function failureKind(error) {
   if (Number.isSafeInteger(error?.status)) return `HTTP ${error.status}${error.opaque ? " (not the Admin's own answer)" : /^[a-z_]{1,40}$/.test(error.code ?? "") ? ` ${error.code}` : ""}`;
+  // Electron 43's fetch gives Chromium's network error only as the message.
+  const chromium = /^net::(ERR_\w+)$/.exec(error?.message ?? "");
+  if (chromium) return chromium[1];
   const named = [error?.cause?.code, error?.code, error?.cause?.name, error?.name].find(value => typeof value === "string" && /^[A-Za-z_]{1,60}$/.test(value));
   return named ?? "error";
 }

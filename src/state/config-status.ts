@@ -118,6 +118,10 @@ export interface ConfigStatus {
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
   /** config.json teammateSkills: what a lead bot's change to its teammates' skills does. Absent from older servers. */
   teammateSkills?: "apply" | "ask" | "off";
+  /** Engine driver kinds turned completely off (config.json `disabledEngines` unioned with `OMB_DISABLED_ENGINES`). */
+  disabledEngines?: string[];
+  /** Subset of `disabledEngines` pinned by `OMB_DISABLED_ENGINES` so Settings cannot re-enable them. */
+  disabledEnginesEnv?: string[];
   localVm: { mode: "shared" | "per-bot" | "pool"; maxInstances: number; idleTimeoutMinutes?: number; preserveInstalledApps?: boolean };
   /** `providerKeys`: names of the keys saved for OpenCode's other
    * providers, never the keys. */
@@ -172,7 +176,7 @@ export interface ConfigStatus {
     sharedKey?: boolean;
     included?: boolean;
     enabled: boolean;
-    jobs: { roomRouting: boolean; turnEffort?: boolean };
+    jobs: { roomRouting: boolean; turnEffort?: boolean; turnModel?: boolean };
     /** Who answers in a room meeting. `by`: the person's own Jev key or their Cloud plan; absent when neither is here.
      * `refused`: Cloud said this computer's sign-in gets none. Absent on an older server, or with every decision off. */
     meetings?: { enabled: boolean; by?: "key" | "plan"; refused?: boolean };
