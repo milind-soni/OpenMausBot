@@ -15,6 +15,7 @@ const EXPECTED: Record<string, EngineCapabilities> = {
   codex: { resume: true, nativeReviewer: true, full: true, edits: false, subagents: false },
   piAgent: bare,
   ompAgent: bare,
+  primeAgent: bare,
   mistralVibeAgent: bare,
   antigravityAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: false },
   grokAgent: { resume: true, nativeReviewer: true, full: true, edits: true, subagents: false },

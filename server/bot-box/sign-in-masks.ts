@@ -5,7 +5,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { ENGINE_FOLDERS } from "../engine-homes/layout.ts";
+import { ENGINE_FOLDERS, resolveEngineFolderEnvPath } from "../engine-homes/layout.ts";
 import { under, type SignInMasks } from "./plan.ts";
 
 /** Folders in the server's HOME only the server reads: the edge's TLS certificate and ACME account. */
@@ -37,22 +37,40 @@ export function signInMasks(input: { home: string; dataDir: string; env: Record<
   const spawnHome = input.env.HOME && isAbsolute(input.env.HOME) ? input.env.HOME : input.home;
   const lexical = (path: string) => under(resolve(path), resolve(input.home)) ? join(home, relative(resolve(input.home), resolve(path))) : resolve(path);
   const inHome = (path: string) => under(path, home) && !under(path, dataDir);
-  const candidates = new Set<string>();
+  const candidates = new Set<string>(), otherTargets = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
-    const named = folder.env ? input.env[folder.env] : undefined;
-    const bases = named && isAbsolute(named) ? [join(home, folder.home), lexical(named)] : [join(home, folder.home)];
-    for (const base of bases) for (const name of folder.shared) candidates.add(join(base, name));
+    const ownEngine = Boolean(input.engine && folder.drivers.includes(input.engine));
+    const configured = resolveEngineFolderEnvPath(folder, input.env, spawnHome);
+    for (const name of folder.shared) {
+      const defaultPath = join(home, folder.home, name);
+      candidates.add(defaultPath);
+      if (!ownEngine) {
+        otherTargets.add(defaultPath);
+        const realDefault = fs.realpath(defaultPath);
+        if (realDefault) otherTargets.add(realDefault);
+      }
+      if (configured) {
+        const configuredPath = lexical(join(configured, name));
+        candidates.add(configuredPath);
+        if (!ownEngine) {
+          otherTargets.add(configuredPath);
+          const realConfigured = fs.realpath(join(configured, name));
+          if (realConfigured) otherTargets.add(realConfigured);
+        }
+      }
+    }
   }
   const ownFiles = new Set<string>(), aliases = new Set<string>();
   for (const folder of ENGINE_FOLDERS) {
     if (!input.engine || !folder.drivers.includes(input.engine)) continue;
-    const named = folder.env ? input.env[folder.env] : undefined;
-    const base = named && isAbsolute(named) ? named : join(spawnHome, folder.home);
+    const named = resolveEngineFolderEnvPath(folder, input.env, spawnHome);
+    const base = named ?? join(spawnHome, folder.home);
     for (const name of folder.shared) {
       const path = join(base, name), real = fs.realpath(path), fallback = join(home, folder.home, name);
       // Security: the folders are a bot's to write, so a link is followed only to this same file in HOME (MausBot's own
       // engine folder linking the person's login) or through a linked folder, never to another engine's sign-in.
-      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path)) && inHome(real) && !candidates.has(real);
+      const throughFolder = real !== null && real === join(fs.realpath(dirname(path)) ?? dirname(path), basename(path))
+        && inHome(real) && !candidates.has(real) && !otherTargets.has(real);
       if (real && (real === lexical(path) || real === fallback || throughFolder)) { ownFiles.add(real); aliases.add(lexical(path)); }
       // The driver's own sign-in check also takes the HOME default where the folder is a shared XDG one.
       if (folder.env?.startsWith("XDG_") && fs.realpath(fallback) === fallback) ownFiles.add(fallback);

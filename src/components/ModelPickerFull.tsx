@@ -2,19 +2,20 @@ import { Check, KeyRound, Plus, Search } from "lucide-react";
 import { FavoriteStar } from "./FavoriteStar";
 import { HideModelButton } from "./HideModelButton";
 import type { InstanceInfo } from "@/state/store";
+import { customSignInEngine } from "../../shared/engine-sign-in";
 import { engineDisplayName, isClaudeAccount, SIGN_IN_FAMILY_LABEL, signInFamily, splitEngineRail, type SignInFamily } from "@/lib/engine-rail";
 import { modelOptionLabel } from "@/lib/model-label";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { InstanceProviderMark, PresetProviderMark } from "./ProviderIcons";
-import { hasSavedApiKey, needsCli, needsSignIn } from "./EngineSetup";
+import { hasSavedApiKey, needsSetup, needsSignIn } from "./EngineSetup";
 import { MENU_META, MENU_ROW } from "./menu-recipe";
 import { Select } from "./Select";
 
 type ModelOption = InstanceInfo["models"]["options"][number];
 
 export function engineStatus(instance: InstanceInfo): string {
-  if (needsCli(instance)) return t("model.setupRequired");
+  if (needsSetup(instance)) return t("model.setupRequired");
   if (needsSignIn(instance)) return t("model.signInRequired");
   return instance.snapshot.version ?? t("model.ready");
 }
@@ -72,22 +73,38 @@ export function ModelRow({ option, current, defaultId, botModel = false, instanc
   );
 }
 
-export function FollowBotModelRow({ name, model, follows, resetsNewThreads, onPick }: { name: string; model: string; follows: boolean; resetsNewThreads?: boolean; onPick: () => void }) {
+export function FollowBotModelRow({ name, model, follows, resetsNewThreads, disabled = false, disabledReason, onPick }: {
+  name: string;
+  model: string;
+  follows: boolean;
+  resetsNewThreads?: boolean;
+  disabled?: boolean;
+  disabledReason?: string;
+  onPick: () => void;
+}) {
+  const reason = disabled ? disabledReason : undefined;
   return (
     <button
       type="button"
       data-follow-bot-model
       data-menu-row
       aria-pressed={follows}
+      aria-label={reason ? `${t("model.useBotModel", { name })} · ${model} · ${reason}` : undefined}
+      title={reason ? `${model} · ${reason}` : undefined}
+      disabled={disabled}
       onClick={onPick}
-      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06]"
+      className="flex min-h-9 w-full shrink-0 items-center justify-between gap-2 border-b-[0.5px] border-ink/10 px-3.5 text-left text-[13px] leading-[18px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06] disabled:cursor-not-allowed disabled:opacity-50 disabled:text-ink-tertiary disabled:hover:bg-transparent"
     >
       <span className="min-w-0 py-1">
         <span className="flex items-baseline gap-2">
           <span className="truncate font-medium">{t("model.useBotModel", { name })}</span>
           <span className="truncate text-[12px] leading-4 text-ink-tertiary">{model}</span>
         </span>
-        {!follows && <span className="block text-[12px] leading-4 text-ink-secondary">{t(resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}</span>}
+        {!follows && (
+          <span className="block text-[12px] leading-4 text-ink-secondary">
+            {reason ?? t(resetsNewThreads ? "model.resetScope" : "model.resetThreadScope")}
+          </span>
+        )}
       </span>
       {follows && <Check size={14} className="shrink-0 text-ink" aria-hidden="true" />}
     </button>
@@ -157,12 +174,13 @@ export function ModelEngineRail({ instances, used, selectedInstance, claudeInsta
   onSetUpGlm?: () => void;
   glmSetup?: boolean;
 }) {
-  const { subscription, api, custom: local } = railProviders(instances, selectedInstance, claudeInstance, openaiInstance);
+  const { subscription, api, custom } = railProviders(instances, selectedInstance, claudeInstance, openaiInstance);
+  const customLabel = custom.some(({ target }) => customSignInEngine(target)) ? "botIdentity.ai.customProvider" : "model.rail.local";
   const railButton = ({ instance, target, selected, label }: RailProvider) => {
     const family = signInFamily(target);
     // A Claude or OpenAI button stands for every account of its family: whichever of them is in use counts.
     const attention = instances.some((entry) => used.has(entry.instanceId) && (entry === target || (family !== undefined && signInFamily(entry) === family))
-      && (needsCli(entry) || needsSignIn(entry) || Boolean(entry.snapshot.update)));
+      && (needsSetup(entry) || needsSignIn(entry) || Boolean(entry.snapshot.update)));
     const managedBy = target.policy ? t("policy.managedBy", { organization: target.policy.organizationName }) : undefined;
     return (
       <button
@@ -213,8 +231,8 @@ export function ModelEngineRail({ instances, used, selectedInstance, claudeInsta
           <Plus size={16} aria-hidden="true" />
         </button>
       )}
-      {local.length > 0 && <div className={cn(RAIL_LABEL, "pt-2")}>{t("model.rail.local")}</div>}
-      {local.map(railButton)}
+      {custom.length > 0 && <div className={cn(RAIL_LABEL, "pt-2")}>{t(customLabel)}</div>}
+      {custom.map(railButton)}
     </div>
   );
 }

@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { edgeCertificateStorage } from "../cloud-home-start.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
+import { primeAgentDaemonSocket } from "../drivers/acp/prime-agent.ts";
 import { chatgptAccountHome } from "../drivers/codex-account-home.ts";
 import { linkSharedCodexHome } from "../drivers/codex-shared-home.ts";
 import { ENGINE_FOLDERS, audienceHome, homedSpawn } from "../engine-homes/layout.ts";
@@ -32,6 +33,8 @@ function volume(name: string) {
     gemini: join(home, ".gemini", "oauth_creds.json"),
     opencode: join(home, ".local", "share", "opencode", "auth.json"),
     pi: join(home, ".pi", "agent", "auth.json"),
+    prime: join(home, ".prime", "agent", "auth.json"),
+    primeModels: join(home, ".prime", "agent", "models.json"),
     muse: join(home, ".config", "muse", "auth.json"),
     copilot: join(home, ".copilot", "config.json"),
     droid: join(home, ".factory", "auth.v2.loginkeychain"),
@@ -96,9 +99,83 @@ describe.skipIf(checkoutUnderTmp)("a bot box on a My Cloud keeps only its own en
   it("a Claude bot on the default account keeps its login and no other engine's, nor the data folder or the edge's keys", () => {
     const plan = cloud.plan({ env: { HOME: home }, engine: "claudeAgent" });
     expect(visibleInBox(plan, signIns.claude)).toBe("rw");
-    for (const other of [signIns.codex, signIns.codexConfig, signIns.grok, signIns.gemini, signIns.opencode, signIns.pi]) expect(visibleInBox(plan, other), other).toBe("none");
+    for (const other of [signIns.codex, signIns.codexConfig, signIns.grok, signIns.gemini, signIns.opencode, signIns.pi, signIns.prime, signIns.primeModels]) expect(visibleInBox(plan, other), other).toBe("none");
     expect(visibleInBox(plan, join(dataDir, "messages.db"))).toBe("none");
     expect(visibleInBox(plan, cloud.edge)).toBe("none");
+  });
+
+  it("keeps Prime Agent's own sign-in separate from Pi and other engines", () => {
+    const plan = cloud.plan({ env: { HOME: home }, engine: "primeAgent" });
+    expect(visibleInBox(plan, signIns.prime)).toBe("rw");
+    expect(visibleInBox(plan, signIns.primeModels)).toBe("rw");
+    expect(visibleInBox(plan, signIns.pi)).toBe("none");
+    expect(visibleInBox(plan, signIns.codex)).toBe("none");
+  });
+
+  it.skipIf(process.platform === "win32")("hides Prime Agent's POSIX daemon socket from every other engine and unnamed spawn", () => {
+    const custom = volume("prime-sock");
+    const macTmp = join(root, "var-folders-t");
+    mkdirSync(macTmp, { recursive: true });
+
+    const sock = primeAgentDaemonSocket("prime", { HOME: custom.home, TMPDIR: macTmp });
+    expect(sock.socket.startsWith("/tmp/")).toBe(true);
+    const primeSockPlan = custom.plan({ env: { HOME: custom.home, TMPDIR: macTmp }, engine: "primeAgent", rw: sock.dir ? [sock.dir] : [] });
+    expect(visibleInBox(primeSockPlan, sock.socket)).toBe("rw");
+    for (const engine of ["claudeAgent", "piAgent", undefined] as const) {
+      const otherPlan = custom.plan({ env: { HOME: custom.home, TMPDIR: macTmp, PRIME_AGENT_DAEMON_SOCKET: sock.socket }, engine });
+      expect(visibleInBox(otherPlan, sock.socket), String(engine)).toBe("none");
+    }
+  });
+
+  it("hides Prime Agent's external agent dir and $HOME/~/relative custom agent dirs from every other engine and unnamed spawn", () => {
+    const custom = volume("prime-custom");
+    const externalPrime = join(root, "prime-external");
+    const homePrime = join(custom.home, ".prime-work");
+    for (const dir of [externalPrime, homePrime]) mkdirSync(dir, { recursive: true });
+    for (const file of [
+      join(externalPrime, "auth.json"), join(externalPrime, "models.json"),
+      join(homePrime, "auth.json"), join(homePrime, "models.json"),
+    ]) put(file, '{"prime-inference":{"type":"api_key","key":"secret"}}');
+
+    const primeExtPlan = custom.plan({ env: { HOME: custom.home, PRIME_AGENT_CODING_AGENT_DIR: externalPrime }, engine: "primeAgent" });
+    expect(visibleInBox(primeExtPlan, join(externalPrime, "auth.json"))).toBe("rw");
+    for (const engine of ["claudeAgent", "piAgent", undefined] as const) {
+      const otherPlan = custom.plan({ env: { HOME: custom.home, PRIME_AGENT_CODING_AGENT_DIR: externalPrime }, engine });
+      expect(visibleInBox(otherPlan, join(externalPrime, "auth.json")), String(engine)).toBe("none");
+      expect(visibleInBox(otherPlan, join(externalPrime, "models.json")), String(engine)).toBe("none");
+    }
+
+    const relHomePrime = relative(process.cwd(), homePrime);
+    expect(isAbsolute(relHomePrime)).toBe(false);
+    for (const envValue of [homePrime, "~/.prime-work", relHomePrime]) {
+      const env = { HOME: custom.home, PRIME_AGENT_CODING_AGENT_DIR: envValue };
+      const primeHomePlan = custom.plan({ env, engine: "primeAgent" });
+      expect(visibleInBox(primeHomePlan, join(homePrime, "auth.json")), envValue).toBe("rw");
+      expect(visibleInBox(primeHomePlan, join(homePrime, "models.json")), envValue).toBe("rw");
+      expect(visibleInBox(primeHomePlan, custom.signIns.prime), envValue).toBe("none");
+      expect(visibleInBox(primeHomePlan, custom.signIns.primeModels), envValue).toBe("none");
+      for (const engine of ["claudeAgent", "piAgent", undefined] as const) {
+        const otherPlan = custom.plan({ env, engine });
+        expect(visibleInBox(otherPlan, join(homePrime, "auth.json")), `${envValue}:${engine}`).toBe("none");
+        expect(visibleInBox(otherPlan, join(homePrime, "models.json")), `${envValue}:${engine}`).toBe("none");
+      }
+    }
+  });
+
+  it.skipIf(process.platform === "win32")("blocks another engine's symlinked agent dir from reaching Prime Agent's custom agent dir", () => {
+    const custom = volume("prime-custom-symlink");
+    const homePrime = join(custom.home, ".prime-work");
+    for (const file of [join(homePrime, "auth.json"), join(homePrime, "models.json")]) {
+      put(file, '{"prime-inference":{"type":"api_key","key":"secret"}}');
+    }
+    rmSync(join(custom.home, ".pi", "agent"), { recursive: true });
+    symlinkSync(homePrime, join(custom.home, ".pi", "agent"));
+    const relHomePrime = relative(process.cwd(), homePrime);
+    for (const envValue of ["~/.prime-work", relHomePrime]) {
+      const piSymlinkPlan = custom.plan({ env: { HOME: custom.home, PRIME_AGENT_CODING_AGENT_DIR: envValue }, engine: "piAgent" });
+      expect(visibleInBox(piSymlinkPlan, join(homePrime, "auth.json")), envValue).toBe("none");
+      expect(visibleInBox(piSymlinkPlan, join(homePrime, "models.json")), envValue).toBe("none");
+    }
   });
 
   it("a Codex bot on the default account keeps that login through MausBot's own Codex home, and no other engine's", () => {

@@ -31,6 +31,18 @@ const bot = (fallback: Bot["fallback"]) => ({ id: "bot-1", modelSelection: { ins
 describe("a bot's backup models", () => {
   instances.splice(0, instances.length, engine("primary", "Primary", ["p"]), engine("codex", "Codex", ["gpt-a", "gpt-b"]));
 
+  it("keeps unverified Prime out of the backup list", () => {
+    instances.push({ ...engine("prime", "Prime Agent", ["agent-default"]), driverKind: "primeAgent", access: "custom",
+      snapshot: { state: "available", unverified: true, authenticated: true } });
+    try {
+      const html = renderToStaticMarkup(createElement(FallbackChain, { bot: bot([]), onChange: vi.fn() }));
+      expect(html).toContain('value="codex"');
+      expect(html).not.toContain('value="prime"');
+    } finally {
+      instances.pop();
+    }
+  });
+
   it("lets each backup choose any model its engine offers, not only the default", () => {
     const markup = renderToStaticMarkup(createElement(FallbackChain, { bot: bot([{ instanceId: "codex", model: "gpt-a" }]), onChange: vi.fn() }));
     const picker = markup.match(/<select[^>]*aria-label="Model for Codex"[^>]*>(.*?)<\/select>/)?.[1];

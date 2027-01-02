@@ -19,6 +19,12 @@ const MAX_MODELS = 128;
 export const DISCOVERY_CLIENT_NAME = "openmausbot-model-discovery";
 
 export interface AcpDiscoveryOptions {
+  /** A temporary directory the caller owns until its agent's background services have stopped. */
+  cwd?: string;
+  /** A model select whose values are canonical JSON pairs of provider and model ids. */
+  modelIdFormat?: "provider-tuple";
+  /** Classify the full RPC refusal before its private details are discarded. */
+  classifyError?(error: unknown): ProviderErrorCode | undefined;
   /** A saved id listed first that leaves the native session's model unchanged; it becomes the default. */
   passthrough?: { id: string; label: string };
   /** Mark every option `custom: true`, as a custom-only engine's picker lists only those. */
@@ -66,10 +72,12 @@ export interface AcpDiscoveryOptions {
 export class AcpDiscoveryRpcError extends Error {
   readonly code: unknown;
   readonly rpcMessage: string;
-  constructor(code: unknown, rpcMessage: string) {
+  readonly classification?: ProviderErrorCode;
+  constructor(code: unknown, rpcMessage: string, classification?: ProviderErrorCode) {
     super("ACP model discovery request was rejected by the agent.");
     this.code = code;
     this.rpcMessage = rpcMessage.slice(0, 500);
+    this.classification = classification;
   }
 }
 
@@ -93,7 +101,7 @@ export function discoveryCutShort(catalog: ModelCatalog): boolean {
 /** Why a model list could not be read, in words the picker can say: never the agent's own text. */
 export function acpDiscoveryProblem(error: unknown, classify?: (error: unknown) => ProviderErrorCode | undefined): ModelListProblem {
   if (error instanceof AcpDiscoveryTimeoutError) return "timedOut";
-  return error instanceof AcpDiscoveryRpcError && classify?.({ code: error.code, message: error.rpcMessage }) === "invalid_credentials"
+  return error instanceof AcpDiscoveryRpcError && (error.classification ?? classify?.({ code: error.code, message: error.rpcMessage })) === "invalid_credentials"
     ? "signedOut" : "failed";
 }
 
@@ -123,6 +131,13 @@ const AGENT_DEFAULT = { id: "agent-default", label: "Agent default" };
 function usableDiscoveredId(id: unknown): id is string {
   return typeof id === "string" && id.length <= 200 && !id.includes("..")
     && /^[A-Za-z0-9][A-Za-z0-9 ._():[\]{}=,@+/:-]*$/.test(id);
+}
+
+/** Quotes and brackets are allowed only as the exact delimiters of the pair. Neither component can be a CLI flag. */
+export function providerModelTuple(id: unknown): { provider: string; model: string } | undefined {
+  if (typeof id !== "string" || id.length > 200 || id.includes("..")) return;
+  const pair = /^\["([A-Za-z0-9][\w.-]*)","((?:@cf\/|~)?[A-Za-z0-9][\w.:@+/-]*)"\]$/.exec(id);
+  return pair ? { provider: pair[1]!, model: pair[2]! } : undefined;
 }
 
 /** Bidirectional controls can reorder or hide picker text, so a label rendered for one model must not carry them. */
@@ -190,7 +205,7 @@ async function runDiscovery<T>(
   run: (request: Request, readModels: () => Promise<ModelCatalog>) => Promise<T>,
   engine?: string,
 ): Promise<T> {
-  const cwd = await mkdtemp(join(tmpdir(), "omb-acp-models-"));
+  const cwd = discovery.cwd ?? await mkdtemp(join(tmpdir(), "omb-acp-models-"));
   let child: ReturnType<typeof spawnCli> | undefined;
   let globalTimer: ReturnType<typeof setTimeout> | undefined;
   const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }>();
@@ -250,7 +265,7 @@ async function runDiscovery<T>(
     clearTimeout(entry.timer);
     if (message.error !== undefined) {
       const error = record(message.error);
-      entry.reject(new AcpDiscoveryRpcError(error?.code, typeof error?.message === "string" ? error.message : ""));
+      entry.reject(new AcpDiscoveryRpcError(error?.code, typeof error?.message === "string" ? error.message : "", discovery.classifyError?.(error)));
     } else entry.resolve(message.result);
   };
   // The first update after session/new that lists more models than `listed`, or undefined once `ms` pass.
@@ -321,7 +336,7 @@ async function runDiscovery<T>(
       stopped = await stopDiscovery(child, discovery.exitGraceMs);
       if (stopped && sessionId && !deleted) await discovery.forgetSession?.({ sessionId, cwd, env }).catch(() => undefined);
     } finally {
-      await rm(cwd, { recursive: true, force: true });
+      if (discovery.cwd === undefined) await rm(cwd, { recursive: true, force: true });
     }
     // The discovery's own failure says more than a process that would not stop.
     if (!stopped) thrown ??= new Error("The ACP discovery process could not be stopped.");
@@ -351,6 +366,7 @@ async function runDiscovery<T>(
     if (modelOption.options.length > (discovery.maxModels ?? MAX_MODELS)) throw new Error("The ACP model catalog exceeded the discovery limit.");
     const mark = discovery.custom ? { custom: true } : {};
     const { passthrough } = discovery;
+    const tupleIds = discovery.modelIdFormat === "provider-tuple";
     const options: ModelCatalog["options"] = passthrough ? [{ ...passthrough, ...mark }] : [];
     let discovered = 0;
     // From here the list is in hand: running out of time, or an agent that stops answering, ends only the per-model
@@ -358,7 +374,8 @@ async function runDiscovery<T>(
     let stoppedEarly = false;
     for (const model of modelOption.options) {
       if (model.id === passthrough?.id) continue;
-      if (!usableDiscoveredId(model.id)) continue;
+      const tuple = tupleIds ? providerModelTuple(model.id) : undefined;
+      if (tupleIds ? !tuple : !usableDiscoveredId(model.id)) continue;
       discovered++;
       let confirmed: unknown;
       const switches = model.id === discovery.variantModel
@@ -387,7 +404,7 @@ async function runDiscovery<T>(
       const variants = sanitized && discovery.normalizeVariants ? discovery.normalizeVariants(sanitized) : sanitized;
       const named = discovery.label ? discovery.label(model, initial) : model.label;
       const label = usableDiscoveredLabel(named) ? named : model.id;
-      const provider = usableDiscoveredLabel(model.provider) ? model.provider : undefined;
+      const provider = tuple?.provider ?? (usableDiscoveredLabel(model.provider) ? model.provider : undefined);
       options.push({
         id: model.id, label,
         ...(provider ? { provider } : {}), ...mark,
@@ -400,7 +417,8 @@ async function runDiscovery<T>(
     // beats replacing it with a picker that has lost its models.
     if (!discovered) throw new Error("The ACP agent did not advertise any usable models. The previous catalog was kept.");
     const preferred = discovery.default && options.some((option) => option.id === discovery.default) ? discovery.default : undefined;
-    const current = usableDiscoveredId(modelOption.currentValue) ? modelOption.currentValue : undefined;
+    const validCurrent = tupleIds ? providerModelTuple(modelOption.currentValue) : usableDiscoveredId(modelOption.currentValue);
+    const current = validCurrent ? modelOption.currentValue : undefined;
     const catalog = { default: passthrough?.id ?? preferred ?? current ?? options[0].id, options };
     if (stoppedEarly) cutShort.add(catalog);
     return catalog;

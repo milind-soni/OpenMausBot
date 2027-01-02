@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   acpDiscoveryProblem, AcpDiscoveryRpcError, AcpDiscoveryTimeoutError, DISCOVERY_CLIENT_NAME, discoverAcpModels, discoveryCutShort,
-  resolveCustomAcpModels,
+  providerModelTuple, resolveCustomAcpModels,
 } from "./custom-model-catalog.ts";
 import { classifyDevinError } from "./devin.ts";
 
@@ -251,6 +251,38 @@ describe("custom ACP catalog discovery (isolated fake CLI)", () => {
       normalizeVariants: (variants) => (variants.length === 1 && variants[0].id === "none" ? [] : variants),
     });
     expect(catalog.options.find((option) => option.id === "flash")?.variants).toEqual([]);
+  });
+
+  it("parses canonical provider-tuple model ids including Prime @cf/ and ~ forms while rejecting unsafe or non-canonical encodings", () => {
+    expect(providerModelTuple('["prime-inference","PrimeIntellect/INTELLECT-4"]')).toEqual({
+      provider: "prime-inference", model: "PrimeIntellect/INTELLECT-4",
+    });
+    expect(providerModelTuple('["cloudflare-workers-ai","@cf/deepseek-ai/deepseek-v4-flash-0731"]')).toEqual({
+      provider: "cloudflare-workers-ai", model: "@cf/deepseek-ai/deepseek-v4-flash-0731",
+    });
+    expect(providerModelTuple('["openrouter","~anthropic/claude-fable-latest"]')).toEqual({
+      provider: "openrouter", model: "~anthropic/claude-fable-latest",
+    });
+    for (const invalid of [
+      "plain-model",
+      '["a","b","c"]',
+      '[ "prime-inference", "PrimeIntellect/INTELLECT-4" ]',
+      '["\\u0061","b"]',
+      '["prime-inference","bad\\u0000id"]',
+      '["prime-inference","../../.openmausbot"]',
+      '["prime-inference","@cf/../escape"]',
+      '["prime-inference","@cf/"]',
+      '["prime-inference","@other/model"]',
+      '["prime-inference","~"]',
+      '["prime-inference","~/etc/passwd"]',
+      '["prime-inference","~../escape"]',
+      '["prime-inference","bad$(rm -rf /)"]',
+      '["prime-inference","bad;cmd"]',
+      '["prime-inference","-model"]',
+      '["-provider","model"]',
+    ]) {
+      expect(providerModelTuple(invalid), invalid).toBeUndefined();
+    }
   });
 });
 

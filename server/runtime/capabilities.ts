@@ -19,6 +19,7 @@ const ENGINES: Readonly<Record<string, EngineRow>> = {
   codex: { resume: true },
   piAgent: { resume: true },
   ompAgent: { resume: true },
+  primeAgent: { resume: true },
   mistralVibeAgent: { resume: true },
   antigravityAgent: { resume: true },
   grokBuild: { resume: true },

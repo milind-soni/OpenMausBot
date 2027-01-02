@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { InstanceInfo } from "@/state/store";
-import { EngineCard, EngineSections, engineReady } from "./EngineLibrary";
+import { EngineCard, EngineSections, engineReady, engineSetupIntent, providerName } from "./EngineLibrary";
 import { InstanceProviderMark } from "./ProviderIcons";
 
 vi.mock("@/state/store", async (importOriginal) => ({
@@ -42,6 +42,17 @@ describe("engine library", () => {
     expect(engineReady({ ...cline, snapshot: { state: "available" } })).toBe(false);
     expect(renderToStaticMarkup(createElement(EngineCard, { instance: cline, children: null }))).toContain("Sign-in required");
     expect(engineReady({ ...cline, snapshot: { state: "available", authenticated: true } })).toBe(true);
+  });
+
+  it("shows Prime Agent as needing sign-in until a provider is configured", () => {
+    const prime = instance({ driverKind: "primeAgent", displayName: "Prime Agent", access: "custom",
+      snapshot: { state: "available", authenticated: false } });
+    expect(providerName(prime)).toBe("Prime Intellect");
+    expect(engineReady(prime)).toBe(false);
+    expect(engineSetupIntent(prime)).toBe("cloud");
+    expect(engineSetupIntent(instance({ driverKind: "piAgent", access: "custom" }))).toBe("inject");
+    expect(renderToStaticMarkup(createElement(EngineCard, { instance: prime, children: null }))).toContain("Sign-in required");
+    expect(engineReady({ ...prime, snapshot: { state: "available", authenticated: true } })).toBe(true);
   });
 
   it("uses an accessible disclosure and keeps controls mounted while collapsed", () => {

@@ -689,8 +689,12 @@ test("the ＋ asks My Cloud under the list's own rules: never asleep, never unfo
 
 test("an AI counts as ready only when it is installed and signed in, never through free no-login models alone", () => {
   assert.deepEqual(readyAis({ instances: [ai("Claude"), ai("Codex", { authenticated: false }), ai("Gemini", { state: "unavailable" }), ai("OpenCode", { freeFallback: true }),
-    { ...ai("Cline"), driverKind: "clineAgent" }, { ...ai("Cline 2", { authenticated: true }), driverKind: "clineAgent" }, { ...ai("Own endpoint", { authenticated: false }), access: "custom" }, ai("Claude")] }),
-  [{ name: "Claude", kind: "claude" }, { name: "Cline 2", kind: "clineAgent" }, { name: "Own endpoint", kind: "claude" }]);
+    { ...ai("Cline"), driverKind: "clineAgent" }, { ...ai("Cline 2", { authenticated: true }), driverKind: "clineAgent" },
+    { ...ai("Prime signed out", { authenticated: false }), driverKind: "primeAgent", access: "custom" },
+    { ...ai("Prime unknown"), driverKind: "primeAgent", access: "custom" },
+    { ...ai("Prime Agent", { authenticated: true }), driverKind: "primeAgent", access: "custom" },
+    { ...ai("Own endpoint", { authenticated: false }), access: "custom" }, ai("Claude")] }),
+  [{ name: "Claude", kind: "claude" }, { name: "Cline 2", kind: "clineAgent" }, { name: "Prime Agent", kind: "primeAgent" }, { name: "Own endpoint", kind: "claude" }]);
   assert.deepEqual(readyAis(null), []);
 });
 

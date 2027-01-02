@@ -5290,6 +5290,7 @@
   "engineSetup.copyCommand": "Copy command",
   "engineSetup.setupTitle": "Set up {name}",
   "engineSetup.terminalSignInCheck": "Installed. Finish signing in to your account in Terminal, then choose Check again.",
+  "engineSetup.primeSignInCheck": "Installed. Open Prime Agent in Terminal and run /login, or set a provider API key, then choose Check again.",
   "engineSetup.sameMachine": "Install and sign in on the computer running {app}, as the same user. On a remote connection, that means the machine it runs on, not this device. Then choose Check again. No app restart needed.",
   "engineSetup.sameMachineNode": "Install and sign in on the computer running {app}, as the same user. On a remote connection, that means the machine it runs on, not this device. Then choose Check again. If you put Node.js in a folder of your own or use a version manager, quit and reopen {app} first.",
   "engineSetup.cloudCantInstall": "{name} can’t be installed on the Cloud yet. Choose another AI in the model picker.",

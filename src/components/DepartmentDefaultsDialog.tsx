@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Loader2, SlidersHorizontal, X } from "lucide-react";
 
 import type { DepartmentBotDefaults } from "../../shared/departments";
+import { customSignInBlocked } from "../../shared/engine-sign-in";
 import { useModalDialog, useScrimClose } from "@/hooks/use-modal-dialog";
 import { saveDepartmentDefaults } from "@/lib/department-api";
 import { t } from "@/lib/i18n";
@@ -41,7 +42,8 @@ export function DepartmentDefaultsDialog({ section, onClose }: { section: string
 
   const modelChoices = useMemo(() => {
     const list: Array<{ value: string; label: string }> = [];
-    for (const instance of state.instances.filter((one) => one.snapshot.state === "available" && one.snapshot.authenticated !== false && !one.readOnly)) {
+    for (const instance of state.instances) {
+      if (instance.snapshot.state !== "available" || instance.snapshot.authenticated === false || instance.readOnly || customSignInBlocked(instance)) continue;
       for (const model of instance.models?.options ?? []) {
         list.push({
           value: `${instance.instanceId}${MODEL_SEP}${model.id}`,

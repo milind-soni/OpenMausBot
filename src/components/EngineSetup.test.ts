@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EngineSetup, EngineUpdateNotice, installCommandFor, needsCli, needsSignIn } from "./EngineSetup";
+import { EngineSetup, EngineUpdateNotice, engineSetupIntent, installCommandFor, needsCli, needsSignIn } from "./EngineSetup";
 import { engineStatus } from "./ModelPickerFull";
 import { StoreProvider, type AppState, type InstanceInfo } from "@/state/store";
 import { StoreSourceContext, type StoreSource } from "@/state/store-context";
@@ -490,5 +490,33 @@ describe("a Team Cloud member's own Claude sign-in", () => {
     expect(pairingMarkup).not.toContain("browser that just opened");
     expect(browserMarkup).toContain("Sign in to Mistral in the browser that just opened");
     expect(browserMarkup).not.toContain("pairing link");
+  });
+});
+
+describe("Prime Agent terminal sign-in setup", () => {
+  it("routes an installed signed-out Prime Agent through terminal sign-in with /login guidance", () => {
+    vi.stubGlobal("window", { ogb: { platform: "darwin", openInstallTerminal: async () => true } });
+    const prime: InstanceInfo = {
+      instanceId: "prime",
+      driverKind: "primeAgent",
+      displayName: "Prime Agent",
+      access: "custom",
+      install: {
+        command: { darwin: "curl -fsSL https://app.primeintellect.ai/prime-agent/install.sh | sh" },
+        docsUrl: "https://github.com/PrimeIntellect-ai/prime-agent#install",
+        signInCommand: "prime-agent",
+      },
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
+      snapshot: { state: "available", authenticated: false, version: "0.10.10" },
+    };
+    const intent = engineSetupIntent(prime);
+    expect(intent).toBe("cloud");
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(EngineSetup, { instance: prime, intent })));
+    expect(markup).toContain("Sign in to Prime Agent");
+    expect(markup).toContain("/login");
+    expect(markup).toContain("Open sign-in in Terminal");
+    expect(markup).toContain(">prime-agent</code>");
+    expect(markup).not.toContain("No cloud sign-in required");
+    expect(markup).not.toContain("Open install in Terminal");
   });
 });

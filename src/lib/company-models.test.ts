@@ -28,15 +28,25 @@ describe("Company switch planning", () => {
   });
 
   it("counts only bots whose engine is missing, unavailable, signed out or refused, never a working or archived one", () => {
-    const instances = [signedOutClaude, workingCodex, missingCli, companyRouter, companyClaude];
+    const signedOutPrime = instance("prime", "primeAgent", { state: "available", authenticated: false }, {
+      access: "custom",
+      models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
+    });
+    for (const snapshot of [signedOutPrime.snapshot, { state: "available" }, { state: "available", unverified: true },
+      { state: "available", authenticated: true, unverified: true }] as const) {
+      expect(selectionCanRun({ instanceId: "prime", model: "agent-default" }, [{ ...signedOutPrime, snapshot }])).toBe(false);
+    }
+    expect(selectionCanRun({ instanceId: "prime", model: "agent-default" }, [{ ...signedOutPrime, snapshot: { state: "available", authenticated: true } }])).toBe(true);
+    const instances = [signedOutClaude, signedOutPrime, workingCodex, missingCli, companyRouter, companyClaude];
     const bots = [
-      bot("signed-out", "claude"), bot("working", "codex"), bot("missing", "deleted-instance"), bot("setup", ""),
+      bot("signed-out", "claude"), bot("signed-out-prime", "prime", { modelSelection: { instanceId: "prime", model: "agent-default" } }),
+      bot("working", "codex"), bot("missing", "deleted-instance"), bot("setup", ""),
       bot("unavailable", "grok"), bot("custom-model", "claude", { modelSelection: { instanceId: "claude", model: "local/qwen" } }),
       bot("already-company", companyRouter.instanceId), bot("archived", "deleted-instance", { hidden: true }),
     ];
     const plan = planCompanySwitch(bots, instances);
     expect(plan.target).toBe(companyClaude);
-    expect(plan.bots.map((row) => row.id)).toEqual(["signed-out", "missing", "setup", "unavailable"]);
+    expect(plan.bots.map((row) => row.id)).toEqual(["signed-out", "signed-out-prime", "missing", "setup", "unavailable"]);
     expect(plan.needsAsk).toEqual([]);
   });
 

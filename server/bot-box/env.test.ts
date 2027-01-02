@@ -142,7 +142,11 @@ describe("the box's environment allow-list", () => {
 
   it("passes Qoder's and Copilot's inherited tokens only into a spawn that vouches for them, never into another engine's box", () => {
     expect(boxEnvironmentAllows("QODER_PERSONAL_ACCESS_TOKEN")).toBe(false);
+    expect(boxEnvironmentAllows("PRIME_AGENT_DAEMON_SOCKET")).toBe(false);
+    expect(boxEnvironmentAllows("PRIME_AGENT_CODING_AGENT_DIR")).toBe(false);
     expect(spawnAllowEnv({}, { COPILOT_GITHUB_TOKEN: "t", GH_TOKEN: "g" }, ["COPILOT_GITHUB_TOKEN", "GH_TOKEN"])).toEqual(["COPILOT_GITHUB_TOKEN"]);
+    expect(spawnAllowEnv({}, { PRIME_AGENT_DAEMON_SOCKET: "/tmp/omb-pa-x/d.sock", PRIME_AGENT_CODING_AGENT_DIR: "/opt/prime" }, ["PRIME_AGENT_DAEMON_SOCKET", "PRIME_AGENT_CODING_AGENT_DIR"]))
+      .toEqual(["PRIME_AGENT_DAEMON_SOCKET", "PRIME_AGENT_CODING_AGENT_DIR"]);
     expect(boxEnvironment({ QODER_PERSONAL_ACCESS_TOKEN: "t", QODER_CONFIG_DIR: "/q" })).toEqual({ QODER_CONFIG_DIR: "/q" });
     expect(spawnAllowEnv({ K: "k" }, { K: "k", QODER_PERSONAL_ACCESS_TOKEN: "t", CLINE_API_KEY: "c" }, ["QODER_PERSONAL_ACCESS_TOKEN", "CLINE_API_KEY"])).toEqual(["K", "QODER_PERSONAL_ACCESS_TOKEN"]);
     expect(spawnAllowEnv({}, {}, ["QODER_PERSONAL_ACCESS_TOKEN"])).toEqual([]);

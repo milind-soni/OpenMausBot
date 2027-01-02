@@ -27,7 +27,7 @@ export interface ProcessRow {
 const ENGINE_NAMES: Readonly<Record<string, string>> = {
   claude: "claudeAgent", codex: "codex", opencode: "opencodeGo", grok: "grokAgent", gemini: "geminiAgent", kimi: "kimiAgent",
   droid: "droidAgent", qwen: "qwenAgent", hermes: "hermesAgent", cline: "clineAgent",
-  copilot: "copilotAgent", kiro: "kiroAgent", "kiro-cli": "kiroAgent", devin: "devinAgent", pi: "piAgent", omp: "ompAgent",
+  copilot: "copilotAgent", kiro: "kiroAgent", "kiro-cli": "kiroAgent", devin: "devinAgent", pi: "piAgent", omp: "ompAgent", "prime-agent": "primeAgent",
   vibe: "mistralVibeAgent", antigravity: "antigravityAgent", goose: "gooseAgent",
 };
 const BROWSER_PREFIXES = ["chrom", "google chrome", "headless_shell", "chrome-headless", "camoufox", "firefox", "msedge", "microsoft edge"];

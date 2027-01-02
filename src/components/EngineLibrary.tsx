@@ -10,22 +10,25 @@ import { InstanceProviderMark } from "./ProviderIcons";
 import { useStoreActions, useStoreSelector } from "@/state/store-select";
 import { warnedInstanceIds } from "@/lib/engine-rail";
 import { cliUpdateStatus, useCliUpdate } from "./CliUpdates";
-import { keyOnlyEngine } from "../../shared/engine-sign-in";
+import { customSignInBlocked, customSignInEngine, keyOnlyEngine } from "../../shared/engine-sign-in";
 import { finishEngineFocus, useEngineFocus } from "@/lib/engine-focus";
+
+export function engineSetupIntent(instance: Pick<InstanceInfo, "access" | "driverKind">): "cloud" | "inject" {
+  return instance.access === "custom" && !customSignInEngine(instance)
+    ? "inject"
+    : "cloud";
+}
 
 export function engineReady(instance: InstanceInfo): boolean {
   // Only found installed while its checks could not finish: its sign-in is not known yet.
-  if (instance.snapshot.unverified === true) return false;
-  if (instance.driverKind === "clineAgent") {
-    return instance.snapshot.state === "available" && instance.snapshot.authenticated === true;
-  }
+  if (instance.snapshot.unverified === true || customSignInBlocked(instance)) return false;
   return instance.snapshot.state === "available" &&
     ((instance.access === "custom" && !keyOnlyEngine(instance)) || instance.snapshot.authenticated !== false);
 }
 
 const providers: Record<string, string> = {
   claudeAgent: "Anthropic", codex: "OpenAI", grok: "xAI", grokBuild: "xAI", grokAgent: "xAI",
-  kimiAgent: "Moonshot AI", droidAgent: "Factory",
+  kimiAgent: "Moonshot AI", droidAgent: "Factory", primeAgent: "Prime Intellect",
   antigravityAgent: "Google", opencodeGo: "OpenCode", qwenAgent: "Qwen",
   hermesAgent: "Nous Research", clineAgent: "Cline", copilotAgent: "GitHub", commandCodeAgent: "Command Code", minimaxCodeAgent: "MiniMax", qoderAgent: "Qoder", kiroAgent: "Amazon Web Services", devinAgent: "Cognition", piAgent: "pi.dev", mistral: "Mistral AI", mistralVibeAgent: "Mistral AI", minimax: "MiniMax", cerebras: "Cerebras", groq: "Groq", greenference: "Greenference", modelgo: "ModelGo", meta: "Meta", museCode: "Meta", deepseekAgent: "DeepSeek",
 };

@@ -68,6 +68,15 @@ beforeEach(() => {
 });
 
 describe("AutomaticRecoverySettings", () => {
+  it("does not offer unverified Prime as a backup", () => {
+    fixture.config = { automaticRecovery: { enabled: true } };
+    fixture.instances.push({ ...fixture.instances[0]!, instanceId: "prime", driverKind: "primeAgent", displayName: "Prime Agent",
+      access: "custom", snapshot: { state: "available", unverified: true } });
+    const { html } = render();
+    expect(html).toContain('value="backup"');
+    expect(html).not.toContain('value="prime"');
+  });
+
   it("shows a known backup limit and future reset without changing recovery", () => {
     fixture.config = { automaticRecovery: { enabled: true, backup: { instanceId: "backup", model: "m" } } };
     fixture.limits.mockReturnValue([{ engine: "backup", name: "Backup engine", blocked: true, held: true,
