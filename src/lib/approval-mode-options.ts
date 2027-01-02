@@ -50,9 +50,18 @@ export function approvalModeOptionsFor(driverKind: string, trustedModesAvailable
   return approvalModeOptions()
     .filter((option) => supportsApprovalMode(driverKind, option.mode)
       && (trustedModesAvailable || option.mode !== "custom"))
-    .map((option) => (option.mode === "auto" && !hasNativeAutoReview(driverKind)
-      ? { ...option, description: t("approvalMode.noNativeReview") }
-      : option));
+    .map((option) => {
+      if (option.mode === "custom" && driverKind !== "codex") {
+        return {
+          ...option,
+          label: t("approvalMode.customPolicy.label"),
+          description: t("approvalMode.customPolicy.desc"),
+        };
+      }
+      return option.mode === "auto" && !hasNativeAutoReview(driverKind)
+        ? { ...option, description: t("approvalMode.noNativeReview") }
+        : option;
+    });
 }
 
 export function approvalModeSelectionRequiresLocalDesktop(
