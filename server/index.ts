@@ -269,7 +269,7 @@ import {
 import { EventBus } from "./harness/bus.ts"; import { formatCompletedReply, publicReplyEvent, wantsJsonOnly } from "./harness/public-reply.ts";
 import { watchSelectedModelVariants } from "./model-variant-discovery.ts"; import { ENGINE_LIST_REUSE_MS, engineMemory, enginesByUse, probeGate, ProviderRegistry } from "./harness/registry.ts"; import { afterFirstEngineRead, holdUntilFirstEngineRead } from "./first-engine-read.ts"; import { HANDOFF_BROWSER_NOTE, HANDOFF_BROWSER_ONLY, handoffSurface, StoppedHandoffs, stoppedHandoffResult } from "./host/handoff-browser.ts";
 import { ManagedDesktopProviders } from "./managed-desktop.ts";
-import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
+import { mainThread, mainThreadToKeep, wasOldestThread, withMainThreadTitle, withoutMainThreadFolder } from "./main-thread.ts"; import { createThreadSaveLines, createThreadScope, scopedMemoryUpdate, threadNotesPrompt } from "./thread-notes.ts";
 import { computerKindForResource, ManagedDesktopPolicy, type ComputerKind } from "./managed-policy.ts"; import { nudgeCloudTeamPolicy, remoteAccessPaths, startCloudTeamPolicy, stopCloudTeamPolicy } from "./cloud-team-policy.ts"; import { startCloudTeamRoster, stopCloudTeamRoster } from "./cloud-team-roster.ts"; import { createTeamWelcomeStore } from "./team-welcome.ts"; import { teamOnboarding, teamSignInFor } from "./host/team-join-host.ts";
 import { hostedModelPolicy, HOSTED_MODEL_POLICY_HEADER } from "./hosted-models.ts"; import { directLocalModels, localModelsOnce } from "./local-models-once.ts";
 import { CLOUD_HOME_SECRET_KEYS, CLOUD_IGNORED_KEYS, cloudHomeConfiguration, cloudHomeOffersPlace, cloudHomePlaceRefusal, firstCloudTurnPatch } from "./cloud-home.ts";
@@ -2824,7 +2824,7 @@ const wireBotThreads = (bot: BotRecord, onlyThreadIds?: ReadonlySet<string>): Wi
   const awaiting = threadsAwaitingTeammates(), main = botMainThread(bot.id);
   return { ...visible, waitingForTeammates: awaiting.has(bot.threadId) && !threadBusy(bot.id, bot.threadId),
     mainThreadId: main, mainThreadChosen: main !== undefined && main === bot.mainThreadChoice,
-    avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.filter((task) => (onlyThreadIds === undefined || onlyThreadIds.has(task.threadId)) && !preparedThreads.hidden(task.threadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
+    avatarUrl: visible.avatarUrl ?? null, ...(tasks ? { tasks: withoutMainThreadFolder(withMainThreadTitle(tasks.filter((task) => (onlyThreadIds === undefined || onlyThreadIds.has(task.threadId)) && !preparedThreads.hidden(task.threadId)).map((task) => wireTask(task, bot.modelSelection, awaiting)), main), main) } : {}) };
 };
 /** The whole bot, as answers carry it. It takes the bot alone: `list.map(wireBot)` would hand a second parameter the index, and no type stops that. */ const wireBot = (bot: BotRecord): WireBot => ({ ...wireBotThreads(bot), asOf: streamCursorText(STREAM_ID, { seq: lastSeq }) });
 
@@ -2839,7 +2839,7 @@ function toolScopeForTurn(botId: string) {
 const wireTrustedApprovalBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
   const { resumeCursors: _resumeCursors, tasks, approvalGrant: _approvalGrant, lastProfileRequestId: _lastProfileRequestId, lastTeamSetupReceipt: _lastTeamSetupReceipt, packageBase: _packageBase, assignedSkills: _assignedSkills, mainThreadChoice: _mainThreadChoice, mainThreadKept: _mainThreadKept, home: _home, ...rest } = bot;
   const awaiting = threadsAwaitingTeammates(), main = botMainThread(bot.id);
-  return { ...rest, asOf: streamCursorText(STREAM_ID, { seq: lastSeq }), approvalMode: approvalModeFor(rest), mainThreadId: main, avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: withMainThreadTitle(tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)), main) } : {}) };
+  return { ...rest, asOf: streamCursorText(STREAM_ID, { seq: lastSeq }), approvalMode: approvalModeFor(rest), mainThreadId: main, avatarUrl: rest.avatarUrl ?? null, ...(tasks ? { tasks: withoutMainThreadFolder(withMainThreadTitle(tasks.map((task) => wireTask(task, bot.modelSelection, awaiting)), main), main) } : {}) };
 };
 
 function previewSystemPrompt(bot: BotRecord) {
@@ -3412,7 +3412,7 @@ const storedAvatarExists = (avatarUrl: string): boolean =>
 
 const publicBot = (bot: NonNullable<ReturnType<typeof store.bot>>) => {
   const wired = wireBot(bot), tasks = store.tasks(bot.id);
-  return { ...wired, ...messagePage(bot.threadId, DEFAULT_PAGE), tasks: tasks === bot.tasks && wired.tasks ? wired.tasks : withMainThreadTitle(tasks.map((task) => wireTask(task, bot.modelSelection)), wired.mainThreadId) };
+  return { ...wired, ...messagePage(bot.threadId, DEFAULT_PAGE), tasks: tasks === bot.tasks && wired.tasks ? wired.tasks : withoutMainThreadFolder(withMainThreadTitle(tasks.map((task) => wireTask(task, bot.modelSelection)), wired.mainThreadId), wired.mainThreadId) };
 };
 const publicBotQueuedMessages = () => queuedSteerSnapshot((botId, threadId) => Boolean(store.taskByThread(botId, threadId)), waitWords.queued, runOwners.shownSender);
 
@@ -11866,7 +11866,7 @@ const taskRoutes = createTaskRoutes({
   cloudThreadRefusal,
   sharedWorkspaceFullAccessEnabled,
   supportsApprovalMode,
-  threadBusy, broadcast, notificationListed, newThreadStart: ownThreads.startsOn, prepared: { threads: preparedThreads, allowed: prestartAllowed },
+  threadBusy, mainThreadId: botMainThread, broadcast, notificationListed, newThreadStart: ownThreads.startsOn, prepared: { threads: preparedThreads, allowed: prestartAllowed },
   publicBot,
   wireBot,
   wireTask,
@@ -12807,7 +12807,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
           request: id => directRequestOwners.get(id), taskRun: (bot, id) => store.taskByThread(bot, id)?.routineRunId,
           routine: id => routines?.routineHeld(id), writer: id => cloudRoutineAuthors?.writer(id),
           author: (run, id) => CLOUD_TEAM ? teamRoutines.author(run.routineId) : cloudRoutineRunIsOwners(run, run.botId, id) ? CLOUD_OWNER_KEY : null }),
-        ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks,
+        ownsThread: (botId, threadId) => Boolean(connectorThread(botId, threadId)), mainThreadTasks, mainThreadId: botMainThread,
         roomFeedsBot,
         roomThreadWorking: (groupId, threadId) => groupThreadIsWorking(groupId, threadId) || coordinator.active().some((node) => node.groupId === groupId && node.threadId === threadId && !ENDED.has(node.status) && !(node.status === "waiting" && node.cards?.length)),
         roomThreadReach: (threadId) => !cloudGuestDriven(internalCapability.threadId) && outsideLineage.mayReach(internalCapability.threadId, threadId),

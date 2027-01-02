@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread, withMainThreadTitle } from "./main-thread.ts";
+import { mainThread, mainThreadToKeep, oldestThread, wasOldestThread, withMainThreadTitle, withoutMainThreadFolder } from "./main-thread.ts";
 
 const first = { threadId: "first", createdAt: 1 };
 const later = { threadId: "later", createdAt: 2 };
@@ -139,5 +139,21 @@ describe("the main thread's title on the wire", () => {
     expect(shown(titled("Named before title modes"))).toBe("Named before title modes");
     expect(shown(titled("plan my week", { titleMode: "automatic" }), "other")).toBe("plan my week");
     expect(withMainThreadTitle([titled("New thread")], undefined)[0].title).toBe("New thread");
+  });
+});
+
+describe("withoutMainThreadFolder", () => {
+  it("strips any legacy projectId from the main thread while keeping other threads in their folders", () => {
+    const tasks = [
+      { threadId: "main", title: "Main", projectId: "folder-1" },
+      { threadId: "other", title: "Other", projectId: "folder-1" },
+      { threadId: "plain", title: "Plain" },
+    ];
+    expect(withoutMainThreadFolder(tasks, "main")).toEqual([
+      { threadId: "main", title: "Main" },
+      { threadId: "other", title: "Other", projectId: "folder-1" },
+      { threadId: "plain", title: "Plain" },
+    ]);
+    expect(withoutMainThreadFolder(tasks, undefined)).toEqual(tasks);
   });
 });
