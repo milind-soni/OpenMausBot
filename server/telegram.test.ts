@@ -163,6 +163,18 @@ it("drains a format 4 private queue across restarts without admitting more work 
   expect(sent.filter(text => text === "first answer")).toHaveLength(1);
 });
 
+it.each(["waiting", "working"] as const)("checks the current state of a notified second request for /status (%s)", async state => {
+  const saved = account();
+  saved.members[0]!.pending = [{ id: "first", person: "owner" }, { id: "second", person: "owner", notified: true }];
+  const { telegram, updates, sent } = fixture((_bot, _thread, id) =>
+    id === "second" && state === "waiting" ? { state: "waiting" } : { state: "working" }, saved);
+  updates.push({ update_id: 10, message: { date: 2, chat: { type: "private", id: 55 },
+    from: { id: 55, is_bot: false }, text: "/status" } });
+  telegram.start();
+  const status = state === "waiting" ? "Open the Telegram conversation in OpenMausBot to continue." : "MausBot is working on your messages.";
+  await expect.poll(() => sent).toEqual([status + " Pending requests: 2."]);
+});
+
 it("resumes waiting work after restart and sends the completed reply once", async () => {
   let waiting = true;
   const { telegram, disk, sent, offsets, dir } = fixture(() => waiting ? { state: "waiting" } : { state: "ended", text: "done" }, account());
