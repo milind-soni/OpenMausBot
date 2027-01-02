@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { flushDecisionLog } from "../decision-log.ts";
+import { flushDecisionLog, readDecisions } from "../decision-log.ts";
 import type { BotRecord } from "../store.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { createPhoneHost } from "./host.ts";
@@ -25,13 +25,14 @@ function fixture(bot: BotRecord, capabilities: Record<string, string> | null) {
       installId: "install-0001", name: "Fixture phone", platform: "ios", appVersion: "1.0.0", timeZone: "UTC", capabilities,
     });
   }
-  return createPhoneHost({
+  const host = createPhoneHost({
     registry, jobs, desktopLocation: async () => null, dataDir: dir, bot: () => bot, turnOwner: () => "owner", owner: () => "owner",
     inRoom: () => false, appendMessage: () => {}, active: () => true,
   });
+  return { host, dir };
 }
 
-async function listedNames(host: ReturnType<typeof fixture>) {
+async function listedNames(host: ReturnType<typeof createPhoneHost>) {
   const listed = await host.handle({ method: "tools/list" }, TURN, () => {});
   return "tools" in listed ? listed.tools.map(({ name }) => name) : [];
 }
@@ -43,8 +44,10 @@ describe("the device mount names the tools its server lists", () => {
     ["a phone allowing more than the bot may use", { phoneApps: { calendar: "read", location: "read" } }, { calendar: "full", contacts: "full" }],
   ])("for %s", async (_name, grants, capabilities) => {
     const bot = { id: "helper", name: "Helper", ...grants } as BotRecord;
-    const host = fixture(bot, capabilities);
+    const { host, dir } = fixture(bot, capabilities);
     const mount = host.integration(bot, "owner", () => "token", "http://127.0.0.1:8799");
     expect(mount!.env[DEVICE_TOOLS_ENV]!.split(",")).toEqual(await listedNames(host));
+    await flushDecisionLog(dir);
+    expect(await readDecisions(dir, 100)).toHaveLength(0);
   });
 });

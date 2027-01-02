@@ -1,4 +1,4 @@
-import { botCallVoice, GEMINI_LIVE_VOICE_OPTIONS, geminiLiveVoice, LIVE_VOICE_OPTIONS } from "../../shared/live-call";
+import { botCallVoice, CODEX_LIVE_VOICE_OPTIONS, codexLiveVoice, GEMINI_LIVE_VOICE_OPTIONS, geminiLiveVoice, LIVE_VOICE_OPTIONS } from "../../shared/live-call";
 import type { LiveSettings } from "../../shared/wire";
 
 type VoiceChoice = { id: string; label: string };
@@ -9,23 +9,25 @@ export function botsWithOwnReadAloudVoice<B extends { name: string; voice?: stri
 }
 
 /** The bots that keep a Live call voice of their own. A saved voice of the other service's kind is not used, so it does not count. */
-export function botsWithOwnLiveVoice<B extends { name: string; liveVoice?: string }>(bots: readonly B[], gemini: boolean): B[] {
-  return bots.filter((bot) => Boolean(botCallVoice(bot.liveVoice, "", gemini)));
+export function botsWithOwnLiveVoice<B extends { name: string; liveVoice?: string }>(bots: readonly B[], kind: boolean | "codex"): B[] {
+  return bots.filter((bot) => Boolean(botCallVoice(bot.liveVoice, "", kind)));
 }
 
 /** The Live call voice every bot without its own uses, and the voices the current service offers. */
-export function liveDefaultVoice(live: Pick<LiveSettings, "provider" | "voice" | "geminiVoice">): { voice: string; gemini: boolean; options: ReadonlyArray<VoiceChoice> } {
+export function liveDefaultVoice(live: Pick<LiveSettings, "provider" | "voice" | "geminiVoice" | "codexVoice">): { voice: string; gemini: boolean; codex: boolean; options: ReadonlyArray<VoiceChoice> } {
   const gemini = live.provider === "gemini";
+  const codex = live.provider === "codex";
   return {
-    voice: gemini ? geminiLiveVoice(live.geminiVoice) : live.voice || LIVE_VOICE_OPTIONS[0]!.id,
+    voice: gemini ? geminiLiveVoice(live.geminiVoice) : codex ? codexLiveVoice(live.codexVoice) : live.voice || LIVE_VOICE_OPTIONS[0]!.id,
     gemini,
-    options: gemini ? GEMINI_LIVE_VOICE_OPTIONS : LIVE_VOICE_OPTIONS,
+    codex,
+    options: gemini ? GEMINI_LIVE_VOICE_OPTIONS : codex ? CODEX_LIVE_VOICE_OPTIONS : LIVE_VOICE_OPTIONS,
   };
 }
 
-/** Fish Audio and ElevenLabs Live calls speak in their agent's voice, and Codex in its own: none of them has a voice to pick. */
+/** Fish Audio and ElevenLabs Live calls speak in their agent's voice: neither has a voice to pick. */
 export function livePicksVoice(provider: LiveSettings["provider"]): boolean {
-  return provider !== "codex" && provider !== "fish" && provider !== "elevenlabs";
+  return provider !== "fish" && provider !== "elevenlabs";
 }
 
 /** How the default voice reads where a bot follows it: the voice's name when the list has it, else the service's. */

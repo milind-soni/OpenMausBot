@@ -27,6 +27,7 @@ import { githubRefFromProps, remarkGithubRefs } from "@/lib/github-refs";
 import { GITHUB_REF_ICONS, LinkHoverCard } from "@/components/LinkHoverCard";
 import { useThreadLinkMenu } from "@/components/ThreadLinkMenu";
 import { looksLikeThreadRefUrl, parseThreadRefUrl, resolveChatLink, resolveThreadRefAddress, remarkThreadRefs } from "../lib/thread-refs";
+import { openMediaCopy } from "./message-media-click";
 import { MarkdownImagePreview, MessageFolderFiles, OutsideWorkspaceFile, saveFailureText, useLocalFileSave, type MessageAttachmentContext } from "./AttachmentPreview";
 import { useMessageFileOutsideWorkspace } from "./outside-workspace-probe"; import { OutsideFileSaveButton } from "./OutsideWorkspacePreview";
 import { canRevealHostPath, revealHostPath, revealProblemText } from "@/lib/reveal-host-path";
@@ -36,7 +37,7 @@ import { CodeBlock, CodePlate, codeHash } from "./CodeBlock";
 export { CodeBlock, HIGHLIGHT_CACHE_MAX, HIGHLIGHT_CACHE_MAX_CHARS, HIGHLIGHT_MAX_CHARS } from "./CodeBlock";
 import { FilePreviewButton } from "./FilePreviewButton";
 import { SaveIconButton, useHtmlPreview } from "./HtmlFilePreview";
-import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "../../shared/place-ids";
+import { useRevealOriginalMenu } from "./RevealOriginalMenu"; import { isPlaceId } from "@/lib/place-chat";
 
 import { mermaidCache, rememberDiagram } from "./diagram-cache";
 export { MERMAID_CACHE_MAX_CHARS } from "./diagram-cache";
@@ -397,7 +398,7 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
   }
   // Only the desktop app probes; elsewhere the hook stays null and the link must stay usable.
   const probing = revealHere && canRevealHostPath(filePath) && fileOutsideWorkspace === null;
-  const pathAction = async (event: { currentTarget: HTMLElement }) => {
+  const pathAction = async (event: React.MouseEvent<HTMLButtonElement>) => {
     if (preview.opens) {
       preview.show(event);
       return;
@@ -409,7 +410,8 @@ function LocalFileLink({ filePath, shownPath, shownName, name, source, children,
       if (problem) setRevealProblem(problem);
       return;
     }
-    void save.save();
+    const target = event.currentTarget;
+    if (!await openMediaCopy(event, filePath, message) && target.isConnected) void save.save();
   };
   const label = save.state === "saving"
     ? t("common.saving")
@@ -656,6 +658,7 @@ interface MessageScope {
   sourceStart?: number;
   threads: ThreadRefsValue["threads"];
   currentBotId?: string;
+  originThreadId?: string;
   delivered?: DeliveredFiles;
   originals?: DeliveredFiles;
 }
@@ -712,7 +715,7 @@ function MarkdownImage(props: ComponentProps<"img"> & ExtraProps) {
 function MarkdownLink({ href, children, ...rest }: { href?: string; children?: ReactNode }) {
   // SAFETY: react-markdown hands hast data-* attributes through as string props
   const props = rest as Record<string, unknown>;
-  const { threads, currentBotId, message, delivered, originals } = useContext(MessageScopeContext);
+  const { threads, currentBotId, originThreadId, message, delivered, originals } = useContext(MessageScopeContext);
   const linkMenu = useThreadLinkMenu(href), openPage = usePageOpener({ beside: true });
   const address = href ? parseThreadRefUrl(href) : null; useLinkedThreads([address]);
   if (!href) return <span className="break-words">{children}</span>;
@@ -720,7 +723,7 @@ function MarkdownLink({ href, children, ...rest }: { href?: string; children?: R
   const ref = address ? resolveThreadRefAddress(threads, address, currentBotId) : null;
   if (ref) return <ThreadLink target={ref} ambiguous={ref.ambiguous}>{children}</ThreadLink>;
   if (address || looksLikeThreadRefUrl(href)) return <span className="break-words">{children}</span>;
-  const chat = resolveChatLink(threads, href, message?.threadId ?? currentBotId);
+  const chat = resolveChatLink(threads, href, originThreadId ?? currentBotId);
   if (chat) return <ThreadLink target={chat} ambiguous={false}>{children}</ThreadLink>;
   const localPath = localFilePath(href);
   if (localPath) {
@@ -956,7 +959,7 @@ function ChatMarkdownComponent({ text, sourceStart, message, mentionPeers = NO_M
     return <StreamSourceContext value={whole}>{parse(whole, null)}</StreamSourceContext>;
   };
   // A message still streaming has no saved files to fetch yet.
-  const scope = { message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
+  const scope = { originThreadId: message?.threadId, message: streaming ? undefined : message, imageOffsets: streaming ? undefined : parts[0]?.imageOffsets, sourceStart, threads, currentBotId, delivered, originals };
   return (
     <MessageScopeContext.Provider value={scope}>
       <div data-look="bot-text" data-streaming={streaming ? "" : undefined} className="chat-md min-w-0 [&>:where(:not(:first-child))]:mt-2">

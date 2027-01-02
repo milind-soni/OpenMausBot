@@ -572,6 +572,7 @@ routines:
     enabled: false                          # defaults to false (paused) on create; left as it is on update when omitted
     overlap: skip | queue
     sameConversation: false
+    continuity: true                        # each run starts with the last run's report; on by default with sameConversation
     runOn: maus | cloud
     timeoutMinutes: 15
 ```

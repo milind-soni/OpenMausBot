@@ -148,6 +148,7 @@ On a server without a screen, set the agent’s own variable instead of signing 
 | `threadTitles.followUp` | Rename a conversation as its subject changes | `false` |
 | `maxTurnToolCalls` | Tool calls in one turn, from 10 to 1000. Only for models used through an API without an agent of their own, such as xAI, Groq or an OpenAI-compatible service | `200` |
 | `instances` ↻ | The list of AIs, and [agents you add yourself](/docs/developers/custom-ai) | built in |
+| `disabledEngines` ↻ | Engine driver names turned completely off: never loaded, probed, updated or read (for example `["claudeAgent", "geminiAgent"]`) | none |
 | `threads.eventLogMaxBytes` ↻ | The size one conversation’s event log may reach | 256 MiB |
 | `threads.eventLogRetentionDays` ↻ | Days a closed conversation’s event log is kept, from 1 to 3650 | forever |
 | `burst.maxParallel` | Conversations a swarm runs at once, from 1 to 100 | `10` |
@@ -276,7 +277,7 @@ These go under `features`, as `true` or `false`.
 | `tts.callPauseMs` | Silence that ends your turn in a call, from 500 to 5000 | `1700` |
 | `live.provider` | Who runs live calls: `openai`, `azure`, `fish`, `gemini`, `elevenlabs` or `custom` | `openai` |
 | `live.useCodex` | Run live calls through the Codex command line | `false` |
-| `live.voice`, `live.geminiVoice`, `live.geminiModel` | The voice and model of a call | the service’s own |
+| `live.voice`, `live.geminiVoice`, `live.codexVoice`, `live.geminiModel` | The voice and model of a call | the service’s own |
 | `live.azureEndpoint`, `live.azureDeployment` | Your Azure resource | none |
 | `live.customEndpoint`, `live.customModel` | Your own OpenAI-compatible live service | none |
 | `live.readTypedReplies` | In a call, read replies to typed messages aloud | `true` |
@@ -380,7 +381,9 @@ MausBot reads these when it starts, and they win over the file. On a server made
 | `OMB_CONTROL_PLANE_URL` | The https address of the account service | MausBot’s own |
 | `OMB_ENTERPRISE_DIR`, `OMB_SKILLS_DIR`, `OMB_STATIC_DIR` | Other folders for the licensed parts, bundled skills and web app | in the package |
 | `OMB_CADDY_PATH`, `OMB_CLOUDFLARED_PATH` | Your own copies of these programs | found or downloaded |
-| `OMB_SERVE_READY_TIMEOUT_MS` | How long `serve` waits for the server to answer | `60000` |
+| `OMB_SERVE_READY_TIMEOUT_MS` | How long `serve` waits for the server to answer | `60000` (`10m` with `OMB_DRAIN_ON_STOP=1`) |
+| `OMB_DRAIN_ON_STOP` | `1` or `serve --drain-on-stop` pauses intake on the first `SIGTERM` or `SIGINT` and waits for active turns. A second signal forces a stop. For managed services, `service install --drain-on-stop` also removes the manager's stop deadline (`TimeoutStopSec=infinity` on systemd or `ExitTimeOut=0` on launchd). A stuck turn can then delay shutdown indefinitely. | off |
+| `OMB_DISABLED_ENGINES` | Comma-separated engine driver names to disable before startup and lock off in Settings (for example `claudeAgent,geminiAgent`) | none |
 
 ### Signing in
 
@@ -423,6 +426,7 @@ Times are in milliseconds unless the name says otherwise.
 | `OMB_ROUTINE_RUN_LIMIT_HOURS` | How long one automation may run | `3` |
 | `OMB_ROUTINE_GOAL_RUN_LIMIT_HOURS` | The same when it works toward a goal | `12` |
 | `OMB_ROUTINE_FAILURES_BEFORE_SPACING` | Failed runs in a row before the next ones are spaced out | `3` |
+| `OMB_ROUTINE_FAILURES_BEFORE_PAUSE` | Failed runs in a row before a routine is switched off (`0` never) | `10` |
 | `OMB_ROUTINE_FAILURE_SPACING_MS`, `OMB_ROUTINE_FAILURE_SPACING_MAX_MS` | The first gap, and the longest | 1 hour, 4 hours |
 | `OMB_STARTUP_ROUTINE_GAP_MS` | On a server, the least time between two “when MausBot starts” runs | 30 minutes |
 | `OMB_ROUTINE_RESTART_STAGGER_MS` | The gap between automations that go on after a restart | 30 seconds |

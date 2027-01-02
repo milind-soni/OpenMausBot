@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups } from "./automatic-recovery.ts";
+import { projectTurnBot, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups } from "./automatic-recovery.ts";
 import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 
 describe("automatic recovery capabilities", () => {
@@ -78,4 +78,22 @@ it("advances past an unavailable backup when thread healing returns to the faili
   expect(untriedBackups(backups, primary, [], givesWay)).toEqual([healthy]);
   const attempts = recoveryAttempts(undefined, primary, selected);
   expect(untriedBackups(backups, primary, attempts)).toEqual([healthy]);
+});
+
+describe("model selection before dispatch", () => {
+  const primary = { instanceId: "a", model: "main" };
+  const backup = { instanceId: "b", model: "backup" };
+  const attempts = recoveryAttempts(undefined, primary, backup);
+
+  it("defers a reset until the next ordinary turn", () => {
+    let modelSelection = backup;
+    const restore = () => { modelSelection = primary; };
+    const project = () => ({ modelSelection });
+    expect(projectTurnBot(attempts, restore, project)?.modelSelection).toEqual(backup);
+    expect(projectTurnBot(undefined, restore, project)?.modelSelection).toEqual(primary);
+  });
+
+  it.each([primary, { ...backup, instanceId: "another" }])("refuses a retry after projection changes to %j", modelSelection => {
+    expect(() => projectTurnBot(attempts, () => {}, () => ({ modelSelection }))).toThrow(/model changed/);
+  });
 });

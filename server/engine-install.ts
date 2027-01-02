@@ -110,6 +110,8 @@ interface InstallOptions {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   path?: string;
+  /** The engine was disabled: no further command starts. */
+  stopped?: () => boolean;
 }
 
 const running = new Map<string, Promise<void>>();
@@ -197,10 +199,14 @@ async function installOnce(pkg: string, options: InstallOptions): Promise<void> 
   if (!installed) {
     throw new Error(`${pkg} installed, but it did not provide a \`${options.cli}\` command. Check the package name in this engine's install descriptor.`);
   }
+  const stopped = () => { if (options.stopped?.()) throw new Error(`${pkg} was disabled during the install, so it was not started.`); };
   // npm exits 0 even after dropping an optional dependency it failed to download, so prove the CLI starts; a second run fetches it.
+  stopped();
   let failure = await probeCli(installed, env);
   if (failure === null) return;
+  stopped();
   await runInstall(pkg, args, env, prefix, timeoutMs);
+  stopped();
   failure = await probeCli(installed, env);
   if (failure === null) return;
   throw new Error(`npm installed ${pkg}, but \`${options.cli}\` does not start: ${failure}\nnpm can leave out a platform package when its download fails, even after a retry. Check this server's network connection, then install again from Settings.`);

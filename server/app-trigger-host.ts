@@ -3,6 +3,7 @@
 import type { ServerResponse } from "node:http";
 
 import { botMayWatchApp, type AppEventCatalog } from "../shared/app-triggers.ts";
+import type { NamedAccount } from "../shared/connector-account-link.ts";
 import { accountLimit, type ConnectorScopes } from "../shared/connector-scopes.ts";
 import type { ConnectorToolGrant } from "../shared/wire.ts";
 import { appEventCatalog, appLabel } from "./app-event-catalog.ts";
@@ -24,7 +25,7 @@ type Bot = RosterMember & {
   color: string; composio?: boolean;
   connectorTools?: Record<string, ConnectorToolGrant>; connectorScopes?: ConnectorScopes;
 };
-type Connected = Record<string, { connected: boolean; accounts: Array<{ id: string; alias?: string; status: string }> }>;
+type Connected = Record<string, { connected: boolean; accounts: Array<NamedAccount & { status: string }> }>;
 
 export interface AppTriggerHostDeps {
   file?: string;
@@ -105,11 +106,12 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     ? "App events need OpenMausBot's connected apps. This server uses its own Composio key, so a bot cannot watch apps here yet: use a schedule that checks the app, or a webhook."
     : "Connected apps are not set up here, so a bot cannot watch apps yet.";
 
-  async function catalog(bot: Bot, app?: string, search?: string): Promise<AppEventCatalog> {
+  /** `names`: with what each account is called in its app, for the person's own screens. */
+  async function catalog(bot: Bot, app?: string, search?: string, names = false): Promise<AppEventCatalog> {
     const current = service();
     if (!current.available) return { apps: [], notConnected: [], unavailable: unavailableText(current.reason) };
     const connected = await manager.connectedApps();
-    const result = await appEventCatalog({ broker, connected, bot, app, search });
+    const result = await appEventCatalog({ broker, connected, bot, app, search, names });
     const wanted = app?.trim().toLowerCase();
     if (wanted && !result.apps.length && connected[wanted]?.connected) {
       if (!botMayWatchApp(bot, wanted)) return { ...result, unavailable: `${bot.name} has not been given access to ${appLabel(wanted)}. Ask the person to allow it under the bot's Access settings.` };
@@ -136,7 +138,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
       if (path === "/api/app-triggers/events" && method === "GET") {
         const bot = deps.store.bot(url.searchParams.get("botId") ?? "");
         if (!bot || !deps.visibleBot(auth, bot.id)) return json(res, 404, { error: "no such bot" });
-        return json(res, 200, await catalog(bot, url.searchParams.get("app") ?? undefined));
+        return json(res, 200, await catalog(bot, url.searchParams.get("app") ?? undefined, undefined, true));
       }
       if (path === "/api/app-triggers/sync" && method === "POST") {
         await manager.reconcile();
@@ -211,7 +213,7 @@ export function createAppTriggerHost(deps: AppTriggerHostDeps) {
     const ownerId = target.forBot?.botId ?? context.from.id;
     const listing = listTriggers({
       botId: ownerId, triggerId: url.searchParams.get("triggerId") ?? undefined, routines: deps.routines().listRoutines().filter((routine) => context.routineShown?.(routine) ?? true),
-      webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), now: Date.now(),
+      webhooks: deps.webhooks.list(), appTriggers: manager.list(), runs: deps.routines().listRuns(), timeZone: deps.timeZone(), webhookBase: deps.webhookBase(), now: Date.now(),
     });
     const shown = listing.trigger;
     if (url.searchParams.get("includeAddress") !== "1" || !shown) return json(res, 200, listing);

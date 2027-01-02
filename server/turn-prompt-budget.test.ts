@@ -11,8 +11,8 @@ import { setupSystemPrompt } from "./setup-mode.ts";
 import { computerSelectionPrompt } from "./surface.ts";
 import { memoryRulesPrompt, workspaceDir } from "./workspace.ts";
 import {
-  AGENTS_TOOL_BRIDGE_PROMPT, CREDENTIAL_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT, TEAM_MEMORY_PROMPT, TRIGGER_PROMPT, botPersona, buildSystemPrompt,
-  computerPrompt, longCommandsPrompt, type ComputerPromptKind, type PromptPart,
+  AGENTS_TOOL_BRIDGE_PROMPT, CREDENTIAL_PROMPT, PROFILE_PROMPT, SIGN_IN_PROMPT, TEAM_MEMORY_PROMPT, botPersona, buildSystemPrompt,
+  computerPrompt, longCommandsPrompt, triggerPrompt, type ComputerPromptKind, type PromptPart,
 } from "./system-prompt.ts";
 
 const BOT = { id: "bot-budget", name: "Kiwi" };
@@ -25,7 +25,7 @@ function directChatParts(setup: boolean): PromptPart[] {
     // Both used to ride the volatile note; they are the same every turn, so the stable half carries them now.
     { id: "computer-selection", label: "Choosing a computer", text: computerSelectionPrompt() },
     { id: "credential", label: "Credentials", text: CREDENTIAL_PROMPT },
-    { id: "routine", label: "Triggers", text: TRIGGER_PROMPT },
+    { id: "routine", label: "Triggers", text: triggerPrompt(true, true) },
     { id: "profile", label: "Profile changes", text: PROFILE_PROMPT },
     { id: "team-memory", label: "Team memory", text: TEAM_MEMORY_PROMPT },
   ];
@@ -82,7 +82,8 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "computer-selection": 1269,
   "credential": 895,
   // +308 on purpose: a schedule whose check usually finds nothing gets a script, so its quiet ticks cost no AI tokens.
-  "routine": 2932,
+  // +544 on purpose, on the desktop app only: a scheduled automation needs the computer awake and the app open, and the bot says so.
+  "routine": 3384,
   "profile": 931,
   "team-memory": 286,
   // Both sandbox kinds carry +130 bytes on purpose: the person's own files (C:\Users\…, /Users/…, Desktop) are reached only on This computer.
@@ -91,11 +92,11 @@ const PROMPT_BUDGET_BASELINE: Record<string, number> = {
   "computer:box": 4034,
   "computer:vps": 4678,
   "computer:local": 4987,
-  "claude:direct-chat": 9676,
-  "claude:setup-chat": 12072,
+  "claude:direct-chat": 10220,
+  "claude:setup-chat": 12616,
   "claude:volatile-note": 178,
-  "codex:direct-chat": 9676,
-  "codex:setup-chat": 12072,
+  "codex:direct-chat": 10220,
+  "codex:setup-chat": 12616,
   "codex:resumed-instructions": 213,
   "codex:volatile-note": 97,
 };

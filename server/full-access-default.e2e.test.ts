@@ -74,8 +74,8 @@ it("starts new bots and threads at Full access on each engine family, and keeps 
     expect(claudeArgv[claudeArgv.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
     const codexTurn = JSON.parse(readFileSync(codexDump, "utf8")).calls.find((call: any) => call.method === "turn/start");
     expect(codexTurn.params).toMatchObject({ approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } });
-    expect(JSON.parse(readFileSync(`${droidDump}.config.json`, "utf8"))[0])
-      .toMatchObject({ method: "session/set_mode", params: { modeId: "auto-high" } });
+    expect(JSON.parse(readFileSync(`${droidDump}.config.json`, "utf8")))
+      .toEqual(expect.arrayContaining([{ method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "auto-high" } }]));
     const decisions = (await api("GET", "/api/decisions")).decisions as any[];
     expect(decisions.filter((row) => row.threadId === threads.droid).map((row) => `${row.decision}:${row.source}`))
       .toEqual(["auto-approved:full-access"]);
