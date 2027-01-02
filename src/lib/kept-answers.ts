@@ -1,5 +1,5 @@
 // What a person has filled in on a question card and not sent. Security: in this page's memory only, never in the
-// browser's storage, and never what may be a secret (secret-answer.ts).
+// browser's storage, and never what may be a secret.
 import type { ServerFrame } from "../../shared/wire";
 import type { Message } from "@/state/store";
 import { listenLiveFrames } from "./live-events";
@@ -9,7 +9,7 @@ import { onSessionEnded } from "./session-ended";
 
 /** `card`: the card's own answers. `inbox`: the inbox panel's. `own`: the person's answer to a question a bot decided. */
 export type AnswerPart = "card" | "inbox" | "own";
-/** A conversation of another place carries that place in its id (shared/place-ids.ts). */
+/** A conversation of another place carries that place in its id. */
 export interface AnswerSpot { threadId: string; requestId: string; part: AnswerPart }
 
 export const MAX_KEPT_ANSWERS = 200;
