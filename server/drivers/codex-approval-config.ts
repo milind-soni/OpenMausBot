@@ -153,6 +153,13 @@ export function customApprovalParams(raw: unknown): CodexApprovalParams {
     : fallback;
 }
 
+export function followupApprovalParams(boxed: boolean): CodexApprovalParams {
+  if (boxed) {
+    throw new Error("Codex read-only follow-ups are not supported inside the seccomp bot box. No prompt was sent.");
+  }
+  return customApprovalParams({ sandbox_mode: "read-only", approval_policy: "never" });
+}
+
 export function permissionProfileUnsupported(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /(?:experimental api|invalid params|unknown field|unknown.*permissions|permissions.*(?:unsupported|sandbox)|cannot.*permissions)/i.test(message);
