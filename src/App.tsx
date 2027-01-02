@@ -25,6 +25,7 @@ import { cloudAccountBridge, openCloudOnWeb } from "@/lib/cloud-add-web";
 import { parseComputerHelp } from "@/lib/computer-control";
 import { viewerClosedRelease } from "@/components/computer-takeover";
 import { Sidebar } from "@/components/Sidebar";
+import { SidebarLinksLayer } from "@/components/SidebarLinksLayer";
 import { TeamStrip } from "@/components/team/TeamStrip"; import { ROUND_BUTTON } from "@/components/team/look";
 import { TeamSheets } from "@/components/team/TeamSheets";
 import { TeamSidebar } from "@/components/team/TeamSidebar";
@@ -573,6 +574,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
         open={drawerOpen}
         onClose={closeDrawer}
       />)}
+      {!popout && !calendarFocus && <SidebarLinksLayer enabled={sidebarShown} />}
       <div inert={listCovers} data-window-card={framed ? "" : undefined} data-chat-card={framed && !advanced ? "" : undefined}
         data-look={framed ? "window" : undefined} className={framed ? "relative flex min-w-0 flex-1 flex-col overflow-hidden rounded-t-[12px] rounded-bl-[12px] bg-app" : "contents"}>
       {framed && strips}

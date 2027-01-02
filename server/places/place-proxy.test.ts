@@ -841,6 +841,13 @@ describe("what the panel of a bot open in place reads of its place", () => {
       const reply = (body: unknown) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
       if (req.url === "/api/skills-library/rough-cut") return reply({ text: "# Rough cut", path: "/data/skills/rough-cut/SKILL.md" });
       if (req.url === "/api/connectors/connected") return reply({ configured: true, credentialStore: "ok", inventoryComplete: true, services: { gmail: { connected: true, accounts: [{ id: "ca_1", alias: "work", status: "ACTIVE", token: "secret-token" }], apiKey: "k" } } });
+      if (req.url === "/api/sidebar-links") return reply({
+        links: [
+          { sourceBotId: "scout", targetBotId: "ledger", threadId: "t-ledger", summary: "Check totals" },
+          { sourceBotId: "scout", targetBotId: "link-0123abcd-ada", threadId: "t-far", summary: "Run script" },
+          { sourceBotId: "other1", targetBotId: "other2", threadId: "t-other", summary: "Unrelated" },
+        ],
+      });
       if (req.url?.startsWith("/api/routines")) return reply(req.method === "GET" ? routines : { routine: { id: "r1", botId: "scout" } });
       reply({ ok: true });
     };
@@ -884,11 +891,23 @@ describe("what the panel of a bot open in place reads of its place", () => {
     ]);
   });
 
+  it("forwards open hand-offs touching the open bot, placing that place's own bots and keeping linked addresses", async () => {
+    const res = await ask("/api/places/cloud/sidebar-links");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      links: [
+        { sourceBotId: "cloud:scout", targetBotId: "cloud:ledger", threadId: "cloud:t-ledger", summary: "Check totals" },
+        { sourceBotId: "cloud:scout", targetBotId: "link-0123abcd-ada", threadId: "cloud:t-far", summary: "Run script" },
+      ],
+    });
+    expect(await codeOf(await ask("/api/places/cloud/sidebar-links", { method: "POST", body: "{}" }))).toBe("place_unsupported");
+  });
+
   it("answers nothing of a place with no bot open here, and nobody but the app's window", async () => {
     expect(await codeOf(await ask("/api/places/cloud/skills-library/rough-cut", {}, null))).toBe("place_unsupported");
     proxy.setSession(null);
     proxy.setSession({ origin: cloudUrl, token: TOKEN });
-    for (const path of ["/api/places/cloud/skills-library/rough-cut", "/api/places/cloud/connected-apps", "/api/places/cloud/routines?bot=cloud%3Ascout"]) expect(await codeOf(await ask(path)), path).toBe("place_unsupported");
+    for (const path of ["/api/places/cloud/skills-library/rough-cut", "/api/places/cloud/connected-apps", "/api/places/cloud/sidebar-links", "/api/places/cloud/routines?bot=cloud%3Ascout"]) expect(await codeOf(await ask(path)), path).toBe("place_unsupported");
     expect(seen).toEqual([]);
   });
 });

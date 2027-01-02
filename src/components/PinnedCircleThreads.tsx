@@ -236,8 +236,8 @@ export const PinnedBotCircle = memo(function PinnedBotCircle({
               role="status"
               aria-label={t("sidebar.preview.waiting")}
               title={t("sidebar.preview.waiting")}
-              className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border-2 border-panel bg-warning"
-            />
+              className="absolute -right-0.5 -bottom-0.5 flex size-4 origin-center items-center justify-center text-[15px] font-semibold leading-none text-warning animate-waiting-pulse motion-reduce:animate-none"
+            >!</span>
           )}
         </span>
         <span className="w-full truncate text-center text-[11px] leading-4 text-ink">{bot.name}</span>

@@ -56,20 +56,20 @@ describe("BotListItem", () => {
     expect(badge).toContain('aria-label="Waiting for you…"');
     expect(badge).toContain('title="Waiting for you…"');
     expect(badge).toContain("size-4");
-    expect(badge).toContain("bg-warning");
-    expect(badge).toContain("border-2");
-    expect(badge).toContain("border-panel");
-    expect(badge).not.toContain("size-2.5");
-    expect(badge).not.toContain("size-3");
+    expect(badge).toContain("text-warning");
+    expect(badge).toContain("animate-waiting-pulse");
+    expect(badge).not.toContain("bg-warning");
+    expect(badge).not.toContain("bg-danger");
     expect(waiting).toContain('aria-hidden="true">!</span>');
     expect(waiting).toContain('class="flex min-w-0 items-center gap-1.5 truncate text-[13px] leading-[18px] font-semibold text-warning"');
     expect(waiting).toContain('class="min-w-0 truncate">Waiting for you…</span>');
 
     const icons = opening(renderRow(bot({ activity: "waiting-on-you" }), "icons"), "waiting-dot");
     expect(icons).toContain("size-5");
-    expect(icons).toContain("bg-warning");
+    expect(icons).toContain("text-warning");
+    expect(icons).toContain("animate-waiting-pulse");
     expect(icons).not.toContain("size-4");
-    expect(icons).not.toContain("size-2.5");
+    expect(icons).not.toContain("bg-warning");
 
     const teammate = renderRow(bot({ waitingForTeammates: true }));
     const teammateDot = opening(teammate, "teammate-wait-dot");

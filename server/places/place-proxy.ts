@@ -31,7 +31,7 @@ import { userError, type UserErrorKey } from "../user-errors.ts";
 import { writeBytes } from "../write-bytes.ts";
 import { PASS, type RouteContext, type RouteHandler } from "../routes/pass.ts";
 import { placeModels } from "./place-models.ts";
-import { connectedApps, librarySkill, placeCatalogOf, routineBot, routinesOf, type PlaceCatalog } from "./place-catalogs.ts";
+import { connectedApps, librarySkill, placeCatalogOf, routineBot, routinesOf, sidebarLinksOf, type PlaceCatalog } from "./place-catalogs.ts";
 import { botOfPath, OWN_ID, placedRequest, placeRoute, type PlaceAnswer } from "./place-routes.ts";
 
 export { placedPath, placedRequest } from "./place-routes.ts";
@@ -479,6 +479,7 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (!opened.get(place)?.size) return unsupported();
     if (asked.name === "skill") return method === "GET" ? cut(`/api/skills-library/${asked.skill}`, librarySkill) : unsupported();
     if (asked.name === "connected-apps") return method === "GET" ? cut("/api/connectors/connected", connectedApps) : unsupported();
+    if (asked.name === "sidebar-links") return method === "GET" ? cut("/api/sidebar-links", (body) => sidebarLinksOf(body, place, opened.get(place)!)) : unsupported();
     if (asked.name === "routines") {
       if (method === "GET") {
         const named = url.searchParams.get("bot") ?? "", bot = placeKeyOf(named) === place ? ownId(named) : "";

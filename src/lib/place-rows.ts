@@ -50,6 +50,8 @@ export interface PlacedFrom {
   place: Place;
   id: string;
   health: PlaceHealth;
+  /** Its address over the link between places (`link-<place key>-<id>`), when known. */
+  address?: string;
   preview?: string;
   chat?: string;
   /** Its place's own MausBot: first in its place's group. */
@@ -63,6 +65,7 @@ export function isPlacedBot(bot: object): bot is PlacedBot {
 }
 
 const known = <T extends string>(list: readonly string[], value: string | undefined): T | null => (value !== undefined && list.includes(value) ? value as T : null);
+const OWN_SERVER_KEY = /^s([0-9a-f]{8})$/;
 
 /** A row of the other place as a bot of this list. It carries only what the row does: a name, a look, a state, a time
  * and its preview line; never a whole message, an engine or a setting of the other place. */
@@ -70,6 +73,8 @@ export function placedBot(row: PlaceBotRow | OwnPlaceRow, health: PlaceHealth, p
   const avatarPicture = botAvatarPictureSchema.safeParse(row.avatarPicture).data;
   const avatarCrop = avatarPicture ? botAvatarCropSchema.safeParse(row.avatarCrop).data : undefined;
   const hasPicture = Boolean(avatarPicture && avatarCrop && avatarCrop !== "mascot");
+  const serverKey = OWN_SERVER_KEY.exec(place.key)?.[1];
+  const address = row.address ?? (serverKey ? `link-${serverKey}-${row.id}` : undefined);
   return {
     id: placeKeyed(place, row.id), threadId: placeKeyed(place, row.threadId),
     name: row.name, title: row.title ?? "", description: "", notifications: false,
@@ -94,7 +99,7 @@ export function placedBot(row: PlaceBotRow | OwnPlaceRow, health: PlaceHealth, p
     messages: [],
     // Its department there: the one list draws a bot of the home place in it on the other page too.
     ...(row.section ? { section: row.section } : {}),
-    placedFrom: { place, id: row.id, health, ...(row.preview ? { preview: row.preview } : {}), ...(row.chat ? { chat: row.chat } : {}), ...(row.chief ? { chief: true as const } : {}) },
+    placedFrom: { place, id: row.id, health, ...(address ? { address } : {}), ...(row.preview ? { preview: row.preview } : {}), ...(row.chat ? { chat: row.chat } : {}), ...(row.chief ? { chief: true as const } : {}) },
     ...(row.lastAt !== undefined ? { lastAt: row.lastAt } : {}),
   };
 }

@@ -139,6 +139,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "PATCH", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
   { method: "DELETE", path: /^\/api\/instances\/(?!\.+$)[\w.-]+$/ },
   { method: "GET", path: /^\/api\/team-map$/ },
+  { method: "GET", path: /^\/api\/sidebar-links$/ },
   // Pause or wake one bot, a department or every bot, and stop the work bots are doing now: reversible, and the
   // harness names only bots and departments that exist here. The Starter Cloud's awake picker is not a computer's.
   { method: "GET", path: /^\/api\/paused$/ },

@@ -169,7 +169,7 @@ describe("a team's list", () => {
     const shared = task("triage-main", 95, { private: undefined, sharedChat: true });
     const own = { ...TRIAGE, title: "Incidents", tasks: [TRIAGE.tasks![0]!, shared] }, other = { ...own, threadId: "triage-main", messages: [say("Said to everybody")] };
     const line = async (triage: Bot, selectedId: string) => { await draw({ bots: [MAUS, triage], groups: [], selectedId }); return q('[data-sidebar-bot-row="triage"]')!.textContent; };
-    for (const [triage, selectedId] of [[own, "triage"], [other, "triage"], [other, "maus"]] as const) expect(await line(triage, selectedId)).toBe("Prod triagePosted in #incidents.");
+    for (const [triage, selectedId] of [[own, "triage"], [other, "triage"], [other, "maus"]] as const) expect(await line(triage, selectedId)).toBe("Prod triageIncidentsPosted in #incidents.");
     expect(await line({ ...other, tasks: [shared] }, "maus")).toBe("Prod triageIncidents");
   });
 
