@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_OPTIONS, MAX_QUESTION_TEXT, MAX_QUESTIONS, parseAskQuestions, type AskQuestion } from "../../../shared/ask-question.ts";
-import { consented, consentQuestion, elicitationForm, userInputQuestion } from "./questions.ts";
+import { consented, consentQuestion, elicitationForm, userInputPrompt, userInputQuestion } from "./questions.ts";
 
 const form = (properties: Record<string, unknown>, required: string[] = []) =>
   elicitationForm({ elicitationSource: "tracker", message: "New ticket", requestedSchema: { type: "object", properties, required } } as Parameters<typeof elicitationForm>[0]);
@@ -25,6 +25,43 @@ describe("a question's card, whose answer comes back under the text it showed", 
   it("says that a text was cut", () => {
     expect(consentQuestion(LONG).question).toMatch(/Which of these.*\n… \(too long to show in full\)$/s);
     expect(consentQuestion("Deploy now?").question).toBe("Deploy now?");
+  });
+
+  it("masks credentials before shortening questions and choice labels and maps the displayed label to its value", () => {
+    const secret = "sk-" + "x".repeat(48);
+    const question = "q".repeat(MAX_QUESTION_TEXT - 40) + " " + secret;
+    const label = "l".repeat(109) + " " + secret;
+    const own = userInputQuestion({ question, choices: [label] });
+    const consent = consentQuestion(question);
+    const fields = form({ color: { type: "string", oneOf: [{ const: "blue", title: label }] } })!;
+    const displayed = own.options[0]!.label;
+    expect(displayed).toBe("l".repeat(109) + " «redacted");
+    expect(consent.question).toBe(own.question);
+    expect(own.question).toContain("«redacted");
+    expect(JSON.stringify([own, consent, fields.questions])).not.toContain("sk-x");
+    expect(fields.questions[0]!.options[0]!.label).toBe(displayed);
+    expect(fields.content({ [fields.questions[0]!.question]: displayed })).toEqual({ color: "blue" });
+
+    const single = userInputPrompt({ question: "Which token?", choices: [`use ${secret}`, "cancel"] });
+    const maskedLabel = single.question.options[0]!.label;
+    expect(maskedLabel).toContain("«redacted");
+    expect(single.answer(maskedLabel)).toEqual({ answer: `use ${secret}`, wasFreeform: false });
+    expect(single.answer("custom reply")).toEqual({ answer: "custom reply", wasFreeform: true });
+
+    const ambiguous = userInputPrompt({
+      question: "Which token?",
+      choices: ["sk-" + "a".repeat(32), "sk-" + "b".repeat(32), "safe"],
+    });
+    expect(ambiguous.answer(ambiguous.question.options[0]!.label)).toBeNull();
+    expect(ambiguous.answer("safe")).toEqual({ answer: "safe", wasFreeform: false });
+    expect(ambiguous.answer("free text")).toEqual({ answer: "free text", wasFreeform: true });
+
+    const truncatedCollision = userInputPrompt({
+      question: "Which long choice?",
+      choices: ["a".repeat(120), `${"a".repeat(120)}b`],
+    });
+    expect(truncatedCollision.question.options).toEqual([{ label: "a".repeat(120) }]);
+    expect(truncatedCollision.answer("a".repeat(120))).toBeNull();
   });
 
   it("tells fields with the same words apart, however long those are", () => {

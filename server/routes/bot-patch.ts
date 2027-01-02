@@ -1,3 +1,4 @@
+import { addsAppGrant } from "../bot-connector-access.ts";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
@@ -112,10 +113,6 @@ export interface BotPatchRouteDeps {
   vpsServerSwitched?(bot: BotRecord): void;
   /** A bot's own thread limit changed: messages queued for a slot may start now. */
   threadLimitChanged?(): void;
-}
-
-function addsAppGrant(keys: string[], bot: BotRecord | null | undefined): boolean {
-  return keys.some(key => key.startsWith("app-tool:") && !bot?.alwaysAllow?.includes(key));
 }
 
 export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
@@ -956,6 +953,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         bot = Object.keys(patch).length ? store.patchBot(m[1], patch) : store.bot(m[1]) ?? null;
       }
       if (!bot) return json(res, 404, { error: "no such bot" });
+      if (typeof patch.mainThreadChoice === "string" && bot.tasks?.find((task) => task.threadId === patch.mainThreadChoice)?.projectId) store.patchTask(bot.id, patch.mainThreadChoice, { projectId: undefined });
       if (typeof body.unread === "boolean") {
         // A mark skips a routine run or an archived conversation for the open main one (task-record.ts).
         const target = unreadTargetTask(bot, store.activeTask(bot.id), body.unread);

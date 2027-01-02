@@ -578,11 +578,12 @@ describe("CodexDriver turns (fake app-server)", () => {
     expect(argv).toContain("mcp_servers.notes.command");
   });
 
-  it("does not mount a second copy of a server the user's config.toml already runs, as one brought in from there", async () => {
+  it.each(["ready", "failed"])("checks a selected config.toml server without mounting a second copy (%s)", async (status) => {
     const codexHome = join(fx.scratch, "same-server-codex-home");
     mkdirSync(codexHome, { recursive: true });
     writeFileSync(join(codexHome, "config.toml"), '[mcp_servers.sentry]\ncommand = "npx"\nargs = ["-y", "@sentry/mcp-server"]\n');
-    await fx.create({ environment: { CODEX_HOME: codexHome } });
+    await fx.create({ environment: { CODEX_HOME: codexHome, FAKE_CODEX_MCP_CONFIG: JSON.stringify({ sentry: { command: "npx" } }),
+      ...(status === "failed" ? { FAKE_CODEX_MCP_FAILED: "sentry" } : {}) } });
     const dump = join(fx.scratch, "same-server.json");
     process.env.FAKE_CODEX_DUMP = dump;
 
@@ -591,8 +592,11 @@ describe("CodexDriver turns (fake app-server)", () => {
       text: "go",
       integrations: { custom: { sentry: { command: "npx", args: ["-y", "@sentry/mcp-server"], env: {} }, notes: { command: "npx", args: ["-y", "@x/notes-mcp"], env: {} } } },
     });
-    await fx.recorder.until((event) => event.type === "turn.completed");
-    const argv = launchSettings(JSON.parse(readFileSync(dump, "utf8"))).join(" ");
+    const done = await fx.recorder.until((event) => event.type === "turn.completed");
+    const seen = JSON.parse(readFileSync(dump, "utf8"));
+    expect(done).toMatchObject(status === "ready" ? { ok: true } : { ok: false, stopReason: "mcp_startup_failed", mcpFailed: ["sentry"] });
+    expect(seen.calls.some((call: { method: string }) => call.method === "turn/start")).toBe(status === "ready");
+    const argv = launchSettings(seen).join(" ");
     expect(argv).not.toContain("mcp_servers.sentry_openmausbot");
     expect(argv).not.toContain("mcp_servers.sentry.command");
     expect(argv).toContain("mcp_servers.notes.command");

@@ -1,3 +1,4 @@
+import { normalizeGroupDefaultResponder } from "./group-default-responder.ts";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
@@ -62,7 +63,10 @@ export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../
 export type Message = WireMessage & /* Server-only: message-pages.ts leaves it out. */ WordsFrom & {
   checkedFile?: import("./harness/task-file.ts").CheckedFile;
   skipMemoryCapture?: boolean;
+  answersRequest?: true;
   originalRequestId?: string;
+  /** Server-held Telegram reply excerpt, never part of the person's typed text. */
+  telegramReplyContext?: string;
   /** Ordinary custom request eligible for a later Vault handoff. */ acceptsSavedSecret?: boolean; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string; /** Server-set only: when a line that waited before it came here was typed. */ typedAt?: number; /** Server-set only: the control a room widget answer pressed, which the room transcript replays. */ widgetPress?: { label: string; action: import("../shared/widget.ts").WidgetAction } };
 
 export interface GroupPackageStamp {
@@ -165,32 +169,7 @@ export function mentionedBots<T extends { id?: string; name: string; hidden?: bo
   return resolveMentions(text, peers, picked).bots;
 }
 
-export function normalizeGroupDefaultResponder(
-  value: unknown,
-  memberIds: string[],
-  dm = false,
-): GroupDefaultResponder {
-  if (dm) return { kind: "mentions" };
-  if (value && typeof value === "object") {
-    const candidate = value as { kind?: unknown; botId?: unknown; fallbackBotId?: unknown };
-    if (candidate.kind === "everyone") return { kind: "everyone" };
-    if (candidate.kind === "mentions") return { kind: "mentions" };
-    if (candidate.kind === "auto") {
-      return typeof candidate.fallbackBotId === "string" && memberIds.includes(candidate.fallbackBotId)
-        ? { kind: "auto", fallbackBotId: candidate.fallbackBotId }
-        : { kind: "auto" };
-    }
-    if (
-      candidate.kind === "member" &&
-      typeof candidate.botId === "string" &&
-      memberIds.includes(candidate.botId)
-    ) {
-      return { kind: "member", botId: candidate.botId };
-    }
-  }
-  if (memberIds.length === 0) return { kind: "mentions" };
-  return { kind: "member", botId: memberIds[0] };
-}
+export { normalizeGroupDefaultResponder };
 
 export function roomResponders<T extends { id: string; name: string; section?: string; hidden?: boolean }>(
   text: string,
@@ -1026,6 +1005,8 @@ export class Store {
 
   messagesFor(threadId: string): Message[] { return this.thread(threadId).messages; }
   message(threadId: string, messageId: string): Message | undefined { const loaded = this.threads.get(threadId); return loaded ? loaded.messages.find((m) => m.id === messageId) : mdb.readMessage(threadId, messageId) ?? undefined; }
+  messageBySendId(threadId: string, sendId: string): Message | undefined { const loaded = this.threads.get(threadId); if (loaded) return loaded.messages.find((m) => m.sendId === sendId); return mdb.readMessageBySendId(threadId, sendId) ?? (existsSync(messagesFile(threadId)) ? this.messagesFor(threadId).find((m) => m.sendId === sendId) : undefined); }
+  appMessagesFor(threadId: string): Message[] { const loaded = this.threads.get(threadId); if (loaded) return loaded.messages.filter((m) => m.kind === "app"); return existsSync(messagesFile(threadId)) ? this.messagesFor(threadId).filter((m) => m.kind === "app") : mdb.readThreadAppMessages(threadId); }
   newestMessageId(threadId: string): string | undefined { return newestMessageId(threadId, this.threads.get(threadId)); }
 
   messagesBefore(threadId: string, before: string, limit: number) {
@@ -1077,9 +1058,13 @@ export class Store {
     return this.patchMessage(threadId, message.id, { ...assess?.(message.text ?? ""), turnTerminal: true, turnCompletedAt: Date.now() });
   }
 
+  private messageBotId(threadId: string, message: Pick<Message, "role" | "from">): string | undefined {
+    return message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined;
+  }
+
   appendMessage(threadId: string, message: Omit<Message, "id" | "at"> & { at?: number }, command?: Command): Message {
     const t = this.thread(threadId);
-    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(withOrigin(message), message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined) };
+    const full: Message = { id: newId(), at: Date.now(), parentId: t.activeLeafId, ...redactBotAuthored(withOrigin(message), this.messageBotId(threadId, message)) };
     const persist = () => { mdb.appendMessage(threadId, full); return full; };
     const committed = command ? runCommand(command, persist) : persist();
     if (committed.id !== full.id) return committed;
@@ -1101,7 +1086,7 @@ export class Store {
     const t = this.thread(threadId);
     const anchorExists = anchorId !== undefined && t.messages.some((m) => m.id === anchorId);
     if (!anchorExists || t.activeLeafId === anchorId) return this.appendMessage(threadId, message);
-    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(withOrigin(message), message.role === "bot" ? message.from?.botId ?? this.botByThread(threadId)?.id : undefined), parentId: anchorId };
+    const full: Message = { id: newId(), at: Date.now(), ...redactBotAuthored(withOrigin(message), this.messageBotId(threadId, message)), parentId: anchorId };
     const children = t.messages.filter((m) => m.parentId === anchorId);
     t.messages.push(full); this.threads.grew(threadId, full);
     mdb.insertMessage(threadId, full);
@@ -1153,6 +1138,7 @@ export class Store {
       text,
       parentId: source.parentId ?? null,
       replyToId: source.replyToId,
+      ...(source.telegramReplyContext ? { telegramReplyContext: source.telegramReplyContext } : {}),
       ...(source.reaction && source.text === text ? { reaction: source.reaction } : {}),
       // Regenerate and Try again send the stored words back: an automation's line stays the automation's.
       ...((source.automated === true || source.peerAsk || source.origin === "routine") && source.text?.trim() === text.trim() ? { ...(source.automated === true ? { automated: true } : {}), ...(source.peerAsk ? { peerAsk: source.peerAsk } : {}), ...(source.origin ? { origin: source.origin } : {}), ...(source.waitId ? { waitId: source.waitId } : {}) } : {}),
@@ -1182,7 +1168,8 @@ export class Store {
     const t = this.thread(threadId);
     const idx = t.messages.findLastIndex((m) => m.id === messageId);
     if (idx === -1) return null;
-    const next = { ...t.messages[idx], ...patch, card: patch.card ?? t.messages[idx].card };
+    const merged = { ...t.messages[idx], ...patch, card: patch.card ?? t.messages[idx].card };
+    const next = redactBotAuthored(merged, this.messageBotId(threadId, merged));
     // Persist before memory: a failed write must not mark a card answered that a restart shows pending.
     let applied = false;
     const persist = () => { mdb.updateMessage(threadId, next); applied = true; return next; };

@@ -37,6 +37,13 @@ describe("commandTarget", () => {
     expect(commandTarget("make deploy STAGE=prod")).toBe("make deploy");
   });
 
+  it("masks a credential spanning the 40-character argument cut before parsing the target", () => {
+    const prefix = "mycmd " + "a".repeat(28) + "-";
+    const summary = prefix + "sk-" + "x".repeat(24);
+    expect(commandTarget(summary)).toBe(prefix + "«redacted»");
+    expect(toolStep({ summary })).toEqual({ activity: "command", target: prefix + "«redacted»", detail: prefix + "«redacted 27 chars»" });
+  });
+
   it("keeps a long name to the cap", () => {
     const target = commandTarget(`python3 ${"very_long_script_name_".repeat(6)}.py`)!;
     expect(target.length).toBeLessThanOrEqual(STEP_TARGET_MAX);

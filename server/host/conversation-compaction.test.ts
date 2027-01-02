@@ -80,7 +80,7 @@ describe("claudeCompactionDisabled", () => {
 describe("compactConversation", () => {
   const bot = { id: "bot" } as BotRecord;
   const thread = "thread";
-  function setup(options: { tokens: number; nativeCompaction?: boolean; engineCompactionOn?: boolean; engineCompact?: boolean | "stale"; compactAt?: number; summaryTimeoutMs?: number;
+  function setup(options: { tokens: number; nativeCompaction?: boolean; manualCompaction?: boolean; engineCompactionOn?: boolean; engineCompact?: boolean | "stale"; compactAt?: number; summaryTimeoutMs?: number;
     generateText?: ConversationCompactionDeps["generateText"]; claimIsCurrent?: () => boolean; resumes?: boolean; applied?: string; record?: { by?: string; tokensBefore?: number } }) {
     const messages: Message[] = ["one", "two", "three", "four"].flatMap((word, index) => [
       { id: `u${index}`, role: "user", kind: "text", text: `ask ${word}`, at: index * 2 } as Message,
@@ -116,7 +116,7 @@ describe("compactConversation", () => {
       idleFraction: 0.85,
       summarizing: (threadId, active) => { if (threadId === thread) summarizing.push(active); },
     };
-    const instance = { instanceId: "engine", driverKind: "claudeAgent", adapter: { capabilities: { nativeCompaction: options.nativeCompaction ?? true } } };
+    const instance = { instanceId: "engine", driverKind: "claudeAgent", adapter: { capabilities: { nativeCompaction: options.nativeCompaction ?? true, manualCompaction: options.manualCompaction } } };
     const run = (manual: boolean) => createConversationCompaction(deps)({ bot, threadId: thread, generation: "g", instance, model: "model", excludedIds: new Set(), manual });
     const folds = () => messages.filter((m) => m.kind === "compaction");
     const notes = () => messages.filter((m) => m.kind === "activity" && m.tool?.ok === false);
@@ -176,6 +176,16 @@ describe("compactConversation", () => {
     await fed.run(true);
     expect(fed.asked).toEqual([]);
     expect(fed.folds()).toHaveLength(1);
+  });
+  it("still folds automatically when the engine only offers manual compaction, and Compact now asks that engine", async () => {
+    const automatic = setup({ tokens: 164_274, nativeCompaction: false, manualCompaction: true });
+    await automatic.run(false);
+    expect(automatic.asked).toEqual([]);
+    expect(automatic.folds()).toHaveLength(1);
+    const asked = setup({ tokens: 50_000, nativeCompaction: false, manualCompaction: true, engineCompact: true });
+    await asked.run(true);
+    expect(asked.asked).toEqual(["engine"]);
+    expect(asked.folds()).toHaveLength(0);
   });
   it("asks the engine with what its compaction is checked against, and folds nothing when the engine compacted but the conversation moved on", async () => {
     const stale = setup({ tokens: 50_000, engineCompact: "stale", resumes: false });

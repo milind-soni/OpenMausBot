@@ -2500,6 +2500,41 @@ describe("Store redacts bot-authored secrets on write", () => {
     rmSync(DATA_DIR, { recursive: true, force: true });
   });
 
+  it("scrubs bot patches before SQLite and message.patch, preserving the person's own words", () => {
+    const store = new Store(selection);
+    const { id, threadId } = store.createBot();
+    const bot = store.appendMessage(threadId, { role: "bot", kind: "activity", tool: { name: "Run" } });
+    const user = store.appendMessage(threadId, { role: "user", kind: "text", text: "original" });
+    const changes = vi.fn();
+    store.onChange(changes);
+    const key = "sk-" + "x".repeat(24);
+    const text = `apple ${key}`;
+    const remove = addHeldSecretScrubber((value, botId) => botId === id ? value.replaceAll("apple", HELD_SECRET_MASK) : value);
+    try {
+      const patched = store.patchMessage(threadId, bot.id, { text, tool: { name: "Run", output: text } });
+      const typed = store.patchMessage(threadId, user.id, { text });
+      expect(patched?.tool?.output).toBe(`${HELD_SECRET_MASK} «redacted ${key.length} chars»`);
+      expect(patched?.text).toBe(patched?.tool?.output);
+      expect(typed?.text).toBe(text);
+      expect(mdb.readThread(threadId, "/nonexistent").messages.slice(-2)).toEqual([patched, typed]);
+      expect(store.messagesFor(threadId).slice(-2)).toEqual([patched, typed]);
+      for (const message of [patched, typed]) expect(changes).toHaveBeenCalledWith({ type: "message.patch", threadId, message });
+    } finally { remove(); }
+  });
+
+  it("uses the room speaker's Vault scope when patching a message", () => {
+    const store = new Store(selection);
+    const owner = store.createBot(), other = store.createBot();
+    const { threadId } = store.createGroup("ops", [owner.id, other.id]);
+    const remove = addHeldSecretScrubber((value, botId) => botId === owner.id ? value.replaceAll("apple", HELD_SECRET_MASK) : value);
+    try {
+      for (const bot of [owner, other]) {
+        const message = store.appendMessage(threadId, { role: "bot", kind: "text", from: { botId: bot.id, name: bot.name, color: bot.color } });
+        expect(store.patchMessage(threadId, message.id, { text: "apple" })?.text).toBe(bot === owner ? HELD_SECRET_MASK : "apple");
+      }
+    } finally { remove(); }
+  });
+
   it("masks a key in bot text, tools and cards — but never in what the user typed", () => {
     const store = new Store(selection);
     const bot = store.createBot();

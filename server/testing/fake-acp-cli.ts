@@ -54,7 +54,10 @@
 //   FAKE_ACP_VERSION  what `--version` prints (default "fake-acp 1.0.0"); a CLI the driver checks the shape of needs its own
 //   FAKE_ACP_PROMPT_STDERR  a line written to stderr when a prompt arrives; FAKE_ACP_PROMPT_STDERR_THEN=hang leaves it open
 //   FAKE_ACP_RPC_DUMP  this process's method list, rewritten after every request
-//   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request
+//   FAKE_ACP_RPC_APPEND_FILE  one {"pid","method","cwd"} line appended per request; notifications omit id
+//   FAKE_ACP_COMPACT_GATE  hold a compact request until this file exists, or until session/cancel
+//   FAKE_ACP_COMPACT_STOP  stopReason returned by a compact request (default empty ack / end_turn)
+//   FAKE_ACP_AUTO_COMPACT_FILE  a turn emits Grok's auto-compact completion while this file exists
 //   FAKE_ACP_RPC_FAILURE_FILE  JSON-RPC error for session/prompt; once read the process stays poisoned
 //   FAKE_ACP_RPC_FAILURE_METHOD  initialize, authenticate, session/new or session/prompt (default)
 //   FAKE_ACP_RPC_FAILURE_GATE  hold the error until this file exists
@@ -106,7 +109,7 @@
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
 //   FAKE_ACP_SESSION_ID  the first session's id (default fake-acp-session); later ones add -2, -3, …
 //   FAKE_ACP_SESSION_DELETE=1  initialize advertises sessionCapabilities.delete (OpenCode 2.2.6); session/delete always answers {}
-//   FAKE_ACP_IGNORE_CANCEL=1  session/cancel is ignored: a hanging prompt keeps running
+//   FAKE_ACP_IGNORE_CANCEL=1  session/cancel is ignored: a hanging prompt or compact keeps running
 //   FAKE_ACP_TOOL_LIMIT  session/prompt lists the session's MCP tools and refuses, as OpenCode Zen does, past this many;
 //     under it the reply is "tools: <server>=<count>,…"
 //   FAKE_ACP_CANCEL_STOP_REASON  the stopReason a cancelled hanging prompt answers (default cancelled; OpenCode answers end_turn)
@@ -618,15 +621,30 @@ const resultAndConfigUpdates = (id: unknown, res: unknown, after: string, sessio
   process.stdout.write([{ jsonrpc: "2.0", id, result: res }, ...updates].map((message) => JSON.stringify(message)).join("\n") + "\n");
 };
 const rpcMethods: string[] = [];
-const recordMethod = (method: string, sessionId?: unknown, meta?: unknown) => {
+const recordMethod = (method: string, sessionId?: unknown, meta?: unknown, id?: unknown) => {
   rpcMethods.push(method);
   if (process.env.FAKE_ACP_RPC_DUMP) writeFileSync(process.env.FAKE_ACP_RPC_DUMP, JSON.stringify(rpcMethods));
   if (process.env.FAKE_ACP_RPC_APPEND_FILE) {
     try {
-      appendFileSync(process.env.FAKE_ACP_RPC_APPEND_FILE, JSON.stringify({ pid: process.pid, method, cwd: process.cwd(), sessionId, ...(meta === undefined ? {} : { meta }) }) + "\n");
+      appendFileSync(process.env.FAKE_ACP_RPC_APPEND_FILE, JSON.stringify({ pid: process.pid, method, cwd: process.cwd(), sessionId, ...(id === undefined ? {} : { id }), ...(meta === undefined ? {} : { meta }) }) + "\n");
     } catch {}
   }
 };
+const hangingCompacts = new Map<string, unknown>();
+const compactHold = async (msg: { id?: unknown; params?: { sessionId?: unknown } }) => {
+  const gate = process.env.FAKE_ACP_COMPACT_GATE;
+  if (!gate) return false;
+  const sessionId = typeof msg.params?.sessionId === "string" ? msg.params.sessionId : "";
+  hangingCompacts.set(sessionId, msg.id);
+  while (!existsSync(gate) && hangingCompacts.get(sessionId) === msg.id) await new Promise((resolve) => setTimeout(resolve, 20));
+  if (hangingCompacts.get(sessionId) !== msg.id) {
+    result(msg.id, { stopReason: "cancelled" });
+    return true;
+  }
+  hangingCompacts.delete(sessionId);
+  return false;
+};
+const compactAck = () => process.env.FAKE_ACP_COMPACT_STOP ? { stopReason: process.env.FAKE_ACP_COMPACT_STOP } : {};
 
 const configCalls: Array<{ method: string; params: unknown }> = [];
 
@@ -1105,6 +1123,16 @@ function advertiseHermesCommands(sessionId: string) {
     availableCommands: (process.env.FAKE_ACP_HERMES_COMMANDS ?? "help,steer,queue").split(",").map((name) => ({ name, description: name })) } } });
 }
 
+function advertiseCompact(sessionId: string) {
+  if (process.env.FAKE_ACP_COMPACT !== "1") return;
+  out({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update: { sessionUpdate: "available_commands_update",
+    availableCommands: [{ name: "compact", description: "compact" }] } } });
+}
+
+function compactPromptText(msg: { params?: { prompt?: Array<{ text?: string }> } }): string {
+  return (Array.isArray(msg.params?.prompt) ? msg.params.prompt : []).map((block) => block?.text ?? "").join("");
+}
+
 function advertiseAvailableCommands(sessionId: string) {
   const raw = process.env.FAKE_ACP_AVAILABLE_COMMANDS;
   if (raw !== undefined) {
@@ -1315,7 +1343,7 @@ function handle(msg: any) {
   }
   if (!msg.method) return;
   if (msg.method === "session/prompt" && heldByHoldFile(msg)) return;
-  recordMethod(msg.method, msg.params?.sessionId, msg.params?._meta);
+  recordMethod(msg.method, msg.params?.sessionId, msg.params?._meta, msg.id);
 
   switch (msg.method) {
     case "_auth/status":
@@ -1402,6 +1430,14 @@ function handle(msg: any) {
       }
       result(msg.id, {});
       break;
+    case "_x.ai/compact_conversation":
+    case "x.ai/compact_conversation":
+      if (process.env.FAKE_ACP_COMPACT !== "1") {
+        out({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "method not found" } });
+        break;
+      }
+      void compactHold(msg).then((held) => { if (!held) result(msg.id, compactAck()); });
+      break;
     case "_x.ai/mcp/list":
       // Like Grok: the servers this session accepted, then any native ones from its own config.
       result(msg.id, { result: { servers: [...sessionMcp.map((entry) => entry.name), ...(process.env.FAKE_ACP_GROK_NATIVE_MCP ?? "").split(",").filter(Boolean)]
@@ -1444,6 +1480,7 @@ function handle(msg: any) {
         ...(sm ? { modes: sm } : {}),
       }, "session/new", liveSession);
       advertiseAvailableCommands(liveSession);
+      advertiseCompact(liveSession);
       // Like kiro-cli: session/new answers with its cached models, and the rest arrive in an update once its catalog loads.
       const lateModels = listedModels(process.env.FAKE_ACP_LATE_MODELS ?? "");
       if (lateModels.length) {
@@ -1536,6 +1573,7 @@ function handle(msg: any) {
       const sm = sessionModesPayload();
       resultAndConfigUpdates(msg.id, { ...(opts ? { configOptions: opts } : {}), ...(mdls ? { models: mdls } : {}), ...(sm ? { modes: sm } : {}) }, "session/load", msg.params.sessionId);
       advertiseAvailableCommands(msg.params.sessionId);
+      advertiseCompact(String(msg.params?.sessionId ?? liveSession));
       break;
     }
     case "session/resume": {
@@ -1733,6 +1771,14 @@ function handle(msg: any) {
         if (process.env.FAKE_ACP_PROMPT_STDERR_THEN === "hang") return;
       }
       if (failRpc(msg)) return;
+      if (process.env.FAKE_ACP_COMPACT === "1" && compactPromptText(msg).trim() === "/compact") {
+        void compactHold(msg).then((held) => { if (!held) result(msg.id, process.env.FAKE_ACP_COMPACT_STOP ? { stopReason: process.env.FAKE_ACP_COMPACT_STOP } : { stopReason: "end_turn" }); });
+        return;
+      }
+      if (process.env.FAKE_ACP_AUTO_COMPACT === "1" || (process.env.FAKE_ACP_AUTO_COMPACT_FILE && existsSync(process.env.FAKE_ACP_AUTO_COMPACT_FILE))) {
+        out({ jsonrpc: "2.0", method: "_x.ai/session_notification", params: { sessionId: msg.params?.sessionId,
+          update: { sessionUpdate: "auto_compact_completed", tokens_after: 12_000 } } });
+      }
       if (mode === "kimi-log") return kimiLogPrompt(msg);
       if (mode === "dsh-log") return dshLogPrompt(msg);
       if (mode === "hermes-steer") {
@@ -2374,6 +2420,9 @@ function handle(msg: any) {
       sessionSteering(msg);
       break;
     case "session/cancel":
+      if (typeof msg.params?.sessionId === "string" && hangingCompacts.has(msg.params.sessionId) && process.env.FAKE_ACP_IGNORE_CANCEL !== "1") {
+        hangingCompacts.delete(msg.params.sessionId);
+      }
       if (gatedTurn) {
         for (const id of gatedTurn.pending) result(id, { stopReason: "cancelled", _meta: {} });
         gatedTurn = null;

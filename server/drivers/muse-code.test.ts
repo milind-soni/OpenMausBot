@@ -71,8 +71,18 @@ describe("Muse Code driver", () => {
     expect(museToolOutput(item)).toEqual({ ok: true, output: "hi" });
     expect(museToolOutput({ ...item, exitCode: 1 })).toMatchObject({ ok: false });
     expect(museToolOutput({ ...item, status: "failed", failureReason: "denied by policy", visibleOutput: undefined }))
-      .toEqual({ ok: false, output: "denied by policy" });
+      .toEqual({ ok: false, output: "denied by policy", resultReceipt: "failed" });
     expect(museToolStart({ itemId: "i2", kind: "subagent", status: "inProgress", objective: "Review the diff" }).title).toBe("Review the diff");
+  });
+
+  it.each(["verified", "pending", "unknown"])("keeps a compact long tool receipt (%s)", result => {
+    const saved = museToolOutput({ itemId: "verify", kind: "toolCall", status: "completed", visibleOutput: JSON.stringify({ padding: "x".repeat(5000), result }) });
+    expect(saved.output?.length).toBe(4000);
+    expect(saved.resultReceipt).toBe(result === "unknown" ? "uncertain" : result);
+  });
+
+  it.each([{ status: "completed", exitCode: 1 }, { status: "failed" }])("retains a failed execution with a partial receipt (%j)", failure => {
+    expect(museToolOutput({ itemId: "verify", kind: "toolCall", ...failure, visibleOutput: '{"result":"partial","verified":false}' })).toMatchObject({ ok: false, resultReceipt: "failed" });
   });
 
   it("turns Muse's questions into card questions keyed by Muse's ids", () => {

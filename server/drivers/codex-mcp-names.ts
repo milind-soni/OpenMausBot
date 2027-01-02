@@ -96,3 +96,17 @@ export function namedMcpMounts<T>(servers: ReadonlyArray<readonly [string, T]>, 
     return { name, mountName, server };
   });
 }
+
+/** The configured server codex means by `codexName`: the one mounted under it, or one left to run from config.toml,
+ * which keeps its own name. A renamed server's own name belongs to a different server in config.toml. */
+export function configuredMcpServerName(codexName: unknown, configured: readonly string[], mounts: ReadonlyArray<{ name: string; mountName: string }>): string | undefined {
+  const mounted = mounts.find(({ mountName }) => mountName === codexName);
+  if (mounted) return mounted.name;
+  return configured.find((name) => name === codexName && !mounts.some((mount) => mount.name === name));
+}
+
+/** Codex asks 'Allow the <server> MCP server to run tool "<tool>"?'. The tool runs from the first quote to the closing
+ * `"?`, so `web_search" …` cannot pass for web_search. */
+export function codexAskedMcpTool(message: string): string | undefined {
+  return / to run tool "(.*)"\?$/.exec(message)?.[1];
+}

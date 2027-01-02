@@ -89,7 +89,9 @@ export function missingPrompt(missing: DelegateStep["tasks"]): string {
 /** Sends the round's work: each part's message to whoever does it now, one call per distinct message (at most four
  * teammates a call). Returns the hand-offs, or why a call was refused. */
 export async function sendRound(step: DelegateStep, state: DelegationState, fill: (ref: WorkflowRef) => unknown, exec: DelegateExecutors, signal: AbortSignal,
-  fixes?: Record<string, string>, accepted: DelegationState["requests"] = []): Promise<{ ok: true; requests: DelegationState["requests"] } | { ok: false; error: string; requests: DelegationState["requests"] }> {
+  fixes?: Record<string, string>, accepted: DelegationState["requests"] = [],
+  onAccepted?: (requests: DelegationState["requests"], complete: boolean) => void,
+): Promise<{ ok: true; requests: DelegationState["requests"] } | { ok: false; error: string; requests: DelegationState["requests"] } | null> {
   const calls = new Map<string, { parts: string[]; botIds: string[]; message: string; doneWhen?: string }>();
   for (const task of step.tasks) {
     const to = state.who[task.bot.name];
@@ -102,14 +104,24 @@ export async function sendRound(step: DelegateStep, state: DelegationState, fill
     calls.set(key, call);
   }
   const requests: DelegationState["requests"] = [...accepted];
+  const total = accepted.length + [...calls.values()].reduce((count, call) => count + call.botIds.length, 0);
   for (const call of calls.values()) {
     for (let at = 0; at < call.botIds.length; at += 4) {
+      if (signal.aborted) return null;
       const botIds = call.botIds.slice(at, at + 4);
-      const sent = await exec.delegate({ botIds, message: call.message, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}), ...(fixes ? { rework: true } : {}), ...(step.consult ? { consult: true } : {}), signal });
+      let sent;
+      try {
+        sent = await exec.delegate({ botIds, message: call.message, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}), ...(fixes ? { rework: true } : {}), ...(step.consult ? { consult: true } : {}), signal });
+      } catch (error) {
+        if (!signal.aborted) throw error;
+        return null;
+      }
+      const before = requests.length;
       for (const [index, botId] of botIds.entries()) {
         const receipt = sent.receipts?.find((one) => one.botId === botId);
         if (receipt?.requestId) requests.push({ part: call.parts[at + index]!, botId, name: receipt.name, requestId: receipt.requestId });
       }
+      if (requests.length > before) onAccepted?.([...requests], requests.length === total);
       if (!sent.ok) return { ok: false, error: sent.error, requests };
     }
   }
@@ -121,7 +133,9 @@ export async function collect(state: DelegationState, exec: DelegateExecutors, s
   const replies = { ...state.replies };
   const waiting: string[] = [];
   for (const request of state.requests) {
+    signal.throwIfAborted();
     const got = await exec.assignment(request.requestId, signal);
+    signal.throwIfAborted();
     if (!got || !SETTLED.has(got.status)) { waiting.push(request.name); continue; }
     replies[request.part] = { name: request.name, ok: got.status === "completed" || got.status === "done", text: got.result.slice(0, REPLY_MAX * 4), round: state.round };
   }
