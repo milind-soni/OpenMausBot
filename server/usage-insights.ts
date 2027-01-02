@@ -92,10 +92,12 @@ function addTurn(into: Turns, { failed, durationMs }: Counted): void {
 
 function createTotals(days: number) {
   const totals: InsightTotals = { ...noAmounts(), turns: 0, unpriced: 0, errors: 0, tools: 0, durationMs: 0, timedTurns: 0, activeDays: 0, days };
+  let inputWithoutCacheCount = 0;
   const active = new Set<string>(), unpriced: TurnCount = { turns: 0 };
   return {
     add(counted: Counted): void {
       addAmounts(totals, counted);
+      if (counted.row.cachedInput === undefined) inputWithoutCacheCount += counted.input;
       if (counted.cost === null) counted.countTurn(unpriced);
       if (counted.countTurn(totals)) {
         addTurn(totals, counted);
@@ -103,7 +105,7 @@ function createTotals(days: number) {
       }
       active.add(counted.local.day);
     },
-    result: (): InsightTotals => ({ ...totals, unpriced: unpriced.turns, activeDays: active.size }),
+    result: (): InsightTotals => ({ ...totals, inputWithoutCacheCount, unpriced: unpriced.turns, activeDays: active.size }),
   };
 }
 

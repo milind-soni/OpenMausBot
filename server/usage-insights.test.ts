@@ -8,6 +8,17 @@ const row = (at: string, extra: Partial<UsageRow> = {}): UsageRow => ({
 });
 
 describe("summarizeInsights", () => {
+  it("counts input with no cache reading separately from reported zero without changing token totals", () => {
+    const insights = summarizeInsights([
+      row("2026-11-01T08:00:00Z", { input: 30, cachedInput: undefined }),
+      row("2026-11-02T08:00:00Z", { input: 100, cachedInput: 60 }),
+      row("2026-11-02T09:00:00Z", { input: 20, cachedInput: 0 }),
+      row("2026-11-02T10:00:00Z", { input: 50, cachedInput: undefined }),
+    ], { from: "2026-11-02", to: "2026-11-02" }, "UTC");
+    expect(insights.totals).toMatchObject({ input: 110, cachedInput: 60, inputWithoutCacheCount: 50, turns: 3, costUsd: 1.5 });
+    expect(insights.previous).toMatchObject({ input: 30, cachedInput: 0, inputWithoutCacheCount: 30 });
+  });
+
   it("buckets by the viewer's local day, zero-fills the period and compares it with the days before", () => {
     const rows = [
       row("2026-11-02T20:00:00Z"), // Nov 3 in Kolkata
