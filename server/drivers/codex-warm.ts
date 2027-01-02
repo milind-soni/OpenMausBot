@@ -8,6 +8,7 @@ import { findCliCandidates } from "../env-path.ts";
 import { captureCliTree, killCliTree } from "../procs.ts";
 import { keepStopping } from "./codex-process.ts";
 import { codexLoginStamp, knownCodexAccount, refreshCodexAccount } from "./codex-login.ts";
+import { mcpStartupTracker, type McpStartupTracker } from "./codex-mcp-startup.ts";
 import type { CodexAccount } from "./codex-identity.ts";
 import { appendNative } from "./native.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose } from "./session-idle.ts";
@@ -49,8 +50,9 @@ export class CodexConnection {
   stderrSinceOutput = "";
   /** The native thread's running token total (codex-cli 0.160.1 counts per app-server process). */
   usageTotal: CodexUsageTotal | undefined;
-  /** The native thread a kept process has loaded. */
+  /** The native thread this process has loaded. */
   nativeThreadId: string | null = null;
+  mcpStartup?: McpStartupTracker;
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
   private link: CodexTurnLink | null = null;
@@ -74,6 +76,17 @@ export class CodexConnection {
 
   get alive(): boolean {
     return this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  beginThread(): void {
+    this.nativeThreadId = null;
+    this.mcpStartup = mcpStartupTracker(this.child, () => this.nativeThreadId);
+  }
+
+  bindThread(returned: unknown, requested: unknown): string | null {
+    const id = typeof returned === "string" && returned ? returned : requested;
+    this.nativeThreadId = typeof id === "string" && id ? id : null;
+    return this.nativeThreadId;
   }
 
   attach(link: CodexTurnLink): void {
@@ -122,6 +135,8 @@ export class CodexConnection {
           continue;
         }
         this.stderrSinceOutput = "";
+        if (message?.id === undefined && message?.method === "mcpServer/startupStatus/updated"
+          && !this.mcpStartup?.record(message.params)) continue;
         const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
         if (answer) {
           this.asked.delete(message.id);
