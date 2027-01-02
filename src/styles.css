@@ -2788,6 +2788,9 @@ body {
 :root:not([data-chat-width]) [data-team-chat] {
   --chat-column-max: 65rem;
 }
+:root:not([data-chat-width]) [data-team-chat][data-room-feed] {
+  --chat-column-max: 45rem;
+}
 [data-team-chat] {
   --chat-reply-pad: 8px 12px;
   --chat-card-radius: 18px;

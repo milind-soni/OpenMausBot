@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { StreamingReplyContext } from "@/state/live-reply";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -623,6 +624,7 @@ describe("#Title thread links in markdown", () => {
   const threads = [
     { botId: "scout", botName: "Scout", threadId: "qa-245", title: "QA PR 245", activeAt: 2 },
     { botId: "scout", botName: "Scout", threadId: "short", title: "QA", activeAt: 1 },
+    { botId: "ada", botName: "Ada", threadId: "review-42", title: "Release review" },
   ];
   const render = (text: string) => renderToStaticMarkup(createElement(StoreProvider, null,
     createElement(ThreadRefsContext.Provider, { value: { threads, currentBotId: "scout" } }, createElement(ChatMarkdown, { text }))));
@@ -646,6 +648,56 @@ describe("#Title thread links in markdown", () => {
     const markup = renderToStaticMarkup(createElement(StoreProvider, null, createElement(ChatMarkdown, { text: "#QA PR 245" })));
     expect(markup).not.toContain("data-thread-link");
     expect(markup).toContain("#QA PR 245");
+  });
+
+  it.each(["/chat/review-42", "\\/chat\\/review-42"])("opens a relative chat link %s using the original label", (href) => {
+    const markup = render("[Open the chat](" + href + ")");
+    expect(markup).toContain('data-thread-link="review-42"');
+    expect(markup).toContain('title="Open #Release review"');
+    expect(markup).toContain(">Open the chat</button>");
+  });
+
+  it.each(["cloud", "s1234abcd"])("resolves chat links within %s even when a local ID matches", (key) => {
+    const placed = { botId: key + ":ada", botName: "Ada", threadId: key + ":review-42", title: "Remote review" };
+    const message = key === "cloud" ? { threadId: "cloud:source", messageId: "msg" } : undefined;
+    const currentBotId = message ? "ada" : placed.botId;
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(ThreadRefsContext.Provider, { value: { threads: [...threads, placed], currentBotId } },
+        createElement(ChatMarkdown, { text: "[Review](/chat/review-42)", message }))));
+    expect(markup).toContain('data-thread-link="' + placed.threadId + '"');
+  });
+
+  it.each([true, false])("keeps local links local with My Cloud selected (streaming: %s)", (streaming) => {
+    const placed = { botId: "cloud:ada", botName: "Ada", threadId: "cloud:review-42", title: "Remote review" };
+    const message = { threadId: "source", messageId: "msg" };
+    const currentBotId = placed.botId;
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(ThreadRefsContext.Provider, { value: { threads: [...threads, placed], currentBotId } },
+        createElement(StreamingReplyContext.Provider, { value: streaming },
+          createElement(ChatMarkdown, { text: "[Review](/chat/review-42)", message })))));
+    expect(markup).toContain('data-thread-link="review-42"');
+  });
+
+  it("keeps local links local when originThreadId is provided without message", () => {
+    const placed = { botId: "cloud:ada", botName: "Ada", threadId: "cloud:review-42", title: "Remote review" };
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(ThreadRefsContext.Provider, { value: { threads: [...threads, placed], currentBotId: placed.botId } },
+        createElement(ChatMarkdown, { text: "[Review](/chat/review-42)", originThreadId: "source" }))));
+    expect(markup).toContain('data-thread-link="review-42"');
+  });
+
+  it("does not guess the owner when two bots share a thread ID", () => {
+    const shared = [...threads, { botId: "scout", botName: "Scout", threadId: "review-42", title: "Other review" }];
+    const markup = renderToStaticMarkup(createElement(StoreProvider, null,
+      createElement(ThreadRefsContext.Provider, { value: { threads: shared, currentBotId: "scout" } },
+        createElement(ChatMarkdown, { text: "[Review](/chat/review-42)" }))));
+    expect(markup).not.toContain("data-thread-link");
+  });
+
+  it("does not infer a thread from an unknown ID, a nested path or an external URL", () => {
+    const markup = render("[Gone](/chat/gone) [File](/chat/review-42/report.txt) [Web](https://example.org/chat/review-42)");
+    expect(markup).not.toContain("data-thread-link");
+    expect(markup).toContain('href="https://example.org/chat/review-42"');
   });
 
   it("renders a sent canonical link as a chip that opens the thread", () => {
@@ -1909,5 +1961,23 @@ describe("an inline local image in one part of a message", () => {
       await act(async () => root.unmount());
       host.remove();
     }
+  });
+});
+
+describe("coordinate_bots mention prefix before block Markdown", () => {
+  const mentionPeers = [{ id: "eng", name: "Engineer", color: "blue" as const }];
+
+  it.each([
+    ["heading", "@Engineer\n\n### Summary\n- Check the migration", ">Summary</div>", "### Summary"],
+    ["blockquote", "@Engineer\n\n> Important note", "<blockquote", "&gt; Important note"],
+    ["fenced code", "@Engineer\n\n```ts\nconst x = 1;\n```", 'data-look="code-block"', "```ts"],
+    ["table", "@Engineer\n\n| Key | Value |\n| --- | --- |\n| A | 1 |", "<table", "| Key | Value |"],
+    ["thematic break", "@Engineer\n\n---\nNext section", "<hr", "<h2"],
+    ["ordered list starting past 1", "@Engineer\n\n2. Second item", "<ol", "2. Second item"],
+  ])("renders a leading %s cleanly after the mention paragraph", (_label, text, expectedTag, brokenOutput) => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text, mentionPeers }));
+    expect(html).toContain("@Engineer");
+    expect(html).toContain(expectedTag);
+    expect(html).not.toContain(brokenOutput);
   });
 });

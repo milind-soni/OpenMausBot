@@ -49,6 +49,13 @@ queued ──admit──> running ──turn ends──> completed | failed | ca
 - **Stop awaiting** (the person stops the requester's conversation, a bot's thread or a room thread): children that never started are cancelled; running children keep their process and still report; the requester's node is cancelled and nothing resumes it. Stop in a room is this for the room thread, then the room's remaining rows are cancelled.
 - **A goal run routes its own steps.** A room goal step's node (`goalRunId`) ends plainly however its turn ended: the run reassigns around a member that could not get its seat, and a step that left a card open ends; the runtime never runs a step a second time, and after a restart a step's rerun is refused (the run ended with the restart), silently.
 
+### Scheduled business results
+
+On a local single-user server, `OMB_VERIFY_ROUTINES=routine:<id>=<tool-name>` opts one scheduled bot routine into result verification. The default is off; manual runs, rooms and webhooks are unchanged.
+Finish the routine with a trusted read-only tool that verifies the actual destination and returns the script protocol's `result: verified|partial|pending|needs_input|unknown`, or `status: completed|no_change` with `verified: true`. Tool names match exactly.
+The host checks the final turn after handoffs or card waits, including restart cleanup. A compact verdict is saved before shortening large tool output. Missing, conflicting or failed evidence fails the run; uncompleted outcomes also fail the run with separate `businessResult` metadata and do not count toward failure backoff or automatic disabling. Existing engine failures retain their normal policy.
+The original assignment does not count as complete without verification. No check replays a write, retries an uncertain result, or proves a human read the delivery. Each scheduled occurrence remains independent.
+
 ## 3. One level rule
 
 `level = max(own, inherited)` in the order `ask < edits < auto < full`. `custom` never travels.

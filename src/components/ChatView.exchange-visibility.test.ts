@@ -35,7 +35,7 @@ it("hides working exchanges in transcript history and restores them at the lates
     dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {},
   };
   const exchanges = {
-    exchanges: [{ id: "handoff", asker: { botId: bot.id, name: bot.name }, helper: { botId: "engineer", name: "Engineer" },
+    exchanges: [{ kind: "handoff" as const, id: "handoff", asker: { botId: bot.id, name: bot.name }, helper: { botId: "engineer", name: "Engineer" },
       threadId: "work-thread", state: "working" as const, createdAt: 2_000 }],
     stop: async () => {},
   };

@@ -488,6 +488,37 @@ describe("POST /api/threads/:id/respond skill batches", () => {
       botId: f.bot.id, threadId: f.threadId, requestId: "batch", behavior: "allow", decisions, reviewedSha256ByStage,
     }));
   });
+
+  it("returns 409 for an ambiguous redacted answer while keeping 200 for provider-rejected answers", async () => {
+    const answerRequest = vi.fn(async (_t: string, _i: string, _r: string, behavior: string, message?: string) =>
+      behavior === "answer" && message === "«redacted 35 chars»" ? "ambiguous" as const : "rejected" as const);
+    const f = await fixture({
+      requestBehavior: (value: unknown) => value === "allow" || value === "deny" || value === "answer" ? value : null,
+      answeredIn: (thread: string) => thread,
+      cardAnswerRefusal: () => null,
+      answeringCardAs: async (_auth: unknown, _thread: string, _request: string, work: () => Promise<unknown>) => await work(),
+      resolveAndSendTrust: () => false,
+      harnessCardOutcome: async () => null,
+      botForThread: () => null,
+      answerRequest,
+    });
+    f.store.appendMessage(f.threadId, {
+      role: "bot", kind: "options",
+      card: { title: "Your bot has a question", subtitle: "Pick a key", options: ["«redacted 35 chars»", "Cancel"], requestId: "req-ambig", requestType: "question" },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "«redacted 35 chars»" })).toEqual({
+      status: 409,
+      body: { error: "That redacted option is ambiguous. Pick an unambiguous option or enter custom text." },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "answer", message: "Plans" })).toEqual({
+      status: 200,
+      body: { ok: true, outcome: "rejected" },
+    });
+    expect(await f.respond({ requestId: "req-ambig", behavior: "deny" })).toEqual({
+      status: 200,
+      body: { ok: true, outcome: "rejected" },
+    });
+  });
 });
 
 describe("a line answered again to the same send", () => {
@@ -618,6 +649,16 @@ describe("POST /api/bots/:id/context", () => {
     await reached;
     answer(counted);
     expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: counted } });
+  });
+
+  it("drops a count when the model changes on the same provider while counting", async () => {
+    const { registry, reached, answer } = engine();
+    const { store, bot, context, threadId } = await fixture({ registry });
+    const reading = context();
+    await reached;
+    store.switchTaskModel(bot.id, threadId, { ...sonnet, model: "opus" }, false, false);
+    answer(counted);
+    expect(await reading).toEqual({ status: 200, body: { threadId, breakdown: null } });
   });
 
   it("drops a count the engine returns after the person started fresh while it was counting", async () => {

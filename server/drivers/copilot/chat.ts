@@ -11,7 +11,7 @@ import { chatNotice, turnFailure } from "./failures.ts";
 import { ModelSelection, selectOption } from "./model-selection.ts";
 import { companyModel, type CompanyModel, type ModelCatalogue } from "./models.ts";
 import { addUsage, noUsage, promptMessage, type PromptResult, type TurnUsage } from "./prompt.ts";
-import { consented, consentQuestion, elicitationForm, userInputQuestion } from "./questions.ts";
+import { consented, consentQuestion, elicitationForm, userInputPrompt } from "./questions.ts";
 import { DECLINED, needsPerson, permissionAnswer, permissionCard, permissionOptions, reviewed, type PermissionCard, type PermissionChoice } from "./requests.ts";
 import { asBridgeError, BridgeError, copilotError, errorText, within, type CopilotSdk } from "./sdk.ts";
 import { ACCESS_LEVELS, chatOptions, projectPrograms, type AccessLevel, type ChatHandlers, type ChatSetup } from "./session-options.ts";
@@ -613,11 +613,12 @@ export class CopilotChat {
   }
 
   async #userInput(request: UserInputRequest): Promise<UserInputResponse> {
-    const question = userInputQuestion(request);
-    const reply = await this.#ask(request.requestId, [question]);
+    const prompt = userInputPrompt(request);
+    const reply = await this.#ask(request.requestId, [prompt.question]);
     if (!reply) return { answer: "The user did not answer.", wasFreeform: true };
-    const answer = (reply.answers[question.question] ?? reply.text).trim();
-    return { answer: answer || "The user skipped this question.", wasFreeform: !request.choices?.includes(answer), decisionContext: BY_PERSON };
+    const resolved = prompt.answer(reply.answers[prompt.question.question] ?? reply.text);
+    if (!resolved) return { answer: "The user did not answer.", wasFreeform: true };
+    return { ...resolved, decisionContext: BY_PERSON };
   }
 
   async #plan(request: ExitPlanModeRequest): Promise<ExitPlanModeResult> {

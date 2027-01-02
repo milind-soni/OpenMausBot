@@ -1,6 +1,6 @@
 import type { SubagentEntry, SubagentUsage } from "../../shared/subagents.ts";
 import { redactSecretsInText } from "../../shared/redact.ts";
-import { toolDetailPreview } from "../tool-summary.ts";
+import { toolDetailPreview, toolResultPreview } from "../tool-summary.ts";
 import { extractMcpImages } from "../mcp-tool-images.ts";
 
 type SubagentEvent =
@@ -159,7 +159,7 @@ export function handleClaudeUserFrame(input: {
     const agentId = subagents.owner(block.tool_use_id) ?? subagents.owner(frame.parent_tool_use_id);
     if (agentId) subagents.toolResult(agentId, block);
     if (frame.parent_tool_use_id || (agentId && block.tool_use_id !== agentId) || unshownTools?.delete(block.tool_use_id)) continue;
-    emit({ type: "item.completed", itemType: "tool", itemId: block.tool_use_id, ok: !block.is_error, output: toolDetailPreview(block.content) });
+    emit({ type: "item.completed", itemType: "tool", itemId: block.tool_use_id, ok: !block.is_error, ...toolResultPreview(block.content, !block.is_error) });
     for (const img of ownScreenToolIds.delete(block.tool_use_id) ? [] : extractMcpImages(block.content)) {
       emit({ type: "item.completed", itemType: "assistant_image", data: img.data, fromTool: true });
     }

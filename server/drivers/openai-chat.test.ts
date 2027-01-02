@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ensureDirs, NATIVE_DIR } from "../config.ts";
+import { routineResultCheck } from "../host/result-check.ts";
+import type { RoutineRun } from "../routines.ts";
+import type { Message } from "../store.ts";
 import { discardNativeLog, flushNativeLog } from "./native.ts";
 import type { RuntimeEvent, SendTurnInput } from "../contracts.ts";
 import { partialProviderFailure } from "./partial-provider-failure.ts";
@@ -200,7 +203,7 @@ describe("createOpenAIChatRuntime tool approvals", () => {
   const mcpDir: string[] = [];
   afterEach(() => { for (const d of mcpDir.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-  const toolServer = (receipt?: string): { command: string; args: string[]; env: Record<string, string> } => {
+  const toolServer = (receipt?: string, result = { content: [{ type: "text", text: "done" }] }): { command: string; args: string[]; env: Record<string, string> } => {
     const dir = mkdtempSync(join(tmpdir(), "omb-chat-approval-"));
     mcpDir.push(dir);
     const script = join(dir, "fake-mcp.mjs");
@@ -219,7 +222,7 @@ describe("createOpenAIChatRuntime tool approvals", () => {
           else if (m.method === "tools/list") send({jsonrpc:"2.0",id:m.id,result:{tools:[{name:"write",description:"Fixture write",inputSchema:{type:"object",properties:{},additionalProperties:false}}]}});
           else if (m.method === "tools/call") {
             if (process.env.RECEIPT) appendFileSync(process.env.RECEIPT, m.params.name + "\\n");
-            send({jsonrpc:"2.0",id:m.id,result:{content:[{type:"text",text:"done"}]}});
+            send({jsonrpc:"2.0",id:m.id,result:${JSON.stringify(result)}});
           }
         }
       });
@@ -227,6 +230,27 @@ describe("createOpenAIChatRuntime tool approvals", () => {
     chmodSync(script, 0o755);
     return { command: script, args: [], env: receipt ? { RECEIPT: receipt } : {} };
   };
+
+  it.each(["long", "ambiguous", "plain"])("checks the raw MCP receipt before previewing %s text", async kind => {
+    const text = kind === "plain" ? "verified" : JSON.stringify({ result: "verified", padding: "x".repeat(60_000) });
+    const result = { content: [{ type: "text", text }, ...(kind === "ambiguous" ? [{ type: "text", text: " " }] : [])] };
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (url: string | URL) => !String(url).endsWith("/chat/completions") ? new Response("", { status: 404 }) : sse(++calls === 1
+      ? 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"w","type":"function","function":{"name":"fx_write","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+      : 'data: {"choices":[{"delta":{"content":"Checked."},"finish_reason":"stop"}]}\n\n')));
+    const instance = await OpenAICompatDriver.create({ instanceId: "receipt", displayName: "Receipt", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://api.example.test/v1", apiKeyEnv: "K", model: "fixture" }), environment: { K: "synthetic" } });
+    const events: RuntimeEvent[] = [];
+    instance.adapter.onEvent(event => events.push(event));
+    try {
+      await instance.adapter.sendTurn({ threadId: "receipt", text: "Check once.", approvalMode: "full", integrations: { custom: { fx: toolServer(undefined, result) } } });
+      await vi.waitFor(() => expect(events.at(-1)?.type).toBe("turn.completed"), { timeout: 5000 });
+      const completed = events.find(event => event.type === "item.completed" && event.itemType === "tool");
+      const check = routineResultCheck("routine:job=verify", () => [{ role: "bot", kind: "activity", at: 1, turnId: "turn", tool: { ...completed, name: "verify" } } as Message]);
+      const run = { routineId: "job", threadId: "thread", target: "bot", createdAt: 0 } as RoutineRun;
+      expect(check!(run, "turn")?.status ?? run.businessResult).toBe(kind === "long" ? "verified" : "failed");
+    } finally { await instance.dispose(); }
+  });
 
   it("does not mark a partial 503 after an action ran", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omb-stream-action-")); mcpDir.push(dir);
@@ -1291,6 +1315,40 @@ describe("createOpenAIChatRuntime transient retries", () => {
     expect(requests).toBe(2);
     expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason: "rate_limited" });
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+  });
+
+  it.each([500, 502, 503, 529])("retries a %i reported inside a successful reply before the first token", async (code) => {
+    for (const failed of [
+      () => sse(`: OPENROUTER PROCESSING\n\ndata: ${JSON.stringify({ error: { code, message: "Upstream gave up" }, choices: [{ index: 0, delta: { content: "" }, finish_reason: "error" }] })}\n\n`),
+      () => new Response(JSON.stringify({ error: { code, message: "Upstream gave up" } }), { headers: { "content-type": "application/json" } }),
+    ]) {
+      let requests = 0;
+      const events = await runRetryTurn(() => ++requests === 1 ? failed() : answer());
+      expect(requests).toBe(2);
+      expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, reason: "server_error" });
+      expect(events.some((event) => event.type === "runtime.error")).toBe(false);
+      expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+    }
+  }, 20_000);
+
+  it.each([
+    [400, "Upstream gave up"],
+    [403, "Upstream gave up"],
+    [502, "You exceeded your current quota."],
+    [500, "The request was cancelled by the client."],
+  ])("does not retry a %i inside a reply that says %s", async (code, message) => {
+    let requests = 0;
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(`data: ${JSON.stringify({ error: { code, message } })}\n\n`) : answer());
+    expect(requests).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
+  });
+
+  it("never replays a partial reply when a 502 ends the stream", async () => {
+    let requests = 0;
+    const partial = 'data: {"choices":[{"index":0,"delta":{"content":"Hello"}}]}\n\n';
+    const events = await runRetryTurn(() => ++requests === 1 ? sse(partial + 'data: {"error":{"code":502,"message":"Upstream gave up"}}\n\n') : answer());
+    expect(requests).toBe(1);
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: false });
   });
 
   it.each(["", "The upstream service rejected this request. ".repeat(5)])("keeps an exhausted quota terminal even with a 429 inside the reply (%#)", async (prefix) => {

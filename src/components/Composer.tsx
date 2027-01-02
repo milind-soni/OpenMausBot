@@ -728,6 +728,12 @@ export function Composer({
   const goal = !group?.dm ? { on: effectiveChannelMode === "goal", onToggle: toggleGoal, solo: !group } : undefined;
   const showAndTellBotId = bot && !group && !isPlaceId(bot.id) ? bot.id : undefined;
 
+  const placeholder = composerPlaceholder({
+    simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
+    replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, landsMidTurn: canSteer, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
+    jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
+    setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup), welcome, short: shell,
+  });
   return (
     <div className={cn("pointer-events-none relative px-4", simpleDock ? "pb-4" : "pb-3")}>
       {speechError && <div className="pointer-events-auto mb-2 flex w-full items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 px-3 py-2 text-[12px] text-warning">
@@ -922,13 +928,8 @@ export function Composer({
           // is pending.
           disabled={blocking || locked}
           aria-busy={bot?.awaitingThreadSnapshot || undefined} aria-describedby={suggestion.text ? SUGGESTION_HINT_ID : undefined}
-          placeholder={suggestion.text ?? composerPlaceholder({
-            simple: !advanced, approval: blocking, attaching: attachmentPending, listening: recording,
-            replying: Boolean(replyTo) || replies, busy, canSteer: steersNow, landsMidTurn: canSteer, queued: pendingCount > 0, busyName, sendLabel, group, members: members ?? [],
-            jevOn: jevRoomRoutingOn(state.config), goal: channelMode === "goal", botName: bot?.name ?? "",
-            setupHint: group || shell ? null : setupRequestPlaceholder(bot, threadId), startsThread: Boolean(onSendGroup) && !shell, welcome, short: shell,
-          })}
-          aria-label={replies ? t("chat.reply") : t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
+          placeholder={suggestion.text ?? placeholder}
+          aria-label={replies ? t("chat.reply") : shell && onSendGroup ? placeholder : t("composer.placeholder.bot", { name: group ? groupDisplayName(group) : (bot?.name ?? "") })}
             className={cn(
               "block max-h-[9rem] w-full resize-none overflow-y-auto bg-transparent placeholder:text-ink-tertiary focus:outline-none",
               !simpleDock && cn(stacked ? "px-2" : "px-1", "text-[15px]"),

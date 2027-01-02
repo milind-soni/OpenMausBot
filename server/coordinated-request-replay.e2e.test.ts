@@ -44,7 +44,7 @@ it("replays received teammate requests as historical input after an instance swi
       const waited = await cli("wait", "--bot", sender.id, "--task", sender.activeTaskId, "--timeout", String(Math.ceil(hostTimeout(40_000) / 1000)));
       expect(waited.status, JSON.stringify(waited)).toBe("settled");
     };
-    await handOn("OLD_PEER_REQUEST check this first", "OLD_PEER_REPLY checked");
+    await handOn("### Summary\n- OLD_PEER_REQUEST check this first", "OLD_PEER_REPLY checked");
     const child = readHandoffs(info.dataDir).find((node: any) => node.botId === receiver.id)!;
     const before = saved(child.threadId);
     expect(before.lastInstanceId).toBe("codex");
@@ -53,7 +53,7 @@ it("replays received teammate requests as historical input after an instance swi
     const stored = (await api(`/api/threads/${child.threadId}/messages`)).messages;
     expect(stored.some((message: any) => message.role === "user")).toBe(false);
     expect(stored.find((message: any) => message.roomRequest?.phase === "request"))
-      .toMatchObject({ role: "bot", from: { botId: sender.id } });
+      .toMatchObject({ role: "bot", from: { botId: sender.id }, text: "@Receiver\n\n### Summary\n- OLD_PEER_REQUEST check this first" });
     expect(before.approvalMode).toBe("ask");
     const second = await api("/api/instances/codex-endpoint", {
       displayName: "Second fixture Codex", baseUrl: `${info.url}/v1`, token: "fixture-only", model,

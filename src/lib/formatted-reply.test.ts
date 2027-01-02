@@ -113,4 +113,17 @@ describe("splitReplyBlocks", () => {
     expect(splitReplyBlocks(`${tasks}\n\n${table}`, true)).toMatchObject([{ kind: "tasks", text: tasks }, { kind: "prose", text: table }]);
     expect(splitReplyBlocks(`${table}\n\nNext`, true).map((block) => block.kind)).toEqual(["table", "prose"]);
   });
+
+  it("recognizes leading tables and task lists after a coordinate_bots mention paragraph", () => {
+    expect(isFormattedReply(`@Engineer\n\n### Summary\n- Check migration`)).toBe(true);
+    expect(isFormattedReply(`@Engineer\n\n${table}`)).toBe(true);
+    expect(splitReplyBlocks(`@Engineer\n\n${table}`)).toMatchObject([
+      { kind: "prose", text: "@Engineer" },
+      { kind: "table", text: table },
+    ]);
+    expect(splitReplyBlocks(`@Engineer @QA\n\n${tasks}`)).toMatchObject([
+      { kind: "prose", text: "@Engineer @QA" },
+      { kind: "tasks", text: tasks },
+    ]);
+  });
 });

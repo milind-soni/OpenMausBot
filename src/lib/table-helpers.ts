@@ -31,7 +31,11 @@ function quantity(text: string, decimal: "." | ","): string | null {
 /** The numbers of a column whose cells with a digit are all quantities with one decimal mark. Null for any other column
  * (dates, "$10 each") and for one with nothing to read: plain numbers, or "(1)", "(2)" as list marks. */
 function columnQuantities(cells: readonly string[]): (string | null)[] | null {
-  if (!cells.some((cell) => /\d/.test(cell) && !isTableNumber(cell) && !cell.trim().startsWith("("))) return null;
+  if (!cells.some((cell) => /\d/.test(cell) && !isTableNumber(cell) && !cell.trim().startsWith("("))) {
+    // Parenthesized prices or percentages can establish a loss column unless it also contains list labels.
+    if (!cells.some((cell) => /[$€£¥₹%]/.test(cell) && /\d/.test(cell))) return null;
+    if (cells.some((cell) => /^\(\d+\)$/.test(cell.trim()))) return null;
+  }
   for (const decimal of [".", ","] as const) {
     const values = cells.map((cell) => quantity(cell, decimal));
     if (values.every((value, index) => value !== null || !/\d/.test(cells[index]!))) return values;

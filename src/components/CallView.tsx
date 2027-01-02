@@ -40,7 +40,8 @@ import { MENU_SHEET } from "./menu-recipe";
 import { useRoomSpeech } from "@/lib/use-room-speech";
 import { TurnsCallGuard, turnsCallKey } from "./TurnsCallGuard";
 import { TurnsCallBar } from "./TurnsCallBar";
-import { TurnsCallVoice, turnsPhase, type TurnsPhase as Phase } from "@/lib/turns-call-voice";
+import { TurnsCallVoice, turnsPhase, type TurnsPhase as Phase, type TurnsVoiceOptions } from "@/lib/turns-call-voice";
+import { planFinalOnlySpeech } from "@/lib/turns-final-only";
 import { onStopPressed } from "@/lib/stop-turn";
 import { liveReplies, liveRepliesLost, onLiveReplies } from "@/state/live-reply";
 import { isStoppedTurnName } from "../../shared/client-cancel";
@@ -595,6 +596,7 @@ function Call({ bot }: { bot: Bot }) {
   );
 
   const spokenIds = useRef<Set<string>>(new Set());
+  const stoppedTurns = useRef(new Set<string>());
   const started = useRef(false);
   if (!started.current) {
     started.current = true;
@@ -640,8 +642,8 @@ function Call({ bot }: { bot: Bot }) {
     });
   }, [bridge, bot.id, move]);
 
-  const voiceOptions = useRef({ botId: bot.id, voiceId: bot.voice, playbackRate: 1 });
-  voiceOptions.current = { botId: bot.id, voiceId: bot.voice, playbackRate: bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1 };
+  const voiceOptions = useRef<TurnsVoiceOptions>({ botId: bot.id, voiceId: bot.voice, playbackRate: 1 });
+  voiceOptions.current = { botId: bot.id, voiceId: bot.voice, playbackRate: bot.voicePlaybackRate ?? config?.tts?.playbackRate ?? 1, finalOnly: config?.tts?.speakOnlyFinal === true, busy: Boolean(bot.busy) };
   const busy = useRef(bot.busy);
   busy.current = bot.busy;
   const [askTurn, setAskTurn] = useState(0);
@@ -877,6 +879,12 @@ function Call({ bot }: { bot: Bot }) {
     if (voice) return;
     const fresh = newSince(messages, spokenIds.current);
     if (!fresh.length) return;
+    if (config?.tts?.speakOnlyFinal) {
+      const plan = planFinalOnlySpeech(fresh, Boolean(bot.busy), stoppedTurns.current);
+      for (const id of plan.seen) spokenIds.current.add(id);
+      if (plan.speak) void sayThenListen(plan.speak);
+      return;
+    }
     const reply = fresh.findLast(isSpokenReply);
     const chip = [...fresh].reverse().find((m) => m.kind === "activity" && m.tool?.spoken);
     for (const m of fresh) spokenIds.current.add(m.id);
@@ -888,12 +896,13 @@ function Call({ bot }: { bot: Bot }) {
         if (stillMine && phaseRef.current === "speaking") move("working");
       });
     }
-  }, [messages, approval, question, phase, askTurn, nativeDirect, bot.busy, bot.name, bot.threadId, hush, listen, move, say, sayThenListen, voice]);
+  }, [messages, approval, question, phase, askTurn, nativeDirect, bot.busy, bot.name, bot.threadId, hush, listen, move, say, sayThenListen, voice, config?.tts?.speakOnlyFinal]);
 
   useEffect(() => {
     if (!voice) return;
+    voice.syncFinalOnly();
     if (!bot.busy) voice.turnOver();
-  }, [voice, bot.busy]);
+  }, [voice, bot.busy, config?.tts?.speakOnlyFinal]);
   useEffect(() => settle.current(), [bot.busy, speech.status]);
 
   const stopReading = useCallback(() => {

@@ -179,6 +179,33 @@ describe("kept Codex app-servers", () => {
     expect(armedIdleCount()).toBe(armedBefore);
   });
 
+  it("keeps an idle process held past its idle time until released", async () => {
+    vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => {
+      if (child.exitCode !== null || child.signalCode !== null) return true;
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+      return true;
+    });
+    const warm = codexWarmSessions<null>("instance-hold");
+    const armedBefore = armedIdleCount();
+    const kept = session();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const idleMs = sessionIdlePolicy("CODEX").idleMs;
+    warm.keep("thread-1", kept);
+    warm.holdUntil("thread-1", Date.now() + idleMs * 2);
+    vi.advanceTimersByTime(idleMs + 60_000);
+    expect(warm.has("thread-1")).toBe(true);
+    expect(armedIdleCount()).toBe(armedBefore + 1);
+    warm.holdUntil("thread-1", null);
+    vi.advanceTimersByTime(idleMs);
+    expect(warm.has("thread-1")).toBe(false);
+    vi.useRealTimers();
+    await warm.retired();
+    expect(kept.connection.alive).toBe(false);
+    expect(armedIdleCount()).toBe(armedBefore);
+  });
+
   it("refuse an app-server's request while no turn is running, and keep the thread's token total", async () => {
     const warm = codexWarmSessions<null>("instance-c");
     const kept = session();

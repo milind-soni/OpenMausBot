@@ -1,6 +1,5 @@
-// Security: every word here comes from the call's display summary and input preview, which are already redacted, and is
-// redacted again before it is cut. An environment assignment's value never leaves: the target skips assignments and the
-// detail masks their values.
+// Security: mask complete commands before shortening individual arguments. The target skips environment
+// assignments and the detail masks their values.
 import { progressFile, type LiveStep } from "../shared/turn-progress.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { COMMAND_SUMMARY_MAX } from "./tool-summary.ts";
@@ -8,8 +7,8 @@ import { COMMAND_SUMMARY_MAX } from "./tool-summary.ts";
 export const STEP_TARGET_MAX = 60;
 const ARG_MAX = 40;
 
-const cut = (text: string, limit: number): string => {
-  const clean = redactSecretsInText(text.replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim());
+const cut = (text: string, limit: number, botId?: string): string => {
+  const clean = redactSecretsInText(text.replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim(), botId);
   return clean.length > limit ? `${clean.slice(0, limit - 1).trimEnd()}…` : clean;
 };
 
@@ -148,10 +147,10 @@ function shortArg(word: string): string {
 
 const INLINE_SCRIPT: Record<string, RegExp> = { pwsh: /^-(?:c|command)$/i, powershell: /^-(?:c|command)$/i, cmd: /^\/c$/i };
 
-function interpreterTarget(name: string, args: string[]): string {
+function interpreterTarget(name: string, args: string[], botId?: string): string {
   const inlineFlag = SHELLS.has(name) ? /^-[a-z]*c[a-z]*$/ : INLINE_SCRIPT[name.toLowerCase()];
   const inline = inlineFlag ? args.findIndex((word) => inlineFlag.test(word)) : -1;
-  if (inline >= 0 && args[inline + 1]) return commandTarget(args.slice(inline + 1).join(" ")) ?? name;
+  if (inline >= 0 && args[inline + 1]) return commandTarget(args.slice(inline + 1).join(" "), botId) ?? name;
   for (let i = 0; i < args.length; i++) {
     const word = args[i]!;
     if (word === "-m" && args[i + 1]) return args[i + 1]!;
@@ -168,15 +167,15 @@ function interpreterTarget(name: string, args: string[]): string {
   return name;
 }
 
-function segmentTarget(segment: string): string | undefined {
+function segmentTarget(segment: string, botId?: string): string | undefined {
   const inner = /^\((.*)\)$/s.exec(segment.trim());
-  if (inner) return commandTarget(inner[1]!);
+  if (inner) return commandTarget(inner[1]!, botId);
   const program = programOf(splitWords(segment));
   if (!program) return undefined;
   const { name, args } = program;
   if (!name) return undefined;
   if (SCRIPT.test(name)) return name;
-  if (INTERPRETER.test(name)) return interpreterTarget(name, args);
+  if (INTERPRETER.test(name)) return interpreterTarget(name, args, botId);
   const plain = plainArgs(name === "git" ? args.filter((_, i) => !/^-[Cc]$/.test(args[i - 1] ?? "")) : args);
   const site = plain.map(siteOf).find(Boolean);
   if (site) return `${name} ${site}`;
@@ -188,14 +187,14 @@ function segmentTarget(segment: string): string | undefined {
 
 const segmentProgram = (segment: string) => programOf(splitWords(segment.replace(/^\(/, "")))?.name ?? "";
 
-export function commandTarget(command: string): string | undefined {
-  const segments = splitSegments(command.replace(/«redacted \d+ chars»/g, "«redacted»"));
+export function commandTarget(command: string, botId?: string): string | undefined {
+  const segments = splitSegments(redactSecretsInText(command, botId).replace(/«redacted \d+ chars»/g, "«redacted»"));
   if (!segments.length) return undefined;
   const names = segments.map(segmentProgram);
   const main = names.findIndex((name) => name && !PREPARING.has(name) && !PLUMBING.has(name));
   const fallback = names.findIndex((name) => name && !PREPARING.has(name));
-  const target = segmentTarget(segments[main >= 0 ? main : fallback >= 0 ? fallback : 0]!);
-  return target ? cut(target, STEP_TARGET_MAX) : undefined;
+  const target = segmentTarget(segments[main >= 0 ? main : fallback >= 0 ? fallback : 0]!, botId);
+  return target ? cut(target, STEP_TARGET_MAX, botId) : undefined;
 }
 
 function parsedInput(input: string | undefined): Record<string, unknown> | string | undefined {
@@ -239,38 +238,38 @@ const WRITE = /^(?:write|write.?file|create.?file)(?:$|[\s:])/i;
 const EDIT = /^(?:edit|multi.?edit|notebook.?edit|str.?replace|replace|apply.?patch)(?:$|[\s:])/i;
 const READ = /^(?:read|read.?file|view|open.?file)(?:$|[\s:])/i;
 
-function withDetail(step: LiveStep, detail: string | undefined): LiveStep {
-  const shown = detail ? cut(detail, COMMAND_SUMMARY_MAX) : "";
+function withDetail(step: LiveStep, detail: string | undefined, botId?: string): LiveStep {
+  const shown = detail ? cut(detail, COMMAND_SUMMARY_MAX, botId) : "";
   return shown && shown !== step.target ? { ...step, detail: shown } : step;
 }
 
-export function toolStep(call: { title?: string; summary?: string; input?: string }): LiveStep | undefined {
+export function toolStep(call: { title?: string; summary?: string; input?: string }, botId?: string): LiveStep | undefined {
   const title = (call.title ?? "").replace(/^mcp__.+?__/, "").trim();
   const parsed = parsedInput(call.input);
   if (call.summary?.trim()) {
-    const target = commandTarget(call.summary);
-    return target ? withDetail({ activity: "command", target }, maskAssignments(call.summary)) : undefined;
+    const target = commandTarget(call.summary, botId);
+    return target ? withDetail({ activity: "command", target }, maskAssignments(call.summary), botId) : undefined;
   }
   if (WEB_SEARCH.test(title)) {
     const query = typeof parsed === "string" && !parsed.trimStart().startsWith("{") ? parsed : inputField(parsed, ["query", "q", "search_query", "searchQuery"]);
     if (!query) return undefined;
-    const target = cut(query, STEP_TARGET_MAX);
-    return target ? withDetail({ activity: "web", target }, query) : undefined;
+    const target = cut(query, STEP_TARGET_MAX, botId);
+    return target ? withDetail({ activity: "web", target }, query, botId) : undefined;
   }
   const url = inputField(parsed, ["url", "uri", "href", "link"]);
   if (url && FETCH.test(title)) {
     const site = siteOf(url.trim());
     if (!site) return undefined;
     const { hostname, pathname } = new URL(url.trim());
-    return withDetail({ activity: "fetch", target: cut(site, STEP_TARGET_MAX) }, `${hostname.replace(/^www\./i, "")}${pathname === "/" ? "" : pathname}`);
+    return withDetail({ activity: "fetch", target: cut(site, STEP_TARGET_MAX, botId) }, `${hostname.replace(/^www\./i, "")}${pathname === "/" ? "" : pathname}`, botId);
   }
   const changed = title === "edit" ? firstChangedPath(parsed) : undefined;
   if (changed) {
     const file = progressFile(changed.path);
-    return file ? { activity: changed.added ? "write" : "edit", target: cut(file, STEP_TARGET_MAX) } : undefined;
+    return file ? { activity: changed.added ? "write" : "edit", target: cut(file, STEP_TARGET_MAX, botId) } : undefined;
   }
   const activity = WRITE.test(title) ? "write" : EDIT.test(title) ? "edit" : READ.test(title) ? "read" : null;
   if (!activity) return undefined;
   const file = progressFile(inputField(parsed, ["file_path", "notebook_path", "path", "filePath", "file"]));
-  return file ? { activity, target: cut(file, STEP_TARGET_MAX) } : undefined;
+  return file ? { activity, target: cut(file, STEP_TARGET_MAX, botId) } : undefined;
 }

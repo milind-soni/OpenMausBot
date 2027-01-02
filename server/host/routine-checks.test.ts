@@ -9,6 +9,7 @@ import type { Routine, RoutineRun } from "../routines.ts";
 import { Store } from "../store.ts";
 import { createBrief } from "./brief.ts";
 import { CHECKS_FILE, createRoutineChecks, pickAccount, type AccountsHere, type CheckReport } from "./routine-checks.ts";
+import { checkBackoffUntil } from "../routine-check-pacing.ts";
 
 const MINUTE = 60_000;
 const dirs: string[] = [];
@@ -157,6 +158,19 @@ describe("a routine's checks", () => {
     s.advance(15 * MINUTE);
     const again = await s.checks.check(s.routine(), { manual: false });
     expect(s.checks.items(again.run!.key)?.mail.map((email) => email.id)).toEqual(["a"]);
+  });
+
+  it.each(["pending", "partial", "unknown", "needs_input"] as const)("does not replay checked mail for an unresolved %s result", async businessResult => {
+    const current = setup();
+    current.mail("first", 5);
+    const first = await current.checks.check(current.routine(), { manual: false });
+    const outcome = { ...run(first.run!.key, "failed"), businessResult };
+    current.runs.push(outcome);
+    if (businessResult !== "unknown") current.checks.settled(outcome);
+    expect(checkBackoffUntil(current.runs, "watch")).toBeNull();
+    current.advance(15 * MINUTE);
+    expect((await current.checks.check(current.routine(), { manual: false })).run).toBeUndefined();
+    expect(current.checks.has("watch", "first")).toBe("settled");
   });
 
   it.each([["after the next check", false], ["while the next check reads", true]])("a run that fails %s still gives its items back", async (_when, reading) => {

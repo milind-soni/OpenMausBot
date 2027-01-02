@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Speaker, type SpeechStream } from "@/lib/tts";
 import type { LiveReplyItem } from "@/state/live-reply";
 import { toUtterances, VOICE_FIRST_BLOCK_MAX_CHARS } from "../../server/tts/speech-text.ts";
-import { heardOnCall, SAVED_REPLY_WAIT_MS, turnsPhase, TurnsCallVoice, type TurnsVoiceSink } from "./turns-call-voice";
+import { heardOnCall, SAVED_REPLY_WAIT_MS, turnsPhase, TurnsCallVoice, type TurnsVoiceOptions, type TurnsVoiceSink } from "./turns-call-voice";
 
 const split = (text: string) => toUtterances(text, { firstBlockMaxChars: VOICE_FIRST_BLOCK_MAX_CHARS });
 const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
 const item = (itemId: string, text: string, more: Partial<LiveReplyItem> = {}): LiveReplyItem => ({ key: itemId, itemId, turnId: "t1", text, at: 1, done: false, ...more });
 
 /** A speaker whose blocks are over as soon as they are pushed. */
-function call(prepare: (text: string, signal?: AbortSignal) => Promise<string[]> = async (text) => split(text), end = async () => {}) {
+function call(prepare: (text: string, signal?: AbortSignal) => Promise<string[]> = async (text) => split(text), end = async () => {}, more: Partial<TurnsVoiceOptions> = {}) {
   const said: string[] = [], failed: string[] = [], asked: string[] = [];
   const sink: TurnsVoiceSink = {
     begin: (opts) => {
@@ -22,7 +22,7 @@ function call(prepare: (text: string, signal?: AbortSignal) => Promise<string[]>
     prepareText: (text, { signal }) => { asked.push(text); return prepare(text, signal); },
   };
   let onCall = true;
-  const voice = new TurnsCallVoice(sink, () => ({ botId: "ada" }), () => onCall, () => {});
+  const voice = new TurnsCallVoice(sink, () => ({ botId: "ada", ...more }), () => onCall, () => {});
   return { voice, said, failed, asked, leave: () => { onCall = false; } };
 }
 
@@ -327,6 +327,166 @@ describe("TurnsCallVoice", () => {
     await settle();
     expect(said).toEqual([]);
     expect(asked).toEqual([]);
+  });
+});
+
+describe("TurnsCallVoice speaking only final responses", () => {
+  const FINAL = "The report is ready. Here is the final answer.";
+  const EARLY = "I am checking the report now. It will be ready soon.";
+
+  it("keeps progressive speech by default", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: false });
+    voice.line("running a command", "t1");
+    voice.streamed([item("default-progressive", FINAL)]);
+    await settle();
+    expect(said).toEqual(["running a command", ...split(FINAL).slice(0, -1)]);
+  });
+
+  it("holds early deltas, tool lines and intermediate replies, then says the final reply once", async () => {
+    const { voice, said, asked } = call(undefined, undefined, { finalOnly: true });
+    voice.line("running a command", "t1");
+    voice.streamed([item("final-first", EARLY)]);
+    await settle();
+    expect(said).toEqual([]);
+    expect(asked).toEqual([]);
+    voice.message({ id: "m1", itemId: "final-first", turnId: "t1", text: EARLY });
+    await settle();
+    expect(said).toEqual([]);
+    expect(asked).toEqual([]);
+    voice.streamed([item("final-second", FINAL)]);
+    voice.message({ id: "m2", itemId: "final-second", turnId: "t1", text: FINAL });
+    await settle();
+    expect(said).toEqual([]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(FINAL));
+    expect(asked).toEqual([FINAL]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(FINAL));
+  });
+
+  it("waits for a saved message after the turn ends, then says it once", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    voice.streamed([item("saved-wait", FINAL)]);
+    voice.streamed([item("saved-wait", FINAL, { savedAs: "m" })]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual([]);
+    voice.message({ id: "m", itemId: "saved-wait", turnId: "t1", text: FINAL });
+    await settle();
+    expect(said).toEqual(split(FINAL));
+    voice.message({ id: "m", itemId: "saved-wait", turnId: "t1", text: FINAL });
+    await settle();
+    expect(said).toEqual(split(FINAL));
+  });
+
+  it("says a streamed final at turn end when no saved message comes", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    voice.streamed([item("stream-only", FINAL)]);
+    await settle();
+    expect(said).toEqual([]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(FINAL));
+    voice.message({ id: "m", itemId: "stream-only", turnId: "t1", text: FINAL });
+    await settle();
+    expect(said).toEqual(split(FINAL));
+  });
+
+  it("says a saved final that arrives after the turn ended", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual([]);
+    voice.message({ id: "m", itemId: "after-turn", turnId: "t1", text: FINAL });
+    await settle();
+    expect(said).toEqual(split(FINAL));
+  });
+
+  it("never says a stopped turn, even when its reply was already saved or arrives later", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    voice.streamed([item("stopped-turn", FINAL)]);
+    voice.message({ id: "m", itemId: "stopped-turn", turnId: "t1", text: FINAL });
+    voice.stopTurn([item("stopped-turn", FINAL)]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual([]);
+    voice.message({ id: "m", itemId: "stopped-turn", turnId: "t1", text: FINAL });
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual([]);
+  });
+
+  it("never says an older turn once a newer turn begins", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    const old = "The old answer is here.";
+    const newer = "The new answer is here.";
+    voice.streamed([item("final-old", old)]);
+    voice.message({ id: "old", itemId: "final-old", turnId: "t1", text: old });
+    voice.streamed([item("final-new", newer, { turnId: "t2" })]);
+    voice.message({ id: "new", itemId: "final-new", turnId: "t2", text: newer });
+    await settle();
+    expect(said).toEqual([]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(newer));
+    voice.message({ id: "old", itemId: "final-old", turnId: "t1", text: old });
+    await settle();
+    expect(said).toEqual(split(newer));
+  });
+
+  it("says the next turn's late saved row after the previous turn finished", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    const first = "The first turn is done.";
+    const second = "The second turn is done.";
+    voice.message({ id: "m1", itemId: "late-first", turnId: "t1", text: first });
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(first));
+    voice.message({ id: "m2", itemId: "late-second", turnId: "t2", text: second });
+    await settle();
+    expect(said).toEqual([...split(first), ...split(second)]);
+  });
+
+  it("releases a held reply when final-only is switched off mid-reply", async () => {
+    const setting: Partial<TurnsVoiceOptions> = { finalOnly: true };
+    const { voice, said } = call(undefined, undefined, setting);
+    voice.streamed([item("mode-latched", FINAL)]);
+    voice.message({ id: "m", itemId: "mode-latched", turnId: "t1", text: FINAL });
+    setting.finalOnly = false;
+    await settle();
+    expect(said).toEqual([]);
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(FINAL));
+    expect(voice.speaking || voice.writing).toBe(false);
+  });
+
+  it("keeps approvals and questions audible while holding the final reply", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    const prompt = "Ada asks to run the command. Say yes or no.";
+    voice.streamed([item("with-prompt", FINAL)]);
+    voice.message({ id: "m", itemId: "with-prompt", turnId: "t1", text: FINAL });
+    voice.prompt(prompt);
+    await settle();
+    expect(said).toEqual(split(prompt));
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual([...split(prompt), ...split(FINAL)]);
+  });
+
+  it("keeps a prompt when the turn is stopped before the reply", async () => {
+    const { voice, said } = call(undefined, undefined, { finalOnly: true });
+    const prompt = "Ada asks to run the command. Say yes or no.";
+    voice.streamed([item("stopped-prompt", FINAL)]);
+    voice.prompt(prompt);
+    voice.stopTurn([item("stopped-prompt", FINAL)]);
+    await settle();
+    expect(said).toEqual(split(prompt));
+    voice.turnOver();
+    await settle();
+    expect(said).toEqual(split(prompt));
   });
 });
 

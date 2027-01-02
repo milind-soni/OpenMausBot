@@ -1,6 +1,19 @@
-import { describe, expect, it, vi } from "vitest";
-import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, shownChatHeldUnread } from "./read-visible";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ownChatWaitEnded } from "@/lib/chat-popout";
+import { holdMarkedUnread, markVisibleBotThreadsRead, markVisibleGroupThreadsRead, openedBySelect, shownChatHeldUnread } from "./read-visible";
 import type { Action, AppState, BotAnnouncement, Group } from "./store";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("a select opens a chat's own window's chat alone until that chat is on screen, and any thread elsewhere", () => {
+  const own = { thread: "side", bot: "bot" };
+  expect(openedBySelect("main", own)).toBeUndefined();
+  expect(openedBySelect("side", own)).toBe("side");
+  expect(openedBySelect(undefined, own)).toBeUndefined();
+  expect(openedBySelect("main", null)).toBe("main");
+  ownChatWaitEnded();
+  expect(openedBySelect("main", own)).toBe("main");
+});
 
 it("marks both visible bot threads read while leaving a hidden task unread", () => {
   const bot = { id: "bot", unread: true, tasks: [
@@ -231,6 +244,44 @@ describe("a conversation a reloaded page put back on screen unread", () => {
     expect(tagged).toEqual({ ...move, auto: true });
     expect(page.launchTagged(move)).toBe(move);
     expect(page.launchTagged({ type: "select", id: "bot" } as never)).toEqual({ type: "select", id: "bot" });
+  });
+
+  it("makes no launch move in a chat's own window, whose chat is the one on its address", async () => {
+    vi.stubGlobal("window", { location: { search: "?thread=side&bot=bot&popout=1" } });
+    try {
+      const page = await reloaded();
+      let moved = false;
+      page.launchNavigation(() => { moved = true; });
+      expect(moved).toBe(false);
+      const move = { type: "switchTask", botId: "bot", threadId: "main" };
+      expect(page.launchTagged(move as never)).toBe(move);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("in a chat's own window a select opens nothing but its chat, so a thread left unseen keeps its mark", async () => {
+    const marked = (selectedId: string, threadId: string) => ({ selectedId, activeView: "chat", forkPanel: null, groups: [],
+      bots: [{ id: "bot", threadId, tasks: [{ threadId: "main", heldUnread: "marked" }, { threadId: "side", heldUnread: "marked" }] }] }) as unknown as AppState;
+    // The main window: selecting the bot opens the thread it shows, and the person's mark on it ends.
+    const main = await reloaded();
+    main.holdMarkedUnread({ type: "select", id: "bot" }, marked("other", "main"));
+    expect(main.shownChatHeldUnread(marked("bot", "main"))).toBe(false);
+    vi.stubGlobal("window", { location: { search: "?thread=side&bot=bot&popout=1" } });
+    try {
+      const own = await reloaded();
+      expect(own.openedBySelect("main")).toBeUndefined();
+      expect(own.openedBySelect("side")).toBe("side");
+      own.holdMarkedUnread({ type: "select", id: "bot" }, marked("other", "main"));
+      expect(own.shownChatHeldUnread(marked("bot", "main"))).toBe(true);
+      // The chat on the window's address, selected as the bot shows it, is opened as anywhere.
+      own.holdMarkedUnread({ type: "select", id: "bot" }, marked("other", "side"));
+      expect(own.shownChatHeldUnread(marked("bot", "side"))).toBe(false);
+      // Once the window shows its chat, a conversation opened there is opened as anywhere: a bot chosen in the palette
+      // on its held thread, for instance.
+      (await import("@/lib/chat-popout")).ownChatWaitEnded();
+      expect(own.openedBySelect("main")).toBe("main");
+      own.holdMarkedUnread({ type: "select", id: "bot" }, marked("other", "main"));
+      expect(own.shownChatHeldUnread(marked("bot", "main"))).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("keeps a bot announced without its conversations unread when a thread beside it is read", async () => {

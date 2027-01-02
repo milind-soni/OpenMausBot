@@ -14,6 +14,7 @@ import { recordEvents } from "../testing/events.ts";
 import { createAcpDriver } from "./acp/core.ts";
 import {
   ANTIGRAVITY_CONFIG_MAX_BYTES,
+  ANTIGRAVITY_DAEMON_INFO_MAX_BYTES,
   ANTIGRAVITY_LOG_MAX_BYTES,
   ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS,
   ANTIGRAVITY_MCP_STEADY_POLL_DELAY_MS,
@@ -25,6 +26,7 @@ import {
   onChildProcessEnded,
   prepareAntigravityLogFile,
   prepareAntigravityMcpLogArgs,
+  readAntigravityDaemonCsrfToken,
   readAntigravityProfileMcpNames,
   removeConfinedAntigravityLogFile,
   waitForAntigravityProfileMcpServers,
@@ -74,10 +76,59 @@ function logLineForPort(port: number, crlf = false): string {
 
 const DIR_LINK_TYPE = process.platform === "win32" ? "junction" : "dir";
 
+// Windows without Developer Mode rejects file symlinks with EPERM/EACCES while directory junctions work.
+function tryFileSymlinkSync(target: string, linkPath: string): boolean {
+  try {
+    symlinkSync(target, linkPath, "file");
+    return true;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (process.platform === "win32" && (code === "EPERM" || code === "EACCES")) return false;
+    throw error;
+  }
+}
+
+const realNow = Date.now.bind(Date);
+const realSetTimeout = globalThis.setTimeout.bind(globalThis);
+
+async function waitForScheduledTimeout(
+  spy: { mock: { calls: ReadonlyArray<readonly unknown[]> } },
+  expectedMs: number,
+  fromIndex = 0,
+  timeoutMs = 5_000,
+): Promise<number> {
+  const deadline = realNow() + timeoutMs;
+  for (let spins = 0; ; spins += 1) {
+    for (let index = fromIndex; index < spy.mock.calls.length; index += 1) {
+      if (spy.mock.calls[index]?.[1] === expectedMs) return index + 1;
+    }
+    if (realNow() >= deadline) {
+      throw new Error(`Expected setTimeout(..., ${expectedMs}) to be scheduled`);
+    }
+    if (spins < 20) {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    } else {
+      await new Promise<void>((resolve) => realSetTimeout(resolve, 1));
+    }
+  }
+}
+
 async function createConfinedLogPath(profile: string): Promise<string> {
   const logFile = await prepareAntigravityLogFile(profile);
   if (!logFile) throw new Error("Expected confined Antigravity log path");
   return logFile;
+}
+
+function writeDaemonCsrfFile(
+  profile: string,
+  port: number,
+  payload: Record<string, unknown> | string,
+): string {
+  const daemonDir = join(profile, "antigravity-acp", "daemon");
+  mkdirSync(daemonDir, { recursive: true });
+  const file = join(daemonDir, `cli_${port}.json`);
+  writeFileSync(file, typeof payload === "string" ? payload : JSON.stringify(payload));
+  return file;
 }
 
 afterEach(async () => {
@@ -231,19 +282,110 @@ describe("antigravityMcpPollDelayMs", () => {
   });
 });
 
+describe("readAntigravityDaemonCsrfToken", () => {
+  it("reads a valid csrfToken or csrf_token from the confined daemon file", async () => {
+    const profile = tempDir();
+    writeDaemonCsrfFile(profile, 43210, {
+      pid: 1234,
+      httpsPort: 0,
+      httpPort: 43210,
+      lsVersion: "1.6.7",
+      csrfToken: "csrf-token-123",
+    });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43210)).resolves.toEqual({
+      status: "ok",
+      token: "csrf-token-123",
+    });
+
+    writeDaemonCsrfFile(profile, 43211, { csrf_token: "snake-token-456" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43211)).resolves.toEqual({
+      status: "ok",
+      token: "snake-token-456",
+    });
+  });
+
+  it("returns missing when the profile, daemon directory, or port file does not exist", async () => {
+    const profile = tempDir();
+    await expect(readAntigravityDaemonCsrfToken(join(profile, "nope"), 43210)).resolves.toEqual({ status: "missing" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43210)).resolves.toEqual({ status: "missing" });
+    mkdirSync(join(profile, "antigravity-acp", "daemon"), { recursive: true });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43210)).resolves.toEqual({ status: "missing" });
+  });
+
+  it("rejects symlinked app-data directories, symlinked daemon directories, and symlinked token files", async () => {
+    const outside = tempDir();
+    const outsideFile = join(outside, "cli_43210.json");
+    writeFileSync(outsideFile, JSON.stringify({ httpPort: 43210, csrfToken: "outside-secret" }));
+
+    const linkedAppDataProfile = tempDir();
+    const outsideAppData = join(outside, "app-data");
+    mkdirSync(join(outsideAppData, "daemon"), { recursive: true });
+    writeFileSync(join(outsideAppData, "daemon", "cli_43210.json"), JSON.stringify({ csrfToken: "outside-secret" }));
+    symlinkSync(outsideAppData, join(linkedAppDataProfile, "antigravity-acp"), DIR_LINK_TYPE);
+    await expect(readAntigravityDaemonCsrfToken(linkedAppDataProfile, 43210)).resolves.toEqual({ status: "invalid" });
+
+    const linkedDaemonDirProfile = tempDir();
+    mkdirSync(join(linkedDaemonDirProfile, "antigravity-acp"), { recursive: true });
+    symlinkSync(outside, join(linkedDaemonDirProfile, "antigravity-acp", "daemon"), DIR_LINK_TYPE);
+    await expect(readAntigravityDaemonCsrfToken(linkedDaemonDirProfile, 43210)).resolves.toEqual({ status: "invalid" });
+
+    const linkedFileProfile = tempDir();
+    mkdirSync(join(linkedFileProfile, "antigravity-acp", "daemon"), { recursive: true });
+    if (tryFileSymlinkSync(outsideFile, join(linkedFileProfile, "antigravity-acp", "daemon", "cli_43210.json"))) {
+      await expect(readAntigravityDaemonCsrfToken(linkedFileProfile, 43210)).resolves.toEqual({ status: "invalid" });
+    }
+  });
+
+  it("distinguishes incomplete JSON from invalid ports, non-object JSON, mismatched httpPort, bad tokens, oversize files, and FIFOs", async () => {
+    const profile = tempDir();
+    await expect(readAntigravityDaemonCsrfToken(profile, 0)).resolves.toEqual({ status: "invalid" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 65_536)).resolves.toEqual({ status: "invalid" });
+    await expect(readAntigravityDaemonCsrfToken(profile, Number.NaN)).resolves.toEqual({ status: "invalid" });
+
+    writeDaemonCsrfFile(profile, 43210, { httpPort: 9999, csrfToken: "valid-token" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43210)).resolves.toEqual({ status: "invalid" });
+
+    writeDaemonCsrfFile(profile, 43211, "{broken");
+    await expect(readAntigravityDaemonCsrfToken(profile, 43211)).resolves.toEqual({ status: "incomplete" });
+
+    writeDaemonCsrfFile(profile, 43216, "");
+    await expect(readAntigravityDaemonCsrfToken(profile, 43216)).resolves.toEqual({ status: "incomplete" });
+
+    writeDaemonCsrfFile(profile, 43217, "[]");
+    await expect(readAntigravityDaemonCsrfToken(profile, 43217)).resolves.toEqual({ status: "invalid" });
+
+    writeDaemonCsrfFile(profile, 43212, { csrfToken: "" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43212)).resolves.toEqual({ status: "invalid" });
+
+    writeDaemonCsrfFile(profile, 43213, { csrfToken: "bad\r\ntoken" });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43213)).resolves.toEqual({ status: "invalid" });
+
+    writeDaemonCsrfFile(profile, 43214, { csrfToken: "valid", pad: "x".repeat(ANTIGRAVITY_DAEMON_INFO_MAX_BYTES) });
+    await expect(readAntigravityDaemonCsrfToken(profile, 43214)).resolves.toEqual({ status: "invalid" });
+
+    if (process.platform !== "win32") {
+      const fifoPath = join(profile, "antigravity-acp", "daemon", "cli_43215.json");
+      execFileSync("mkfifo", [fifoPath]);
+      await expect(readAntigravityDaemonCsrfToken(profile, 43215)).resolves.toEqual({ status: "invalid" });
+    }
+  });
+});
+
 describe("waitForAntigravityProfileMcpServers", () => {
-  it("returns immediately without reading logs or polling when no profile MCP servers exist", async () => {
+  it("returns no_servers immediately without reading logs or polling when no profile MCP servers exist", async () => {
     const profile = tempDir();
     const fetchSpy = vi.fn<typeof fetch>();
-    await waitForAntigravityProfileMcpServers({
-      profileDirectory: profile,
-      logFile: join(profile, "missing.log"),
-      fetchImpl: fetchSpy,
-    });
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: join(profile, "missing.log"),
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "no_servers" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("polls GetMcpServerStates until all expected profile and plugin servers reach terminal states", async () => {
+  it("sends x-codeium-csrf-token and polls GetMcpServerStates until all expected profile and plugin servers settle", async () => {
     const profile = tempDir();
     mkdirSync(join(profile, "config", "plugins", "plug"), { recursive: true });
     writeFileSync(
@@ -256,14 +398,25 @@ describe("waitForAntigravityProfileMcpServers", () => {
       JSON.stringify({ mcpServers: { three: { command: "x" } } }),
     );
 
-    const seen: Array<{ method?: string; url?: string; connectVersion?: string; contentType?: string; body: string }> = [];
+    const expectedToken = "csrf-valid-token";
+    const seen: Array<{
+      method?: string;
+      url?: string;
+      connectVersion?: string;
+      contentType?: string;
+      csrfToken?: string;
+      body: string;
+    }> = [];
     let poll = 0;
     const server = await startServer((req, body) => {
+      const csrfHeader = req.headers["x-codeium-csrf-token"];
+      if (csrfHeader !== expectedToken) return { status: 401, body: "unauthorized" };
       seen.push({
         method: req.method,
         url: req.url,
         connectVersion: String(req.headers["connect-protocol-version"] ?? ""),
         contentType: String(req.headers["content-type"] ?? ""),
+        csrfToken: String(csrfHeader),
         body,
       });
       poll += 1;
@@ -290,34 +443,420 @@ describe("waitForAntigravityProfileMcpServers", () => {
       };
     });
 
+    writeDaemonCsrfFile(profile, server.port, { httpPort: server.port, csrfToken: expectedToken });
     const logFile = await createConfinedLogPath(profile);
-    setTimeout(() => writeFileSync(logFile, logLineForPort(server.port)), 35);
+    writeFileSync(logFile, logLineForPort(server.port));
 
-    await waitForAntigravityProfileMcpServers({
+    const outcome = await waitForAntigravityProfileMcpServers({
       profileDirectory: profile,
       logFile,
       timeoutMs: 3_000,
     });
 
+    expect(outcome).toEqual({ status: "ready", settledServers: ["one", "two", "plug_three"] });
     expect(seen).toHaveLength(3);
     expect(seen[0]).toEqual({
       method: "POST",
       url: "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
       connectVersion: "1",
       contentType: "application/json",
+      csrfToken: expectedToken,
       body: "{}",
     });
   });
 
-  it("fails open immediately on HTTP non-2xx, invalid JSON, malformed payload, or connection refused", async () => {
+  it("retries post-401 daemon CSRF discovery across missing reads and succeeds once the file appears", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+
+    const expectedToken = "late-csrf-token";
+    const receivedHeaders: Array<string | undefined> = [];
+    const fetchSpy = vi.fn<typeof fetch>(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const token = headers.get("x-codeium-csrf-token") ?? undefined;
+      receivedHeaders.push(token);
+      if (token !== expectedToken) {
+        return {
+          ok: false,
+          status: 401,
+          body: { cancel: vi.fn().mockResolvedValue(undefined) } as unknown as ReadableStream<Uint8Array>,
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_READY" }],
+        }),
+      } as Response;
+    });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const outcomePromise = waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      });
+
+      // Attempt 0 of post-401 discovery reads missing and schedules the first early backoff delay (25ms).
+      const afterFirstDelay = await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      expect(receivedHeaders).toEqual([undefined]);
+
+      // Advance past the 25ms tick; attempt 1 reads missing again and schedules the second delay (50ms).
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[1]!, afterFirstDelay);
+      expect(receivedHeaders).toEqual([undefined]);
+
+      // Write the confined daemon file before the 50ms retry fires; attempt 2 discovers it and retries with CSRF.
+      writeDaemonCsrfFile(profile, 43210, { httpPort: 43210, csrfToken: expectedToken });
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[1]!);
+
+      await expect(outcomePromise).resolves.toEqual({ status: "ready", settledServers: ["slow"] });
+      expect(receivedHeaders).toEqual([undefined, expectedToken]);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries post-401 daemon CSRF discovery when the file starts empty or truncated and succeeds once completed", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+    writeDaemonCsrfFile(profile, 43210, "");
+
+    const expectedToken = "completed-csrf-token";
+    const receivedHeaders: Array<string | undefined> = [];
+    const fetchSpy = vi.fn<typeof fetch>(async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      const token = headers.get("x-codeium-csrf-token") ?? undefined;
+      receivedHeaders.push(token);
+      if (token !== expectedToken) {
+        return {
+          ok: false,
+          status: 401,
+          body: { cancel: vi.fn().mockResolvedValue(undefined) } as unknown as ReadableStream<Uint8Array>,
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_READY" }],
+        }),
+      } as Response;
+    });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const outcomePromise = waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      });
+
+      const afterFirstDelay = await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      expect(receivedHeaders).toEqual([undefined]);
+
+      writeDaemonCsrfFile(profile, 43210, '{"httpPort":43210,"csrfToken":"');
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[1]!, afterFirstDelay);
+      expect(receivedHeaders).toEqual([undefined]);
+
+      writeDaemonCsrfFile(profile, 43210, { httpPort: 43210, csrfToken: expectedToken });
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[1]!);
+
+      await expect(outcomePromise).resolves.toEqual({ status: "ready", settledServers: ["slow"] });
+      expect(receivedHeaders).toEqual([undefined, expectedToken]);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports unauthenticated invalid when an incomplete CSRF file never finishes before discovery retries exhaust", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+    writeDaemonCsrfFile(profile, 43210, "{broken");
+
+    const fetchSpy = vi.fn<typeof fetch>(async () => ({
+      ok: false,
+      status: 401,
+      body: { cancel: vi.fn().mockResolvedValue(undefined) } as unknown as ReadableStream<Uint8Array>,
+    }) as Response);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const outcomePromise = waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      });
+
+      let seen = 0;
+      for (const delay of ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS) {
+        seen = await waitForScheduledTimeout(setTimeoutSpy, delay, seen);
+        await vi.advanceTimersByTimeAsync(delay);
+      }
+
+      await expect(outcomePromise).resolves.toEqual({
+        status: "unauthenticated",
+        httpStatus: 401,
+        tokenState: "invalid",
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns timeout when the deadline expires mid-way through post-401 daemon CSRF discovery", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+
+    const fetchSpy = vi.fn<typeof fetch>(async () => ({
+      ok: false,
+      status: 401,
+      body: { cancel: vi.fn().mockResolvedValue(undefined) } as unknown as ReadableStream<Uint8Array>,
+    }) as Response);
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const setTimeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const outcomePromise = waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 60,
+        fetchImpl: fetchSpy,
+      });
+
+      const afterFirstDelay = await waitForScheduledTimeout(setTimeoutSpy, ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      await vi.advanceTimersByTimeAsync(ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!);
+      await waitForScheduledTimeout(setTimeoutSpy, 35, afterFirstDelay);
+      await vi.advanceTimersByTimeAsync(35);
+
+      await expect(outcomePromise).resolves.toEqual({ status: "timeout" });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns aborted or timeout rather than ready when an HTTP response resolves after abort or deadline", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(43210));
+
+    const abortController = new AbortController();
+    const abortingFetch = vi.fn<typeof fetch>(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        abortController.abort();
+        return { states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_READY" }] };
+      },
+    }) as Response);
+
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        signal: abortController.signal,
+        fetchImpl: abortingFetch,
+      }),
+    ).resolves.toEqual({ status: "aborted" });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const lateResolvingFetch = vi.fn<typeof fetch>(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_READY" }],
+          }),
+        } as Response;
+      });
+
+      await expect(
+        waitForAntigravityProfileMcpServers({
+          profileDirectory: profile,
+          logFile,
+          timeoutMs: 50,
+          fetchImpl: lateResolvingFetch,
+        }),
+      ).resolves.toEqual({ status: "timeout" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns unauthenticated when the CSRF token is missing or rejected with HTTP 401", async () => {
     const profile = tempDir();
     mkdirSync(join(profile, "config"), { recursive: true });
     writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
 
-    for (const reply of [
-      { status: 500, body: "boom" },
-      { status: 200, body: "{bad-json" },
-      { status: 200, body: JSON.stringify({ states: "not-an-array" }) },
+    const expectedToken = "expected-secret";
+    let calls = 0;
+    const server = await startServer((req) => {
+      calls += 1;
+      if (req.headers["x-codeium-csrf-token"] !== expectedToken) {
+        return { status: 401, body: "unauthorized" };
+      }
+      return { body: JSON.stringify({ states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_READY" }] }) };
+    });
+
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(server.port));
+
+    // Wrong token fails immediately on the first 401.
+    writeDaemonCsrfFile(profile, server.port, { httpPort: server.port, csrfToken: "wrong-token" });
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: 2_000 }),
+    ).resolves.toEqual({ status: "unauthenticated", httpStatus: 401, tokenState: "rejected" });
+    expect(calls).toBe(1);
+
+    // Absent token file against a CSRF-enforcing server returns unauthenticated (missing) without spamming HTTP 401s.
+    const missingProfile = tempDir();
+    mkdirSync(join(missingProfile, "config"), { recursive: true });
+    writeFileSync(join(missingProfile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const missingLog = await createConfinedLogPath(missingProfile);
+    writeFileSync(missingLog, logLineForPort(server.port));
+
+    calls = 0;
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: missingProfile, logFile: missingLog, timeoutMs: 2_000 }),
+    ).resolves.toEqual({ status: "unauthenticated", httpStatus: 401, tokenState: "missing" });
+    expect(calls).toBe(1);
+  });
+
+  it("still succeeds on older builds that accept GetMcpServerStates without a CSRF token file", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { legacy: { command: "x" } } }));
+
+    let sawCsrfHeader: string | string[] | undefined = "unset";
+    const server = await startServer((req) => {
+      sawCsrfHeader = req.headers["x-codeium-csrf-token"];
+      return {
+        body: JSON.stringify({
+          states: [{ spec: { serverName: "legacy" }, status: "MCP_SERVER_STATUS_READY" }],
+        }),
+      };
+    });
+
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(server.port));
+
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: 2_000 }),
+    ).resolves.toEqual({ status: "ready", settledServers: ["legacy"] });
+    expect(sawCsrfHeader).toBeUndefined();
+  });
+
+  it("rejects symlinked daemon directories and symlinked CSRF token files outside profileDirectory", async () => {
+    const outside = tempDir();
+    const secretToken = "escaped-outside-secret";
+    const seenTokens: Array<string | string[] | undefined> = [];
+    const server = await startServer((req) => {
+      seenTokens.push(req.headers["x-codeium-csrf-token"]);
+      if (req.headers["x-codeium-csrf-token"] !== secretToken) {
+        return { status: 401, body: "unauthorized" };
+      }
+      return { body: JSON.stringify({ states: [{ spec: { serverName: "s" }, status: "MCP_SERVER_STATUS_READY" }] }) };
+    });
+
+    const outsideTokenFile = join(outside, `cli_${server.port}.json`);
+    writeFileSync(outsideTokenFile, JSON.stringify({ httpPort: server.port, csrfToken: secretToken }));
+
+    // Case 1: symlinked cli_<port>.json inside a real daemon directory (skipped on Windows without Developer Mode).
+    const fileLinkProfile = tempDir();
+    mkdirSync(join(fileLinkProfile, "config"), { recursive: true });
+    writeFileSync(join(fileLinkProfile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { s: { command: "x" } } }));
+    const fileLinkLog = await createConfinedLogPath(fileLinkProfile);
+    writeFileSync(fileLinkLog, logLineForPort(server.port));
+    mkdirSync(join(fileLinkProfile, "antigravity-acp", "daemon"), { recursive: true });
+    const fileLinkCreated = tryFileSymlinkSync(
+      outsideTokenFile,
+      join(fileLinkProfile, "antigravity-acp", "daemon", `cli_${server.port}.json`),
+    );
+    if (fileLinkCreated) {
+      await expect(
+        waitForAntigravityProfileMcpServers({ profileDirectory: fileLinkProfile, logFile: fileLinkLog, timeoutMs: 2_000 }),
+      ).resolves.toEqual({ status: "unauthenticated", httpStatus: 401, tokenState: "invalid" });
+    }
+
+    // Case 2: symlinked daemon directory (junction on Windows) pointing outside profileDirectory.
+    const dirLinkProfile = tempDir();
+    mkdirSync(join(dirLinkProfile, "config"), { recursive: true });
+    writeFileSync(join(dirLinkProfile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { s: { command: "x" } } }));
+    const dirLinkLog = await createConfinedLogPath(dirLinkProfile);
+    writeFileSync(dirLinkLog, logLineForPort(server.port));
+    symlinkSync(outside, join(dirLinkProfile, "antigravity-acp", "daemon"), DIR_LINK_TYPE);
+
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: dirLinkProfile, logFile: dirLinkLog, timeoutMs: 2_000 }),
+    ).resolves.toEqual({ status: "unauthenticated", httpStatus: 401, tokenState: "invalid" });
+
+    expect(seenTokens).toEqual(fileLinkCreated ? [undefined, undefined] : [undefined]);
+  });
+
+  it("does not fabricate readiness when GetMcpServerStates returns an empty object with valid CSRF", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+
+    const expectedToken = "empty-body-csrf";
+    let calls = 0;
+    const server = await startServer((req) => {
+      calls += 1;
+      if (req.headers["x-codeium-csrf-token"] !== expectedToken) return { status: 401 };
+      return { status: 200, body: "{}" };
+    });
+
+    writeDaemonCsrfFile(profile, server.port, { httpPort: server.port, csrfToken: expectedToken });
+    const logFile = await createConfinedLogPath(profile);
+    writeFileSync(logFile, logLineForPort(server.port));
+
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: 90 }),
+    ).resolves.toEqual({ status: "timeout" });
+    expect(calls).toBeGreaterThanOrEqual(1);
+  });
+
+  it("fails open immediately with typed unavailable outcomes on HTTP non-2xx, invalid JSON, malformed payload, or connection refused", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+
+    for (const { reply, expected } of [
+      { reply: { status: 500, body: "boom" }, expected: { status: "unavailable", reason: "http_error", httpStatus: 500 } },
+      { reply: { status: 200, body: "{bad-json" }, expected: { status: "unavailable", reason: "invalid_response" } },
+      { reply: { status: 200, body: JSON.stringify({ states: "not-an-array" }) }, expected: { status: "unavailable", reason: "invalid_response" } },
     ]) {
       let calls = 0;
       const server = await startServer(() => {
@@ -326,7 +865,9 @@ describe("waitForAntigravityProfileMcpServers", () => {
       });
       const logFile = await createConfinedLogPath(profile);
       writeFileSync(logFile, logLineForPort(server.port));
-      await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: 2_000 });
+      await expect(
+        waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: 2_000 }),
+      ).resolves.toEqual(expected);
       expect(calls).toBe(1);
       await server.close();
     }
@@ -337,7 +878,9 @@ describe("waitForAntigravityProfileMcpServers", () => {
     const closedLog = await createConfinedLogPath(profile);
     writeFileSync(closedLog, logLineForPort(closedPort));
     const startedAt = Date.now();
-    await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: closedLog, timeoutMs: 2_000 });
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: closedLog, timeoutMs: 2_000 }),
+    ).resolves.toEqual({ status: "unavailable", reason: "network_error" });
     expect(Date.now() - startedAt).toBeLessThan(1_000);
   });
 
@@ -355,21 +898,71 @@ describe("waitForAntigravityProfileMcpServers", () => {
       body: { cancel } as unknown as ReadableStream<Uint8Array>,
     } as Response);
 
-    await waitForAntigravityProfileMcpServers({
-      profileDirectory: profile,
-      logFile,
-      timeoutMs: 2_000,
-      fetchImpl: fetchSpy,
-    });
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "unavailable", reason: "http_error", httpStatus: 503 });
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
-  it("fails open on missing log file, timeout, or caller abort", async () => {
+  it("reports a log discovery deadline even if the timer fires before the wall clock catches up", async () => {
     const profile = tempDir();
     mkdirSync(join(profile, "config"), { recursive: true });
     writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    const fetchImpl = vi.fn<typeof fetch>();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const budget = 80;
+      const delay = ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!;
+      const outcome = waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: budget, fetchImpl });
+      const next = await waitForScheduledTimeout(timers, delay);
+      vi.advanceTimersByTime(delay);
+      await Promise.resolve();
+      const deadline = timers.mock.calls[next];
+      expect(deadline?.[1]).toBe(budget - delay);
+      vi.advanceTimersByTime(budget - delay - 1);
+      (deadline![0] as () => void)();
+      await expect(outcome).resolves.toEqual({ status: "timeout" });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      timers.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("returns typed timeout and aborted outcomes on missing log file, hanging server, zero budget, or caller abort", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    const fetchSpy = vi.fn<typeof fetch>();
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: await createConfinedLogPath(profile),
+        signal: preAborted.signal,
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "aborted" });
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: await createConfinedLogPath(profile),
+        timeoutMs: 0,
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "timeout" });
+    expect(fetchSpy).not.toHaveBeenCalled();
 
     await expect(
       waitForAntigravityProfileMcpServers({
@@ -377,32 +970,36 @@ describe("waitForAntigravityProfileMcpServers", () => {
         logFile: await createConfinedLogPath(profile),
         timeoutMs: 80,
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toEqual({ status: "timeout" });
 
     const hanging = await startServer(() => ({ hang: true }));
     const hangLog = await createConfinedLogPath(profile);
     writeFileSync(hangLog, logLineForPort(hanging.port));
     const hangStart = Date.now();
-    await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: hangLog, timeoutMs: 120 });
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: hangLog, timeoutMs: 120 }),
+    ).resolves.toEqual({ status: "timeout" });
     expect(Date.now() - hangStart).toBeLessThan(1_000);
 
     let polls = 0;
     const abortController = new AbortController();
     const pending = await startServer(() => {
       polls += 1;
-      if (polls === 1) setTimeout(() => abortController.abort(), 15);
+      if (polls === 1) abortController.abort();
       return { body: JSON.stringify({ states: [{ spec: { serverName: "slow" }, status: "MCP_SERVER_STATUS_PENDING" }] }) };
     });
     const pendingLog = await createConfinedLogPath(profile);
     writeFileSync(pendingLog, logLineForPort(pending.port));
     const abortStart = Date.now();
-    await waitForAntigravityProfileMcpServers({
-      profileDirectory: profile,
-      logFile: pendingLog,
-      timeoutMs: 5_000,
-      signal: abortController.signal,
-    });
-    expect(polls).toBeGreaterThanOrEqual(1);
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: pendingLog,
+        timeoutMs: 5_000,
+        signal: abortController.signal,
+      }),
+    ).resolves.toEqual({ status: "aborted" });
+    expect(polls).toBe(1);
     expect(Date.now() - abortStart).toBeLessThan(1_000);
   });
 
@@ -424,12 +1021,14 @@ describe("waitForAntigravityProfileMcpServers", () => {
     await expect(confineAntigravityLogFile(profile, viaLink)).resolves.toBeNull();
 
     const fetchSpy = vi.fn<typeof fetch>();
-    await waitForAntigravityProfileMcpServers({
-      profileDirectory: profile,
-      logFile: viaLink,
-      timeoutMs: 2_000,
-      fetchImpl: fetchSpy,
-    });
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: viaLink,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "unavailable", reason: "port_unavailable" });
     expect(fetchSpy).not.toHaveBeenCalled();
 
     await expect(removeConfinedAntigravityLogFile(profile, viaLink)).resolves.toBe(false);
@@ -456,12 +1055,14 @@ describe("waitForAntigravityProfileMcpServers", () => {
     symlinkSync(outsideLog, linkedLog, "file");
 
     const fetchSpy = vi.fn<typeof fetch>();
-    await waitForAntigravityProfileMcpServers({
-      profileDirectory: profile,
-      logFile: linkedLog,
-      timeoutMs: 2_000,
-      fetchImpl: fetchSpy,
-    });
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: linkedLog,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "unavailable", reason: "port_unavailable" });
     expect(fetchSpy).not.toHaveBeenCalled();
 
     await expect(removeConfinedAntigravityLogFile(profile, linkedLog)).resolves.toBe(false);
@@ -486,12 +1087,14 @@ describe("waitForAntigravityProfileMcpServers", () => {
     const fetchSpy = vi.fn<typeof fetch>();
     for (const candidate of [outsideLog, wrongName, traversalSameDir, traversalEscape, "relative.log"]) {
       await expect(confineAntigravityLogFile(profile, candidate)).resolves.toBeNull();
-      await waitForAntigravityProfileMcpServers({
-        profileDirectory: profile,
-        logFile: candidate,
-        timeoutMs: 2_000,
-        fetchImpl: fetchSpy,
-      });
+      await expect(
+        waitForAntigravityProfileMcpServers({
+          profileDirectory: profile,
+          logFile: candidate,
+          timeoutMs: 2_000,
+          fetchImpl: fetchSpy,
+        }),
+      ).resolves.toEqual({ status: "unavailable", reason: "port_unavailable" });
       await expect(removeConfinedAntigravityLogFile(profile, candidate)).resolves.toBe(false);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -514,18 +1117,22 @@ describe("waitForAntigravityProfileMcpServers", () => {
 
     const topLog = await createConfinedLogPath(profile);
     writeFileSync(topLog, `${logLineForPort(server.port)}${padding}`);
-    await waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: topLog, timeoutMs: 2_000 });
+    await expect(
+      waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile: topLog, timeoutMs: 2_000 }),
+    ).resolves.toEqual({ status: "ready", settledServers: ["s"] });
     expect(polls).toBe(1);
 
     const tailLog = await createConfinedLogPath(profile);
     writeFileSync(tailLog, `${padding}\n${logLineForPort(server.port)}`);
     const fetchSpy = vi.fn<typeof fetch>();
-    await waitForAntigravityProfileMcpServers({
-      profileDirectory: profile,
-      logFile: tailLog,
-      timeoutMs: 2_000,
-      fetchImpl: fetchSpy,
-    });
+    await expect(
+      waitForAntigravityProfileMcpServers({
+        profileDirectory: profile,
+        logFile: tailLog,
+        timeoutMs: 2_000,
+        fetchImpl: fetchSpy,
+      }),
+    ).resolves.toEqual({ status: "unavailable", reason: "port_unavailable" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

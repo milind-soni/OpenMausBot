@@ -41,6 +41,8 @@ const OWN_PAGES = {
   "chat-bubble.mjs": { "target": 6, "win": 1 },
   // A saved app opened in a window of its own (openmausbot://app/<id>?window=1).
   "local-app-windows.mjs": { "win": 6 },
+  // A chat in a window of its own (openmausbot://thread/…?bot=…): this computer's page without the sidebar.
+  "chat-popout-windows.mjs": { "win": 7 },
   // The lending activity window.
   "lending-activity-window.mjs": { "opened": 2, "win": 1 },
   // Launch timing marks every window as it is made, before a page is placed in it, by the first page it loads; a place

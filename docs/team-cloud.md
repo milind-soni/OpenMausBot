@@ -871,8 +871,10 @@ Team](#just-me-and-team) is the earlier layout.
   row says *Paused*, and a line stands where the composer was, with *Resume* for an Admin ([pausing-bots.md](pausing-bots.md)).
 - **People and group chats.** Find a colleague with *Search* to write to them; only the two of you can read it in the
   app. In a group chat a bot answers when it is called with @, unless an Admin or whoever made the group changes *Who
-  answers*; an *Everyone* made before the layout was on keeps the setting it had. The answer comes under your message,
-  and *Replies* opens beside the chat when you ask for it. A bot that can't answer, because it is paused or its AI
+  answers*; an *Everyone* made before the layout was on keeps the setting it had. Each message
+  written in the box at the bottom (*New post*) is a post of its own, drawn as a card: who wrote it, its title once a
+  person or an AI has named it, its words, the last reply, how many there are, and the bot working on it now. Press the
+  card and the post opens beside the feed, or fills the screen on narrow displays. A bot that can't answer, because it is paused or its AI
   isn't connected, says so in the chat. Every bot everyone can see is in *Everyone*, from when it is shared with them
   until it no longer is, and `@everyone` there speaks to the people: a bot answers to its own name. See [Direct messages
   and group chats](#direct-messages-and-group-chats).

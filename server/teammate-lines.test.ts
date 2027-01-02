@@ -59,7 +59,9 @@ describe("what a conversation shows about a teammate's work", () => {
     expect(settledWaitingChip("Biber", "answer", "allow", "user", "de")).toEqual({ name: "@Biber hat deine Antwort bekommen", ok: true });
     expect(settledWaitingChip("Biber", "approval", "allow", "timeout", "de").name).toBe("Niemand hat die Freigabe von @Biber rechtzeitig erteilt, dieser Schritt lief nicht");
     expect(settledWaitingChip("Biber", "approval", "deny", "user")).toEqual({ name: "@Biber's request was denied", ok: false });
-    expect(queuedBehindPersonText("Biber", "question", "Release", "de")).toBe("Für @Biber hinter deiner Antwort in „Release“ eingereiht");
+    expect(queuedBehindPersonText("Biber", "question", "Release", "de")).toBe("Die neue Aufgabe steht in der Warteschlange. @Biber wartet in „Release“ auf deine Antwort.");
+    expect(queuedBehindPersonText("Biber", "approval", "Release", "de")).toBe("Die neue Aufgabe steht in der Warteschlange. @Biber wartet in „Release“ auf deine Freigabe.");
+    expect(queuedBehindPersonText("Biber", "review", "Release", "de")).toBe("Die neue Aufgabe steht in der Warteschlange. @Biber wartet in „Release“ auf deine Prüfung.");
     expect(recallCrossingLabel("Biber", 1, "de")).toBe("Biber hat 1 Nachricht aus seinem privaten Chat mit dir abgerufen");
     expect(briefCrossingLabel("Biber", 3)).toBe("Biber's recent-work brief covers 3 private chats with you");
   });

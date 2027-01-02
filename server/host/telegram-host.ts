@@ -107,7 +107,7 @@ export function createTelegramHost(deps: MessagingDeps & {
         }
       })?.threadId;
     },
-    async submit(member, route, sendId, input, photo) {
+    async submit(member, route, sendId, input, photo, telegramReplyContext) {
       const { botId, threadId } = route;
       const auth = access(member);
       if (!threadId || (team && !auth) || !allowed(member, route)) throw new TelegramError("unavailable");
@@ -122,7 +122,7 @@ export function createTelegramHost(deps: MessagingDeps & {
           text += '\n\n<attached-image path="' + path.replaceAll("&", "&amp;").replaceAll('"', "&quot;") + '" />';
         }
         await deps.send({ botId, threadId, sendId, text, trigger: auth ? deps.trigger(auth) : { kind: "owner" },
-          sender: auth ? deps.sender(auth) : undefined, admin: auth ? deps.actor(auth).admin : undefined, followUp: "queue", personPresent: true });
+          sender: auth ? deps.sender(auth) : undefined, admin: auth ? deps.actor(auth).admin : undefined, followUp: "queue", personPresent: true, telegramReplyContext });
       } catch (error) {
         if (path) deleteAttachment(path);
         throw error;

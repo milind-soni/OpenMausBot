@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 
 import { redactSecretsInText } from "../../../shared/redact.ts";
 import { RUN_STEP_MARK } from "../../../shared/skill-burger/layers.ts";
+import type { RunLease } from "../run-lease.ts";
 import type { RunEnvelope, StepExecutors } from "../runner.ts";
 import { replayScript, resumeScript, startScript, type JobEnd, type Journal, type ScriptDeps, type ScriptEvents, type ScriptOutcome, type Waiting } from "./run.ts";
 import { journalOf, journalRecord, type ScriptRun, type ScriptRuns } from "./state.ts";
@@ -49,7 +50,12 @@ function rows(turn: ScriptTurn, run: string, name: string): ScriptEvents {
 
 /** What the run did, in order, as the envelope lists steps. */
 function stepsOf(journal: Journal): RunEnvelope["steps"] {
-  return [...journal.entries()].map(([slot, entry]) => ({ id: slot, label: slot.replace(/#\d+$/, ""), state: !("ok" in entry) ? "handed" as const : entry.ok ? "done" as const : "failed" as const }));
+  const steps: RunEnvelope["steps"] = [];
+  for (const [slot, entry] of journal.entries()) {
+    if ("open" in entry) continue;
+    steps.push({ id: slot, label: slot.replace(/#\d+$/, ""), state: "job" in entry ? "handed" : entry.ok ? "done" : "failed" });
+  }
+  return steps;
 }
 
 const ERROR_TYPES: Record<string, NonNullable<RunEnvelope["error"]>["type"]> = { TimeoutExceeded: "timeout", StepFailed: "step_failed" };
@@ -117,85 +123,117 @@ export function createScriptBurgers(runs: ScriptRuns) {
 
   /** Goes on from saved bytes; bytes from another psychoscript build (this server was updated while the run waited) are
    * replayed instead, every step already done answered from the journal. */
-  async function goOn(run: ScriptRun, answers: Record<string, unknown>, deps: ScriptDeps): Promise<ScriptOutcome> {
-    const outcome = await resumeScript(Buffer.from(run.snapshot, "base64"), answers, run.args, deps);
-    return outcome.status === "failed" && outcome.error.kind === "SnapshotError" ? replayScript(run.source, run.args, answers, deps, run.id) : outcome;
+  async function goOn(lease: RunLease<ScriptRun>, answers: Record<string, unknown>, deps: ScriptDeps): Promise<ScriptOutcome> {
+    const run = lease.state;
+    const lost = new AbortController();
+    const active = {
+      ...deps,
+      signal: deps.signal ? AbortSignal.any([deps.signal, lost.signal]) : lost.signal,
+      checkpoint() {
+        try {
+          lease.checkpoint({ ...run, snapshot: "", journal: journalRecord(deps.journal) });
+        } catch (error) {
+          lost.abort(error);
+        }
+      },
+    };
+    if (run.snapshot) {
+      const outcome = await resumeScript(Buffer.from(run.snapshot, "base64"), answers, run.args, active);
+      lost.signal.throwIfAborted();
+      if (outcome.status !== "failed" || outcome.error.kind !== "SnapshotError") return outcome;
+    }
+    const outcome = await replayScript(run.source, run.args, answers, active, run.id);
+    lost.signal.throwIfAborted();
+    return outcome;
   }
 
-  /** The run's answer. A waiting run is saved first (its file is what a resume takes, once), then, while it waits on jobs
-   * alone, they are checked on for up to JOB_CHECK_SECONDS: the run is taken back and goes on as each ends. */
-  async function settle(outcome: ScriptOutcome, base: Omit<ScriptRun, "waiting" | "snapshot" | "journal" | "createdAt">, journal: Journal, turn: ScriptTurn, deps: ScriptDeps, deadline = Date.now() + JOB_CHECK_SECONDS * 1_000): Promise<RunEnvelope> {
-    for (;;) {
-      const envelope = { protocolVersion: 1 as const, run: base.id, steps: stepsOf(journal) };
-      if (outcome.status === "cancelled") return { ...envelope, ok: true, status: "cancelled" };
-      if (outcome.status === "done") return { ...envelope, ok: true, status: "ok", output: outcome.output };
-      if (outcome.status === "failed") return { ...envelope, ok: false, error: { type: ERROR_TYPES[outcome.error.kind] ?? "runtime_error", message: clip(redactSecretsInText(outcome.error.message), ERROR_MAX) } };
-      const saved: ScriptRun = { ...base, waiting: outcome.waiting, journal: journalRecord(journal), snapshot: Buffer.from(outcome.snapshot).toString("base64"), createdAt: Date.now() };
-      runs.save(saved);
-      const handed = (note?: string) => ({ ...envelope, ok: true, status: "needs_input" as const, requiresInput: asked(saved, note) });
-      const left = Math.floor((deadline - Date.now()) / 1_000);
-      if (openAsk(saved.waiting) || left < 1 || turn.signal.aborted) return handed();
-      let checked: Awaited<ReturnType<typeof jobEnds>>;
-      try {
-        checked = await jobEnds(saved.waiting, turn.exec, Math.min(left, JOB_CHECK_SECONDS), turn.signal);
-      } catch {
-        return handed();
+  async function settle(outcome: ScriptOutcome, base: Omit<ScriptRun, "waiting" | "snapshot" | "journal" | "createdAt">,
+    turn: ScriptTurn, deps: ScriptDeps, lease?: RunLease<ScriptRun>, deadline = Date.now() + JOB_CHECK_SECONDS * 1_000): Promise<RunEnvelope> {
+    const envelope = () => ({ protocolVersion: 1 as const, run: base.id, steps: stepsOf(deps.journal) });
+    try {
+      while (outcome.status === "waiting") {
+        const saved: ScriptRun = { ...base, waiting: outcome.waiting, journal: journalRecord(deps.journal), snapshot: Buffer.from(outcome.snapshot).toString("base64"), createdAt: Date.now() };
+        const handed = (note?: string) => ({ ...envelope(), ok: true, status: "needs_input" as const, requiresInput: asked(saved, note) });
+        const left = Math.floor((deadline - Date.now()) / 1_000);
+        if (openAsk(saved.waiting) || left < 1 || turn.signal.aborted) {
+          if (lease) lease.saveNext(saved);
+          else runs.save(saved);
+          return handed();
+        }
+        if (lease) lease.replaceClaimed(saved);
+        else lease = runs.saveClaimed(saved);
+        let checked: Awaited<ReturnType<typeof jobEnds>>;
+        try {
+          checked = await jobEnds(saved.waiting, turn.exec, Math.min(left, JOB_CHECK_SECONDS), turn.signal);
+        } catch {
+          return handed();
+        }
+        if (!Object.keys(checked.ends).length) return handed(checked.note);
+        outcome = await goOn(lease, checked.ends, deps);
       }
-      if (!Object.keys(checked.ends).length) return handed(checked.note);
-      const taken = runs.take(base.id, base.botId);
-      if (!taken) return { ...envelope, ok: false, error: { type: "runtime_error", message: "This run was resumed somewhere else meanwhile." } };
-      outcome = await goOn(taken, checked.ends, deps);
+      if (outcome.status !== "cancelled") lease?.commit();
+      if (outcome.status === "cancelled") return { ...envelope(), ok: true, status: "cancelled" };
+      if (outcome.status === "done") return { ...envelope(), ok: true, status: "ok", output: outcome.output };
+      return { ...envelope(), ok: false, error: { type: ERROR_TYPES[outcome.error.kind] ?? "runtime_error", message: clip(redactSecretsInText(outcome.error.message), ERROR_MAX) } };
+    } finally {
+      lease?.release();
     }
+  }
+
+  async function resumeClaimed(lease: RunLease<ScriptRun>, response: string, turn: ScriptTurn): Promise<RunEnvelope> {
+    const run = lease.state;
+    const base = { id: run.id, name: run.name, botId: run.botId, threadId: turn.threadId, source: run.source, args: run.args };
+    if (!run.waiting.length) {
+      lease.commit();
+      return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: "This run has nothing to resume." } };
+    }
+    const deadline = Date.now() + JOB_CHECK_SECONDS * 1_000;
+    const deps = depsFor(turn, run.id, run.name, journalOf(run.journal));
+    const resume = async (answers: Record<string, unknown>) => settle(await goOn(lease, answers, deps), base, turn, deps, lease, deadline);
+    const handed = (note?: string): RunEnvelope => ({ protocolVersion: 1, ok: true, status: "needs_input", run: run.id, steps: stepsOf(deps.journal), requiresInput: asked(run, note) });
+    if (turn.signal.aborted) return handed();
+    if (!run.snapshot) return resume({});
+    const ask = openAsk(run.waiting);
+    const answers: Record<string, unknown> = {};
+    if (ask) {
+      let value: unknown = parsed(response);
+      if (ask.type === "decide") {
+        const cases = Array.isArray(record(ask.request).cases) ? (record(ask.request).cases as unknown[]).map(String) : [];
+        const chosen = cases.find((one) => one.toLowerCase() === response.trim().replace(/^["']|["']$/g, "").toLowerCase());
+        if (cases.length && !chosen) {
+          return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: `Answer with one of: ${cases.map((one) => JSON.stringify(one)).join(", ")}.`, step: ask.step, resumeToken: run.id } };
+        }
+        value = chosen ?? response.trim();
+      }
+      answers[ask.key] = value;
+      answers[ask.slot] = value;
+    }
+    let checked: Awaited<ReturnType<typeof jobEnds>>;
+    try {
+      checked = await jobEnds(run.waiting, turn.exec, ask ? 0 : JOB_CHECK_SECONDS, turn.signal);
+    } catch {
+      return handed();
+    }
+    if (turn.signal.aborted || (!ask && !Object.keys(checked.ends).length)) return handed(checked.note);
+    return resume({ ...answers, ...checked.ends });
   }
 
   return {
     async start(input: { name: string; source: string; args?: Record<string, unknown> }, turn: ScriptTurn): Promise<RunEnvelope> {
       const id = randomUUID();
       const args = input.args ?? {};
-      const journal: Journal = new Map();
-      const deps = depsFor(turn, id, input.name, journal);
+      const deps = depsFor(turn, id, input.name, new Map());
       const outcome = await startScript(input.source, args, deps, id);
-      return settle(outcome, { id, name: input.name, botId: turn.botId, threadId: turn.threadId, source: input.source, args }, journal, turn, deps);
+      return settle(outcome, { id, name: input.name, botId: turn.botId, threadId: turn.threadId, source: input.source, args }, turn, deps);
     },
 
-    /** Goes on once the bot answered the run's open ask (a decide answer must be one of its cases), or once a job it
-     * waits on has ended. */
-    async resume(run: ScriptRun, response: string, turn: ScriptTurn): Promise<RunEnvelope> {
-      const base = { id: run.id, name: run.name, botId: run.botId, threadId: turn.threadId, source: run.source, args: run.args };
-      if (!run.waiting.length) return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: "This run has nothing to resume." } };
-      // Kept until it goes on: a cancelled turn, or a check the cloud computer doesn't answer, leaves it resumable. Its day
-      // runs from when it last went on, so a job the computer never answers about doesn't keep it forever.
-      runs.save(run);
-      const deadline = Date.now() + JOB_CHECK_SECONDS * 1_000;
-      const handed = (note?: string): RunEnvelope => ({ protocolVersion: 1, ok: true, status: "needs_input", run: run.id, steps: stepsOf(journalOf(run.journal)), requiresInput: asked(run, note) });
-      const ask = openAsk(run.waiting);
-      const answers: Record<string, unknown> = {};
-      if (ask) {
-        let value: unknown = parsed(response);
-        if (ask.type === "decide") {
-          const cases = Array.isArray(record(ask.request).cases) ? (record(ask.request).cases as unknown[]).map(String) : [];
-          const chosen = cases.find((one) => one.toLowerCase() === response.trim().replace(/^["']|["']$/g, "").toLowerCase());
-          if (cases.length && !chosen) {
-            return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: `Answer with one of: ${cases.map((one) => JSON.stringify(one)).join(", ")}.`, step: ask.step, resumeToken: run.id } };
-          }
-          value = chosen ?? response.trim();
-        }
-        answers[ask.key] = value;
-        answers[ask.slot] = value;
-      }
-      let checked: Awaited<ReturnType<typeof jobEnds>> = { ends: {} };
+    async resume(input: ScriptRun | RunLease<ScriptRun>, response: string, turn: ScriptTurn): Promise<RunEnvelope> {
+      const lease = "state" in input ? input : runs.saveClaimed(input);
       try {
-        checked = await jobEnds(run.waiting, turn.exec, ask ? 0 : JOB_CHECK_SECONDS, turn.signal);
-      } catch {
-        // The turn was cancelled while checking: the run stays as it was, its job running on.
+        return await resumeClaimed(lease, response, turn);
+      } finally {
+        lease.release();
       }
-      if (turn.signal.aborted) return handed();
-      if (!ask && !Object.keys(checked.ends).length) return handed(checked.note);
-      const taken = runs.take(run.id, run.botId);
-      if (!taken) return { protocolVersion: 1, ok: false, run: run.id, steps: [], error: { type: "runtime_error", message: "This run was resumed somewhere else meanwhile." } };
-      const journal = journalOf(taken.journal);
-      const deps = depsFor(turn, run.id, run.name, journal);
-      return settle(await goOn(taken, { ...answers, ...checked.ends }, deps), base, journal, turn, deps, deadline);
     },
   };
 }

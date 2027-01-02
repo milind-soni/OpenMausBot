@@ -10,7 +10,7 @@ import { GROUP_GOAL_WAIT_MAX_MS, parseGroupGoalDecision, runGoalRun, type GoalRu
 import { OUTSIDE, workOrigin, type WorkOrigin } from "../peer-provenance.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { GoalCards, LiveGoalRun } from "./goal-cards.ts";
-import type { GoalTurns } from "./goal-turns.ts";
+import { goalLeadReplyText, type GoalTurns } from "./goal-turns.ts";
 
 export interface OneOnOneGoalDeps {
   store: Pick<Store, "appendMessage" | "bot" | "onChange" | "taskByThread" | "titleTaskFromFirstMessage">;
@@ -72,7 +72,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
       if (goal && live.get(threadId) === goal && !goal.run.finished && goal.run.runId === node.goalRunId &&
           goal.botId === node.botId && goal.rootId === node.id && result.ok && !result.stalled &&
           turn.turnId && turn.turnId === result.turnId && !turn.discard) {
-        goal.resumed = { execution: node.executions, replyText: turn.assistantItems.join("\n") };
+        goal.resumed = { execution: node.executions, replyText: goalLeadReplyText(turn, node.botId) };
       }
       return result;
     } finally {
@@ -181,7 +181,7 @@ export function createOneOnOneGoals(deps: OneOnOneGoalDeps) {
           return { ran: false, replyText: "", outcome };
         }
         outcome = result.stalled ? "stalled" : result.ok ? "settled" : "provider_failed";
-        let replyText = result.ok ? lead.assistantItems.join("\n") : "";
+        let replyText = result.ok ? goalLeadReplyText(lead, bot.id) : "";
         const decision = parseGroupGoalDecision(replyText).decision;
         if (outcome === "settled" && goal.rootId && (!decision || decision.status === "continue")) {
           const free = await waitUntilFree(goal, bot, threadId, GROUP_GOAL_WAIT_MAX_MS, goal.rootId);

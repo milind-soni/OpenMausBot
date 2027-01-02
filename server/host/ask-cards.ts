@@ -295,7 +295,8 @@ export function createAskCards(deps: AskCardsDeps) {
     message.card?.requestId?.startsWith(OPEN_QUESTION) === true && answerableInWords(message.card));
 
   /** The person's own words answered the teammate parked in this conversation: its card says what they answered. */
-  function answeredInWords(threadId: string, text: string): void {
+  function answeredInWords(threadId: string, text: string, messageId?: string): void {
+    if (messageId) store.patchMessage(threadId, messageId, { answersRequest: true });
     const asked = openQuestionIn(threadId);
     if (asked?.card) store.patchMessage(threadId, asked.id, { card: { ...asked.card, answered: "answer", answeredText: text } });
   }
@@ -393,7 +394,7 @@ export function createAskCards(deps: AskCardsDeps) {
       // In the bot's own chat the line was never meant only for the card: one that could not answer it is sent as usual.
       return ownChat ? null : { status: answered.status, error: answered.error };
     }
-    const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId: asked.id,
+    const posted = store.appendMessage(threadId, { role: "user", kind: "text", text, replyToId: asked.id, answersRequest: true,
       ...(line.sendId ? { sendId: line.sendId } : {}), ...(line.sender ? { sender: line.sender } : {}) });
     return { status: 202, message: posted };
   }

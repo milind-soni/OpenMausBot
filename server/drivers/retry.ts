@@ -274,7 +274,7 @@ export function computeBackoff(attempt: number, random: () => number = Math.rand
   return Math.round(base - jitter + random() * jitter * 2);
 }
 
-/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds a turn's waiting to two minutes. */
+/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds the waiting for one model request, and so for each step of a turn, to two minutes. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
 /** The wait a 429 or 503 asks for: `retry-after-ms` (OpenAI and Azure OpenAI send it) before RFC 9110 `Retry-After`,
