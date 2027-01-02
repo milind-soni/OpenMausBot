@@ -37,6 +37,7 @@ import { librarySnapshotItems } from "./workspace-skills-library.ts";
 import {
   listRelativeFiles,
   readFolderFilesFromDisk,
+  readScannedSkillFile,
   scanComputerLocations,
   scanSkillDirectory,
   type ScannedDiskSkill,
@@ -606,19 +607,18 @@ export function readSkillItemFile(
     const disk = linked.diskById.get(id);
     if (!disk) return null;
     if (rel === "SKILL.md" && !disk.files.includes("SKILL.md") && disk.files.length === 1) {
-      const text = readFileNoFollow(disk.file, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8");
-      if (text === undefined) return null;
+      const text = readScannedSkillFile(disk.folder, disk.files[0]!, SKILL_FOLDER_LIMITS.fileBytes);
+      if (text === null) return null;
       return buildScriptSkillMd(disk.name, [{ path: disk.files[0]!, text }]);
     }
-    const full = join(disk.folder, rel);
-    return readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8") ?? null;
+    if (!disk.files.includes(rel)) return null;
+    return readScannedSkillFile(disk.folder, rel, SKILL_FOLDER_LIMITS.fileBytes);
   }
   if (id.startsWith("computer:")) {
     const computer = scanComputerLocations(options);
     const item = computer.skills.find((skill) => skill.id === id);
-    if (!item?.diskPath) return null;
-    const full = join(item.diskPath, rel);
-    return readFileNoFollow(full, SKILL_FOLDER_LIMITS.fileBytes)?.toString("utf8") ?? null;
+    if (!item?.diskPath || !item.files.includes(rel)) return null;
+    return readScannedSkillFile(item.diskPath, rel, SKILL_FOLDER_LIMITS.fileBytes);
   }
   return null;
 }

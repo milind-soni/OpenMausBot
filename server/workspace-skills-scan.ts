@@ -1,6 +1,6 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 import { DESCRIPTION_MAX, isSkillName, readSkillFrontmatter, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
 import type { ComputerSkillLocation, SkillSourceKind, WorkspaceSkillItem } from "../shared/workspace-skills.ts";
@@ -8,7 +8,31 @@ import { readFileNoFollow } from "./imported-skills.ts";
 import { setupPaths, secretName } from "./setup-import.ts";
 import { SKILL_FOLDER_LIMITS, type SkillFolderFile } from "./skill-folder.ts";
 import { scanSkillText } from "./skills.ts";
+import { directoryEntryState } from "./skill-storage.ts";
 import { extractScriptDescription, SCRIPT_FILE_RE, slugifySkillName } from "./workspace-skills-archive.ts";
+
+/** Reads a file of a scanned folder (a linked or computer skill) without following a link on the way: every folder
+ * between the folder and the file must be a real folder, the file a regular file, and its real path inside the folder. */
+export function readScannedSkillFile(folder: string, rel: string, maxBytes: number): string | null {
+  let realRoot: string;
+  try { realRoot = realpathSync(folder); } catch { return null; }
+  const parts = rel.split("/");
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    if (directoryEntryState(join(folder, ...parts.slice(0, depth))) !== "directory") return null;
+  }
+  const full = join(folder, ...parts);
+  try {
+    const info = lstatSync(full);
+    if (!info.isFile() || info.isSymbolicLink() || info.size > maxBytes) return null;
+  } catch {
+    return null;
+  }
+  let real: string;
+  try { real = realpathSync(full); } catch { return null; }
+  const inside = relative(realRoot, real);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) return null;
+  return readFileNoFollow(full, maxBytes)?.toString("utf8") ?? null;
+}
 
 export interface ScannedDiskSkill {
   name: string;
@@ -88,6 +112,12 @@ export function scanSkillDirectory(
 
   const inspectSkillFolder = (folder: string, fallbackName: string) => {
     const file = join(folder, "SKILL.md");
+    try {
+      const info = lstatSync(file);
+      if (!info.isFile() || info.isSymbolicLink()) return false;
+    } catch {
+      return false;
+    }
     const bytes = readFileNoFollow(file, SKILL_FILE_MAX_BYTES);
     if (!bytes) return false;
     const text = bytes.toString("utf8");
@@ -122,7 +152,9 @@ export function scanSkillDirectory(
       if (entry.startsWith(".") || entry === "node_modules" || entry === "__pycache__") continue;
       const full = join(dir, entry);
       let info;
-      try { info = statSync(full); } catch { continue; }
+      try { info = lstatSync(full); } catch { continue; }
+      // A linked folder or file named inside the skills folder could point anywhere on the computer: never a skill.
+      if (info.isSymbolicLink()) continue;
       if (info.isDirectory()) {
         if (!inspectSkillFolder(full, entry) && depth < maxDepth) walk(full, depth + 1);
       } else if (options.allowBareScripts && depth === 1 && info.isFile() && SCRIPT_FILE_RE.test(entry)) {
