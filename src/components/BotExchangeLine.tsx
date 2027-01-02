@@ -69,6 +69,13 @@ export function BotExchangeLine() {
       >
         <div
           data-bot-exchange-track
+          onWheel={(event) => {
+            const row = event.currentTarget;
+            if (event.ctrlKey || event.deltaX || row.scrollWidth <= row.clientWidth) return;
+            const before = row.scrollLeft;
+            row.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? row.clientWidth : 1);
+            if (row.scrollLeft !== before) event.stopPropagation();
+          }}
           className={cn(
             "pointer-events-auto flex min-w-0 items-center gap-2",
             expanded && collapsible
@@ -133,9 +140,8 @@ export function BotExchangeLine() {
               </button>
             );
           })}
-          {expanded && toggleButton}
         </div>
-        {!expanded && toggleButton}
+        {toggleButton}
       </div>
     </div>
   );

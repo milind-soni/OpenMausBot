@@ -138,7 +138,7 @@ export const TeamFeedRow = memoInLocale(function TeamFeedRow({ row, bots, viewer
   const menu = [
     { key: "reply", icon: <Reply {...ICON} />, label: t("chat.reply"), onSelect: show },
     ...(words && !row.unsaid ? [{ key: "copy", icon: <Copy {...ICON} />, label: t("chat.copyMessage"), onSelect: () => copyText(words) }] : []),
-    ...(answer?.text && !live && !answer.quiet ? [{ key: "copy-reply", icon: <Copy {...ICON} />, label: t("room.feed.copyReply"), onSelect: () => copyText(answer.text) }] : []),
+    ...(answer?.text && !live && !answer.cut && !answer.quiet ? [{ key: "copy-reply", icon: <Copy {...ICON} />, label: t("room.feed.copyReply"), onSelect: () => copyText(answer.text) }] : []),
     ...(row.mark === "unread" ? [] : [{ key: "unread", icon: <BellDot {...ICON} />, label: t("sidebar.bot.simple.markUnread"), onSelect: () => actions.onMarkUnread(row.threadId) }]),
     ...((mine || mayDelete) && !row.working ? [{ key: "delete", icon: <Trash2 {...ICON} />, label: t("common.delete"), onSelect: () => actions.onDelete({ threadId: row.threadId }) }] : []),
   ];

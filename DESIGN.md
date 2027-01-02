@@ -54,6 +54,7 @@ where they belong instead of adding new places.
   in the header. A status mark on the row it belongs to is fine.
 - **Settings for one bot live in its bot panel.** App-wide settings live in
   Settings. Don't add a second home for the same setting.
+- **Shared defaults.** Voice playback and Auto routing apply across bots. Keep their defaults in Voice and AI Settings. Saving additional private chats to an existing external memory account requires separate consent in External memory and starts off.
 - **No new settings.** No new global settings, toggles or hidden flags. Make
   the behaviour automatic with a good default. An optional field on something
   the person sets up is fine. One exception: **Settings → Features**, a short

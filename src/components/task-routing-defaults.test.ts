@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { applyTaskRoutingDefaultAfterSave, applyTaskRoutingDefaultToBots, createTaskRoutingDefaultsSaver, followPatchForDefaultChange } from "./task-routing-defaults";
+import { applyTaskRoutingDefaultAfterSave, applyTaskRoutingDefaultToBots, createTaskRoutingDefaultsSaver, saveRoutingField, followPatchForDefaultChange } from "./task-routing-defaults";
 
 const haiku = { instanceId: "claude", model: "claude-haiku-4-5" };
 const bots = [
@@ -62,4 +62,18 @@ describe("apply app routing defaults to existing bots", () => {
     await applyTaskRoutingDefaultAfterSave(failed({ enabled: true }), bots, { auto: true }, true, skipped);
     expect(skipped).not.toHaveBeenCalled();
   });
+});
+
+it("rebases concurrent changes to different defaults across page remounts", async () => {
+  const store = {};
+  const write = vi.fn(async () => {});
+  const first = saveRoutingField(store, {}, { enabled: true }, { auto: true }, write);
+  const second = saveRoutingField(store, {}, { free: haiku }, { tier: "free" }, write);
+  await Promise.all([first, second]);
+  expect(write).toHaveBeenLastCalledWith({ enabled: true, free: haiku });
+  const failed = saveRoutingField(store, {}, { enabled: true }, { auto: true }, async () => { throw new Error("offline"); });
+  const fresh = saveRoutingField(store, {}, { daily: haiku }, { tier: "daily" }, write);
+  await expect(failed).rejects.toThrow("offline");
+  await fresh;
+  expect(write).toHaveBeenLastCalledWith({ daily: haiku });
 });

@@ -1142,7 +1142,6 @@ function reduceApp(state: AppState, action: Action): AppState {
         activeLeafId: switchedThread ? null : b.activeLeafId,
         ...(switchedThread ? { pinnedMessageId: action.bot.pinnedMessageId } : {}),
         awaitingThreadSnapshot: switchedThread || b.awaitingThreadSnapshot,
-        // Complete frames omit cleared optional fields; copy them so the spread cannot keep stale values.
         browserProfile: action.bot.browserProfile,
         computer: action.bot.computer,
         toolScope: action.bot.toolScope,

@@ -874,7 +874,7 @@ Team](#just-me-and-team) is the earlier layout.
   answers*; an *Everyone* made before the layout was on keeps the setting it had. Each message
   written in the box at the bottom (*New post*) is a post of its own, drawn as a card: who wrote it, its title once a
   person or an AI has named it, its words, the last reply, how many there are, and the bot working on it now. Press the
-  card and the post opens beside the feed, where people and bots go on. A bot that can't answer, because it is paused or its AI
+  card and the post opens beside the feed, or fills the screen on narrow displays. A bot that can't answer, because it is paused or its AI
   isn't connected, says so in the chat. Every bot everyone can see is in *Everyone*, from when it is shared with them
   until it no longer is, and `@everyone` there speaks to the people: a bot answers to its own name. See [Direct messages
   and group chats](#direct-messages-and-group-chats).

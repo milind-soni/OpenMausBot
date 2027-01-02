@@ -107,7 +107,7 @@ answer with the synthetic Claude CLI's fixed words, so this shows the screens, n
    and *Add* on Marta's Apps page follow. Olive keeps all three.
 7. **People.** Marta finds Rui with *Search* and writes to him. He gets a row with a blue dot, and it moves up. In a
    group chat each message is a card with its writer, and a bot stays quiet until somebody calls it with @. While it
-   works the card says so, and its answer stands in the card. A press on the card opens the post at the right; a press on
+   works the card says so, and its answer stands in the card. A press opens the post beside the feed or, at 390 px, in its place. A press on
    a link in it opens only the link.
 8. **Work.** As Marta give Rui work. A card waits in his MausBot's chat. *Accept* opens the field to hand it in, and
    the work stays under *Waiting for you* until he does.

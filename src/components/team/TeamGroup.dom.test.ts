@@ -210,7 +210,7 @@ describe("a group's feed", () => {
   it("asks for a post, and says how a bot is asked where one must be called", async () => {
     const box = () => q<HTMLTextAreaElement>("[data-room-feed-composer] textarea")!;
     await feed([summary("a")]);
-    expect([box().placeholder, box().getAttribute("aria-label")]).toEqual(["New post · @ to ask a bot", "New post"]);
+    expect([box().placeholder, box().getAttribute("aria-label")]).toEqual(["New post · @ to ask a bot", "New post · @ to ask a bot"]);
     await feed([summary("a")], { defaultResponder: { kind: "everyone" } });
     expect(box().placeholder).toBe("New post");
     await feed([summary("a")], { memberIds: [] });

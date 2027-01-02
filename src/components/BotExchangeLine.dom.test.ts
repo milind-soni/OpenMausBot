@@ -235,6 +235,8 @@ describe("the bot exchange line", () => {
     expect(visibleIds()).toEqual(["s5", "s1", "s2"]);
 
     const toggle = () => host.querySelector<HTMLButtonElement>("[data-bot-exchange-toggle]")!;
+    const originalToggle = toggle();
+    originalToggle.focus();
     expect(toggle().textContent).toBe("+2 more");
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
     expect(track.contains(toggle())).toBe(false);
@@ -244,7 +246,8 @@ describe("the bot exchange line", () => {
     expect(toggle().textContent).toBe("Show less");
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     expect(track.className).toContain("flex-wrap");
-    expect(track.contains(toggle())).toBe(true);
+    expect(toggle()).toBe(originalToggle);
+    expect(document.activeElement).toBe(originalToggle);
 
     flushSync(() => toggle().click());
     expect(visibleIds()).toEqual(["s5", "s1", "s2"]);

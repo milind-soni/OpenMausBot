@@ -101,7 +101,7 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
   const close = () => {
     if (feedRoomId) rememberRoomThread(viewer, feedRoomId, null);
     dispatch({ type: "closeForkPanel" });
-    if (replies) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-feed-thread="${CSS.escape(panel.threadId)}"] [data-feed-replies]`)?.focus());
+    if (replies) restoreFeedFocus(panel.threadId);
   };
   const roomThread = beside && !fork && Boolean(group);
   const inPlace = full && roomThread;
@@ -186,4 +186,23 @@ export function ForkPanel({ full = false }: { full?: boolean }) {
       {topicsOpen && group && <RoomTopicsDrawer group={group} work={works} selected={panel.threadId} trigger={topicsRef} onPick={pickTopic} onClose={closeTopics} />}
     </aside>
   );
+}
+
+function restoreFeedFocus(threadId: string) {
+  const selector = `[data-feed-thread="${CSS.escape(threadId)}"] [data-feed-replies]`;
+  requestAnimationFrame(() => {
+    const initial = document.activeElement;
+    if (initial !== document.body && !initial?.closest("[data-room-feed-composer]")) return;
+    const observer = new MutationObserver(restore);
+    const timeout = setTimeout(() => observer.disconnect(), 3000);
+    function restore() {
+      const target = document.querySelector<HTMLElement>(selector);
+      if (!target && document.activeElement === initial) return;
+      observer.disconnect();
+      clearTimeout(timeout);
+      if (document.activeElement === initial) target?.focus();
+    }
+    observer.observe(document.body, { subtree: true, childList: true });
+    restore();
+  });
 }

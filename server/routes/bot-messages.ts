@@ -622,7 +622,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       // already when asked, or by a Start fresh, rewind or summary that lands while it counts.
       const stale = () => engineSessionOutdated(store, bot.id, bot.threadId);
       const breakdown = stale() ? null : await registry.get(bot.modelSelection.instanceId)?.adapter
-        .contextBreakdown?.(bot.threadId, { signal: AbortSignal.timeout(CONTEXT_BREAKDOWN_WAIT_MS) }) ?? null;
+        .contextBreakdown?.(bot.threadId, { model: bot.modelSelection.model, signal: AbortSignal.timeout(CONTEXT_BREAKDOWN_WAIT_MS) }) ?? null;
       return json(res, 200, { threadId: bot.threadId, breakdown: stale() ? null : breakdown });
     }
 
