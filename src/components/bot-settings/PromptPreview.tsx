@@ -7,6 +7,7 @@ export interface PromptPreviewData {
   sections: Array<{ id: string; label: string; text: string; bytes: number }>;
   totalBytes: number;
   approxTokens: number;
+  delivery?: "system" | "user";
   note: string;
 }
 
@@ -36,6 +37,12 @@ export function PromptPreview({
         </span>
         <ChevronDown size={16} className={cn("shrink-0 text-ink-secondary transition-transform", open && "rotate-180")} />
       </button>
+
+      {data?.delivery && (
+        <div className="mt-1 text-[12px] text-ink-secondary">
+          {t(data.delivery === "user" ? "botOverview.promptDeliveryUser" : "botOverview.promptDeliverySystem")}
+        </div>
+      )}
 
       {open && !data && error && (
         <div className="mt-3 text-[13px] text-ink-secondary">{t("botOverview.promptError")}</div>

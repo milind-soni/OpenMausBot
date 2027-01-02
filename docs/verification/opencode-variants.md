@@ -76,6 +76,33 @@ This proves the catalog and the turn transport against OpenCode's own Copilot
 code and a simulated API. It does not prove which efforts a real Copilot
 account lists for each model; OpenCode reads those from Copilot's `/models`.
 
+## OpenCode standing instructions at system priority
+
+OpenCode 2.3.2 and later accept a configured OpenCode plugin whose
+`session.context` hook appends a system part to the model request. This
+optional test runs the real OpenMausBot server against an explicitly supplied
+OpenCode 2.3.2+ binary and an owned loopback chat-completions endpoint:
+
+```sh
+OMB_OPENCODE2_E2E_CLI=/absolute/path/to/opencode pnpm exec vitest run server/opencode-system-prompt.e2e.test.ts
+```
+
+The test sets a bot's working folder to a disposable Git project with its own
+`AGENTS.md`, sends a turn, then restarts OpenMausBot with a changed SOUL on
+the same conversation. It also sends a further turn after a live SOUL edit
+without a restart. The captured model requests must carry the bot's persona
+and current standing instructions in the system message, keep them out of
+user text, preserve OpenCode's own tool guidance and project rules, and still
+offer OpenCode's native file and shell tools. The conversation history must
+survive the restart and show the changed SOUL at system priority. The prompt
+preview API must also report system-priority delivery. Evidence is written
+beside the server log as `*.opencode-system-prompt.json`; it keeps markers,
+tool names and role/priority booleans rather than full prompts.
+
+This proves the OpenMausBot → ACP → OpenCode → provider system part with the
+supplied binary. It does not prove MCP tool execution or an interactive
+approval card; existing ACP driver tests cover those paths.
+
 ## An unavailable engine returns without variant support
 
 ```sh

@@ -15,6 +15,7 @@ import { applyStandaloneSpawnEnv } from "../../engine-install.ts";
 import { OPENCODE_STANDALONE } from "./opencode-release.ts";
 import { openCodeBackgroundWork } from "./opencode-background.ts";
 import { createAcpDriver, type AccountErrorCode, type AcpConfig, type AcpSupport } from "./core.ts";
+import { attachOpenCodeSystemPlugin, openCodeSystemSessionHooks } from "./opencode-system.ts";
 import { offeredModels } from "./config-options.ts";
 import { SESSION_STEERING, type AcpRequestSteer } from "./steer.ts";
 import { disableOpenCodeAutomations, disableOpenCodeSubagents, parseJsonc } from "./opencode-config.ts";
@@ -775,6 +776,7 @@ const support = (
       standalone: OPENCODE_STANDALONE,
     },
     spawnArgs: () => ["acp"],
+    ...openCodeSystemSessionHooks(),
     statusLog: { path: openCodeLogPath, parse: parseOpenCodeLogLine, shared: true },
     // A folder outside git files its session under OpenCode's global project, which every non-git folder of the person's
     // shares: a connection check or memory upkeep would show up in their history there.
@@ -812,11 +814,12 @@ const support = (
       // folders the app places bots' skills in.
       env.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT = "1";
     },
-    resolveCommand: async (env, config) => {
+    resolveCommand: async (env, config, _instanceId, turn) => {
       const version = await cachedOpenCodeVersion(config.cli, env, preparedContexts.get(env)?.allowEnv ?? []);
       if (isOpenCodeV2OrNewer(version)) disableOpenCodeAutomations(env);
       if (openCodeSubagentsRunInBackground(version)) disableOpenCodeSubagents(env);
-      return { command: config.cli };
+      const systemDir = attachOpenCodeSystemPlugin(env, version, turn);
+      return systemDir ? { command: config.cli, ro: [systemDir] } : { command: config.cli };
     },
     modelCatalogContext: (env) => preparedContexts.get(env)!.context,
     spawnFingerprint: (env, config) => openCodeSpawnFingerprint(env, config.cli),

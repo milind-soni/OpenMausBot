@@ -5,10 +5,14 @@ import type { AcpDriverHooks } from "./driver-hooks.ts";
 
 type SystemHooks = Pick<AcpDriverHooks, "sessionSystemPrompt">;
 
+export function heldSystemText(turn: SendTurnInput): string {
+  return promptHalves(turn).stable !== null ? (keyedStable(turn) ?? "") : (turn.system ?? "");
+}
+
 /** The system prompt the session holds, or undefined when the prompt text carries it. */
 export function sessionSystem(support: SystemHooks, init: unknown, instanceId: string, turn: SendTurnInput): string | undefined {
   if (!support.sessionSystemPrompt?.(init, instanceId)) return undefined;
-  return promptHalves(turn).stable !== null ? (keyedStable(turn) ?? "") : (turn.system ?? "");
+  return heldSystemText(turn);
 }
 
 /** What a live session must match for a turn to reuse it: a session holding another system prompt is loaded again. */
