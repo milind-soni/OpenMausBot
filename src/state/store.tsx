@@ -302,7 +302,7 @@ export interface Bot extends DefaultBotFields, Pick<WireBot, "asOf" | "mascotFac
   busy?: boolean;
   activity?: "working" | "waiting-on-you" | "idle" | "no-signal" | "dead" | "parked.computer";
   turnStartedAt?: number | null;
-  modelSelection: ModelSelection; imageModelSelection?: ModelSelection; taskRouting?: boolean; taskRoutingTiers?: import("../../shared/model-routing").TaskRoutingTiers;
+  modelSelection: ModelSelection; imageModelSelection?: ModelSelection; taskRouting?: boolean; taskRoutingTiers?: import("../../shared/model-routing").TaskRoutingTiers; taskRoutingVersion?: number;
   computer?: "cloud" | "vm" | "local" | "browser" | "off";
   cloudBackend?: CloudBackend;
   autoStartVps?: boolean;
@@ -1133,7 +1133,7 @@ function reduceApp(state: AppState, action: Action): AppState {
       if ((switchedThread || (before.awaitingThreadSnapshot && action.bot.threadId === before.threadId)) &&
           Array.isArray(action.bot.messages)) {
         // The slim deletion broadcast can beat the full snapshot; later duplicate snapshots must not overwrite newer messages. Neither leaves a blank new chat.
-        return { ...reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel, starters: action.bot.starters, pinnedMessageId: action.bot.pinnedMessageId } }), newChat: switching.newChat };
+        return { ...reducer(switching, { type: "taskSwitched", bot: { ...before, ...action.bot, computer: action.bot.computer, section: action.bot.section, toolScope: action.bot.toolScope, managedSections: action.bot.managedSections, messages: action.bot.messages, browserProfile: action.bot.browserProfile, vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, newThreadModel: action.bot.newThreadModel, starters: action.bot.starters, pinnedMessageId: action.bot.pinnedMessageId, taskRouting: action.bot.taskRouting, taskRoutingTiers: action.bot.taskRoutingTiers } }), newChat: switching.newChat };
       }
       const patched = updateBot(switching, action.bot.id, (b) => ({
         ...b,
@@ -1147,7 +1147,7 @@ function reduceApp(state: AppState, action: Action): AppState {
         computer: action.bot.computer,
         toolScope: action.bot.toolScope,
         section: action.bot.section, managedSections: action.bot.managedSections,
-        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel, starters: action.bot.starters,
+        vpsAlias: action.bot.vpsAlias, phoneApps: action.bot.phoneApps, onlyPeopleAdded: action.bot.onlyPeopleAdded, departmentShared: action.bot.departmentShared, departmentPlusPeople: action.bot.departmentPlusPeople, accessAsked: action.bot.accessAsked, liveVoice: action.bot.liveVoice, liveOverride: action.bot.liveOverride, newThreadModel: action.bot.newThreadModel, starters: action.bot.starters, taskRouting: action.bot.taskRouting, taskRoutingTiers: action.bot.taskRoutingTiers,
         ...(action.bot.tasks ? { tasks: mergeTaskStamps(b.tasks, action.bot.tasks), threadCounts: action.bot.threadCounts } : { tasks: b.tasks }),
         // Old approvals must never be sent to the replacement thread while its transcript loads.
         messages: switchedThread ? [] : b.messages,
@@ -1526,14 +1526,14 @@ function reduceApp(state: AppState, action: Action): AppState {
         acknowledgeLocalAuto: _localAck,
         applyToAllThreads: _allThreads,
         keepThreadModels: _keepThreadModels, threadId: _threadId, mainThreadChoice,
-        computer, imageModelSelection,
+        computer, imageModelSelection, taskRouting,
         connectorTools,
         connectorScopes, phoneApps, liveOverride,
         defaultBot,
         ...rest
       } = action.patch;
       const next = action.patch.chiefOfStaff ? { ...animated, bots: withOneChief(animated.bots, { ...target, ...rest, id: action.botId }) } : animated;
-      const botPatch: Partial<Bot> = { ...rest, ...(imageModelSelection !== undefined && { imageModelSelection: imageModelSelection ?? undefined }), ...(phoneApps !== undefined && { phoneApps: phoneApps ?? undefined }), ...(liveOverride !== undefined && { liveOverride: liveOverride ?? undefined }), ...(typeof mainThreadChoice === "string" && { mainThreadId: mainThreadChoice }) };
+      const botPatch: Partial<Bot> = { ...rest, ...(imageModelSelection !== undefined && { imageModelSelection: imageModelSelection ?? undefined }), ...(phoneApps !== undefined && { phoneApps: phoneApps ?? undefined }), ...(liveOverride !== undefined && { liveOverride: liveOverride ?? undefined }), ...(taskRouting !== undefined && { taskRouting: taskRouting ?? undefined }), ...(typeof mainThreadChoice === "string" && { mainThreadId: mainThreadChoice }) };
       if (computer === null) botPatch.computer = undefined;
       else if (computer !== undefined) botPatch.computer = computer;
       if (defaultBot === null) botPatch.defaultBot = undefined;
