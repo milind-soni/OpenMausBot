@@ -10,13 +10,13 @@ export interface EngineCapabilities {
 }
 
 // transcript: the engine sends the thread as SendTurnInput.transcript messages, so the turn text must not replay it inline too.
-type EngineRow = Pick<EngineCapabilities, "resume"> & { transcript?: true };
+type EngineRow = Pick<EngineCapabilities, "resume"> & { transcript?: true; readOnlyFollowup?: true };
 
 const CHAT_ROW: EngineRow = { resume: false, transcript: true };
 
 const ENGINES: Readonly<Record<string, EngineRow>> = {
   claudeAgent: { resume: true },
-  codex: { resume: true },
+  codex: { resume: true, readOnlyFollowup: true },
   piAgent: { resume: true },
   ompAgent: { resume: true },
   mistralVibeAgent: { resume: true },
@@ -55,6 +55,9 @@ export function replaysTranscriptNatively(driverKind: string | undefined): boole
 }
 
 export const ENGINE_KINDS: readonly string[] = Object.keys(ENGINES);
+export function supportsReadOnlyFollowup(driverKind: string | undefined): boolean {
+  return driverKind !== undefined && Object.hasOwn(ENGINES, driverKind) && ENGINES[driverKind]!.readOnlyFollowup === true;
+}
 
 export function engineCapabilities(driverKind: string | undefined): EngineCapabilities {
   const row = driverKind !== undefined && Object.hasOwn(ENGINES, driverKind) ? ENGINES[driverKind] : undefined;

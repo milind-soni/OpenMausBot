@@ -373,7 +373,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
       turn = perTurnCustomMcp(turn);
-      let autoAcceptPermissions = approvalMode === "full";
+      let autoAcceptPermissions = !turn.readOnlyFollowup && approvalMode === "full";
       const chatgptTurn = ownLogin &&
         decodeCodexSelection(turn.model || models.default).modelProvider === OFFICIAL_CODEX_PROVIDER;
       const route: CodexRoute = plan ? "plan" : chatgptTurn ? "own" : "other";
@@ -413,7 +413,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
-          ...turnConfigArgs];
+          ...turnConfigArgs, ...(turn.readOnlyFollowup ? ["-c", 'web_search="disabled"', "-c", "features.view_image=false"] : [])];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
         if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
@@ -504,10 +504,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             ...server, default_tools_approval_mode: selectedApprovals.get(name) ?? "prompt",
           }]),
         ) } };
-
+        if (turn.readOnlyFollowup) await warm.close(threadId, "read-only continuation");
         const commandCwd = permissionLaunchCwd(turn.cwd ?? homedir());
         // A plan login reaches its process through this turn's token or bridge, which end with the turn.
-        const contract = plan ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
+        const contract = plan || turn.readOnlyFollowup ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
           login: await codexOwnLoginNow(config.cli, ownLogin, env), thread: { model: turn.model ?? null, approvalMode, ...threadConfig } });
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
         const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot();
@@ -1196,12 +1196,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (reused && reused.carried.legacySkills !== legacySkills) return relaunch("", "Codex skills changed", "rpc_error", true);
         const promptSplit = stableInstructions !== null;
         // Omitting these on a resumed thread would keep the previous named mode.
-        let approvalParams: CodexApprovalParams = approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
+        let approvalParams: CodexApprovalParams = turn.readOnlyFollowup ? customApprovalParams({ sandbox_mode: "read-only", approval_policy: "never" })
+          : approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
         // Validate effectiveConfig upfront so invalid native rules fail before thread creation/reuse.
         instructionsFor(approvalParams);
-        // `never` means no escalation requests. Only Full may synthesize approvals.
-        autoAcceptPermissions = approvalMode === "full";
+        autoAcceptPermissions = !turn.readOnlyFollowup && approvalMode === "full";
         const selection = codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, turn.model);
         const cursor = !droppedSession && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
         let startedModel: string | null = null; const coldEphemeral = !reused && cursor !== null && turn.ephemeral === true && Boolean(turn.recoveryText?.trim());

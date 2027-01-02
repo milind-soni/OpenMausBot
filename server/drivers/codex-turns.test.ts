@@ -1000,6 +1000,18 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     },
   );
 
+  it.each([false, true])("keeps a full-access bot's followup read-only (resumed=%s)", async resumed => {
+    await fx.create({ mode: "resume" });
+    const dump = join(fx.scratch, "followup.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await fx.instance.adapter.sendTurn({ threadId: "followup", text: "check", approvalMode: "full", readOnlyFollowup: true,
+      ...(resumed ? { resumeCursor: "codex-thread-1" } : {}) });
+    await fx.recorder.until(event => event.type === "turn.completed");
+    const calls = JSON.parse(readFileSync(dump, "utf8")).calls as Array<{ method: string; params: unknown }>;
+    expect(calls.find(call => call.method === (resumed ? "thread/resume" : "thread/start"))?.params).toMatchObject({ sandbox: "read-only", approvalPolicy: "never" });
+    expect(calls.find(call => call.method === "turn/start")?.params).toMatchObject({ sandboxPolicy: { type: "readOnly" }, approvalPolicy: "never" });
+  });
+
   it.each([false, true])("preserves the complete resolved sandbox (resumed=%s)", async (resumed) => {
     await fx.create({ mode: "resume" });
     const dump = join(fx.scratch, "resolved-sandbox.json");
