@@ -2,6 +2,7 @@ import type { ModelCatalog, ModelSelection } from "./contracts.ts";
 import { isConversational, type ReplyStyle } from "../shared/reply-style.ts";
 import { offeredEffortLevels, type EffortLevel } from "../shared/wire.ts";
 import { assertModelVariantSupported } from "./member-turn.ts";
+import { hasCjkAction, isCjkAck, isCjkContinue, weightedLength } from "./turn-words.ts";
 
 export type TurnTier = "simple" | "complex";
 
@@ -25,12 +26,12 @@ export function classifyTurn(signals: TurnSignals): TurnTier {
   const text = signals.text.trim();
   if (!text) return "complex";
   if (signals.attachments > 0) return "complex";
-  if (text.length > SIMPLE_CHARS || text.split("\n").length > SIMPLE_LINES) return "complex";
+  if (weightedLength(text) > SIMPLE_CHARS || text.split("\n").length > SIMPLE_LINES) return "complex";
   if (CODE.test(text)) return "complex";
-  if (ACTION.test(text)) return "complex";
-  if (CONTINUE.test(text)) return "complex";
-  if (signals.priorTurnUsedTools && !ACK.test(text)) return "complex";
-  if ((text.match(/\?/g) ?? []).length > 2) return "complex";
+  if (ACTION.test(text) || hasCjkAction(text)) return "complex";
+  if (CONTINUE.test(text) || isCjkContinue(text)) return "complex";
+  if (signals.priorTurnUsedTools && !ACK.test(text) && !isCjkAck(text)) return "complex";
+  if ((text.match(/[?？]/g) ?? []).length > 2) return "complex";
   return "simple";
 }
 

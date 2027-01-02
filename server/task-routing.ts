@@ -3,10 +3,10 @@ import type { EffortLevel, ModelSelection } from "../shared/wire.ts";
 import { TurnUsageLimitRefusedError, type ModelCatalog } from "./contracts.ts";
 import { USAGE_LIMIT } from "./drivers/retry.ts";
 import { classifyTurn, type TurnSignals } from "./turn-route.ts";
+import { isDeepAsk, weightedLength } from "./turn-words.ts";
 
 export const TASK_ROUTE_MIN_PROBABILITY = 0.6;
 const LONG_SHARE = 0.6;
-const DEEP_ASK = /\b(debug|research|security|migrat|architect|prove|audit|root.?cause|refactor)\b/i;
 const LIMIT_TEXT = /(?:http\s*429|\b429\b\s*(?:too many requests|rate.?limit)|rate.?limit\s*(?:exceeded|reached)|quota\s*(?:exceeded|exhausted)|resource.?exhausted|too many requests)/i;
 
 export interface TierSlot {
@@ -34,8 +34,8 @@ export interface ChooseTierResult {
 }
 
 export function heuristicWork(signals: TurnSignals, previousFailed = false): TaskWorkTier {
-  if (previousFailed || DEEP_ASK.test(signals.text) || signals.text.length > 800) return "deep";
-  if (signals.attachments > 0) return signals.text.length > 280 ? "deep" : "balanced";
+  if (previousFailed || isDeepAsk(signals.text) || weightedLength(signals.text) > 800) return "deep";
+  if (signals.attachments > 0) return weightedLength(signals.text) > 280 ? "deep" : "balanced";
   if (classifyTurn(signals) === "simple") return "light";
   return "balanced";
 }
