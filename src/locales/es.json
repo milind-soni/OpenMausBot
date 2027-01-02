@@ -7492,7 +7492,6 @@
   "serverError.group.savingCredential": "Este chat de grupo está guardando una credencial de forma segura. Inténtalo de nuevo en un momento.",
   "chat.notice.approve": "Aprobar: {what}",
   "together.openThereAt": "Abrir en la página de {place}",
-  "together.inPlace.filesAt": "Para enviar archivos a un bot de {place}, ábrelo en la página de {place}: su menú ⋯ en la lista.",
   "together.mark.workingOn": "Trabajando ahora en {place}",
   "together.mark.offline": "No se puede acceder a {place} ahora mismo. {name} seguirá cuando vuelva.",
   "template.publish": "Publicar",

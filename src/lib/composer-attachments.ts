@@ -3,6 +3,7 @@ import { randomUuid } from "./random-uuid.ts";
 import { escapeAttribute } from "../../shared/escape-attribute.ts";
 import { closeUnfinishedCodeFence } from "../../shared/markdown-code-fence.ts";
 import { FILE_MAX_BYTES } from "../../shared/upload-limits.ts";
+import { placeFilePrefix, placeKeyOfFile, placeUploadPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { serverFetch } from "./relay-server.ts";
 import { withUploadDeadline } from "./upload-deadline.ts";
 export { dataContextFor, type DataContext, type DataViewContext } from "../../shared/data-context.ts";
@@ -441,26 +442,19 @@ export function optimisticImageAttachment(file: File): ImageAttachment | null {
   };
 }
 
-export async function imageAttachmentFromFile(
-  file: File,
-  optimistic?: Pick<ImageAttachment, "id" | "previewUrl">,
-): Promise<ImageAttachment | null> {
+/** `place`: keeps the picture at another place, named under `placeFilePrefix`. */
+export async function imageAttachmentFromFile(file: File, optimistic?: Pick<ImageAttachment, "id" | "previewUrl">, place?: PlaceKey): Promise<ImageAttachment | null> {
   if (!isImageFile(file)) return null;
   if (file.size > IMAGE_MAX_BYTES) throw new AttachError(file.name, IMAGE_MAX_BYTES);
   const bytes = new Uint8Array(await file.arrayBuffer());
   const uploadId = newUploadId();
   const saved = await withUploadDeadline(file.size, (signal) => uploadWithRetry<{ path: string; mime: string; bytes: number }>(
-    `/api/attachments?uploadId=${encodeURIComponent(uploadId)}`,
-    {
-      method: "POST",
-      headers: { "content-type": file.type },
-      body: bytes,
-      signal,
-    },
+    `${place ? placeUploadPath(place, "attachments") : "/api/attachments"}?uploadId=${encodeURIComponent(uploadId)}`,
+    { method: "POST", headers: { "content-type": file.type }, body: bytes, signal },
   ));
   const mime = file.type.split(";", 1)[0]!.trim().toLowerCase();
   if (saved?.mime !== mime || saved.bytes !== file.size || typeof saved.path !== "string" ||
-      attachmentBasename(saved.path) !== `${uploadId}${IMAGE_EXTENSION_BY_MIME[mime]}`) {
+    attachmentBasename(saved.path) !== `${place ? placeFilePrefix(place) : ""}${uploadId}${IMAGE_EXTENSION_BY_MIME[mime]}`) {
     throw new Error("upload returned invalid image metadata");
   }
   return {
@@ -474,9 +468,8 @@ export async function imageAttachmentFromFile(
   };
 }
 
-/** Copied into the private store so the companion route never sees an arbitrary Finder path.
- * `anyType` sends a file of any other type, which the server keeps as a plain download. */
-export async function fileAttachmentFromFile(file: File, anyType = false): Promise<FileAttachment | null> {
+/** Copied into the private store (or `place`'s store when opened in place); `anyType` keeps any other type as a plain download. */
+export async function fileAttachmentFromFile(file: File, anyType = false, place?: PlaceKey): Promise<FileAttachment | null> {
   const declared = file.type.split(";", 1)[0]!.trim().toLowerCase();
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const video = ACCEPTED_VIDEO_MIMES.has(declared) ? declared : VIDEO_MIMES_BY_EXTENSION[extension];
@@ -490,7 +483,7 @@ export async function fileAttachmentFromFile(file: File, anyType = false): Promi
   if (file.size > FILE_MAX_BYTES) throw new AttachError(file.name, FILE_MAX_BYTES);
   const uploadId = newUploadId();
   const saved = await uploadWithRetry<{ path: string; name: string; bytes: number }>(
-    `/api/files?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}`,
+    `${place ? placeUploadPath(place, "files") : "/api/files"}?name=${encodeURIComponent(file.name)}&uploadId=${encodeURIComponent(uploadId)}`,
     {
       method: "POST",
       headers: { "content-type": mime },
@@ -619,8 +612,8 @@ function transcriptFileName(path: string, suppliedName?: string): string {
 }
 
 export function isPrivateAttachmentPath(path: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/i
-    .test(attachmentBasename(path));
+  const name = attachmentBasename(path), key = placeKeyOfFile(name);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.[a-z0-9]+$/i.test(key ? name.slice(placeFilePrefix(key).length) : name);
 }
 
 type TranscriptFence = {
@@ -795,7 +788,7 @@ export function splitTranscriptAttachments(
   return { display: trimDisplay ? display.trim() : display, images, files };
 }
 
-/** A file uploaded for a message and taken off it before sending: the server keeps it only while a message uses it. */
+/** A file uploaded for a message and taken off it before sending; one kept at another place carries its key prefix. */
 export function discardUnsentUpload(attachment: Attachment): void {
   if ((attachment.kind !== "image" && attachment.kind !== "file") || !attachment.path) return;
   const name = attachmentBasename(attachment.path);
@@ -879,18 +872,21 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
     /** The file's place on the computer the bot runs on, or "": a file over the upload limits is attached by that place
      * instead, so the bot reads the original there. Only the desktop app on its own server gives one. */
     localPath?: (file: T) => string;
+    /** Bot of another place opened in place: files are uploaded there and never named by a local path. */
+    place?: PlaceKey;
   },
 ): Promise<{ attachments: Attachment[]; problems: AttachProblem[]; notice: string | null }> {
-  const { allowImages, getPath, uploadImage } = _opts;
+  const { allowImages, uploadImage } = _opts;
+  const getPath = _opts.place ? () => "" : _opts.getPath, localPath = _opts.place ? undefined : _opts.localPath;
   const images = allowImages ? _files.filter((file) => isImageFile(file)) : [];
   const overflow = new Set(fitImagesToSlots(images, _opts.imageSlots ?? Infinity, _opts.imageBytes).leftOut);
   const inPlace = new Map<T, FileAttachment>();
-  if (_opts.localPath) {
+  if (localPath) {
     for (const file of _files) {
       if (!overflow.has(file) && file.size <= (allowImages && isImageFile(file) ? IMAGE_MAX_BYTES : FILE_MAX_BYTES)) continue;
       let path = "";
       try {
-        path = _opts.localPath(file);
+        path = localPath(file);
       } catch {
       }
       if (path) inPlace.set(file, fileAttachment(file.name, path, file.size));
@@ -900,7 +896,7 @@ export async function intakeFiles<T extends DroppedFile & { type: string }>(
   const files = _files.filter((file) => !overflow.has(file) || inPlace.has(file));
   const uploadFile = _opts.uploadFile ?? (async (file: T, anyType?: boolean) => {
     if (!file.arrayBuffer) return null;
-    return fileAttachmentFromFile(file as unknown as File, anyType);
+    return fileAttachmentFromFile(file as unknown as File, anyType, _opts.place);
   });
   const failed = (file: T, err: unknown): { uploadError: AttachProblem; uploadErrorText: string } => ({
     uploadError: err instanceof AttachError ? err.problem

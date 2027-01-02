@@ -5277,7 +5277,6 @@
   "serverError.group.savingCredential": "У цьому груповому чаті безпечно зберігаються облікові дані. Спробуйте знову трохи пізніше.",
   "chat.notice.approve": "Погодити: {what}",
   "together.openThereAt": "Відкрити на сторінці сервера «{place}»",
-  "together.inPlace.filesAt": "Щоб надіслати файли боту на сервері «{place}», відкрийте його на сторінці сервера «{place}»: через його меню ⋯ у списку.",
   "together.mark.workingOn": "Зараз працює: {place}",
   "together.mark.offline": "{place} зараз недоступне. {name} продовжить, щойно воно повернеться.",
   "template.publish": "Опублікувати",

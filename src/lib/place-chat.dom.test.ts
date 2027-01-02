@@ -176,7 +176,6 @@ it("what stays on its own page names the server by the person's name for it, and
   await settle();
   expect(placedWords(`${SERVER}:scout`, "liveThere")).toBe("Watch live on Mac mini's page");
   expect(placedWords("cloud:scout", "liveThere")).toBe("Watch live on My Cloud's page");
-  expect(placedWords(`${SERVER}:scout`, "files")).toBe("To send files to a bot on Mac mini, open it on Mac mini's page: its ⋯ menu in the list.");
   expect(placedWords(`${SERVER}:scout`, "openThere")).toBe("Open on Mac mini's page");
   expect(placedWords("cloud:scout", "openThere")).toBe("Open on My Cloud's page");
   // A server main does not list has no name here: My Cloud's words are never borrowed with another name in them.

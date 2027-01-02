@@ -6,8 +6,9 @@
 //
 // The whole bot goes through, and nothing else (place-routes.ts, which also lists what is refused and why): every route
 // about a bot main said the person opened here (over the private port, after its session), its conversations and its
-// files. A request about any other bot of the place, or a body or query that names one (or a conversation no open bot
-// has), is answered here and never forwarded. The panel's reads of the place itself are the place's own answers, cut to
+// files, and the page's uploads for its chat (placeUploadPath), which the place keeps where the bot reads them. A
+// request about any other bot of the place, or a body or query that names one (or a conversation no open bot has), is
+// answered here and never forwarded. The panel's reads of the place itself are the place's own answers, cut to
 // what it draws (place-models.ts, place-catalogs.ts); the place's account, settings, keys and other bots never are.
 //
 // Who may ask: only the app's own window, by the desktop capability Chromium adds to its requests below JavaScript, from
@@ -22,8 +23,9 @@
 // answered here and never forwarded.
 import { timingSafeEqual } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { Readable } from "node:stream";
 
-import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, ownId, placeKeyOf, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, type PlaceKey } from "../../shared/place-ids.ts";
+import { BOT_ID_KEYS, CLOUD_PLACE, idsNamed, intoPlace, isPlaceKey, outOfPlace, ownId, placeKeyOf, placeOfBotsPath, placeOfEventsPath, placeOfModelsPath, placeOfUploadPath, type PlaceKey } from "../../shared/place-ids.ts";
 import { messageFileDisposition } from "../message-file.ts";
 import { desktopParent } from "../parent-port.ts";
 import { fromOwnPage } from "../request-auth.ts";
@@ -423,6 +425,43 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     } finally { clearTimeout(timer); res.off("close", gone); }
   }
 
+  /** The page's upload for a bot of the place open here (placeUploadPath), passed on as it comes and never held whole:
+   * the place keeps the file where its bot reads it, under its own limits, and answers with the file's path there, which
+   * reaches the page as a name of the page's for it, as any file's does. The bytes run as long as they keep coming; the
+   * answer is waited for as any request is. */
+  async function uploadBytes(ctx: RouteContext, place: PlaceKey, own: PlaceSession, path: string): Promise<void> {
+    const { req, res, json, url } = ctx;
+    const type = String(req.headers["content-type"] ?? "");
+    if (!/^[\w.+-]+\/[\w.+-]{1,100}$/.test(type)) { req.resume(); return refuse(res, json, 415, "serverError.place.unsupported", "place_unsupported", place); }
+    const stop = new AbortController();
+    const gone = () => { if (!res.writableEnded) stop.abort(); };
+    res.once("close", gone);
+    let timer = setTimeout(() => stop.abort(), idleMs);
+    const idle = () => { clearTimeout(timer); timer = setTimeout(() => stop.abort(), idleMs); };
+    const bytes = Readable.from((async function* () { for await (const chunk of req) { idle(); yield chunk as Buffer; } })(), { objectMode: false });
+    let upstream: Response;
+    // `duplex` is the fetch standard's mark of a body that streams; this TypeScript's RequestInit does not know it, and
+    // Node's ReadableStream type is not the DOM's, though fetch takes either at run time.
+    const init: RequestInit & { duplex: "half" } = {
+      method: "POST", redirect: "error", cache: "no-store", body: Readable.toWeb(bytes) as unknown as NonNullable<RequestInit["body"]>, duplex: "half", signal: stop.signal,
+      headers: {
+        accept: "application/json", authorization: `Bearer ${own.token}`, "content-type": type,
+        ...(req.headers[BACKGROUND_HEADER] ? { [BACKGROUND_HEADER]: "1" } : {}),
+      },
+    };
+    try {
+      upstream = await fetchImpl(`${own.origin}${path}${url.search}`, init);
+    } catch {
+      clearTimeout(timer); res.off("close", gone);
+      if (res.headersSent || res.destroyed) return;
+      return refuse(res, json, 502, "serverError.place.offline", "place_offline", place);
+    }
+    spent(place, own, upstream);
+    try { await answer(ctx, place, upstream, false, idle); } catch {
+      if (!res.headersSent) refuse(res, json, 502, "serverError.place.offline", "place_offline", place); else res.destroy();
+    } finally { clearTimeout(timer); res.off("close", gone); }
+  }
+
   /** The models a conversation of the place can be given, for this page's model button: the place's own list of its
    * engines, read as the person and cut here to names (place-models.ts). Never a fresh scan there, and never its query. */
   async function models(ctx: RouteContext, place: PlaceKey, own: PlaceSession): Promise<void> {
@@ -581,11 +620,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     const listing = events ? null : placeOfModelsPath(path);
     const making = events || listing ? null : placeOfBotsPath(path);
     const asked = events || listing || making ? null : placeCatalogOf(path);
-    const placed = events || listing || making || asked ? null : placedRequest(path);
-    if (!events && !listing && !making && !asked && placed === null) return PASS;
+    const upload = events || listing || making || asked ? null : placeOfUploadPath(path);
+    const placed = events || listing || making || asked || upload ? null : placedRequest(path);
+    if (!events && !listing && !making && !asked && !upload && placed === null) return PASS;
     if (placed === "") { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     if (!ownWindow(ctx)) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
-    const place = events ?? listing ?? making ?? asked?.place ?? placed!.place;
+    const place = events ?? listing ?? making ?? asked?.place ?? upload?.place ?? placed!.place;
     // A new bot is made only on a server of the person's own; My Cloud makes its own on its own page.
     if (making === CLOUD_PLACE) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported"); }
     const session = sessions.get(place);
@@ -596,6 +636,12 @@ export function createPlaceProxy({ fetch: fetchImpl = globalThis.fetch as Fetch,
     if (events) return method === "GET" ? stream(ctx, place, session) : json(res, 405, { error: "Use GET." });
     if (listing) { if (method !== "GET") ctx.req.resume(); return method === "GET" ? models(ctx, place, session) : json(res, 405, { error: "Use GET." }); }
     if (making) { if (method !== "POST") ctx.req.resume(); return method === "POST" ? create(ctx, place, session) : json(res, 405, { error: "Use POST." }); }
+    if (upload) {
+      if (method !== "POST") { ctx.req.resume(); return json(res, 405, { error: "Use POST." }); }
+      // An upload is for a bot of the place open here; with none, nothing is asked of the place.
+      if (!opened.get(place)?.size) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }
+      return uploadBytes(ctx, place, session, `/api/${upload.kind}`);
+    }
     if (asked) return catalog(ctx, asked, session);
     const allowed = placeRoute(method, placed!.path, ctx.url.searchParams);
     if (!allowed || !(await inScope(place, session, placed!.path))) { ctx.req.resume(); return refuse(res, json, 404, "serverError.place.unsupported", "place_unsupported", place); }

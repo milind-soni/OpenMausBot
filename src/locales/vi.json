@@ -6962,7 +6962,6 @@
   "serverError.group.savingCredential": "Group chat này đang lưu thông tin đăng nhập một cách an toàn. Hãy thử lại sau giây lát.",
   "chat.notice.approve": "Phê duyệt: {what}",
   "together.openThereAt": "Mở trên trang của {place}",
-  "together.inPlace.filesAt": "Để gửi tệp cho một bot trên {place}, hãy mở bot đó trên trang của {place}: từ menu ⋯ của nó trong danh sách.",
   "together.mark.workingOn": "Đang làm việc trên {place}",
   "together.mark.offline": "Hiện không kết nối được với {place}. {name} sẽ tiếp tục khi nó trở lại.",
   "template.publish": "Xuất bản",

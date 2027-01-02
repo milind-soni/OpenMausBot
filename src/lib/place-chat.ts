@@ -22,7 +22,7 @@ import { api } from "@/state/api";
 import { forgetSilence } from "@/state/turn-status";
 import type { Action, Bot } from "@/state/store";
 
-export { isPlaceId };
+export { isPlaceId, placeKeyOf };
 
 /** How many of its newest messages the conversation opens with, as switching to one of this page's own conversations. */
 const OPEN_MESSAGES = 80;
@@ -257,11 +257,10 @@ export function openPlacedBotThere(key: string): void {
 
 /** What a bot open in place says about what stays on its own place's page, naming a server of the person's own by the
  * name they gave it; My Cloud keeps its own words. */
-export function placedWords(id: string | null | undefined, what: "files" | "openThere" | "liveThere"): string {
+export function placedWords(id: string | null | undefined, what: "openThere" | "liveThere"): string {
   const place = ownServerName(id);
   if (what === "openThere") return place ? t("together.openThereAt", { place }) : t("together.openThere");
-  if (what === "liveThere") return place ? t("together.inPlace.liveThereAt", { place }) : t("together.inPlace.liveThere");
-  return place ? t("together.inPlace.filesAt", { place }) : t("together.inPlace.files");
+  return place ? t("together.inPlace.liveThereAt", { place }) : t("together.inPlace.liveThere");
 }
 
 export function resetPlaceChatForTest(): void {

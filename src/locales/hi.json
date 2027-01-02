@@ -4884,7 +4884,6 @@
   "serverError.group.savingCredential": "यह ग्रुप चैट क्रेडेंशियल सुरक्षित रूप से सहेज रही है। थोड़ी देर में फिर कोशिश करें।",
   "chat.notice.approve": "मंज़ूरी दें: {what}",
   "together.openThereAt": "{place} के पेज पर खोलें",
-  "together.inPlace.filesAt": "{place} के किसी बॉट को फ़ाइलें भेजने के लिए, उसे {place} के पेज पर खोलें: सूची में उसके ⋯ मेनू से।",
   "together.mark.workingOn": "अभी {place} पर काम कर रहा है",
   "together.mark.offline": "{place} तक अभी पहुँचा नहीं जा सकता। इसके वापस आने पर {name} काम जारी रखेगा।",
   "template.publish": "प्रकाशित करें",

@@ -5,7 +5,7 @@
 // The page's side speaks only `s<8 hex>:` ids. Disposable homes; no network.
 import { createServer, request, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createPlaceChatMain, PLACE_CHAT_LABEL } from "../../electron/place-chat-main.mjs";
@@ -182,6 +182,65 @@ it("opens a bot of each of the person's own servers in place: read, streamed and
   // Each session is its own server's: the other one refuses it.
   expect((await fetch(`${vps.base}/api/bots`, { headers: { authorization: `Bearer ${tokenMini}` } })).status).toBe(401);
   expect(frontSaw.some((one) => one.authorization === `Bearer ${tokenMini}`)).toBe(false);
+}, hostTimeout(180_000));
+
+it("a file for a bot open in place is kept on its server under the page's own name for it, read back by the message that names it, and dropped there when it is taken off", async () => {
+  const bot = `${keyMini}:${ada.id}`, thread = `${keyMini}:${ada.threadId}`;
+  const pdf = new Uint8Array([1, 2, 3, 4, 5]);
+  const png = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"));
+  const first = "6d1f0c2e-2222-4333-8444-955566667777", shot = "7c2a1b0d-2222-4333-8444-955566667777", spare = "8d3b2c1e-3333-4444-8555-966677778888";
+  const named = (uploadId: string) => `${keyMini}--${uploadId}`;
+  const keptOn = (name: string) => join(mini.dataDir, "attachments", name);
+  const upload = (kind: "files" | "attachments", query: string, type: string, body: Uint8Array) =>
+    page(`/api/places/${keyMini}/${kind}?${query}`, { method: "POST", headers: { "content-type": type }, body });
+  const uploaded = await upload("files", `name=brief.pdf&uploadId=${first}`, "application/pdf", pdf);
+  expect(uploaded.status, await uploaded.clone().text()).toBe(201);
+  // Kept on the server, where the bot reads it. The page is answered with a name of its own for the file, as for any file
+  // of that server's, and never with the path it has there.
+  expect(await uploaded.json()).toEqual({ path: `${named(first)}.pdf`, name: "brief.pdf", mime: "application/pdf", bytes: 5 });
+  expect(existsSync(keptOn(`${first}.pdf`))).toBe(true);
+  const picture = await upload("attachments", `uploadId=${shot}`, "image/png", png);
+  expect(picture.status, await picture.clone().text()).toBe(201);
+  expect(await picture.json()).toEqual({ path: `${named(shot)}.png`, mime: "image/png", bytes: png.byteLength });
+  // A picture the page can name is shown from this computer's server, as any picture of a bot open in place is.
+  const shown = await page(`/api/attachments/${named(shot)}.png`);
+  expect([shown.status, shown.headers.get("content-type"), new Uint8Array(await shown.arrayBuffer())]).toEqual([200, "image/png", png]);
+
+  // Sent as any message is: its text names both as the page does, and the server is told its own paths for them.
+  const tag = (kind: "file" | "image", path: string, name: string) => `<attached-${kind} path="${path}" name="${name}" />`;
+  const sent = await page(`/api/bots/${encodeURIComponent(bot)}/messages`, { method: "POST", body: JSON.stringify({ threadId: thread, text: `See this.\n\n${tag("file", `${named(first)}.pdf`, "brief.pdf")}\n\n${tag("image", `${named(shot)}.png`, "shot.png")}` }) });
+  expect(sent.status, await sent.clone().text()).toBeLessThan(300);
+  const { messages: stored } = (await mini.as("GET", `/api/threads/${ada.threadId}/messages?limit=100`)).body as { messages: Array<{ role?: string; text?: string }> };
+  const mine = stored.find((message) => message.role === "user" && message.text?.includes('name="brief.pdf"'))?.text ?? "";
+  const namedThere = (kind: "file" | "image") => new RegExp(`<attached-${kind} path="([^"]*)"`).exec(mine)?.[1] ?? "";
+  // On the server, the message names each file where the server keeps it: a real file, and never one of the page's names.
+  expect([namedThere("file").endsWith(`${first}.pdf`), namedThere("image").endsWith(`${shot}.png`)]).toEqual([true, true]);
+  expect([namedThere("file"), namedThere("image")].every((path) => existsSync(path) && !path.includes(keyMini))).toBe(true);
+
+  // Read back, both are the page's names again, and each is read through the message that names it: where the server
+  // keeps them is never shown here.
+  type Read = { id: string; text?: string };
+  const mineAgain = (message: Read) => message.text?.includes('name="brief.pdf"') === true;
+  let again: Read | undefined;
+  for (let tries = 0; tries < 50 && !again; tries += 1) {
+    // The thread has more than a page by now: its newest messages are asked for.
+    const { messages } = (await page(`/api/threads/${encodeURIComponent(thread)}/messages?limit=100`).then((response) => response.json())) as { messages: Read[] };
+    again = messages.find(mineAgain);
+    if (!again) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  expect(again?.text).toContain(`See this.\n\n${tag("file", `${named(first)}.pdf`, "brief.pdf")}\n\n${tag("image", `${named(shot)}.png`, "shot.png")}`);
+  expect(again?.text).not.toContain(mini.dataDir);
+  const file = await page(`/api/threads/${encodeURIComponent(thread)}/messages/${encodeURIComponent(again!.id)}/file`, { method: "POST", body: JSON.stringify({ path: `${named(first)}.pdf` }) });
+  expect([file.status, new Uint8Array(await file.arrayBuffer())]).toEqual([200, pdf]);
+
+  // A file a message uses stays, by the server's own rule. An upload taken off its message before sending is dropped
+  // on the server, by the page's name for it.
+  const unsent = await upload("files", `name=spare.pdf&uploadId=${spare}`, "application/pdf", pdf);
+  expect(unsent.status, await unsent.clone().text()).toBe(201);
+  expect((await page(`/api/attachments/${named(first)}.pdf`, { method: "DELETE" })).status).toBe(409);
+  expect((await page(`/api/attachments/${named(spare)}.pdf`, { method: "DELETE" })).status).toBe(200);
+  for (let tries = 0; tries < 50 && existsSync(keptOn(`${spare}.pdf`)); tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  expect([existsSync(keptOn(`${spare}.pdf`)), existsSync(keptOn(`${first}.pdf`)), existsSync(keptOn(`${shot}.png`))]).toEqual([false, true, true]);
 }, hostTimeout(180_000));
 
 it("recovers after a sign-out: one revoked at the server is replaced on the next click, and one the window signed out of comes back once it signs in again", async () => {

@@ -408,31 +408,44 @@ it.each([false, true])("keeps Call for a shared viewer without Stop permission (
   expect(fixture.call).toMatchObject({ bot: { id: "atlas" }, placement: "composer" });
 });
 
-it("a My Cloud bot open in place has no call here, and a file dropped on it says where files go instead of uploading", async () => {
+/** This computer's server's stand-in for an upload to My Cloud (server/places/place-proxy.ts): the file is kept there, and
+ * the page is answered with its own name for it, never the path it has there. */
+const cloudUploads = () => {
+  const uploads = vi.fn(async (input: string | URL | Request) => {
+    const kept = new URL(String(input), "http://127.0.0.1").pathname.endsWith("/attachments") ? "attachments" : "files";
+    return new Response(JSON.stringify({ path: `cloud--6d1f0c2e-2222-4333-8444-955566667777.pdf`, name: "lease.pdf", kept, mime: "application/pdf", bytes: 4 }), { status: 201, headers: { "content-type": "application/json" } });
+  });
+  vi.stubGlobal("fetch", uploads);
+  return uploads;
+};
+const lease = () => new File(["%PDF"], "lease.pdf", { type: "application/pdf" });
+
+it("a My Cloud bot open in place has no call here, and a file pasted into its chat is kept on My Cloud, not here", async () => {
   const placed: Bot = { ...bot, id: "cloud:atlas", threadId: "cloud:atlas-thread" };
   restoreComposerDraft(`bot:${placed.id}:${placed.threadId}`, { text: "", attachments: [] });
-  const uploads = vi.fn(async () => new Response("{}"));
-  vi.stubGlobal("fetch", uploads);
+  const uploads = cloudUploads();
   render({ bot: placed });
   expect(fixture.call).toBeNull();
   const field = container.querySelector("textarea")!;
-  const file = new File(["png"], "flat.png", { type: "image/png" });
+  const file = lease();
   const paste = new Event("paste", { bubbles: true, cancelable: true });
-  Object.defineProperty(paste, "clipboardData", { value: { files: [file], items: [{ kind: "file", type: "image/png", getAsFile: () => file }], types: ["Files"], getData: () => "" } });
+  Object.defineProperty(paste, "clipboardData", { value: { files: [file], items: [{ kind: "file", type: "application/pdf", getAsFile: () => file }], types: ["Files"], getData: () => "" } });
   flushSync(() => field.dispatchEvent(paste));
-  await vi.waitFor(() => expect(container.textContent).toContain("To send files to a My Cloud bot, open it on My Cloud's page"));
-  expect(uploads).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(container.textContent).toContain("lease.pdf"));
+  expect(uploads.mock.calls.map(([input]) => String(input))).toEqual([expect.stringMatching(/^\/api\/places\/cloud\/files\?name=lease\.pdf&uploadId=[0-9a-f-]{36}$/)]);
+  expect(container.textContent).not.toContain("To send files");
 });
 
-it("a file picked for a My Cloud bot open in place says where files go and is never uploaded here", async () => {
+it("a file picked for a My Cloud bot open in place is kept on My Cloud the same way", async () => {
   const placed: Bot = { ...bot, id: "cloud:atlas", threadId: "cloud:atlas-thread" };
   restoreComposerDraft(`bot:${placed.id}:${placed.threadId}`, { text: "", attachments: [] });
-  const uploads = vi.fn(async () => new Response("{}"));
-  vi.stubGlobal("fetch", uploads);
+  const uploads = cloudUploads();
   render({ bot: placed });
   const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-  Object.defineProperty(input, "files", { configurable: true, value: [new File(["%PDF"], "lease.pdf", { type: "application/pdf" })] });
+  Object.defineProperty(input, "files", { configurable: true, value: [lease()] });
   flushSync(() => input.dispatchEvent(new Event("change", { bubbles: true })));
-  await vi.waitFor(() => expect(container.textContent).toContain("To send files to a My Cloud bot, open it on My Cloud's page"));
-  expect(uploads).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(container.textContent).toContain("lease.pdf"));
+  expect(uploads.mock.calls.map(([input]) => String(input))).toEqual([expect.stringMatching(/^\/api\/places\/cloud\/files\?name=lease\.pdf&uploadId=[0-9a-f-]{36}$/)]);
+  expect(container.textContent).toContain("4 B");
+  expect(container.textContent).not.toContain("To send files");
 });

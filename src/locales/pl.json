@@ -8147,7 +8147,6 @@
   "serverError.group.savingCredential": "Ten czat grupowy bezpiecznie zapisuje dane logowania. Spróbuj ponownie za chwilę.",
   "chat.notice.approve": "Zatwierdź: {what}",
   "together.openThereAt": "Otwórz na stronie serwera {place}",
-  "together.inPlace.filesAt": "Aby wysłać pliki do bota na serwerze {place}, otwórz go na stronie serwera {place}: z jego menu ⋯ na liście.",
   "together.mark.workingOn": "Pracuje teraz na: {place}",
   "together.mark.offline": "{place} jest teraz nieosiągalne. {name} będzie kontynuować, gdy wróci.",
   "template.publish": "Opublikuj",

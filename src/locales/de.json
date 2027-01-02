@@ -5137,7 +5137,6 @@
   "serverError.group.savingCredential": "Dieser Gruppenchat speichert gerade sicher Zugangsdaten. Versuche es gleich noch einmal.",
   "chat.notice.approve": "Genehmigen: {what}",
   "together.openThereAt": "Auf der Seite von {place} öffnen",
-  "together.inPlace.filesAt": "Um Dateien an einen Bot auf {place} zu senden, öffne ihn auf der Seite von {place}: über sein ⋯-Menü in der Liste.",
   "together.mark.workingOn": "Arbeitet gerade auf {place}",
   "together.mark.offline": "{place} ist gerade nicht erreichbar. {name} macht weiter, sobald es wieder da ist.",
   "template.publish": "Veröffentlichen",
