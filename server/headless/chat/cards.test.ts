@@ -1,6 +1,9 @@
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { chain, CTRL, KEYS, line, seat, type SeatOptions } from "../../testing/chat-seat.ts";
+import { person } from "../../testing/headless-workspace.ts";
+import { FullScreen } from "../../terminal/full-screen.ts";
 import { BASE_THEME, themeOn } from "../../terminal/theme.ts";
 
 type Rec = Record<string, any>;
@@ -31,6 +34,178 @@ const card = (text: string): string => (text.split(/▄{8,}/).slice(1, -1).at(-1
 const hints = (text: string): string => text.trimEnd().split("\n").at(-1)!.slice(26).trim();
 
 describe("a bot that asks leave", () => {
+  it.each(["resize", "repaint", "theme", "stale frame", "wrong size", ...(process.platform === "win32" ? [] : ["resume"])])("drops decisions through %s until the new frame is painted", async (change) => {
+    const chat = await sit([ask({})]);
+    const { screen, terminal } = person(80, 24);
+    const keyboard = new PassThrough();
+    const type = (bytes: string) => keyboard.emit("data", bytes);
+    const frame = () => chat.chat.frame(screen.columns, screen.rows, full.theme);
+    let resize: () => void = () => undefined;
+    terminal.onResize = (listener) => { resize = listener; };
+    const full = new FullScreen(terminal, keyboard, {
+      input: (input) => chat.chat.input(input), invalidate: () => chat.chat.invalidate(), painted: (frame, columns, rows) => chat.chat.painted(frame, columns, rows),
+      redraw: () => undefined, gone: () => undefined,
+    });
+    const blocked = () => {
+      for (const bytes of ["y", KEYS.enter, "n"]) type(bytes);
+      expect(answers(chat)).toEqual([]);
+    };
+    full.open();
+    try {
+      type(KEYS.tab);
+      blocked();
+      full.draw(frame());
+      type(KEYS.left);
+      const first = frame();
+      blocked();
+      full.draw(first);
+      expect(screen.text()).toMatch(/y Approve +n Decline/);
+      expect(screen.lines().at(-1)).toContain("y approve   n decline");
+      if (change === "resize") {
+        screen.resize(72, 20);
+        resize();
+      } else if (change === "repaint") full.repaint();
+      else if (change === "theme") type("\u001b]11;rgb:ffff/ffff/ffff\u001b\\\u001b[?62c");
+      else if (change === "stale frame") {
+        const stale = frame();
+        full.repaint();
+        full.draw(stale);
+        blocked();
+        full.draw(frame());
+        full.draw(first);
+      } else if (change === "wrong size") {
+        const before = frame();
+        screen.resize(24, 10);
+        full.draw(before);
+        blocked();
+        screen.resize(72, 20);
+      } else {
+        const stop = vi.spyOn(process, "kill").mockReturnValue(true);
+        try {
+          full.suspend();
+          chat.chat.input({ kind: "key", name: "y", alone: true });
+          full.draw(frame());
+          process.emit("SIGCONT", "SIGCONT");
+        } finally {
+          stop.mockRestore();
+        }
+      }
+      blocked();
+      const next = frame();
+      blocked();
+      full.draw(next);
+      expect(screen.text()).toMatch(/y Approve +n Decline/);
+      expect(answers(chat)).toEqual([]);
+      type(change === "resize" ? KEYS.enter : "y");
+      expect(answers(chat)).toEqual([{ requestId: "r1", behavior: "allow" }]);
+    } finally {
+      full.close();
+    }
+  });
+
+  it("requires another paint after returning to the window, an overlay or a conversation", async () => {
+    const chat = await sit([ask({})]);
+    const press = (name: string) => chat.chat.input({ kind: "key", name, alone: true });
+    await chat.press(KEYS.tab, "\u001b[O", "y");
+    chat.chat.input({ kind: "focus", here: true });
+    press("y");
+    await chat.press(CTRL("k"));
+    press("escape");
+    press("n");
+    chat.chat.open({ owner: "mochi", room: false, threadId: "m1" });
+    chat.chat.open({ owner: "scout", room: false, threadId: "s1" });
+    press("tab");
+    press("y");
+    expect(answers(chat)).toEqual([]);
+    chat.see();
+    await chat.press("n");
+    expect(answers(chat)).toMatchObject([{ requestId: "r1", behavior: "deny" }]);
+  });
+
+  it("does not count a page that was laid out but never painted", async () => {
+    const chat = await sit([ask({ subtitle: "one\ntwo\nthree\nfour\nfive\nsix" })], { columns: 50, rows: 11 });
+    await chat.press(KEYS.tab);
+    chat.chat.frame(50, 30, chat.theme);
+    chat.see();
+    await chat.press("y");
+    expect(answers(chat)).toEqual([]);
+    expect(await chat.press(KEYS.pageDown)).toContain("six");
+    await chat.press("y");
+    expect(answers(chat)).toEqual([{ requestId: "r1", behavior: "allow" }]);
+  });
+
+  it.each([[26, 24], [27, 24], [40, 8]])("keeps decisions off and navigation on at %d by %d", async (columns, rows) => {
+    for (const theme of [BASE_THEME, themeOn(0x101216, 0xeeeeee)]) {
+      const chat = await sit([ask({})], { columns, rows, theme });
+      const guidance = rows === 8 ? "Make this window taller" : "Make this window wider";
+      const placeholder = () => chat.screen.lines().at(rows === 8 ? -2 : -3);
+      expect(placeholder()).toContain(guidance);
+      const styles = () => {
+        const lines = chat.screen.lines();
+        const at = lines.findIndex((row) => row.includes("Approve"));
+        return ["Approve", "Decline"].map((word) => chat.screen.styleAt(at, lines[at]!.indexOf(word)));
+      };
+      const muted = rows === 8 ? undefined : styles();
+      const focused = await chat.press(KEYS.tab);
+      expect(focused.split("\n").map((row) => row.trim())).toContain(rows === 8 ? "Make this window taller to answer" : guidance);
+      for (const key of [KEYS.left, KEYS.right]) {
+        expect(await chat.press(key)).not.toMatch(/y Approve|n Decline/);
+        if (muted) expect(styles()).toEqual(muted);
+      }
+      await chat.press(KEYS.enter, "y", "n");
+      expect([answers(chat), sent(chat)]).toEqual([[], []]);
+      expect(chat.screen.lines().at(-1)?.trim()).toBe("Esc back");
+      await chat.press(KEYS.escape);
+      expect(chat.screen.cursorShown).toBe(true);
+      expect(placeholder()).toContain(guidance);
+      await chat.press(KEYS.tab, KEYS.tab);
+      expect(chat.screen.cursorShown).toBe(true);
+      expect(chat.resize({ columns: 56, rows: 24 })).toContain("Press Tab, then y to approve or n to decline");
+      chat.resize({ columns, rows });
+      expect(placeholder()).toContain(guidance);
+      await chat.press(KEYS.tab);
+      chat.chat.input({ kind: "key", name: "left", alone: true });
+      expect(chat.resize({ columns: 28, rows: 12 })).toMatch(/y Approve +n Decline/);
+      await chat.press(KEYS.enter);
+      expect(answers(chat)).toEqual([]);
+      await chat.press("y");
+      expect(answers(chat)).toEqual([{ requestId: "r1", behavior: "allow" }]);
+    }
+  });
+
+  it("clears a selection when the sidebar clips the choices", async () => {
+    const chat = await sit([ask({ subtitle: "echo step\n".repeat(18) })], { columns: 60, rows: 24 });
+    await chat.press(KEYS.tab, KEYS.right, KEYS.right);
+    const clipped = await chat.press(CTRL("\\"), CTRL("\\"));
+    expect(clipped).toContain("Make this window wider to answer");
+    expect(clipped).not.toContain("y Approve");
+    await chat.press(CTRL("\\"), KEYS.enter);
+    expect(answers(chat)).toEqual([]);
+    await chat.press("n");
+    expect(answers(chat)).toMatchObject([{ requestId: "r1", behavior: "deny" }]);
+  });
+
+  it.each(["y", "Enter"])("restarts at the top after widening a clipped last page and accepts %s once read", async (key) => {
+    const chat = await sit([ask({ subtitle: "one\ntwo\nthree\nfour\nfive\nsix" })], { columns: 37, rows: 12 });
+    const last = await chat.press(KEYS.tab, KEYS.pageDown, "y", KEYS.left, KEYS.enter, "n");
+    expect(last).toContain("↑ 2 above");
+    expect(last).toContain("Make this window wider to answer");
+    expect(answers(chat)).toEqual([]);
+    const first = chat.resize({ columns: 39, rows: 12 });
+    expect(first).toContain("one\n");
+    expect(first).toMatch(/y Approve +n Decline +↓ 2 more/);
+    expect(first).toContain("↓ read the rest to approve");
+    await chat.press("y");
+    const bottom = key === "y" ? await chat.press(KEYS.down, KEYS.down) : await chat.press(KEYS.pageDown);
+    expect(bottom).toMatch(/y Approve +n Decline +↑ 2 above/);
+    expect(bottom).toContain("y approve   n decline");
+    await chat.press(KEYS.enter);
+    expect(answers(chat)).toEqual([]);
+    if (key === "Enter") await chat.press(KEYS.left, KEYS.enter);
+    else await chat.press("y");
+    expect(answers(chat)).toEqual([{ requestId: "r1", behavior: "allow" }]);
+  });
+
   it("shows what it wants above the box, and does nothing before the person turns to it", async () => {
     const asked = ask({});
     const chat = await sit([asked]);
@@ -212,6 +387,14 @@ describe("a bot that asks leave", () => {
 
 describe("a bot that asks a question", () => {
   const later = () => { vi.advanceTimersByTime(2_000); };
+
+  it("keeps the page of choices through question redraws", async () => {
+    const options = Array.from({ length: 7 }, (_, at) => ({ label: `Choice ${at + 1}` }));
+    const chat = await sit([question([{ question: "Which?", options }])], { columns: 40, rows: 12 });
+    await chat.press(KEYS.tab, KEYS.pageDown);
+    expect(chat.see()).toContain("Choice 6");
+    expect(await chat.press(KEYS.pageUp)).toContain("Choice 1");
+  });
 
   it("takes an answer by its number, or in the person's own words", async () => {
     const chat = await sit([question([DATABASE])]);
