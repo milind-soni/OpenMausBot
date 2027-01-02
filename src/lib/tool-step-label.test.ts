@@ -41,6 +41,8 @@ describe("toolStepLabel", () => {
     expect(toolStepLabel({ name: "run_shell_command", summary: "git status" })).toBe("Run a command");
     expect(toolStepLabel({ name: "exec_command", summary: "ls -la" })).toBe("Run a command");
     expect(toolStepLabel({ name: "mcp__agents__vm_exec", summary: "uname -a" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "userShell", summary: "pwd" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "echo vault-pass-99", summary: "echo ••••••" })).toBe("Run a command");
   });
 
   it("renders displaySummary for non-shell tools and never collapses non-shell tools to Run a command", () => {

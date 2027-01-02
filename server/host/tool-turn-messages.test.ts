@@ -417,6 +417,7 @@ it("carries and redacts displaySummary across tool start and update without popu
       "turn-1",
       "bot-1",
     );
+    expect(rows[0]?.tool?.displaySummary).toMatch(/^Refined lookup /);
     expect(rows[0]?.tool?.displaySummary).toContain(HELD_SECRET_MASK);
     expect(rows[0]?.tool?.displaySummary).not.toContain(token);
     expect(rows[0]?.tool?.displaySummary).not.toContain("vault-pass-99");

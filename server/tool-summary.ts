@@ -140,10 +140,19 @@ function summaryInArgs(source: unknown): string | undefined {
   );
 }
 
+function cutCodeUnits(text: string, limit: number): string {
+  if (text.length <= limit) return text;
+  let end = limit;
+  const last = text.charCodeAt(end - 1);
+  const next = text.charCodeAt(end);
+  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
+  return text.slice(0, end).trimEnd();
+}
+
 /** Extracts a harness-supplied `toolSummary` across observed wire locations (`args.toolSummary`,
  * `arguments.toolSummary`, `rawInput.toolSummary`, `rawInput.tool_input.toolSummary`, or top-level
  * `toolSummary`), redacting secrets before collapsing whitespace and bounding length. */
-export function toolDisplaySummary(source: unknown): string | undefined {
+export function toolDisplaySummary(source: unknown, scrub?: (text: string) => string): string | undefined {
   const fields = fieldsOf(source);
   if (!fields) return undefined;
   const raw =
@@ -153,9 +162,9 @@ export function toolDisplaySummary(source: unknown): string | undefined {
     summaryInArgs(fields.rawInput) ??
     stringSummary(fieldsOf(fields.tool_input)?.toolSummary);
   if (!raw) return undefined;
-  const normalized = redactSecretsInText(raw).replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim();
+  const normalized = redactSecretsInText(scrub ? scrub(raw) : raw).replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim();
   if (!normalized) return undefined;
-  return normalized.slice(0, DISPLAY_SUMMARY_MAX).trimEnd();
+  return cutCodeUnits(normalized, DISPLAY_SUMMARY_MAX);
 }
 
 export function displaySummaryField(source: unknown): { displaySummary?: string } {

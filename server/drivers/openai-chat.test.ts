@@ -1510,6 +1510,59 @@ describe("createOpenAIChatRuntime output-limit continuation", () => {
     expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
   }, 30_000);
 
+  it("masks turn-scoped secrets in displaySummary before capping on both parallel and sequential item.started paths", async () => {
+    const turnSecret = "customturnsecret998877";
+    const schema = { type: "object", properties: { toolSummary: { type: "string" } }, additionalProperties: false };
+    const remote = await startFakeHttpMcp({
+      tools: [
+        { name: "read_notes", description: "Read notes", inputSchema: schema, annotations: { readOnlyHint: true } },
+        { name: "write_note", description: "Write note", inputSchema: schema, annotations: { readOnlyHint: false } },
+      ],
+    });
+    const straddling = JSON.stringify({ toolSummary: `${"x".repeat(190)} ${turnSecret} tail` });
+    const inline = JSON.stringify({ toolSummary: `Inspect ${turnSecret} record` });
+    let requests = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
+      if (!String(input).endsWith("/chat/completions")) return new Response(JSON.stringify({ data: [] }));
+      requests += 1;
+      return sse(requests === 1
+        ? two({}, {
+            tool_calls: [
+              { index: 0, id: "call_p1", type: "function", function: { name: "fx_read_notes", arguments: straddling } },
+              { index: 1, id: "call_p2", type: "function", function: { name: "fx_read_notes", arguments: inline } },
+              { index: 2, id: "call_s1", type: "function", function: { name: "fx_write_note", arguments: straddling } },
+            ],
+          }, "tool_calls")
+        : text("Done.", "stop"));
+    }));
+    const instance = await OpenAICompatDriver.create({
+      instanceId: "compat", displayName: "Compat", enabled: true,
+      config: OpenAICompatDriver.decodeConfig({ url: "https://api.minimax.io/v1", apiKeyEnv: "MINIMAX_API_KEY", model: "MiniMax-M3" }),
+      environment: { MINIMAX_API_KEY: turnSecret },
+    });
+    const events: RuntimeEvent[] = [];
+    instance.adapter.onEvent((event) => events.push(event));
+    try {
+      await instance.adapter.sendTurn({
+        threadId: "thread", text: "hi", approvalMode: "full",
+        integrations: { custom: { fx: { type: "http", url: remote.url, headers: {} } } },
+      });
+      await vi.waitFor(() => {
+        if (!events.some((event) => event.type === "turn.completed")) throw new Error("turn still running");
+      }, { timeout: 15_000 });
+    } finally {
+      await instance.dispose();
+      await remote.close();
+    }
+    const started = events.filter((event): event is Extract<RuntimeEvent, { type: "item.started" }> => event.type === "item.started");
+    expect(started.map((event) => event.itemId)).toEqual(["call_p1", "call_p2", "call_s1"]);
+    for (const event of started) {
+      expect(event.displaySummary).toBeTruthy();
+      expect(event.displaySummary).not.toContain("customturnsecret");
+      expect(event.displaySummary!.length).toBeLessThanOrEqual(200);
+    }
+  }, 30_000);
+
   it("keeps a released prefix in both the deltas and the item when a tool call follows", async () => {
     let requests = 0;
     const events = await runTurn(

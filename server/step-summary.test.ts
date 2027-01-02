@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { HELD_SECRET_MASK } from "./redact.ts";
 import { commandTarget, maskAssignments, STEP_TARGET_MAX, toolStep } from "./step-summary.ts";
 import { commandSummary, toolDetailPreview } from "./tool-summary.ts";
 
@@ -139,5 +140,7 @@ describe("toolStep", () => {
     expect(toolStep({ title: "local_shell", summary: "pnpm typecheck" })).toEqual({ activity: "command", target: "pnpm typecheck" });
     expect(toolStep({ title: "run_shell_command", summary: "git status --short" })).toEqual({ activity: "command", target: "git status", detail: "git status --short" });
     expect(toolStep({ title: "exec_command", summary: "pnpm lint" })).toEqual({ activity: "command", target: "pnpm lint" });
+    expect(toolStep({ title: "userShell", summary: "pwd" })).toEqual({ activity: "command", target: "pwd" });
+    expect(toolStep({ title: "echo vault-pass-99", summary: `echo ${HELD_SECRET_MASK}` })).toEqual({ activity: "command", target: `echo ${HELD_SECRET_MASK}` });
   });
 });

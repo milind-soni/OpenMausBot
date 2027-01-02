@@ -77,8 +77,8 @@ describe("ToolActivity in Advanced mode", () => {
 
   it("shows the tool name alongside displaySummary for non-shell tools", () => {
     mode.advanced = true;
-    const html = render({ name: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup", ok: true });
-    expect(html).toContain("mcp__probe_fixture__probe_lookup · Completed · Tool details");
+    const html = render({ name: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup", ok: true, input: '{"key":"alpha"}' });
+    expect(html).toContain("mcp__probe_fixture__probe_lookup — Fixture alpha lookup · Completed · Tool details");
     expect(html).toContain('title="Fixture alpha lookup"');
     expect(html).not.toContain("Run a command");
   });

@@ -21,6 +21,7 @@ const STEP_KEYS: Record<string, LocaleKey> = {
   exec_command: "toolStep.runCommand",
   execute_command: "toolStep.runCommand",
   run_terminal_cmd: "toolStep.runCommand",
+  usershell: "toolStep.runCommand",
   computer_exec: "toolStep.runCommand",
   vm_exec: "toolStep.runCommand",
   read: "toolStep.readFile",

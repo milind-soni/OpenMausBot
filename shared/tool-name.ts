@@ -1,9 +1,12 @@
 // A tool chip's display title is not a tool identity: Codex and ACP agents title
 // a command chip with the command line itself. Anything that counts or groups
 // tool calls needs the identity instead.
+import { HELD_SECRET_MASK } from "./redact.ts";
 
 /** The generic identity every command-titled chip counts under. */
 export const SHELL_TOOL = "shell";
+
+const REDACTED_MARKER = new RegExp(`«redacted(?: \\d+ chars)?»|\\[redacted\\]|${HELD_SECRET_MASK.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
 
 const SHELL_TOOL_NAMES = new Set([
   "bash",
@@ -21,6 +24,7 @@ const SHELL_TOOL_NAMES = new Set([
   "execute_command",
   "run_terminal_cmd",
   "commandexecution",
+  "usershell",
   "computer_exec",
   "vm_exec",
   "composio_remote_bash_tool",
@@ -56,7 +60,7 @@ export function isShellCommandCall(name: string | undefined, summary: string | u
   ) {
     return true;
   }
-  const redactedPrefix = normalizedCommand.split(/«redacted(?: \d+ chars)?»|\[redacted\]/, 1)[0] ?? "";
+  const redactedPrefix = normalizedCommand.split(REDACTED_MARKER, 1)[0] ?? "";
   return redactedPrefix.length > 0 && redactedPrefix.length < normalizedCommand.length && oneLine.startsWith(redactedPrefix);
 }
 

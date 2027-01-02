@@ -223,4 +223,23 @@ describe("toolDisplaySummary", () => {
     const bearer = toolDisplaySummary({ args: { toolSummary: "Call API with Authorization: Bearer secret-bearer-token-123456" } })!;
     expect(bearer).not.toContain("secret-bearer-token-123456");
   });
+
+  it("applies an optional turn scrubber before capping and preserves complete UTF-16 surrogate pairs", () => {
+    const customSecret = "turn-only-secret-xyz987";
+    const scrubbed = toolDisplaySummary(
+      { args: { toolSummary: `${"x".repeat(188)} use ${customSecret} tail` } },
+      (text) => text.replaceAll(customSecret, HELD_SECRET_MASK),
+    )!;
+    expect(scrubbed).not.toContain("turn-only-secret");
+    expect(scrubbed).toContain(HELD_SECRET_MASK);
+    expect(scrubbed.length).toBeLessThanOrEqual(DISPLAY_SUMMARY_MAX);
+
+    const splitBoundary = toolDisplaySummary({ rawInput: { toolSummary: `${"x".repeat(199)}🔎 inspect` } })!;
+    expect(splitBoundary).toBe("x".repeat(199));
+    expect(Buffer.from(splitBoundary, "utf8").toString("utf8")).toBe(splitBoundary);
+
+    const fitsEmoji = toolDisplaySummary({ rawInput: { toolSummary: `${"x".repeat(198)}🔎 inspect` } })!;
+    expect(fitsEmoji).toBe(`${"x".repeat(198)}🔎`);
+    expect(Buffer.from(fitsEmoji, "utf8").toString("utf8")).toBe(fitsEmoji);
+  });
 });

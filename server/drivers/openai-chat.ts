@@ -792,7 +792,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
             isFloored: (shown, summary) => Boolean(approval.floored({ full: (turn.approvalModeNow?.() ?? turn.approvalMode) === "full", threadId: turn.threadId, botId: turn.botId, shown, summary })),
             isRepeatRefused: (name, rawArgs) => Boolean(repeats?.refuses(name, rawArgs)),
             onStart: (item) => {
-              const displaySummary = toolDisplaySummary(item.args);
+              const displaySummary = toolDisplaySummary(item.args, safeText);
               emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: item.call.id, title: item.title, ...(displaySummary !== undefined ? { displaySummary } : {}), ...(item.inputPreview ? { input: item.inputPreview } : {}) });
             },
             onImages: normalizeImages,
@@ -832,7 +832,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
                   ? await approval.askWithSource(shown.permissionTool ?? shown.title, shownPreview ?? "This tool has no arguments.", shown.grant) : undefined;
                 const allowed = !floored && (full || !shown.ask || asked?.allowed === true);
                 abort.signal.throwIfAborted();
-                const displaySummary = toolDisplaySummary(shown.input) ?? toolDisplaySummary(args);
+                const displaySummary = toolDisplaySummary(shown.input, safeText) ?? toolDisplaySummary(args, safeText);
                 emit({ ...base(turn.threadId, turnId), type: "item.started", itemType: "tool", itemId: call.id, title: shown.title, ...(displaySummary !== undefined ? { displaySummary } : {}), ...(shownPreview ? { input: shownPreview } : {}) });
                 started = true;
                 if (allowed) {
