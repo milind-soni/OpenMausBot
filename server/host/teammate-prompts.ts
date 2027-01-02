@@ -35,6 +35,7 @@ export function coordinateRequestMessage(recipientNames: readonly (string | unde
   const cleaned = body.replace(/^(?:\r?\n)+/, "");
   if (!mentions) return cleaned;
   if (!cleaned.trim()) return mentions;
+  if (/^\p{L}[^\r\n]*$/u.test(cleaned)) return `${mentions} ${cleaned}`;
   return `${mentions}\n\n${cleaned}`;
 }
 
