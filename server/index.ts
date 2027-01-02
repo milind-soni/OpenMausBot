@@ -389,7 +389,7 @@ import {
 } from "./skills.ts";
 import { skillImportToken } from "./skill-fetch.ts"; import { readScriptSkill } from "./skill-burger/script/skill.ts";
 import { ensureTaskWorkspaceWithSkills, harnessSkillLinks } from "./skill-task-links.ts"; import { changedWords, createLendingLifts, handedInSince } from "./host/lending-lifts.ts"; import { deviceWord } from "./lent-computers.ts"; import { noteTurnTypingSession, sendingSession, turnTypingSession } from "./sending-sessions.ts";
-import { taskCheck, resumeProgress, settleTask } from "./harness/task-outcome.ts";
+import { taskCheck, resumeProgress, settleTask, type TaskCheck } from "./harness/task-outcome.ts";
 import { importedSkillRequest, parseSkillManageReferences, previousSkillVersion, skillCardCopy, skillRequestData, skillStagesForMessage } from "./skill-request-card.ts"; import { skillWriteRequest } from "./skill-patch.ts"; import { currentTaskRules, personRuleSkillTexts, taskRuleReminder } from "./skills-index.ts";
 import { skillReferencesSha256 } from "./skill-storage.ts";
 import { createSkillsLibraryHost } from "./host/skills-library.ts"; import { startSkillUsageHost } from "./host/skill-usage-host.ts";
