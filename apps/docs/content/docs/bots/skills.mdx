@@ -21,6 +21,10 @@ The chat shows one line, such as “Scout added a skill: compare-suppliers”. *
 
 Ask for the job in your own words, and the bot picks the skill that fits. To pick one yourself, type `/` in the message box and choose it from the list.
 
+The bot’s own skills and the library skills assigned to it share one list in its prompt. The list holds up to 100 skills or 32,000 bytes, whichever comes first. Long descriptions and file paths can fill it sooner.
+
+Skills that don’t fit stay switched on. If the bot overlooks one, pick it with `/`. If the bot has the `skills_list` tool, you can also ask it to search for the skill by name.
+
 ## Add someone else’s skill
 
 <Steps>
