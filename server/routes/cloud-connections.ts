@@ -12,6 +12,7 @@ import type { ConnectionListing } from "../cloud-connections.ts";
 import type { ShareOutcome } from "../composio-share.ts";
 import { parseMcpOAuthRecord, type McpOAuthRecord } from "../mcp-oauth-store.ts";
 import type { McpRunsOn } from "../mcp-registry.ts";
+import type { PortableProviderKeysSnapshot } from "../provider-keys-sync.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 
@@ -29,6 +30,8 @@ export interface ConnectionsAnswer {
   connections: ConnectionListing[];
   /** Every key provider this server has a key for, by connection id, also one that is not listed because it stays here. */
   heldKeys?: string[];
+  /** Non-secret SHA-256 digests of portable API-key providers and custom providers kept in step across places. */
+  providerDigests?: Record<string, string>;
   /** The engines (instance ids) ready to run here now. */
   engines: string[];
   /** Programs a command-line MCP server may start that this server has. */
@@ -56,6 +59,8 @@ export interface CloudConnectionRouteDeps {
   adoptEmail?(accounts: unknown[]): { adopted: number; kept: number };
   /** Keeps the keys of these engines unused while a trial's Claude credit lasts; false when they run now. */
   holdKeys?(engines: string[]): boolean;
+  /** Portable API-key providers and custom providers on a personal Cloud home, for syncing back to this computer. */
+  providerKeys?(): PortableProviderKeysSnapshot;
 }
 
 export function createCloudConnectionRoutes(deps: CloudConnectionRouteDeps): RouteHandler {
@@ -72,6 +77,15 @@ export function createCloudConnectionRoutes(deps: CloudConnectionRouteDeps): Rou
       const asked = z.object({ for: z.array(z.string().regex(/^[\w.:-]{1,128}$/u)).max(20) }).safeParse(await readBody(req, 4096));
       if (!asked.success) return json(res, 400, { error: "send { for }: the engines a key runs" });
       return json(res, 200, { held: deps.holdKeys?.(asked.data.for) ?? false });
+    }
+    if (path === "/api/cloud-connections/provider-keys") {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      if (!String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return json(res, 415, { error: "content-type must be application/json" });
+      const refused = deps.personalRefusal?.("provider keys");
+      if (refused) { req.resume(); return json(res, 403, { error: refused }); }
+      if (!deps.providerKeys) { req.resume(); return json(res, 404, { error: "not found" }); }
+      await readBody(req, 4096);
+      return json(res, 200, deps.providerKeys());
     }
     const signIn = SIGN_IN.exec(path);
     if (path !== "/api/cloud-connections/connected-apps" && path !== "/api/cloud-connections/email" && !signIn) return json(res, 404, { error: "not found" });
