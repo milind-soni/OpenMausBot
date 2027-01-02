@@ -1911,3 +1911,21 @@ describe("an inline local image in one part of a message", () => {
     }
   });
 });
+
+describe("coordinate_bots mention prefix before block Markdown", () => {
+  const mentionPeers = [{ id: "eng", name: "Engineer", color: "blue" as const }];
+
+  it.each([
+    ["heading", "@Engineer\n\n### Summary\n- Check the migration", ">Summary</div>", "### Summary"],
+    ["blockquote", "@Engineer\n\n> Important note", "<blockquote", "&gt; Important note"],
+    ["fenced code", "@Engineer\n\n```ts\nconst x = 1;\n```", 'data-look="code-block"', "```ts"],
+    ["table", "@Engineer\n\n| Key | Value |\n| --- | --- |\n| A | 1 |", "<table", "| Key | Value |"],
+    ["thematic break", "@Engineer\n\n---\nNext section", "<hr", "<h2"],
+    ["ordered list starting past 1", "@Engineer\n\n2. Second item", "<ol", "2. Second item"],
+  ])("renders a leading %s cleanly after the mention paragraph", (_label, text, expectedTag, brokenOutput) => {
+    const html = renderToStaticMarkup(createElement(ChatMarkdown, { text, mentionPeers }));
+    expect(html).toContain("@Engineer");
+    expect(html).toContain(expectedTag);
+    expect(html).not.toContain(brokenOutput);
+  });
+});
