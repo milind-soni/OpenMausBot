@@ -11,8 +11,9 @@ import { onSessionEnded } from "./session-ended";
 
 /** `card`: the card's own answers. `inbox`: the inbox panel's. `own`: the person's answer to a question a bot decided. */
 export type AnswerPart = "card" | "inbox" | "own";
-/** `mail` and `block`: an edit of a Gmail draft's card or of text to reuse. `message`: of a sent message. */
-export type EditPart = "mail" | "block" | "message";
+/** `mail` and `block`: an edit of a Gmail draft's card or of text to reuse. `message`: of a sent message. `reply`: a reply
+ * to a line of the inbox. */
+export type EditPart = "mail" | "block" | "message" | "reply";
 /** A conversation of another place carries that place in its id. `id`: the question's request, or the message the card is. */
 export interface DraftSpot { threadId: string; id: string; part: AnswerPart | EditPart }
 
