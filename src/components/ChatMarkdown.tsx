@@ -827,7 +827,7 @@ const MARKDOWN_COMPONENTS: Components = {
   },
 };
 
-const MAY_LINK_THREAD = /#[^\s#]|openmausbot|\/chat\//i;
+const MAY_LINK_THREAD = /#[^\s#]|openmausbot|\\?\/chat\\?\//i;
 const NO_THREAD_REFS: ThreadRefsValue = { threads: [] };
 
 // One plugin list for everything every message shares; a message adds mentions only when it has an "@" and thread

@@ -649,8 +649,8 @@ describe("#Title thread links in markdown", () => {
     expect(markup).toContain("#QA PR 245");
   });
 
-  it("opens a relative chat link to another bot's visible thread using the original label", () => {
-    const markup = render("[Open the chat](/chat/review-42)");
+  it.each(["/chat/review-42", "\\/chat\\/review-42"])("opens a relative chat link %s using the original label", (href) => {
+    const markup = render("[Open the chat](" + href + ")");
     expect(markup).toContain('data-thread-link="review-42"');
     expect(markup).toContain('title="Open #Release review"');
     expect(markup).toContain(">Open the chat</button>");
