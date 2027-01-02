@@ -27,7 +27,7 @@ import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
 import { PaidPlanNotice } from "./PaidPlanNotice";
 import { SwitchCopilotAccount } from "./CopilotAccount";
-import { keyOnlyEngine } from "../../shared/engine-sign-in";
+import { customSignInBlocked, keyOnlyEngine } from "../../shared/engine-sign-in";
 
 function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): string | undefined {
   return snapshot?.reason ? localizedEngineCliReason(snapshot.reason, snapshot.reasonCode) : undefined;
@@ -44,6 +44,14 @@ export function offersSignIn(instance: InstanceInfo | undefined): boolean {
 
 export function needsCli(instance: InstanceInfo | undefined): boolean {
   return instance?.snapshot.state !== "available";
+}
+
+function needsVerification(instance: InstanceInfo): boolean {
+  return !needsCli(instance) && !needsSignIn(instance) && customSignInBlocked(instance);
+}
+
+export function needsSetup(instance: InstanceInfo): boolean {
+  return needsCli(instance) || needsVerification(instance);
 }
 
 export function serverTerminal(cloudHome: boolean): boolean {
@@ -763,6 +771,14 @@ export function EngineSetup({
     );
   }
 
+  if (needsVerification(instance)) {
+    return (
+      <div className={cn(!unframed && "rounded-xl border border-hairline/40 bg-control/30 p-3", className)}>
+        <div className="mb-2 text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
+        <CheckEnginesAgain />
+      </div>
+    );
+  }
   if (apiKeySetup(instance)) {
     return <ApiKeyEngineSetup instance={instance} className={className} unframed={unframed} />;
   }

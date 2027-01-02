@@ -6,6 +6,7 @@ import type { EngineAccess, ModelCatalog, ModelSelection, ProviderSnapshot } fro
 import { readyToRun, selectDefaultModelSelection, withInstanceConfig, withNewBotEffort, type SelectableInstance } from "./default-model-selection.ts";
 import { openAIReplacement } from "./drivers/model-not-found.ts";
 import { ManagedDesktopPolicy } from "./managed-policy.ts";
+import { heldSnapshot } from "./harness/probe-hold.ts";
 
 const codex = {
   instanceId: "codex",
@@ -43,6 +44,23 @@ describe("new bot default model selection", () => {
     const preferred = { instanceId: "codex", model: "selected-model" };
     expect(selectDefaultModelSelection([claude, instance], preferred)).toEqual(preferred);
   });
+  it.each(["primeAgent", "clineAgent"])("requires a confirmed sign-in before selecting %s", (driverKind) => {
+    const preferred = { instanceId: "custom", model: "agent-default" };
+    const engine = { instanceId: preferred.instanceId, driverKind, access: "custom" as const,
+      models: { default: preferred.model, options: [{ id: preferred.model, label: "Default", custom: true }] } };
+    const busy = { state: "unavailable", busy: true } satisfies ProviderSnapshot;
+    const held = heldSnapshot(undefined, busy, () => true);
+    const empty = { instanceId: "", model: "" };
+    for (const snapshot of [held, { state: "available" }, { ...held, authenticated: true }, { state: "available", authenticated: false }] as const) {
+      const candidate = { ...engine, snapshot };
+      expect(readyToRun(candidate)).toBe(false);
+      expect(selectDefaultModelSelection([candidate])).toEqual(empty);
+      expect(selectDefaultModelSelection([candidate, codex], preferred)).toEqual(empty);
+    }
+    const snapshot = heldSnapshot({ state: "available", authenticated: true }, busy, () => true);
+    expect(selectDefaultModelSelection([{ ...engine, snapshot }], preferred)).toEqual(preferred);
+  });
+
   it("never treats an installed signed-out Prime Agent as ready or auto-selectable", () => {
     const primeOut = {
       instanceId: "prime", driverKind: "primeAgent", access: "custom" as const,

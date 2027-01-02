@@ -511,6 +511,18 @@ describe("signed-out custom sign-in engine (Prime Agent)", () => {
     expect(asCurrent.current).toMatchObject({ warning: true, meta: "Sign-in required" });
   });
 
+  it("offers setup without a pick until Prime confirms sign-in", () => {
+    const selection = { instanceId: "prime", model: "agent-default" };
+    for (const snapshot of [{ state: "available" }, { state: "available", unverified: true },
+      { state: "available", unverified: true, authenticated: true }] as const) {
+      const built = menu([{ ...prime(true), snapshot }], { selection, bot: { name: "Pepper", selection } });
+      expect(built.ais[0]?.pick).toBeUndefined();
+      expect(built.ais[0]?.meta).toBe("Setup required");
+      expect(built.current).toMatchObject({ warning: true, meta: "Setup required" });
+      expect(built.groups[0]?.body).toEqual({ kind: "setUp" });
+    }
+  });
+
   it("allows picking once signed in", () => {
     const built = menu([claude(), prime(true)]);
     const primeAi = built.ais.find((ai) => ai.instance.instanceId === "prime");

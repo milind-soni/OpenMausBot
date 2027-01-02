@@ -200,6 +200,11 @@ function resolveConfigApiKey(key: string, env: Env): boolean {
   return true;
 }
 
+function hasProviderAuthHeader(headers: unknown, baseUrl: unknown): boolean {
+  return isPlainObject(headers) && Object.entries(headers).some(([name, value]) =>
+    present(name) && present(value) && (present(baseUrl) || /^(?:authorization|(?:x-)?api-key|x-goog-api-key|x-auth-token)$/i.test(name)));
+}
+
 function validCustomModelsAuth(agentDir: string, env: Env): boolean {
   try {
     const raw = readFileSync(join(agentDir, "models.json"), "utf8");
@@ -239,7 +244,7 @@ function validCustomModelsAuth(agentDir: string, env: Env): boolean {
           if (!hasProviderApi && typeof model.api !== "string" && !isBuiltIn) return false;
         }
       }
-      const hasRequestAuth = hasHeaders || (apiKey !== undefined && resolveConfigApiKey(apiKey, env));
+      const hasRequestAuth = hasProviderAuthHeader(entry.headers, entry.baseUrl) || (apiKey !== undefined && resolveConfigApiKey(apiKey, env));
       if ((isBuiltIn || modelList.length > 0) && hasRequestAuth) configured = true;
     }
     return configured;

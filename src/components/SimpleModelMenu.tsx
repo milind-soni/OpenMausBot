@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, EyeOff, Lightbulb, Loader2, LogIn, RefreshCw, Search, Settings, Sparkles, Star, X } from "lucide-react";
 import type { Bot, InstanceInfo } from "@/state/store";
 import type { EffortLevel } from "../../shared/wire";
+import { customSignInEngine } from "../../shared/engine-sign-in";
 import { nameBesideMark, type MenuGroup, type MenuModelRow, type SimpleMenu } from "@/lib/simple-model-menu";
 import { FavoriteStar } from "./FavoriteStar";
 import { HideModelButton } from "./HideModelButton";
@@ -138,14 +139,14 @@ function GroupBody({ group, props }: { group: MenuGroup; props: SimpleModelListP
         <>
           {body.rows.map((row, index) => (
             <div key={row.option.id} className="contents">
-              {index === body.localFrom && <div className={cn(MENU_LABEL, "pl-8 font-normal")}>{t("model.localModels")}</div>}
+              {index === body.localFrom && !customSignInEngine(instance) && <div className={cn(MENU_LABEL, "pl-8 font-normal")}>{t("model.localModels")}</div>}
               <MenuModel instance={instance} row={row} onPick={props.onPick} />
             </div>
           ))}
           {body.probing && (
             <div role="status" className={cn(MENU_LINE, "text-ink-tertiary")}>
               <Gutter><Loader2 size={14} className="animate-spin" aria-hidden="true" /></Gutter>
-              <span className="min-w-0 flex-1 truncate">{t("model.lookingLocal")}</span>
+              <span className="min-w-0 flex-1 truncate">{customSignInEngine(instance) ? t("model.loadingModels", { name: group.provider }) : t("model.lookingLocal")}</span>
             </div>
           )}
           {body.signInForOwn && (
@@ -259,6 +260,7 @@ export function SimpleModelList(props: SimpleModelListProps) {
   const [showHidden, setShowHidden] = useState(false);
   const current = menu.current;
   const top = Boolean(current || menu.follow);
+  const onlyLocal = menu.groups.length > 0 && menu.groups.every(({ instance }) => instance.access === "custom" && !customSignInEngine(instance));
   return (
     <div data-simple-model-menu className="flex min-h-0 flex-1 flex-col">
       {menu.search && (
@@ -269,7 +271,7 @@ export function SimpleModelList(props: SimpleModelListProps) {
             value={query}
             onChange={(event) => props.onQuery(event.target.value)}
             placeholder={t("model.search")}
-            aria-label={menu.groups.every((group) => group.instance.access === "custom") ? t("model.searchLocal") : t("model.search")}
+            aria-label={t(onlyLocal ? "model.searchLocal" : "model.search")}
             className="min-w-0 flex-1 bg-transparent text-[13px] leading-[18px] text-ink outline-none placeholder:text-ink-tertiary"
           />
           {query && (

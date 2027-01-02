@@ -1,5 +1,5 @@
 import type { InstanceInfo, ModelSelection } from "@/state/store";
-import { needsCli, needsSignIn } from "@/components/EngineSetup";
+import { needsSetup, needsSignIn } from "@/components/EngineSetup";
 import { customSignInEngine } from "../../shared/engine-sign-in";
 import { t } from "./i18n";
 import { modelOptionLabel } from "./model-label";
@@ -161,14 +161,14 @@ export function requiresEngineSignIn(instance: InstanceInfo | undefined, option?
 
 export function isPickerPaneBlocked(instance: InstanceInfo | undefined, pane: "main" | "custom"): boolean {
   if (!instance) return false;
-  return needsCli(instance) || ((pane !== "custom" || customSignInEngine(instance)) && needsSignIn(instance));
+  return needsSetup(instance) || ((pane !== "custom" || customSignInEngine(instance)) && needsSignIn(instance));
 }
 
 export function selectionBlockReason(instance: InstanceInfo | undefined, model: string): string | undefined {
   if (!instance) return undefined;
   const option = instance.models.options.find((candidate) => candidate.id === model);
   if (instance.policy) return t("policy.managedBy", { organization: instance.policy.organizationName });
-  if (needsCli(instance)) return t("model.setupRequired");
+  if (needsSetup(instance)) return t("model.setupRequired");
   if (requiresEngineSignIn(instance, option)) return t("model.signInRequired");
   if (option?.orgBlocked) return t("model.orgBlocked");
   if (option?.needsCliUpdate !== undefined) return t("engines.updateClaude");
@@ -227,7 +227,7 @@ function currentRow(input: SimpleMenuInput): MenuCurrent {
   if (option?.orgBlocked) return { ...row, meta: t("model.orgBlocked"), warning: true, blocked: true };
   if (option?.needsCliUpdate) return { ...row, meta: t("engines.updateClaude"), warning: true, blocked: true };
   if (active.policy) return { ...row, meta: t("policy.managedBy", { organization: active.policy.organizationName }), warning: true };
-  if (needsCli(active)) return { ...row, meta: t("model.setupRequired"), warning: true };
+  if (needsSetup(active)) return { ...row, meta: t("model.setupRequired"), warning: true };
   if (requiresEngineSignIn(active, option)) return { ...row, meta: t("model.signInRequired"), warning: true };
   if (bot.follows === true) return { ...row, meta: t("model.simple.botsModel", { name: bot.name }) };
   const family = signInFamily(active);
@@ -243,14 +243,14 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
   const { subscription, api, custom } = splitEngineRail(listed);
   const ordered = [...subscription, ...api, ...custom];
   const current = ordered.find((instance) => instance.instanceId === selection.instanceId);
-  const pickable = (input.paged ? ordered.filter((instance) => instance === current) : ordered).filter((instance) => !instance.policy && !needsCli(instance));
+  const pickable = (input.paged ? ordered.filter((instance) => instance === current) : ordered).filter((instance) => !instance.policy && !needsSetup(instance));
   const search = pickable.reduce((sum, instance) => sum + models.get(instance.instanceId)!.all.length, 0) > (input.paged ? PAGED_SEARCH_AFTER : SIMPLE_SEARCH_AFTER)
     || pickable.some(takesTypedModels);
   const query = search ? input.query.trim() : "";
   const ais = ordered.map((instance): MenuAi => {
     const ai = { instance, label: heading(instance, listed).label, current: instance === current };
     if (instance.policy) return { ...ai, meta: t("policy.managedBy", { organization: instance.policy.organizationName }) };
-    if (needsCli(instance)) return { ...ai, meta: t("model.setupRequired") };
+    if (needsSetup(instance)) return { ...ai, meta: t("model.setupRequired") };
     const { signedOut, all } = models.get(instance.instanceId)!;
     const open = all.filter((option) => !option.orgBlocked && option.needsCliUpdate === undefined).map((option: ModelChoice) => option.nativeModel ?? option.id);
     const pick = open.includes(instance.models.default) ? instance.models.default : open[0];
@@ -261,7 +261,7 @@ export function simpleModelMenu(input: SimpleMenuInput): SimpleMenu {
 
   function groupBody(instance: InstanceInfo, provider: string, label: string): MenuGroupBody | null {
     if (instance.policy) return query ? null : { kind: "policy", organization: instance.policy.organizationName, ...(instance.policy.team ? { team: true } : {}) };
-    if (needsCli(instance)) return query ? null : { kind: "setUp" };
+    if (needsSetup(instance)) return query ? null : { kind: "setUp" };
     const { signedOut, own, all, hiddenOptions } = models.get(instance.instanceId)!;
     if (all.length === 0 && hiddenOptions.length === 0) return query ? null : signedOut ? { kind: "signIn" } : { kind: "empty", loading: input.refreshing === instance.instanceId };
     const currentSelection = instance.instanceId === selection.instanceId ? selection : undefined;

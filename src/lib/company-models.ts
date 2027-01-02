@@ -1,6 +1,6 @@
 import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store";
 import { approvalModeFor, modelSwitchNeedsAsk } from "../../shared/approval-mode";
-import { customSignInEngine } from "../../shared/engine-sign-in";
+import { customSignInBlocked, customSignInEngine } from "../../shared/engine-sign-in";
 
 export function isCompanyInstance(instance: InstanceInfo): boolean {
   return instance.readOnly === true && instance.managed !== undefined && instance.instanceId.startsWith("company.");
@@ -11,8 +11,8 @@ export function companyInstanceFor(instances: readonly InstanceInfo[], provider:
 }
 
 export function instanceCanRun(instance: InstanceInfo | undefined): boolean {
-  return Boolean(instance && !instance.policy && instance.snapshot.state === "available" &&
-    ((instance.access === "custom" && !customSignInEngine(instance)) || instance.snapshot.authenticated !== false));
+  return Boolean(instance && !instance.policy && instance.snapshot.state === "available" && !customSignInBlocked(instance) &&
+    (instance.access === "custom" || instance.snapshot.authenticated !== false));
 }
 
 export function selectionCanRun(selection: ModelSelection, instances: readonly InstanceInfo[]): boolean {

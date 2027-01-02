@@ -1,5 +1,5 @@
 import { freeFallback, rankAis } from "../shared/ai-ranking.ts";
-import { customSignInEngine } from "../shared/engine-sign-in.ts";
+import { customSignInBlocked, customSignInEngine } from "../shared/engine-sign-in.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
 import type { EffortLevel, EngineAccess, InstanceConfigMap, ModelCatalog, ModelSelection, ProviderSnapshot } from "./contracts.ts";
 
@@ -56,8 +56,12 @@ export function signedOut(instance: SelectableInstance): boolean {
     && instance.snapshot.authenticated === false;
 }
 
+function selectable(instance: SelectableInstance, context: DefaultSelectionContext): boolean {
+  return instance.enabled !== false && confirmedAvailable(instance) && !customSignInBlocked(instance) && context.refusal?.(instance) === undefined;
+}
+
 export function readyToRun(instance: SelectableInstance, context: DefaultSelectionContext = {}): boolean {
-  return instance.enabled !== false && confirmedAvailable(instance) && context.refusal?.(instance) === undefined && !signedOut(instance);
+  return selectable(instance, context) && !signedOut(instance);
 }
 
 const defaultModel = (instance: SelectableInstance) => instance.models.default.trim()
@@ -79,12 +83,9 @@ export function selectDefaultModelSelection(
     const model = [preferred.model, context.replacement?.(preferred.model, preferred.instanceId) ?? ""].find((id) => id.trim() && offered(id))
       ?? (context.standIn?.(preferred.model, preferred.instanceId) ? preferred.model : undefined);
     if (
-      instance?.snapshot.state !== "available" ||
-      instance.enabled === false ||
-      signedOut(instance) ||
+      !instance ||
+      !readyToRun(instance, context) ||
       model === undefined ||
-      // A disallowed saved engine is unusable like an unavailable one: setup, never another provider.
-      context.refusal?.(instance) !== undefined ||
       (preferred.variant !== undefined && !instance.capabilities?.modelVariants)
     ) {
       return { instanceId: "", model: "" };
@@ -94,8 +95,8 @@ export function selectDefaultModelSelection(
     if (selection.effort && !offeredEffortLevels(instance, selection.model).includes(selection.effort)) delete selection.effort;
     return selection;
   }
-  const available = instances.filter((instance) => instance.enabled !== false && confirmedAvailable(instance) && context.refusal?.(instance) === undefined && defaultModel(instance));
-  const ready = available.filter((instance) => readyToRun(instance, context));
+  const available = instances.filter((instance) => selectable(instance, context) && defaultModel(instance));
+  const ready = available.filter((instance) => !signedOut(instance));
   const company = context.company;
   const personal = company && instances.some((instance) => company(instance.instanceId))
     ? best(ready.filter((instance) => !company(instance.instanceId)), context)

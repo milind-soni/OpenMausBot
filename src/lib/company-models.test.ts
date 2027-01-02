@@ -32,7 +32,10 @@ describe("Company switch planning", () => {
       access: "custom",
       models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
     });
-    expect(selectionCanRun({ instanceId: "prime", model: "agent-default" }, [signedOutPrime])).toBe(false);
+    for (const snapshot of [signedOutPrime.snapshot, { state: "available" }, { state: "available", unverified: true },
+      { state: "available", authenticated: true, unverified: true }] as const) {
+      expect(selectionCanRun({ instanceId: "prime", model: "agent-default" }, [{ ...signedOutPrime, snapshot }])).toBe(false);
+    }
     expect(selectionCanRun({ instanceId: "prime", model: "agent-default" }, [{ ...signedOutPrime, snapshot: { state: "available", authenticated: true } }])).toBe(true);
     const instances = [signedOutClaude, signedOutPrime, workingCodex, missingCli, companyRouter, companyClaude];
     const bots = [

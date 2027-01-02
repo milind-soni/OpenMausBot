@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, KeyRound, Loader2, RefreshCw } from "lucide-react";
 import { currentTaskBot, type Bot, type InstanceInfo, type ModelSelection } from "@/state/store"; import { sameFields, sameIds, useStoreActions, useStoreDispatch, useStoreSelector } from "@/state/store-select"; import type { ChatAlone } from "@/lib/chat-alone";
 import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
+import { customSignInEngine } from "../../shared/engine-sign-in";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
 import { pickerModelGroups, useHiddenModels } from "@/lib/hidden-models";
@@ -479,7 +480,7 @@ export function ModelPicker({
 
   const updateBotDefault = threadId ? setsDefault : ownerOrAdmin !== false;
   const pick = (instance: InstanceInfo, model: string) => {
-    if (bot.busy || instance.policy) return;
+    if (bot.busy || selectionBlockReason(instance, model)) return;
     const nextSelection = modelSelectionForPick(selection, instance, model);
     const targets = [currentTaskBot(profile, threadId ?? bot.threadId), ...(updateBotDefault ? [profile] : [])];
     const needsAsk = targets.map((target) => modelSwitchNeedsAsk(approvalModeFor(target),
@@ -520,13 +521,15 @@ export function ModelPicker({
   const { favorites: customFavorites, rest: customUnstarred } = splitFavorites(filteredCustom, modelInstanceId, starred);
   const { pinned, rest } = partitionCustomModels(customUnstarred);
   const blocked = isPickerPaneBlocked(railInstance, pane);
+  const providerCatalog = railInstance && customSignInEngine(railInstance);
+  const customHint = providerCatalog ? (threadId ? "model.chooseThreadHint" : "model.chooseHint") : "model.localHint";
   const canOpenCustom = Boolean(railInstance && !needsCli(railInstance));
   const canReturnToOfficial = official.length > 0;
   const lookingForLocal = Boolean(railInstance && probing.has(railInstance.instanceId));
   const lookingForLocalStatus = (
     <div role="status" className={cn(MENU_LINE, "justify-center text-ink-tertiary")}>
       <Loader2 size={14} className="shrink-0 animate-spin" aria-hidden="true" />
-      {t("model.lookingLocal")}
+      {providerCatalog ? t("model.loadingModels", { name: engineDisplayName(railInstance) }) : t("model.lookingLocal")}
     </div>
   );
   const canSetUpGlm = advanced && !remote && ownerOrAdmin === true && !state.instances.some(isGlmInstance) && (state.instances.length === 0 || state.instances.some((instance) => !instance.readOnly));
@@ -719,7 +722,7 @@ export function ModelPicker({
                         blocked ? "bg-warning/10 text-warning" : "bg-success/10 text-success",
                       )}
                     >
-                      {pane === "custom" && !blocked && railInstance.access !== "api" ? t("model.localModels") : engineStatus(railInstance)}
+                      {pane === "custom" && !blocked && !providerCatalog && railInstance.access !== "api" ? t("model.localModels") : engineStatus(railInstance)}
                     </span>
                   </div>
                 </div>
@@ -735,7 +738,7 @@ export function ModelPicker({
                 )}
                 {railInstance.access === "api"
                   ? <ApiKeyHint instance={railInstance} />
-                  : pane === "custom" && !blocked && <div className="mt-0.5 text-[12px] leading-4 text-ink-tertiary">{t("model.localHint")}</div>}
+                  : pane === "custom" && !blocked && <div className="mt-0.5 text-[12px] leading-4 text-ink-tertiary">{t(customHint)}</div>}
               </div>
 
               {pane === "custom" && canReturnToOfficial && (
@@ -763,7 +766,7 @@ export function ModelPicker({
               ) : blocked ? (
                 <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3 pt-1">
                   <EngineSetup instance={railInstance} intent={pane === "custom" ? engineSetupIntent(railInstance) : "cloud"} quiet={!advanced} onHost={remote} />
-                  {(railInstance.snapshot.chatgptPlan || (pane === "main" && official.length > 0) || needsCli(railInstance)) && (
+                  {(railInstance.snapshot.chatgptPlan || (pane === "main" && official.length > 0) || (!providerCatalog && needsCli(railInstance))) && (
                     <p className="mt-2 text-center text-[12px] leading-4 text-ink-tertiary">
                       {railInstance.snapshot.chatgptPlan ? t("engineSetup.chatgpt.modelsAfterSignIn") : pane === "main" && official.length > 0
                         ? official.length === 1 ? t("model.afterSetupOne") : t("model.afterSetupMany", { count: official.length })
@@ -777,7 +780,7 @@ export function ModelPicker({
                     (pane === "custom" && (query || custom.length > COMPACT_MODEL_COUNT))) && (
                     <ModelSearch
                       value={query}
-                      local={pane === "custom"}
+                      local={pane === "custom" && !providerCatalog}
                       onChange={(value) => {
                         setQuery(value);
                         if (value) setShowAll(true);
@@ -829,8 +832,8 @@ export function ModelPicker({
                         {rest.map(renderRow)}
                         {custom.length === 0 && (lookingForLocal ? lookingForLocalStatus : hiddenCustom.length === 0 && (
                           <div className="px-3 py-6 text-center">
-                            <div className="text-[13px] leading-[18px] text-ink">{t("model.noLocal")}</div>
-                            <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("model.noLocalHint")}</div>
+                            <div className="text-[13px] leading-[18px] text-ink">{t(providerCatalog ? "model.simple.noModels" : "model.noLocal")}</div>
+                            {!providerCatalog && <div className="mt-1 text-[12px] leading-4 text-ink-tertiary">{t("model.noLocalHint")}</div>}
                           </div>
                         ))}
                         {((custom.length > 0 && filteredCustom.length === 0 && (query || hiddenCustom.length === 0))

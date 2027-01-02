@@ -11,6 +11,7 @@ import { planBox } from "../../bot-box/plan.ts";
 import { ensureDirs, instanceConfigs } from "../../config.ts";
 import type { ProviderInstance, SendTurnInput } from "../../contracts.ts";
 import { stripProviderCredentialEnv } from "../../credential-env.ts";
+import { readyToRun } from "../../default-model-selection.ts";
 import { engineHomes } from "../../engine-homes/engine-homes.ts";
 import { Store } from "../../store.ts";
 import { removeTempDir } from "../../testing/cleanup.ts";
@@ -634,7 +635,13 @@ describe("Prime Agent over ACP", () => {
       ["custom provider missing api", { custom: { baseUrl: validBase.baseUrl, apiKey: "fixture", models: [{ id: "my-model" }] } }, false],
       ["custom provider without models", { custom: { baseUrl: validBase.baseUrl, apiKey: "fixture", api: "openai-completions" } }, false],
       ["built-in provider override with apiKey and custom model", { openai: { apiKey: "fixture", models: [{ id: "my-model" }] } }, true],
-      ["built-in provider override with headers only", { openai: { headers: { "X-My-Provider": "fixture" } } }, true],
+      ["empty headers", { openai: { headers: {} } }, false],
+      ["metadata only", { openai: { headers: { "X-Trace": "fixture" } } }, false],
+      ["blank authorization", { openai: { headers: { Authorization: " " } } }, false],
+      ["built-in provider with an authorization header", { openai: { headers: { authorization: "Bearer fixture" } } }, true],
+      ["built-in provider with an API key header", { anthropic: { headers: { "X-API-Key": "fixture" } } }, true],
+      ["provider-specific header on a custom endpoint", { openai: { baseUrl: validBase.baseUrl, headers: { "X-My-Provider": "fixture" } } }, true],
+      ["empty headers do not invalidate a different configured provider", { openai: { headers: {} }, custom: { ...validBase, apiKey: "fixture" } }, true],
       ["built-in provider with apiKey alone fails validation", { openai: { apiKey: "fixture" } }, false],
       ["mixed valid built-in and invalid custom rejects whole file", { openai: { apiKey: "fixture", models: [{ id: "my-model" }] }, bad: { ...validBase, authHeader: true } }, false],
       ["empty env var apiKey", { custom: { ...validBase, apiKey: "PRIME_EMPTY_KEY" } }, false, { PRIME_EMPTY_KEY: "" }],
@@ -656,13 +663,13 @@ describe("Prime Agent over ACP", () => {
           }],
         },
       }, true],
-      ["invalid modelOverride reasoning type", { openai: { headers: { "X-A": "1" }, modelOverrides: { "gpt-4o": { reasoning: "high" } } } }, false],
-      ["invalid modelOverride input type", { openai: { headers: { "X-A": "1" }, modelOverrides: { "gpt-4o": { input: "text" } } } }, false],
-      ["invalid modelOverride contextWindow negative", { openai: { headers: { "X-A": "1" }, modelOverrides: { "gpt-4o": { contextWindow: -1 } } } }, false],
-      ["invalid modelOverride cost type", { openai: { headers: { "X-A": "1" }, modelOverrides: { "gpt-4o": { cost: { output: "bad" } } } } }, false],
+      ["invalid modelOverride reasoning type", { openai: { headers: { "X-API-Key": "fixture" }, modelOverrides: { "gpt-4o": { reasoning: "high" } } } }, false],
+      ["invalid modelOverride input type", { openai: { headers: { "X-API-Key": "fixture" }, modelOverrides: { "gpt-4o": { input: "text" } } } }, false],
+      ["invalid modelOverride contextWindow negative", { openai: { headers: { "X-API-Key": "fixture" }, modelOverrides: { "gpt-4o": { contextWindow: -1 } } } }, false],
+      ["invalid modelOverride cost type", { openai: { headers: { "X-API-Key": "fixture" }, modelOverrides: { "gpt-4o": { cost: { output: "bad" } } } } }, false],
       ["valid typed modelOverride fields", {
         openai: {
-          headers: { "X-A": "1" },
+          headers: { "X-API-Key": "fixture" },
           modelOverrides: { "gpt-4o": { reasoning: false, input: ["text", "video"], contextWindow: 0, maxTokens: 0, cost: { input: 0.1 } } },
         },
       }, true],
@@ -693,6 +700,20 @@ describe("Prime Agent over ACP", () => {
 
     const { instance } = await create();
     expect(await instance.snapshot()).toMatchObject({ state: "available", authenticated: true, account: { method: "api-key" } });
+  });
+
+  it("keeps a hosted provider with only an empty header map signed out", async () => {
+    const dir = join(scratch, "empty-headers");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { openai: { headers: {} } } }));
+    instance = await PrimeAgentDriver.create({
+      instanceId, displayName: "Prime Agent", enabled: true,
+      environment: { HOME: scratch, USERPROFILE: scratch, FAKE_PRIME_LOG: log, PRIME_AGENT_CODING_AGENT_DIR: dir },
+      config: { cli, fullAuto: true, workspace: scratch },
+    });
+    const snapshot = await instance.snapshot();
+    expect(snapshot).toMatchObject({ state: "available", authenticated: false });
+    expect(readyToRun({ instanceId, driverKind: "primeAgent", access: "custom", models: instance.models, snapshot })).toBe(false);
   });
 
   it("keeps Prime credentials specific to the engine in both inherited and boxed environments", () => {

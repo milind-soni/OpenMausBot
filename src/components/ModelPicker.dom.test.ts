@@ -26,6 +26,10 @@ vi.mock("@/state/store", async (importOriginal) => ({
   }),
 }));
 vi.mock("@/lib/interface-mode", () => ({ useAdvancedMode: () => fixture.advanced, setAdvancedMode: () => {} }));
+vi.mock("@/lib/limit-resets", async (original) => ({
+  ...await original<typeof import("@/lib/limit-resets")>(),
+  useEngineLimits: () => [],
+}));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.ownerOrAdmin }));
 vi.mock("./Avatar", () => ({ BotAvatar: () => null }));
 
@@ -810,21 +814,31 @@ describe("older models behind Show all", () => {
   });
 });
 
-describe("signed-out Prime Agent in Simple and full pickers", () => {
-  const prime = (authenticated: boolean): InstanceInfo => ({
+it("keeps the local label and device hint for an Ollama model", async () => {
+  fixture.advanced = true;
+  fixture.instances = [claude([...three, { id: "ollama/llama4", label: "llama4 (Ollama)", custom: true }])];
+  render(scout("ollama/llama4"));
+  await openMain("click");
+  expect(menu()!.textContent).toContain("Local models");
+  expect(menu()!.textContent).toContain("already on your machine");
+});
+
+describe("Prime Agent in Simple and full pickers", () => {
+  const prime = (authenticated: boolean | undefined): InstanceInfo => ({
     instanceId: "prime",
     driverKind: "primeAgent",
     displayName: "Prime Agent",
     access: "custom",
     install: { signInCommand: "prime-agent", command: { darwin: "install-prime", linux: "install-prime" } },
-    snapshot: { state: "available", version: "0.10.10", authenticated },
+    snapshot: authenticated === undefined ? { state: "available", unverified: true } : { state: "available", version: "0.10.10", authenticated },
     modelsUnconfirmed: true,
     models: { default: "agent-default", options: [{ id: "agent-default", label: "Prime Agent default", custom: true }] },
   });
 
   for (const advanced of [true, false]) {
-    for (const authenticated of [false, true]) {
-      it(`${advanced ? "full" : "Simple"} picker ${authenticated ? "selects signed-in" : "shows /login instead of selecting signed-out"} Prime Agent`, () => {
+    for (const authenticated of [undefined, false, true]) {
+      const status = authenticated === undefined ? "unverified" : authenticated ? "signed-in" : "signed-out";
+      it(`${advanced ? "full" : "Simple"} picker ${authenticated ? "selects" : "blocks"} ${status} Prime Agent`, () => {
         fixture.advanced = advanced;
         fixture.instances = [claude(three), prime(authenticated)];
         render();
@@ -839,18 +853,25 @@ describe("signed-out Prime Agent in Simple and full pickers", () => {
         const pick = advanced
           ? [...menu()!.querySelectorAll<HTMLButtonElement>("button[data-menu-row]")].find((row) => row.textContent?.includes("Prime Agent default"))
           : menu()!.querySelector<HTMLButtonElement>('[data-simple-ai="prime"]');
-        if (advanced && !authenticated) {
+        if (advanced) {
           expect(menu()!.textContent).not.toContain("Local models");
-          expect(menu()!.textContent).toContain("/login");
-          expect(pick).toBeUndefined();
+          expect(menu()!.textContent).not.toContain("already on your machine");
+          if (authenticated) expect(menu()!.textContent).toContain("Choose a model for this thread.");
+          else expect(pick).toBeUndefined();
         }
         if (pick) flushSync(() => pick.click());
-        if (!authenticated) expect(menu()!.textContent).toContain("/login");
+        if (authenticated === false) expect(menu()!.textContent).toContain("/login");
+        if (authenticated === undefined) {
+          const retry = [...menu()!.querySelectorAll("button")].find((button) => button.textContent === "Check again");
+          fixture.refreshInstances.mockClear();
+          flushSync(() => retry!.click());
+          expect(fixture.refreshInstances).toHaveBeenCalledOnce();
+        }
         const sent = fixture.dispatch.mock.calls.map((call) => call[0]).filter((action) => action?.type === "setModel").map((action) => action.selection);
-        expect(sent.some((selection) => selection?.instanceId === "prime")).toBe(authenticated);
+        expect(sent.some((selection) => selection?.instanceId === "prime")).toBe(authenticated === true);
       });
 
-      it(`${advanced ? "full" : "Simple"} picker ${authenticated ? "allows" : "blocks"} "Use bot's model" when the bot default is ${authenticated ? "signed-in" : "signed-out"} Prime Agent`, async () => {
+      it(`${advanced ? "full" : "Simple"} picker ${authenticated ? "allows" : "blocks"} "Use bot's model" for ${status} Prime Agent`, async () => {
         fixture.advanced = advanced;
         fixture.instances = [claude(three), prime(authenticated)];
         const threadBot: Bot = {
@@ -873,7 +894,7 @@ describe("signed-out Prime Agent in Simple and full pickers", () => {
         expect(follow.disabled).toBe(!authenticated);
         flushSync(() => follow.click());
         const sent = fixture.dispatch.mock.calls.map((call) => call[0]).filter((action) => action?.type === "setModel").map((action) => action.selection);
-        expect(sent.some((selection) => selection?.instanceId === "prime")).toBe(authenticated);
+        expect(sent.some((selection) => selection?.instanceId === "prime")).toBe(authenticated === true);
       });
     }
   }

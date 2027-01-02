@@ -13,6 +13,7 @@ import { t } from "@/lib/i18n";
 import { Select } from "../Select";
 import { BackupReasoning } from "../BackupReasoning";
 import { backupNote } from "@/lib/engine-rail";
+import { customSignInBlocked } from "../../../shared/engine-sign-in";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { MAX_CONCURRENT_BOT_THREADS } from "../../../shared/bot-threads";
 import { allowsImageInput } from "../../../shared/image-input";
@@ -152,10 +153,13 @@ export function FallbackChain({ bot, onChange }: { bot: Bot; onChange: (fallback
   const taken = (instanceId: string, model: string, except?: number) =>
     (bot.modelSelection.instanceId === instanceId && bot.modelSelection.model === model)
     || chain.some((entry, at) => at !== except && entry.instanceId === instanceId && entry.model === model);
-  const offeredBy = (instance: InstanceInfo | undefined) =>
-    instance?.models.options.filter((model) => !model.orgBlocked && !model.needsCliUpdate && (instance.snapshot.authenticated !== false || model.custom)) ?? [];
+  const offeredBy = (instance: InstanceInfo | undefined) => {
+    if (!instance || customSignInBlocked(instance)) return [];
+    return instance.models.options.filter((model) => !model.orgBlocked && !model.needsCliUpdate && (instance.snapshot.authenticated !== false || model.custom));
+  };
   // The default too must be one the account offers now: not blocked, and signed in unless it is a custom model.
   const defaultOffered = (instance: InstanceInfo) => {
+    if (customSignInBlocked(instance)) return false;
     const listed = instance.models.options.find((model) => model.id === instance.models.default);
     return listed ? offeredBy(instance).includes(listed) : instance.snapshot.authenticated !== false;
   };
