@@ -12,10 +12,11 @@ const cacheRoot = process.env.OMB_SERVER_COMPILE_CACHE;
 // nothing from this.
 delete process.env.OMB_SERVER_COMPILE_CACHE;
 // libuv reads the size as its first task is queued. Programs the server starts must not inherit the desktop's.
-if (process.env.UV_THREADPOOL_SIZE === "16") {
+if (process.env.OMB_DESKTOP_POOL_SIZE) {
   stat(import.meta.filename, () => {});
   delete process.env.UV_THREADPOOL_SIZE;
 }
+delete process.env.OMB_DESKTOP_POOL_SIZE;
 
 let enabled = false;
 if (cacheRoot) {

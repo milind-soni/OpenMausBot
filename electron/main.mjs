@@ -29,7 +29,7 @@ import { evictStartupCacheOnce } from "./startup-cache-eviction.mjs"; import { a
 import { activateExistingWindow, releaseSingleInstanceLock } from "./single-instance.mjs";
 import { bootFailureMessage, bootTimeoutFor, listeningSignal, pollServerIdentity, restoreWaitRanOut, SERVER_LISTENING_GRACE_MS } from "./server-boot-probe.mjs"; import { createRestoreStarts, restorePlace } from "./restore-start.mjs"; import { createRestoringPage } from "./restore-page.mjs";
 import { createServerSupervisor } from "./server-supervisor.mjs";
-import { SERVER_POOL_THREADS, serverChildLaunch } from "./server-child-launch.mjs"; import { postDesktopMutationToken } from "./desktop-mutation-token.mjs";
+import { serverChildLaunch, serverPoolEnvironment } from "./server-child-launch.mjs"; import { postDesktopMutationToken } from "./desktop-mutation-token.mjs";
 import { packageUrlFromCommandLine, packageUrlFromDeepLink } from "./package-link.mjs";
 import { chatLinkFrom, chatLinkFromCommandLine, sendToHomePage } from "./chat-link.mjs"; import { installDesktopNotifications } from "./desktop-notifications.mjs"; import { createWindowlessNotifications } from "./windowless-notifications.mjs"; import { createMacWidgets } from "./mac-widgets.mjs";
 import { createOrganizationEntry, isOrganizationDeepLink, takeOrganizationDeepLink, organizationRestartIntent, withOrganizationRestartIntent, withoutOrganizationRestartIntent } from "./organization-entry.mjs";
@@ -1087,7 +1087,7 @@ async function startServerOn(port, dataDir = runningDataDir ?? startupEnvironmen
     OMB_STATIC_DIR: path.join(process.resourcesPath, "ui"),
     OMB_RESOURCES_PATH: process.resourcesPath, OMB_DESKTOP_PACKAGED: app.isPackaged ? "1" : "0",
     OMB_SKILLS_DIR: path.join(process.resourcesPath, "skills"),
-    OMB_PORT: String(port), UV_THREADPOOL_SIZE: process.env.UV_THREADPOOL_SIZE || SERVER_POOL_THREADS,
+    OMB_PORT: String(port), ...serverPoolEnvironment(),
     OMB_APP_VERSION: app.getVersion(),
     OMB_USER_DATA: app.getPath("userData"), OMB_HOST_LOCALE: app.isReady() ? app.getSystemLocale() : "", // a Mac or Windows app has no LANG
     ...(secureCredentials.composioApiKey

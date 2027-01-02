@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
-import { SERVER_POOL_THREADS, serverChildLaunch } from "./server-child-launch.mjs";
+import { serverChildLaunch, serverPoolEnvironment } from "./server-child-launch.mjs";
 
 const bootstrapSource = fileURLToPath(new URL("../scripts/desktop-server-entry.mjs", import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -242,22 +242,29 @@ test("nothing is pruned when Node keeps its cache somewhere else", (t) => {
 test("main gives the server 16 pool threads unless the person chose a number", () => {
   const main = readFileSync(new URL("./main.mjs", import.meta.url), "utf8");
   const start = main.indexOf("async function startServerOn(port,");
-  assert.match(main.slice(start, main.indexOf("utilityProcess.fork(entry", start)), /UV_THREADPOOL_SIZE: process\.env\.UV_THREADPOOL_SIZE \|\| SERVER_POOL_THREADS,/);
+  const body = main.slice(start, main.indexOf("utilityProcess.fork(entry", start));
+  assert.ok(body.indexOf("...serverPoolEnvironment(),") > body.indexOf("...process.env,"));
+  assert.equal(serverPoolEnvironment({}).UV_THREADPOOL_SIZE, "16");
+  assert.equal({ UV_THREADPOOL_SIZE: "8", ...serverPoolEnvironment({ UV_THREADPOOL_SIZE: "8" }) }.UV_THREADPOOL_SIZE, "8");
 });
 
 const REPORTING_POOL = `
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
-const child = execFileSync(process.execPath, ["-p", "process.env.UV_THREADPOOL_SIZE ?? null"], { encoding: "utf8" }).trim();
+const child = JSON.parse(execFileSync(process.execPath, ["-p", "JSON.stringify([process.env.UV_THREADPOOL_SIZE ?? null, process.env.OMB_DESKTOP_POOL_SIZE ?? null])"], { encoding: "utf8" }));
 const tasks = "/proc/self/task";
 console.log(JSON.stringify({ child, threads: existsSync(tasks) ? readdirSync(tasks).length : null }));
 `;
 
-test("the server's pool has the desktop's threads, and what it starts does not inherit them", (t) => {
+test("the server's pool has the desktop's threads, and what it starts inherits only a size the person set", (t) => {
   const dir = stage(t, REPORTING_POOL);
-  const usual = runEntry(dir, undefined, { UV_THREADPOOL_SIZE: "" });
-  const desktop = runEntry(dir, undefined, { UV_THREADPOOL_SIZE: SERVER_POOL_THREADS });
-  assert.equal(desktop.report.child, "null");
-  if (process.platform === "linux") assert.ok(desktop.report.threads >= usual.report.threads + 12, JSON.stringify([usual.report, desktop.report]));
-  assert.equal(runEntry(dir, undefined, { UV_THREADPOOL_SIZE: "24" }).report.child, "24");
+  const start = (own) => runEntry(dir, undefined, { ...own, ...serverPoolEnvironment(own) }).report;
+  const usual = runEntry(dir, undefined, { UV_THREADPOOL_SIZE: "4" }).report;
+  const desktop = start({ UV_THREADPOOL_SIZE: "" });
+  assert.deepEqual(desktop.child, [null, null]);
+  if (process.platform === "linux") assert.ok(desktop.threads >= usual.threads + 12, JSON.stringify([usual, desktop]));
+  for (const size of ["16", "24"]) {
+    assert.deepEqual(start({ UV_THREADPOOL_SIZE: size }).child, [size, null]);
+    assert.deepEqual(runEntry(dir, undefined, { UV_THREADPOOL_SIZE: size }).report.child, [size, null], "a container's start has no marker");
+  }
 });
