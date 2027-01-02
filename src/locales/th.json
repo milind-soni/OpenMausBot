@@ -702,7 +702,7 @@
   "upgradeCard.offer.memory": "แพ็กเกจ {plan} มีหน่วยความจำ {memory} GB บอทจึงทำงานพร้อมกันได้มากขึ้น",
   "upgradeCard.offer.hours": "แพ็กเกจ {plan} มีชั่วโมงเดสก์ท็อปบนคลาวด์ {hours} ชั่วโมงต่อเดือน",
   "upgradeCard.cause.credit": "เครดิต Claude ที่รวมอยู่ในแพ็กเกจของคุณหมดแล้ว",
-  "upgradeCard.cause.voice": "การตอบด้วยเสียงของแพ็กเกจคุณสำหรับเดือนนี้หมดแล้ว",
+  "upgradeCard.cause.voice": "คุณใช้การตอบด้วยเสียงของเดือนนี้ไปแล้ว {percent}%",
   "upgradeCard.offer.credit": "{plan} มีเครดิต Claude {amount} ทุกเดือน",
   "upgradeCard.offer.voice": "{plan} มีการตอบด้วยเสียงประมาณ {minutes} นาทีต่อเดือน",
   "upgradeCard.offer.bigger": "ลองพิจารณาอัปเกรดแพ็กเกจ แพ็กเกจที่ใหญ่กว่าให้มากกว่า",

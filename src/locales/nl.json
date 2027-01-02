@@ -863,7 +863,7 @@
   "upgradeCard.offer.memory": "{plan} heeft {memory} GB geheugen, zodat meer bots tegelijk kunnen werken.",
   "upgradeCard.offer.hours": "{plan} bevat {hours} clouddesktopuren per maand.",
   "upgradeCard.cause.credit": "Je inbegrepen Claude-tegoed is op.",
-  "upgradeCard.cause.voice": "De spraakantwoorden van je abonnement voor deze maand zijn op.",
+  "upgradeCard.cause.voice": "Je hebt {percent}% van de spraakantwoorden van deze maand gebruikt.",
   "upgradeCard.offer.credit": "{plan} bevat elke maand {amount} Claude-tegoed.",
   "upgradeCard.offer.voice": "{plan} bevat ongeveer {minutes} minuten spraakantwoorden per maand.",
   "upgradeCard.offer.bigger": "Overweeg een groter abonnement: daar zit meer in.",

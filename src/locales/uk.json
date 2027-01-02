@@ -409,7 +409,7 @@
   "upgradeCard.offer.memory": "У тарифі {plan} {memory} ГБ пам’яті, тож більше ботів можуть працювати одночасно.",
   "upgradeCard.offer.hours": "Тариф {plan} містить {hours} год хмарного робочого столу на місяць.",
   "upgradeCard.cause.credit": "Включений кредит Claude вичерпано.",
-  "upgradeCard.cause.voice": "Голосові відповіді вашого тарифу на цей місяць вичерпано.",
+  "upgradeCard.cause.voice": "Ви використали {percent}% голосових відповідей за цей місяць.",
   "upgradeCard.offer.credit": "{plan} містить {amount} кредиту Claude щомісяця.",
   "upgradeCard.offer.voice": "{plan} містить близько {minutes} хв голосових відповідей на місяць.",
   "upgradeCard.offer.bigger": "Подумайте про перехід на вищий тариф: він містить більше.",

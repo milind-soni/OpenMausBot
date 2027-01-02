@@ -814,7 +814,7 @@
   "upgradeCard.offer.memory": "O plano {plan} tem {memory} GB de memória, então mais bots podem trabalhar ao mesmo tempo.",
   "upgradeCard.offer.hours": "O plano {plan} inclui {hours} horas de desktop na nuvem por mês.",
   "upgradeCard.cause.credit": "Seu crédito do Claude incluído acabou.",
-  "upgradeCard.cause.voice": "As respostas de voz do seu plano para este mês acabaram.",
+  "upgradeCard.cause.voice": "Você usou {percent}% das respostas de voz deste mês.",
   "upgradeCard.offer.credit": "O plano {plan} inclui {amount} de crédito do Claude todo mês.",
   "upgradeCard.offer.voice": "O plano {plan} inclui cerca de {minutes} minutos de respostas de voz por mês.",
   "upgradeCard.offer.bigger": "Considere fazer upgrade do seu plano: um maior inclui mais.",

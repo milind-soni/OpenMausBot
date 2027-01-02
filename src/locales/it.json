@@ -717,7 +717,7 @@
   "upgradeCard.offer.memory": "{plan} ha {memory} GB di memoria, così più bot possono lavorare insieme.",
   "upgradeCard.offer.hours": "{plan} include {hours} ore di desktop cloud al mese.",
   "upgradeCard.cause.credit": "Il tuo credito Claude incluso è esaurito.",
-  "upgradeCard.cause.voice": "Le risposte vocali del tuo piano per questo mese sono esaurite.",
+  "upgradeCard.cause.voice": "Hai usato il {percent}% delle risposte vocali di questo mese.",
   "upgradeCard.offer.credit": "{plan} include {amount} di credito Claude ogni mese.",
   "upgradeCard.offer.voice": "{plan} include circa {minutes} minuti di risposte vocali al mese.",
   "upgradeCard.offer.bigger": "Valuta di passare a un piano superiore: include di più.",

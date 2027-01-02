@@ -19,7 +19,7 @@ const PLANS: CloudOfferPlan[] = [
   { tier: "max", amount: 9900, allowances: sizes({ cpus: 4, memoryMb: 8192, maxDiskGb: 200, computers: 4, computerHours: 150, voiceCharacters: 180_000, claudeCreditUsdPerMonth: 99 }) },
 ];
 const usage = (extra: Partial<CloudUsage> = {}): CloudUsage => ({ tier: "starter", resetsAt: Date.UTC(2027, 0, 1),
-  meters: [{ kind: "computerHours", used: 10, max: 10, usedUp: true }, { kind: "storage", used: 9.3, max: 10 }],
+  meters: [{ kind: "computerHours", used: 10, max: 10, usedUp: true }, { kind: "storage", used: 9.3, max: 10 }, { kind: "voice", used: 29_000, max: 30_000 }],
   upgrades: [{ tier: "pro", amount: 4900 }, { tier: "max", amount: 9900 }], ...extra });
 const record = (hintsSeen: string[] = []): OnboardingStatus => ({ completedAt: "2026-09-01", version: 1, reelSeen: true, hintsSeen });
 type Row = Pick<Message, "id" | "role" | "kind" | "at" | "tool" | "automated">;
@@ -269,7 +269,7 @@ it("each kind's Upgrade carries a source that main lets through, its own where i
   expect(UPGRADE_CARD_KINDS.map(upgradeCardSource)).toEqual(["upgrade_card_wait", "upgrade_card_memory", "upgrade_card_cpu", "upgrade_card_hours", "app_usage", "app_usage", "upgrade_card_disk"]);
 });
 
-describe("the plan's Claude credit and voice, used up", () => {
+describe("the plan's Claude credit and voice, running out", () => {
   it("credit is the turn the Cloud's own Claude credit could not pay for, never a person's own Claude or ChatGPT limit", () => {
     const at = (tool: Partial<NonNullable<Row["tool"]>>) => chatLimitMoment([said("m", NOW - 9_000), failed("f", NOW - 1_000, tool)], waiting)?.kind ?? null;
     expect(at({ trialCredit: "used_up" })).toBe("credit");
@@ -278,12 +278,12 @@ describe("the plan's Claude credit and voice, used up", () => {
     expect(at({ setup: true })).toBeNull();
   });
 
-  it("voice is the month's included voice at its end, not before, and rests until the next billing period", () => {
+  it("voice is the month's included voice from 90%, since a reply that would pass its end is refused, and rests until the next billing period", () => {
     const voice = (used: number) => usage({ meters: [{ kind: "voice", used, max: 30_000 }] });
-    expect(voiceMoment(voice(29_000))).toBeNull();
-    const moment = voiceMoment(voice(30_000))!;
+    expect(voiceMoment(voice(26_000))).toBeNull();
+    const moment = voiceMoment(voice(29_700))!;
     expect(moment.kind).toBe("voice");
-    expect(upgradeCardView(facts(moment, { usage: voice(30_000) }))).toMatchObject({ cause: "Your plan's voice replies for this month are used up.", offer: "Pro includes about 60 minutes of voice replies a month." });
+    expect(upgradeCardView(facts(moment, { usage: voice(29_700) }))).toMatchObject({ cause: "You've used 99% of this month's voice replies.", offer: "Pro includes about 60 minutes of voice replies a month." });
     const seen = record([`upc-voice-s${NOW - 3 * DAY}`]);
     expect(upgradeCardView(facts(moment, { usage: voice(30_000), record: seen }))).toBeNull();
   });
@@ -308,10 +308,10 @@ describe("in a browser, where no app can read or change the plan", () => {
       offer: "Consider upgrading your plan: a bigger one has more.", price: "", action: "Upgrade", url: "https://plan.example.test/?upgrade=1" });
   });
 
-  it("is not shown on the top plan, a team's, an unknown one, in a trial, or for a limit this page has no numbers for", () => {
+  it("is not shown on the top plan, a team's, an unknown one, in a trial, before the Admin said whether one runs, or for a limit this page has no numbers for", () => {
     for (const plan of ["max", "team", "business", undefined]) expect(seen({ plan }), String(plan)).toBeNull();
     expect(seen({ on: false })).toBeNull();
-    expect(seen({ trial: true })).toBeNull();
+    for (const trial of [true, undefined]) expect(seen({ trial }), String(trial)).toBeNull();
     for (const kind of ["credit", "voice", "disk"] as const) expect(seen({ moment: { kind, key: "f" } }), kind).toBeNull();
     expect(seen({ moment: { kind: "wait", key: "f", dueAt: NOW + 5_000 } })).toBeNull();
   });

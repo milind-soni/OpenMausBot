@@ -775,7 +775,7 @@
   "upgradeCard.offer.memory": "{plan} 提供 {memory} GB 内存，可以让更多机器人同时工作。",
   "upgradeCard.offer.hours": "{plan} 每月包含 {hours} 小时云桌面时长。",
   "upgradeCard.cause.credit": "套餐包含的 Claude 额度已用完。",
-  "upgradeCard.cause.voice": "本月套餐的语音回复已用完。",
+  "upgradeCard.cause.voice": "你已使用本月语音回复的 {percent}%。",
   "upgradeCard.offer.credit": "{plan} 每月包含 {amount} 的 Claude 额度。",
   "upgradeCard.offer.voice": "{plan} 每月包含约 {minutes} 分钟的语音回复。",
   "upgradeCard.offer.bigger": "考虑升级套餐：更高的套餐包含更多用量。",

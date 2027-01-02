@@ -575,7 +575,7 @@
   "upgradeCard.offer.memory": "{plan} hat {memory} GB Arbeitsspeicher, sodass mehr Bots gleichzeitig arbeiten können.",
   "upgradeCard.offer.hours": "{plan} enthält {hours} Cloud-Desktop-Stunden im Monat.",
   "upgradeCard.cause.credit": "Dein enthaltenes Claude-Guthaben ist aufgebraucht.",
-  "upgradeCard.cause.voice": "Die Sprachantworten deines Tarifs für diesen Monat sind aufgebraucht.",
+  "upgradeCard.cause.voice": "Du hast {percent} % der Sprachantworten für diesen Monat verbraucht.",
   "upgradeCard.offer.credit": "{plan} enthält jeden Monat {amount} Claude-Guthaben.",
   "upgradeCard.offer.voice": "{plan} enthält etwa {minutes} Minuten Sprachantworten im Monat.",
   "upgradeCard.offer.bigger": "Ein größerer Tarif bietet dir mehr. Vielleicht lohnt sich ein Upgrade.",

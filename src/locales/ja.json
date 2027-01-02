@@ -693,7 +693,7 @@
   "upgradeCard.offer.memory": "{plan} はメモリー {memory} GB で、より多くのボットが同時に作業できます。",
   "upgradeCard.offer.hours": "{plan} には月 {hours} 時間のクラウドデスクトップが含まれます。",
   "upgradeCard.cause.credit": "含まれている Claude クレジットを使い切りました。",
-  "upgradeCard.cause.voice": "今月のプランの音声返信を使い切りました。",
+  "upgradeCard.cause.voice": "今月の音声返信の {percent}% を使用しました。",
   "upgradeCard.offer.credit": "{plan} には毎月 {amount} 分の Claude クレジットが含まれます。",
   "upgradeCard.offer.voice": "{plan} には月に約 {minutes} 分の音声返信が含まれます。",
   "upgradeCard.offer.bigger": "プランのアップグレードをご検討ください。上位のプランではさらに多く使えます。",

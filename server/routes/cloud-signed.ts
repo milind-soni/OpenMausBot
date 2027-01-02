@@ -60,8 +60,8 @@ export function createCloudSignedRoutes(deps: {
   policyChanged?: (() => void) | null;
   /** The plan was cancelled (true) or renews again (false); absent on a server that is not a Cloud home. */
   plan?: ((cancelled: boolean) => void) | null;
-  /** Which plan this Cloud is on now; absent on a server that is not a Cloud home. */
-  planTier?: ((tier: string) => void) | null;
+  /** Which plan this Cloud is on now, and whether its free trial runs (undefined: the Admin didn't say); absent on a server that is not a Cloud home. */
+  planTier?: ((tier: string, trial?: boolean) => void) | null;
   /** The limits the Admin sets for this Cloud (host/cloud-turn-cap.ts), and what is in force after them, sent back. */
   planLimits?: ((limits: unknown) => unknown) | null;
   /** The home's clock watch (server/cloud-clock.ts); absent on a server that is not a Cloud home. */
@@ -178,13 +178,13 @@ export function createCloudSignedRoutes(deps: {
       if (!verdict.ok) { console.warn(`cloud plan request refused from ${source}: ${verdict.error}`); json(res, verdict.status, { error: verdict.error }); return true; }
       let parsed: unknown;
       try { parsed = JSON.parse(body.toString("utf8")); } catch { json(res, 400, { error: "invalid_body" }); return true; }
-      const { cancelled, tier, limits } = (parsed ?? {}) as { cancelled?: unknown; tier?: unknown; limits?: unknown };
+      const { cancelled, tier, trial, limits } = (parsed ?? {}) as { cancelled?: unknown; tier?: unknown; trial?: unknown; limits?: unknown };
       const saysCancelled = typeof cancelled === "boolean", saysTier = typeof tier === "string" && CLOUD_TIER.test(tier);
       // Limits that are not an object are passed over, never refused: the Admin does not ask again after a refusal.
       const saysLimits = Boolean(deps.planLimits) && typeof limits === "object" && limits !== null && !Array.isArray(limits);
       if ((cancelled !== undefined && !saysCancelled) || (tier !== undefined && !saysTier) || (!saysCancelled && !saysTier && !saysLimits)) { json(res, 400, { error: "invalid_plan" }); return true; }
       if (saysCancelled) deps.plan?.(cancelled);
-      if (saysTier) deps.planTier?.(tier);
+      if (saysTier) deps.planTier?.(tier, typeof trial === "boolean" ? trial : undefined);
       // The plan above is already taken: limits that throw are left out of the answer, never a refusal of the whole message.
       let inForce: unknown;
       try { inForce = saysLimits ? deps.planLimits!(limits) : undefined; } catch (error) { console.warn(`cloud plan: limits not taken: ${error instanceof Error ? error.message : String(error)}`); }

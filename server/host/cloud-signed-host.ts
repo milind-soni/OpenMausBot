@@ -32,7 +32,7 @@ export interface CloudSignedHostDeps {
   /** The plan was cancelled, or renews again (the Admin's signed request): routines wait while it is cancelled. */
   plan?: (cancelled: boolean) => void;
   /** Which plan this Cloud is on now (the Admin's signed request). */
-  planTier?: (tier: string) => void;
+  planTier?: (tier: string, trial?: boolean) => void;
   /** The limits the Admin sets for this Cloud (host/cloud-turn-cap.ts); what is in force after them is sent back. */
   planLimits?: (limits: unknown) => unknown;
   /** Tests: the clock watch to use instead of the home's own (which measures over the network and is registered for wakes). */

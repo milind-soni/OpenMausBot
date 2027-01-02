@@ -22,7 +22,7 @@ const PLANS: CloudOfferPlan[] = [
   { tier: "pro", amount: 4900, allowances: sizes({ cpus: 8, memoryMb: 4096, maxDiskGb: 100, computerHours: 300, voiceCharacters: 60_000, claudeCreditUsdPerMonth: 49 }) },
   { tier: "max", amount: 9900, allowances: sizes({ cpus: 8, memoryMb: 8192, maxDiskGb: 200, computerHours: 800, voiceCharacters: 180_000 }) },
 ];
-const USAGE: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "computerHours", used: 100, max: 100, usedUp: true }, { kind: "storage", used: 27.9, max: 30 }],
+const USAGE: CloudUsage = { tier: "starter", resetsAt: Date.UTC(2027, 0, 1), meters: [{ kind: "computerHours", used: 100, max: 100, usedUp: true }, { kind: "storage", used: 27.9, max: 30 }, { kind: "voice", used: 28_600, max: 30_000 }],
   upgrades: [{ tier: "pro", amount: 4900 }, { tier: "max", amount: 9900 }] };
 const KINDS: readonly string[] = ["wait", "memory", "cpu", "hours", "credit", "voice", "disk"];
 const noop = () => {};

@@ -409,7 +409,7 @@
   "upgradeCard.offer.memory": "{plan} में {memory} GB मेमोरी है, इसलिए ज़्यादा बॉट्स एक साथ काम कर सकते हैं।",
   "upgradeCard.offer.hours": "{plan} में हर महीने {hours} क्लाउड डेस्कटॉप घंटे शामिल हैं।",
   "upgradeCard.cause.credit": "आपका शामिल Claude क्रेडिट खत्म हो गया है।",
-  "upgradeCard.cause.voice": "इस महीने के लिए आपके प्लान के वॉइस जवाब खत्म हो गए हैं।",
+  "upgradeCard.cause.voice": "आपने इस महीने के {percent}% वॉइस जवाब इस्तेमाल कर लिए हैं।",
   "upgradeCard.offer.credit": "{plan} में हर महीने {amount} का Claude क्रेडिट शामिल है।",
   "upgradeCard.offer.voice": "{plan} में हर महीने लगभग {minutes} मिनट के वॉइस जवाब शामिल हैं।",
   "upgradeCard.offer.bigger": "अपना प्लान अपग्रेड करने पर विचार करें: बड़े प्लान में ज़्यादा मिलता है।",

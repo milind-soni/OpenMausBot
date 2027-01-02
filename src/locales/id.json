@@ -875,7 +875,7 @@
   "upgradeCard.offer.memory": "{plan} memiliki memori {memory} GB, sehingga lebih banyak bot dapat bekerja bersamaan.",
   "upgradeCard.offer.hours": "{plan} mencakup {hours} jam desktop cloud per bulan.",
   "upgradeCard.cause.credit": "Kredit Claude yang disertakan sudah habis.",
-  "upgradeCard.cause.voice": "Balasan suara paketmu untuk bulan ini sudah habis.",
+  "upgradeCard.cause.voice": "Kamu sudah memakai {percent}% balasan suara bulan ini.",
   "upgradeCard.offer.credit": "{plan} menyertakan kredit Claude {amount} setiap bulan.",
   "upgradeCard.offer.voice": "{plan} menyertakan sekitar {minutes} menit balasan suara per bulan.",
   "upgradeCard.offer.bigger": "Pertimbangkan untuk meningkatkan paketmu: paket yang lebih besar menyediakan lebih banyak.",

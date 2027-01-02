@@ -628,7 +628,7 @@
   "upgradeCard.offer.memory": "{plan} 有 {memory} GB 記憶體，可以讓更多機器人同時工作。",
   "upgradeCard.offer.hours": "{plan} 每月包含 {hours} 小時雲端桌面時數。",
   "upgradeCard.cause.credit": "方案包含的 Claude 額度已用完。",
-  "upgradeCard.cause.voice": "本月方案的語音回覆已用完。",
+  "upgradeCard.cause.voice": "你已使用本月語音回覆的 {percent}%。",
   "upgradeCard.offer.credit": "{plan} 每月包含 {amount} 的 Claude 額度。",
   "upgradeCard.offer.voice": "{plan} 每月包含約 {minutes} 分鐘的語音回覆。",
   "upgradeCard.offer.bigger": "考慮升級方案：更高的方案包含更多用量。",

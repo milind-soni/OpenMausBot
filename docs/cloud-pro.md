@@ -2299,10 +2299,12 @@ before the engines are read again.
 **`POST /api/cloud/plan`**, signed over its JSON body like the sleep request:
 `{"v":1,"cancelled":true}` when the customer cancels, `{"v":1,"cancelled":false}`
 when renewal is back on, and `{"v":1,"tier":"starter"}` for which plan this Cloud
-is on now (either or both). `200 {"ok":true}`; `400 {"error":"invalid_plan"}`
+is on now (either or both). Beside a `tier`, `"trial":true|false` says whether its free trial runs; left out, the home
+doesn't know, and one that is not a boolean is passed over. `200 {"ok":true}`; `400 {"error":"invalid_plan"}`
 without one of them, or with a malformed one. The tier is kept across restarts
 (`server/host/cloud-plan-tier.ts`) and counts at once; a home that was never told
-is not Starter. Bot API uses it. The Admin does not send any of this yet.
+is not Starter. Bot API uses it, and so does the browser's upgrade card. The Admin sends `tier` and `trial`; it does not send
+`cancelled` yet.
 The same message may carry `limits`, alone or with the others: the limit on
 turns at once for this Cloud. Its shape, its answer and what an older home does
 with it are in [cloud-turn-cap.md](cloud-turn-cap.md).
@@ -2719,14 +2721,14 @@ over the message box, never as a dialog, when the chat's latest turn met a limit
 | `cpu` | a failed row coded `chat.notice.cloudBusyStart` or `chat.notice.cloudOutOfCpu` | `upgrade_card_cpu` |
 | `hours` | a failed row whose place is `cc-no-hours`, never during a free trial (its hours come with the first payment, on any plan) | `upgrade_card_hours` |
 | `credit` | a failed row marked `tool.trialCredit` `used_up`: the Claude credit included with the plan, used up (`server/cloud-credit-provider.ts`); never a person's own Claude or ChatGPT limit, and only where the next plan includes more of it every month | `app_usage` |
-| `voice` | the usage meter's `voice` at 100% | `app_usage` |
+| `voice` | the usage meter's `voice` at 90% or more (a reply that would pass the month's end is refused, so the meter stops short of 100%) | `app_usage` |
 | `disk` | the usage meter's `storage` at 90% or more of the most the plan grows it to | `upgrade_card_disk` |
 
 It says what happened in one line, what the next plan has for it and its price in a second (the room card's own price
 words), **Upgrade to <plan>** and a small ✕. `credit` and `voice` came later: an installed app's main refuses a source it
 doesn't know, so they use the included use's own. Only on the person's own Cloud's page in the desktop app, with its plan read
-from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats or a
-phone (a browser: below); never in a free trial that is running (the snapshot's trial not ended, or the usage's trial end
+from main (which answers only for the account that pays): never on a team's Cloud, a server, this computer's own chats or
+the phone app (a browser: below); never in a free trial that is running (the snapshot's trial not ended, or the usage's trial end
 still ahead; an old end date on a paying account's record is no trial); never on a desktop an organization runs (main
 hands it no catalog: `plans()` answers null once the organization's saved connection has been restored, and also when
 that connection can't be read or needs signing in again) or from an
@@ -2736,10 +2738,10 @@ while the sidebar's room card says the same thing. Nothing shows until the catal
 
 **In a browser** on the person's own Cloud there is no app to read the plan's numbers or change it. The card then says what
 happened and "Consider upgrading your plan: a bigger one has more.", and **Upgrade** opens the Plan page with its upgrade
-sheet (`CLOUD_UPGRADE_URL`, `/cloud?upgrade=1`: the price first, nothing changes until it is confirmed there). Only for its
+sheet (`CLOUD_UPGRADE_URL`, `/cloud?upgrade=1`: the plans to choose from, then the price; nothing changes until it is confirmed there). Only for its
 owner (`viewer.canSave`), for `wait`, `memory`, `cpu` and `hours` (each bigger plan raises them), on Starter, Personal or Pro
-as the server last heard from the Admin (`cloudPlan` in `GET /api/config`, from `cloud-plan-tier.ts`), and not while the
-Cloud's Claude credit is still in use, which in a browser can't be told from a trial's. The same switches and rests apply.
+as the server last heard from the Admin (`cloudPlan` in `GET /api/config`, from `cloud-plan-tier.ts`), and only once it has also heard that no free trial runs
+(`cloudTrial` false): an Admin that doesn't say keeps the card away. The same switches and rests apply.
 There, Settings → Plan & billing has **Upgrade** beside **Open billing**, and Starter's bot limit opens the same page.
 
 **In the account menu**, Plan & billing says **Upgrade** while a bigger plan is there to move to.

@@ -447,7 +447,7 @@
   "upgradeCard.offer.memory": "Gói {plan} có {memory} GB bộ nhớ, nên nhiều bot hơn có thể làm việc cùng lúc.",
   "upgradeCard.offer.hours": "Gói {plan} gồm {hours} giờ dùng máy tính đám mây mỗi tháng.",
   "upgradeCard.cause.credit": "Tín dụng Claude đi kèm của bạn đã hết.",
-  "upgradeCard.cause.voice": "Phần trả lời bằng giọng nói của gói trong tháng này đã hết.",
+  "upgradeCard.cause.voice": "Bạn đã dùng {percent}% phần trả lời bằng giọng nói của tháng này.",
   "upgradeCard.offer.credit": "{plan} có {amount} tín dụng Claude mỗi tháng.",
   "upgradeCard.offer.voice": "{plan} có khoảng {minutes} phút trả lời bằng giọng nói mỗi tháng.",
   "upgradeCard.offer.bigger": "Hãy cân nhắc nâng cấp gói: gói lớn hơn có nhiều hơn.",

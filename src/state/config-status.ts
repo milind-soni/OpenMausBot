@@ -95,6 +95,8 @@ export interface ConfigStatus {
   cloudStarter?: boolean;
   /** This Cloud's plan, as the Admin last said (`starter`, `pro`…); absent before it has, off a Cloud and from older servers. */
   cloudPlan?: string;
+  /** Its free trial is running, or not, as the Admin last said; absent when it hasn't. */
+  cloudTrial?: boolean;
   /** The most bots this Cloud's plan makes, its MausBot aside. Sent only by servers that capped Starter's bots; absent otherwise. */
   botLimit?: number;
   /** A task on this Cloud is waiting for memory right now. */

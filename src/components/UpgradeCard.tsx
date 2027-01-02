@@ -86,9 +86,8 @@ export const upgradeCardOnScreen = (): boolean => typeof document !== "undefined
  */
 export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot, "id" | "busy">; messages: readonly Message[]; /** The chat is at its latest message. */ show?: boolean }) {
   const dispatch = useStoreDispatch(), viewer = use(PageViewerContext);
-  const { config, anyBusy, elsewhere, trialCredit } = useStoreSelector((state) => ({ config: state.config,
-    // In a browser only the AI list knows of a trial: its Claude credit, which a plan's would not be told from, so neither shows.
-    trialCredit: (state.instances ?? []).some((instance) => instance.trialCredit === "active"), anyBusy: roomCardBusy(state.bots, state.config?.waitingForRoom),
+  const { config, anyBusy, elsewhere } = useStoreSelector((state) => ({ config: state.config,
+    anyBusy: roomCardBusy(state.bots, state.config?.waitingForRoom),
     // A live call, the welcome and the tour have the screen: nothing is offered over them.
     elsewhere: Boolean(state.liveCall && state.liveCall.status !== "ended") || state.welcomeOpen || state.tourOpen }), sameFields);
   const switches = usePromptSwitches(config?.cloudHome === true);
@@ -133,7 +132,7 @@ export function UpgradeCardSlot({ bot, messages, show = true }: { bot: Pick<Bot,
   // Full, the limit is met: the chat says so itself, whatever the sidebar says. Short of it, one of the two is enough.
   const diskFull = usage?.meters.some((meter) => meter.kind === "storage" && meterPercent(meter) >= 100) === true;
   const viewOf = (moment: LimitMoment): View | null => inBrowser
-    ? browserUpgradeCardView({ on: true, plan: config?.cloudPlan, moment, record, now, trial: trialCredit, url: CLOUD_UPGRADE_URL, showing: showing.get(moment.kind) ?? null })
+    ? browserUpgradeCardView({ on: true, plan: config?.cloudPlan, moment, record, now, trial: config?.cloudTrial, url: CLOUD_UPGRADE_URL, showing: showing.get(moment.kind) ?? null })
     : upgradeCardView({ on, ownCloud, usage, plans, room, moment, record, now, trial, showing: showing.get(moment.kind) ?? null,
       // The disk card stands down only for what the sidebar has on screen now (it is folded away in the icon rail and at phone
       // width), or what the person hid there this period.

@@ -886,7 +886,7 @@
   "upgradeCard.offer.memory": "{plan} planında {memory} GB bellek var, böylece daha fazla bot aynı anda çalışabilir.",
   "upgradeCard.offer.hours": "{plan} planı ayda {hours} bulut masaüstü saati içerir.",
   "upgradeCard.cause.credit": "Planınıza dahil Claude kredisi bitti.",
-  "upgradeCard.cause.voice": "Planınızın bu ayki sesli yanıtları bitti.",
+  "upgradeCard.cause.voice": "Bu ayki sesli yanıtların %{percent} kadarını kullandınız.",
   "upgradeCard.offer.credit": "{plan} planı her ay {amount} Claude kredisi içerir.",
   "upgradeCard.offer.voice": "{plan} planı ayda yaklaşık {minutes} dakika sesli yanıt içerir.",
   "upgradeCard.offer.bigger": "Planınızı yükseltmeyi düşünebilirsiniz: daha büyük bir plan daha fazlasını içerir.",

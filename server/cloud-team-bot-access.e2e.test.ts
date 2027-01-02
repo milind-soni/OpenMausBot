@@ -319,8 +319,10 @@ describe("a team bot shared with a level per person", () => {
     expect(await refused.json()).toEqual({ error: "Bot API comes with a higher plan. Upgrade this Cloud to use it." });
     expect((await as("ada", "POST", `${path}/new-key`)).status).toBe(403);
 
-    expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "pro" })).status).toBe(200);
-    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudStarter: false, cloudPlan: "pro" });
+    expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "pro", trial: true })).status).toBe(200);
+    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudStarter: false, cloudPlan: "pro", cloudTrial: true });
+    expect((await team.signed("POST", "/api/cloud/plan", { v: 1, tier: "pro", trial: false })).status).toBe(200);
+    expect((await as("ada", "GET", "/api/config")).body).toMatchObject({ cloudPlan: "pro", cloudTrial: false });
     expect((await send()).status).toBeLessThan(300);
     await until(idle);
     expect((await as("ada", "POST", path, { enabled: false })).status).toBe(200);
