@@ -70,10 +70,11 @@ function raceWithDeadline<T>(
   timeoutMs: number | undefined,
   signal: AbortSignal | undefined,
   fallback: T,
+  timeoutValue: T = fallback,
 ): Promise<T> {
   if (signal?.aborted || (timeoutMs !== undefined && timeoutMs <= 0)) {
     void work.catch(() => {});
-    return Promise.resolve(fallback);
+    return Promise.resolve(signal?.aborted ? fallback : timeoutValue);
   }
   if (timeoutMs === undefined && !signal) return work;
   return new Promise<T>((resolve) => {
@@ -87,7 +88,7 @@ function raceWithDeadline<T>(
       resolve(value);
     };
     const onAbort = () => finish(fallback);
-    if (timeoutMs !== undefined) timer = setTimeout(() => finish(fallback), timeoutMs);
+    if (timeoutMs !== undefined) timer = setTimeout(() => finish(timeoutValue), timeoutMs);
     signal?.addEventListener("abort", onAbort, { once: true });
     work.then(finish, () => finish(fallback));
   });
@@ -571,6 +572,8 @@ async function readBoundedLogPrefix(
   }
 }
 
+const LOG_TIMEOUT = Symbol("log timeout");
+
 type LogPortDiscovery =
   | { status: "ok"; port: number }
   | { status: "aborted" }
@@ -587,24 +590,26 @@ async function discoverLogPort(
     if (signal?.aborted) return { status: "aborted" };
     const remainingBeforeConfine = deadline - Date.now();
     if (remainingBeforeConfine <= 0) return { status: "timeout" };
-    const confined = await raceWithDeadline(
+    const confined = await raceWithDeadline<string | null | typeof LOG_TIMEOUT>(
       confineAntigravityLogFile(profileDirectory, logFile),
       remainingBeforeConfine,
       signal,
       null,
+      LOG_TIMEOUT,
     );
     if (signal?.aborted) return { status: "aborted" };
-    if (deadline - Date.now() <= 0) return { status: "timeout" };
+    if (confined === LOG_TIMEOUT || deadline - Date.now() <= 0) return { status: "timeout" };
     if (!confined) return { status: "unavailable" };
     const remainingBeforeRead = deadline - Date.now();
-    const read = await raceWithDeadline(
+    const read = await raceWithDeadline<BoundedLogRead | typeof LOG_TIMEOUT>(
       readBoundedLogPrefix(confined),
       remainingBeforeRead,
       signal,
-      { status: "invalid" as const },
+      { status: "invalid" },
+      LOG_TIMEOUT,
     );
     if (signal?.aborted) return { status: "aborted" };
-    if (deadline - Date.now() <= 0) return { status: "timeout" };
+    if (read === LOG_TIMEOUT || deadline - Date.now() <= 0) return { status: "timeout" };
     if (read.status === "invalid") return { status: "unavailable" };
     if (read.status === "ok") {
       const port = extractAntigravityLogPort(read.text);
