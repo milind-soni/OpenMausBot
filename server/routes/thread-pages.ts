@@ -3,8 +3,8 @@
 // automation's finished run its first list left out (`?runs=active`).
 //
 // Who reaches them: the fetch by id is open to a member too (request-auth.ts), who gets what their own snapshot shows.
-// The list, the search and the unread total are an owner's or an admin's only: a member gets 403. The phone sidecar's
-// list has none of them.
+// The list, the search and the unread total are an owner's or an admin's only: a member gets 403. A paired phone
+// reaches the same GET routes through companion/src/routes.ts.
 //
 // Every answer is cut from the bot exactly as this viewer's snapshot (`GET /api/bots`) shows it, so the list, the
 // search, the unread total and the fetch by id cannot disagree with the snapshot about which conversations there are,

@@ -90,8 +90,6 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/bots/:/soul/apply-file": UNREVIEWED,
   "/api/bots/:/soul/discard-file": UNREVIEWED,
   "/api/bots/:/tasks/:/share": UNREVIEWED,
-  "/api/bots/:/threads": UNREVIEWED,
-  "/api/bots/:/threads/:": UNREVIEWED,
   "/api/bots/:/threads/follow-model": UNREVIEWED,
   "/api/brand": UNREVIEWED,
   "/api/bug-reports": UNREVIEWED,
