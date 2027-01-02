@@ -49,7 +49,7 @@ describe("Bitwarden through its command line tool", () => {
     const { vault, fake } = setup();
     expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
     expect(fake.calls).toEqual(["status", "config server https://vault.bitwarden.com", "login --apikey", "unlock --passwordenv BW_PASSWORD --raw", "status [session]",
-      "sync [session]", "list items [session]"]);
+      "sync --force [session]", "list items [session]"]);
     expect(fake.secretsInArgs, "a secret in an argument").toEqual([]);
     const text = JSON.stringify(vault.items());
     for (const value of [GITHUB_PASSWORD, STRIPE_KEY, NOTE, OAUTH_SECRET, "JBSWY3DPEHPK3PXP", CREDENTIALS.password]) expect(text).not.toContain(value);
@@ -361,7 +361,7 @@ describe("Bitwarden through its command line tool", () => {
     expect(fake.calls).toEqual([]);
     expect(usernamesOn(vault, "https://right.example.test/login")).toEqual([]);
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
+    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]"]);
     expect(usernamesOn(vault, "https://right.example.test/login")).toEqual(["ada"]);
     fake.calls.length = 0;
     now += 2_000;
@@ -370,7 +370,7 @@ describe("Bitwarden through its command line tool", () => {
     now += 4_000;
     items[0]!.login!.uris = [{ uri: "https://third.example.test/login", match: 3 }];
     await Promise.all([vault.freshForFill(), vault.freshForFill()]);
-    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
+    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]"]);
     expect(usernamesOn(vault, "https://right.example.test/login")).toEqual([]);
     expect(usernamesOn(vault, "https://third.example.test/login")).toEqual(["ada"]);
   });
@@ -418,7 +418,7 @@ describe("Bitwarden through its command line tool", () => {
     fake.calls.length = 0;
     now += 6_000;
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync [session]"]);
+    expect(fake.calls).toEqual(["sync --force [session]"]);
     expect(vault.failure()).toBe("cant-connect");
     fake.calls.length = 0;
     now += 2_000;
@@ -427,7 +427,7 @@ describe("Bitwarden through its command line tool", () => {
     fake.state.unreachable = false;
     now += 4_000;
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
+    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]"]);
     expect(vault.failure()).toBeUndefined();
   });
 
@@ -614,7 +614,7 @@ describe("Bitwarden through its command line tool", () => {
     now += 6_000;
 
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync [session]"]);
+    expect(fake.calls).toEqual(["sync --force [session]"]);
     const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect(candidate).toBeDefined();
 
@@ -632,7 +632,7 @@ describe("Bitwarden through its command line tool", () => {
     await vault.freshForFill();
     const prepared = await candidate!.prepare!("https://github.com/login");
     expect(prepared?.login.username).toBe("deploy-bot");
-    expect(fake.calls).toEqual(["sync [session]", "list items [session]", "get item i-github [session]"]);
+    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]", "get item i-github [session]"]);
   });
 
   it("invalidates a prepared Bitwarden candidate after disconnect", async () => {
@@ -644,5 +644,63 @@ describe("Bitwarden through its command line tool", () => {
     setSaved(null);
     vault.clear();
     expect(prepared?.login.revalidate?.()).toContain("no longer in Bitwarden");
+  });
+
+  it("retries unlock when bw exits 0 with empty stdout on list or get, and fails clearly if it stays locked", async () => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let emptyOnce = true;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        if (emptyOnce && args[0] === "list") {
+          emptyOnce = false;
+          return { code: 0, stdout: "", stderr: "Master password: ", timedOut: false };
+        }
+        return fake.run(args, env);
+      },
+    });
+    const status = await vault.refresh(CREDENTIALS);
+    expect(status).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(fake.calls.filter((call) => call.startsWith("unlock "))).toHaveLength(2);
+
+    const stuck = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => (args[0] === "list" ? { code: 0, stdout: "   \n", stderr: "", timedOut: false } : fake.run(args, env)),
+    });
+    await stuck.refresh();
+    expect(stuck.status().error).toBe("Bitwarden stayed locked. Connect it again with the master password.");
+    expect(stuck.status().empty).toBeUndefined();
+  });
+
+  it("skips trashed items in listings and refuses a login moved to trash before fill", async () => {
+    const items: FakeBwItem[] = [
+      { id: "i-trashed", name: "Old GitHub", type: 1, deletedDate: "2026-12-01T00:00:00.000Z", login: { uris: [{ uri: "https://github.com/login" }], username: "old", password: "fake-old-password" } },
+      { id: "i-live", name: "Live GitHub", type: 1, deletedDate: null, login: { uris: [{ uri: "https://github.com/login" }], username: "live", password: "fake-live-password" } },
+    ];
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items });
+    const vault = new BitwardenLogins({ credentials: () => CREDENTIALS, run: fake.run });
+    expect(await vault.refresh(CREDENTIALS)).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 1 });
+    expect(usernamesOn(vault, "https://github.com/login")).toEqual(["live"]);
+    const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
+    items[1]!.deletedDate = "2026-12-02T00:00:00.000Z";
+    await expect(candidate!.prepare!("https://github.com/login")).rejects.toThrow("no longer in Bitwarden");
+  });
+
+  it("explains why a connected vault lists 0 items: empty or trashed, hidden passwords, or unsupported item types", async () => {
+    const trashedOnly = await vaultOf([
+      { id: "i-trash", name: "Deleted", type: 1, deletedDate: "2026-12-01T00:00:00.000Z", login: { uris: [{ uri: "https://example.com" }], username: "me", password: "fake-password" } },
+    ]);
+    expect(trashedOnly.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } });
+
+    const hiddenPasswords = await vaultOf([
+      { id: "i-hidden", name: "Shared login", type: 1, login: { uris: [{ uri: "https://example.com" }], username: "me", password: null } },
+    ]);
+    expect(hiddenPasswords.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 1, hiddenPasswords: 1 } });
+
+    const unsupported = await vaultOf([
+      { id: "i-card", name: "Company Card", type: 3 },
+      { id: "i-empty-note", name: "Blank", type: 2, notes: "" },
+    ]);
+    expect(unsupported.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 2, hiddenPasswords: 0 } });
   });
 });

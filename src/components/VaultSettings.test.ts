@@ -454,6 +454,26 @@ describe("Settings → Vault: logins", () => {
     expect(host.querySelector("[data-bitwarden]")).toBeNull();
   });
 
+  it("explains why a connected Bitwarden account lists 0 items and updates after Refresh", async () => {
+    const empty = { connected: true, server: "vault.bitwarden.com", account: "bots@acme.test", items: 0, empty: { total: 0, hiddenPasswords: 0 } };
+    const hidden = { connected: true, server: "vault.bitwarden.com", account: "bots@acme.test", items: 0, empty: { total: 2, hiddenPasswords: 1 } };
+    const unsupported = { connected: true, server: "vault.bitwarden.com", account: "bots@acme.test", items: 0, empty: { total: 3, hiddenPasswords: 0 } };
+    fixture.api
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: empty })
+      .mockResolvedValueOnce({ bitwarden: hidden })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: hidden })
+      .mockResolvedValueOnce({ bitwarden: unsupported })
+      .mockResolvedValueOnce({ logins: [], secrets: [], onePassword: OFF, bitwarden: unsupported });
+    await render();
+    expect(host.querySelector("[data-bitwarden-empty]")!.textContent).toContain("No items were found in this Bitwarden account.");
+    await click("Refresh");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.querySelector("[data-bitwarden-empty]")!.textContent).toContain("Bitwarden returned 2 items, including logins without a readable password.");
+    await click("Refresh");
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(host.querySelector("[data-bitwarden-empty]")!.textContent).toContain("Bitwarden returned 3 items, but none are logins with a password");
+  });
+
   it("is for admins only", async () => {
     fixture.admin = false;
     await render();

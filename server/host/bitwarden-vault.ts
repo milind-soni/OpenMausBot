@@ -4,7 +4,7 @@
 // collections are the boundary, so its items are for every bot.
 import { join } from "node:path";
 
-import { loginUsableBy, type BitwardenCredentials, type BitwardenStatus, type LoginPlace } from "../../shared/logins.ts";
+import { loginUsableBy, type BitwardenCredentials, type BitwardenEmptySummary, type BitwardenStatus, type LoginPlace } from "../../shared/logins.ts";
 import type { LinkedSecret } from "../../shared/vault.ts";
 import type { FillCandidate } from "../login-fill.ts";
 import type { VaultProviderFailure } from "../onepassword.ts";
@@ -30,9 +30,11 @@ const DEFAULT_SERVER = "https://vault.bitwarden.com";
 
 interface BwField { name?: string | null; value?: string | null; type?: number }
 interface BwItem {
-  id: string; name?: string | null; type: number; notes?: string | null; fields?: BwField[] | null;
+  id: string; name?: string | null; type: number; notes?: string | null; fields?: BwField[] | null; deletedDate?: string | null;
   login?: { uris?: Array<{ uri?: string | null; match?: number | null }> | null; username?: string | null; password?: string | null; totp?: string | null } | null;
 }
+
+const isTrashed = (item: BwItem): boolean => typeof item.deletedDate === "string" && item.deletedDate.trim().length > 0;
 
 /** One item, without a single value: what its name and a reference may read. */
 interface ItemEntry {
@@ -82,7 +84,7 @@ export function bitwardenProblem(result: Pick<BwResult, "code" | "stdout" | "std
   if (result.code === 127) return new BitwardenProblem(MISSING_TOOL, "unavailable");
   if (/invalid master password/iu.test(printed)) return new BitwardenProblem(BITWARDEN_WRONG_PASSWORD, "refused");
   if (/client_id or client_secret|invalid_client|invalid client/iu.test(printed)) return new BitwardenProblem(BITWARDEN_BAD_KEY, "refused");
-  if (/vault is locked|not logged in|unauthenticated/iu.test(printed)) return new BitwardenProblem(LOCKED, "unreadable", { relock: true });
+  if (/vault is locked|not logged in|unauthenticated|\bmaster password\s*:/iu.test(printed)) return new BitwardenProblem(LOCKED, "unreadable", { relock: true });
   if (/^\s*not found\.?\s*$/imu.test(printed)) return new BitwardenProblem("That item is no longer in Bitwarden.", "unreadable", { gone: true });
   if (/too many requests|rate limit|\b429\b/iu.test(printed)) return new BitwardenProblem(LIMITED, "rate-limited");
   if (/ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|fetch failed|ETIMEDOUT|ECONNRESET|socket hang up|network|certificate|UNABLE_TO_VERIFY/iu.test(printed)) {
@@ -187,6 +189,7 @@ export class BitwardenLogins implements VaultProvider {
   private syncChain: Promise<void> = Promise.resolve();
   private syncing: { credentials: string; generation: number; run: Promise<void> } | null = null;
   private fillSyncFailed: { at: number; error: BitwardenProblem; credentials: string; generation: number } | null = null;
+  private emptySummary: BitwardenEmptySummary | undefined;
   private error: BitwardenProblem | undefined;
   private refreshing: Promise<BitwardenStatus> | null = null;
   /** Bumped on disconnect, clear, or a new connection so in-flight reads from an earlier connection are ignored. */
@@ -203,9 +206,12 @@ export class BitwardenLogins implements VaultProvider {
   status(): BitwardenStatus {
     const credentials = this.credentials();
     if (!credentials) return { connected: false };
+    const count = this.logins.filter((entry) => entry.listed).length + this.listedSecrets().length;
     return {
       connected: true, server: hostOf(credentials.serverUrl), ...(this.account ? { account: this.account } : {}),
-      items: this.logins.filter((entry) => entry.listed).length + this.listedSecrets().length, ...(this.error ? { error: this.error.message } : {}),
+      items: count,
+      ...(count === 0 && !this.error && this.emptySummary ? { empty: this.emptySummary } : {}),
+      ...(this.error ? { error: this.error.message } : {}),
     };
   }
 
@@ -264,6 +270,7 @@ export class BitwardenLogins implements VaultProvider {
     this.syncedAt = null;
     this.syncing = null;
     this.fillSyncFailed = null;
+    this.emptySummary = undefined;
     this.error = undefined;
     this.lastUsed.clear();
   }
@@ -295,7 +302,9 @@ export class BitwardenLogins implements VaultProvider {
       }
       // Every value in this answer is dropped here and read again when a bot uses it.
       const listed = JSON.parse(await this.call(credentials, ["list", "items"])) as unknown;
-      const items = (Array.isArray(listed) ? listed as BwItem[] : []).filter((item) => typeof item?.id === "string" && (item.type === LOGIN || item.type === SECURE_NOTE)).slice(0, MAX_ITEMS);
+      if (!Array.isArray(listed)) throw new BitwardenProblem(UNREADABLE, "unreadable");
+      const activeItems = (listed as BwItem[]).filter((item) => item !== null && typeof item === "object" && typeof item.id === "string" && !isTrashed(item));
+      const items = activeItems.filter((item) => item.type === LOGIN || item.type === SECURE_NOTE).slice(0, MAX_ITEMS);
       const logins: LoginEntry[] = [];
       const entries = new Map<string, ItemEntry>();
       const unplaced = new Set<string>();
@@ -323,9 +332,17 @@ export class BitwardenLogins implements VaultProvider {
         if (candidate) throw new BitwardenProblem(UNREADABLE, "unavailable");
         return this.status();
       }
+      const listedCount = logins.filter((entry) => entry.listed).length
+        + [...entries.values()].filter((entry) => listedAsSecret(entry) || unplaced.has(entry.itemId)).length;
       this.logins = logins.sort((a, b) => a.site.localeCompare(b.site) || a.username.localeCompare(b.username));
       this.entries = entries;
       this.unplaced = unplaced;
+      this.emptySummary = listedCount === 0
+        ? {
+            total: activeItems.length,
+            hiddenPasswords: activeItems.filter((item) => item.type === LOGIN && !item.login?.password).length,
+          }
+        : undefined;
       this.refreshedAt = this.now();
       this.error = undefined;
       return this.status();
@@ -378,12 +395,16 @@ export class BitwardenLogins implements VaultProvider {
     }
     const key = check(await this.run(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], { BW_PASSWORD: credentials.password })).trim();
     if (!key) throw new BitwardenProblem(LOCKED, "unreadable");
+    const after = await this.run(["status"], { BW_SESSION: key });
+    if (after.code === 0) {
+      const info = this.statusOf(after.stdout);
+      if (info.status === "locked" || info.status === "unauthenticated") throw new BitwardenProblem(LOCKED, "unreadable", { relock: true });
+      if (generation === this.generation) this.account = info.userEmail ?? undefined;
+    }
     if (generation === this.generation) {
       this.session = { key, credentials: credentialKey(credentials) };
       this.signedInAs = credentials.clientId;
     }
-    const after = await this.run(["status"], { BW_SESSION: key });
-    if (after.code === 0 && generation === this.generation) this.account = this.statusOf(after.stdout).userEmail ?? undefined;
     return key;
   }
 
@@ -397,8 +418,12 @@ export class BitwardenLogins implements VaultProvider {
     for (let attempt = 0; ; attempt++) {
       const key = this.session?.credentials === credentialKey(credentials) ? this.session.key : await this.unlock(credentials);
       const result = await this.run(args, { BW_SESSION: key });
-      if (result.code === 0 && !result.timedOut) return result.stdout;
-      const problem = bitwardenProblem(result, hostOf(credentials.serverUrl));
+      // `bw` under BW_NOINTERACTION can exit 0 with empty stdout when the session relocked.
+      const emptyRelock = result.code === 0 && !result.timedOut && !result.stdout.trim() && (args[0] === "list" || args[0] === "get");
+      if (result.code === 0 && !result.timedOut && !emptyRelock) return result.stdout;
+      const problem = emptyRelock
+        ? new BitwardenProblem(LOCKED, "unreadable", { relock: true })
+        : bitwardenProblem(result, hostOf(credentials.serverUrl));
       if (!problem.relock || attempt > 0) throw problem;
       this.session = null;
     }
@@ -417,8 +442,9 @@ export class BitwardenLogins implements VaultProvider {
     }
     if (!options.force && this.syncing?.credentials === key && this.syncing.generation === generation) return this.syncing.run;
     const prior = this.syncChain;
+    const syncArgs = options.force ? ["sync", "--force"] : ["sync"];
     const run = prior
-      .then(() => { if (generation === this.generation) return this.call(credentials, ["sync"]); })
+      .then(() => { if (generation === this.generation) return this.call(credentials, syncArgs); })
       .then(() => {
         if (generation === this.generation) {
           this.syncedAt = this.now();
@@ -450,8 +476,8 @@ export class BitwardenLogins implements VaultProvider {
       if ((error instanceof BitwardenProblem && error.gone) || error instanceof SyntaxError) return null;
       throw problemOf(error);
     }
-    // Security: an item read before the account was disconnected or replaced is dropped.
-    return generation === this.generation && sameCredentials(this.credentials(), credentials) ? found : null;
+    // Security: an item read before the account was disconnected or replaced, or moved to trash, is dropped.
+    return generation === this.generation && sameCredentials(this.credentials(), credentials) && !isTrashed(found) ? found : null;
   }
 
   private async readLogin(itemId: string, pageUrl: string) {
