@@ -63,7 +63,7 @@ export function ConversationalReply({ segments, firstNew, citation, renderSegmen
 
 const TASK_ROUTE_REASON: Record<string, LocaleKey> = {
   free: "chat.taskRoute.free", "free-limit": "chat.taskRoute.freeLimit", "daily-limit": "chat.taskRoute.dailyLimit",
-  "task-advanced": "chat.taskRoute.taskAdvanced", failure: "chat.taskRoute.failure", capability: "chat.taskRoute.capability", pin: "chat.taskRoute.pin",
+  "task-advanced": "chat.taskRoute.taskAdvanced", failure: "chat.taskRoute.failure", capability: "chat.taskRoute.capability", pin: "chat.taskRoute.pin", manual: "chat.taskRoute.manual",
 };
 const TASK_ROUTE_TIER: Record<string, LocaleKey> = {
   free: "botPanel.model.taskRouting.free", daily: "botPanel.model.taskRouting.daily", advanced: "botPanel.model.taskRouting.advanced", pin: "chat.taskRoute.pin",

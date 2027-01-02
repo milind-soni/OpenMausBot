@@ -150,3 +150,21 @@ describe("resolveTaskRoutedTurn", () => {
     expect(result.stepEscalate).toBeUndefined();
   });
 });
+
+describe("retry on the advanced tier", () => {
+  it("runs a light request on the advanced tier, without asking the classifier", async () => {
+    const decider = { choose: vi.fn() };
+    const routed = await resolveTaskRoutedTurn({ ...base, text: "thanks", decider, manual: true });
+    expect(routed.taskRoute).toMatchObject({ tier: "advanced", reason: "manual" });
+    expect(routed.selection?.model).toBe(tiers.advanced.model);
+    expect(decider.choose).not.toHaveBeenCalled();
+  });
+
+  it("refuses rather than silently running another model", async () => {
+    const noAdvanced = { free: tiers.free, daily: tiers.daily };
+    for (const change of [{ tiers: noAdvanced }, { enabled: false }, { pinned: true }, { limited: (selection: { model: string }) => selection.model === tiers.advanced.model }]) {
+      await expect(resolveTaskRoutedTurn({ ...base, text: "thanks", ...change, manual: true })).rejects.toMatchObject({ status: 409 });
+    }
+  });
+
+});

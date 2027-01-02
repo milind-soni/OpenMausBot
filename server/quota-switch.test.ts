@@ -383,6 +383,13 @@ describe("quota switch", () => {
       expect(resend).toHaveBeenCalledTimes(1);
     });
 
+    it("moves nothing for a request that asked for this model", async () => {
+      const messageId = said("plan the release");
+      expect(await limited({ messageId, noBackup: true })).toBeNull();
+      expect(resend).not.toHaveBeenCalled();
+      expect(thread().modelSelection).toEqual(defaultSelection());
+    });
+
     it("moves the request to the first AI that can take it, sends the same message again there, offers no card and says so once", async () => {
       const quoted = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "It will rain on Friday." }).id;
       const messageId = said("how's the weather", { dataContext: { cardId: "sales" }, replyToId: quoted });

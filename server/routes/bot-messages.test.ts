@@ -1874,3 +1874,19 @@ describe("putting a turn's files back", () => {
     expect(state.started).toEqual([]);
   });
 });
+
+describe("retry with the advanced model", () => {
+  it("runs only the latest request that a lower tier took", async () => {
+    const started: unknown[] = [];
+    const app = await fixture({ startTurn: async (...args: unknown[]) => { started.push(args[2]); return { id: "next", role: "user", kind: "text", text: "plan it", at: 0 } as Message; } });
+    const ask = (text: string, tier: "daily" | "advanced") => app.store.appendMessage(app.threadId, { role: "user", kind: "text", text, taskRoute: { model: "m", tier, reason: "capability" } });
+    const retry = (message: Message) => app.edit(message.id, { text: message.text, threadId: app.threadId, advancedRetry: true });
+    const older = ask("plan it", "daily");
+    const strong = ask("plan more", "advanced");
+    expect((await retry(older)).status).toBe(409);
+    expect((await retry(strong)).status).toBe(409);
+    expect(started).toHaveLength(0);
+    expect((await retry(ask("plan it all", "daily"))).status).toBe(202);
+    expect(started).toMatchObject([{ advancedRetry: true }]);
+  });
+});

@@ -96,7 +96,7 @@ export interface BotMessageRouteDeps extends RequestAnswers {
   directSendRefusal(botId: string, threadId: string, alreadyStored?: boolean): { status: number; body: Record<string, unknown> } | null;
   startTurn(botId: string, text: string, opts?: {
     threadId?: string; replyTo?: Message; sendId?: string; sender?: ResolvedSender; trigger?: UsageTrigger; relayed?: boolean;
-    dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string;
+    dataContext?: DataContext; compactOnly?: boolean; cardContinuation?: boolean; editedMessageId?: string; advancedRetry?: true;
   }): Promise<Message>;
   /** Retry on a line a caller sent through the Bot API, run as that call ran (bot-api-host.ts); null for any other line. */
   botApiWorking?(botId: string, threadId: string): boolean;
@@ -654,6 +654,10 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       if (phoneSecretSubmissions.hasThread(bot.threadId)) {
         return json(res, 409, userError("serverError.chat.savingCredential"));
       }
+      // The advanced retry runs the person's own words again, and never puts files back.
+      const advancedRetry = body.advancedRetry === true ? true : undefined;
+      if (advancedRetry && (store.activePath(bot.threadId).findLast((msg) => msg.role === "user" && msg.kind === "text")?.id !== messageId || source.automated || source.reaction || (source.taskRoute?.tier !== "free" && source.taskRoute?.tier !== "daily"))) return json(res, 409, { error: "only your latest request, run on a lower tier, can be retried with the advanced model" });
+      if (advancedRetry && (source.via === "api" || text !== source.text?.trim() || body.redoTurnId !== undefined)) return json(res, 400, { error: "only your own unchanged message can be retried with the advanced model" });
       const rerunSelection = turnSelection(bot.id, bot.threadId) ?? bot.modelSelection;
       if (!registry.get(rerunSelection.instanceId)) {
         const noAi = deps.noAiRefusal?.(bot.threadId, messageSender(auth), rerunSelection.instanceId);
@@ -674,7 +678,7 @@ export function createBotMessageRoutes(deps: BotMessageRouteDeps): RouteHandler 
       const quoted = source.replyToId ? resolveReplyTarget(bot.threadId, source.replyToId) : undefined;
       const replyTo: ReplyTarget | undefined = quoted && source.reaction && text === source.text ? { ...quoted, reactedWith: source.reaction } : quoted;
       const dataContext = parseDataContext(body.dataContext) ?? (text === source.text ? source.dataContext : undefined);
-      const message = await startTurn(bot.id, text, { threadId: bot.threadId, editedMessageId: messageId, replyTo, sendId, trigger: usageTriggerFor(auth), dataContext, sender: messageSender(auth) });
+      const message = await startTurn(bot.id, text, { threadId: bot.threadId, editedMessageId: messageId, replyTo, sendId, trigger: usageTriggerFor(auth), dataContext, sender: messageSender(auth), advancedRetry });
       return json(res, 202, { ok: true, message: withoutServerMessageContext(message) });
     }
 
