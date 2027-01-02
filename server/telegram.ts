@@ -145,8 +145,11 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
     const lane = s.delivery.lane(route);
     if (lane.issue === "blocked") { lane.issue = undefined; void s.delivery.flush(route); }
     if (!input && !photo && !voice) return send("Please send text, a photo or a voice note.");
-    if (input === "/status") return send(route.pending[0]?.notified
-      ? "Open the Telegram conversation in OpenMausBot to continue." : route.pending.length ? "MausBot is working on your messages." : "MausBot is ready.");
+    if (input === "/status") {
+      const status = route.pending[0]?.notified ? "Open the Telegram conversation in OpenMausBot to continue."
+        : route.pending.length ? "MausBot is working on your messages." : "MausBot is ready.";
+      return send(direct && route.pending.length ? `${status} Pending requests: ${route.pending.length}.` : status);
+    }
     if (input === "/new") {
       if (!direct && !chat.manager(actor)) return;
       if (route.pending.length) return send("Let the current work finish before starting a new conversation.");
@@ -161,6 +164,7 @@ export function createTelegram(chat: TelegramChat, disk: ReturnType<typeof teleg
       return send(actor.spoken ? "Spoken replies enabled for short answers in this chat." : "Spoken replies disabled.");
     }
     if (input.startsWith("/")) return send(help);
+    // Keep new queues readable by the previous release until the format 4 reader has shipped.
     if (route.pending.length >= 8) return send("Your queue is full. Please send this again when the current work finishes.");
     let image: Buffer | undefined;
     if (voice) {
