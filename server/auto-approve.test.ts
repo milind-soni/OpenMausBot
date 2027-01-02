@@ -16,7 +16,7 @@ describe("Full access delivery", () => {
   it.each(["allowed-once", "rejected", "unavailable"] as const)("preserves %s without interrupting or inventing an approval", async outcome => {
     const adapter = { respondToRequest: vi.fn().mockResolvedValue(outcome), interruptTurn: vi.fn() };
     expect(await deliverFullAccessApproval(adapter, "thread", "request", "turn")).toBe(outcome);
-    expect(adapter.respondToRequest).toHaveBeenCalledWith("thread", "request", { behavior: "allow" });
+    expect(adapter.respondToRequest).toHaveBeenCalledWith("thread", "request", { behavior: "allow", automatic: true });
     expect(adapter.interruptTurn).not.toHaveBeenCalled();
   });
   it("reports transport failure and interrupts only the failed turn", async () => {

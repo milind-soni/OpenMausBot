@@ -19,7 +19,7 @@ export async function deliverFullAccessApproval(
 ): Promise<RequestOutcome | "failed"> {
   if (!adapter) return "failed";
   try {
-    return await adapter.respondToRequest(threadId, requestId, { behavior: "allow" });
+    return await adapter.respondToRequest(threadId, requestId, { behavior: "allow", automatic: true });
   } catch {
     // Some adapters ignore the native turn id, so recheck the owning generation before interrupting.
     if (turnId && isCurrent()) await adapter.interruptTurn(threadId, turnId).catch(() => {});

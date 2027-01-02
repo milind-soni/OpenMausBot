@@ -175,7 +175,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       const requestId = newId();
       const finish = (
         behavior: string,
-        source: "user" | "timeout" | "system" = "user",
+        source: "user" | "auto" | "timeout" | "system" = "user",
         message?: string,
         always?: boolean,
       ): RequestOutcome => {

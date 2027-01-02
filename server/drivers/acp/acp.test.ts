@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { deliverFullAccessApproval } from "../../auto-approve.ts";
 import { ensureDirs, NATIVE_DIR } from "../../config.ts";
 import { BUILT_IN_DATA_SYSTEM_PROMPT } from "../../data/instructions.ts";
 import type { ProviderInstance } from "../../contracts.ts";
@@ -1574,7 +1575,7 @@ describe("ACP turns (fake CLI)", () => {
     }
   });
 
-  it("surfaces a permission ask as request.opened and completes once allowed", async () => {
+  it.each(["user", "auto"] as const)("attributes ACP permission approval to %s", async (source) => {
     await create(AcmeDriver, "permission");
     await instance.adapter.sendTurn({
       threadId: "t-perm",
@@ -1598,11 +1599,15 @@ describe("ACP turns (fake CLI)", () => {
       command: { command: "echo hi", cwd: realpathSync(scratch) },
     });
 
-    expect(await instance.adapter.respondToRequest("t-perm", (opened as any).requestId, { behavior: "allow" })).toBe("allowed-once");
+    if (opened.type !== "request.opened" || !opened.requestId) throw new Error("Missing permission request");
+    const result = source === "auto"
+      ? await deliverFullAccessApproval(instance.adapter, "t-perm", opened.requestId)
+      : await instance.adapter.respondToRequest("t-perm", opened.requestId, { behavior: "allow" });
+    expect(result).toBe("allowed-once");
     const resolved = await recorder.until((e) => e.type === "request.resolved");
     expect(resolved).toMatchObject({
       behavior: "allow",
-      source: "user",
+      source,
       approvalScope: "local-computer",
     });
     const done = await recorder.until((e) => e.type === "turn.completed");

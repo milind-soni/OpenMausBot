@@ -215,7 +215,7 @@ export function openAcpElicitation(
     const requestId = newId();
     const finish: AcpAskFinish = (behavior, source = "user") => {
       if (!turn.asks.delete(requestId)) return "unavailable";
-      if (behavior === "cancel" || source !== "user") {
+      if (behavior === "cancel" || (source !== "user" && source !== "auto")) {
         send({ jsonrpc: "2.0", id: msg.id, result: elicitationWireResult(method, { action: "cancel" }) });
         emit({ ...base(), type: "request.resolved", requestId, behavior: "deny", source });
         return "rejected";
