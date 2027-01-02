@@ -77,10 +77,22 @@ describe("teamSlackPhase", () => {
     expect(teamSlackPhase([row({ sendId: ID, requestPending: true, requestCancelled: true })], ID, busy)).toEqual({ state: "stopped" });
     expect(teamSlackPhase([row({ sendId: LATER, requestPending: true })], ID, busy)).toEqual({ state: "stopped" });
   });
-  it("is failed when the next request began before this one settled", () => {
-    const path = [row({ sendId: ID, requestPending: true }), row({ role: "bot", kind: "activity" }), row({ sendId: LATER, requestPending: true })];
+  it("is failed when the next request began before this one settled, unless this request still has delegated work", () => {
+    const first = row({ sendId: ID, requestPending: true });
+    const second = row({ sendId: LATER, requestPending: true });
+    const path = [first, row({ role: "bot", kind: "activity" }), second];
     expect(teamSlackPhase(path, ID, busy)).toEqual({ state: "failed" });
+    expect(teamSlackPhase(path, ID, { ...idle, handedOn: true, requestHandedOn: true })).toEqual({ state: "running" });
     expect(teamSlackPhase(path, LATER, busy)).toEqual({ state: "running" });
+    const settled = [
+      { ...first, requestPending: false },
+      row({ role: "bot", kind: "text", requestMessageId: first.id, text: "Working on it…" }),
+      { ...second, requestPending: false },
+      reply("Later reply", { requestMessageId: second.id }),
+      reply("Delegated final answer", { requestMessageId: first.id }),
+    ];
+    expect(teamSlackPhase(settled, ID, idle)).toEqual({ state: "completed", text: "Delegated final answer" });
+    expect(teamSlackPhase(settled, LATER, idle)).toEqual({ state: "completed", text: "Later reply" });
   });
   it("a line that waited with a later one of the same person is answered by that one's turn, which carries the reply", () => {
     const path = [row({ sendId: ID }), row({ sendId: LATER, requestPending: false }), reply("Both answered.")];

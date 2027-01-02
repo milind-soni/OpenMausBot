@@ -16,7 +16,7 @@ import { onSteeredQueueChange, queuedSteeredMessage } from "../steer-queue.ts";
 import { createTelegram } from "../telegram.ts";
 import { TelegramError } from "../telegram-api.ts";
 import { telegramStore } from "../telegram-store.ts";
-import { teamSlackShared, type TeamSlackHostDeps } from "./team-slack-host.ts";
+import { teamSlackLines, teamSlackShared, type TeamSlackHostDeps } from "./team-slack-host.ts";
 import { telegramReply } from "./telegram-reply.ts";
 
 type LinkedPerson = Pick<TelegramMember, "session" | "person">;
@@ -130,9 +130,13 @@ export function createTelegramHost(deps: MessagingDeps & {
     },
     result(botId, threadId, id, pending) {
       if (!store.taskByThread(botId, threadId)) return { state: "ended" };
-      return telegramReply(botId, store.activePath(threadId), id, {
+      const path = store.activePath(threadId);
+      const lines = teamSlackLines(path, id);
+      const requestId = lines && lines.request >= 0 ? path[lines.request]?.id : undefined;
+      return telegramReply(botId, path, id, {
         queued: queuedSteeredMessage(botId, threadId, id) !== null,
         busy: deps.busy(botId, threadId), handedOn: deps.handedOn(threadId),
+        requestHandedOn: requestId ? deps.handedOn(threadId, requestId) : false,
         // Do not move a draft across interfaces before Check before done can replace it.
         preview: !store.bot(botId)?.checkWork,
       }, pending);

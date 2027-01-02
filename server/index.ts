@@ -1982,9 +1982,9 @@ function directRootQueued(threadId: string): boolean {
   return coordinator.active().some((n) => !n.parentId && !n.groupId && n.threadId === threadId && n.status === "queued");
 }
 
-function directRootPending(threadId: string): boolean {
-  return coordinator.active().some((n) => !n.parentId && !n.groupId && n.threadId === threadId &&
-    (n.status === "waiting" || n.status === "resume" || n.status === "queued"));
+function directRootPending(threadId: string, sourceMessageId?: string): boolean {
+  return coordinator.active().some((n) => !n.parentId && !n.groupId && n.threadId === threadId && (sourceMessageId === undefined
+    ? n.status === "waiting" || n.status === "resume" || n.status === "queued" : n.sourceMessageId === sourceMessageId && (n.status === "waiting" || n.status === "resume" || n.status === "queued" || n.status === "running")));
 }
 
 function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }): void {

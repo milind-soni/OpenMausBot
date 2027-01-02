@@ -424,3 +424,32 @@ it("previews only stored parent replies explicitly attached to the current Teleg
   const settled = [{ ...request, requestPending: false }, ...records.slice(1), next, { ...final, requestMessageId: next.id }, final];
   expect(telegramReply("bot", settled, "tg", live, pending)).toEqual({ state: "ended", text: "Original parent result" });
 });
+
+it("keeps a delegated Telegram request pending when another message arrives and delivers both final replies", async () => {
+  const first: Message = { id: "m-first", at: 0, role: "user", kind: "text", sendId: "first", requestPending: true };
+  const interim: Message = { id: "m-interim", at: 1, role: "bot", kind: "text", requestMessageId: first.id, text: "Working on it…" };
+  const second: Message = { id: "m-second", at: 2, role: "user", kind: "text", sendId: "second", requestPending: false };
+  const secondReply: Message = { id: "m-second-reply", at: 3, role: "bot", kind: "text", requestMessageId: second.id, turnTerminal: true, text: "Answer to second" };
+  let records: Message[] = [first, interim, second, secondReply];
+  let delegatedFirst = true;
+  const saved = account();
+  saved.members[0]!.pending = [{ id: "first", person: "owner" }, { id: "second", person: "owner" }];
+  const { telegram, sent, disk } = fixture((botId, _threadId, id, pending) =>
+    telegramReply(botId, records, id, {
+      busy: false, queued: false, handedOn: delegatedFirst,
+      requestHandedOn: delegatedFirst && id === "first", preview: true,
+    }, pending), saved);
+  telegram.start();
+  await expect.poll(() => sent).toEqual(["Answer to second"]);
+  expect(disk.load()?.members[0]!.pending.map((item) => item.id)).toEqual(["first"]);
+  expect(sent.some((text) => text.includes("No answer"))).toBe(false);
+
+  delegatedFirst = false;
+  records = [
+    { ...first, requestPending: false }, interim, second, secondReply,
+    { id: "m-first-final", at: 4, role: "bot", kind: "text", requestMessageId: first.id, turnTerminal: true, text: "Final delegated answer" },
+  ];
+  telegram.changed("task");
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual([]);
+  expect(sent).toEqual(["Answer to second", "Final delegated answer"]);
+});

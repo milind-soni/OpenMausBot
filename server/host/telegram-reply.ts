@@ -25,7 +25,7 @@ export function telegramReply(
   const next = after.findIndex(line => line.role === "user" && !line.steered);
   const attached = after.filter(line => line.requestMessageId === request?.id);
   if (phase.state === "running") {
-    const delegated = owns && !live.queued && next < 0 && live.handedOn;
+    const delegated = owns && !live.queued && (next < 0 ? live.handedOn : Boolean(live.requestHandedOn));
     const preview = live.preview && owns && !live.queued && next < 0 && !delegated
       ? attached.findLast(line => line.itemId && !line.turnTerminal && !line.attachments?.length && publicText(line, botId))
       : undefined;
