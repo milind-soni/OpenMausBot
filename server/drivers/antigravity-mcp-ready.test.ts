@@ -911,6 +911,33 @@ describe("waitForAntigravityProfileMcpServers", () => {
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
+  it("reports a log discovery deadline even if the timer fires before the wall clock catches up", async () => {
+    const profile = tempDir();
+    mkdirSync(join(profile, "config"), { recursive: true });
+    writeFileSync(join(profile, "config", "mcp_config.json"), JSON.stringify({ mcpServers: { slow: { command: "x" } } }));
+    const logFile = await createConfinedLogPath(profile);
+    const fetchImpl = vi.fn<typeof fetch>();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const budget = 80;
+      const delay = ANTIGRAVITY_MCP_EARLY_POLL_DELAYS_MS[0]!;
+      const outcome = waitForAntigravityProfileMcpServers({ profileDirectory: profile, logFile, timeoutMs: budget, fetchImpl });
+      const next = await waitForScheduledTimeout(timers, delay);
+      vi.advanceTimersByTime(delay);
+      await Promise.resolve();
+      const deadline = timers.mock.calls[next];
+      expect(deadline?.[1]).toBe(budget - delay);
+      vi.advanceTimersByTime(budget - delay - 1);
+      (deadline![0] as () => void)();
+      await expect(outcome).resolves.toEqual({ status: "timeout" });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    } finally {
+      timers.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("returns typed timeout and aborted outcomes on missing log file, hanging server, zero budget, or caller abort", async () => {
     const profile = tempDir();
     mkdirSync(join(profile, "config"), { recursive: true });
