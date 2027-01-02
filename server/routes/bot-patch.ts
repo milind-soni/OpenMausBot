@@ -1,3 +1,4 @@
+import { addsAppGrant } from "../bot-connector-access.ts";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
@@ -112,10 +113,6 @@ export interface BotPatchRouteDeps {
   vpsServerSwitched?(bot: BotRecord): void;
   /** A bot's own thread limit changed: messages queued for a slot may start now. */
   threadLimitChanged?(): void;
-}
-
-function addsAppGrant(keys: string[], bot: BotRecord | null | undefined): boolean {
-  return keys.some(key => key.startsWith("app-tool:") && !bot?.alwaysAllow?.includes(key));
 }
 
 export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
