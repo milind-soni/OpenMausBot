@@ -188,6 +188,45 @@ terminal first.``: sign in from a terminal (step 2). A wrong
 `COMMAND_CODE_API_KEY` shows `401 error: Invalid 'Authorization' header or
 token.`
 
+### Example: Saetta AI Code
+
+[Saetta AI Code](https://saettaai.com/code.html) has an ACP mode, `saettaai acp`,
+so it runs as a custom ACP engine with your own Saetta AI sign-in. (Checked with
+`saettaai` 0.9.22.)
+
+1. Install it: on macOS or Linux run
+   `curl -fsSL https://saettaai.com/code/install.sh | bash`, which puts `saettaai`
+   in `~/.local/bin`. On Windows run `irm https://saettaai.com/code/install.ps1 | iex`
+   in PowerShell.
+2. Sign in once from a terminal: run `saettaai login`, which opens your browser.
+   On a server without one, `saettaai login --paste` takes an API key from your
+   Saetta AI account page. Both need a paid Saetta AI plan.
+3. Add the instance and restart OpenMausBot:
+
+   ```json
+   {
+     "instances": {
+       "saetta-ai-code": {
+         "driver": "customAcp",
+         "displayName": "Saetta AI Code",
+         "config": { "cli": "saettaai acp", "versionCommand": "saettaai --version" }
+       }
+     }
+   }
+   ```
+
+   `versionCommand` is needed: `saettaai acp` takes no `--version`, so without it
+   the engine shows as unavailable. Use the full path in both when `~/.local/bin`
+   is not on the app's `PATH`.
+4. Pick **Saetta AI Code** for a bot. Its model menu shows **Agent default**,
+   which runs the model Saetta AI Code itself uses.
+
+At **Ask** it starts in its own Auto edit mode: it changes ordinary project files
+without a card, and most commands that do more than look come as approval cards.
+
+Without a sign-in the chat shows `Authentication required (session/new)`: sign in
+from a terminal (step 2).
+
 ## Any OpenAI-compatible endpoint (no process at all)
 
 The built-in `openai-compat` driver supports multiple instances, so a local
