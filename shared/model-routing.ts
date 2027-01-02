@@ -2,7 +2,7 @@ import catalog from "./model-routing.json" with { type: "json" };
 
 export type TaskWorkTier = "light" | "balanced" | "deep";
 export type TaskTierName = "free" | "daily" | "advanced";
-export type TaskRouteReason = "free" | "free-limit" | "daily-limit" | "task-advanced" | "failure" | "capability" | "pin";
+export type TaskRouteReason = "free" | "free-limit" | "daily-limit" | "task-advanced" | "failure" | "capability" | "pin" | "manual";
 
 export interface ModelRouteFacts {
   id: string;

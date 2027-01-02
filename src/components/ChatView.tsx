@@ -24,7 +24,7 @@ import { api, currentTaskBot, formatTime, openThread, visibleMessages, type Bot,
 import { failedTurnCause } from "@/lib/failed-turn";
 import { ErrorRow, FailedTurnRow } from "./FailedTurnRow";
 import { isPureLeakedSystemHarnessMessage, stripLeakedSystemHarnessMessages } from "../../shared/system-message-guard.ts"; import { splitChangeList } from "../../shared/check-work.ts";
-import { ConversationalReply, QuickModelNote, isConversational, useReplySegments, useThreadOpenedAt } from "./ConversationalReply";
+import { ConversationalReply, QuickModelNote, isConversational, useReplySegments, useThreadOpenedAt } from "./ConversationalReply"; import { RetryAdvanced } from "./RetryAdvanced";
 import { isCancelledTranscriptRow, PERSON_STOPPED_TURN_NAME } from "../../shared/client-cancel";
 import { stopNoticeDue, useStoppedAt } from "@/lib/stop-turn";
 import { BotAvatar } from "./Avatar";
@@ -359,7 +359,7 @@ const Bubble = memo(function Bubble({
               {message.steered && (!shell || message.steerUnconfirmed) && (
                 <SteerNote message={message} continued={steerContinued} />
               )}
-              {(message.quickModel || message.taskRoute) && <QuickModelNote model={message.quickModel} route={message.taskRoute} />}
+              {(message.quickModel || message.taskRoute) && <QuickModelNote model={message.quickModel} route={message.taskRoute} />}{message.taskRoute && <RetryAdvanced botId={botId} threadId={threadId} message={message} />}
               <UserLineNote message={message} />
               {(collapsible || expanded) && (
                 <button onClick={() => setExpanded(!expanded)} className="mt-1 text-[13px] text-ink-secondary hover:text-ink">

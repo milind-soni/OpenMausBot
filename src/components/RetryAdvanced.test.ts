@@ -1,0 +1,24 @@
+import { describe, expect, it } from "vitest";
+
+import type { Bot, Message } from "@/state/store";
+import { advancedRetryState } from "./RetryAdvanced";
+
+const model = (name: string) => ({ instanceId: "claude", model: name });
+const request = { id: "ask", role: "user", kind: "text", text: "plan it", taskRoute: { model: "Sonnet", tier: "daily", reason: "capability" } } as Message;
+const reply = { id: "reply", role: "bot", kind: "text", text: "done" } as Message;
+const bot = (more: Message[] = [reply], change: Partial<Bot> = {}) => ({ id: "bot", threadId: "thread", messages: [request, ...more], ...change }) as Bot;
+const defaults = { free: model("haiku"), daily: model("sonnet"), advanced: model("opus") };
+const state = (subject: Bot, message = request) => advancedRetryState({ ...subject, taskRouting: true } as Bot, "thread", message, defaults);
+
+describe("advanced retry", () => {
+  it("runs at once after a plain reply, and asks first after anything else", () => {
+    expect(state(bot())).toBe("run");
+    expect(state(bot([{ id: "tool", role: "bot", kind: "activity" } as Message, reply]))).toBe("confirm");
+  });
+
+  it("is offered only for the latest request that a lower tier ran", () => {
+    expect(state(bot([reply, { ...request, id: "next" }]))).toBe("none");
+    expect(state(bot([reply], { busy: true }))).toBe("none");
+    expect(state(bot(), { ...request, taskRoute: { model: "Opus", tier: "advanced", reason: "task-advanced" } })).toBe("none");
+  });
+});

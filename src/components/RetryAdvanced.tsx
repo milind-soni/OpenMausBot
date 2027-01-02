@@ -1,0 +1,50 @@
+import { useState } from "react";
+
+import { lastRequests } from "@/lib/automation-note";
+import { t } from "@/lib/i18n";
+import { visibleMessages } from "@/state/snapshot-navigation";
+import type { Bot, Message } from "@/state/store";
+import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
+import { resolveTaskRouting } from "../../shared/model-routing";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { useMayAct } from "./SharedQueueLine";
+
+interface Props { botId: string; threadId: string; message: Message }
+
+/** Whether the request can run again on the advanced tier, and whether doing so could repeat an action. */
+export function advancedRetryState(bot: Bot, threadId: string, message: Message, defaults: Parameters<typeof resolveTaskRouting>[1]): "none" | "run" | "confirm" {
+  const tier = message.taskRoute?.tier;
+  if (bot.busy || bot.threadId !== threadId || (tier !== "free" && tier !== "daily")) return "none";
+  if (!message.text || message.via === "api" || message.id.startsWith("optimistic-")) return "none";
+  if (bot.tasks?.find((task) => task.threadId === threadId)?.modelSelection) return "none";
+  const routing = resolveTaskRouting(bot, defaults);
+  if (!routing.enabled || !routing.tiers?.advanced) return "none";
+  const path = visibleMessages(bot);
+  const { answered, typed } = lastRequests(path);
+  if (answered?.id !== message.id || typed?.id !== message.id) return "none";
+  // Anything besides plain replies after the request may mean something was already done.
+  return path.slice(path.findIndex((line) => line.id === message.id) + 1).some((line) => line.kind !== "text") ? "confirm" : "run";
+}
+
+/** Runs the latest request once more on the advanced tier, without pinning the conversation's model. */
+export function RetryAdvanced({ botId, threadId, message }: Props) {
+  const bot = useStoreSelector((state) => state.bots.find((one) => one.id === botId));
+  const defaults = useStoreSelector((state) => state.config?.taskRoutingDefaults);
+  const dispatch = useStoreDispatch();
+  const mayAct = useMayAct();
+  const [asking, setAsking] = useState(false);
+  const state = bot ? advancedRetryState(bot, threadId, message, defaults) : "none";
+  if (state === "none" || !mayAct(message.sender)) return null;
+  const run = () => {
+    setAsking(false);
+    dispatch({ type: "editMessage", botId, threadId, messageId: message.id, text: message.text!, advancedRetry: true });
+  };
+  return (
+    <>
+      <button type="button" data-retry-advanced onClick={state === "confirm" ? () => setAsking(true) : run} className="mt-1 text-[11px] text-ink-tertiary underline hover:text-ink">
+        {t("chat.retryAdvanced")}
+      </button>
+      <ConfirmDialog open={asking} title={t("chat.retryAdvanced.title")} body={t("chat.retryAdvanced.body")} confirmLabel={t("chat.retryAdvanced.confirm")} tone="neutral" onCancel={() => setAsking(false)} onConfirm={run} />
+    </>
+  );
+}
