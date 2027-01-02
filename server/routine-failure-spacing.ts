@@ -5,11 +5,11 @@
 // lent computer refused because its routine isn't confirmed as theirs. A run that never started work counts for nothing here.
 import { envWhole } from "./env-limits.ts";
 import { afterSpacing, noStartSpacing } from "./routine-no-start.ts";
-import { outcomesNewestFirst } from "./routine-outcomes.ts";
+import { outcomesNewestFirst, unresolvedResult } from "./routine-outcomes.ts";
 import type { RoutineAlert } from "./routine-recovery.ts";
 import type { SkipWhy } from "./routine-skips.ts";
 
-type Outcome = { id: string; routineId: string; status: string; error?: string | null; createdAt: number; startedAt?: number | null; finishedAt?: number | null; ownerCause?: string; lendingRefused?: true };
+type Outcome = { id: string; routineId: string; status: string; error?: string | null; createdAt: number; startedAt?: number | null; finishedAt?: number | null; ownerCause?: string; lendingRefused?: true; businessResult?: string };
 type Spaced = { id: string; updatedAt: number };
 
 export interface FailureSpacingLimits {
@@ -36,7 +36,7 @@ export function failureSpacingLimits(env: NodeJS.ProcessEnv = process.env): Fail
  * a run failed only on the owner's AI account (signed out, out of credit, a usage limit) or on a routine not confirmed
  * for the lent computer: that ends a streak and any spacing it began, since the cause changed. */
 export function failedRuns<T extends Outcome>(routine: Spaced, runs: readonly T[]): T[] {
-  const outcomes = outcomesNewestFirst(runs, routine.id);
+  const outcomes = outcomesNewestFirst(runs.filter(run => !unresolvedResult(run.businessResult)), routine.id);
   const end = outcomes.findIndex((run) => run.status !== "failed" || run.createdAt < routine.updatedAt || run.ownerCause !== undefined || run.lendingRefused === true);
   return (end < 0 ? outcomes : outcomes.slice(0, end)).filter((run) => run.startedAt != null);
 }

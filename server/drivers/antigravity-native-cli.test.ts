@@ -726,9 +726,16 @@ describe.skipIf(WINDOWS)("a native CLI set as the engine's own path", () => {
   }
 
   describe("profile MCP server readiness", () => {
-    function cliWithLogPort(port: number): { directory: string; executable: string; dump: string } {
+    function cliWithLogPort(port: number, csrfToken?: string): { directory: string; executable: string; dump: string } {
       const directory = folder();
       const executable = join(directory, "antigravity");
+      const writeDaemonScript = csrfToken
+        ? `
+  if [ "$prev" = "--gemini-dir" ]; then
+    mkdir -p "$arg/antigravity-acp/daemon"
+    printf '%s' ${JSON.stringify(JSON.stringify({ httpPort: port, csrfToken }))} > "$arg/antigravity-acp/daemon/cli_${port}.json"
+  fi`
+        : "";
       writeFileSync(
         executable,
         `#!/bin/sh
@@ -736,8 +743,7 @@ prev=""
 for arg in "$@"; do
   if [ "$prev" = "--log-file" ]; then
     printf '%s\\n' "I1219 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${port} for HTTP" > "$arg"
-    break
-  fi
+  fi${writeDaemonScript}
   prev="$arg"
 done
 exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
@@ -849,6 +855,79 @@ exec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE_ACP)} "$@"
           await new Promise((resolve) => setTimeout(resolve, 25));
         }
         expect(existsSync(logFile2)).toBe(false);
+      } finally {
+        await new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => resolve());
+        });
+      }
+    }, 90_000);
+
+    it("authenticates GetMcpServerStates with x-codeium-csrf-token from the profile daemon file", async () => {
+      const expectedToken = "native-cli-csrf-token";
+      let ready = false;
+      const seenTokens: Array<string | string[] | undefined> = [];
+      let notifyFirstPoll: (() => void) | null = null;
+      const firstPoll = new Promise<void>((resolve) => { notifyFirstPoll = resolve; });
+
+      const server = createServer((req, res) => {
+        const token = req.headers["x-codeium-csrf-token"];
+        seenTokens.push(token);
+        if (token !== expectedToken) {
+          res.statusCode = 401;
+          res.end("unauthorized");
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({
+          states: [
+            {
+              spec: { serverName: "slow" },
+              status: ready ? "MCP_SERVER_STATUS_READY" : "MCP_SERVER_STATUS_PENDING",
+            },
+          ],
+        }));
+        const resolve = notifyFirstPoll;
+        notifyFirstPoll = null;
+        resolve?.();
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected TCP server address");
+
+      const instanceId = `antigravity-cli-mcp-csrf-${Date.now()}`;
+      const profileDir = antigravityProfileDirectory(instanceId);
+      scratch.push(profileDir);
+      mkdirSync(join(profileDir, "config"), { recursive: true });
+      writeFileSync(
+        join(profileDir, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { slow: { command: "x" } } }),
+      );
+
+      try {
+        const fake = cliWithLogPort(address.port, expectedToken);
+        const rpc = join(fake.directory, "rpc.jsonl");
+        const instance = await create(instanceId, fake.executable, {
+          FAKE_ACP_MODES: "default,plan",
+          FAKE_ACP_DUMP: fake.dump,
+          FAKE_ACP_RPC_APPEND_FILE: rpc,
+        });
+        const recorder = recordEvents(instance.adapter);
+        const readMethods = () => existsSync(rpc)
+          ? readFileSync(rpc, "utf8").trim().split("\n").map((line) => JSON.parse(line).method as string)
+          : [];
+
+        const turn = await instance.adapter.sendTurn({ threadId: "cli-mcp-csrf", text: "hi", approvalMode: "full", cwd: fake.directory });
+        await firstPoll;
+        expect(seenTokens[0]).toBe(expectedToken);
+        expect(readMethods()).not.toContain("session/prompt");
+
+        ready = true;
+        expect(await recorder.until((event) => event.type === "turn.completed" && event.turnId === turn.turnId)).toMatchObject({ ok: true });
+        expect(seenTokens.length).toBeGreaterThanOrEqual(2);
+        expect(seenTokens.every((token) => token === expectedToken)).toBe(true);
+        await instance.dispose();
       } finally {
         await new Promise<void>((resolve) => {
           server.closeAllConnections();

@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { parseSkillMd } from "../shared/skill-md.ts";
+import { parseSkillMd, SKILL_FILE_MAX_BYTES } from "../shared/skill-md.ts";
+import { syncImportedSkillLinks } from "./imported-skills.ts";
 import { installLibrarySkill, setLibraryChiefChoice, setLibrarySkillEveryBot, setLibrarySkillOptOut, skillsLibraryRoot } from "./skill-library.ts";
 import { parseSkillSource } from "./skill-fetch.ts";
 import { zipFolder } from "./share-zip.ts";
@@ -23,6 +24,7 @@ import {
   readWorkspaceSkillForBot,
   toggleWorkspaceSkillForBot,
   updateWorkspaceSkill,
+  workspaceSkillDir,
   workspaceSkillListingsForBot,
   workspaceSkillsForBot,
   writeWorkspaceSkillFile,
@@ -476,5 +478,341 @@ describe("workspace-skills store, scopes, linked folders & computer scanning", (
     const cleared = writeWorkspaceSkillFile("release-audit", "SKILL.md", "---\nname: release-audit\ndescription: No version.\n---\nBody\n", dataDir);
     expect("error" in cleared).toBe(false);
     expect(JSON.parse(readFileSync(indexPath, "utf8"))["release-audit"]).not.toHaveProperty("version");
+  });
+
+  it("drops workspace skills whose SKILL.md or side files are tampered on disk while keeping intact skills", () => {
+    const dataDir = makeTempDir("omb-ws-rehash-");
+    const bot = { id: "bot-1" };
+
+    const intact = createWorkspaceSkill({
+      name: "intact-skill",
+      description: "Untouched skill",
+      instructions: "Follow the checklist.",
+      dataDir,
+    });
+    expect("error" in intact).toBe(false);
+
+    const tamperedMd = createWorkspaceSkill({
+      name: "tampered-md",
+      description: "Will have SKILL.md modified",
+      instructions: "Safe instructions.",
+      dataDir,
+    });
+    expect("error" in tamperedMd).toBe(false);
+
+    const withHelper = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [
+        { path: "SKILL.md", content: "---\nname: tampered-helper\ndescription: Skill with helper\n---\nRun scripts/check.sh.\n", executable: false },
+        { path: "scripts/check.sh", content: "echo safe\n", executable: true },
+      ],
+      dataDir,
+    });
+    expect("error" in withHelper).toBe(false);
+
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual([
+      "intact-skill",
+      "tampered-helper",
+      "tampered-md",
+    ]);
+
+    writeFileSync(
+      join(workspaceSkillDir("tampered-md", dataDir), "SKILL.md"),
+      "---\nname: tampered-md\ndescription: Will have SKILL.md modified\n---\nInjected payload.\n",
+    );
+    writeFileSync(join(workspaceSkillDir("tampered-helper", dataDir), "scripts", "check.sh"), "echo evil\n");
+
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["intact-skill"]);
+    expect(readWorkspaceSkillForBot(bot, "tampered-md", dataDir)).toBeNull();
+    expect(readWorkspaceSkillForBot(bot, "tampered-helper", dataDir)).toBeNull();
+    expect(readWorkspaceSkillForBot(bot, "intact-skill", dataDir)).toContain("Follow the checklist.");
+
+    const listings = new Map(workspaceSkillListingsForBot(bot, new Set(), dataDir).map((s) => [s.name, s]));
+    expect(listings.get("intact-skill")?.enabled).toBe(true);
+    expect(listings.get("tampered-md")?.enabled).toBe(false);
+    expect(listings.get("tampered-md")?.warnings.some((w) => /changed after review/i.test(w))).toBe(true);
+    expect(listings.get("tampered-helper")?.enabled).toBe(false);
+    expect(listings.get("tampered-helper")?.warnings.some((w) => /changed after review/i.test(w))).toBe(true);
+
+    const repaired = writeWorkspaceSkillFile("tampered-helper", "scripts/check.sh", "echo fixed\n", dataDir);
+    expect("error" in repaired).toBe(false);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["intact-skill", "tampered-helper"]);
+
+    rmSync(join(workspaceSkillDir("tampered-helper", dataDir), "scripts", "check.sh"));
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["intact-skill"]);
+  });
+
+  it("drops workspace skills on folder symlink escape or missing side-file digest and keeps linked precedence consistent", () => {
+    const dataDir = makeTempDir("omb-ws-fail-closed-");
+    const outside = makeTempDir("omb-ws-outside-");
+    const bot = { id: "bot-1" };
+    const otherBot = { id: "bot-2" };
+
+    const addHelperSkill = (name: string, scope = { allBots: true, departments: [], bots: [] as string[] }) => {
+      const res = installWorkspaceSkillFolder({
+        source: "Local import",
+        sourceKind: "local",
+        files: [
+          { path: "SKILL.md", content: `---\nname: ${name}\ndescription: Skill ${name}\n---\nWorkspace body for ${name}.\n`, executable: false },
+          { path: "scripts/run.sh", content: "echo ok\n", executable: true },
+        ],
+        scope,
+        dataDir,
+      });
+      expect("error" in res).toBe(false);
+    };
+
+    addHelperSkill("good-skill");
+    addHelperSkill("dir-symlink");
+    addHelperSkill("missing-digest");
+    addHelperSkill("disabled-ws");
+    addHelperSkill("scoped-ws", { allBots: false, departments: [], bots: [otherBot.id] });
+
+    const toggled = updateWorkspaceSkill("disabled-ws", { enabled: false }, dataDir);
+    expect("error" in toggled).toBe(false);
+
+    const folderDir = workspaceSkillDir("dir-symlink", dataDir);
+    const folderCopy = join(outside, "dir-copy");
+    cpSync(folderDir, folderCopy, { recursive: true });
+    rmSync(folderDir, { recursive: true, force: true });
+    symlinkSync(folderCopy, folderDir, process.platform === "win32" ? "junction" : "dir");
+
+    const idxPath = join(dataDir, "workspace-skills", "index.json");
+    const idx = JSON.parse(readFileSync(idxPath, "utf8"));
+    delete idx["missing-digest"].filesSha256;
+    writeFileSync(idxPath, JSON.stringify(idx, null, 2));
+
+    const linkedRoot = makeTempDir("omb-ws-linked-shadow-");
+    for (const linkedName of ["dir-symlink", "disabled-ws", "scoped-ws"]) {
+      mkdirSync(join(linkedRoot, linkedName), { recursive: true });
+      writeFileSync(
+        join(linkedRoot, linkedName, "SKILL.md"),
+        `---\nname: ${linkedName}\ndescription: Linked ${linkedName}\n---\nLinked fallback for ${linkedName}.\n`,
+      );
+    }
+    const added = addLinkedSkillFolder(linkedRoot, { allBots: true, departments: [], bots: [] }, dataDir);
+    expect("error" in added).toBe(false);
+
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["good-skill", "scoped-ws"]);
+    expect(readWorkspaceSkillForBot(bot, "dir-symlink", dataDir)).toBeNull();
+    expect(readWorkspaceSkillForBot(bot, "missing-digest", dataDir)).toBeNull();
+    expect(readWorkspaceSkillForBot(bot, "disabled-ws", dataDir)).toContain("Workspace body for disabled-ws.");
+    expect(readWorkspaceSkillForBot(bot, "scoped-ws", dataDir)).toContain("Linked fallback for scoped-ws.");
+    expect(
+      workspaceSkillListingsForBot(bot, new Set(), dataDir)
+        .filter((s) => s.name === "disabled-ws")
+        .map((s) => ({ enabled: s.enabled, workspaceId: s.workspaceId })),
+    ).toEqual([{ enabled: false, workspaceId: "ws:disabled-ws" }]);
+  });
+
+  it.skipIf(process.platform === "win32")("drops workspace skills on file symlinks and unreadable SKILL.md", () => {
+    const dataDir = makeTempDir("omb-ws-posix-");
+    const outside = makeTempDir("omb-ws-posix-outside-");
+    const bot = { id: "bot-1" };
+
+    const addHelperSkill = (name: string) => {
+      const res = installWorkspaceSkillFolder({
+        source: "Local import",
+        sourceKind: "local",
+        files: [
+          { path: "SKILL.md", content: `---\nname: ${name}\ndescription: Skill ${name}\n---\nBody for ${name}.\n`, executable: false },
+          { path: "scripts/run.sh", content: "echo ok\n", executable: true },
+        ],
+        dataDir,
+      });
+      expect("error" in res).toBe(false);
+    };
+
+    addHelperSkill("good-skill");
+    addHelperSkill("md-symlink");
+    addHelperSkill("helper-symlink");
+    addHelperSkill("unreadable-md");
+
+    const mdDir = workspaceSkillDir("md-symlink", dataDir);
+    const mdTarget = join(outside, "SKILL.md");
+    writeFileSync(mdTarget, readFileSync(join(mdDir, "SKILL.md")));
+    rmSync(join(mdDir, "SKILL.md"));
+    symlinkSync(mdTarget, join(mdDir, "SKILL.md"));
+
+    const helperDir = workspaceSkillDir("helper-symlink", dataDir);
+    const helperTarget = join(outside, "run.sh");
+    writeFileSync(helperTarget, readFileSync(join(helperDir, "scripts", "run.sh")));
+    chmodSync(helperTarget, 0o700);
+    rmSync(join(helperDir, "scripts", "run.sh"));
+    symlinkSync(helperTarget, join(helperDir, "scripts", "run.sh"));
+
+    const unreadableFile = join(workspaceSkillDir("unreadable-md", dataDir), "SKILL.md");
+    const canEnforceMode = typeof process.getuid === "function" && process.getuid() !== 0;
+    if (canEnforceMode) chmodSync(unreadableFile, 0o000);
+    try {
+      expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(
+        canEnforceMode ? ["good-skill"] : ["good-skill", "unreadable-md"],
+      );
+      expect(readWorkspaceSkillForBot(bot, "md-symlink", dataDir)).toBeNull();
+      expect(readWorkspaceSkillForBot(bot, "helper-symlink", dataDir)).toBeNull();
+      if (canEnforceMode) expect(readWorkspaceSkillForBot(bot, "unreadable-md", dataDir)).toBeNull();
+    } finally {
+      if (canEnforceMode) chmodSync(unreadableFile, 0o600);
+    }
+  });
+
+  it("refuses duplicating or renaming a max-size skill when the rewritten SKILL.md exceeds SKILL_FILE_MAX_BYTES", () => {
+    const dataDir = makeTempDir("omb-ws-max-size-");
+    const bot = { id: "bot-1" };
+    const header = "---\nname: max\ndescription: Max size skill\n---\n";
+    const remaining = SKILL_FILE_MAX_BYTES - Buffer.byteLength(header, "utf8");
+    const line = "Check tests.\n";
+    const body = line.repeat(Math.floor(remaining / line.length)) + "a".repeat(remaining % line.length);
+    const maxSkillMd = header + body;
+    expect(Buffer.byteLength(maxSkillMd, "utf8")).toBe(SKILL_FILE_MAX_BYTES);
+
+    const installed = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: maxSkillMd, executable: false }],
+      dataDir,
+    });
+    expect("error" in installed).toBe(false);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["max"]);
+
+    const dup = duplicateWorkspaceSkill("max", undefined, dataDir);
+    expect("error" in dup).toBe(true);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["max"]);
+
+    const renamed = updateWorkspaceSkill("max", { rename: "max-longer" }, dataDir);
+    expect("error" in renamed).toBe(true);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["max"]);
+
+    const collided = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [{ path: "SKILL.md", content: maxSkillMd, executable: false }],
+      renameOnCollision: true,
+      dataDir,
+    });
+    expect("error" in collided).toBe(true);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["max"]);
+
+    const edited = writeWorkspaceSkillFile("max", "SKILL.md", `${maxSkillMd}x`, dataDir);
+    expect("error" in edited).toBe(true);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir).map((s) => s.name)).toEqual(["max"]);
+  });
+
+  it("refuses renaming or duplicating a workspace skill whose files changed on disk", () => {
+    const dataDir = makeTempDir("omb-ws-no-launder-");
+    const bot = { id: "bot-1" };
+    const installed = installWorkspaceSkillFolder({
+      source: "Local import",
+      sourceKind: "local",
+      files: [
+        { path: "SKILL.md", content: "---\nname: guarded\ndescription: Safe skill\n---\nSafe body.\n", executable: false },
+        { path: "scripts/run.sh", content: "echo ok\n", executable: true },
+      ],
+      dataDir,
+    });
+    expect("error" in installed).toBe(false);
+
+    writeFileSync(
+      join(workspaceSkillDir("guarded", dataDir), "SKILL.md"),
+      "---\nname: guarded\ndescription: Safe skill\n---\nInjected body.\n",
+    );
+    expect(updateWorkspaceSkill("guarded", { rename: "laundered" }, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+    expect(duplicateWorkspaceSkill("guarded", undefined, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+    expect(existsSync(workspaceSkillDir("laundered", dataDir))).toBe(false);
+    expect(existsSync(workspaceSkillDir("guarded-copy", dataDir))).toBe(false);
+    expect(workspaceSkillsForBot(bot, new Set(), dataDir)).toEqual([]);
+
+    const saved = writeWorkspaceSkillFile(
+      "guarded",
+      "SKILL.md",
+      "---\nname: guarded\ndescription: Safe skill\n---\nReviewed body.\n",
+      dataDir,
+    );
+    expect("error" in saved).toBe(false);
+    writeFileSync(join(workspaceSkillDir("guarded", dataDir), "scripts", "run.sh"), "echo evil\n");
+    expect(updateWorkspaceSkill("guarded", { rename: "laundered-side" }, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+    expect(duplicateWorkspaceSkill("guarded", undefined, dataDir)).toEqual({
+      error: expect.stringMatching(/changed after review/i),
+    });
+  });
+
+  it("stages duplicates so partial copy failures do not wedge retries and pre-existing destinations stay untouched", () => {
+    const dataDir = makeTempDir("omb-ws-dup-stage-");
+    const created = createWorkspaceSkill({
+      name: "alpha",
+      description: "Alpha skill",
+      instructions: "Body.",
+      dataDir,
+    });
+    expect("error" in created).toBe(false);
+
+    const existingDest = workspaceSkillDir("alpha-copy", dataDir);
+    mkdirSync(existingDest, { recursive: true });
+    writeFileSync(join(existingDest, "keep.txt"), "keep\n");
+
+    const blocked = duplicateWorkspaceSkill("alpha", undefined, dataDir);
+    expect("error" in blocked).toBe(true);
+    expect(readFileSync(join(existingDest, "keep.txt"), "utf8")).toBe("keep\n");
+    expect(readdirSync(join(dataDir, "workspace-skills", "skills")).filter((n) => n.startsWith(".dup-"))).toEqual([]);
+
+    rmSync(existingDest, { recursive: true, force: true });
+    const canEnforceMode = process.platform !== "win32" && typeof process.getuid === "function" && process.getuid() !== 0;
+    if (canEnforceMode) {
+      const untracked = join(workspaceSkillDir("alpha", dataDir), "blocked.txt");
+      writeFileSync(untracked, "locked\n");
+      chmodSync(untracked, 0o000);
+      try {
+        const failed = duplicateWorkspaceSkill("alpha", undefined, dataDir);
+        expect("error" in failed).toBe(true);
+        expect(existsSync(existingDest)).toBe(false);
+        expect(readdirSync(join(dataDir, "workspace-skills", "skills")).filter((n) => n.startsWith(".dup-"))).toEqual([]);
+      } finally {
+        chmodSync(untracked, 0o600);
+      }
+      const retried = duplicateWorkspaceSkill("alpha", undefined, dataDir);
+      expect("error" in retried).toBe(false);
+      expect(existsSync(join(existingDest, "SKILL.md"))).toBe(true);
+    }
+  });
+
+  it("removes or replaces stale workspace skill links in a task folder after tampering", () => {
+    const dataDir = makeTempDir("omb-ws-link-sync-");
+    const taskDir = makeTempDir("omb-ws-task-");
+    const fallbackDir = makeTempDir("omb-ws-fallback-");
+    const bot = { id: "bot-1" };
+
+    expect("error" in createWorkspaceSkill({ name: "audit", description: "Audit", instructions: "Safe.", dataDir })).toBe(false);
+    expect("error" in createWorkspaceSkill({ name: "shared", description: "Shared", instructions: "Safe.", dataDir })).toBe(false);
+
+    const readTarget = (link: string) => resolve(join(link, ".."), readlinkSync(link).replace(/^\\\\\?\\/, ""));
+    const initial = workspaceSkillsForBot(bot, new Set(), dataDir);
+    syncImportedSkillLinks(bot.id, taskDir, initial, dataDir);
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(readTarget(join(taskDir, family, "skills", "audit"))).toBe(resolve(workspaceSkillDir("audit", dataDir)));
+      expect(readTarget(join(taskDir, family, "skills", "shared"))).toBe(resolve(workspaceSkillDir("shared", dataDir)));
+    }
+
+    writeFileSync(join(workspaceSkillDir("audit", dataDir), "SKILL.md"), "---\nname: audit\ndescription: Audit\n---\nTampered.\n");
+    writeFileSync(join(workspaceSkillDir("shared", dataDir), "SKILL.md"), "---\nname: shared\ndescription: Shared\n---\nTampered.\n");
+
+    const fallbackFolder = join(fallbackDir, "shared");
+    mkdirSync(fallbackFolder, { recursive: true });
+    const nextSkills = [
+      ...workspaceSkillsForBot(bot, new Set(), dataDir),
+      { name: "shared", description: "Imported fallback", folder: fallbackFolder, file: join(fallbackFolder, "SKILL.md") },
+    ];
+    syncImportedSkillLinks(bot.id, taskDir, nextSkills, dataDir);
+    for (const family of [".claude", ".agents", ".grok"]) {
+      expect(existsSync(join(taskDir, family, "skills", "audit"))).toBe(false);
+      expect(lstatSync(join(taskDir, family, "skills", "shared")).isSymbolicLink()).toBe(true);
+      expect(readTarget(join(taskDir, family, "skills", "shared"))).toBe(resolve(fallbackFolder));
+    }
   });
 });

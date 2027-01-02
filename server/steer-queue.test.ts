@@ -122,6 +122,21 @@ describe("steer-queue module", () => {
     expect(store.messages[0].text).toBe(prompt);
   });
 
+  it("restores Telegram reply excerpts separately from their own queued requests", () => {
+    const bot = fakeBot("bot-telegram-quote", "thread-telegram-quote", true);
+    const store = fakeStore([bot]), run = vi.fn(), trigger = { kind: "owner" as const };
+    queueSteeredMessage(bot.id, bot.threadId, "First question", { telegramReplyContext: "Earlier @Peer", trigger });
+    queueSteeredMessage(bot.id, bot.threadId, "Second question", { telegramReplyContext: "Earlier stop", trigger });
+    queueSteeredMessage(bot.id, bot.threadId, "Ordinary question", { trigger });
+    restoreSteeredMessages();
+    bot.busy = false;
+    for (let i = 0; i < 3; i++) drainSteeredMessages(store, run, undefined, () => true);
+    expect(run.mock.calls.map(call => call[2])).toEqual(["First question", "Second question", "Ordinary question"]);
+    expect(store.messages.map(row => [row.text, row.telegramReplyContext])).toEqual([
+      ["First question", "Earlier @Peer"], ["Second question", "Earlier stop"], ["Ordinary question", undefined],
+    ]);
+  });
+
   it("keeps changes tied to separate requests ahead of ordinary work after restart", () => {
     const bot = fakeBot("bot-restore-edits", "thread-restore-edits", false);
     const store = fakeStore([bot]);

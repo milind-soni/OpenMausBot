@@ -1,6 +1,6 @@
 // POSIX-gated like the other CLI e2es: the fakes are shebang scripts.
 import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
@@ -498,13 +498,17 @@ posixOnly("mid-turn steering e2e", () => {
       "bot:hello from fake claude",
       "bot:reply to: and also this",
     ]);
-    const events = readFileSync(join(home, ".openmausbot", "events", `${created.threadId}.ndjson`), "utf8")
-      .trim().split("\n").map((line) => JSON.parse(line));
-    const completed = events.filter((e) => e.type === "turn.completed");
-    expect(completed).toHaveLength(1);
-    const answered = events.findIndex((e) => e.type === "item.completed" && e.itemType === "assistant_text" && e.text === "reply to: and also this");
-    expect(answered).toBeGreaterThan(-1);
-    expect(events.indexOf(completed[0])).toBeGreaterThan(answered);
+    // The server writes this log in the background, so the turn can settle before its last lines are in the file.
+    let types: string[] = [];
+    await waitFor(async () => {
+      const file = join(home, ".openmausbot", "events", `${created.threadId}.ndjson`);
+      const text = existsSync(file) ? readFileSync(file, "utf8") : "";
+      types = text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line))
+        .map((e) => e.type === "item.completed" && e.itemType === "assistant_text" && e.text === "reply to: and also this" ? "answered" : e.type)
+        .filter((type) => type === "answered" || type === "turn.completed");
+      return types.at(-1) === "turn.completed" && types.includes("answered");
+    }, "the event log to hold the answer and the end of its turn", 10_000);
+    expect(types).toEqual(["answered", "turn.completed"]);
   }, 40_000);
 
   it("keeps two queued attachment messages as two native images in one follow-up turn", async () => {

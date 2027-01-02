@@ -33,3 +33,17 @@ describe("a turn's mounted MCP inventory", () => {
     expect(turnMountedMcp.resolve(threadId, ["srv"])).toEqual(["srv"]);
   });
 });
+
+it("cannot grant a named tool against a replacement server or an unmounted configuration", () => {
+  const thread = "replaced";
+  const config = { command: "first" };
+  turnMountedMcp.record(thread, ["custom"], { custom: config, other: config });
+  try {
+    expect(turnMountedMcp.unchanged(thread, "custom", { ...config })).toBe(true);
+    expect(turnMountedMcp.unchanged(thread, "custom", { command: "second" })).toBe(false);
+    expect(turnMountedMcp.unchanged(thread, "other", config)).toBe(false);
+  } finally {
+    turnMountedMcp.release(thread);
+  }
+  expect(turnMountedMcp.unchanged(thread, "custom", config)).toBe(false);
+});

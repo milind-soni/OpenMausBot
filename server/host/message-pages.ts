@@ -15,15 +15,15 @@ export function pageSize(raw: string | null): number | null | undefined {
   return Math.min(size, MESSAGE_PAGE_MAX);
 }
 
-/** Security invariant: whose words a line sent again carries stays on the server. */
-export function withoutWordsFrom(message: Message): Message {
-  if (message.wordsFrom === undefined) return message;
-  const { wordsFrom: _wordsFrom, ...rest } = message;
+/** Provenance and Telegram reply context belong to the stored message and provider, not the client wire. */
+export function withoutServerMessageContext(message: Message): Message {
+  if (message.wordsFrom === undefined && message.telegramReplyContext === undefined && message.answersRequest === undefined) return message;
+  const { wordsFrom: _wordsFrom, telegramReplyContext: _telegramReplyContext, answersRequest: _answersRequest, ...rest } = message;
   return rest;
 }
 
 export function withoutProposalMembers(stored: Message): Message {
-  const message = withoutWordsFrom(stored);
+  const message = withoutServerMessageContext(stored);
   const card = message.card;
   const request = card?.routineRequest;
   const operation = request?.operation;

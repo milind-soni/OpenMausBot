@@ -3,6 +3,7 @@ import type { WidgetAction } from "../shared/widget.ts";
 import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import { watchWords } from "./app-watch/card.ts";
 import { suggestionWords } from "./bot-suggestions/card.ts";
+import { promptWithTelegramReply } from "./telegram-context.ts";
 import { contextText } from "./delta-context.ts";
 import { CARD_RECORDS_SOURCE, cardRecords, recordsText, SETTINGS_CARD_RECORDS_SOURCE, SETUP_RECORDS_SOURCE, SUGGESTION_RECORDS_SOURCE, WATCH_RECORDS_SOURCE } from "./records-block.ts";
 import type { Message } from "./store.ts";
@@ -213,7 +214,7 @@ function pressedLine(press: Message["widgetPress"]): string {
 
 export function transcriptText(stored: Message, messagesById: ReadonlyMap<string, Message>, userName: PersonName = "User"): string {
   // A voice note's words live on its attachment; the provider reads them after the text, as it always has.
-  const message = { ...stored, text: contextText(stored) };
+  const message = { ...stored, text: promptWithTelegramReply(contextText(stored), stored.telegramReplyContext) };
   if (appCard(message)) return appCardRecords(message, ownCard(message) ? cardWords(message) : message.text);
   if (!message.text || !message.replyToId) return message.text;
   const quoted = messagesById.get(message.replyToId);

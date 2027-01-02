@@ -125,6 +125,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (a.independent) node.independent = true;
   if (a.reviewDeferred) node.reviewDeferred = true;
   if (a.pendingAmendments?.length) node.hasPendingAmendments = true;
+  if (a.requester.kind === "routine_run") node.routineRunId = a.requester.runId;
   if (a.continuation !== undefined) node.continuation = { ...a.continuation };
   if (a.goalRunId !== undefined) node.goalRunId = a.goalRunId;
   if (a.sourceMessageId !== undefined) node.sourceMessageId = a.sourceMessageId;
@@ -132,6 +133,7 @@ export function view(a: Assignment, parent?: Assignment): HandoffView {
   if (groupId !== undefined) node.groupId = groupId;
   if (a.batchKey !== undefined) node.requestBatchKey = a.batchKey;
   if (a.statusOnly) node.statusOnly = true;
+  if (a.humanIntervened) node.humanIntervened = true;
   if (a.startedAt !== undefined) node.startedAt = a.startedAt;
   const origin = legacyOrigin(a.origin);
   if (origin) node.origin = origin;
@@ -780,6 +782,7 @@ export class RuntimeCoordinator implements Coordinator {
       names: (a, parent) => host.names(view(a, parent), parent && this.project(parent)),
       outward: a => host.outward ? host.outward(this.project(a)) : [],
       away: a => host.away ? host.away(this.project(a)) : false,
+      humanInChild: (a, parent) => host.humanInChild?.(view(a, parent), parent && this.project(parent)) === true,
     };
   }
 

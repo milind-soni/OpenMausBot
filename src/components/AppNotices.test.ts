@@ -2246,7 +2246,7 @@ describe("Hindsight's memory card, once for an admin who has not turned it on", 
 
   it("shows once: the logo, the line, Partner, Set up and Not now", async () => {
     const shown = await launch();
-    for (const text of [TITLE, "Hindsight, our partner,", "Partner", "Set up", "Not now"]) expect(shown).toContain(text);
+    for (const text of [TITLE, "Hindsight, our partner,", "main chat", "Partner", "Set up", "Not now"]) expect(shown).toContain(text);
     expect(shown).toContain(CARD); expect(shown).toMatch(/<img[^>]+logo/);
     expect(launchNotice()).toBe(HINDSIGHT_CARD_NOTICE);
     expect(events()).toEqual([{ action: "shown" }]);

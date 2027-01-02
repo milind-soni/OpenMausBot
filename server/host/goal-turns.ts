@@ -1,15 +1,23 @@
 // A goal lead's own turns: their text is held back until the private envelope is stripped, in a room or a one-on-one chat.
 import type { RuntimeEvent } from "../../shared/runtime-events.ts";
 import { visibleCoordinatorText } from "../group-goal-run.ts";
+import { safeGoalReply } from "../harness/event-redaction.ts";
 
 export type GoalLeadTurn = {
   token: symbol;
   turnId?: string;
   assistantItems: string[];
+  nativeAssistantItems?: string[];
   /** A timed-out provider may still emit: keep swallowing until its real completion arrives. */
   discard: boolean;
   cleanupTimer?: ReturnType<typeof setTimeout>;
 };
+
+export function goalLeadReplyText(turn: Pick<GoalLeadTurn, "assistantItems" | "nativeAssistantItems">, botId?: string): string {
+  const redacted = turn.assistantItems.join("\n");
+  if (!turn.nativeAssistantItems?.length) return redacted;
+  return safeGoalReply(turn.nativeAssistantItems.join("\n"), redacted, botId);
+}
 
 const GUARD_MS = 5 * 60_000;
 
@@ -66,7 +74,7 @@ export function createGoalTurns(deps: { retireProviderTurn(turnId: string): void
   }
 
   function begin(threadId: string): GoalLeadTurn {
-    const turn: GoalLeadTurn = { token: Symbol("goal-coordinator-turn"), assistantItems: [], discard: false };
+    const turn: GoalLeadTurn = { token: Symbol("goal-coordinator-turn"), assistantItems: [], nativeAssistantItems: [], discard: false };
     add(threadId, turn);
     return turn;
   }
@@ -77,6 +85,7 @@ export function createGoalTurns(deps: { retireProviderTurn(turnId: string): void
       // interruptTurn is async: keep a discard-only guard so a late private envelope never reaches the room; the token check keeps an old timer off a newer turn.
       turn.discard = true;
       turn.assistantItems = [];
+      turn.nativeAssistantItems = [];
       const cleanupTimer = setTimeout(() => {
         remove(threadId, turn);
       }, GUARD_MS);

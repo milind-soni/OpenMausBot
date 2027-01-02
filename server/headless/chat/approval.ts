@@ -2,7 +2,7 @@ import type { OptionCardData } from "../../../shared/wire.ts";
 import { COMMAND_SUMMARY_MAX, previewIsPartial } from "../../tool-summary.ts";
 import { highlight } from "../../terminal/highlight.ts";
 import type { Key } from "../../terminal/keys.ts";
-import { fit, hang, restyle, span, type Line } from "../../terminal/style.ts";
+import { fit, hang, lineWidth, restyle, span, type Line } from "../../terminal/style.ts";
 import { plainLines, spelledCommand, spelledOut, textWidth } from "../../terminal/text.ts";
 import type { Theme } from "../../terminal/theme.ts";
 import { cardTitle, detailsOf, type Detail } from "../card-words.ts";
@@ -49,13 +49,14 @@ export class Approval implements Card {
   readonly takesWords = false;
   readonly choices = true;
   readonly requestId: string;
+  resize: Card["resize"];
   sending: Said["behavior"] | undefined;
   private readonly card: OptionCardData;
   private readonly cut: boolean;
   private readonly reader = new Reader();
   private turned = false;
   /** It was on the screen since the person turned to it. */
-  private drawn = false;
+  private display: "hidden" | "pending" | "painted" = "hidden";
   private chosen: "allow" | "deny" | undefined;
   private laid: { key: string; rows: Line[] } | undefined;
 
@@ -71,30 +72,43 @@ export class Approval implements Card {
   }
 
   set focused(to: boolean) {
-    if (to !== this.turned) this.drawn = false;
+    if (to !== this.turned) this.invalidate();
     this.turned = to;
     this.chosen = undefined;
   }
 
+  invalidate(): void {
+    this.display = "hidden";
+  }
+
+  painted(): void {
+    if (this.display !== "pending") return;
+    this.reader.markRead();
+    this.display = "painted";
+  }
+
   key(key: Key): CardKey {
     const letter = key.ctrl || key.alt ? "" : key.name.toLowerCase();
+    if (key.name === "enter") return this.decide(this.chosen, key);
+    if (letter === "y" || letter === "n") return this.decide(letter === "y" ? "allow" : "deny", key);
+    const painted = this.display === "painted";
+    this.invalidate();
     switch (key.name) {
       case "escape": case "tab": return "back";
       case "up": this.reader.scroll(-1); return "taken";
       case "down": this.reader.scroll(1); return "taken";
       case "pageup": this.reader.page(-1); return "taken";
       case "pagedown": case " ": this.reader.page(1); return "taken";
-      case "left": this.chosen = "allow"; return "taken";
-      case "right": this.chosen = this.chosen ? "deny" : "allow"; return "taken";
-      case "enter": return this.decide(this.chosen, key);
+      case "left": case "right":
+        if (painted) this.chosen = key.name === "right" && this.chosen ? "deny" : "allow";
+        return "taken";
       default:
     }
-    if (letter === "y" || letter === "n") return this.decide(letter === "y" ? "allow" : "deny", key);
     return key.text === undefined ? "taken" : "typing";
   }
 
   private decide(to: "allow" | "deny" | undefined, key: Key): CardKey {
-    if (!to || this.sending || !key.alone || !this.drawn || (to === "allow" && !this.reader.whole)) return "taken";
+    if (!to || this.sending || !key.alone || this.display !== "painted" || (to === "allow" && !this.reader.whole)) return "taken";
     return to === "allow" ? { behavior: to } : { behavior: to, message: "Denied by the user." };
   }
 
@@ -113,6 +127,7 @@ export class Approval implements Card {
   }
 
   draw(look: CardLook): Line[] {
+    this.invalidate();
     const { columns, theme, tight, most, name } = look;
     const indent = indentOf(columns);
     const inside = columns - 4 - indent;
@@ -125,20 +140,30 @@ export class Approval implements Card {
     const [edges, choice] = [tight ? 0 : 2, 1];
     const room = Math.min(most - edges - head.length - notes.length - 2 * gap.length - choice, this.turned ? Infinity : GLANCE);
     const height = Math.min(rows.length, room);
-    this.drawn = height > 0;
-    if (!this.drawn) return [];
+    if (height <= 0) {
+      this.resize = "taller";
+      this.chosen = undefined;
+      return [];
+    }
     const shown = this.reader.show(rows, height);
     const { above, below } = this.reader.hidden;
     const more = below ? `  ↓ ${below} more` : above ? `  ↑ ${above} above` : "";
     // The y stands under the first letter of the text.
     const lead = Math.max(0, indent - 1);
-    return cardPanel([...head, ...[...gap, ...shown, ...notes, ...gap].map((line) => indented(line, indent)),
-      indented(ends(this.choice(theme), more ? [span(more, theme.muted)] : [], columns - 4 - lead), lead)], look);
+    const choices = this.choice(theme, false);
+    const scroll = more ? [span(more, theme.muted)] : [];
+    const width = columns - 4 - lead;
+    this.resize = !this.sending && lineWidth(choices) + lineWidth(scroll) > width ? "wider" : undefined;
+    if (this.resize) this.chosen = undefined;
+    const row = this.turned && !this.resize ? choices : this.choice(theme, true);
+    const panel = cardPanel([...head, ...[...gap, ...shown, ...notes, ...gap].map((line) => indented(line, indent)),
+      indented(ends(row, scroll, width), lead)], look);
+    if (this.turned && !this.sending && !this.resize && panel.length <= most) this.display = "pending";
+    return panel;
   }
 
-  private choice(theme: Theme): Line {
+  private choice(theme: Theme, quiet: boolean): Line {
     if (this.sending) return [span(this.sending === "allow" ? "Approving…" : "Declining…", theme.muted)];
-    const quiet = !this.turned;
     const one = (to: "allow" | "deny", key: string, words: string): Line => {
       const line = [span(` ${quiet ? "" : key} `, quiet ? theme.muted : theme.accent), span(`${words} `, quiet ? theme.muted : theme.strong)];
       return this.chosen === to ? restyle(line, theme.selected) : line;
@@ -148,10 +173,11 @@ export class Approval implements Card {
 
   hints(): Array<[string, string]> {
     if (!this.turned) return [["Tab", "answer"]];
-    return this.reader.whole ? [["y", "approve"], ["n", "decline"], ["Esc", "back"]] : [["↓", "read the rest to approve"], ["n", "decline"], ["Esc", "back"]];
+    if (this.display === "hidden") return [["Esc", "back"]];
+    return this.reader.completes ? [["y", "approve"], ["n", "decline"], ["Esc", "back"]] : [["↓", "read the rest to approve"], ["n", "decline"], ["Esc", "back"]];
   }
 
   placeholder(): string {
-    return "Press Tab, then y to approve or n to decline";
+    return this.resize ? `Make this window ${this.resize}` : "Press Tab, then y to approve or n to decline";
   }
 }

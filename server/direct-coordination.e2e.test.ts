@@ -614,7 +614,9 @@ it("keeps a thread \"new\" opened open when a person wrote in it before its resu
   await expect.poll(async () => (await f.messages(child.threadId)).some((message: any) => message.role === "user" && !message.peerAsk && message.text === "Also check the header row while you are there."), { timeout: 15_000 }).toBe(true);
   writeFileSync(gate, "go");
   expect((await f.wait()).status).toBe("settled");
-  await expect.poll(async () => (await f.messages(f.chief.activeTaskId)).filter((message: any) => message.text === "The fresh thread reported back").length, { timeout: 15_000 }).toBe(1);
+  expect(f.nodes().find((node: any) => node.id === child.id)).toMatchObject({ status: "completed", humanIntervened: true });
+  expect(f.evidence().filter((turn: any) => turn.botId === f.chief.id)).toHaveLength(1);
+  expect((await f.messages(f.chief.activeTaskId)).some((message: any) => message.text === "The fresh thread reported back")).toBe(false);
   expect(JSON.stringify(await f.messages(f.chief.activeTaskId))).not.toContain("JOINED_RESULT verified");
   await expect.poll(async () => (await leadTask(child.threadId)).busy, { timeout: 15_000 }).toBeFalsy();
   stream.close();

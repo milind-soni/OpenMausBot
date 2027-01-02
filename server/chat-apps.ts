@@ -19,7 +19,7 @@ import {
   pageSignature, PageBundleError, readBotPageBundle, readPageBundle, skippedNote, stillReadable, type BotFolders, type PageBundle, type PageFile, type PageRefusal,
 } from "./pages/bundle.ts";
 import { redactSecretsInText } from "./redact.ts";
-import type { Message, StoreChange } from "./store.ts";
+import type { Message, Store, StoreChange } from "./store.ts";
 import { userError, type UserError } from "./user-errors.ts";
 import type { PublishedPageCard as PublishedPage } from "../shared/published-page.ts";
 import type { MausColor } from "../shared/wire.ts";
@@ -38,8 +38,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function appRow(store: Pick<AgentCardStore, "messagesFor">, threadId: string, messageId: string): (Message & { app: AppPayload }) | undefined {
-  const row = store.messagesFor(threadId).find((message) => message.id === messageId);
+export function appRow(store: Pick<AgentCardStore, "messagesFor"> & Partial<Pick<Store, "message">>, threadId: string, messageId: string): (Message & { app: AppPayload }) | undefined {
+  const row = store.message ? store.message(threadId, messageId) : store.messagesFor(threadId).find((message) => message.id === messageId);
   return row && row.kind === "app" && isRecord(row.app) ? row as Message & { app: AppPayload } : undefined;
 }
 
@@ -407,10 +407,11 @@ function inContextFence(text: string): string {
 /** `deliver()` marks the blocks handed once the message is accepted; a newer update that arrived meanwhile
  * stays undelivered. */
 export function appContextBlock(
-  store: Pick<AgentCardStore, "messagesFor" | "patchMessage">,
+  store: Pick<AgentCardStore, "messagesFor" | "patchMessage"> & Partial<Pick<Store, "appMessagesFor" | "message">>,
   threadId: string,
 ): { block: string; deliver(): void } | null {
-  const rows = store.messagesFor(threadId).filter((message): message is Message & { app: AppPayload } =>
+  const source = store.appMessagesFor ? store.appMessagesFor(threadId) : store.messagesFor(threadId);
+  const rows = source.filter((message): message is Message & { app: AppPayload } =>
     message.kind === "app" && isRecord(message.app) && Boolean(message.app.context?.text) && message.app.context?.delivered === false);
   if (rows.length === 0) return null;
   const taken = rows.map((row) => ({ id: row.id, at: row.app.context!.at }));

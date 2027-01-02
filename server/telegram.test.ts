@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { checkDataFormat, stampDataFormat } from "./data-format.ts";
 import { createTelegram, type TelegramChat } from "./telegram.ts";
 import { telegramApi, telegramChunks, telegramMarkdown } from "./telegram-api.ts";
 import { telegramFormat } from "./telegram-format.ts";
@@ -38,6 +39,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   const send = vi.fn((text: string) => { sent.push(text); return ok(true); });
   const rich = vi.fn((_markdown: string) => error(400));
   const offsets: number[] = [];
+  const updates: unknown[] = [];
   const request: typeof fetch = async (url, init) => {
     const data = JSON.parse(String(init!.body));
     switch (String(url).split("/").at(-1)) {
@@ -49,6 +51,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
       case "sendRichMessage": return rich(data.rich_message.markdown);
       case "getUpdates":
         offsets.push(data.offset);
+        if (updates.length) return ok(updates.splice(0, data.limit));
         return new Promise((_resolve, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       default: throw new Error("Unexpected request");
     }
@@ -60,7 +63,7 @@ function fixture(result: TelegramChat["result"], saved?: TelegramAccount) {
   };
   const telegram = createTelegram(chat, disk, request);
   cleanup.push(() => { telegram.stop(); rmSync(dir, { recursive: true, force: true }); });
-  return { telegram, send, rich, sent, offsets, dir, disk, chat, typing, drafts, parts, sendDraft };
+  return { telegram, send, rich, sent, offsets, dir, disk, chat, typing, drafts, parts, sendDraft, updates };
 }
 
 it("rejects invalid tokens, rate limits, conflicts and existing webhooks without exposing the token", async () => {
@@ -95,6 +98,68 @@ it("keeps pairing ephemeral, redacts secrets and expires the challenge after fiv
   expect(telegram.status().startUrl).not.toBe(link);
   await vi.advanceTimersByTimeAsync(600_001);
   expect(telegram.status()).toEqual({ state: "off", issue: "expired" });
+});
+
+it.each(["private", "group"])("keeps new %s queues readable by the previous release", async type => {
+  const limit = 8;
+  const saved = account();
+  saved.members[0]!.pending = [];
+  const direct = type === "private";
+  if (!direct) saved.groups.push({ chatId: -55, key: "group", title: "Group", since: 1, botId: "bot", pending: [] });
+  const { telegram, chat, disk, updates, sent } = fixture(() => ({ state: "working" }), saved);
+  for (let i = 0; i < limit + 2; i++) {
+    const input = i === limit + 1 ? "/status" : `task ${i}`;
+    updates.push({ update_id: 10 + i, message: { date: 2, chat: { type, id: direct ? 55 : -55 },
+      from: { id: 55, is_bot: false }, text: direct ? input : `@TestMausBot ${input}` } });
+  }
+  telegram.start();
+  await expect.poll(() => sent.length, { timeout: 10000 }).toBe(2);
+  expect(sent[0]).toContain("queue is full");
+  expect(sent[1]).toContain(direct ? "Pending requests: 8." : "MausBot is working");
+  const calls = vi.mocked(chat.submit).mock.calls;
+  expect(calls.map(call => call[3])).toEqual(Array.from({ length: limit }, (_, i) => `task ${i}`));
+  const ids = calls.map(call => call[2]);
+  expect(new Set(ids).size).toBe(limit);
+  telegram.stop();
+  const result = vi.spyOn(chat, "result");
+  telegram.start();
+  await expect.poll(() => result.mock.calls[0]?.[3].map(item => item.id)).toEqual(ids);
+  const restored = disk.load()!;
+  const route = direct ? restored.members[0]! : restored.groups[0]!;
+  expect(route.pending.map(item => item.id)).toEqual(ids);
+  expect(chat.submit).toHaveBeenCalledTimes(limit);
+});
+
+it("preserves the previous account if a longer queue would be written before format 4", () => {
+  const { dir, disk } = fixture(() => ({ state: "working" }), account());
+  stampDataFormat(dir, "reader");
+  const saved = account();
+  saved.members[0]!.pending = Array.from({ length: 9 }, (_, i) => ({ id: `dm-${i}`, person: "owner" }));
+  expect(() => disk.save(saved)).toThrow("require data format 4");
+  expect(disk.load()?.members[0]!.pending).toEqual([{ id: "first", person: "owner" }]);
+});
+
+it("drains a format 4 private queue across restarts without admitting more work or replaying requests", async () => {
+  const saved = account();
+  const pending = Array.from({ length: 20 }, (_, i) => ({ id: `dm-${i}`, person: "owner" }));
+  saved.members[0]!.pending = pending;
+  const { dir, disk, telegram, chat, updates, sent } = fixture((_bot, _thread, id) =>
+    id === "dm-0" ? { state: "ended", text: "first answer" } : { state: "working" });
+  stampDataFormat(dir, "next", { writes: 4, reads: 4 });
+  disk.save(saved);
+  checkDataFormat(dir, "reader");
+  updates.push({ update_id: 10, message: { date: 2, chat: { type: "private", id: 55 },
+    from: { id: 55, is_bot: false }, text: "more work" } });
+  telegram.start();
+  await expect.poll(() => sent).toContain("first answer");
+  await expect.poll(() => sent.some(text => text.includes("queue is full"))).toBe(true);
+  await expect.poll(() => disk.load()?.members[0]!.pending).toEqual(pending.slice(1));
+  telegram.stop();
+  const result = vi.spyOn(chat, "result");
+  telegram.start();
+  await expect.poll(() => result.mock.calls[0]?.[3]).toEqual(pending.slice(1));
+  expect(chat.submit).not.toHaveBeenCalled();
+  expect(sent.filter(text => text === "first answer")).toHaveLength(1);
 });
 
 it("resumes waiting work after restart and sends the completed reply once", async () => {
@@ -230,12 +295,49 @@ it("routes only explicit requests or replies to this bot within a group", () => 
   expect(read({ text: "/ask@testmausbot what time?" })?.input).toBe("what time?");
   expect(read({ text: "@TestMausBot hi" })?.input).toBe("hi");
   expect(read({ ...reply, text: "continue" })?.input).toBe("continue");
+  expect(read({ text: "ordinary chat", quote: { text: "@TestMausBot hello" } })).toBeUndefined();
+  expect(read({ text: "continue", reply_to_message: { ...reply.reply_to_message, text: "earlier bot answer" } })).toMatchObject({
+    input: "continue", replyContext: "earlier bot answer",
+  });
   expect(read({ ...reply, text: "/ask@OtherBot hello" })).toBeUndefined();
   for (const fields of [{ text: "ordinary chat" }, { text: "@TestMausBotOther hello" }, { sender_chat: {} },
     { from: { id: 55, is_bot: true } }, { via_bot: {} }, { is_topic_message: true },
     { text: "hello", reply_to_message: { from: { id: 124, is_bot: true } } }]) {
     expect(read({ text: "@TestMausBot hi", ...fields })).toBeUndefined();
   }
+});
+
+it("keeps a same-chat Telegram reply separate from the new message", () => {
+  const message = { chat: { id: 55, type: "private" }, date: 10, from: { id: 55, is_bot: false }, text: "详细解释一下" };
+  const read = (fields: object) => telegramMessage({ update_id: 12, message: { ...message, ...fields } }, "TestMausBot", 4567);
+  const original = { from: { id: 4567, is_bot: true }, text: "first line\n引用的内容 🧀" };
+  expect(read({ reply_to_message: original })).toMatchObject({ input: message.text, replyContext: original.text });
+  expect(read({ reply_to_message: original, quote: { text: "引用的内容 🧀", position: 11 } })).toMatchObject({
+    input: message.text, replyContext: "引用的内容 🧀",
+  });
+  expect(read({ reply_to_message: { caption: "previous photo caption" } })?.replyContext).toBe("previous photo caption");
+  expect(read({ reply_to_message: { text: "/new" }, text: "/status" })?.input).toBe("/status");
+  expect(read({ reply_to_message: { text: 123 }, quote: { text: {} } })?.replyContext).toBeUndefined();
+  expect(read({ reply_to_message: { photo: [{ file_id: "not-downloaded" }] } })?.replyContext).toBeUndefined();
+  expect(read({ external_reply: { chat: { id: -99 }, message_id: 10 }, quote: { text: "outside this chat" } })?.replyContext).toBeUndefined();
+});
+
+it("reads visible text in a quoted rich Telegram message without carrying hidden metadata", () => {
+  const message = { chat: { id: 55, type: "private" }, date: 10, from: { id: 55, is_bot: false }, text: "why?" };
+  const rich_message = { blocks: [
+    { type: "heading", text: "Heading" },
+    { type: "paragraph", text: ["A ", { type: "url", text: { type: "bold", text: "visible link" }, url: "https://example.org/hidden" }] },
+    { type: "list", items: [{ blocks: [{ type: "paragraph", text: "Item" }] }] },
+  ] };
+  const read = (fields: object) => telegramMessage({ update_id: 12, message: { ...message, ...fields } }, "TestMausBot", 4567);
+  const reply_to_message = { rich_message };
+  expect(read({ reply_to_message })?.replyContext).toBe("Heading\nA visible link\nItem");
+  expect(read({ reply_to_message, quote: { text: "", rich_texts: ["selected ", { type: "bold", text: "words" }] } })?.replyContext).toBe("selected words");
+  const long = "a".repeat(4095) + "🧀" + "tail";
+  const clipped = read({ reply_to_message: { text: long } })?.replyContext;
+  expect(clipped?.length).toBeLessThanOrEqual(4096);
+  expect(clipped?.endsWith("…")).toBe(true);
+  expect(clipped).not.toMatch(/[\uD800-\uDBFF]…$/);
 });
 
 it("rejects malformed and oversized voice notes before decoding", async () => {

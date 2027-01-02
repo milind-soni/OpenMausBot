@@ -1,3 +1,6 @@
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+
 /** Marker at the start of a composer line: bullets or an ordered list (`1.` / `1)`). */
 const LIST_LINE = /^([ \t]*)([-*+]|\d+[.)])([ \t]+)(.*)$/;
 const INDENT_UNIT = "  ";
@@ -56,6 +59,15 @@ export function indentComposerList(text: string, caret: number, delta: 1 | -1): 
   };
 }
 
+function inFencedCode(text: string, at: number): boolean {
+  if (!/`{3}|~{3}/.test(text)) return false;
+  const end = text.indexOf("\n", at);
+  let node: Nodes | undefined = fromMarkdown(end < 0 ? text : text.slice(0, end));
+  while (node && "children" in node) node = node.children.at(-1);
+  const start = node?.position?.start.offset;
+  return node?.type === "code" && start !== undefined && /^(?:`{3}|~{3})/.test(text.slice(start));
+}
+
 /** Apply list continue/end for Enter, or indent/outdent for Tab / Shift+Tab. Returns true when handled. */
 export function applyComposerListKey(
   event: ComposerListKeyEvent,
@@ -71,7 +83,7 @@ export function applyComposerListKey(
     event.key === "Enter" ? continueComposerList(text, at)
     : event.key === "Tab" ? indentComposerList(text, at, event.shiftKey ? -1 : 1)
     : null;
-  if (!next) return false;
+  if (!next || inFencedCode(text, at)) return false;
   event.preventDefault();
   apply(next);
   return true;

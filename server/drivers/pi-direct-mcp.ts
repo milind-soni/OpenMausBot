@@ -13,6 +13,7 @@ import { TOOL_SCHEMA_PROFILE_ENV } from "../tool-schema-profile.ts";
 import type { Json } from "./agents-client.ts";
 import { agentsMcp } from "./agents-mcp.ts";
 import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts";
+import { toolResult } from "../tool-result-receipt.ts";
 
 export interface PiMcpServerSpec {
   command: string;
@@ -28,6 +29,7 @@ export interface PiConvertedMcpResult {
   isError: boolean;
   structuredContent?: unknown;
   _meta?: Record<string, unknown>;
+  resultReceipt?: ReturnType<typeof toolResult>;
 }
 
 export interface PiMcpToolSpec {
@@ -153,6 +155,7 @@ export class DirectPiMcp implements PiMcpClient {
     return {
       content: converted.length ? converted : [{ type: "text", text: "" }],
       isError: res.isError === true,
+      resultReceipt: toolResult(res),
       ...(res.structuredContent !== undefined ? { structuredContent: res.structuredContent } : {}),
       ...(isRecord(res._meta) ? { _meta: res._meta } : {}),
     };

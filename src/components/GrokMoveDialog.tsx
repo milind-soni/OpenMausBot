@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { track } from "@/lib/analytics";
 import { openExternalLink } from "@/lib/app-links";
 import { cn } from "@/lib/cn";
+import { useScrimClose } from "@/hooks/use-modal-dialog";
 import { useCopyFeedback } from "@/lib/copy-text";
 import { foundExports, grokConnector, grokErrorText, lookForGrokBot, MAUSBOT_GROK_TEMPLATE_URL, NOTHING_FOUND, previewGrokMove, runGrokMove, type GrokAsset, type GrokBrought, type GrokConnector, type GrokHistory, type GrokLook, type GrokPreview, type GrokReport, type GrokWaiting } from "@/lib/grok-move";
 import { t } from "@/lib/i18n";
@@ -190,6 +191,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   const [report, setReport] = useState<GrokReport | null>(null);
   const [importing, setImporting] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const scrim = useScrimClose(() => { if (!importing) onClose(); });
 
   const refresh = useCallback(() => {
     if (local) void lookForGrokBot().then(setLook);
@@ -416,7 +418,7 @@ export function GrokMoveDialog({ onClose, inline = false }: { onClose: () => voi
   );
   if (inline) return panel;
   return (
-    <div className="ui-scrim fixed inset-0 z-[60] flex items-center justify-center p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !importing) onClose(); }}>
+    <div className="ui-scrim fixed inset-0 z-[60] flex items-center justify-center p-4" {...scrim}>
       {panel}
     </div>
   );

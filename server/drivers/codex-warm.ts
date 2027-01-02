@@ -8,6 +8,7 @@ import { findCliCandidates } from "../env-path.ts";
 import { captureCliTree, killCliTree } from "../procs.ts";
 import { keepStopping } from "./codex-process.ts";
 import { codexLoginStamp, knownCodexAccount, refreshCodexAccount } from "./codex-login.ts";
+import { mcpStartupTracker, type McpStartupTracker } from "./codex-mcp-startup.ts";
 import type { CodexAccount } from "./codex-identity.ts";
 import { appendNative } from "./native.ts";
 import { armIdleClose, engineIdleMs, sessionIdlePolicy, stopIdleClose } from "./session-idle.ts";
@@ -49,8 +50,9 @@ export class CodexConnection {
   stderrSinceOutput = "";
   /** The native thread's running token total (codex-cli 0.160.1 counts per app-server process). */
   usageTotal: CodexUsageTotal | undefined;
-  /** The native thread a kept process has loaded. */
+  /** The native thread this process has loaded. */
   nativeThreadId: string | null = null;
+  mcpStartup?: McpStartupTracker;
   /** Called once when the process exits with no turn attached. */
   exitedIdle: (() => void) | null = null;
   private link: CodexTurnLink | null = null;
@@ -74,6 +76,17 @@ export class CodexConnection {
 
   get alive(): boolean {
     return this.child.exitCode === null && this.child.signalCode === null;
+  }
+
+  beginThread(): void {
+    this.nativeThreadId = null;
+    this.mcpStartup = mcpStartupTracker(this.child, () => this.nativeThreadId);
+  }
+
+  bindThread(returned: unknown, requested: unknown): string | null {
+    const id = typeof returned === "string" && returned ? returned : requested;
+    this.nativeThreadId = typeof id === "string" && id ? id : null;
+    return this.nativeThreadId;
   }
 
   attach(link: CodexTurnLink): void {
@@ -122,6 +135,8 @@ export class CodexConnection {
           continue;
         }
         this.stderrSinceOutput = "";
+        if (message?.id === undefined && message?.method === "mcpServer/startupStatus/updated"
+          && !this.mcpStartup?.record(message.params)) continue;
         const answer = message?.id !== undefined && !message.method ? this.asked.get(message.id) : undefined;
         if (answer) {
           this.asked.delete(message.id);
@@ -284,16 +299,30 @@ const keepEnabled = (): boolean => process.env.OMB_CODEX_SESSION_KEEP !== "0";
  */
 export function codexWarmSessions<Carried>(instanceId: string) {
   const policy = sessionIdlePolicy("CODEX");
-  interface Entry { session: KeptCodex<Carried>; idleTimer: ReturnType<typeof setTimeout>; reread: Promise<void> }
+  interface Entry { session: KeptCodex<Carried>; idleTimer: ReturnType<typeof setTimeout> | null; reread: Promise<void> }
   const kept = new Map<string, Entry>();
+  const heldUntil = new Map<string, number>();
   interface Loan { session: KeptCodex<Carried>; invalidated: boolean; ending?: Promise<void> }
   const lent = new Map<string, Loan>();
   const stopping = new Set<Promise<unknown>>();
   const lentEndings = new Set<Promise<void>>();
   let closing = 0;
   const idleKey = (threadId: string) => `${instanceId}\0${threadId}`;
+  const arm = (threadId: string, entry: Entry): void => {
+    stopIdleClose(idleKey(threadId), entry.idleTimer);
+    const hold = heldUntil.get(threadId) ?? 0;
+    const delay = Math.max(engineIdleMs(threadId, policy), hold - Date.now() + policy.minimumMs);
+    entry.idleTimer = armIdleClose(idleKey(threadId), delay, {
+      close: () => void close(threadId, "idle"),
+      idle: () => kept.get(threadId) === entry,
+      held: () => (heldUntil.get(threadId) ?? 0) > Date.now(),
+      threadId,
+      policy,
+    });
+  };
 
   const forget = (threadId: string, why: string, contractChanged?: string[]) => {
+    heldUntil.delete(threadId);
     const entry = kept.get(threadId);
     if (!entry) return null;
     kept.delete(threadId);
@@ -342,17 +371,9 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     const { connection } = session;
     connection.detach();
     connection.nativeThreadId = session.nativeThreadId;
-    const entry: Entry = {
-      session,
-      reread,
-      idleTimer: armIdleClose(idleKey(threadId), engineIdleMs(threadId, policy), {
-        close: () => void close(threadId, "idle"),
-        idle: () => kept.get(threadId)?.session === session,
-        threadId,
-        policy,
-      }),
-    };
+    const entry: Entry = { session, reread, idleTimer: null };
     kept.set(threadId, entry);
+    arm(threadId, entry);
     connection.exitedIdle = () => {
       if (kept.get(threadId) === entry && forget(threadId, "exited while idle")) void end(session);
     };
@@ -381,6 +402,7 @@ export function codexWarmSessions<Carried>(instanceId: string) {
       const { session } = entry;
       if (session.connection.alive && session.contract === contract && session.nativeThreadId === nativeThreadId) {
         kept.delete(threadId);
+        heldUntil.delete(threadId);
         stopIdleClose(idleKey(threadId), entry.idleTimer);
         return session;
       }
@@ -421,6 +443,13 @@ export function codexWarmSessions<Carried>(instanceId: string) {
     },
 
     close,
+
+    holdUntil(threadId: string, until: number | null): void {
+      if (until === null || until <= Date.now() || (!kept.has(threadId) && !lent.has(threadId))) heldUntil.delete(threadId);
+      else heldUntil.set(threadId, until);
+      const entry = kept.get(threadId);
+      if (entry) arm(threadId, entry);
+    },
 
     /** The first termination attempt of every ending has settled, so a new process may load a native thread. A lent
      * process's retries are not waited for here: `closeAll` and the lease's `discard` wait for those. */

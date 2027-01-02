@@ -8,6 +8,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SCHEDULER_STOP_WAIT_MS, STOP_CONFIRM_WAIT_MS } from "./routine-bounds.ts";
 import { UNREADABLE_RETRY_MS } from "./routine-file.ts";
 import { RoutineManager, type RoutineManagerOptions, type RoutineRun } from "./routines.ts";
+import { routineResultCheck } from "./host/result-check.ts";
+import { toolResultPreview } from "./tool-summary.ts";
 
 const MINUTE = 60_000, HOUR = 60 * MINUTE;
 const START = Date.parse("2026-11-16T08:00:00Z");
@@ -54,6 +56,41 @@ afterEach(() => {
 });
 
 describe("a routine whose runs fail", () => {
+  it.each(["verified", "partial", "pending", "needs_input", "unknown", "failed", "missing", "stale"]
+    .flatMap(status => [false, true].map(restart => ({ status, restart }))))("verifies the final scheduled result ($status, restart=$restart)", async ({ status, restart }) => {
+    const h = harness(), routine = h.manager.create(every(10));
+    let pending = true;
+    const check = routineResultCheck(`routine:${routine.id}=verify`, () => status === "missing" ? [] : [{
+      id: "tool", role: "bot", kind: "activity", at: START + 10 * MINUTE, turnId: status === "stale" ? "old" : "final",
+      tool: { itemId: "call", name: "verify", ok: true, ...toolResultPreview({ exitCode: 0, output: JSON.stringify({ result: status }) }) },
+    }]);
+    h.options.hasPendingDelegations = () => pending; h.options.waitsOnPerson = () => restart && pending; h.options.turnLive = () => false;
+    h.options.checkResult = check;
+    await h.tickAt(START + 10 * MINUTE);
+    const finish = () => h.event("thread-1", "turn.completed", { turnId: "final", ok: true });
+    expect(finish()?.status).toBe("waiting");
+    if (restart) h.restart();
+    pending = false;
+    if (restart) await h.tickAt(START + 10 * MINUTE + 1); else finish();
+    expect(h.runs()[0]).toMatchObject({ status: status === "verified" ? "completed" : "failed" });
+    if (["partial", "pending", "needs_input", "unknown"].includes(status)) expect(h.runs()[0]?.businessResult).toBe(status);
+    expect(finish()).toBeNull(); h.restart();
+    await h.tickAt(START + 11 * MINUTE);
+    expect(h.started).toHaveLength(1);
+  });
+
+  it.each(["pending", "unknown", "needs_input", "partial"] as const)("keeps the schedule through repeated %s outcomes", async status => {
+    const h = harness(); h.manager.create(every(24 * 60));
+    h.options.checkResult = () => ({ status, text: "Result unresolved" });
+    for (let day = 1; day <= 12; day++) {
+      await h.tickAt(START + day * 24 * HOUR);
+      h.event(`thread-${day}`, "turn.completed", { ok: day % 2 === 0, stopReason: "tool_error" });
+      expect(h.failed.at(-1)).toMatchObject({ run: { businessResult: status }, alert: null });
+      h.restart();
+    }
+    expect(h.runs()).toHaveLength(12); expect(h.routine().enabled).toBe(true);
+    expect(h.routine().failedInRow).toBeUndefined();
+  });
   it("stays on through three cloud-computer start failures in a row, and runs its next occurrence once the computer works", async () => {
     const h = harness();
     h.manager.create(every(24 * 60));

@@ -43,8 +43,8 @@ export type ScriptOutcome =
   | { status: "cancelled" }
   | { status: "waiting"; waiting: Waiting[]; snapshot: Uint8Array };
 
-/** One call's outcome in the journal: what it was asked (as a hash) and what came of it. */
-export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string } | { asked: string; job: JobStarted };
+/** One call's journal entry: what it was asked (as a hash) and either its outcome, a running job, or an open ask. */
+export type JournalEntry = { asked: string; ok: true; value: Json } | { asked: string; ok: false; error: string } | { asked: string; job: JobStarted } | { asked: string; open: true };
 /** How a job ended, as the host answers its wait. */
 export type JobEnd = JobFinished | Extract<JobStatus, { state: "lost" }>;
 export type Journal = Map<string, JournalEntry>;
@@ -59,6 +59,7 @@ export interface ScriptDeps {
   exec: StepExecutors;
   /** Every outcome and answer of the run, kept with it. */
   journal: Journal;
+  checkpoint?: () => void;
   events?: ScriptEvents;
   signal?: AbortSignal;
   /** Names the folders of the run's jobs on the cloud computer. */
@@ -125,6 +126,19 @@ class Replay {
 function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: ReadonlyMap<string, unknown>, asked: Map<string, AskData>, replay: Replay, waitingNow: () => void) {
   const stepTimeout = deps.stepTimeoutMs ?? SCRIPT_STEP_TIMEOUT_MS;
   const journal = deps.journal;
+  const pending = () => new Promise<never>(() => {});
+  const checkpoint = (slot: string, entry: JournalEntry) => {
+    if (deps.signal?.aborted) return false;
+    journal.set(slot, entry);
+    deps.checkpoint?.();
+    return !deps.signal?.aborted;
+  };
+  const begin = (step: string, kind: string, slot: string, asked: string) => {
+    if (deps.signal?.aborted) return false;
+    deps.events?.started?.(step, kind, slot);
+    if (!deps.checkpoint) return !deps.signal?.aborted;
+    return checkpoint(slot, { asked, ok: false, error: "Interrupted before the result was recorded. Check what happened before retrying." });
+  };
   /** A step with side effects: run once, its failure the program's to catch. */
   const effect = (run: Run, kind: string, exec: (input: Record<string, unknown>, signal: AbortSignal) => Promise<ExecResult>) =>
     Host.fn(async ([id, input], call) => {
@@ -140,7 +154,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       };
       if (known) return answer(known);
       const signal = AbortSignal.any([call.signal, AbortSignal.timeout(Number(options.timeoutMs) || stepTimeout)]);
-      deps.events?.started?.(step, kind, slot);
+      if (!begin(step, kind, slot, what)) return pending();
       let result: ExecResult;
       try {
         result = await exec(options, signal);
@@ -148,7 +162,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
         result = { ok: false, error: signal.aborted ? "it ran out of time" : error instanceof Error ? error.message : String(error) };
       }
       const entry: JournalEntry = result.ok ? { asked: what, ok: true, value: parsed(result.output) as Json } : { asked: what, ok: false, error: result.error };
-      journal.set(slot, entry);
+      if (!checkpoint(slot, entry)) return pending();
       deps.events?.ended?.(step, kind, slot, result.ok, result.ok ? undefined : result.error);
       return answer(entry);
     }, { type: "async" });
@@ -168,7 +182,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
     const command = asText(options.command);
     if (!command.trim()) throw Host.fail("TypeError", `vm.job ${data.step} needs a command`);
     const dir = jobDir(deps.runId, data.slot);
-    deps.events?.started?.(data.step, "job", data.slot);
+    if (!begin(data.step, "job", data.slot, data.asked)) return pending();
     let started: Awaited<ReturnType<NonNullable<StepExecutors["job"]>["start"]>>;
     try {
       started = deps.exec.job ? await deps.exec.job.start({ command, dir, env: argEnv(args), signal }) : { ok: false, error: "this computer can't run jobs" };
@@ -178,7 +192,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
     const entry: JournalEntry = !started.ok ? { asked: data.asked, ok: false, error: started.error }
       : "finished" in started ? jobEntry(data.asked, started.finished)
       : { asked: data.asked, job: { processId: started.processId, dir, startedAt: Date.now() } };
-    journal.set(data.slot, entry);
+    if (!checkpoint(data.slot, entry)) return pending();
     if ("job" in entry) data.request = { ...record(data.request), ...entry.job };
     deps.events?.ended?.(data.step, "job", data.slot, !("ok" in entry) || entry.ok, "ok" in entry && !entry.ok ? entry.error : undefined);
   }
@@ -194,6 +208,8 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       if (type === "job") {
         if (known && "job" in known) data.request = { ...record(data.request), ...known.job };
         else if (!known) await startJob(data, options, AbortSignal.any([call.signal, AbortSignal.timeout(stepTimeout)]));
+      } else if (!known) {
+        journal.set(data.slot, { asked: data.asked, open: true });
       }
       asked.set(data.key, data);
       return data;
@@ -214,7 +230,7 @@ function makeRuntime(deps: ScriptDeps, args: Record<string, unknown>, answers: R
       }
       asked.set(data.key, data);
       waitingNow();
-      return new Promise<never>(() => {});
+      return pending();
     },
     cancel: (data) => { asked.delete(data.key); },
   });

@@ -12,6 +12,7 @@ import type { DeviceSignIn, DeviceSignInState } from "../device-auth.ts";
 import { decodeInjectId, hostApiKey, localHost, mergeLocalInject } from "../local-inject.ts";
 import { createAcpDriver, type AcpSupport } from "./core.ts";
 import { LiveSwitchRefused } from "./driver-hooks.ts";
+import { decodeGrokBashOutput } from "./grok-bash-output.ts";
 import { grokLoginCheck } from "./grok-sign-in.ts";
 import { grokToolImages } from "./grok-media.ts";
 import { closeEndsBackgroundWork } from "./background-work.ts";
@@ -516,14 +517,34 @@ export function grokPermissionRequest(params: Record<string, any>): Record<strin
   };
 }
 
+function grokUpdateFilter() {
+  const bashCalls = new Set<string>();
+  return (update: Record<string, unknown>) => {
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return update;
+    const id = typeof update.toolCallId === "string" ? update.toolCallId : "";
+    const bash = update.title === "Bash" || update.title === "run_terminal_command" || update.kind === "execute";
+    const continuation = update.sessionUpdate === "tool_call_update" && !update.title && !update.kind && bashCalls.has(id);
+    if (!bash && !continuation) {
+      bashCalls.delete(id);
+      return update;
+    }
+    const decoded = decodeGrokBashOutput(update);
+    if (update.status === "completed" || update.status === "failed") bashCalls.delete(id);
+    else if (id) bashCalls.add(id);
+    return decoded;
+  };
+}
+
 export const GROK_SUPPORT: AcpSupport = {
   driverKind: "grokAgent",
+  updateFilter: grokUpdateFilter,
   questionRequests: {
     "_x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
     "x.ai/ask_user_question": GROK_ASK_USER_QUESTION,
   },
   askTool: "ask_user_question",
   displayName: "Grok (SuperGrok)",
+  nativeCompaction: true,
   images: true,
   acceptsUnadvertisedImages: grokAcceptsUnadvertisedImages,
   allowReplayImageFallback: true,

@@ -31,17 +31,17 @@ export function appWindowUrl(origin, id) {
   return `${origin}/local-app?id=${encodeURIComponent(id)}`;
 }
 
-/** The size an app's window opens at: the one it last had, within the largest screen, else the default. */
-export function appWindowSize(saved, workAreas = []) {
-  const widest = workAreas.length ? Math.max(APP_WINDOW_MIN.width, ...workAreas.map((area) => area.width)) : Infinity;
-  const tallest = workAreas.length ? Math.max(APP_WINDOW_MIN.height, ...workAreas.map((area) => area.height)) : Infinity;
-  const fits = (value, min, max) => Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : null;
-  const width = fits(saved?.width, APP_WINDOW_MIN.width, widest), height = fits(saved?.height, APP_WINDOW_MIN.height, tallest);
-  return width !== null && height !== null ? { width, height } : { width: Math.min(APP_WINDOW_SIZE.width, widest), height: Math.min(APP_WINDOW_SIZE.height, tallest) };
+/** The size a window opens at: the one it last had, within the largest screen, else the default (`min`, `size`: an app's). */
+export function appWindowSize(saved, workAreas = [], { min = APP_WINDOW_MIN, size = APP_WINDOW_SIZE } = {}) {
+  const widest = workAreas.length ? Math.max(min.width, ...workAreas.map((area) => area.width)) : Infinity;
+  const tallest = workAreas.length ? Math.max(min.height, ...workAreas.map((area) => area.height)) : Infinity;
+  const fits = (value, low, max) => Number.isFinite(value) ? Math.round(Math.min(max, Math.max(low, value))) : null;
+  const width = fits(saved?.width, min.width, widest), height = fits(saved?.height, min.height, tallest);
+  return width !== null && height !== null ? { width, height } : { width: Math.min(size.width, widest), height: Math.min(size.height, tallest) };
 }
 
-/** Each app's last window size by its id, newest last, at most SIZES_KEPT. */
-export function createAppWindowSizes({ file, log = () => {} }) {
+/** Each app's last window size by its id (`valid`: what makes an id), newest last, at most SIZES_KEPT. */
+export function createAppWindowSizes({ file, valid = appIdFrom, log = () => {} }) {
   const read = () => {
     try {
       const parsed = JSON.parse(fs.readFileSync(file(), "utf8"));
@@ -53,7 +53,7 @@ export function createAppWindowSizes({ file, log = () => {} }) {
   return {
     get: (id) => read()[id] ?? null,
     set(id, size) {
-      if (!appIdFrom(id)) return;
+      if (!valid(id)) return;
       const sizes = read();
       delete sizes[id];
       sizes[id] = { width: Math.round(size.width), height: Math.round(size.height) };

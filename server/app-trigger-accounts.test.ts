@@ -13,6 +13,7 @@ import { startBrokerFake, type BrokerFake } from "./testing/broker-fake.ts";
 
 const EVENT = "GMAIL_NEW_GMAIL_MESSAGE";
 const HOUR = 60 * 60_000;
+const noonUtc = () => new Date().setUTCHours(12, 0, 0, 0);
 type Account = { id: string; alias?: string; name?: string; status: string };
 
 let dir = "";
@@ -436,6 +437,7 @@ describe("an automation whose account is gone", () => {
   const problems = (triggers: AppTriggerManager) => triggers.list().map(({ problem }) => problem);
 
   it("says to choose another account once there is one to choose, and to reconnect while there is not", async () => {
+    now = noonUtc();
     const emit = vi.fn();
     const triggers = manager({ emit });
     await automation(triggers);

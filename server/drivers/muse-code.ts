@@ -20,6 +20,7 @@ import { newEventId, newId } from "../contracts.ts";
 import { augmentedPath } from "../env-path.ts";
 import { describeSpawnFailure, execCli, killCliTree, spawnCli, type CliOwner } from "../procs.ts";
 import { redactSecretsInText } from "../redact.ts";
+import { toolResult } from "../tool-result-receipt.ts";
 import { mayAnswerAlone } from "./auto-approve-gate.ts";
 import { commandSummary, toolDetailPreview } from "../tool-summary.ts";
 import type { ApprovalMode } from "../../shared/approval-mode.ts";
@@ -179,13 +180,14 @@ export function museToolStart(item: MuseItem): { title: string; summary?: string
   return { title, ...(summary ? { summary } : {}), ...(input ? { input } : {}) };
 }
 
-export function museToolOutput(item: MuseItem): { ok: boolean; output?: string } {
+export function museToolOutput(item: MuseItem) {
   const ok = item.status === "completed" && item.exitCode === undefined ? true
     : item.status === "completed" && item.exitCode === 0;
   const text = item.visibleOutput ?? item.result?.summary ?? item.text ?? item.summary?.join("\n") ?? item.fallbackText ?? "";
   const output = [item.status !== "completed" ? item.failureReason || `Muse reported ${item.status}.` : "", text]
     .filter(Boolean).join("\n");
-  return { ok, ...(output ? { output: redactSecretsInText(output.slice(0, MAX_TOOL_OUTPUT)) } : {}) };
+  const resultReceipt = toolResult(ok ? text : { exitCode: item.exitCode || 1, output: text });
+  return { ok, ...(output ? { output: redactSecretsInText(output).slice(0, MAX_TOOL_OUTPUT) } : {}), ...(resultReceipt ? { resultReceipt } : {}) };
 }
 
 export function museQuestions(questions: unknown): ProtocolAskQuestion[] | null {
