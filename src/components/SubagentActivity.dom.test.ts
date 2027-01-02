@@ -168,16 +168,31 @@ describe("subagent activity", () => {
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(host.textContent).toContain("Fetched child entry");
       expect(host.textContent).toContain("2 earlier entries omitted");
-      fetchMock.mockRejectedValueOnce(new Error("refresh failed"));
+      let finish!: (response: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+        .mockRejectedValueOnce(new Error("refresh failed"));
       const updated = { ...lazy, entryRevision: 2 };
       await act(async () => { root.render(createElement(ToolActivity, {
         tool: { name: "Agent" },
         source: { threadId: "th-1", messageId: "msg-tool-1" },
         subagents: [updated],
       })); });
+      for (const entryRevision of [3, 4]) {
+        await act(async () => { root.render(createElement(ToolActivity, {
+          tool: { name: "Agent" },
+          source: { threadId: "th-1", messageId: "msg-tool-1" },
+          subagents: [{ ...updated, entryRevision }],
+        })); });
+      }
       expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(host.textContent).toContain("Could not load subagent activity");
       expect(host.textContent).toContain("Fetched child entry");
+      await act(async () => {
+        finish(new Response(JSON.stringify({ entries: [{ kind: "text", text: "Slow response" }] }),
+          { headers: { "content-type": "application/json" } }));
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(host.textContent).toContain("Could not load subagent activity");
+      expect(host.textContent).toContain("Slow response");
     } finally {
       vi.unstubAllGlobals();
     }

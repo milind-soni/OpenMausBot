@@ -1,5 +1,5 @@
 import { Check, ChevronRight, GitBranch, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { SubagentEntry, SubagentRecord, SubagentStatus } from "../../shared/subagents";
 import { api } from "@/state/api";
@@ -33,18 +33,33 @@ function useSubagentEntries(active: boolean, threadId: string | undefined, agent
     ? `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(agent.messageId)}/subagent`
     : undefined;
   const [loaded, setLoaded] = useState<LoadedEntries & { url?: string }>({ state: "idle" });
+  const refresh = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!url) return;
     const abort = new AbortController();
-    setLoaded(previous => ({ ...(previous.url === url ? previous : {}), state: "loading", url }));
-    api<{ entries: SubagentEntry[]; omittedEntries?: number }>(url, { signal: abort.signal })
-      .then(body => {
-        if (!abort.signal.aborted) setLoaded({ state: "done", url, entries: body.entries, omittedEntries: body.omittedEntries });
-      })
-      .catch(() => {
-        if (!abort.signal.aborted) setLoaded(previous => ({ ...previous, state: "failed" }));
-      });
-    return () => abort.abort();
+    let running = false;
+    let queued = false;
+    // Apply each response, coalescing any updates during the read into one follow-up.
+    async function read(path: string) {
+      if (running) { queued = true; return; }
+      running = true;
+      do {
+        queued = false;
+        setLoaded(previous => ({ ...(previous.url === path ? previous : {}), state: "loading", url: path }));
+        try {
+          const body = await api<{ entries: SubagentEntry[]; omittedEntries?: number }>(path, { signal: abort.signal });
+          if (!abort.signal.aborted) setLoaded({ state: "done", url: path, entries: body.entries, omittedEntries: body.omittedEntries });
+        } catch {
+          if (!abort.signal.aborted) setLoaded(previous => ({ ...previous, state: "failed" }));
+        }
+      } while (queued && !abort.signal.aborted);
+      running = false;
+    }
+    refresh.current = () => void read(url);
+    return () => { refresh.current = null; abort.abort(); };
+  }, [url]);
+  useEffect(() => {
+    refresh.current?.();
   }, [url, agent.entryCount, agent.entryRevision, agent.omittedEntries, agent.status]);
   return url && loaded.url === url ? loaded : { state: "idle" };
 }
