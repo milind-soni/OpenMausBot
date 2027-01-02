@@ -1,3 +1,4 @@
+import { isShellCommandCall } from "../../../shared/tool-name.ts";
 import type { WireToolDiff } from "../../../shared/wire.ts";
 import { extractMcpImages, isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import { commandSummary, toolDetailPreview, toolDisplaySummary, toolResultPreview, toolTitleSummary } from "../../tool-summary.ts";
@@ -43,10 +44,16 @@ function hasFileTarget(rawInput: unknown): boolean {
   return FILE_TARGET_KEYS.some((key) => typeof rawInput[key] === "string" && rawInput[key].trim().length > 0);
 }
 
+function acpCommandSummary({ kind, title, rawInput }: ToolCallFields): string | undefined {
+  if (kind && kind !== "execute") return undefined;
+  const command = commandSummary(rawInput) || undefined;
+  return kind === "execute" || isShellCommandCall(title, command) ? command : undefined;
+}
+
 export function acpToolDetailFields(fields: ToolCallFields): AcpToolDetailFields {
-  const summary = commandSummary(fields.rawInput) || undefined;
+  const summary = acpCommandSummary(fields);
   const displaySummary = toolDisplaySummary(fields);
-  const title = toolTitleSummary(fields.title, fields.rawInput);
+  const title = toolTitleSummary(fields.title, summary);
   const locationPath = firstLocationPath(fields);
   const previewSource =
     locationPath && !hasFileTarget(fields.rawInput)
@@ -74,13 +81,11 @@ export class AcpToolTracker {
   private readonly readWorkspace: boolean;
   constructor(readWorkspace = true) { this.readWorkspace = readWorkspace; }
 
-  private readonly shown = new Map<string, AcpToolDetailFields>();
-  private readonly statuses = new Map<string, string>();
+  private readonly shown = new Map<string, { details: AcpToolDetailFields; status: string; kind?: string }>();
   private readonly diskReadAttempted = new Set<string>();
 
   private clear(itemId: string): void {
     this.shown.delete(itemId);
-    this.statuses.delete(itemId);
     this.diskReadAttempted.delete(itemId);
   }
 
@@ -100,8 +105,7 @@ export class AcpToolTracker {
     if (terminal) {
       this.clear(itemId);
     } else {
-      this.statuses.set(itemId, effectiveStatus);
-      this.shown.set(itemId, details);
+      this.shown.set(itemId, { details, status: effectiveStatus, kind: fields.kind });
     }
     return details;
   }
@@ -117,12 +121,14 @@ export class AcpToolTracker {
       this.clear(itemId);
       return null;
     }
-    const previous = this.shown.get(itemId);
-    if (!previous) return null;
-    const effectiveStatus = typeof status === "string" && status ? status : (this.statuses.get(itemId) ?? "pending");
+    const tracked = this.shown.get(itemId);
+    if (!tracked) return null;
+    const previous = tracked.details;
+    if (typeof status === "string" && status) tracked.status = status;
+    if (fields.kind) tracked.kind = fields.kind;
+    const effectiveStatus = tracked.status;
     const terminal = isTerminalStatus(effectiveStatus);
-    if (!terminal && typeof status === "string" && status) this.statuses.set(itemId, status);
-    const candidate = acpToolDetailFields(fields);
+    const candidate = acpToolDetailFields({ ...fields, kind: tracked.kind, title: fields.title ?? previous.title });
     const summary = candidate.summary ?? previous.summary;
     const displaySummary = candidate.displaySummary ?? previous.displaySummary;
     const input = candidate.input ?? previous.input;
@@ -159,7 +165,7 @@ export class AcpToolTracker {
       ...(input !== undefined ? { input } : {}),
       ...(diff !== undefined ? { diff } : {}),
     };
-    if (!terminal) this.shown.set(itemId, next);
+    if (!terminal) tracked.details = next;
     return { type: "item.updated", itemType: "tool", itemId, ...next };
   }
 }

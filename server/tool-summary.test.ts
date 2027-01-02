@@ -160,13 +160,21 @@ describe("previewIsPartial", () => {
     expect(commandSummary({ command: "x".repeat(260) })).toHaveLength(COMMAND_SUMMARY_MAX);
     expect(commandSummary({ CommandLine: "echo hi", Cwd: "/tmp" })).toBe("echo hi");
   });
+
+  it("only derives a command from a named shell tool", () => {
+    const input = { command: "read notes.md", toolSummary: "Inspect notes" };
+    expect(commandSummary(input, "Read")).toBeUndefined();
+    expect(commandSummary(input, "lookup_data")).toBeUndefined();
+    expect(commandSummary(input, "Bash")).toBe(input.command);
+    expect(commandSummary(input, "mcp__agents__vm_exec")).toBe(input.command);
+  });
 });
 
 describe("toolTitleSummary", () => {
   it("prefers a redacted command summary capped at TOOL_TITLE_MAX", () => {
-    expect(toolTitleSummary("shell", { CommandLine: "echo ok" })).toBe("echo ok");
+    expect(toolTitleSummary("shell", commandSummary({ CommandLine: "echo ok" }))).toBe("echo ok");
     const token = "ghp_" + "a".repeat(36);
-    const long = toolTitleSummary("shell", { command: "x".repeat(72) + " " + token });
+    const long = toolTitleSummary("shell", commandSummary({ command: "x".repeat(72) + " " + token }));
     expect(long).not.toContain("ghp_");
     expect(long.length).toBeLessThanOrEqual(TOOL_TITLE_MAX);
   });

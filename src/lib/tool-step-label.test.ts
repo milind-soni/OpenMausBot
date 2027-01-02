@@ -46,6 +46,12 @@ describe("toolStepLabel", () => {
   });
 
   it("renders displaySummary for non-shell tools and never collapses non-shell tools to Run a command", () => {
+    const long = "echo " + "x".repeat(240);
+    expect(toolStepLabel({ name: long.slice(0, 80), summary: long.slice(0, 200) })).toBe("Run a command");
+    expect(toolStepLabel({ name: long, summary: long.slice(0, 200) })).toBe("Run a command");
+    expect(toolStepLabel({ name: "lookup_data", summary: "lookup", displaySummary: "Find alpha" })).toBe("Find alpha");
+    expect(toolStepLabel({ name: "grep notes", summary: "KEY=«redacted 38 chars» grep notes" })).toBe("Run a command");
+    expect(toolStepLabel({ name: "Read notes", summary: "please Read notes", displaySummary: "Inspect notes" })).toBe("Inspect notes");
     expect(toolStepLabel({ name: "mcp__probe_fixture__probe_lookup", displaySummary: "Fixture alpha lookup" })).toBe("Fixture alpha lookup");
     expect(toolStepLabel({ name: "Run mcp_probe_fixture_probe_lookup", displaySummary: "Fixture alpha lookup" })).toBe("Fixture alpha lookup");
     expect(toolStepLabel({ name: "mcp__speedread__read", displaySummary: "Inspect the interface", whose: { person: "Ada", app: "Repo" } })).toBe("Inspect the interface · using Ada's Repo");

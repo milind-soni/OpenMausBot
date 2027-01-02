@@ -355,13 +355,14 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           case "tool_execution_start": {
             flushAssistantText();
             const displaySummary = toolDisplaySummary(evt.args);
+            const title = piToolTitle(evt.toolName, evt.args);
             emit({
               ...base(threadId, turnId),
               type: "item.started",
               itemType: "tool",
               itemId: evt.toolCallId,
-              title: piToolTitle(evt.toolName, evt.args),
-              summary: commandSummary(evt.args),
+              title,
+              summary: commandSummary(evt.args, title),
               ...(displaySummary !== undefined ? { displaySummary } : {}),
               input: toolDetailPreview(evt.args),
             });

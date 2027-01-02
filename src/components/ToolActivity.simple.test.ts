@@ -65,6 +65,13 @@ describe("ToolActivity in Simple mode", () => {
   });
 });
 
+it.each(["lookup_data", "query_data", "Read"])("shows the display summary for mixed-field %s rows in both modes", (name) => {
+  const tool = { name, summary: name === "Read" ? "read notes.md" : "lookup", displaySummary: "Find alpha", ok: true };
+  expect(render(tool)).toContain("Find alpha · Completed · Tool details");
+  mode.advanced = true;
+  expect(render(tool)).toContain(`${name} — Find alpha · Completed · Tool details`);
+});
+
 describe("ToolActivity in Advanced mode", () => {
   it("shows the tool name and command on the row, as before", () => {
     mode.advanced = true;

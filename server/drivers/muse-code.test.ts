@@ -141,6 +141,9 @@ input.on("line", (line) => {
   send({ id, result: { commandId: params.commandId } });
   if (method !== "turn/start" || FAKE_MUSE_TURN === "hang") return;
   const { sessionId, commandId: turnId } = params;
+  for (const [method, item] of JSON.parse(process.env.FAKE_MUSE_ITEMS || "[]")) {
+    send({ method, params: { sessionId, item: { kind: "toolCall", turnId, tool: "lookup_data", status: "inProgress", ...item } } });
+  }
   send({ method: "item/completed", params: { sessionId, item: { itemId: "m1", kind: "agentMessage", status: "completed", turnId, text: "hello" } } });
   send({ method: "turn/completed", params: { sessionId, turnId, terminal: "completed" } });
 });
@@ -164,6 +167,46 @@ describe.skipIf(process.platform === "win32")("Muse Code's process", () => {
     vi.stubEnv("FAKE_MUSE_LOG", log);
     return { cli, log };
   };
+
+  it("emits each new sanitized tool summary once, including one first seen at completion", async () => {
+    const { cli } = fakeMuse();
+    const partial = '{"toolSummary":';
+    const args = JSON.stringify({ command: "lookup", toolSummary: "Find   alpha" });
+    const changed = JSON.stringify({ toolSummary: "Find beta" });
+    vi.stubEnv("FAKE_MUSE_ITEMS", JSON.stringify([
+      ["item/started", { itemId: "stream", args: partial }],
+      ["item/started", { itemId: "ready", args }],
+      ["item/updated", { itemId: "stream", args }],
+      ["item/updated", { itemId: "stream", args: partial }],
+      ["item/updated", { itemId: "stream", args }],
+      ["item/completed", { itemId: "ready", args, status: "completed" }],
+      ["item/completed", { itemId: "stream", args: changed, status: "completed" }],
+      ["item/started", { itemId: "late", args: partial }],
+      ["item/completed", { itemId: "late", args, status: "completed" }],
+    ]));
+    const instance = await MuseCodeDriver.create({ instanceId: "museCode", displayName: "Muse Code", enabled: true,
+      environment: {}, config: MuseCodeDriver.decodeConfig({ cli }) });
+    try {
+      const recorder = recordEvents(instance.adapter);
+      await instance.adapter.sendTurn({ threadId: "summaries", text: "lookup", cwd: root });
+      await recorder.until((e) => e.type === "turn.completed");
+      const tools = recorder.events.filter((e) => "itemType" in e && e.itemType === "tool");
+      expect(tools.map((e) => [e.itemId, e.type, "displaySummary" in e ? e.displaySummary : undefined])).toEqual([
+        ["stream", "item.started", undefined],
+        ["ready", "item.started", "Find alpha"],
+        ["stream", "item.updated", "Find alpha"],
+        ["ready", "item.completed", undefined],
+        ["stream", "item.updated", "Find beta"],
+        ["stream", "item.completed", undefined],
+        ["late", "item.started", undefined],
+        ["late", "item.updated", "Find alpha"],
+        ["late", "item.completed", undefined],
+      ]);
+      expect(tools.some((e) => "summary" in e && e.summary)).toBe(false);
+    } finally {
+      await instance.dispose();
+    }
+  });
 
   it("keeps discovery failures from an unavailable temp directory inside the instance and can retry", async () => {
     const { cli } = fakeMuse();

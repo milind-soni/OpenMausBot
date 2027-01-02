@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AcpToolTracker, acpToolDetailFields, acpToolEndEvents } from "./tool-items.ts";
 import { ToolCallDetails } from "./tool-call-details.ts";
 import { toolReceipt } from "../../host/result-check.ts";
+import { toolStep } from "../../step-summary.ts";
 
 const shot = { status: "completed", content: [{ type: "image", data: "aW1n", mimeType: "image/png" }] };
 const mounted = new Set(["computer", "browser", "agents"]);
@@ -150,6 +151,21 @@ describe("AcpToolTracker", () => {
     });
     expect(shellWithSummary.summary).toBe("echo ok");
     expect(shellWithSummary.displaySummary).toBe("Run echo ok");
+  });
+
+  it("keeps a read with command-shaped arguments a read across sparse updates", () => {
+    const tracker = new AcpToolTracker();
+    const rawInput = { path: "notes.md", command: "read notes.md", toolSummary: "Inspect notes" };
+    const start = tracker.start("r", { kind: "read", title: "Read", rawInput });
+    const update = tracker.update("r", { rawInput: { path: "notes.md", command: "Read" } }, new Set());
+    for (const item of [start, update]) {
+      expect(item).toMatchObject({ title: "Read", displaySummary: "Inspect notes" });
+      expect(item).not.toHaveProperty("summary");
+      expect(toolStep(item!)).toEqual({ activity: "read", target: "notes.md" });
+    }
+    expect(acpToolDetailFields({ kind: "other", title: "lookup", rawInput: { command: "lookup" } })).not.toHaveProperty("summary");
+    expect(acpToolDetailFields({ kind: "execute", title: "Run", rawInput: { command: "echo ok" } }))
+      .toMatchObject({ title: "echo ok", summary: "echo ok" });
   });
 
   it("enriches delayed displaySummary and never downgrades an already-present displaySummary or summary", () => {

@@ -175,7 +175,7 @@ export function museToolStart(item: MuseItem): { title: string; summary?: string
     : item.kind === "webSearch" ? "web_search"
       : item.tool || item.kind;
   const command = item.commandText ?? (typeof args?.command === "string" ? args.command : typeof args?.cmd === "string" ? args.cmd : undefined);
-  const summary = command ? commandSummary({ command }) : undefined;
+  const summary = command ? commandSummary({ command }, item.kind === "userShell" ? item.kind : title) : undefined;
   const displaySummary = toolDisplaySummary(args);
   const input = toolDetailPreview(args ?? item.args);
   return { title, ...(summary ? { summary } : {}), ...(displaySummary ? { displaySummary } : {}), ...(input ? { input } : {}) };
@@ -211,7 +211,7 @@ interface ActiveTurn {
   turnId: string;
   /** Muse's turn id: the turn/start command id the host mints; unset until sent. */
   nativeTurnId?: string;
-  items: Map<string, MuseItem>;
+  items: Map<string, Pick<MuseItem, "kind" | "status"> & { displaySummary?: string }>;
   streamed: Map<string, string>;
   finished: boolean;
   /** Set once Stop sends turn/interrupt: resolves when the turn has ended, so a later Stop and dispose wait for the same shutdown. */
@@ -421,7 +421,8 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
           const item = params.item as MuseItem | undefined;
           if (!active || !item || item.turnId !== active.nativeTurnId) return;
           const seen = active.items.get(item.itemId);
-          active.items.set(item.itemId, item);
+          const current = { kind: item.kind, status: item.status, displaySummary: seen?.displaySummary };
+          active.items.set(item.itemId, current);
           if (item.kind === "agentMessage") {
             if (item.status !== "completed" || item.retracted) return;
             const text = item.text ?? "";
@@ -433,9 +434,20 @@ export const MuseCodeDriver: ProviderDriver<MuseConfig> = {
           } else if (item.kind === "reasoning") {
             if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "reasoning" });
           } else if (TOOL_KINDS.has(item.kind)) {
-            if (!seen) emit({ type: "item.started", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolStart(item) });
+            const tool = { threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool" as const };
+            if (!seen) {
+              const details = museToolStart(item);
+              current.displaySummary = details.displaySummary;
+              emit({ ...tool, type: "item.started", ...details });
+            } else if (isRunning(seen.status)) {
+              const displaySummary = toolDisplaySummary(parseArgs(item.args));
+              if (displaySummary && displaySummary !== seen.displaySummary) {
+                current.displaySummary = displaySummary;
+                emit({ ...tool, type: "item.updated", displaySummary });
+              }
+            }
             if (!isRunning(item.status) && (!seen || isRunning(seen.status))) {
-              emit({ type: "item.completed", threadId, turnId: active.turnId, itemId: item.itemId, itemType: "tool", ...museToolOutput(item) });
+              emit({ ...tool, type: "item.completed", ...museToolOutput(item) });
             }
           }
           return;

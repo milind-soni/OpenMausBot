@@ -1,5 +1,6 @@
 // Redacted before it is cut: a key sliced in half would slip past the shapes redaction knows.
 import { MAX_QUESTION_TEXT } from "../shared/ask-question.ts";
+import { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX, isShellToolName } from "../shared/tool-name.ts";
 import { HELD_SECRET_MASK, redactSecrets, redactSecretsInText } from "./redact.ts";
 import { toolResult } from "./tool-result-receipt.ts";
 
@@ -94,7 +95,7 @@ export function toolDetailPreview(value: unknown): string | undefined {
   return text.length > 6_000 ? `${text.slice(0, 6_000)}\n[… preview shortened]` : text;
 }
 
-export const COMMAND_SUMMARY_MAX = 200;
+export { COMMAND_SUMMARY_MAX, TOOL_TITLE_MAX };
 export const DISPLAY_SUMMARY_MAX = 200;
 const LIMIT = COMMAND_SUMMARY_MAX;
 
@@ -116,9 +117,8 @@ const cut = (text: string, limit: number) => redactSecretsInText(text).trim().sl
  * is read once and not again from each of its spaces. */
 const oneLine = (text: string) => text.replace(/\s+/g, (space) => (/[\r\n]/.test(space) ? " " : space));
 
-export const TOOL_TITLE_MAX = 80;
-
-export function commandSummary(input: unknown): string | undefined {
+export function commandSummary(input: unknown, toolName?: string): string | undefined {
+  if (toolName !== undefined && !isShellToolName(toolName)) return undefined;
   const fields = fieldsOf(input);
   const command = fields?.command ?? fields?.CommandLine;
   if (typeof command !== "string") return undefined;
@@ -172,8 +172,7 @@ export function displaySummaryField(source: unknown): { displaySummary?: string 
   return displaySummary !== undefined ? { displaySummary } : {};
 }
 
-export function toolTitleSummary(title: unknown, rawInput?: unknown): string {
-  const summary = commandSummary(rawInput);
+export function toolTitleSummary(title: unknown, summary?: string): string {
   if (summary) return summary.slice(0, TOOL_TITLE_MAX);
   if (title !== undefined && title !== null) {
     const clean = cut(oneLine(String(title)), TOOL_TITLE_MAX);
