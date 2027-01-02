@@ -5,7 +5,7 @@ import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
 import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, customAmong, teamToolsFailed } from "./team-tools.ts";
-import { enabledMcpMounts, mcpStartupError, mcpStartupWaitMs } from "./codex-mcp-startup.ts";
+import { enabledMcpMounts, mcpStartupWaitMs, supportsMcpStartup } from "./codex-mcp-startup.ts";
 import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountedAsGiven, type MountedCommand, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
 import { reportUnsupportedCalls, rolloutMark, type RolloutMark } from "./codex-unsupported-calls.ts";
 // The `codex` CLI headless over its app-server JSON-RPC (NDJSON on stdio): completion is
@@ -524,7 +524,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       let codexTurnId: string | null = null;
       let startingNativeTurn = false;
       const earlyNotifications: any[] = [];
-      let mcpFailed = false, keepable: { configDigest: string; cwd: string; identity: CodexIdentityInputs; provider: string | null; model: string | null; carried: Carried } | null = null;
+      let keepable: { configDigest: string; cwd: string; identity: CodexIdentityInputs; provider: string | null; model: string | null; carried: Carried } | null = null;
       const state = {
         settled: false,
         lastError: "",
@@ -636,7 +636,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           const failedCustom = [...nativeMounts].filter(name => failed.has(name)).concat(customMounts.filter(({ mountName }) => failed.has(mountName)).map(({ name }) => name));
           emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...customAmong(failedCustom, turn.integrations?.custom), ...(!ok && state.invalidatedSessionId ? { invalidatedSessionId: state.invalidatedSessionId } : {}) });
         };
-        if (ok && contract && keepable && codexThreadId && !stopRequested && !abandoned && !disposed && !mcpFailed
+        if (ok && contract && keepable && codexThreadId && !stopRequested && !abandoned && !disposed && !connection.mcpStartup?.incomplete()
           && warm.keep(threadId, { connection, contract, nativeThreadId: codexThreadId, ...keepable })) return complete();
         completeStoppedTurn = complete;
         if (await stop()) return;
@@ -867,7 +867,6 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const handleNotification = (msg: any) => {
         const p = msg.params ?? {};
         if (msg.method === "mcpServer/startupStatus/updated") {
-          mcpFailed ||= p.status === "failed" || p.status === "cancelled";
           if (!teamToolsNoticed && teamToolsFailed(p)) {
             teamToolsNoticed = true;
             emit({ ...base(threadId, turnId), type: "runtime.notice", message: TEAM_TOOLS_FAILED });
@@ -1298,15 +1297,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             ...(turn.effort ? { effort: turn.effort } : {}), ...(selection.serviceTier ? { serviceTierForTurn: selection.serviceTier } : {}),
           });
         };
-        const waitNames = enabledMcpMounts([...selectedMcp.keys(), ...directMounts, ...nativeMounts], effectiveConfig, turn.toolScope !== undefined);
+        const waitNames = supportsMcpStartup(initialized?.userAgent) ? enabledMcpMounts([...selectedMcp.keys(), ...directMounts, ...nativeMounts], effectiveConfig, turn.toolScope !== undefined) : [];
         for (;;) {
-          const receipt = await connection.mcpStartup.readiness(waitNames, stopSignal.signal, initialized?.userAgent, mcpStartupWaitMs(waitNames, effectiveConfig));
-          if (receipt.status === "aborted" || stopRequested || state.settled || abandoned || !connection.alive) return releaseSlot();
-          if (receipt.status !== "ready") {
-            releaseSlot();
-            emit({ ...base(threadId, turnId), type: "runtime.error", ...mcpStartupError(receipt, promptSubmitted) });
-            return settle(false, `mcp_startup_${receipt.status}`);
-          }
+          const settled = await connection.mcpStartup.settled(waitNames, stopSignal.signal, mcpStartupWaitMs(waitNames, effectiveConfig));
+          if (!settled || stopRequested || state.settled || abandoned || !connection.alive) return releaseSlot();
           try { await startTurn(); break; } catch (error) {
             if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
             approvalParams = approvalParams.fallback;

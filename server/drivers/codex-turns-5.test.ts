@@ -262,24 +262,20 @@ describe("CodexDriver turns (fake app-server)", () => {
       mkdirSync(NATIVE_DIR, { recursive: true });
     });
 
-    it.each(["codex-thread-1", "helper"])("rechecks a kept mount after a cancellation on %s", async (threadId) => {
+    it.each(["codex-thread-1", "helper"])("keeps a process only while its mounts are whole, after a cancellation on %s", async (threadId) => {
       const update = { threadId, name: "agents", status: "cancelled" };
       await fx.create({ mode: "resume", environment: { FAKE_CODEX_MCP_AFTER_TURN: JSON.stringify(update) } });
       const turn = { threadId: "warm-mcp", integrations: { agents: { command: process.execPath, args: ["agents.js"], env: {} } } };
       expect((await runTurn({ ...turn, text: "one" })).done).toMatchObject({ ok: true });
       const { pid } = seen();
       const second = await runTurn({ ...turn, text: "two", resumeCursor: "codex-thread-1" });
+      expect(second.done).toMatchObject({ ok: true });
       expect(seen().pid).toBe(pid);
       expect(methods("thread/start")).toHaveLength(1);
-      expect(methods("thread/resume")).toHaveLength(0);
-      if (threadId === "helper") {
-        expect(second.done).toMatchObject({ ok: true });
-        expect(methods("turn/start")).toHaveLength(2);
-      } else {
-        expect(second.done).toMatchObject({ ok: false, stopReason: "mcp_startup_cancelled" });
-        expect(methods("turn/start")).toHaveLength(1);
-        expect(second.events.filter(event => event.type === "runtime.error")).toMatchObject([{ unsent: true }]);
-      }
+      expect(methods("turn/start")).toHaveLength(2);
+      expect((await runTurn({ ...turn, text: "three", resumeCursor: "codex-thread-1" })).done).toMatchObject({ ok: true });
+      if (threadId === "helper") expect(seen().pid).toBe(pid);
+      else expect(seen().pid).not.toBe(pid);
     });
 
     it("serves the next turn without a new process, handshake or native thread, and counts each turn's own tokens", async () => {

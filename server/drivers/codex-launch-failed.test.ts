@@ -120,7 +120,7 @@ describe("a Codex launch that throws", () => {
 
   it.each([
     { what: "starts a tool whose program is one argument of 140,000 characters", tool: longProgramTool, status: "ready" },
-    { what: "blocks the prompt when the system refuses a tool's argument", tool: refusedArgumentTool, status: "failed" },
+    { what: "runs on without a tool that has an argument the system refuses", tool: refusedArgumentTool, status: "failed" },
   ])("$what", async ({ tool, status }) => {
     await fx.create({ mode: "happy", environment: { FAKE_CODEX_MCP_OVERRIDES: "1" } });
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "dump.json");
@@ -128,9 +128,8 @@ describe("a Codex launch that throws", () => {
     const { done, events } = await run({ toolScope: { deny: ["mcp:other:write"] }, integrations: { custom: { long: tool() } } });
     const seen = JSON.parse(readFileSync(dump, "utf8"));
     expect(seen.mcpStartup.long).toMatchObject({ status });
-    expect(events.filter((event) => event.type === "runtime.error")).toMatchObject(status === "ready" ? [] : [{ unsent: true }]);
-    expect(done).toMatchObject(status === "ready" ? { ok: true } : { ok: false, stopReason: "mcp_startup_failed", mcpFailed: ["long"] });
-    expect(seen.calls.some((call: { method: string }) => call.method === "turn/start")).toBe(status === "ready");
+    expect(events.filter((event) => event.type === "runtime.error")).toEqual([]);
+    expect(done).toMatchObject(status === "ready" ? { ok: true } : { ok: true, mcpFailed: ["long"] });
   });
 });
 
