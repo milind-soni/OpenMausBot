@@ -7,7 +7,7 @@ import { BOX_ENV_NAMES, BOX_ENV_NEVER, BOX_ENV_OMB_NAMES, BOX_ENV_OMB_PREFIXES, 
 /** Every other `OMB_` name the server's code knows: decided to stay on the server, never in a bot's environment. A name
  * ending in `_` is a family (`OMB_CLOUD_*`). */
 const SERVER_ONLY_OMB: ReadonlySet<string> = new Set([
-  "OMB_VERIFY_ROUTINES", "OMB_ACP_COMPACT_CANCEL_MS", "OMB_ACP_COMPACT_TIMEOUT_MS",
+  "OMB_FINISH_REQUESTS", "OMB_VERIFY_ROUTINES", "OMB_ACP_COMPACT_CANCEL_MS", "OMB_ACP_COMPACT_TIMEOUT_MS",
   // A slow server's saved answers live in the server's data folder, which a box does not show: a boxed bot's proxies
   // wait for their servers as before (mcp-list-front.ts).
   "OMB_MCP_LIST_CACHE", "OMB_MCP_LIST_WAIT_MS",

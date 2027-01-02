@@ -9,6 +9,10 @@ import { timeBlocking } from "../perf/loop-stalls.ts";
 import { TERMINAL, type Assignment, type AssignmentEvent, type EventKind, type InboxItem, type Owner } from "./types.ts";
 
 const evidenceSchema = z.object({
+  replyCheck: z.object({
+    key: z.string().regex(/^[a-f0-9]{64}$/), attempt: z.number().int().positive(),
+    reason: z.enum(["error", "progress", "diagnosis", "tool"]), selectedAt: z.number().int().nonnegative(),
+  }).optional(),
   commands: z.number().int().nonnegative().optional(),
   filesChanged: z.array(z.string()).optional(),
   toolCalls: z.number().int().nonnegative().optional(),
@@ -109,7 +113,7 @@ export interface RuntimeStore {
   all(filter?: { rootId?: string; nonTerminal?: boolean; ownerThreadId?: string; assignee?: { botId: string; threadId: string };
     assigneeThreadId?: string; roots?: boolean; openSince?: number }): Assignment[];
   unreportedTerminalIds(): string[];
-  hasOtherRootInThreadSince(threadId: string, since: number, rootId: string): boolean;
+  hasOtherRootInThreadSince(threadId: string, since: number, rootId: string, breakTies?: boolean): boolean;
   insert(a: Assignment, event: { kind: EventKind; detail?: string; at?: number }): void;
   update(a: Assignment, event?: { kind: EventKind; detail?: string; at?: number }): void;
   /** Nested calls join the outer transaction (a savepoint inside it). */
@@ -226,6 +230,11 @@ function readAssignment(row: Row): Assignment {
   }
   const result = assignmentSchema.safeParse(parsed);
   if (!result.success) throw new Error(`runtime.db: assignment ${String(row.id)} does not match the record schema: ${result.error.message}`);
+  const assignment = result.data;
+  if (assignment.evidence?.replyCheck && assignment.status === "running" && assignment.restart === "rerun") {
+    if (assignment.continuation) assignment.status = "queued";
+    delete assignment.restart;
+  }
   if (memoKey.length > ASSIGNMENT_MEMO_CHARS / 64) return result.data;
   assignmentMemo.set(memoKey, structuredClone(result.data));
   assignmentMemoChars += memoKey.length;
@@ -237,7 +246,10 @@ function readAssignment(row: Row): Assignment {
   return result.data;
 }
 
-const toJson = (a: Assignment): string => JSON.stringify(a);
+function forStorage(assignment: Assignment): Assignment {
+  if (!assignment.evidence?.replyCheck || (assignment.status !== "queued" && assignment.status !== "running")) return assignment;
+  return { ...assignment, status: "running", restart: "rerun" };
+}
 
 function readInbox(row: Row): InboxItem {
   const item: InboxItem = {
@@ -302,7 +314,8 @@ export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { fr
     children: db.prepare("SELECT id, json FROM assignments WHERE parent_id = ? ORDER BY created_at, rowid"),
     unreportedTerminalIds: db.prepare(`SELECT id FROM assignments WHERE ${UNREPORTED} AND json_type(json, '$.reportedAt') IS NULL ORDER BY created_at, rowid`),
     hasOtherRootInThreadSince: db.prepare(`SELECT 1 FROM assignments
-      WHERE assignee_thread_id = ? AND created_at >= ? AND root_id <> ? LIMIT 1`),
+      WHERE assignee_thread_id = ? AND created_at >= ? AND root_id <> ?
+        AND (created_at > ? OR rowid > COALESCE((SELECT rowid FROM assignments WHERE id = ?), 0)) LIMIT 1`),
     insert: db.prepare(`INSERT INTO assignments (id, root_id, parent_id, status, requester_thread_id, requester_run_id,
       assignee_bot_id, assignee_thread_id, created_at, finished_at, json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
     update: db.prepare(`UPDATE assignments SET root_id = ?, parent_id = ?, status = ?, requester_thread_id = ?,
@@ -351,7 +364,7 @@ export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { fr
 
   const columns = (a: Assignment): SQLInputValue[] => [
     a.rootId, a.parentId ?? null, a.status, a.requester.threadId ?? null, a.requester.runId ?? null,
-    a.assignee.botId, a.assignee.destination.threadId, a.createdAt, a.finishedAt ?? null, toJson(a),
+    a.assignee.botId, a.assignee.destination.threadId, a.createdAt, a.finishedAt ?? null, JSON.stringify(a),
   ];
   const writeEvent = (id: string, event: { kind: EventKind; detail?: string; at?: number }) => {
     statements.event.run(id, event.at ?? Date.now(), event.kind, event.detail ?? null);
@@ -398,20 +411,20 @@ export function openRuntimeStore(path: string, { freeBytes = freeBytesIn }: { fr
     unreportedTerminalIds() {
       return timeBlocking("runtimeReads", () => statements.unreportedTerminalIds.all().map(row => String(row.id)));
     },
-    hasOtherRootInThreadSince(threadId, since, rootId) {
-      return timeBlocking("runtimeReads", () => statements.hasOtherRootInThreadSince.get(threadId, since, rootId) !== undefined);
+    hasOtherRootInThreadSince(threadId, since, rootId, breakTies = false) {
+      return timeBlocking("runtimeReads", () => statements.hasOtherRootInThreadSince.get(threadId, since, rootId, since, breakTies ? rootId : null) !== undefined);
     },
     insert(a, event) {
       transaction(() => {
         revision += 1;
-        statements.insert.run(a.id, ...columns(a));
+        statements.insert.run(a.id, ...columns(forStorage(a)));
         writeEvent(a.id, event);
       });
     },
     update(a, event) {
       transaction(() => {
         revision += 1;
-        const changes = statements.update.run(...columns(a), a.id).changes;
+        const changes = statements.update.run(...columns(forStorage(a)), a.id).changes;
         if (changes === 0) throw new Error(`runtime.db: assignment ${a.id} does not exist`);
         if (event) writeEvent(a.id, event);
       });

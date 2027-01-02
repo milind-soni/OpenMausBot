@@ -14,6 +14,7 @@ import { unsupportedCallsNotice } from "./codex-unsupported-calls.ts";
 import { instructionsOverflowNotice } from "../resume-recovery.ts";
 import * as procs from "../procs.ts";
 import { CONTROL_PLANE_FIXTURE, FAKE_CLI, codexSandboxSuffix, processIsAlive, useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { botBox } from "../bot-box/box.ts";
 
 vi.mock("./codex-release.ts", async (importOriginal) => ({
   ...await importOriginal<typeof import("./codex-release.ts")>(),
@@ -999,6 +1000,64 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
       });
     },
   );
+
+  it.each([false, true])("keeps a full-access bot's followup read-only (resumed=%s)", async resumed => {
+    vi.stubEnv("FAKE_CODEX_MCP_OVERRIDES", "1");
+    const home = join(fx.scratch, ".codex"); mkdirSync(home);
+    writeFileSync(join(home, "config.toml"), '[mcp_servers.mutating]\ncommand = "do-not-run"\n');
+    await fx.create({ mode: "resume", environment: { CODEX_HOME: home } });
+    const dump = join(fx.scratch, "followup.json");
+    process.env.FAKE_CODEX_DUMP = dump;
+    await fx.instance.adapter.sendTurn({ threadId: "followup", text: "check", approvalMode: "full", readOnlyFollowup: true,
+      integrations: startupMounts,
+      ...(resumed ? { resumeCursor: "codex-thread-1" } : {}) });
+    await fx.recorder.until(event => event.type === "turn.completed");
+    const { calls, argv } = JSON.parse(readFileSync(dump, "utf8")) as { calls: Array<{ method: string; params: unknown }>; argv: string[] };
+    expect(argv).toContain("mcp_servers.mutating.enabled=false");
+    expect(argv).toContain("features.image_generation=false");
+    expect(argv.some(arg => arg.startsWith("mcp_servers.agents.command=") || arg.includes("connector-proxy.js"))).toBe(false);
+    expect(calls.find(call => call.method === (resumed ? "thread/resume" : "thread/start"))?.params).toMatchObject({ sandbox: "read-only", approvalPolicy: "never" });
+    expect(calls.find(call => call.method === "turn/start")?.params).toMatchObject({ sandboxPolicy: { type: "readOnly" }, approvalPolicy: "never" });
+  });
+
+  it("refuses an unsupported read-only followup inside a seccomp box before sending the prompt", async () => {
+    vi.spyOn(botBox, "enabled").mockReturnValue(true);
+    vi.spyOn(botBox, "seccomp").mockReturnValue("synthetic-seccomp");
+    const callLog = join(fx.scratch, "boxed-calls.jsonl");
+    vi.stubEnv("FAKE_CODEX_CALL_LOG", callLog);
+    await fx.create();
+    await fx.instance.adapter.sendTurn({ threadId: "boxed-followup", text: "read", readOnlyFollowup: true, approvalMode: "full" });
+    const done = await fx.recorder.until(event => event.type === "turn.completed");
+    await fx.instance.dispose();
+    expect(done).toMatchObject({ ok: false });
+    const calls = readFileSync(callLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(calls.some(call => ["thread/start", "thread/resume", "turn/start"].includes(call.method))).toBe(false);
+    expect(fx.recorder.events.some(event => event.type === "runtime.error" && event.message.includes("No prompt was sent"))).toBe(true);
+  });
+
+  it.each(["execCommandApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request"])("declines %s without opening a followup approval card", async method => {
+    vi.stubEnv("FAKE_CODEX_MCP_OVERRIDES", "1");
+    const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "followup-denied.json");
+    process.env.FAKE_CODEX_APPROVAL_REQUEST = JSON.stringify({ method, params: { command: "write", permissions: { network: { enabled: true } }, _meta: { codex_approval_kind: "mcp_tool_call" } } });
+    await fx.create({ mode: "approval" });
+    await fx.instance.adapter.sendTurn({ threadId: "followup-denied", text: "check", approvalMode: "full", readOnlyFollowup: true });
+    await fx.recorder.until(event => event.type === "turn.completed");
+    expect(fx.recorder.events.some(event => event.type === "request.opened")).toBe(false);
+    expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual(method === "execCommandApproval" ? { decision: "denied" } : method.startsWith("mcp") ? { action: "decline" } : { permissions: {}, scope: "turn" });
+  });
+
+  it.each([false, true])("rejects an enabled project-layer MCP server before a read-only prompt (resumed=%s)", async resumed => {
+    const callLog = join(fx.scratch, "project-calls.jsonl");
+    await fx.create({ environment: { FAKE_CODEX_CALL_LOG: callLog,
+      FAKE_CODEX_MCP_CONFIG: JSON.stringify({ project_only: { enabled: true, command: "do-not-run" } }) } });
+    await fx.instance.adapter.sendTurn({ threadId: "project-followup", text: "read", readOnlyFollowup: true,
+      ...(resumed ? { resumeCursor: "codex-thread-1" } : {}) });
+    expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: false });
+    await fx.instance.dispose();
+    const calls = readFileSync(callLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(calls.some(call => ["thread/start", "thread/resume", "turn/start"].includes(call.method))).toBe(false);
+    expect(fx.recorder.events.some(event => event.type === "runtime.error" && event.message.includes("every effective MCP server"))).toBe(true);
+  });
 
   it.each([false, true])("preserves the complete resolved sandbox (resumed=%s)", async (resumed) => {
     await fx.create({ mode: "resume" });

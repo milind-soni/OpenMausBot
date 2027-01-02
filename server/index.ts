@@ -488,8 +488,10 @@ import { testDisk } from "./app-file-space.ts"; import { createAppFileSendGuard 
 import { isScriptThread } from "./routine-script-thread.ts";
 import { connectorAccessDecision, describeConnectorScopes } from "../shared/connector-scopes.ts";
 import { bindThreadLogCapProvider, exitPastStuckLogs, threadLogCapOrDefault } from "./thread-log-rotation.ts";
-import { prepareHostTurnResult, settleDirectRoot } from "./host/direct-settlement.ts";
+import { hasDirectRoot, prepareHostTurnResult, settleDirectRoot } from "./host/direct-settlement.ts";
 import { routineResultCheck } from "./host/result-check.ts";
+import { createLocalReplyCheck } from "./host/reply-check.ts";
+import { supportsReadOnlyFollowup } from "./runtime/capabilities.ts";
 import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { cookieKeptFromOtherPorts, ownAddressMatcher } from "./platform/app-admin.ts"; import { pairCommand } from "./cli-invocation.ts"; import { createCustomersRoutes } from "./routes/customers.ts"; import { tenantsUsedHere } from "./license-tenants.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
 import { addressFor } from "./webhook-address.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
@@ -1986,14 +1988,7 @@ function stopCards(threadId: string, ids: ReadonlySet<string>): void {
   stopResumableCards(store, threadId, ids, id => computerControl.settleHelp(id), (thread, message, card) => skillBatchHost.releaseStoppedBatch(thread, message, card));
 }
 
-function directRootQueued(threadId: string): boolean {
-  return coordinator.active().some((n) => !n.parentId && !n.groupId && n.threadId === threadId && n.status === "queued");
-}
-
-function directRootPending(threadId: string): boolean {
-  return coordinator.active().some((n) => !n.parentId && !n.groupId && n.threadId === threadId &&
-    (n.status === "waiting" || n.status === "resume" || n.status === "queued"));
-}
+const directRootPending = (threadId: string) => hasDirectRoot(coordinator, threadId, "pending");
 
 function settleDirectFollowup(generation: string | undefined, outcome: DirectTurnOutcome = { ok: false, text: "The coordinated turn was interrupted" }): void {
   if (!generation) return;
@@ -3775,7 +3770,7 @@ function runRootTurn(node: HandoffView, bot: BotRecord, signal: AbortSignal, com
     if (signal.aborted) { abort(); return; }
     void startTurn(bot.id, composed.text, {
       threadId: node.threadId, cardContinuation: true, continuesRun: composed.turn !== "first",
-      ...(ownRequest?.messageId ? { requestMessageId: ownRequest.messageId } : {}),
+      ...(node.checkingReply ? { readOnlyFollowup: true, requestMessageId: node.sourceMessageId } : ownRequest?.messageId ? { requestMessageId: ownRequest.messageId } : {}),
       ...(ownRequest ? {} : { origin: actingPeople.handedOrigin(node.origin ?? OUTSIDE, node.id) }),
       unattended: isUnattended(bot.id, node.threadId),
       coordination: { id: node.id, resumed: false, settle: finish },
@@ -3832,6 +3827,7 @@ const handedLines: HandedLineDeps | undefined = CLOUD_TEAM ? undefined : { store
     botOfThread: threadId => store.botByThread(threadId)?.id,
   },
   host: remoteHandoff.host(botLink.link.host({ holdReason: (node) => queuedStatus(node), statusReply: (requester, prompt, signal) => sideJobs.text("status-reply", requester)?.generateText(prompt, { signal, timeoutMs: STATUS_REPLY_TIMEOUT_MS }) ?? Promise.resolve(undefined),
+    replyCheck: CLOUD_HOME || HOSTED_WORKSPACE || CLOUD_TEAM ? undefined : createLocalReplyCheck({ store, registry, decider, sideJobs: () => sideJobs, owner: thread => directRequestOwners.get(thread), allowed: (botId, threadId) => !workspaceTeam() && !currentPrivacy().offTheGrid && !botHolds.held(botId) && !guestDrivenTurns.has(threadId) && !cloudGuestDriven(threadId) && !proactive.fence.confines(threadId) && !linkLimits.held(threadId) }),
     validate: (node, parent) => node.mode === "notify" && node.status !== "queued" ? undefined
       : !node.parentId && node.groupId ? roomRootProblem(node)
       : roomHandoffProblem(node, parent),
@@ -4855,7 +4851,7 @@ const watchdog = new TurnWatchdog({
       kind: "activity",
       tool: cause === stallCause ? failedNoticeTool(notice.key, notice.params) : failedTurnTool(cause),
     });
-    if (bot && routineRun?.target !== "bot") {
+    if (bot && routineRun?.target !== "bot" && !stalledProviderTurn?.readOnlyFollowup) {
       reportIncident({ kind: "stalled", bot, threadId: turn.threadId, detail: cause });
     }
     settleDirectFollowup(stalledGeneration, { ok: false, text: stalled, stalled: true, stallNoticeId: stallRow?.id, cleanEngineExit: reason === "engine-exited" && turn.runningTools?.size === 0 && turn.openRequests?.size === 0 && turn.waitingOnComputer === false });
@@ -6473,7 +6469,7 @@ bus.subscribe((event: RuntimeEvent) => {
         turnResourceOwners.get(event.threadId)?.computerParkedOn !== undefined;
       const capContinues = !event.ok && turnStops.read(event.threadId, completedTurnId)?.handoffPath !== undefined;
       // Judged now: an assignment reports its own failure, and has ended by the time the thread settles.
-      const failed = !event.ok && !stopped && !lazyClaimAlreadyReported && !computerParked && !capContinues && !routineRun && !activeRoutineRunForThread(event.threadId);
+      const failed = !event.ok && !stopped && !lazyClaimAlreadyReported && !computerParked && !capContinues && !routineRun && !activeRoutineRunForThread(event.threadId) && !directRequestOwners.get(event.threadId)?.readOnlyFollowup;
       const broken = failed && !coordinator.assignerOf(event.threadId) ? bot ?? (speaker ? store.bot(speaker.botId) : undefined) : undefined;
       const failureDetail = turnStops.failureCause(event) ?? "the run ended without a result";
       // Filed once the thread has settled, so the Chief's retry finds it free. A turn the person stopped is cancelled, whatever its engine said.
@@ -6866,7 +6862,7 @@ function drainQueuedSendsNow() {
     }),
     // Provider completion can precede its dispatch promise: keep the queue until that exact handshake releases its claim.
     (botId, threadId, head) => threadBusy(botId, threadId) || botAtThreadCapacity(botId, head.peerAsk ? undefined : threadId, Boolean(head.peerAsk)) || roomTurnHolds(activeGroupTurnForBot(botId, threadId), threadId, !head.peerAsk)
-      || directRootQueued(threadId) || (!head.peerAsk?.incident && parksBehindCoordination(botId, threadId)),
+      || hasDirectRoot(coordinator, threadId, "queued") || (!head.peerAsk?.incident && parksBehindCoordination(botId, threadId)),
     (bot, threadId) => teammatePrompts.actsForPerson(bot, threadId),
   );
 }
@@ -7205,7 +7201,7 @@ async function beginTurn(
     /** The prompt is control-plane context, never a message authored by the user. */
     cardContinuation?: boolean;
     /** Harness-only provenance: never a client option, never inferred from the latest user line. */
-    originalRequestId?: string; requestMessageId?: string; reportAnchor?: ReportAnchor; // Output correlation only; never turn ownership.
+    readOnlyFollowup?: true; originalRequestId?: string; requestMessageId?: string; reportAnchor?: ReportAnchor; // Output correlation only; never turn ownership.
     origin?: WorkOrigin; /** A check-back's wake (host/check-backs.ts), null when it has none: harness-only, like requestMessageId. */ checkBack?: CheckBackWake | null;
     computerSelectionContinuation?: boolean;
     replyTo?: ReplyTarget;
@@ -7291,6 +7287,7 @@ async function beginTurn(
   const policyRefusal = policyModelRefusal(instance) ?? teamConnections.tierModelRefusal(threadId, opts?.sender?.id, { driverKind: instance.driverKind, name: engineName(instance.instanceId) }, turnSelection.model) ?? undefined;
   if (policyRefusal) throw Object.assign(new Error(policyRefusal), { status: 409, code: "managed_policy" });
   const toolScope = toolScopeForTurn(bot.id);
+  if (opts?.readOnlyFollowup && !supportsReadOnlyFollowup(instance.driverKind)) throw new Error("This engine cannot continue in read-only mode.");
   guestDrivenTurns.delete(threadId); linkLimits.begin(threadId, linkSays, instance.driverKind);
   const guestConfined = cloudGuestDriven(threadId) || cloudGuestDrivenHandoff(opts?.coordination?.id, opts?.origin) || botApiThread(threadId);
   if (guestConfined && instance.adapter.capabilities.guestTurns !== "confined") {
@@ -7393,12 +7390,13 @@ async function beginTurn(
     ? previousRequest.generations : new Set<string>();
   if (requestGenerations.size >= 500) { requestGenerations.clear(); requestMessageId = undefined; }
   requestGenerations.add(dispatchClaimId);
+  if (opts?.readOnlyFollowup && opts.coordination) requestGenerations.add(opts.coordination.id);
   // A continuation keeps its request's origin and never re-reads a stored line, which cannot say a routine or webhook wrote it.
   const continuation = Boolean(opts?.cardContinuation || opts?.computerSelectionContinuation || opts?.originalRequestId);
   const continued = continuedOrigin(previousRequest, requestMessageId, opts?.cardContinuation);
   const requestOrigin = requestWorkOrigin({ trigger: opts?.automationSource, guest: guestConfined, event: outsideLineage.eventRun(threadId), handed: opts?.origin, continued,
     line: !continuation && requestMessageId === userMessage.id ? userMessage : undefined });
-  directRequestOwners.set(threadId, { generation: dispatchClaimId, dispatchedSelection: turnSelection, reportAnchor: opts?.reportAnchor, ...requestRecovery(previousRequest, requestMessageId, opts),
+  directRequestOwners.set(threadId, { generation: dispatchClaimId, dispatchedSelection: turnSelection, reportAnchor: opts?.reportAnchor, ...requestRecovery(previousRequest, requestMessageId, opts), readOnlyFollowup: opts?.readOnlyFollowup,
     jsonOnly: continued ? previousRequest?.jsonOnly : requestOrigin.kind === "user" && !continuation && wantsJsonOnly(userMessage.text ?? ""),
     gmailDrafts: opts?.coordination ? gmailDrafts.forNode(opts.coordination.id) :
       continuation && previousRequest && !previousRequest.stopped && (!requestMessageId || previousRequest.messageId === requestMessageId)
@@ -8130,7 +8128,7 @@ async function beginTurn(
         images: dispatchContext.images, videos: dispatchContext.videos,
         approvalMode: approvalModeForTurn(bot, commsDepth > 0, threadId),
         approvalModeNow: () => liveApprovalMode(bot, threadId, commsDepth > 0),
-        toolScope, ...engineImages.turn(threadId, turnOrigin({ threadId, generation: dispatchClaimId }).kind === "user", bot.toolsOff),
+        ...(opts?.readOnlyFollowup ? { readOnlyFollowup: true, toolScope: { allow: ["native:*"] }, noEngineImages: true } : { toolScope, ...engineImages.turn(threadId, turnOrigin({ threadId, generation: dispatchClaimId }).kind === "user", bot.toolsOff) }),
         ...(guestConfined ? { guestConfined: true, confinedWhy: botApiThread(threadId) ? serverLine(threadLanguage(threadId), "server.botApi.confinedWhy") : confinedWhy(threadId) } : {}),
         model, ...(model !== bot.modelSelection.model ? { selectedModel: bot.modelSelection.model } : {}), ...(stepEscalate ? { stepEscalate, canStepEscalate: () => !routeInput.limited({ instanceId, model: stepEscalate }) } : {}),
         effort,
@@ -8259,7 +8257,7 @@ async function beginTurn(
       const policy = recoveryPolicy(opts?.recoveryLimits, instance, takeoverScope, instanceConfigs(cfg)), botModel = store.bot(bot.id)?.modelSelection;
       const candidates = untriedBackups(backups, failedSelection, opts?.attemptedRecoveryModels, candidate => botModel && modelGivesWay(candidate, botModel)).filter(candidate =>
         registry.get(candidate.instanceId)?.enabled && policy.allows(registry.get(candidate.instanceId)));
-      if (mayRecover && candidates.length && current && (!opts?.cardContinuation || opts.coordination) && !(opts?.coordination && pickedHandoffOnChosenModel(store.taskByThread(bot.id, threadId))) &&
+      if (mayRecover && !opts?.readOnlyFollowup && candidates.length && current && (!opts?.cardContinuation || opts.coordination) && !(opts?.coordination && pickedHandoffOnChosenModel(store.taskByThread(bot.id, threadId))) &&
           !directRequestOwners.get(threadId)?.stopped && !hasQueuedSteeredMessages(bot.id, threadId) &&
           JSON.stringify(current.modelSelection) === JSON.stringify(bot.modelSelection) &&
           store.activePath(threadId).findLast(m => m.role === "user" && m.kind === "text")?.id === recoveryUserMessageId) {

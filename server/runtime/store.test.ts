@@ -106,6 +106,9 @@ describe("runtime store", () => {
     store.insert(assignment("newer", { status: "completed", outcome: "done", createdAt: 2_000, finishedAt: 2_001 }), { kind: "enqueued" });
     expect(store.hasOtherRootInThreadSince("chief-chat", 2_000, root.id)).toBe(true);
     expect(store.hasOtherRootInThreadSince("chief-chat", 2_001, root.id)).toBe(false);
+    expect(store.hasOtherRootInThreadSince("chief-chat", 2_000, "newer", true)).toBe(false);
+    store.insert(assignment("last", { createdAt: 2_000 }), { kind: "enqueued" });
+    expect(store.hasOtherRootInThreadSince("chief-chat", 2_000, "newer", true)).toBe(true);
   });
 
   it("joins nested transactions and rolls an inner failure back to its savepoint", () => {

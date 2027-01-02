@@ -47,6 +47,7 @@ export type { LegacyThreadResolver };
 export type HandoffStatus = "source" | "queued" | "running" | "waiting" | "resume" | "completed" | "failed" | "cancelled";
 
 export interface HandoffView {
+  checkingReply?: true;
   routineRunId?: string;
   id: string;
   rootId: string;
@@ -170,6 +171,7 @@ export interface LiveHandoffEdge {
 
 /** Every method may throw; the runtime logs a throw and reads it as "not now". */
 export interface CoordinatorHost {
+  replyCheck?: import("./host/reply-check.ts").ReplyCheck;
   /** Recheck addresses and route permission immediately before every dispatch. */
   validate(node: HandoffView, parent?: HandoffView): string | undefined;
   busy(node: HandoffView): boolean;

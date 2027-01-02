@@ -4,7 +4,7 @@ import { redactSecretsInText } from "../../shared/redact.ts";
 
 import { hostFaultOf, retryCannotFix } from "../host-fault.ts";
 import { prepareDispatch } from "./dispatch-input.ts";
-import { awaitingReview, readyReviews, resultReady, reviewsIndependently } from "./independent-review.ts";
+import { hasOutstandingWork, readyReviews, resultReady, reviewsIndependently } from "./independent-review.ts";
 import { assignmentLevel } from "./level.ts";
 import { requesterDecides } from "./questions.ts";
 import type { RuntimeStore } from "./store.ts";
@@ -128,12 +128,12 @@ export class Runtime {
           this.safe("park", () => this.runner.park(n, n.question ?? "", true));
           continue;
         }
-        if (n.status !== "running") continue;
+        if (n.status !== "running" && !n.evidence?.replyCheck) continue;
         const carried = n.carrying ?? [];
         let stop: string | null;
         const handedOut = childrenSince(this.store, n).length > 0;
         const outward = handedOut && !n.reviewingReports ? undefined : this.outwardOf(n);
-        if (handedOut && !outward) {
+        if (handedOut && !outward && !n.evidence?.replyCheck) {
           if (n.reviewDeferred) { delete n.reviewingReports; delete n.reviewDeferred; }
           n.status = "waiting"; n.restart = "cut"; n.lastActivityAt = now; delete n.asks;
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "waiting: cut after handing out work" });
@@ -141,9 +141,9 @@ export class Runtime {
         } else if (outward) {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: outward.detail });
           this.settle(n, "failed", "interrupted", outward.message);
-        } else if (n.restart === "rerun") {
-          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: cut twice" });
-          this.settle(n, "failed", "interrupted", CUT_TWICE);
+        } else if (n.restart === "rerun" || n.evidence?.replyCheck) {
+          this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: interrupted" });
+          this.settle(n, "failed", "interrupted", n.evidence?.replyCheck ? "The answer check was interrupted. No work was repeated." : CUT_TWICE);
         } else if ((stop = this.safe("restartCut", () => this.restartCut?.(n.assignee.destination.threadId, n.startedAt)) ?? null) !== null) {
           this.store.update(n, { kind: "restart_reconciled", at: now, detail: "failed: froze for want of memory" });
           this.settle(n, "failed", "interrupted", stop);
@@ -550,7 +550,7 @@ export class Runtime {
     this.decideCarried(carried);
   }
 
-  private settleTurn(n: Assignment, result: RunResult, live?: LiveTurn): void {
+  private settleTurn(n: Assignment, result: RunResult, live?: LiveTurn, replyChecked = false): void {
     const now = this.clock.now();
     if (!live?.interruption) delete n.restart;
     const unanswered = n.answeredBy?.kind === "default" ? n.asks : undefined;
@@ -605,11 +605,7 @@ export class Runtime {
     n.result = clip(unapplied ? `The assignment ended before it applied a saved amendment. ${result.text}` : result.text, RESULT_MAX);
     delete n.pendingAmendments;
     if (result.kind === "completed" && result.statusOnly) n.statusOnly = true;
-    const kids = awaited(this.store.children(n.id));
-    const unseen = reviewsIndependently(n, kids) ? kids.some(awaitingReview)
-      : live !== undefined && kids.some(c => isTerminal(c) && !live.carried.has(c.id));
-    const outstanding = unseen || kids.some(c => !isTerminal(c)) || awaited(childrenSince(this.store, n)).length > 0;
-    if (outstanding) {
+    if (hasOutstandingWork(this.store, n, live?.carried)) {
       n.status = "waiting"; n.lastActivityAt = now;
       if (root && unattendedRoot(root)) root.lastActivityAt = now;
       else if (root) this.renew(root, now);
@@ -620,13 +616,17 @@ export class Runtime {
       this.touch(n, ...root && root.id !== n.id ? [root] : []);
       return;
     }
-    const ownTurn = !n.parentId;
+    if (!replyChecked && !n.parentId && !n.evidence?.replyCheck && this.runner.checkReply) {
+      const check = this.safe("checkReply", () => this.runner.checkReply?.(n, result.text, now));
+      if (this.lastThrew) return this.settle(n, "failed", "stalled", "Could not check the original request.");
+      if (check) return this.settleTurn(n, check, live, true);
+    }
     const fault = result.kind === "failed" && result.failure ? hostFaultOf(result.failure.text, result.failure.stopReason) : null;
     if (fault && retryCannotFix(fault)) n.fault = fault;
     if (result.kind === "failed" && result.failure?.usageLimit) n.usageLimit = result.failure.usageLimit;
     else delete n.usageLimit;
-    if (result.kind === "completed") this.settle(n, "completed", "done", undefined, ownTurn);
-    else this.settle(n, "failed", result.outcome, undefined, ownTurn);
+    if (result.kind === "completed") this.settle(n, "completed", "done", undefined, !n.parentId);
+    else this.settle(n, "failed", result.outcome, undefined, !n.parentId);
   }
 
   /** Held by a turn this tick already knows of: the host's words for it when it has any, as it may know more. */

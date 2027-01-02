@@ -9,6 +9,7 @@ import { ChatCompletionError, ChatHttpError } from "./drivers/openai-chat-refusa
 import { openRouterModelUnavailable } from "./drivers/openrouter-free.ts";
 import { backgroundTextSlots, type JobSlots } from "./job-slots.ts";
 import { memberTurnSelection } from "./member-turn.ts";
+import { supportsReadOnlyFollowup } from "./runtime/capabilities.ts";
 import type { ModelSelection, ProviderAdapter, ProviderInstance, SmallModelFallback, TextGenerationOptions, TextSession } from "./contracts.ts";
 import { refusesModel } from "./quick-model-fallback.ts";
 import type { LightModel, LightModelEngine } from "./suggested-reply/light-model.ts";
@@ -54,7 +55,7 @@ export function reliedOnEngines(cfg: HelperConfig & { defaultModelSelection?: { 
 /** "suggestion": what a bot brings up unprompted. It reads private chats, so only the bot's own account and model. */
 /** "app-watch": whether something in a connected app matters, and the message about it. Reads strangers' text and private chats: no tools,
  * and only the bot's own account and model. */
-export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director" | "suggestion" | "app-watch";
+export type SideJob = "chat-feedback" | "workflow-compare" | "compaction" | "memory" | "skill-review" | "setup-suggestions" | "representative" | "status-reply" | "skill-burger" | "suggested-reply" | "thread-title" | "side-question" | "quick-actions" | "meeting-route" | "meeting-director" | "suggestion" | "app-watch" | "reply-check";
 
 export type SideJobInstance = Pick<ProviderInstance, "instanceId" | "driverKind" | "enabled" | "generateText" | "generateMemoryText" | "generateComparisonText" | "openTextSession" | "models" | "quickModelsUsable" | "openRouter"> & {
   adapter: { capabilities: Pick<ProviderAdapter["capabilities"], "agentsMcp"> };
@@ -198,14 +199,15 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   const booked = (job: SideJob, bot: SideJobBot, instance: SideJobInstance, call: TextCall, trigger: UsageTrigger, fixed: () => TextGenerationOptions): SideJobText["generateText"] =>
     async (prompt, options) => {
       const { checkModel, ...generation } = fixed();
-      const budgetBot = job === "chat-feedback" || job === "workflow-compare" || job === "thread-title" || OWN_MODEL_ONLY.has(job) ? bot.id : undefined;
+      const onThread = job === "thread-title" || job === "reply-check";
+      const budgetBot = onThread || job === "chat-feedback" || job === "workflow-compare" || OWN_MODEL_ONLY.has(job) ? bot.id : undefined;
       if (!checkModel) deps.assertWithinBudget(budgetBot);
-      const threadId = job === "thread-title" ? bot.threadId : `${job}-${randomUUID()}`;
+      const threadId = onThread ? bot.threadId : `${job}-${randomUUID()}`;
       return call(prompt, {
         ...options,
         ...generation,
         // The thread a title is for also fills a server's {threadId} request header.
-        ...(job === "thread-title" ? { finalTextOnly: true, threadId: bot.threadId } : {}),
+        ...(onThread ? { finalTextOnly: true, threadId: bot.threadId } : {}),
         ...(checkModel ? { checkModel: (model: string) => {
           checkModel(model);
           deps.assertWithinBudget(budgetBot);
@@ -341,7 +343,8 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
   function find(job: SideJob, botId: string, at: SideJobContext): SideJobText | null {
     const record = deps.bot(botId);
     if (!record) return null;
-    const bot = at.threadId ? { ...record, threadId: at.threadId } : record;
+    const bot = at.threadId ? { ...record, threadId: at.threadId,
+      ...(job === "reply-check" && at.modelSelection ? { modelSelection: at.modelSelection } : {}) } : record;
     const person = at.askedBy ? { email: at.askedBy } : {}, trigger: UsageTrigger = { kind: "bot", botId, ...person };
     const selection = (job === "thread-title" || job === "chat-feedback" || job === "workflow-compare" ? at.modelSelection : undefined) ?? bot.modelSelection;
     const own = at.instance ?? deps.instance(selection.instanceId);
@@ -392,11 +395,14 @@ export function createSideJobs(deps: SideJobsDeps): SideJobs {
       };
     }
     if (job === "suggested-reply") return lightText(bot, own, trigger);
-    if (OWN_MODEL_ONLY.has(job)) {
+    const checking = job === "reply-check";
+    if (checking && (!supportsReadOnlyFollowup(own.driverKind) || !at.threadId)) return null;
+    if (OWN_MODEL_ONLY.has(job) || checking) {
       const selected = ownModelSelection(bot, own);
-      const call = ownCall(job, own);
+      const call = checking ? own.generateMemoryText?.bind(own) : ownCall(job, own);
       if (!selected || !call) return null;
-      return { via: "engine", generateText: booked(job, bot, own, call, trigger, () => ({ requireModel: true, effort: null, ...selected })) };
+      return { via: "engine", generateText: booked(job, bot, own, call, trigger, () =>
+        ({ requireModel: true, effort: null, ...selected, ...(checking ? { effort: "low" } : {}) })) };
     }
     const selectedMemory = job === "memory" && bot.memoryModel?.instanceId === own.instanceId ? bot.memoryModel : undefined;
     if (selectedMemory && (!own.openRouter || !own.enabled || !own.generateText)) return null;

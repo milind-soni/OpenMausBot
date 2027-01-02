@@ -48,6 +48,18 @@ permission profiles and older-server fallback.
 
 ## Checks
 
+`node scripts/verify-codex-readonly.mjs` uses native Codex with disposable homes
+and a loopback Responses fixture. A normal full-access turn can call a synthetic
+mutating MCP tool; fresh and resumed read-only follow-ups cannot, while file
+reads succeed and writes are denied. No credentials or paid inference are used.
+`PROBE_CODEX` selects the executable. The printed directory retains requests and
+results. This verifies the execution boundary, not business outcome quality.
+
+Seccomp bot-box follow-ups fail before submitting the prompt: native bubblewrap
+needs mount calls refused by that box. Codex 0.174.0 also rejects filesystem
+restrictions in its legacy Landlock mode. Neither externalSandbox nor a legacy
+fallback supplies this read-only boundary. Boxed read support remains unavailable.
+
 ```sh
 pnpm exec vitest run server/drivers/codex.test.ts server/drivers/codex-instructions.test.ts
 pnpm typecheck
