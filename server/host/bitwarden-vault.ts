@@ -191,7 +191,7 @@ export class BitwardenLogins implements VaultProvider {
   private fillSyncFailed: { at: number; error: BitwardenProblem; credentials: string; generation: number } | null = null;
   private emptySummary: BitwardenEmptySummary | undefined;
   private error: BitwardenProblem | undefined;
-  private refreshing: Promise<BitwardenStatus> | null = null;
+  private refreshing: { forceCli: boolean; run: Promise<BitwardenStatus> } | null = null;
   /** Bumped on disconnect, clear, or a new connection so in-flight reads from an earlier connection are ignored. */
   private generation = 0;
   private readonly lastUsed = new Map<string, number>();
@@ -221,15 +221,20 @@ export class BitwardenLogins implements VaultProvider {
   }
 
   refresh(candidate?: BitwardenCredentials): Promise<BitwardenStatus> {
-    if (!candidate && this.refreshing) return this.refreshing;
-    const run = this.load(candidate).finally(() => { if (this.refreshing === run) this.refreshing = null; });
-    if (!candidate) this.refreshing = run;
-    return run;
+    return this.reload({ candidate, forceCli: true });
+  }
+
+  private reload({ candidate, forceCli }: { candidate?: BitwardenCredentials; forceCli: boolean }): Promise<BitwardenStatus> {
+    if (!candidate && this.refreshing && (!forceCli || this.refreshing.forceCli)) return this.refreshing.run;
+    const entry = { forceCli, run: Promise.resolve({ connected: false } as BitwardenStatus) };
+    entry.run = this.load(candidate, forceCli).finally(() => { if (this.refreshing === entry) this.refreshing = null; });
+    if (!candidate) this.refreshing = entry;
+    return entry.run;
   }
 
   async fresh(): Promise<void> {
     if (!this.credentials()) return;
-    if (this.refreshedAt === null || this.now() - this.refreshedAt > STALE_MS) await this.refresh();
+    if (this.refreshedAt === null || this.now() - this.refreshedAt > STALE_MS) await this.reload({ forceCli: false });
   }
 
   async freshForFill(): Promise<void> {
@@ -237,13 +242,13 @@ export class BitwardenLogins implements VaultProvider {
     if (!credentials) return;
     const generation = this.generation;
     if (this.refreshing) {
-      await this.refreshing;
+      await this.refreshing.run;
       if (this.error && generation === this.generation && sameCredentials(this.credentials(), credentials)) this.fillCheckedAt = this.now();
       return;
     }
     if (this.refreshedAt !== null && this.now() - this.refreshedAt < FILL_FRESH_MS) return;
     if (this.fillCheckedAt !== null && this.now() - this.fillCheckedAt < FILL_FRESH_MS) return;
-    await this.refresh();
+    await this.reload({ forceCli: false });
     if (generation === this.generation && sameCredentials(this.credentials(), credentials)) this.fillCheckedAt = this.now();
   }
 
@@ -275,7 +280,7 @@ export class BitwardenLogins implements VaultProvider {
     this.lastUsed.clear();
   }
 
-  private async load(candidate?: BitwardenCredentials): Promise<BitwardenStatus> {
+  private async load(candidate?: BitwardenCredentials, forceCli = true): Promise<BitwardenStatus> {
     const credentials = candidate ?? this.credentials();
     if (!credentials) { this.clear(); return this.status(); }
     const generation = candidate ? ++this.generation : this.generation;
@@ -295,7 +300,7 @@ export class BitwardenLogins implements VaultProvider {
         if (candidate) throw new BitwardenProblem(UNREADABLE, "unavailable");
         return this.status();
       }
-      await this.sync(credentials, { force: true });
+      await this.sync(credentials, { force: true, forceCli });
       if (!active()) {
         if (candidate) throw new BitwardenProblem(UNREADABLE, "unavailable");
         return this.status();
@@ -374,38 +379,43 @@ export class BitwardenLogins implements VaultProvider {
     const generation = this.generation;
     const host = hostOf(credentials.serverUrl);
     const check = (result: BwResult) => { if (result.code !== 0 || result.timedOut) throw bitwardenProblem(result, host); return result.stdout; };
-    const before = this.statusOf(check(await this.run(["status"])));
-    let signedOut = before.status === "unauthenticated";
-    const server = bitwardenServerUrl(before.serverUrl ?? DEFAULT_SERVER);
-    const elsewhere = server !== bitwardenServerUrl(credentials.serverUrl) || (this.signedInAs !== null && this.signedInAs !== credentials.clientId);
-    if (!signedOut && (again || elsewhere)) {
-      await this.run(["logout"]);
-      if (generation === this.generation) {
-        this.signedInAs = null;
-        this.syncedAt = null;
-        this.fillCheckedAt = null;
-        this.fillSyncFailed = null;
+    for (let attempt = 0; ; attempt++) {
+      const before = this.statusOf(check(await this.run(["status"])));
+      let signedOut = before.status === "unauthenticated";
+      const server = bitwardenServerUrl(before.serverUrl ?? DEFAULT_SERVER);
+      const elsewhere = server !== bitwardenServerUrl(credentials.serverUrl) || (this.signedInAs !== null && this.signedInAs !== credentials.clientId);
+      if (!signedOut && ((again && attempt === 0) || elsewhere)) {
+        await this.run(["logout"]);
+        if (generation === this.generation) {
+          this.signedInAs = null;
+          this.syncedAt = null;
+          this.fillCheckedAt = null;
+          this.fillSyncFailed = null;
+        }
+        signedOut = true;
       }
-      signedOut = true;
+      if (signedOut) {
+        check(await this.run(["config", "server", credentials.serverUrl]));
+        check(await this.run(["login", "--apikey"], { BW_CLIENTID: credentials.clientId, BW_CLIENTSECRET: credentials.clientSecret }));
+        if (generation === this.generation) this.signedInAs = credentials.clientId;
+      }
+      const key = check(await this.run(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], { BW_PASSWORD: credentials.password })).trim();
+      if (!key) throw new BitwardenProblem(LOCKED, "unreadable");
+      const after = await this.run(["status"], { BW_SESSION: key });
+      if (after.code === 0) {
+        const info = this.statusOf(after.stdout);
+        if (info.status === "locked" || info.status === "unauthenticated") {
+          if (attempt === 0) continue;
+          throw new BitwardenProblem(LOCKED, "unreadable", { relock: true });
+        }
+        if (generation === this.generation) this.account = info.userEmail ?? undefined;
+      }
+      if (generation === this.generation) {
+        this.session = { key, credentials: credentialKey(credentials) };
+        this.signedInAs = credentials.clientId;
+      }
+      return key;
     }
-    if (signedOut) {
-      check(await this.run(["config", "server", credentials.serverUrl]));
-      check(await this.run(["login", "--apikey"], { BW_CLIENTID: credentials.clientId, BW_CLIENTSECRET: credentials.clientSecret }));
-      if (generation === this.generation) this.signedInAs = credentials.clientId;
-    }
-    const key = check(await this.run(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], { BW_PASSWORD: credentials.password })).trim();
-    if (!key) throw new BitwardenProblem(LOCKED, "unreadable");
-    const after = await this.run(["status"], { BW_SESSION: key });
-    if (after.code === 0) {
-      const info = this.statusOf(after.stdout);
-      if (info.status === "locked" || info.status === "unauthenticated") throw new BitwardenProblem(LOCKED, "unreadable", { relock: true });
-      if (generation === this.generation) this.account = info.userEmail ?? undefined;
-    }
-    if (generation === this.generation) {
-      this.session = { key, credentials: credentialKey(credentials) };
-      this.signedInAs = credentials.clientId;
-    }
-    return key;
   }
 
   private statusOf(text: string): { status?: string; serverUrl?: string | null; userEmail?: string | null } {
@@ -429,7 +439,7 @@ export class BitwardenLogins implements VaultProvider {
     }
   }
 
-  private sync(credentials: BitwardenCredentials, options: { force?: boolean; maxAgeMs?: number } = {}): Promise<void> {
+  private sync(credentials: BitwardenCredentials, options: { force?: boolean; forceCli?: boolean; maxAgeMs?: number } = {}): Promise<void> {
     const maxAgeMs = options.maxAgeMs ?? SYNC_EVERY_MS;
     const key = credentialKey(credentials);
     const generation = this.generation;
@@ -442,7 +452,7 @@ export class BitwardenLogins implements VaultProvider {
     }
     if (!options.force && this.syncing?.credentials === key && this.syncing.generation === generation) return this.syncing.run;
     const prior = this.syncChain;
-    const syncArgs = options.force ? ["sync", "--force"] : ["sync"];
+    const syncArgs = options.forceCli ? ["sync", "--force"] : ["sync"];
     const run = prior
       .then(() => { if (generation === this.generation) return this.call(credentials, syncArgs); })
       .then(() => {

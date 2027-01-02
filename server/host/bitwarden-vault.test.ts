@@ -361,7 +361,7 @@ describe("Bitwarden through its command line tool", () => {
     expect(fake.calls).toEqual([]);
     expect(usernamesOn(vault, "https://right.example.test/login")).toEqual([]);
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]"]);
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
     expect(usernamesOn(vault, "https://right.example.test/login")).toEqual(["ada"]);
     fake.calls.length = 0;
     now += 2_000;
@@ -370,7 +370,7 @@ describe("Bitwarden through its command line tool", () => {
     now += 4_000;
     items[0]!.login!.uris = [{ uri: "https://third.example.test/login", match: 3 }];
     await Promise.all([vault.freshForFill(), vault.freshForFill()]);
-    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]"]);
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
     expect(usernamesOn(vault, "https://right.example.test/login")).toEqual([]);
     expect(usernamesOn(vault, "https://third.example.test/login")).toEqual(["ada"]);
   });
@@ -418,7 +418,7 @@ describe("Bitwarden through its command line tool", () => {
     fake.calls.length = 0;
     now += 6_000;
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync --force [session]"]);
+    expect(fake.calls).toEqual(["sync [session]"]);
     expect(vault.failure()).toBe("cant-connect");
     fake.calls.length = 0;
     now += 2_000;
@@ -427,7 +427,7 @@ describe("Bitwarden through its command line tool", () => {
     fake.state.unreachable = false;
     now += 4_000;
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]"]);
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]"]);
     expect(vault.failure()).toBeUndefined();
   });
 
@@ -614,7 +614,7 @@ describe("Bitwarden through its command line tool", () => {
     now += 6_000;
 
     await vault.freshForFill();
-    expect(fake.calls).toEqual(["sync --force [session]"]);
+    expect(fake.calls).toEqual(["sync [session]"]);
     const [candidate] = linkedCandidates(vault, "github.com", "pepper", "https://github.com/login");
     expect(candidate).toBeDefined();
 
@@ -632,7 +632,7 @@ describe("Bitwarden through its command line tool", () => {
     await vault.freshForFill();
     const prepared = await candidate!.prepare!("https://github.com/login");
     expect(prepared?.login.username).toBe("deploy-bot");
-    expect(fake.calls).toEqual(["sync --force [session]", "list items [session]", "get item i-github [session]"]);
+    expect(fake.calls).toEqual(["sync [session]", "list items [session]", "get item i-github [session]"]);
   });
 
   it("invalidates a prepared Bitwarden candidate after disconnect", async () => {
@@ -702,5 +702,44 @@ describe("Bitwarden through its command line tool", () => {
       { id: "i-empty-note", name: "Blank", type: 2, notes: "" },
     ]);
     expect(unsupported.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 2, hiddenPasswords: 0 } });
+  });
+
+  it("retries unlock once when post-unlock status briefly reports locked on connect, and keeps manual Refresh forced even during an automatic refresh", async () => {
+    let now = 1_000_000;
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    let expireFirstStatus = true;
+    let pauseAutoSync = false;
+    let onAutoSync: (() => void) | null = null;
+    let releaseAutoSync: (() => void) | null = null;
+    const vault = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      now: () => now,
+      run: async (args, env) => {
+        if (expireFirstStatus && args[0] === "status" && env?.BW_SESSION) {
+          expireFirstStatus = false;
+          fake.expire();
+        }
+        if (pauseAutoSync && args[0] === "sync" && !args.includes("--force")) {
+          pauseAutoSync = false;
+          onAutoSync?.();
+          await new Promise<void>((resolve) => { releaseAutoSync = resolve; });
+        }
+        return fake.run(args, env);
+      },
+    });
+    const connected = await vault.refresh(CREDENTIALS);
+    expect(connected).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 5 });
+    expect(fake.calls.filter((call) => call.startsWith("unlock "))).toHaveLength(2);
+
+    fake.calls.length = 0;
+    now += 6_000;
+    const autoStarted = new Promise<void>((resolve) => { onAutoSync = resolve; });
+    pauseAutoSync = true;
+    const autoRefresh = vault.freshForFill();
+    await autoStarted;
+    const manualRefresh = vault.refresh();
+    releaseAutoSync!();
+    await Promise.all([autoRefresh, manualRefresh]);
+    expect(fake.calls.filter((call) => call.startsWith("sync"))).toEqual(["sync [session]", "sync --force [session]"]);
   });
 });

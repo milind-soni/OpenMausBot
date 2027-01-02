@@ -471,7 +471,7 @@ describe("Settings → Vault: logins", () => {
     expect(host.querySelector("[data-bitwarden-empty]")!.textContent).toContain("Bitwarden returned 2 items, including logins without a readable password.");
     await click("Refresh");
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(host.querySelector("[data-bitwarden-empty]")!.textContent).toContain("Bitwarden returned 3 items, but none are logins with a password");
+    expect(host.querySelector("[data-bitwarden-empty]")!.textContent).toContain("Bitwarden returned 3 items, but none can be shown in this list");
   });
 
   it("is for admins only", async () => {
