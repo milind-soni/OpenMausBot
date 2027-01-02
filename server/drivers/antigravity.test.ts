@@ -11,6 +11,7 @@ import { TurnNotStartedError, type ProviderInstance } from "../contracts.ts";
 import { setNativeSkillEnabled } from "../native-skill-choices.ts";
 import { formatQuestionAnswers } from "../../shared/ask-question.ts";
 import { recordEvents, type EventRecorder } from "../testing/events.ts";
+import { agy16, type AgyUpdate, CHILD_A, expectSubagentOutcomes } from "../testing/antigravity-subagents.ts";
 import { removeTempDir } from "../testing/cleanup.ts";
 import { lightModelFor } from "../suggested-reply/light-model.ts";
 import * as procs from "../procs.ts";
@@ -1858,6 +1859,60 @@ describe("Antigravity driver over shared ACP", () => {
       rmSync(join(DATA_DIR, "skill-state", botA), { recursive: true, force: true });
       rmSync(join(DATA_DIR, "skill-state", botB), { recursive: true, force: true });
     }
+  });
+
+  async function runSubagentTurn(updates: AgyUpdate[], fail = false) {
+    ensureDirs();
+    const fake = fakeRuntime();
+    const instanceId = fail ? "antigravity-subagent-failure" : "antigravity-parallel";
+    const tokenDirectory = join(antigravityProfileDirectory(instanceId), "antigravity-acp");
+    mkdirSync(tokenDirectory, { recursive: true });
+    writeFileSync(join(tokenDirectory, "acp_token.json"), "{}", { mode: 0o600 });
+    const updatesFile = join(fake.directory, "updates.json");
+    const failureFile = join(fake.directory, "failure.json");
+    writeFileSync(updatesFile, JSON.stringify(updates));
+    if (fail) writeFileSync(failureFile, JSON.stringify({ code: -32603, message: "Subagent prompt failed" }));
+    instance = await AntigravityDriver.create({
+      instanceId, displayName: undefined, enabled: true,
+      environment: {
+        FAKE_ACP_AUTH_METHOD: "oauth-personal", FAKE_ACP_MODELS: "gemini-3.8-flash-high", FAKE_ACP_MODES: "default,yolo",
+        FAKE_ACP_AGENT_NAME: "Antigravity ACP Server", FAKE_ACP_AGENT_VERSION: "1.6.0",
+        FAKE_ACP_UPDATES_FILE: updatesFile, FAKE_ACP_TEXT_REPLY: "Done",
+        ...(fail ? { FAKE_ACP_RPC_FAILURE_FILE: failureFile, FAKE_ACP_RPC_FAILURE_AFTER_USAGE: "1" } : {}),
+      },
+      config: { cli: fake.executable, fullAuto: true },
+    });
+    recorder = recordEvents(instance.adapter);
+    const { turnId } = await instance.adapter.sendTurn({ threadId: instanceId, text: "Review", cwd: fake.directory, approvalMode: "full" });
+    const completed = await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+    expect(completed).toMatchObject(fail ? { ok: false, stopReason: "rpc_error" } : { ok: true });
+    return recorder.events.filter((event) => event.turnId === turnId);
+  }
+
+  it("routes buffered agy 1.6.x children on out-of-order bindings before completing the turn", async () => {
+    const events = await runSubagentTurn([
+      ...agy16.pending, ...agy16.inputs, ...agy16.children,
+      agy16.bindings[2]!, agy16.bindings[0]!, agy16.bindings[1]!,
+    ]);
+    const parentTools = events.filter((event) => event.type === "item.started" && event.itemType === "tool");
+    expect(parentTools.map((event) => event.itemId)).toEqual(["invoke-a", "invoke-b", "invoke-c"]);
+    expect(events.filter((event) => event.type === "subagent.updated")).toMatchObject([
+      { agentId: "invoke-c", entries: [{ itemId: "read-Gamma", ok: true }] },
+      { agentId: "invoke-a", entries: [{ itemId: "read-Alpha", ok: true }] },
+      { agentId: "invoke-b", entries: [{ itemId: "read-Beta", ok: true }] },
+    ]);
+    expectSubagentOutcomes(events, { "invoke-a": "done", "invoke-b": "done", "invoke-c": "done" });
+  });
+
+  it("fails the active agy 1.6.x child before completing a turn rejected by session/prompt", async () => {
+    const events = await runSubagentTurn([
+      agy16.pending[0]!, agy16.inputs[0]!, agy16.bindings[0]!,
+      { update: { sessionUpdate: "tool_call", toolCallId: `${CHILD_A}:scan`, title: "Scan", status: "in_progress" } },
+    ], true);
+    expect(events.filter((event) => event.type === "subagent.updated")).toMatchObject([
+      { agentId: "invoke-a", entries: [{ itemId: "scan" }] },
+    ]);
+    expectSubagentOutcomes(events, { "invoke-a": "failed" });
   });
 
   it("projects Antigravity invoke_subagent launches and suppresses forwarded child updates from the parent feed", async () => {
