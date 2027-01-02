@@ -28,6 +28,7 @@ export function localizedEngineCliReason(text: string, code: EngineCliReason | u
   const { cli, engineName, seconds, kilobytes, exitCode, detail, roots } = code!.params ?? {};
   return t(key, {
     app: appName,
+    command: code?.params?.command ?? "--version",
     ...(cli ? { cli } : {}),
     ...(engineName ? { engineName } : {}),
     ...(seconds != null ? { seconds } : {}),

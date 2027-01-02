@@ -119,6 +119,28 @@ describe("OMP ACP driver", () => {
     expect(JSON.parse(promptRows.at(-1)!)).toMatchObject({ model: "fixture/beta" });
   });
 
+  it("keeps another engine's own token out of OMP, unless OMP's own environment saved it, and leaves provider keys inherited", async () => {
+    const saved = { A0_API_KEY: process.env.A0_API_KEY, VENICE_API_KEY: process.env.VENICE_API_KEY };
+    try {
+      process.env.A0_API_KEY = "server-a0-key";
+      process.env.VENICE_API_KEY = "server-venice-key";
+      const run = async (environment: Record<string, string>) => {
+        const { instance, recorder } = await create(environment);
+        const { turnId } = await instance.adapter.sendTurn({ threadId: `omp-keys-${Math.random()}`, text: "hello", model: "fixture/beta", approvalMode: "full" });
+        await recorder.until((event) => event.type === "turn.completed" && event.turnId === turnId);
+        await instance.dispose();
+        return JSON.parse(readFileSync(join(scratch, "launch.json"), "utf8")).env as Record<string, string>;
+      };
+      const inherited = await run({});
+      expect(inherited.A0_API_KEY).toBeUndefined();
+      // A general provider key another engine (OpenCode) reads from the server stays inherited outside a box.
+      expect(inherited.VENICE_API_KEY).toBe("server-venice-key");
+      expect((await run({ A0_API_KEY: "omp-saved-a0-key" })).A0_API_KEY).toBe("omp-saved-a0-key");
+    } finally {
+      for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+
   it("reports a Codex usage limit as a limit with its reset, and holds only that model's provider", async () => {
     const failure = join(scratch, "prompt-failure.json");
     writeFileSync(failure, JSON.stringify({

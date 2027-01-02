@@ -15,7 +15,7 @@ const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 // a desktop holding either refuses to boot unless it is a complete portal-managed workspace.
 const HOSTED_ONLY = ["OMB_HOSTED_MODELS", "OMB_HOSTED_MODEL_TOKEN"];
 const secretNames = [...new Set<string>([
-  ...WORKSPACE_CREDENTIAL_ENV, ...PROVIDER_CREDENTIAL_ENV, ...CONTROL_PLANE_ENV, "OMB_CLOUD_FIXTURE_TOKEN",
+  ...WORKSPACE_CREDENTIAL_ENV, ...PROVIDER_CREDENTIAL_ENV, ...CONTROL_PLANE_ENV, "OMB_CLOUD_FIXTURE_TOKEN", "A0_API_KEY", "VENICE_API_KEY", "TOGETHER_API_KEY",
 ])].filter((name) => !HOSTED_ONLY.includes(name));
 const secrets: Record<string, string> = Object.fromEntries(secretNames.map((name) => {
   const unique = randomBytes(12).toString("hex");

@@ -22,6 +22,7 @@ import { KiroAgentDriver } from "./acp/kiro.ts";
 import { DevinAgentDriver } from "./acp/devin.ts";
 import { OmpAgentDriver } from "./acp/omp.ts";
 import { MistralVibeAgentDriver } from "./acp/mistral-vibe.ts";
+import { A0LiteAgentDriver } from "./acp/a0lite.ts";
 import { OpenAICompatDriver } from "./openai-compat.ts";
 import { PiDriver } from "./pi.ts";
 import { MistralDriver } from "./mistral.ts";
@@ -52,6 +53,7 @@ export const BUILT_IN_DRIVERS: readonly AnyProviderDriver[] = [
   DevinAgentDriver,
   OmpAgentDriver,
   MistralVibeAgentDriver,
+  A0LiteAgentDriver,
   CustomAcpDriver,
   PiDriver,
   OpenAICompatDriver,
