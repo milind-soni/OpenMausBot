@@ -617,6 +617,7 @@ describe("PiDriver turns (fake CLI)", () => {
         system: "Standing rules.\n\nMemory: likes quiet hours.", systemStable: "Standing rules.", systemVolatile: "Memory: likes quiet hours.",
       });
       await recorder.until((e) => e.type === "turn.completed" && e.turnId === turnId);
+      await recorder.until((e) => e.type === "session.commands" && e.turnId === turnId);
       expect(recorder.events.filter((e) => e.type === "session.commands")).toHaveLength(2);
 
       // A prestarted replacement reporting no commands still clears stale host entries when sessionCommandsStored is true.
@@ -631,6 +632,7 @@ describe("PiDriver turns (fake CLI)", () => {
       expect(await instance.adapter.prestart?.start(baseTurn)).toBe(true);
       const cleared = await instance.adapter.sendTurn({ ...baseTurn, sessionCommandsStored: true });
       await recorder.until((e) => e.type === "turn.completed" && e.turnId === cleared.turnId);
+      await recorder.until((e) => e.type === "session.commands");
       expect(recorder.events.filter((e) => e.type === "session.commands")).toMatchObject([{ threadId: prestartedThread, commands: [] }]);
     });
   });
