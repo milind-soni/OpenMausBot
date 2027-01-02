@@ -468,9 +468,11 @@ describe("Bitwarden through its command line tool", () => {
     const pendingRefresh = vault.freshForFill();
     await listStarted;
     saved = null;
-    vault.clear();
+    await vault.disconnect();
+    const beforeRelease = fake.calls.length;
     releasePaused!();
     await pendingRefresh;
+    expect(fake.calls.slice(beforeRelease).some(call => /^(login|unlock) /.test(call))).toBe(false);
     expect(vault.items()).toEqual([]);
   });
 
@@ -724,9 +726,9 @@ describe("Bitwarden through its command line tool", () => {
     let now = 1_000_000;
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
     let expireFirstStatus = true;
-    let pauseAutoSync = false;
-    let onAutoSync: (() => void) | null = null;
-    let releaseAutoSync: (() => void) | null = null;
+    let pauseAutoList = false;
+    let onAutoList: (() => void) | null = null;
+    let releaseAutoList: (() => void) | null = null;
     const vault = new BitwardenLogins({
       credentials: () => CREDENTIALS,
       now: () => now,
@@ -735,10 +737,12 @@ describe("Bitwarden through its command line tool", () => {
           expireFirstStatus = false;
           fake.expire();
         }
-        if (pauseAutoSync && args[0] === "sync" && !args.includes("--force")) {
-          pauseAutoSync = false;
-          onAutoSync?.();
-          await new Promise<void>((resolve) => { releaseAutoSync = resolve; });
+        if (pauseAutoList && args[0] === "list") {
+          const listed = await fake.run(args, env);
+          pauseAutoList = false;
+          onAutoList?.();
+          await new Promise<void>((resolve) => { releaseAutoList = resolve; });
+          return listed;
         }
         return fake.run(args, env);
       },
@@ -749,12 +753,14 @@ describe("Bitwarden through its command line tool", () => {
 
     fake.calls.length = 0;
     now += 6_000;
-    const autoStarted = new Promise<void>((resolve) => { onAutoSync = resolve; });
-    pauseAutoSync = true;
+    const autoStarted = new Promise<void>((resolve) => { onAutoList = resolve; });
+    pauseAutoList = true;
     const autoRefresh = vault.freshForFill();
     await autoStarted;
     const manualRefresh = vault.refresh();
-    releaseAutoSync!();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(fake.calls).not.toContain("sync --force [session]");
+    releaseAutoList!();
     await Promise.all([autoRefresh, manualRefresh]);
     expect(fake.calls.indexOf("list items [session]")).toBeGreaterThanOrEqual(0);
     expect(fake.calls.indexOf("list items [session]")).toBeLessThan(fake.calls.indexOf("sync --force [session]"));

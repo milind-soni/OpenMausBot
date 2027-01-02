@@ -437,8 +437,10 @@ export class BitwardenLogins implements VaultProvider {
 
   /** One call with the session, unlocking again once if the session ended. */
   private async call(credentials: BitwardenCredentials, args: string[]): Promise<string> {
+    const generation = this.generation;
     for (let attempt = 0; ; attempt++) {
       const key = this.session?.credentials === credentialKey(credentials) ? this.session.key : await this.unlock(credentials);
+      if (generation !== this.generation) throw new BitwardenProblem(UNREADABLE, "unavailable");
       const result = await this.run(args, { BW_SESSION: key });
       // `bw` under BW_NOINTERACTION can exit 0 with empty stdout when the session relocked.
       const emptyRelock = result.code === 0 && !result.timedOut && !result.stdout.trim() && (args[0] === "list" || args[0] === "get");
@@ -447,6 +449,7 @@ export class BitwardenLogins implements VaultProvider {
         ? new BitwardenProblem(LOCKED, "unreadable", { relock: true })
         : bitwardenProblem(result, hostOf(credentials.serverUrl));
       if (!problem.relock || attempt > 0) throw problem;
+      if (generation !== this.generation) throw new BitwardenProblem(UNREADABLE, "unavailable");
       this.session = null;
     }
   }
