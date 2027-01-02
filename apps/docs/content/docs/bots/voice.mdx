@@ -9,7 +9,21 @@ You can speak to your bots instead of typing, hear them answer, and show them wh
 
 Click the microphone in the message box, or press <Keys>⌘ D</Keys>, and talk. Your words appear as text. Click it again to stop, then send.
 
-This works in the desktop app. A Mac asks once for the microphone and for speech recognition. Linux has no speech recognition of its own, so it needs a Fish Audio or ElevenLabs key.
+On a Mac, allow microphone access and speech recognition when asked. On Linux, add a Fish Audio or ElevenLabs key, or a DeepSeek key if you use DeepSeek for voice.
+
+Windows can send your dictation to a cloud service when you save a voice key. With **Hear me with ElevenLabs** on and your own ElevenLabs key saved, ElevenLabs Scribe transcribes your recordings even if you select DeepSeek for voice. With the switch off, DeepSeek transcribes recordings if selected. For other voice providers with the switch off, the app uses Fish Audio if you saved its key, then ElevenLabs if you saved your own ElevenLabs key.
+
+To use the Windows speech recognizer, leave **Hear me with ElevenLabs** off, choose a voice provider other than DeepSeek and leave both the Fish Audio and personal ElevenLabs keys unset.
+
+### Choose the language you speak
+
+The built-in macOS recognizer tries your Mac’s preferred languages in order. If you speak French but use your Mac in English, you can choose French for desktop dictation with ElevenLabs Scribe. This sends your recordings to ElevenLabs, even if you have a local voice model installed.
+
+1. Open **Settings** → **AI** → **Other services** → **Voice and calls**.
+2. Save your own ElevenLabs key. The **Hear me with ElevenLabs** switch only appears with your own key.
+3. Turn on **Hear me with ElevenLabs** and choose **French** under **Language you speak**.
+
+Choose **Detect automatically** to let Scribe identify the language. This setting only affects Scribe. It leaves the app language and the Mac’s speech recognition preferences unchanged.
 
 ## Hear an answer
 
@@ -82,7 +96,7 @@ Gemini, ElevenLabs, Fish Audio, Azure, and a ChatGPT sign-in through Codex can c
 </Accordion>
 <Accordion title="Keep your voice on this computer">
 
-On a Mac with Apple silicon, install a voice model in **Settings** → **Voice**. Every microphone in the app then turns speech into text without your voice leaving the Mac.
+On a Mac with Apple silicon, install and select a voice model in **Settings** → **Voice**. For local dictation, leave **Hear me with ElevenLabs** off and choose a voice provider other than DeepSeek. Both services transcribe recordings remotely when selected.
 
 </Accordion>
 <Accordion title="Hear every answer, or get more time to think">

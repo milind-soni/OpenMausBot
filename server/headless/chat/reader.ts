@@ -20,15 +20,25 @@ export class Reader {
   }
 
   /** The rows that show, with the ones of `at` among them. The same rows have to be the same array. */
-  show(rows: readonly Line[], height: number, at?: { from: number; to: number }): readonly Line[] {
-    if (rows !== this.rows) this.seen = 0;
+  show(rows: readonly Line[], height: number, at?: { from: number; to: number }, reflow: "restart" | "keep" = "restart"): readonly Line[] {
+    if (rows !== this.rows) {
+      if (reflow === "restart") this.top = 0;
+      this.seen = 0;
+    }
     this.rows = rows;
     this.height = Math.max(1, height);
     if (at) this.top = Math.min(at.from, Math.max(this.top, at.to - this.height));
     this.scroll(0);
-    if (this.top <= this.seen) this.seen = Math.max(this.seen, this.top + this.height);
-    this.whole ||= this.seen >= rows.length;
     return rows.slice(this.top, this.top + this.height);
+  }
+
+  get completes(): boolean {
+    return this.whole || (this.top <= this.seen && this.top + this.height >= this.rows.length);
+  }
+
+  markRead(): void {
+    this.whole = this.completes;
+    if (this.top <= this.seen) this.seen = Math.max(this.seen, this.top + this.height);
   }
 
   /** How many rows there are before and after the ones that show. */

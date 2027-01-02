@@ -53,10 +53,17 @@ export function pairingBlock(input: {
   }
   const scanInvite = input.phone === "android" && Boolean(input.inviteUrl);
   const appRefuses = !scanInvite && !phoneAppAcceptsLink(input.link);
+  if (input.phone === "ios" && appRefuses) {
+    lines.push(`The MausBot app can't connect to ${new URL(input.link).host}. It needs HTTPS, a home Wi-Fi address or a .ts.net name.`,
+      "A browser scan would pair the browser and use up this code.",
+      `Run ${input.command("pair --phone")} with --public-url set to a supported address that reaches this server.`, ...admin);
+    return lines.join("\n");
+  }
   lines.push(`Link           ${input.link}`, ...admin);
   lines.push("");
   lines.push("  Desktop app   ＋ → Connect to another computer, paste the link");
-  lines.push(scanInvite ? "  Phone         scan this with the MausBot app" : appRefuses ? "  Phone         scan with your camera to open it in the browser" : "  Phone         scan with your camera or the MausBot app");
+  if (scanInvite || input.phone === "ios") lines.push("  Phone         scan this with the MausBot app");
+  else lines.push(appRefuses ? "  Phone         scan with your camera to open it in the browser" : "  Phone         scan with your camera or the MausBot app");
   lines.push("");
   lines.push(qrToString(scanInvite ? input.inviteUrl! : input.link));
   if (appRefuses) {

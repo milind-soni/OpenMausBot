@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addHeldSecretScrubber, addHeldWordScrubber, HELD_SECRET_MASK } from "../../shared/redact.ts";
-import type { RuntimeEvent } from "../contracts.ts";
-import { createSubagentMessages } from "../host/subagent-messages.ts";
-import type { Message } from "../store.ts";
+import { agy16, type AgyUpdate, CHILD_A, CHILD_B, CHILD_C, expectSubagentOutcomes, isFixtureChildCall } from "../testing/antigravity-subagents.ts";
 import type { AcpTurnObserverEvent } from "./acp/turn-observer.ts";
 import {
   antigravityChildToolSessionId,
@@ -17,8 +15,6 @@ import {
 } from "./antigravity-subagents.ts";
 
 const ROOT_SESSION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-const CHILD_A = "11111111-2222-4333-8444-555555555555";
-const CHILD_B = "22222222-3333-4444-8555-666666666666";
 const GRANDCHILD = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
 
 describe("antigravity forwarded child call matching", () => {
@@ -211,6 +207,135 @@ describe("antigravity subagent and swarm classification", () => {
         content: deepContent,
       }, meta),
     ).not.toThrow();
+  });
+});
+
+function trackAgyTurn() {
+  const events: AcpTurnObserverEvent[] = [];
+  const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
+  const send = (...frames: AgyUpdate[]) => {
+    for (const rawParams of frames) {
+      const { update } = rawParams;
+      const parent = observer.onUpdate!(update, { sessionId: ROOT_SESSION, rawParams });
+      if (isFixtureChildCall(update.toolCallId)) expect(parent, update.toolCallId).toBeNull();
+      else expect(parent).toMatchObject({ toolCallId: update.toolCallId });
+    }
+  };
+  function settle(expected: Record<string, "done" | "failed">, stopReason: "cancelled" | "error" | null = null) {
+    const outcome = { ok: stopReason !== "error", stopReason };
+    observer.onSettle!(outcome);
+    return expectSubagentOutcomes([...events, { type: "turn.completed", ...outcome }], expected);
+  }
+  return { events, send, settle };
+}
+
+describe("agy 1.5.19 subagent envelopes", () => {
+  const wrapped = (text: string) => ({ type: "content", content: { type: "text", text } });
+
+  it.each(["Running start_subagent", "Run start_subagent?"])("binds an interleaved batch from %s by conversation_ids", (title) => {
+    const { events, send, settle } = trackAgyTurn();
+    send(
+      { update: {
+        sessionUpdate: "tool_call", toolCallId: "batch", title, kind: "other", status: "in_progress",
+        rawInput: { Subagents: [
+          { Role: "Reader", Prompt: "Read the source", TypeName: "research" },
+          { Role: "Tester", Prompt: "Run tests", TypeName: "verify" },
+        ] },
+      } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "batch", status: "completed", rawOutput: { conversation_ids: [CHILD_A, CHILD_B] } } },
+      { update: { sessionUpdate: "tool_call", toolCallId: `${CHILD_B}:test`, title: "Test", status: "in_progress" } },
+      { update: { sessionUpdate: "tool_call", toolCallId: `${CHILD_A}:read`, title: "Read", status: "in_progress" } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: `${CHILD_B}:test`, status: "completed" } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: `${CHILD_A}:read`, status: "completed" } },
+    );
+    expect(events.filter((event) => event.type === "subagent.completed")).toHaveLength(0);
+    expect(settle({ "batch#1": "done", "batch#2": "done" })).toMatchObject([
+      { agentId: "batch#1", description: "Reader", subagentType: "research", entries: [{ itemId: "read", name: "Read", ok: true }] },
+      { agentId: "batch#2", description: "Tester", subagentType: "verify", entries: [{ itemId: "test", name: "Test", ok: true }] },
+    ]);
+  });
+
+  it("binds labeled conversation IDs and streams text from wrapped content without rawOutput", () => {
+    const { events, send, settle } = trackAgyTurn();
+    for (const role of ["alpha", "beta"]) {
+      send({ update: {
+        sessionUpdate: "tool_call", toolCallId: role, title: "Running start_subagent", status: "in_progress",
+        rawInput: { Subagents: [{ Role: role, Prompt: "Check the files", TypeName: "research" }] },
+      } });
+    }
+    send(
+      { update: { sessionUpdate: "tool_call_content_chunk", toolCallId: `${CHILD_B}:scan`, content: wrapped("scanning beta") } },
+      { update: { sessionUpdate: "tool_call_content_chunk", toolCallId: `${CHILD_A}:scan`, content: wrapped("scanning alpha") } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "alpha", status: "completed", content: [wrapped(`conversation_id: ${CHILD_A}`)] } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "beta", status: "completed", content: [wrapped(`conversation_id: ${CHILD_B}`)] } },
+    );
+    expect(events.filter((event) => event.type === "subagent.updated")).toMatchObject([
+      { agentId: "alpha", liveText: "scanning alpha" },
+      { agentId: "beta", liveText: "scanning beta" },
+    ]);
+    settle({ alpha: "done", beta: "done" });
+  });
+
+  it("binds workers by name from JSON content and settles only the killed worker early", () => {
+    const { events, send, settle } = trackAgyTurn();
+    const workers = [
+      { name: "worker-3", conversation_id: CHILD_C },
+      { name: "worker-1", conversation_id: CHILD_A },
+      { name: "worker-2", conversation_id: CHILD_B },
+    ];
+    send(
+      { update: {
+        sessionUpdate: "tool_call", toolCallId: "add", title: "Running swarm", status: "in_progress",
+        rawInput: { action: "add", name: "worker", n: 3, brief: "Inspect the changes" },
+      } },
+      { update: { sessionUpdate: "tool_call_update", toolCallId: "add", status: "completed", content: [wrapped(JSON.stringify({ workers }))] } },
+      { update: { sessionUpdate: "tool_call", toolCallId: `${CHILD_C}:check`, title: "Check", status: "completed" } },
+      { update: { sessionUpdate: "tool_call", toolCallId: "kill", title: "Running swarm", status: "completed", rawInput: { action: "kill", name: "worker-2" } } },
+      { update: { sessionUpdate: "tool_call", toolCallId: `${CHILD_B}:late`, title: "Late", status: "completed" } },
+    );
+    expect(events.filter((event) => event.type === "subagent.completed")).toMatchObject([{ agentId: "add#2", status: "done" }]);
+    expect(settle({ "add#1": "done", "add#2": "done", "add#3": "done" })).toMatchObject([
+      { description: "@worker-1", entries: [] },
+      { description: "@worker-2", entries: [] },
+      { description: "@worker-3", entries: [{ itemId: "check", ok: true }] },
+    ]);
+  });
+});
+
+describe("agy 1.6.x subagent envelopes", () => {
+  it.each([null, "cancelled", "error"] as const)("routes three early children and preserves prior completions on settle (%s)", (stopReason) => {
+    const { events, send, settle } = trackAgyTurn();
+    send(...agy16.pending);
+    expect(events).toEqual([]);
+    send(...agy16.inputs, ...agy16.children);
+    expect(events).toMatchObject([
+      { type: "subagent.started", agentId: "invoke-a", description: "Alpha", model: "flash", subagentType: "research" },
+      { type: "subagent.started", agentId: "invoke-b", description: "Beta", model: "pro", subagentType: "research" },
+      { type: "subagent.started", agentId: "invoke-c", description: "Gamma", model: "flash", subagentType: "research" },
+    ]);
+    send({ update: {
+      sessionUpdate: "tool_call_update", toolCallId: "invoke-b", status: "failed",
+      rawOutput: { conversationId: CHILD_B, error: "Worker stopped" },
+    } });
+    expect(events.at(-1)).toMatchObject({ type: "subagent.completed", agentId: "invoke-b", status: "failed" });
+    send(agy16.bindings[2]!, agy16.bindings[0]!);
+    expect(events.filter((event) => event.type === "subagent.updated")).toMatchObject([
+      { agentId: "invoke-b", entries: [{ itemId: "read-Beta" }] },
+      { agentId: "invoke-c", entries: [{ itemId: "read-Gamma" }] },
+      { agentId: "invoke-a", entries: [{ itemId: "read-Alpha" }] },
+    ]);
+    send(
+      { _meta: { antigravity: { swarm: { tool: "swarm", action: "add" } } },
+        update: { sessionUpdate: "tool_call", toolCallId: "workers", status: "completed", rawInput: { name: "review", n: 2, brief: "Review" } } },
+      { _meta: { antigravity: { swarm: { tool: "swarm", action: "kill" } } },
+        update: { sessionUpdate: "tool_call", toolCallId: "stop", status: "completed", rawInput: { name: "review-1" } } },
+    );
+    expect(events.filter((event) => event.type === "subagent.completed")).toMatchObject([
+      { agentId: "invoke-b", status: "failed" },
+      { agentId: "workers#1", status: "done" },
+    ]);
+    const survivor = stopReason === null ? "done" : "failed";
+    settle({ "invoke-a": survivor, "invoke-b": "failed", "invoke-c": survivor, "workers#1": "done", "workers#2": survivor }, stopReason);
   });
 });
 
@@ -450,36 +575,8 @@ describe("createAntigravitySubagentTracker", () => {
   });
 
   it("integrates with createSubagentMessages so done records survive turn.completed with merged entries", () => {
-    const messages: Message[] = [];
-    let seq = 0;
-    const store = {
-      messagesFor: () => messages,
-      appendMessage: (_threadId: string, msg: Omit<Message, "id" | "at">) => {
-        const next = { ...msg, id: `m-${++seq}`, at: Date.now() } as Message;
-        messages.push(next);
-        return next;
-      },
-      patchMessage: (_threadId: string, id: string, patch: Partial<Message>): Message | null => {
-        const index = messages.findIndex((m) => m.id === id);
-        if (index < 0) return null;
-        const updated = { ...messages[index]!, ...patch };
-        messages[index] = updated;
-        return updated;
-      },
-    };
-    const subagentMessages = createSubagentMessages(store);
-    const emit = (payload: AcpTurnObserverEvent | { type: "turn.completed"; ok: boolean; stopReason: string | null; cost: null }) => {
-      subagentMessages.onEvent({
-        eventId: `e-${++seq}`,
-        provider: "antigravityAgent",
-        threadId: "t-1",
-        turnId: "turn-1",
-        createdAt: new Date().toISOString(),
-        ...payload,
-      } as RuntimeEvent);
-    };
-
-    const observer = createAntigravitySubagentTracker((event) => emit(event), () => ROOT_SESSION);
+    const events: AcpTurnObserverEvent[] = [];
+    const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
     const meta = { sessionId: ROOT_SESSION };
     observer.onUpdate!({
       sessionUpdate: "tool_call",
@@ -509,10 +606,9 @@ describe("createAntigravitySubagentTracker", () => {
     }, meta);
 
     observer.onSettle!({ ok: true, stopReason: null });
-    emit({ type: "turn.completed", ok: true, stopReason: null, cost: null });
-
-    expect(messages).toHaveLength(1);
-    expect(messages[0]?.subagent).toMatchObject({
+    const records = expectSubagentOutcomes([...events, { type: "turn.completed", ok: true, stopReason: null }], { "swarm-1": "done" });
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
       agentId: "swarm-1",
       parentItemId: "swarm-1",
       description: "@alpha",
@@ -1673,7 +1769,6 @@ describe("createAntigravitySubagentTracker", () => {
   });
 
   it("flushes unambiguous pending queues on sibling failure, waits when multiple queues remain for one agent, and falls back on settle", () => {
-    const CHILD_C = "33333333-4444-4555-8666-777777777777";
     const events: AcpTurnObserverEvent[] = [];
     const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
     const meta = { sessionId: ROOT_SESSION };
@@ -1728,7 +1823,6 @@ describe("createAntigravitySubagentTracker", () => {
   });
 
   it("caps pending forwarded updates by byte budget, suppresses post-drop suffix chunks, and releases bytes on flush and settle", () => {
-    const CHILD_C = "33333333-4444-4555-8666-777777777777";
     const events: AcpTurnObserverEvent[] = [];
     const observer = createAntigravitySubagentTracker((event) => events.push(event), () => ROOT_SESSION);
     const meta = { sessionId: ROOT_SESSION };
