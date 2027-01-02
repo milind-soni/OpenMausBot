@@ -723,20 +723,32 @@ describe("Bitwarden through its command line tool", () => {
     expect(fake.calls.some(call => call.startsWith("sync"))).toBe(false);
   });
 
-  it("does not retry an expired unlock after the account is cleared", async () => {
+  it("does not reconfigure, log in or unlock after disconnect during post-unlock status", async () => {
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
-    const vault: BitwardenLogins = new BitwardenLogins({
+    let started!: () => void;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { started = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    const commands: string[] = [];
+    const vault = new BitwardenLogins({
       credentials: () => CREDENTIALS,
       run: async (args, env) => {
+        commands.push(args[0]!);
         if (args[0] === "status" && env?.BW_SESSION) {
-          vault.clear();
-          fake.expire();
+          started();
+          await resume;
         }
         return fake.run(args, env);
       },
     });
-    await expect(vault.refresh(CREDENTIALS)).rejects.toThrow();
-    expect(fake.calls.filter(call => call.startsWith("unlock "))).toHaveLength(1);
+    const connecting = vault.refresh(CREDENTIALS);
+    await pending;
+    const boundary = commands.length;
+    await vault.disconnect();
+    release();
+    await expect(connecting).rejects.toThrow();
+    expect(commands.slice(boundary).filter(command => ["config", "login", "unlock"].includes(command))).toEqual([]);
+    expect(commands.filter(command => command === "unlock")).toHaveLength(1);
   });
 
   it("retries unlock once when post-unlock status briefly reports locked on connect, and keeps manual Refresh forced even during an automatic refresh", async () => {
