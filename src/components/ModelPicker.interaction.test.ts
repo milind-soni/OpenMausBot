@@ -126,6 +126,42 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
+describe("Advanced picker engine visibility", () => {
+  const grok: InstanceInfo = {
+    instanceId: "grokBuild", driverKind: "grokBuild", displayName: "Grok Build",
+    snapshot: { state: "available", authenticated: false },
+    models: { default: "grok-5", options: [{ id: "grok-5", label: "Grok 5" }] },
+    authentication: { method: "device-code", signOut: true },
+  };
+
+  it("omits a signed-out provider with no usable models from the host rail", () => {
+    fixture.instances = [codex, grok];
+    const opened = open(bot("codex", "gpt-5.6"));
+    expect(rail(opened)!.props.instances).toEqual([codex]);
+    expect(menu(opened.html)).not.toContain("Grok Build");
+  });
+
+  it("keeps the selected provider reachable for sign-in", () => {
+    fixture.instances = [codex, grok];
+    expect(rail(open(bot("grokBuild", "grok-5")))!.props.instances).toContainEqual(grok);
+  });
+
+  it("keeps a signed-out provider with a local model", () => {
+    fixture.instances = [codex, { ...grok, models: { default: qwen.id, options: [qwen] } }];
+    expect(menu(open(bot("codex", "gpt-5.6")).html)).toContain("Grok Build");
+  });
+
+  it("keeps setup reachable on a paired desktop", () => {
+    fixture.instances = [codex, grok];
+    window.ogb = { remoteClient: { active: true } } as NonNullable<Window["ogb"]>;
+    try {
+      expect(menu(open(bot("codex", "gpt-5.6")).html)).toContain("Grok Build");
+    } finally {
+      delete window.ogb;
+    }
+  });
+});
+
 describe("ModelPicker with a signed-out or missing Claude", () => {
   it("keeps an empty ChatGPT plan catalog on the cloud rail so sign-in is reachable", () => {
     const plan: InstanceInfo = { ...codex, instanceId: "chatgpt", displayName: "ChatGPT plan", snapshot: { state: "available", authenticated: false, chatgptPlan: true }, models: { default: "", options: [] }, authentication: { method: "browser-pkce" }, install: { signInCommand: "codex login" } };

@@ -21,17 +21,27 @@ export function configuredModelInstances(instances: readonly InstanceInfo[], sel
         || (isGlmInstance(instance) && instance.snapshot.authenticated === true))));
 }
 
-/** The Simple picker's list on a host-side client: the configured engines minus a signed-out one `used` does not name.
- * A signed-out engine with local models, a custom endpoint or a managed one stays: those still run or explain
- * themselves. */
+/** A paired client has no provider settings. Simple mode also opens the full rail for explicit setup. */
+export function pickerLists(
+  instances: readonly InstanceInfo[], selected: string | undefined, used: ReadonlySet<string>,
+  advanced: boolean, remote: boolean,
+) {
+  const visible = remote ? configuredModelInstances(instances, selected) : pickerModelInstances(instances, selected, used, advanced);
+  const rail = advanced || remote ? visible : configuredModelInstances(instances, selected);
+  return { pickerInstances: rail, simpleInstances: visible };
+}
+
+/** Advanced also exposes grouped account switchers and explains blocked sign-ins. */
 export function pickerModelInstances(
   instances: readonly InstanceInfo[],
   selectedInstanceId: string | undefined,
   used: ReadonlySet<string>,
+  advanced = false,
 ): InstanceInfo[] {
   return configuredModelInstances(instances, selectedInstanceId).filter((instance) =>
     keptWithoutCustomModels(instance, selectedInstanceId, used)
-      || instance.models.options.some((option) => option.custom));
+      || instance.models.options.some((option) => option.custom)
+      || (advanced && (signInFamily(instance) || instance.snapshot.paidPlanRequired || instance.snapshot.authenticationUnavailableReason)));
 }
 
 function keptWithoutCustomModels(instance: InstanceInfo, selectedInstanceId: string | undefined, used: ReadonlySet<string>): boolean {

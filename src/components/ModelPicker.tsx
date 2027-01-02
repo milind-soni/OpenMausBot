@@ -8,7 +8,7 @@ import { offeredEffortLevels, type EffortLevel } from "../../shared/wire";
 import { filterCustomModels, partitionCustomModels } from "@/lib/custom-models";
 import { favoritesFirst, splitFavorites, suggestedWithFavorites, useFavoriteModels } from "@/lib/favorite-models";
 import { pickerModelGroups, useHiddenModels } from "@/lib/hidden-models";
-import { configuredModelInstances, engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerModelInstances, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
+import { engineDisplayName, hidesSignInForOwn, isClaudeAccount, isCustomOnly, isGlmInstance, modelsAwaitEngine, pickerLists, SIGN_IN_FAMILY_LABEL, signInFamily, usedInstanceIds, warnedInstanceIds } from "@/lib/engine-rail";
 import { modelName, simpleModelMenu, variantSuffix, type ModelOption } from "@/lib/simple-model-menu";
 import { modelSelectionForPick, takesTypedModels, withTypedModels } from "@/lib/model-choices";
 export { modelSelectionForPick } from "@/lib/model-choices";
@@ -294,9 +294,7 @@ export function ModelPicker({
   const instances = withTypedModels(state.instances, selection, query);
   const active = instances.find((instance) => instance.instanceId === selection.instanceId);
   const remote = window.ogb?.remoteClient?.active === true;
-  const pickerInstances = configuredModelInstances(instances, selection.instanceId);
-  // A paired client leaves provider settings on the host, so here the picker must keep every signed-out provider reachable.
-  const simpleInstances = remote ? pickerInstances : pickerModelInstances(instances, selection.instanceId, usedInstances);
+  const { pickerInstances, simpleInstances } = pickerLists(instances, selection.instanceId, usedInstances, advanced, remote);
   const hiddenSignedOut = pickerInstances.length - simpleInstances.length;
   const hiddenSignInForOwn = remote ? new Set<string>() : new Set(simpleInstances
     .filter((instance) => hidesSignInForOwn(instance, selection.instanceId, usedInstances))
