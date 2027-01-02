@@ -1,14 +1,15 @@
 // A routine's run that tried to hand work to a bot it may not reach. coordinate_bots refuses while the turn runs, and the
 // model may say anything after, so the run keeps who it was refused and ends saying so plainly, instead of "completed":
-// nothing arrived. The person who wrote the routine reads it in their inbox, whoever else the bot's failures reach.
-import { namesTeammate, refusalReason, unreachableTeammate, type RosterMember } from "../peer-roster.ts";
+// an unconfirmed follow-up may have arrived. The person who wrote the routine reads it in their inbox, whoever else the bot's failures reach.
+import type { PeerDeliveryReceipt } from "../peer-delivery.ts";
+import { refusalReason, unreachableTeammate, type RosterMember } from "../peer-roster.ts";
 import { serverLine } from "../server-lines.ts";
 import type { RoutineRunStatus } from "../../shared/routines.ts";
 import type { Delivery } from "./person-inbox.ts";
 
 /** The run that made a call, as it was before the call went out: a call can outlive it. */
 type Run = { id: string; routineId: string; botId: string };
-type Refused = { target: RosterMember; from: RosterMember };
+type Refused = { target: RosterMember; from: RosterMember; uncertain?: boolean };
 /** Who each run was refused by, per run and per bot: another run's late answer is never this run's. */
 type Refusals = Map<string, Map<string, Refused>>;
 /** The statuses a run still to finish has: the repo's own set of unfinished rows (routine-run-history.ts, routine-due.ts).
@@ -53,7 +54,7 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
 
   return {
     /** A coordinate_bots call came back: shows each bot it could not reach, and for a run remembers them, forgetting one it has reached since. */
-    settled(threadId: string, from: RosterMember, named: readonly string[], status: number, run: Run | undefined): void {
+    settled(threadId: string, from: RosterMember, named: readonly string[], status: number, run: Run | undefined, receipts: readonly Pick<PeerDeliveryReceipt, "botId" | "outcome">[] = []): void {
       if (status >= 400 && deps.showRefused) {
         for (const raw of named) {
           const target = unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true);
@@ -68,10 +69,19 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
       // id and conversation and can, so it does. The run that made this call keeps its own either way.
       for (const id of byRun.keys()) if (id !== run.id && !canSpeak(deps.statusOf(id))) byRun.delete(id);
       const mine = byRun.get(run.id) ?? new Map<string, Refused>();
-      for (const raw of named) {
-        const target = status >= 400 ? unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true) : null;
-        if (target) mine.set(target.id, { target, from });
-        if (status < 400) for (const [id, was] of mine) if (namesTeammate(was.target, raw)) mine.delete(id);
+      if (status >= 400) {
+        for (const raw of named) {
+          const target = unreachableTeammate(deps.bots(), from, raw, (bot) => deps.hides?.(from, bot) === true);
+          if (target) mine.set(target.id, { target, from, uncertain: mine.get(target.id)?.uncertain ?? false });
+        }
+      } else {
+        for (const receipt of receipts) {
+          if (receipt.outcome === "queued" || receipt.outcome === "injected") mine.delete(receipt.botId);
+          else if (receipt.outcome === "indeterminate") {
+            const previous = mine.get(receipt.botId);
+            if (previous) previous.uncertain = true;
+          }
+        }
       }
       if (mine.size) byRun.set(run.id, mine);
       else byRun.delete(run.id);
@@ -90,7 +100,12 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
         else refused.delete(threadId);
       }
       if (!seen.length) return null;
-      const said = words(threadId, seen);
+      const blocked = seen.filter((entry) => !entry.uncertain);
+      const uncertain = seen.filter((entry) => entry.uncertain);
+      const said = [
+        blocked.length && words(threadId, blocked),
+        uncertain.length && serverLine(deps.language(threadId), "server.runs.handoffUnconfirmed", { target: uncertain.map(({ target }) => target.name).join(", ") }),
+      ].filter(Boolean).join("\n");
       const writer = run && deps.writerOf(run.routineId);
       const asked = run ? deps.askedPerson(run.botId, threadId) : null, inboxedAnyway = writer === asked && !deps.theirOwn(threadId, asked!);
       if (run && writer && !inboxedAnyway && toldWriter.get(run.routineId) !== said) {
@@ -98,7 +113,10 @@ export function createRefusedHandoffs(deps: RefusedHandoffDeps) {
         const from = seen[0]!.from;
         deps.inbox().deliver(writer, {
           kind: "notice", from: { name: from.name, botId: from.id }, origin: { botId: run.botId, threadId }, notify: "routine-failed",
-          title: serverLine(deps.language(threadId), "server.runs.handoffRefusedTitle", { bot: from.name }), text: said, quiet: writer === asked,
+          title: uncertain.length
+            ? serverLine(deps.language(threadId), "server.notify.routineFailed", { who: from.name })
+            : serverLine(deps.language(threadId), "server.runs.handoffRefusedTitle", { bot: from.name }),
+          text: said, quiet: writer === asked,
         });
       }
       return said;

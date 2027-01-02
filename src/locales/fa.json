@@ -338,6 +338,7 @@
   "server.runs.didNotFinish": "این اجرا تمام نشد.",
   "server.runs.didNotFinishWhy": "این اجرا تمام نشد: {detail}",
   "server.runs.partlyDoneWhy": "این اجرا تا حدی انجام شد: {detail}",
+  "server.runs.handoffUnconfirmed": "تحویل پیام به {target} تأیید نشده است. پیش از ارسال پیام دیگر، کار اصلی را بررسی کنید.",
   "server.runs.handoffApart": "{bot} نتوانست این را به {target} بسپارد، چون با افراد مختلف به اشتراک گذاشته شده‌اند. چیزی ارسال نشد.",
   "server.runs.handoffRefusedTitle": "روتین {bot} نتوانست کارش را تحویل دهد",
   "server.runs.lentComputerUnconfirmed": "\"{name}\" نمی‌تواند از {device} شما استفاده کند چون تأیید نشده که مال شماست: آخرین بار خارج از چت‌های خودتان تغییر کرده یا ساخته شده. آن را باز کنید و ذخیره کنید تا دوباره مال شما شود.",

@@ -675,3 +675,27 @@ describe("two requesters of the same picked hand-off", () => {
     }
   }, hostTimeout(120_000));
 });
+
+it("dispatches fresh work to another teammate when one has reached its turn limit", async () => {
+  const chief = await newBot("Batch chief");
+  const first = await newBot("First worker");
+  const second = await newBot("Second worker");
+  const token = await mint(chief, (await profile(chief)).threadId);
+  const send = (botIds: string[], message: string) => api("POST", "/api/internal/coordinate-bots", {
+    botIds, message, thread: "new", reply: "none",
+  }, token);
+  for (let i = 0; i < 5; i++) {
+    expect((await send([first], `Check item ${i}`)).status).toBe(200);
+  }
+  const batch = await send([first, second], "Check the final item");
+  expect(batch.status).toBe(200);
+  expect(batch.body.receipts).toMatchObject([
+    { botId: first, outcome: "failed" },
+    { botId: second, outcome: "queued" },
+  ]);
+  expect(await task(second, batch.body.receipts[1].threadId)).toBeDefined();
+  const start = (toBotId: string) => api("POST", "/api/internal/threads", { toBotId, title: "Next", message: "Check another item" }, token);
+  expect((await start(first)).status).toBe(429);
+  expect((await start(second)).status).toBe(200);
+  expect((await send([first], "One too many")).status).toBe(429);
+}, 60_000);

@@ -335,6 +335,7 @@
   "server.runs.didNotFinish": "Deze uitvoering is niet voltooid.",
   "server.runs.didNotFinishWhy": "Deze uitvoering is niet voltooid: {detail}",
   "server.runs.partlyDoneWhy": "Deze uitvoering is gedeeltelijk voltooid: {detail}",
+  "server.runs.handoffUnconfirmed": "Het is onzeker of {target} het bericht heeft ontvangen. Controleer de oorspronkelijke opdracht voordat je nog een bericht stuurt.",
   "server.runs.handoffApart": "{bot} kon dit niet overdragen aan {target}, omdat ze met verschillende mensen worden gedeeld. Er is niets verstuurd.",
   "server.runs.handoffWalled": "{bot} kon dit niet overdragen aan {target}, omdat de teamregels dat niet toestaan. Er is niets verstuurd.",
   "server.runs.handoffRefusedTitle": "De routine van {bot} kon het werk niet overdragen",

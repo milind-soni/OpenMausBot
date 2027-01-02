@@ -117,6 +117,7 @@
   "server.runs.didNotFinish": "Cette exécution ne s'est pas terminée.",
   "server.runs.didNotFinishWhy": "Cette exécution ne s'est pas terminée : {detail}",
   "server.runs.partlyDoneWhy": "Cette exécution n'a été faite qu'en partie : {detail}",
+  "server.runs.handoffUnconfirmed": "La remise du message à {target} reste incertaine. Vérifiez la mission initiale avant d’envoyer un autre message.",
   "server.runs.handoffApart": "{bot} n'a pas pu transmettre ceci à {target}, car ils sont partagés avec des personnes différentes. Rien n'a été envoyé.",
   "server.runs.handoffRefusedTitle": "La routine de {bot} n'a pas pu transmettre son travail",
   "server.runs.recovered": "Rétabli : {name} s'est bien terminé à {time}",

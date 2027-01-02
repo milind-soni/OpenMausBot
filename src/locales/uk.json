@@ -116,6 +116,7 @@
   "server.runs.didNotFinish": "Цей запуск не завершився.",
   "server.runs.didNotFinishWhy": "Цей запуск не завершився: {detail}",
   "server.runs.partlyDoneWhy": "Цей запуск виконано частково: {detail}",
+  "server.runs.handoffUnconfirmed": "Доставку повідомлення для {target} не підтверджено. Перевірте початкове завдання, перш ніж надсилати ще одне повідомлення.",
   "server.runs.handoffApart": "{bot} не зміг передати це {target}: вони доступні різним людям. Нічого не надіслано.",
   "server.runs.handoffRefusedTitle": "Розклад {bot} не зміг передати роботу",
   "server.runs.recovered": "Знову все гаразд: рутина «{name}» успішно завершилася о {time}",

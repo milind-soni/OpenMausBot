@@ -254,6 +254,7 @@
   "server.runs.didNotFinish": "รอบการทำงานนี้ไม่เสร็จสิ้น",
   "server.runs.didNotFinishWhy": "รอบการทำงานนี้ไม่เสร็จสิ้น: {detail}",
   "server.runs.partlyDoneWhy": "รอบการทำงานนี้เสร็จไปบางส่วน: {detail}",
+  "server.runs.handoffUnconfirmed": "ยังยืนยันไม่ได้ว่า {target} ได้รับข้อความแล้ว โปรดตรวจสอบงานเดิมก่อนส่งข้อความอีกครั้ง",
   "server.runs.handoffApart": "{bot} ส่งต่องานนี้ให้ {target} ไม่ได้ เพราะทั้งคู่แชร์กับคนละคน ไม่มีการส่งต่อ",
   "server.runs.handoffRefusedTitle": "routine ของ {bot} ส่งต่องานไม่ได้",
   "server.runs.lentComputerUnconfirmed": "\"{name}\" ใช้ {device} ของคุณไม่ได้ เพราะยังยืนยันไม่ได้ว่าเป็นของคุณ มีการแก้ไขหรือสร้างอุปกรณ์นี้ครั้งล่าสุดนอกแชตของคุณ เปิดอุปกรณ์แล้วบันทึกเพื่อยืนยันว่าเป็นของคุณอีกครั้ง",

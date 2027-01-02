@@ -773,6 +773,7 @@
   "server.runs.didNotFinish": "This run didn't finish.",
   "server.runs.didNotFinishWhy": "This run didn't finish: {detail}",
   "server.runs.partlyDoneWhy": "This run was partly done: {detail}",
+  "server.runs.handoffUnconfirmed": "Delivery to {target} is uncertain. Check the original assignment before sending another message.",
   "server.runs.handoffApart": "{bot} couldn't hand this to {target}, because they're shared with different people. Nothing was sent.",
   "server.runs.handoffWalled": "{bot} couldn't hand this to {target}, because the team's rules don't allow it. Nothing was sent.",
   "server.runs.handoffRefusedTitle": "{bot}'s routine couldn't hand off its work",

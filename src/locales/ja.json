@@ -239,6 +239,7 @@
   "server.runs.didNotFinish": "この実行は完了しませんでした。",
   "server.runs.didNotFinishWhy": "この実行は完了しませんでした：{detail}",
   "server.runs.partlyDoneWhy": "この実行は一部だけ完了しました：{detail}",
+  "server.runs.handoffUnconfirmed": "{target} に届いたか確認できません。次のメッセージを送る前に、元の依頼を確認してください。",
   "server.runs.handoffApart": "{bot} はこれを {target} に引き継げませんでした。共有先の人が異なるためです。何も送信されていません。",
   "server.runs.handoffRefusedTitle": "{bot} のルーティンは作業を引き継げませんでした",
   "server.runs.lentComputerUnconfirmed": "「{name}」はあなたのものとして確認されていないため、{device} を使えません。最後の変更または作成が、あなた自身のチャット以外で行われました。開いて保存すると、再びあなたのものになります。",

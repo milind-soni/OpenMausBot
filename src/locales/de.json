@@ -118,6 +118,7 @@
   "server.runs.didNotFinish": "Diese Ausführung wurde nicht beendet.",
   "server.runs.didNotFinishWhy": "Diese Ausführung wurde nicht beendet: {detail}",
   "server.runs.partlyDoneWhy": "Diese Ausführung wurde teilweise erledigt: {detail}",
+  "server.runs.handoffUnconfirmed": "Die Zustellung an {target} ist ungewiss. Prüfe den ursprünglichen Auftrag, bevor du eine weitere Nachricht sendest.",
   "server.runs.handoffApart": "{bot} konnte das nicht an {target} übergeben, weil sie mit unterschiedlichen Personen geteilt sind. Es wurde nichts gesendet.",
   "server.runs.handoffWalled": "{bot} konnte das nicht an {target} übergeben, weil die Regeln des Teams es nicht erlauben. Nichts wurde gesendet.",
   "server.runs.handoffRefusedTitle": "Die Routine von {bot} konnte ihre Arbeit nicht übergeben",

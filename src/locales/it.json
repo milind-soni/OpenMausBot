@@ -274,6 +274,7 @@
   "server.runs.didNotFinish": "Questa esecuzione non è andata a termine.",
   "server.runs.didNotFinishWhy": "Questa esecuzione non è andata a termine: {detail}",
   "server.runs.partlyDoneWhy": "Questa esecuzione è stata completata in parte: {detail}",
+  "server.runs.handoffUnconfirmed": "La consegna a {target} non è confermata. Controlla l’incarico originale prima di inviare un altro messaggio.",
   "server.runs.handoffApart": "{bot} non è riuscito a passare questa attività a {target}, perché sono condivisi con persone diverse. Non è stato inviato nulla.",
   "server.runs.handoffRefusedTitle": "La routine di {bot} non è riuscita a passare il lavoro",
   "server.runs.lentComputerUnconfirmed": "«{name}» non può usare il tuo {device} perché non è confermato come tuo: è stato modificato o creato l'ultima volta fuori dalle tue chat. Aprilo e salvalo per renderlo di nuovo tuo.",

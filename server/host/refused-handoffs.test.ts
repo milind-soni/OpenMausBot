@@ -48,7 +48,7 @@ describe("a routine's refused hand-off", () => {
   it("forgets a refusal once the same bot was reached after all", () => {
     const { refused } = fixture();
     refused.settled("t", rooms, ["Bookkeeping"], 403, r1);
-    refused.settled("t", rooms, ["books"], 202, r1);
+    refused.settled("t", rooms, ["books"], 202, r1, [{ botId: "books", outcome: "injected" }]);
     expect(refused.take("t")).toBeNull();
   });
 
@@ -154,7 +154,7 @@ describe("a routine's refused hand-off", () => {
     const { refused, lines, now } = fixture({ writer: "p_olive", asked: "p_mara" });
     now(r1);
     refused.settled("t", rooms, ["Bookkeeping"], 403, r1);
-    refused.settled("t", rooms, ["books"], 202, r2);
+    refused.settled("t", rooms, ["books"], 202, r2, [{ botId: "books", outcome: "injected" }]);
     expect(refused.take("t"), "another run reaching Bookkeeping did not reach it for this one").toBe(SAID);
     expect(lines.map((line) => line.to)).toEqual(["p_olive"]);
   });
@@ -196,4 +196,32 @@ describe("a refused hand-off in any conversation", () => {
     refused.settled("room-thread", rooms, ["Ledger"], 202, undefined);
     expect(shown).toEqual([["room-thread", "rooms", "books"]]);
   });
+});
+
+it("clears only confirmed recipients after a mixed retry", () => {
+  const { refused } = fixture();
+  refused.settled("t", rooms, ["Bookkeeping", "Ledger"], 403, r1);
+  refused.settled("t", rooms, ["Bookkeeping", "Ledger"], 200, r1, [
+    { botId: "books", outcome: "failed" },
+    { botId: "ledger", outcome: "queued" },
+  ]);
+  expect(refused.take("t")).toBe(SAID);
+});
+
+it("reports an unconfirmed follow-up separately from a teammate still blocked", () => {
+  const { refused, lines } = fixture({ writer: "p_mara" });
+  refused.settled("t", rooms, ["Bookkeeping", "Ledger"], 403, r1);
+  refused.settled("t", rooms, ["Bookkeeping"], 200, r1, [{ botId: "books", outcome: "indeterminate" }]);
+  const report = refused.take("t");
+  expect(report).toBe(SAID.replace("Bookkeeping", "Ledger") + "\nDelivery to Bookkeeping is uncertain. Check the original assignment before sending another message.");
+  expect(lines[0]!.delivery).toMatchObject({ title: "Rooms's routine failed", text: report });
+});
+
+it("clears an uncertain follow-up after confirmed delivery", () => {
+  const { refused } = fixture();
+  refused.settled("t", rooms, ["Bookkeeping"], 403, r1);
+  for (const outcome of ["indeterminate", "injected"] as const) {
+    refused.settled("t", rooms, ["Bookkeeping"], 200, r1, [{ botId: "books", outcome }]);
+  }
+  expect(refused.take("t")).toBeNull();
 });

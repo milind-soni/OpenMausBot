@@ -169,6 +169,7 @@
   "server.runs.didNotFinish": "Этот запуск не завершился.",
   "server.runs.didNotFinishWhy": "Этот запуск не завершился: {detail}",
   "server.runs.partlyDoneWhy": "Этот запуск выполнен частично: {detail}",
+  "server.runs.handoffUnconfirmed": "Доставка сообщения для {target} не подтверждена. Проверьте исходное задание перед отправкой следующего сообщения.",
   "server.runs.handoffApart": "{bot} не смог передать это {target}: они доступны разным людям. Ничего не отправлено.",
   "server.runs.handoffRefusedTitle": "Расписание {bot} не смогло передать работу",
   "server.runs.recovered": "Снова в порядке: процедура «{name}» успешно завершилась в {time}",

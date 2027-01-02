@@ -150,6 +150,7 @@
   "server.runs.didNotFinish": "Lượt chạy này chưa hoàn tất.",
   "server.runs.didNotFinishWhy": "Lượt chạy này chưa hoàn tất: {detail}",
   "server.runs.partlyDoneWhy": "Lần chạy này chỉ xong một phần: {detail}",
+  "server.runs.handoffUnconfirmed": "Chưa xác nhận được tin nhắn đã đến {target}. Hãy kiểm tra nhiệm vụ ban đầu trước khi gửi tin nhắn khác.",
   "server.runs.handoffApart": "{bot} không thể chuyển việc này cho {target} vì chúng được chia sẻ với những người khác nhau. Chưa có gì được gửi.",
   "server.runs.handoffRefusedTitle": "Quy trình của {bot} không thể chuyển việc",
   "server.runs.recovered": "Đã ổn trở lại: {name} đã chạy xong bình thường lúc {time}",
