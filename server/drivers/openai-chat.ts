@@ -28,6 +28,7 @@ import { TextCallHoldback, textToolCalls } from "./chat-text-tool-calls.ts";
 import { createModelRoutes, isOpenAIAddress, ModelRouteRefused, noRouteLeft, readResponsesStream, responsesRequest, routeRefusal, selectedReasoningEffort, type ModelRoute, type ResponseItem } from "./openai-responses.ts";
 import { appendNative } from "./native.ts";
 import { classifyError, computeBackoff, interruptibleDelay, NO_TRY_IN_TIME, providerRetryDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
+import { freeMinuteLeft, isOpenRouterOrigin } from "./openrouter-free.ts";
 import { plainFailure } from "./engine-errors.ts"; import { retiredModelFailure } from "./model-not-found.ts";
 import { noticeFailure } from "../chat-notices.ts";
 import { toolFailureMessage } from "./tool-failure.ts";
@@ -251,7 +252,7 @@ export function createOpenAIChatRuntime<Config>(options: RuntimeOptions<Config>)
         if (messages.some((entry) => entry.reasoning_content !== undefined) && rejectsReasoningReplay(status, body)) {
           return new UnsupportedReasoningReplayError(message);
         }
-        return new ChatHttpError(status, message, body, response.ok ? undefined : providerRetryDelay(status, response.headers));
+        return new ChatHttpError(status, message, body, response.ok ? undefined : providerRetryDelay(status, response.headers) ?? (isOpenRouterOrigin(options.apiUrl) ? freeMinuteLeft(status, response.headers) : undefined));
       };
       if (!response.ok) throw failure(response.status, await readBoundedText(response, ERROR_BODY_LIMIT_BYTES));
       noteKeyAccepted(options.apiUrl, options.apiKey);

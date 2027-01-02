@@ -1296,6 +1296,19 @@ describe("createOpenAIChatRuntime transient retries", () => {
   }, 20_000);
 
   it.each([
+    ["OpenRouter", "https://openrouter.ai/api/v1", {}, 40],
+    ["OpenRouter with a Retry-After", "https://openrouter.ai/api/v1", { "retry-after-ms": "15" }, 15],
+    ["another service", "https://api.example.com/v1", {}, 0],
+  ])("waits for the reset time that %s names only where its meaning is known", async (_name, url, asked, delayMs) => {
+    const sent = Date.parse("2031-05-04T10:00:20Z");
+    let requests = 0;
+    const events = await runRetryTurn(() => ++requests > 1 ? answer() : new Response(JSON.stringify({ error: { message: "Rate limit exceeded: free-models-per-min. ", code: 429 } }),
+      { status: 429, headers: { date: new Date(sent).toUTCString(), "x-ratelimit-reset": String(sent + 40), ...asked } }), url);
+    expect(events.find((event) => event.type === "turn.retrying")).toMatchObject({ attempt: 1, delayMs });
+    expect(events.at(-1)).toMatchObject({ type: "turn.completed", ok: true });
+  }, 20_000);
+
+  it.each([
     [429, "retry after 400 seconds", "rate_limited"],
     [503, "request 401 could not be completed", "server_error"],
   ])("retries HTTP %i when its body contains a terminal-looking number", async (status, message, reason) => {

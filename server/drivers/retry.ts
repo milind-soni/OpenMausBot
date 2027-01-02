@@ -274,7 +274,7 @@ export function computeBackoff(attempt: number, random: () => number = Math.rand
   return Math.round(base - jitter + random() * jitter * 2);
 }
 
-/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds the waiting for one model request, and so for each step of a turn, to two minutes. */
+/** The longest single wait a provider's Retry-After is followed for. With RETRY_MAX_ATTEMPTS it bounds the Retry-After waits of one model request, and so of each step of a turn, to two minutes. */
 export const RETRY_AFTER_MAX_MS = 60_000;
 
 /** A 429 that no try of this request can get past: it names a wait longer than all of them together, as a limit per day
