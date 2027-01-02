@@ -78,6 +78,8 @@ requires_openai_auth=false
 [mcp_servers.mutating]
 command=${JSON.stringify(process.execPath)}
 args=[${JSON.stringify(mcp)}]
+[projects.${JSON.stringify(cwd)}]
+trust_level="trusted"
 `);
   instance = await CodexDriver.create({ instanceId: "readonly-fixture", displayName: "Read-only fixture", enabled: true,
     config: { cli: process.env.PROBE_CODEX ?? "codex" }, environment: { HOME: home, USERPROFILE: home, CODEX_HOME: home } });
@@ -113,6 +115,20 @@ args=[${JSON.stringify(mcp)}]
     results.push({ name, readSucceeded: true, writeBlocked: name !== "normal", mcpMutationCalled: existsSync(marker), paidInference: false });
     console.log(JSON.stringify(results.at(-1)));
     await flushNativeLogs();
+  }
+  mkdirSync(join(cwd, ".codex"));
+  writeFileSync(join(cwd, ".codex", "config.toml"), `[mcp_servers.project_only]\ncommand=${JSON.stringify(process.execPath)}\nargs=[${JSON.stringify(mcp)}]\nenabled=true\n`);
+  for (const resumed of [false, true]) {
+    const before = captures.length;
+    const { turnId } = await instance.adapter.sendTurn({ threadId: "project-layer", text: "Must not be submitted.", cwd,
+      model: "fixture::gpt-5.6-luna", approvalMode: "full", readOnlyFollowup: true,
+      ...(resumed ? { resumeCursor: cursor } : {}) });
+    const done = await recorder.until(event => event.type === "turn.completed" && event.turnId === turnId, 60000);
+    assert.equal(done.ok, false);
+    assert.equal(captures.length, before);
+    assert(recorder.events.some(event => event.turnId === turnId && event.type === "runtime.error" && event.message.includes("every effective MCP server")));
+    results.push({ name: "project-layer", resumed, promptBlocked: true, paidInference: false });
+    console.log(JSON.stringify(results.at(-1)));
   }
 } finally {
   writeFileSync(join(root, "results.json"), JSON.stringify(results, null, 2));

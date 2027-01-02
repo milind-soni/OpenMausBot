@@ -153,9 +153,13 @@ export function customApprovalParams(raw: unknown): CodexApprovalParams {
     : fallback;
 }
 
-export function followupApprovalParams(boxed: boolean): CodexApprovalParams {
+export function followupApprovalParams(config: unknown, boxed: boolean): CodexApprovalParams {
   if (boxed) {
     throw new Error("Codex read-only follow-ups are not supported inside the seccomp bot box. No prompt was sent.");
+  }
+  const servers = plainRecord(plainRecord(config)?.mcp_servers);
+  if (!servers || Object.values(servers).some(server => plainRecord(server)?.enabled !== false)) {
+    throw new Error("Codex could not disable every effective MCP server for this read-only follow-up. No prompt was sent.");
   }
   return customApprovalParams({ sandbox_mode: "read-only", approval_policy: "never" });
 }

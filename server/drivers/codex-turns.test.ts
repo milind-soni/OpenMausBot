@@ -1002,6 +1002,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   );
 
   it.each([false, true])("keeps a full-access bot's followup read-only (resumed=%s)", async resumed => {
+    vi.stubEnv("FAKE_CODEX_MCP_OVERRIDES", "1");
     const home = join(fx.scratch, ".codex"); mkdirSync(home);
     writeFileSync(join(home, "config.toml"), '[mcp_servers.mutating]\ncommand = "do-not-run"\n');
     await fx.create({ mode: "resume", environment: { CODEX_HOME: home } });
@@ -1035,6 +1036,7 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
   });
 
   it.each(["execCommandApproval", "item/permissions/requestApproval", "mcpServer/elicitation/request"])("declines %s without opening a followup approval card", async method => {
+    vi.stubEnv("FAKE_CODEX_MCP_OVERRIDES", "1");
     const dump = process.env.FAKE_CODEX_DUMP = join(fx.scratch, "followup-denied.json");
     process.env.FAKE_CODEX_APPROVAL_REQUEST = JSON.stringify({ method, params: { command: "write", permissions: { network: { enabled: true } }, _meta: { codex_approval_kind: "mcp_tool_call" } } });
     await fx.create({ mode: "approval" });
@@ -1042,6 +1044,19 @@ process.stdout.write(JSON.stringify({jsonrpc:'2.0',id:m.id,result})+'\\n');});`)
     await fx.recorder.until(event => event.type === "turn.completed");
     expect(fx.recorder.events.some(event => event.type === "request.opened")).toBe(false);
     expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual(method === "execCommandApproval" ? { decision: "denied" } : method.startsWith("mcp") ? { action: "decline" } : { permissions: {}, scope: "turn" });
+  });
+
+  it.each([false, true])("rejects an enabled project-layer MCP server before a read-only prompt (resumed=%s)", async resumed => {
+    const callLog = join(fx.scratch, "project-calls.jsonl");
+    await fx.create({ environment: { FAKE_CODEX_CALL_LOG: callLog,
+      FAKE_CODEX_MCP_CONFIG: JSON.stringify({ project_only: { enabled: true, command: "do-not-run" } }) } });
+    await fx.instance.adapter.sendTurn({ threadId: "project-followup", text: "read", readOnlyFollowup: true,
+      ...(resumed ? { resumeCursor: "codex-thread-1" } : {}) });
+    expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: false });
+    await fx.instance.dispose();
+    const calls = readFileSync(callLog, "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(calls.some(call => ["thread/start", "thread/resume", "turn/start"].includes(call.method))).toBe(false);
+    expect(fx.recorder.events.some(event => event.type === "runtime.error" && event.message.includes("every effective MCP server"))).toBe(true);
   });
 
   it.each([false, true])("preserves the complete resolved sandbox (resumed=%s)", async (resumed) => {

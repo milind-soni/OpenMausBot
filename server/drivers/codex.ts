@@ -1196,7 +1196,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (reused && reused.carried.legacySkills !== legacySkills) return relaunch("", "Codex skills changed", "rpc_error", true);
         const promptSplit = stableInstructions !== null;
         // Omitting these on a resumed thread would keep the previous named mode.
-        let approvalParams: CodexApprovalParams = turn.readOnlyFollowup ? followupApprovalParams(codexInSeccompBox())
+        let approvalParams: CodexApprovalParams = turn.readOnlyFollowup ? followupApprovalParams(effectiveConfig, codexInSeccompBox())
           : approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
         // Validate effectiveConfig upfront so invalid native rules fail before thread creation/reuse.
