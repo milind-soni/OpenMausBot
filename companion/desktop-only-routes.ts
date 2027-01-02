@@ -28,6 +28,7 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/customers": "Self-hosted SDK customer administration",
   "/api/customers/test/:": "Self-hosted SDK customer diagnostics",
   "/api/usage/caps/customers": "Self-hosted SDK customer budget administration",
+  "/api/integration-tokens/*": "Integration token administration stays on the host",
   "/api/sidebar-sections/empty": "Empty section creation is currently desktop-only",
   // Not on the phone yet
   "/api/groups/:/meetings/:/blockers": NOT_YET,

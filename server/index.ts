@@ -490,7 +490,7 @@ import { connectorAccessDecision, describeConnectorScopes } from "../shared/conn
 import { bindThreadLogCapProvider, exitPastStuckLogs, threadLogCapOrDefault } from "./thread-log-rotation.ts";
 import { prepareHostTurnResult, settleDirectRoot } from "./host/direct-settlement.ts";
 import { routineResultCheck } from "./host/result-check.ts";
-import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { cookieKeptFromOtherPorts, ownAddressMatcher } from "./platform/app-admin.ts"; import { pairCommand } from "./cli-invocation.ts"; import { createCustomersRoutes } from "./routes/customers.ts"; import { tenantsUsedHere } from "./license-tenants.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts";
+import { createTunnelRequestHandler, doorBaseUrl, startWebhookIngress } from "./webhook-ingress.ts"; import { createBotApiHost } from "./bot-api-host.ts"; import { cookieKeptFromOtherPorts, ownAddressMatcher } from "./platform/app-admin.ts"; import { pairCommand } from "./cli-invocation.ts"; import { createCustomersRoutes } from "./routes/customers.ts"; import { tenantsUsedHere } from "./license-tenants.ts"; import { BotApiManager } from "./bot-api.ts"; import { BOT_API_PARTS, BOT_API_REFUSAL, BOT_API_TOOLS, botApiRouteRefused } from "./bot-api-fence.ts"; import { createIntegrationTokenHost } from "./integration-token-host.ts";
 import { addressFor } from "./webhook-address.ts";
 import { assertModelVariantSupported, memberTurnSelection } from "./member-turn.ts";
 import { WebhookManager } from "./webhooks.ts"; import { createQueueHost } from "./automation-queue-host.ts"; import { codeDeliveryRefused, eventRouter } from "./routine-events.ts";
@@ -9153,7 +9153,7 @@ const { webhookIngress, webhookIngressStatus } = await startWebhookIngress(webho
   claimRequest: claimWebhookRequest, door: automationQueues.door,
 });
 webhookBase = doorBaseUrl(webhookIngress, process.env[SERVES_TUNNEL_ENV] === "1");
-ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)), maker: teamOwners.personOf }), createTriggerRecipeRoutes({ store, webhooks, appTriggers, mayEdit: (auth, botId) => levelOf(auth, botId) === "edit", maker: teamOwners.personOf, webhookBase: () => webhookBase ?? webhookIngressStatus().baseUrl }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates }));
+ROUTES.push(createTeamFilesRoutes({ files: teamFilesHost.files, actor: (auth) => auth.kind === "session" && auth.session.email ? { person: personKey(auth.session), admin: auth.scopes.includes("admin") } : null, personName: (person) => teamHost.personName(person), botName: (botId) => store.bot(botId)?.name })); ROUTES.push(createWebhookRoutes({ webhooks, ingress: webhookIngressStatus, visible: (auth) => visibleTo(viewerFor(auth)), maker: teamOwners.personOf }), createTriggerRecipeRoutes({ store, webhooks, appTriggers, mayEdit: (auth, botId) => levelOf(auth, botId) === "edit", maker: teamOwners.personOf, webhookBase: () => webhookBase ?? webhookIngressStatus().baseUrl }), botApi.routes, createRemoteTeammateRoutes({ teammates: remoteTeammates })); const integrationApi = createIntegrationTokenHost({ store }); ROUTES.push(integrationApi.routes);
 
 const RUNTIME_KEEP_MS = 30 * 24 * 60 * 60_000;
 let runtimePrunedAt = 0;
@@ -12298,7 +12298,7 @@ const handleRequest = async (req: IncomingMessage, res: ServerResponse) => {
     // Two public routes come first; everything else needs the loopback owner or a paired session with the right scope.
     if (await pairExtensionRoute({ sessions, cookieName: SESSION_COOKIE, extensionOrigins: () => EXTENSION_ORIGINS, refusal: () => (HOSTED_WORKSPACE ? "Sign in through the workspace portal." : null), serverName: () => phoneServerName(),
       publicName: () => phoneServerName(false) || "this server" }, req, res, url)) return;
-    if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && (moveFreeze.screen(path) ? (res.writeHead(302, { location: moveFreeze.screen(path)!, "cache-control": "no-store" }).end(), true) : serveStatic(res, path, STATIC_DIR, req))) return;
+    if (await integrationApi.handle(req, res, url)) return; if (method === "GET" && !path.startsWith("/api/") && !path.startsWith("/.well-known/") && (moveFreeze.screen(path) ? (res.writeHead(302, { location: moveFreeze.screen(path)!, "cache-control": "no-store" }).end(), true) : serveStatic(res, path, STATIC_DIR, req))) return;
     if (method === "GET" && path === "/.well-known/openmausbot/environment") {
       // Its answer depends on who asks (a stranger gets no host name or OS: environmentDescriptor `signedIn`), so no cache keeps one for another.
       res.setHeader("cache-control", "private, no-store"); res.setHeader("vary", "Cookie, Authorization");
@@ -14245,7 +14245,7 @@ const gracefulShutdown = createGracefulShutdown({ drain: drainOnStopEnabled() ? 
       memoryUpkeep.stop(); lendingMemory?.close();
       cacheKeepWarm.dispose(); warmSummaries.dispose();
       skillReview.stop();
-      webhookIngress?.server.close(); webhookIngress?.socketServer?.close(); botApi.close();
+      webhookIngress?.server.close(); webhookIngress?.socketServer?.close(); botApi.close(); integrationApi.close();
       tunnelListener?.close(); void tailnetShare.close(); void lanShare.close(); phoneRelay?.stop(); stopCloudHomeConnectedApps();
     },
     () => phoneScreen.closeAll(),
