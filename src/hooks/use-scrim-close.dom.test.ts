@@ -19,6 +19,7 @@ const { EventEditor } = await import("@/components/RoutineCalendarPage");
 const { WebhookEditor } = await import("@/components/WebhookTrigger");
 const { NewAutomation } = await import("@/components/automations/NewAutomation");
 const { Sheet } = await import("@/components/team/Sheet");
+const { api } = await import("@/state/store");
 const { DepartmentDefaultsDialog } = await import("@/components/DepartmentDefaultsDialog");
 const { GrokMoveDialog } = await import("@/components/GrokMoveDialog");
 
@@ -36,6 +37,7 @@ let host: HTMLDivElement, root: Root;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   onClose.mockReset();
+  vi.mocked(api).mockReset().mockResolvedValue({});
   host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
 });
@@ -74,6 +76,28 @@ describe("a press beside a dialog people write in", () => {
     const closer = [...dialog().querySelectorAll("button")].find((button) => /^(Close|Cancel)$/.test(button.getAttribute("aria-label") ?? button.textContent ?? ""))!;
     await act(async () => closer.click());
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps the focus in a dialog that is saving, so Escape works again if the save fails", async () => {
+    let fail = (_error: Error) => {};
+    vi.mocked(api).mockImplementation(() => new Promise((_done, reject) => { fail = reject; }));
+    await draw(createElement(DepartmentDefaultsDialog, { section: "Sales", onClose }));
+    await act(async () => [...dialog().querySelectorAll("button")].find((button) => button.textContent === "Save")!.click());
+    expect(await pressBeside()).toEqual({ focusStays: true });
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => fail(new Error("offline")));
+    await act(async () => { dialog().querySelector("textarea")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives the focus back to where it was after a press beside it", async () => {
+    const opener = document.body.appendChild(document.createElement("button"));
+    opener.focus();
+    await draw(createElement(DepartmentDefaultsDialog, { section: "Sales", onClose: () => root.render(null) }));
+    expect(dialog().contains(document.activeElement)).toBe(true);
+    await pressBeside();
+    expect(document.activeElement).toBe(opener);
+    opener.remove();
   });
 
   it("still closes after a search, and a sheet that saves as it goes", async () => {
