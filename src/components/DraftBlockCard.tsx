@@ -86,7 +86,7 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
             <button type="button" disabled={saving} onClick={() => show(block.text)} className={button}>{t("common.cancel")}</button>
           </>
         )}
-        {live && !changed && older && <button type="button" onClick={() => { show(older.text); setOlder(null); }} className={button}>{t("chat.unsavedVersion")}</button>}
+        {live && !changed && older && older.text !== block.text && <button type="button" onClick={() => { show(older.text); setOlder(null); }} className={button}>{t("chat.unsavedVersion")}</button>}
         <button type="button" onClick={copy} className={button}>
           {t(copied === "copied" ? "chat.draftBlock.copied" : copied === "failed" ? "chat.draftBlock.copyFailed" : "chat.draftBlock.copy")}
         </button>
