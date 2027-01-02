@@ -4,7 +4,7 @@ import { ChevronDown, Plus } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { backupNote, configuredModelInstances } from "@/lib/engine-rail";
-import { recoveryCapabilityProblem } from "../../../shared/recovery-compatibility";
+import { recoveryCapabilityProblem, recoveryUseForBot } from "../../../shared/recovery-compatibility";
 import { t } from "@/lib/i18n";
 import type { Typeahead } from "@/lib/menu-keys";
 import { pickerPlacement, type PickerPlacement } from "@/lib/picker-placement";
@@ -48,6 +48,7 @@ export function BackupChooser({ bot, current, exclude, onPick, main: choosesMain
   "data-panel-action"?: string;
 }) {
   const state = useStoreSelector((s) => ({ instances: s.instances }), sameFields), dispatch = useStoreDispatch(), { refreshInstances, refreshModels } = useStoreActions();
+  const backupUse = recoveryUseForBot(bot);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -129,7 +130,7 @@ export function BackupChooser({ bot, current, exclude, onPick, main: choosesMain
     });
     const main = state.instances.find((instance) => instance.instanceId === bot.modelSelection.instanceId);
     const groups = built.groups.map((group) => {
-      const note = choosesMain ? null : backupNote(main, group.instance);
+      const note = choosesMain ? null : backupNote(main, group.instance, backupUse);
       return note ? { ...group, note } : group;
     });
     return { ...built, groups, ...(current ? {} : { current: null }) };
@@ -204,7 +205,7 @@ export function BackupChooser({ bot, current, exclude, onPick, main: choosesMain
             onPick={(instance, model, variant) => {
               if (instance.policy) return;
               const main = state.instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
-              const problem = main && !choosesMain ? recoveryCapabilityProblem(main, instance) : null;
+              const problem = main && !choosesMain ? recoveryCapabilityProblem(main, instance, backupUse) : null;
               if (problem) {
                 dispatch({
                   type: "error",
@@ -236,6 +237,7 @@ export function BackupChooser({ bot, current, exclude, onPick, main: choosesMain
 /** The bot's backups as their list needs them; `others`: the models a new one, or the one at `except`, may not be. */
 export function useBackups(bot: Bot) {
   const instances = useStoreSelector((s) => s.instances);
+  const backupUse = recoveryUseForBot(bot);
   const chain = bot.fallback ?? [];
   const primary = instances.find((candidate) => candidate.instanceId === bot.modelSelection.instanceId);
   const others = (except: number | null) => new Set([bot.modelSelection, ...chain.filter((_, index) => index !== except)]
@@ -244,7 +246,7 @@ export function useBackups(bot: Bot) {
     const instance = instances.find((candidate) => candidate.instanceId === entry.instanceId);
     const option = instance?.models.options.find((candidate) => candidate.id === entry.model);
     const name = modelName(instance, entry.model);
-    return { instance, name, short: instance && option ? shortModelLabel(option.label, providerName(instance)) : name, problem: primary && instance ? recoveryCapabilityProblem(primary, instance) : null };
+    return { instance, name, short: instance && option ? shortModelLabel(option.label, providerName(instance)) : name, problem: primary && instance ? recoveryCapabilityProblem(primary, instance, backupUse) : null };
   };
   return { chain, others, describe };
 }

@@ -1,7 +1,11 @@
 import type { ProviderAdapter } from "./contracts.ts";
+import { approvalModeFor, isApprovalMode } from "../shared/approval-mode.ts";
+import { parseToolsOff } from "../shared/tool-groups.ts";
 import { sameModelSelection } from "../shared/thread-model.ts";
-import { recoveryCapabilityProblem, supportsWorkspaceFiles } from "../shared/recovery-compatibility.ts";
+import { recoveryCapabilityProblem, recoveryUseForBot, supportsWorkspaceFiles, type RecoveryBotLike, type RecoveryUse } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
+
+export { recoveryUseForBot };
 
 type Engine = { driverKind: string; capabilities: ProviderAdapter["capabilities"] };
 type Backup = ModelSelection;
@@ -32,8 +36,8 @@ export function withOfferedReasoning(backup: Backup, engine: (Parameters<typeof 
 /** An automatic switch must not strand the task without its tools or move its filesystem to another machine. A USB
  * phone is not one of those tools: only Codex and Pi drive one, Claude offers it on every desktop, and no Cloud has a
  * USB port, so counting it left a limited Claude bot with no backup but those two. */
-export function recoveryCapabilityError(from: Engine, to: Engine): string | undefined {
-  const problem = recoveryCapabilityProblem(from, to);
+export function recoveryCapabilityError(from: Engine, to: Engine, use?: RecoveryUse): string | undefined {
+  const problem = recoveryCapabilityProblem(from, to, use);
   if (problem === "workspace") {
     return supportsWorkspaceFiles(to.driverKind)
       ? "This AI can't keep a project folder (chat-only model), so a backup that works in files can't take over."
@@ -69,4 +73,20 @@ export function projectTurnBot<T extends { modelSelection: Backup }>(
     throw Object.assign(new Error("The thread’s model changed before recovery could start."), { status: 409 });
   }
   return bot;
+}
+
+export function fallbackRecoveryUse(body: Record<string, unknown>, existingBot: RecoveryBotLike | null | undefined, requestedComputer: string | null | undefined): RecoveryUse {
+  const approvalMode = isApprovalMode(body.approvalMode) ? body.approvalMode
+    : body.approvalMode === undefined && typeof body.autoApprove === "boolean" ? (body.autoApprove ? "auto" : "ask")
+      : approvalModeFor(existingBot ?? {});
+  return recoveryUseForBot({
+    approvalMode,
+    computer: requestedComputer,
+    browser: typeof body.browser === "boolean" ? body.browser : existingBot?.browser,
+    composio: typeof body.composio === "boolean" ? body.composio : existingBot?.composio,
+    toolsOff: body.toolsOff !== undefined
+      ? (parseToolsOff(body.toolsOff === null ? [] : body.toolsOff) ?? existingBot?.toolsOff)
+      : existingBot?.toolsOff,
+    toolScope: body.toolScope !== undefined ? (body.toolScope === null ? undefined : body.toolScope) : existingBot?.toolScope,
+  });
 }

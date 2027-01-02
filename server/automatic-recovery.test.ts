@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { projectTurnBot, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups } from "./automatic-recovery.ts";
+import { projectTurnBot, recoveryAttempts, recoveryCapabilityError, recoveryUseForBot, startupBackups, untriedBackups } from "./automatic-recovery.ts";
 import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 
 describe("automatic recovery capabilities", () => {
@@ -30,6 +30,24 @@ describe("automatic recovery capabilities", () => {
     const withFiles = { driverKind: "claudeAgent", capabilities: { sessionModelSwitch: "unsupported" as const } };
     expect(recoveryCapabilityError(chatOnly, withFiles)).toMatch(/This AI can't keep a project folder/);
     expect(recoveryCapabilityError(withFiles, chatOnly)).toMatch(/This backup can't continue work in the same project folder/);
+  });
+
+  it("lets Grok Build take over unless This computer is needed below Full access", () => {
+    const capabilities = { sessionModelSwitch: "unsupported" as const, agentsMcp: true, browserMcp: true, composioMcp: true, dataMcp: true, emailMcp: true, images: true };
+    const claude = { driverKind: "claudeAgent", capabilities: { ...capabilities, localComputerMcp: true } };
+    const grokBuild = { driverKind: "grokBuild", capabilities: { ...capabilities, localComputerMcp: "full-access" as const } };
+    expect(recoveryCapabilityError(claude, grokBuild, recoveryUseForBot({ approvalMode: "ask" }))).toBeUndefined();
+    expect(recoveryCapabilityError(claude, grokBuild, recoveryUseForBot({ approvalMode: "ask", computer: "local" }))).toMatch(/tools or attachments/);
+    expect(recoveryCapabilityError(claude, grokBuild, recoveryUseForBot({ approvalMode: "full", computer: "local" }))).toBeUndefined();
+    expect(recoveryCapabilityError(claude, grokBuild, { localComputer: true, approvalMode: "ask" })).toMatch(/tools or attachments/);
+  });
+
+  it("does not require tools the bot has switched off or left out of its selection", () => {
+    const claude = { driverKind: "claudeAgent", capabilities: { ...engine.capabilities, localComputerMcp: true, composioMcp: true } };
+    const noConnectedApps = { driverKind: "codex", capabilities: { ...engine.capabilities, localComputerMcp: true, composioMcp: false } };
+    expect(recoveryCapabilityError(claude, noConnectedApps)).toMatch(/tools or attachments/);
+    expect(recoveryCapabilityError(claude, noConnectedApps, recoveryUseForBot({ composio: false }))).toBeUndefined();
+    expect(recoveryCapabilityError(claude, noConnectedApps, recoveryUseForBot({ toolScope: { deny: ["mcp:composio:*"] } }))).toBeUndefined();
   });
 });
 

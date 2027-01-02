@@ -121,6 +121,25 @@ describe("a bot's backup models", () => {
     const markup = renderToStaticMarkup(createElement(FallbackChain, { bot: bot([{ instanceId: "codex", model: "gpt-old" }]), onChange: vi.fn() }));
     expect(markup).toMatch(/aria-label="Model for Codex"[^>]*>.*<option value="gpt-old" selected="">gpt-old<\/option>/);
   });
+
+  it("notes a Full-access-only backup only when This computer is needed below Full access", () => {
+    const saved = [...instances];
+    try {
+      instances.splice(0, instances.length,
+        { ...engine("primary", "Primary", ["p"]), driverKind: "claudeAgent", capabilities: { localComputerMcp: true } } as InstanceInfo,
+        { ...engine("grok-build", "Grok Build", ["grok-code"]), driverKind: "grokBuild", capabilities: { localComputerMcp: "full-access" } } as InstanceInfo);
+      const local = renderToStaticMarkup(createElement(FallbackChain, {
+        bot: { ...bot([]), approvalMode: "ask", computer: "local" } as Bot, onChange: vi.fn(),
+      }));
+      expect(local).toContain("Grok Build · Can&#x27;t take over automatically: it lacks this bot&#x27;s tools or attachments.");
+      const anywhere = renderToStaticMarkup(createElement(FallbackChain, {
+        bot: { ...bot([]), approvalMode: "ask" } as Bot, onChange: vi.fn(),
+      }));
+      expect(anywhere).toContain('<option value="grok-build">Grok Build</option>');
+    } finally {
+      instances.splice(0, instances.length, ...saved);
+    }
+  });
 });
 
 describe("a bot's image model", () => {

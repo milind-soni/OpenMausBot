@@ -14,7 +14,7 @@ import type { MemoryModelSelection } from "../../shared/memory-model.ts";
 import { parseToolsOff, TOOL_GROUPS } from "../../shared/tool-groups.ts";
 import { isMausColor, MAUS_COLOR_NAMES, type BotUpdateResponse, type WireBot, type WireGroup } from "../../shared/wire.ts"; import { checkedTaskRoutingTierPatch, mergeTaskRoutingTierPatch, sameTaskRoutingTier } from "../../shared/model-routing.ts";
 import { dropRemovedGrants, MAX_ALWAYS_ALLOW } from "../always-allow.ts";
-import { recoveryCapabilityError } from "../automatic-recovery.ts";
+import { fallbackRecoveryUse, recoveryCapabilityError } from "../automatic-recovery.ts";
 import { checkBrowserProfileChange, newlyChoosesOwnChrome, OWN_CHROME_REFUSAL, settleBrowserChange } from "../bot-browser-profile.ts";
 import { validateBotCwd } from "../bot-cwd.ts";
 import { parseBotProfilePatch } from "../bot-profile.ts";
@@ -303,7 +303,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
         const primarySelection = normalizedSelection ?? existingBot?.modelSelection;
         const primaryInstance = primarySelection ? registry.get(primarySelection.instanceId) : null;
-        const primaryEngine = primaryInstance ? { driverKind: primaryInstance.driverKind, capabilities: primaryInstance.adapter.capabilities } : null;
+        const primaryEngine = primaryInstance ? { driverKind: primaryInstance.driverKind, capabilities: primaryInstance.adapter.capabilities } : null, fallbackUse = fallbackRecoveryUse(body, existingBot, requestedComputer);
         const saved = new Set((existingBot?.fallback ?? []).map((entry) => `${entry.instanceId}\u0000${entry.model}`));
         const chain: ModelSelection[] = [];
         for (const entry of body.fallback as unknown[]) {
@@ -318,7 +318,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           // A backup that cannot use the bot's workspace or tools can never take over automatically. An entry saved
           // before this check stays editable, so a chain can still be repaired without deleting it first.
           if (primaryEngine && !saved.has(`${row.instanceId}\u0000${model}`)) {
-            const incompatible = recoveryCapabilityError(primaryEngine, { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities });
+            const incompatible = recoveryCapabilityError(primaryEngine, { driverKind: instance.driverKind, capabilities: instance.adapter.capabilities }, fallbackUse);
             if (incompatible) return json(res, 400, { error: incompatible });
           }
           if (row.effort === undefined && row.variant === undefined) {

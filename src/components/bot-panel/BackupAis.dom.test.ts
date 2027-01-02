@@ -35,17 +35,18 @@ const codex = engine("codex", "Codex", "codex", [["gpt-5.5", "GPT-5.5"], ["gpt-5
 const gemini = engine("gemini", "Gemini", "geminiAgent", [["gemini-3-pro", "Gemini 3 Pro"]]);
 const grok = engine("grok", "Grok", "grok", [["grok-5", "Grok 5"]]);
 
-const bot = (fallback?: Bot["fallback"]): Bot => ({
+const bot = (fallback?: Bot["fallback"], overrides: Partial<Bot> = {}): Bot => ({
   id: "scout", threadId: "thread-scout", name: "Scout", title: "", description: "", soul: "",
   notifications: true, color: "green", unread: false, messages: [],
   modelSelection: { instanceId: "claude", model: "claude-sonnet-5" },
   ...(fallback ? { fallback } : {}),
+  ...overrides,
 });
 
 let host: HTMLDivElement;
 let root: Root;
 const onChange = vi.fn();
-const render = (fallback?: Bot["fallback"]) => flushSync(() => root.render(createElement(BackupAis, { bot: bot(fallback), onChange })));
+const render = (fallback?: Bot["fallback"], overrides: Partial<Bot> = {}) => flushSync(() => root.render(createElement(BackupAis, { bot: bot(fallback, overrides), onChange })));
 const settle = async () => {
   for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 };
@@ -216,6 +217,46 @@ describe("a bot's backup AIs in Simple", () => {
       message: expect.stringMatching(/project folder/),
     }));
     expect(menu()).not.toBeNull();
+  });
+
+  it("accepts Grok Build unless the bot needs This computer below Full access", async () => {
+    const claudeLocal = { ...claude, capabilities: { localComputerMcp: true } } as InstanceInfo;
+    const grokBuild = {
+      ...engine("grok-build", "Grok Build", "grokBuild", [["grok-code", "Grok Code"]]),
+      capabilities: { localComputerMcp: "full-access" },
+    } as InstanceInfo;
+    fixture.instances.splice(0, fixture.instances.length, claudeLocal, grokBuild);
+
+    render(undefined, { approvalMode: "ask" });
+    click(host.querySelector("[data-panel-action=backup-add]"));
+    await settle();
+    click(modelRow("Grok Code"));
+    expect(onChange).toHaveBeenCalledWith([{ instanceId: "grok-build", model: "grok-code" }]);
+    expect(menu()).toBeNull();
+
+    onChange.mockReset();
+    fixture.dispatch.mockReset();
+    render(undefined, { approvalMode: "ask", computer: "local" });
+    click(host.querySelector("[data-panel-action=backup-add]"));
+    await settle();
+    click(modelRow("Grok Code"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(fixture.dispatch).toHaveBeenCalledWith(expect.objectContaining({
+      type: "error",
+      message: expect.stringMatching(/tools or attachments/),
+    }));
+    expect(menu()).not.toBeNull();
+  });
+
+  it("marks a saved Grok Build backup that cannot control This computer below Full access", () => {
+    const claudeLocal = { ...claude, capabilities: { localComputerMcp: true } } as InstanceInfo;
+    const grokBuild = {
+      ...engine("grok-build", "Grok Build", "grokBuild", [["grok-code", "Grok Code"]]),
+      capabilities: { localComputerMcp: "full-access" },
+    } as InstanceInfo;
+    fixture.instances.splice(0, fixture.instances.length, claudeLocal, grokBuild);
+    render([{ instanceId: "grok-build", model: "grok-code" }], { approvalMode: "ask", computer: "local" });
+    expect(host.querySelector("[data-backup-incompatible=tools]")).not.toBeNull();
   });
 
   it("closes its menu on Escape without letting the key close the panel", async () => {
