@@ -423,7 +423,7 @@ const TOOL_DEFINITIONS = [
   },
   {
     name: "propose_team_setup",
-    description: "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes." + APPLIES_AT_ONCE,
+    description: "Chief of Staff only: update/create bots (max 40, 8 new; ids from list_team_setup) and authorized teams (newTeams, renameTeams, deleteEmptyTeams, sectionOrder) as the person asked, in ONE plan. New teams need a specialist. Models set new-thread defaults; fallback sets max 5 backup AIs; mcpServers sets an existing bot's MCP servers; no other execution permission changes. mascotBody and mascotExpression set a built-in look when the person asked, including a look a teammate picked." + APPLIES_AT_ONCE,
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: {
@@ -450,6 +450,8 @@ const TOOL_DEFINITIONS = [
               }, required: ["instanceId", "model"] },
               fallback: { type: "array", maxItems: 5, description: "update: backup AIs (ids from list_team_setup); [] clears.", items: { type: "object", additionalProperties: false, properties: { instanceId: { type: "string" }, model: { type: "string" } }, required: ["instanceId", "model"] } },
               mcpServers: { type: "array", maxItems: MAX_MCP_SERVERS_TOTAL, items: { type: "string" }, description: "update: bot's MCP server names." },
+              mascotBody: { type: "string", description: "Built-in body id or name, only when the person asked." },
+              mascotExpression: { type: "string", description: "Built-in expression, only when the person asked." },
             } },
           }, required: ["action", "fields"],
         } },
