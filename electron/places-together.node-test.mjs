@@ -145,6 +145,26 @@ test("two bots with one id, one in each place, stay two: each list keeps its own
   assert.deepEqual(f.opened, ["cloud", "computer"]);
 });
 
+test("a bot of this computer, clicked on My Cloud's page, opens in a window of its own and that page stays; with no window to open, the window switches as before", async () => {
+  const windows = [];
+  let has = true;
+  const f = setup({ deps: { openChat: (botId, threadId) => { if (!has) return false; windows.push([botId, threadId]); return true; } } });
+  await f.together.refresh("computer");
+  assert.equal(f.together.open("cloud", "ghost"), false, "only a bot main listed itself opens");
+  assert.equal(f.together.open("cloud", "scout"), true);
+  await settle();
+  assert.deepEqual([windows, f.opened, f.timeouts.filter((timer) => !timer.cancelled).length], [[["scout", "t-scout"]], [], 0], "a window of its own: no switch, and no click waiting for a page");
+  has = false;
+  assert.equal(f.together.open("cloud", "scout"), true);
+  await settle();
+  assert.deepEqual(f.opened, ["computer"], "nothing to open a window: the window switches, as it did before");
+  await f.together.refresh("cloud");
+  has = true;
+  assert.equal(f.together.open("computer", "nova"), true);
+  await settle();
+  assert.deepEqual([windows.length, f.opened], [1, ["computer", "cloud"]], "a bot of My Cloud on this computer's page opens My Cloud's page as ever");
+});
+
 test("a click opens only a bot main listed, and lands once that place's page has loaded", async () => {
   const f = setup();
   await f.together.refresh("cloud");
