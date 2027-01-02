@@ -14066,7 +14066,7 @@
   "settings.features.appWatchFirst": "Acompanhar uma conta",
   "settings.features.appWatchEmpty": "Peça a um bot para acompanhar para você um app conectado, como o Gmail.",
   "settings.externalMemory.group": "Memória externa",
-  "settings.externalMemory.hindsight.line": "Memória de longo prazo para cada bot. Os bots consultam antes de responder e adicionam cada conversa a ela.",
+  "settings.externalMemory.hindsight.line": "Memória de longo prazo para cada bot. Os bots consultam antes de responder. Por padrão, só a conversa principal de cada bot é salva automaticamente.",
   "settings.externalMemory.hindsight.switch": "Usar a memória do Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Adicione sua chave do Hindsight abaixo para ativar.",
   "settings.externalMemory.hindsight.on": "Ativada para todos os bots.",
@@ -15255,7 +15255,7 @@
   "point.chip.area": "Uma área",
   "native.menu.pointAt": "Apontar para algo",
   "hindsightOffer.title": "Dê aos seus bots memória de longo prazo",
-  "hindsightOffer.body": "O Hindsight, nosso parceiro, lembra o que importa de cada conversa para que seus bots continuem de onde você parou.",
+  "hindsightOffer.body": "O Hindsight, nosso parceiro, lembra o que importa do chat principal de um bot para que seus bots continuem de onde você parou.",
   "hindsightOffer.setUp": "Configurar",
   "call.turns.answerOnScreen": "Escuta pausada. Responda na tela.",
   "call.turns.restartAfterAnswer": "Para ouvir de novo, desligue e inicie outra chamada.",
@@ -15355,5 +15355,7 @@
   "watch.card.sendFrom": "De qual endereço devo enviar?",
   "watch.card.sendFromChosen": "Neste chat, envio de {account}.",
   "watch.card.sendFromGone": "Não posso mais enviar de {account}.",
-  "watch.card.offerUnchecked": "Não foi possível verificar seus apps. Tente de novo em um minuto."
+  "watch.card.offerUnchecked": "Não foi possível verificar seus apps. Tente de novo em um minuto.",
+  "settings.externalMemory.hindsight.allChats": "Salvar de todas as conversas individuais",
+  "settings.externalMemory.hindsight.allChatsHint": "Para conversas individuais. Desativado: só a conversa principal de cada bot é salva automaticamente. Ativado: cada conversa individual também é salva, e o que foi salvo pode ser lembrado nas outras."
 }

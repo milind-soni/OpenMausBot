@@ -3728,7 +3728,7 @@
   "chat.providerSafety.about": "دربارهٔ بررسی‌های ایمنی ارائه‌دهنده",
   "palette.bots": "ربات‌ها",
   "palette.messages": "پیام‌ها",
-  "hindsightOffer.body": "Hindsight، شریک ما، چیزهای مهم هر گفتگو را به خاطر می‌سپارد تا بات‌هایتان از همان جایی ادامه دهند که رها کرده بودید.",
+  "hindsightOffer.body": "Hindsight، شریک ما، چیزهای مهم گفتگوی اصلی بات را به خاطر می‌سپارد تا بات‌هایتان از همان جایی ادامه دهند که رها کرده بودید.",
   "voice.microphone.missing": "میکروفونی که انتخاب کردید وصل نیست. آن را وصل کنید یا در تنظیمات میکروفون دیگری انتخاب کنید و دوباره امتحان کنید.",
   "voice.microphone.chosen": "میکروفون انتخاب‌شده",
   "approval.action.allowTurnHint": "این ابزار را تا پایان نوبت فعلی مجاز کن؛ چیزی ذخیره نمی‌شود",
@@ -3784,7 +3784,7 @@
   "keys.hindsight.label": "کلید Hindsight",
   "decider.meetings.title": "چه کسی در جلسه‌ها پاسخ می‌دهد",
   "voice.microphone.fishUnsupported": "تماس‌های Fish Audio هنوز نمی‌توانند از میکروفون انتخاب‌شده استفاده کنند. در تنظیمات میکروفون را روی پیش‌فرض سیستم بگذارید و دوباره امتحان کنید.",
-  "settings.externalMemory.hindsight.line": "حافظهٔ بلندمدت برای همهٔ بات‌ها. بات‌ها پیش از پاسخ به آن نگاه می‌کنند و هر گفتگو را به آن می‌افزایند.",
+  "settings.externalMemory.hindsight.line": "حافظهٔ بلندمدت برای همهٔ بات‌ها. بات‌ها پیش از پاسخ به آن نگاه می‌کنند. به‌طور پیش‌فرض، فقط گفتگوی اصلی هر بات به‌طور خودکار ذخیره می‌شود.",
   "settings.externalMemory.hindsight.on": "برای همهٔ بات‌ها روشن است.",
   "voice.microphone.notConnected": "میکروفون انتخاب‌شده (وصل نیست)",
   "chat.emailDraft.openInGmail": "باز کردن در Gmail",
@@ -4161,5 +4161,7 @@
   "watch.card.sendFrom": "از کدام نشانی بفرستم؟",
   "watch.card.sendFromChosen": "در این گفتگو از {account} می‌فرستم.",
   "watch.card.sendFromGone": "دیگر نمی‌توانم از {account} بفرستم.",
-  "watch.card.offerUnchecked": "بررسی برنامه‌های شما ممکن نشد. یک دقیقه دیگر دوباره امتحان کنید."
+  "watch.card.offerUnchecked": "بررسی برنامه‌های شما ممکن نشد. یک دقیقه دیگر دوباره امتحان کنید.",
+  "settings.externalMemory.hindsight.allChats": "ذخیره از همهٔ گفتگوهای دو نفره",
+  "settings.externalMemory.hindsight.allChatsHint": "برای گفتگوهای دو نفره. خاموش: فقط گفتگوی اصلی هر بات به‌طور خودکار ذخیره می‌شود. روشن: هر گفتگوی دو نفره هم ذخیره می‌شود و آنچه ذخیره شده در گفتگوهای دیگر قابل یادآوری است."
 }

@@ -13226,7 +13226,7 @@
   "settings.features.appWatchFirst": "ติดตามบัญชี",
   "settings.features.appWatchEmpty": "ขอให้บอตติดตามแอปที่เชื่อมต่อแล้ว เช่น Gmail ให้คุณ",
   "settings.externalMemory.group": "หน่วยความจำภายนอก",
-  "settings.externalMemory.hindsight.line": "หน่วยความจำระยะยาวสำหรับบอททุกตัว บอทจะดูก่อนตอบ และเพิ่มทุกบทสนทนาเข้าไป",
+  "settings.externalMemory.hindsight.line": "หน่วยความจำระยะยาวสำหรับบอททุกตัว บอทจะดูก่อนตอบ ตามค่าเริ่มต้น เฉพาะบทสนทนาหลักของแต่ละบอทเท่านั้นที่จะถูกบันทึกอัตโนมัติ",
   "settings.externalMemory.hindsight.switch": "ใช้หน่วยความจำ Hindsight",
   "settings.externalMemory.hindsight.needsKey": "เพิ่มคีย์ Hindsight ของคุณด้านล่างเพื่อเปิดใช้",
   "settings.externalMemory.hindsight.on": "เปิดสำหรับบอททุกตัว",
@@ -13960,7 +13960,7 @@
   "point.chip.area": "พื้นที่หนึ่ง",
   "native.menu.pointAt": "ชี้ไปที่บางอย่าง",
   "hindsightOffer.title": "ให้บอทของคุณมีหน่วยความจำระยะยาว",
-  "hindsightOffer.body": "Hindsight พาร์ตเนอร์ของเรา จำสิ่งสำคัญจากทุกแชต เพื่อให้บอทของคุณทำต่อจากจุดที่คุณค้างไว้",
+  "hindsightOffer.body": "Hindsight พาร์ตเนอร์ของเรา จำสิ่งสำคัญจากแชตหลักของบอท เพื่อให้บอทของคุณทำต่อจากจุดที่คุณค้างไว้",
   "hindsightOffer.setUp": "ตั้งค่า",
   "voice.microphone.lost": "ไมโครโฟนที่คุณเลือกถูกตัดการเชื่อมต่อ สายจึงไม่ได้ยินเสียงคุณ เสียบไมโครโฟนนั้นอีกครั้ง หรือเลือกไมโครโฟนอื่นในการตั้งค่า แล้วเริ่มสายใหม่",
   "suggestion.card.continue": "ทำต่อ",
@@ -14024,5 +14024,7 @@
   "watch.card.sendFrom": "ให้ส่งจากที่อยู่ไหน",
   "watch.card.sendFromChosen": "ในแชทนี้ฉันส่งจาก {account}",
   "watch.card.sendFromGone": "ฉันส่งจาก {account} ไม่ได้แล้ว",
-  "watch.card.offerUnchecked": "ตรวจสอบแอปของคุณไม่ได้ ลองอีกครั้งในหนึ่งนาที"
+  "watch.card.offerUnchecked": "ตรวจสอบแอปของคุณไม่ได้ ลองอีกครั้งในหนึ่งนาที",
+  "settings.externalMemory.hindsight.allChats": "บันทึกจากทุกแชตแบบหนึ่งต่อหนึ่ง",
+  "settings.externalMemory.hindsight.allChatsHint": "สำหรับแชตแบบหนึ่งต่อหนึ่ง ปิด: เฉพาะบทสนทนาหลักของแต่ละบอทจะถูกบันทึกอัตโนมัติ เปิด: ทุกแชตแบบหนึ่งต่อหนึ่งจะถูกบันทึกด้วย และสิ่งที่บันทึกไว้สามารถถูกนึกถึงในแชตอื่นได้"
 }

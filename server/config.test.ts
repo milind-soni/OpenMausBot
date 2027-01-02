@@ -63,6 +63,12 @@ describe("configuration boundaries", () => {
     expect(parseConfigPatch({ features: { promotions: true } }).features).toEqual({ promotions: true });
     expect(() => parseConfigPatch({ features: { promotions: "off" } })).toThrow();
   });
+  it("keeps Hindsight's opt-in to save all one-to-one chats, off unless true", () => {
+    expect(parseStoredConfig({}).hindsight).toBeUndefined();
+    expect(parseStoredConfig({ hindsight: { saveAllChats: true } }).hindsight).toEqual({ saveAllChats: true });
+    expect(parseConfigPatch({ hindsight: { saveAllChats: true } })).toEqual({ hindsight: { saveAllChats: true } });
+    for (const invalid of ["true", 1, null]) expect(() => parseConfigPatch({ hindsight: { saveAllChats: invalid } })).toThrow("hindsight");
+  });
   it("keeps a team's choice of layout", () => {
     expect(parseStoredConfig({ features: { teamLayout: false } }).features).toEqual({ teamLayout: false });
     expect(parseConfigPatch({ features: { teamLayout: true } }).features).toEqual({ teamLayout: true });
@@ -1067,7 +1073,7 @@ describe("saving the newer sections", () => {
       newBots: { effort: "high" },
       mistral: { key: "mistral-fixture" }, minimax: { key: "minimax-fixture" },
       cerebras: { key: "cerebras-fixture" }, treg: { key: "treg-fixture" },
-      postiz: { key: "postiz-fixture" }, hindsight: { key: "hindsight-fixture" }, groq: { key: "groq-fixture" },
+      postiz: { key: "postiz-fixture" }, hindsight: { key: "hindsight-fixture", saveAllChats: true }, groq: { key: "groq-fixture" },
       greenference: { key: "greenference-fixture" }, modelgo: { key: "modelgo-fixture" },
       meta: { key: "meta-fixture" }, deepseek: { key: "deepseek-fixture" },
       xai: { key: "xai-fixture" }, anthropic: { key: "anthropic-fixture" },

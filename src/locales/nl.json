@@ -5,7 +5,7 @@
   "settings.remoteShortcut.unavailable": "Op deze Mac kun je deze sneltoets niet wijzigen via de huidige verbinding.",
   "native.update.restartDeferred": "Opnieuw starten is uitgesteld. Wacht tot de chats klaar zijn en start de app dan opnieuw om het nog eens te proberen.",
   "settings.externalMemory.group": "Extern geheugen",
-  "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden en voegen elk gesprek eraan toe.",
+  "settings.externalMemory.hindsight.line": "Langetermijngeheugen voor elke bot. Bots raadplegen het voordat ze antwoorden. Standaard wordt alleen het hoofdgesprek van elke bot automatisch opgeslagen.",
   "settings.externalMemory.hindsight.switch": "Hindsight-geheugen gebruiken",
   "connectedWorkspaces.localTitle": "Omgevingen op deze computer",
   "connectedWorkspaces.missing": "ontbreekt",
@@ -15283,5 +15283,8 @@
   "watch.card.sendFrom": "Vanaf welk adres zal ik versturen?",
   "watch.card.sendFromChosen": "In deze chat verstuur ik vanaf {account}.",
   "watch.card.sendFromGone": "Ik kan niet meer versturen vanaf {account}.",
-  "watch.card.offerUnchecked": "Je apps konden niet worden gecontroleerd. Probeer het over een minuut opnieuw."
+  "watch.card.offerUnchecked": "Je apps konden niet worden gecontroleerd. Probeer het over een minuut opnieuw.",
+  "hindsightOffer.body": "Hindsight, onze partner, onthoudt wat belangrijk is uit het hoofdgesprek van een bot, zodat je bots verdergaan waar je was gebleven.",
+  "settings.externalMemory.hindsight.allChats": "Opslaan uit alle één-op-één-gesprekken",
+  "settings.externalMemory.hindsight.allChatsHint": "Voor één-op-één-gesprekken. Uit: alleen het hoofdgesprek van elke bot wordt automatisch opgeslagen. Aan: elk één-op-één-gesprek wordt ook opgeslagen, en wat is opgeslagen kan in de andere worden opgehaald."
 }

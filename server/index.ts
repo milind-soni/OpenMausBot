@@ -5125,11 +5125,11 @@ async function captureCompletedTurn(threadId: string, turnId: string) {
   }
   const bot = store.botByThread(threadId);
   if (!bot || bot.memoryEnabled === false || isInternalTurn(threadId)
-    || isUnattended(bot.id, threadId) || routines?.runForThread(threadId) || threadScoped(bot.id, threadId)) return;
+    || isUnattended(bot.id, threadId) || routines?.runForThread(threadId)) return;
   if (CLOUD_PERSONAL && !cloudOwnerOnlyThread(threadId)) return;
   if (!await canLearnFromTurn(bot.id, threadId, turnId) || store.botByThread(threadId)?.id !== bot.id || store.bot(bot.id)?.memoryEnabled === false) return;
-  const turn = captureTurnFor(threadId, turnId);
-  if (turn) { void retainHindsight(hindsightUseHere(), bot, turn, new Date()); if (upkeepEnabled(bot)) memoryUpkeep.noteTurn(teamHost.layer(bot.id, threadId), threadId, teamHost.ownTurn(threadId) ? { ...turn, owner: true } : turn); }
+  const secondary = threadScoped(bot.id, threadId); if (secondary && cfg.hindsight?.saveAllChats !== true) return; const turn = captureTurnFor(threadId, turnId);
+  if (turn) { void retainHindsight(hindsightUseHere(), bot, turn, new Date()); if (!secondary && upkeepEnabled(bot)) memoryUpkeep.noteTurn(teamHost.layer(bot.id, threadId), threadId, teamHost.ownTurn(threadId) ? { ...turn, owner: true } : turn); }
 }
 
 const routineReviewGate = createRoutineReviewGate({ statePath: join(DATA_DIR, "skill-review-routines.json") }); const skillReview = createSkillReview({

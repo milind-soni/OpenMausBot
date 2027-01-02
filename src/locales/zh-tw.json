@@ -11078,7 +11078,7 @@
   "settings.features.automationCanvasLine": "以畫布上相連的步驟開啟一個自動化",
   "settings.features.error": "無法儲存。請檢查連線後再試一次。",
   "settings.externalMemory.group": "外部記憶",
-  "settings.externalMemory.hindsight.line": "為每個機器人提供長期記憶。機器人在回覆前會查閱它，並把每次對話加進去。",
+  "settings.externalMemory.hindsight.line": "為每個機器人提供長期記憶。機器人在回覆前會查閱它。預設情況下，只有每個機器人的主要對話會自動儲存。",
   "settings.externalMemory.hindsight.switch": "使用 Hindsight 記憶",
   "settings.externalMemory.hindsight.needsKey": "在下方加入你的 Hindsight 金鑰即可開啟。",
   "settings.externalMemory.hindsight.on": "已為所有機器人開啟。",
@@ -14402,7 +14402,7 @@
   "adplugOffer.visit": "造訪 AdPlug",
   "adplugOffer.setUp": "在應用程式中設定",
   "hindsightOffer.title": "讓你的機器人擁有長期記憶",
-  "hindsightOffer.body": "我們的合作夥伴 Hindsight 會記住每次聊天中的重點，讓你的機器人從上次停下的地方繼續。",
+  "hindsightOffer.body": "我們的合作夥伴 Hindsight 會記住機器人主要對話中的重點，讓你的機器人從上次停下的地方繼續。",
   "hindsightOffer.setUp": "設定",
   "voice.previewVoice": "試聽 {name} 的聲音",
   "subagents.badge": "{done}/{total} 個子代理程式",
@@ -15220,5 +15220,7 @@
   "watch.card.sendFrom": "我應該從哪個地址寄出？",
   "watch.card.sendFromChosen": "在此聊天中，我從 {account} 寄出。",
   "watch.card.sendFromGone": "我無法再從 {account} 寄出。",
-  "watch.card.offerUnchecked": "無法檢查你的應用程式。請一分鐘後再試一次。"
+  "watch.card.offerUnchecked": "無法檢查你的應用程式。請一分鐘後再試一次。",
+  "settings.externalMemory.hindsight.allChats": "儲存所有一對一會話",
+  "settings.externalMemory.hindsight.allChatsHint": "適用於一對一會話。關閉：只自動儲存每個機器人的主要對話。開啟：每個一對一會話也會儲存，儲存的內容可以在其他會話中被回憶。"
 }

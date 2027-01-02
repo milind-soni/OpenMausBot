@@ -15215,7 +15215,7 @@
   "teamAutomations.waits": "بانتظار استئناف {bot}",
   "settings.vault.masked.title": "الكلمات المحجوبة",
   "settings.externalMemory.group": "الذاكرة الخارجية",
-  "settings.externalMemory.hindsight.line": "ذاكرة طويلة الأمد لكل روبوت. تبحث فيها الروبوتات قبل الرد وتضيف إليها كل محادثة.",
+  "settings.externalMemory.hindsight.line": "ذاكرة طويلة الأمد لكل روبوت. تبحث فيها الروبوتات قبل الرد. افتراضيًا، تُحفظ المحادثة الرئيسية لكل روبوت فقط تلقائيًا.",
   "settings.externalMemory.hindsight.switch": "استخدام ذاكرة Hindsight",
   "settings.externalMemory.hindsight.replace": "استخدامها بدلاً من ذاكرة كل روبوت الخاصة",
   "settings.externalMemory.hindsight.replaceHint": "عند التعطيل، تكمل Hindsight ذاكرة كل روبوت في MausBot. عند التفعيل، تتوقف الروبوتات عن كتابة ملاحظات الذاكرة الخاصة بها واستخدامها وتعتمد على Hindsight وحدها. تبقى الملاحظات المحفوظة في مكانها.",
@@ -15283,5 +15283,8 @@
   "watch.card.sendFrom": "من أي عنوان أرسل؟",
   "watch.card.sendFromChosen": "في هذه الدردشة أرسل من {account}.",
   "watch.card.sendFromGone": "لم يعد بإمكاني الإرسال من {account}.",
-  "watch.card.offerUnchecked": "تعذّر التحقق من تطبيقاتك. حاول مرة أخرى بعد دقيقة."
+  "watch.card.offerUnchecked": "تعذّر التحقق من تطبيقاتك. حاول مرة أخرى بعد دقيقة.",
+  "hindsightOffer.body": "Hindsight، شريكنا، يتذكر ما يهم من المحادثة الرئيسية للروبوت، حتى تكمل روبوتاتك من حيث توقفت.",
+  "settings.externalMemory.hindsight.allChats": "الحفظ من جميع المحادثات الفردية",
+  "settings.externalMemory.hindsight.allChatsHint": "للمحادثات الفردية. إيقاف: تُحفظ المحادثة الرئيسية لكل روبوت فقط تلقائيًا. تشغيل: تُحفظ كل محادثة فردية أيضًا، ويمكن استرجاع ما حُفظ في المحادثات الأخرى."
 }

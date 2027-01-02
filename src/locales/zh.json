@@ -13201,7 +13201,7 @@
   "settings.features.appWatchFirst": "关注账号",
   "settings.features.appWatchEmpty": "请机器人帮你关注已连接的应用，例如 Gmail。",
   "settings.externalMemory.group": "外部记忆",
-  "settings.externalMemory.hindsight.line": "为每个机器人提供长期记忆。机器人在回复前会查阅它，并把每次对话加进去。",
+  "settings.externalMemory.hindsight.line": "为每个机器人提供长期记忆。机器人在回复前会查阅它。默认情况下，只有每个机器人的主对话会自动保存。",
   "settings.externalMemory.hindsight.switch": "使用 Hindsight 记忆",
   "settings.externalMemory.hindsight.needsKey": "在下方添加你的 Hindsight 密钥即可开启。",
   "settings.externalMemory.hindsight.on": "已为所有机器人开启。",
@@ -14299,7 +14299,7 @@
   "routines.misfireCatchUpHelp": "在电脑休眠或 OpenMausBot 未运行时到点的运行，恢复后会补跑最近的一次，前提是它还没过太久。",
   "routines.misfireMaxDelayLabel": "仅当错过不超过",
   "hindsightOffer.title": "让你的机器人拥有长期记忆",
-  "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住每次聊天中的要点，让你的机器人从上次停下的地方继续。",
+  "hindsightOffer.body": "我们的合作伙伴 Hindsight 会记住机器人主对话中的要点，让你的机器人从上次停下的地方继续。",
   "hindsightOffer.setUp": "设置",
   "voice.microphone.lost": "你选的麦克风已断开连接，所以通话听不到你。请重新接上，或在设置中选择其他麦克风，然后重新开始通话。",
   "backup.coreOnlyHint": "保留机器人、群组聊天、对话、技能、记忆和例行任务，同时跳过对话工作文件夹和私有桌面主文件夹，以避免文件数量上限。",
@@ -14366,5 +14366,7 @@
   "watch.card.sendFrom": "我应该从哪个地址发送？",
   "watch.card.sendFromChosen": "在此聊天中，我从 {account} 发送。",
   "watch.card.sendFromGone": "我无法再从 {account} 发送。",
-  "watch.card.offerUnchecked": "无法检查你的应用。请一分钟后重试。"
+  "watch.card.offerUnchecked": "无法检查你的应用。请一分钟后重试。",
+  "settings.externalMemory.hindsight.allChats": "保存所有一对一会话",
+  "settings.externalMemory.hindsight.allChatsHint": "适用于一对一会话。关闭：只自动保存每个机器人的主对话。开启：每个一对一会话也会保存，保存的内容可以在其他会话中被回忆。"
 }

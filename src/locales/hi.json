@@ -5073,7 +5073,7 @@
   "settings.features.teamLayout": "टीम का सरल लेआउट",
   "settings.features.teamLayoutLine": "बॉट और लोगों की एक ही सूची। यहाँ सभी के लिए पुराने लेआउट पर लौटने के लिए इसे बंद करें।",
   "settings.externalMemory.group": "बाहरी मेमोरी",
-  "settings.externalMemory.hindsight.line": "हर बॉट के लिए लंबे समय की मेमोरी। बॉट जवाब देने से पहले इसमें देखते हैं और हर बातचीत इसमें जोड़ते हैं।",
+  "settings.externalMemory.hindsight.line": "हर बॉट के लिए लंबे समय की मेमोरी। बॉट जवाब देने से पहले इसमें देखते हैं। डिफ़ॉल्ट रूप से, हर बॉट की केवल मुख्य बातचीत अपने आप सहेजी जाती है।",
   "settings.externalMemory.hindsight.switch": "Hindsight मेमोरी इस्तेमाल करें",
   "settings.externalMemory.hindsight.needsKey": "इसे चालू करने के लिए नीचे अपनी Hindsight key जोड़ें।",
   "settings.externalMemory.hindsight.on": "हर बॉट के लिए चालू।",
@@ -6012,7 +6012,7 @@
   "sidebar.preview.waitingFor": "आपके इंतज़ार में: {what}",
   "native.menu.pointAt": "किसी चीज़ की ओर इशारा करें",
   "hindsightOffer.title": "अपने बॉट्स को लंबे समय की मेमोरी दें",
-  "hindsightOffer.body": "हमारा पार्टनर Hindsight हर चैट की ज़रूरी बातें याद रखता है, ताकि आपके बॉट वहीं से आगे बढ़ें जहाँ आपने छोड़ा था।",
+  "hindsightOffer.body": "हमारा पार्टनर Hindsight बॉट की मुख्य चैट की ज़रूरी बातें याद रखता है, ताकि आपके बॉट वहीं से आगे बढ़ें जहाँ आपने छोड़ा था।",
   "hindsightOffer.setUp": "सेट अप करें",
   "hostedMcp.partner": "पार्टनर",
   "approval.action.allowTurn": "इस अनुरोध के लिए अनुमति दें",
@@ -6123,5 +6123,7 @@
   "watch.card.sendFrom": "मैं किस पते से भेजूँ?",
   "watch.card.sendFromChosen": "इस चैट में मैं {account} से भेजता हूँ।",
   "watch.card.sendFromGone": "अब मैं {account} से नहीं भेज सकता।",
-  "watch.card.offerUnchecked": "आपके ऐप जाँचे नहीं जा सके। एक मिनट में फिर से कोशिश करें।"
+  "watch.card.offerUnchecked": "आपके ऐप जाँचे नहीं जा सके। एक मिनट में फिर से कोशिश करें।",
+  "settings.externalMemory.hindsight.allChats": "सभी एक-से-एक चैट से सहेजें",
+  "settings.externalMemory.hindsight.allChatsHint": "एक-से-एक चैट के लिए। बंद: हर बॉट की केवल मुख्य बातचीत अपने आप सहेजी जाती है। चालू: हर एक-से-एक चैट भी सहेजी जाती है, और जो सहेजा गया है उसे दूसरी चैट में याद किया जा सकता है।"
 }

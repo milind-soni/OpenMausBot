@@ -5466,7 +5466,7 @@
   "settings.features.teamLayout": "Простий вигляд команди",
   "settings.features.teamLayoutLine": "Боти й люди в одному списку. Вимкніть, щоб повернути попередній вигляд для всіх тут.",
   "settings.externalMemory.group": "Зовнішня пам'ять",
-  "settings.externalMemory.hindsight.line": "Довготривала пам'ять для кожного бота. Боти зазирають у неї перед відповіддю й додають до неї кожну розмову.",
+  "settings.externalMemory.hindsight.line": "Довготривала пам'ять для кожного бота. Боти зазирають у неї перед відповіддю. Типово автоматично зберігається лише основна розмова кожного бота.",
   "settings.externalMemory.hindsight.switch": "Використовувати пам'ять Hindsight",
   "settings.externalMemory.hindsight.needsKey": "Додайте нижче ключ Hindsight, щоб увімкнути її.",
   "settings.externalMemory.hindsight.on": "Увімкнено для всіх ботів.",
@@ -6404,7 +6404,7 @@
   "sidebar.preview.waitingFor": "Чекаємо на вас: {what}",
   "native.menu.pointAt": "Вказати на щось",
   "hindsightOffer.title": "Дайте ботам довготривалу пам'ять",
-  "hindsightOffer.body": "Hindsight, наш партнер, запам'ятовує важливе з кожного чату, щоб боти продовжували з того місця, де ви зупинилися.",
+  "hindsightOffer.body": "Hindsight, наш партнер, запам'ятовує важливе з основного чату бота, щоб боти продовжували з того місця, де ви зупинилися.",
   "hindsightOffer.setUp": "Налаштувати",
   "hostedMcp.partner": "Партнер",
   "routines.event.botsOwnRuns": "Кожен із цих ботів ({count}) виконує її окремо.",
@@ -6511,5 +6511,7 @@
   "watch.card.sendFrom": "З якої адреси надсилати?",
   "watch.card.sendFromChosen": "У цьому чаті я надсилаю з {account}.",
   "watch.card.sendFromGone": "Я більше не можу надсилати з {account}.",
-  "watch.card.offerUnchecked": "Не вдалося перевірити ваші застосунки. Спробуйте ще раз за хвилину."
+  "watch.card.offerUnchecked": "Не вдалося перевірити ваші застосунки. Спробуйте ще раз за хвилину.",
+  "settings.externalMemory.hindsight.allChats": "Зберігати з усіх особистих розмов",
+  "settings.externalMemory.hindsight.allChatsHint": "Для особистих розмов. Вимк.: автоматично зберігається лише основна розмова кожного бота. Увімк.: зберігається й кожна особиста розмова, а збережене можна пригадати в інших."
 }
