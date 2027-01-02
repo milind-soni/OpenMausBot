@@ -464,7 +464,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     // turn, and folds one sent mid-turn into the running turn before its next model call (2.1.221).
     interface Session {
       child: ClaudeChild;
-      /** Saved thread selection model for the last dispatched turn (falls back to turn.model). */
       lastTurnModel?: string;
       query: ClaudeQuery;
       input: ClaudeInput;
