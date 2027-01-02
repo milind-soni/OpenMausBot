@@ -38,6 +38,9 @@ export interface FirstReplyRescueDeps {
   live(threadId: string, turnId: string): boolean;
   /** Who asked for each thread's running turn: the person's message it answers, when the harness knows it. */
   requests: { get(threadId: string): { messageId?: string; stopped?: boolean; turnId: string | null } | undefined };
+  /** The person's message a room's round answers, when they asked this bot themselves and sending it again would run no
+   * bot that already had its turn (host/room-ask-again.ts). */
+  roomRequest(threadId: string, botId: string): string | undefined;
   /** The notices still open from before this start (the message log's own query unless a test passes rows). */
   leftOpen?: () => Array<{ threadId: string; message: Message }>;
 }
@@ -83,7 +86,8 @@ export function createFirstReplyRescue(deps: FirstReplyRescueDeps): { onEvent(ev
     const instanceId = deps.runningEngine(threadId) ?? bot.modelSelection.instanceId;
     const ai = deps.engineName(instanceId);
     const request = group ? undefined : deps.requests.get(threadId);
-    const requestMessageId = request && !request.stopped && request.turnId === watch.turnId ? request.messageId : undefined;
+    const requestMessageId = group ? deps.roomRequest(threadId, bot.id)
+      : request && !request.stopped && request.turnId === watch.turnId ? request.messageId : undefined;
     const rescue: FirstReplyRescue = {
       botId: bot.id, threadId, turnId: watch.turnId, ...(requestMessageId ? { requestMessageId } : {}), instanceId, ai,
       ...(group ? { groupId: group.id } : {}),

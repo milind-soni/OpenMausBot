@@ -159,6 +159,10 @@
             "maxLength": 80,
             "description": "With thread \"new\": its short sidebar name."
           },
+          "model_selection": {
+            "type": "string",
+            "description": "With thread \"new\": its model from list_models, as JSON: {\"instanceId\":\"codex\",\"model\":\"gpt-5\"}, plus effort or variant."
+          },
           "in_my_folder": {
             "type": "boolean",
             "description": "Default true."
@@ -627,7 +631,7 @@
     },
     {
       "name": "list_models",
-      "description": "The ids start_thread's model_selection takes, a short list per engine; some models list variants. current is yours. more counts what search finds. unusable says why not; unavailable says why and how to connect. Copy ids exactly.",
+      "description": "Ids for start_thread or coordinate_bots model_selection, by engine; some have variants. current is yours. more matches search. unusable: why not; unavailable: how to connect. Copy exactly.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

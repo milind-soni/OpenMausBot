@@ -36,8 +36,10 @@ export function sentPrompt(instructions: string, sent: string): string {
 
 const joined = (...parts: Array<string | undefined>) => boundedOutput(parts.filter(Boolean).join("\n"));
 
-export function checkedOutcome(routine: Pick<Routine,"schedule">, outcome: ScriptOutcome, at: number): ScriptOutcome {
+export function checkedOutcome(routine: Pick<Routine,"schedule" | "scriptRun">, outcome: ScriptOutcome, at: number): ScriptOutcome {
   if (!outcome.ok) return outcome;
+  if (routine.scriptRun?.result === "pending" && !outcome.result)
+    return { ok: false, error: "A script waiting for a receipt must return its result when it resumes." };
   const refused = scriptsRefused();
   if (refused && outcome.send) return { ok: false, error: refused };
   const deadline = outcome.resume?.at;
@@ -53,7 +55,7 @@ export function scriptResult(routine: Pick<Routine, "prompt" | "scriptRun" | "sc
     const failure = outcome.error.slice(0, 280);
     return {
       trouble: routineLine("routines.server.scriptFailed", { failure }),
-      script: { ...kept, failures: kept.failures + 1, outcome: "failed", output: joined(outcome.error, outcome.output), at },
+      script: { ...kept, ...(before?.result === "pending" ? { result: "unknown" } : {}), failures: kept.failures + 1, outcome: "failed", output: joined(outcome.error, outcome.output), at },
     };
   }
   if (outcome.send && hold) {
@@ -63,6 +65,7 @@ export function scriptResult(routine: Pick<Routine, "prompt" | "scriptRun" | "sc
     return { script: { ...kept, outcome: "held", output: joined(held, outcome.output), at }, quiet: { output: held, outputCode: key } };
   }
   const run: RoutineScriptRun = {
+    ...(outcome.result ? { result: outcome.result } : {}),
     ...kept, ...(outcome.resume ? { resume: { ...outcome.resume, token: randomUUID() } } : {}), ...(outcome.state === undefined ? {} : { state: outcome.state }), runs: kept.runs + 1, failures: 0,
     outcome: outcome.send ? "sent" : outcome.done ? "done" : "quiet", ...(outcome.output ? { output: outcome.output } : {}), at,
   };
@@ -84,6 +87,11 @@ export function createRoutineScripts(deps: RoutineScriptsDeps): Pick<RoutineChec
       const checkpoint = routine.scriptRun?.resume;
       if (checkpoint && (!context.event || !matchesResume(checkpoint, context.event))) {
         return { quiet: { output: routineLine("routines.server.scriptQuiet"), outputCode: "routines.server.scriptQuiet" } };
+      }
+      if (routine.scriptRun?.result === "pending" && context.event?.type === "workflow.timeout") {
+        const { state, runs, failures } = routine.scriptRun;
+        return { script: { state, runs, failures, at, outcome: "quiet", result: "unknown" },
+          quiet: { output: routineLine("routines.server.scriptQuiet"), outputCode: "routines.server.scriptQuiet" } };
       }
       const refused = scriptsRefused();
       if (refused && (routine.schedule.type !== "event" || script.uses.length || !context.event)) return scriptResult(routine, { ok: false, error: refused }, context.hold, at);

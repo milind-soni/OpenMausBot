@@ -21,6 +21,7 @@ export interface JobRouteDeps {
   /** Why this reader may not stop work `request` handed on from this conversation (where several people write it is its
    * asker's), or null. */
   workStopRefusal?(auth: RequestAuth, threadId: string, request: HandoffView | undefined): string | null;
+  recoveryPending?(threadId: string): boolean;
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   viewerFor(auth: RequestAuth): Viewer;
   visibleTo(viewer: Viewer): VisibleSet;
@@ -30,7 +31,7 @@ export interface JobRouteDeps {
   recheckMs?: number;
 }
 
-type JobReaderDeps = Pick<JobRouteDeps, "store" | "groupThreadIsWorking" | "now"> & { coordinator: Pick<Coordinator, "job"> };
+type JobReaderDeps = Pick<JobRouteDeps, "store" | "groupThreadIsWorking" | "recoveryPending" | "now"> & { coordinator: Pick<Coordinator, "job"> };
 
 /** The job of one conversation, as `visible` may see it; null when there is no such conversation. */
 export function createJobReader(deps: JobReaderDeps) {
@@ -42,7 +43,7 @@ export function createJobReader(deps: JobReaderDeps) {
     if (bot) {
       const task = store.taskByThread(bot.id, threadId);
       return {
-        kind: "bot", busy: task?.busy === true || task?.activity === "working" || task?.activity === "parked.computer",
+        kind: "bot", busy: deps.recoveryPending?.(threadId) === true || task?.busy === true || task?.activity === "working" || task?.activity === "parked.computer",
         ...(task?.activity ? { activity: task.activity } : {}), queued: hasQueuedSteeredMessages(bot.id, threadId) ? 1 : 0,
       };
     }

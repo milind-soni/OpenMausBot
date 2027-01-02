@@ -791,5 +791,6 @@ it("an expiry that waited while the server was off is old news once the account 
   const restarted = manager(bots.watches);
   await restarted.reconcile();
   await drain(restarted);
+  restarted.receive([{ seq: 1_000, id: "off-old", kind: "trigger_disabled", triggerId: bots.bound.get("sales")!, receivedAt: now - 1, event: {} }], 1_000);
   expect(bots.lost).toEqual([]);
 });

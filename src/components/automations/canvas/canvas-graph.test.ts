@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { runLine } from "@/lib/automations";
 import { ROUTINE_HANDOFF_WAIT, type RoutineRun } from "@/lib/routines";
+import { ROUTINE_PERSON_WAIT } from "../../../../shared/routines";
 import { matchingSteps, pickableRuns, runStates, shownRun, STEP_EDGES, STEP_WIDTH, tidyPositions } from "./canvas-graph";
 
 const run = (patch: Partial<RoutineRun>): RoutineRun => ({
@@ -53,6 +54,7 @@ describe("the canvas of an automation", () => {
 
   it("asks for the person only when the run waits on them, not on a teammate's work", () => {
     expect(runStates(run({ status: "waiting" }))).toEqual({ trigger: "done", bot: "needsYou" });
+    expect(runStates(run({ status: "waiting", attention: ROUTINE_PERSON_WAIT }))).toEqual({ trigger: "done", bot: "needsYou" });
     expect(runStates(run({ status: "waiting", attention: ROUTINE_HANDOFF_WAIT }))).toEqual({ trigger: "done", bot: "running" });
   });
 

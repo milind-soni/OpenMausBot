@@ -21,6 +21,7 @@ import { HomeScreen, SignedOutAtHome } from "./components/HomeScreen";
 import { PageBoundary } from "./components/PageBoundary";
 import { PageFrame } from "./components/PageFrameBar";
 import { endedBeforeReload, forgetEndedSession } from "./lib/session-ended";
+import { forgetCachedInventory } from "./lib/connected-apps-cache";
 import { signInGateShown } from "./lib/sign-in-gate";
 import { startDesktopLaunchMarks } from "./lib/launch-marks";
 import { serverFetch } from "./lib/relay-server";
@@ -72,6 +73,7 @@ async function chooseRoot(): Promise<React.ReactNode> {
   }
   const session = await readSharedSessionState();
   if (session.kind === "unauthenticated") {
+    forgetCachedInventory();
     if (session.errorKey === "serverError.auth.teamLeft" || session.error === TEAM_LEFT_REFUSAL) {
       signInGateShown("team_left");
       return framed(<TeamLeftPage team={await teamName()} />);

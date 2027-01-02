@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { PERSON_STOPPED_TURN_NAME, STOPPED_TURN_NAME } from "../shared/client-cancel.ts";
 import { LiveTurns } from "./live-turns.ts";
-import { PersonStops, stopReachesLiveTurn, stoppedTurnRow } from "./person-stops.ts";
+import { parseRoomStop, PersonStops, stopReachesLiveTurn, stoppedTurnRow } from "./person-stops.ts";
 import type { Message } from "./store.ts";
 
 const row = (fields: Partial<Message>): Message => ({ id: `m-${Math.random()}`, at: 1, role: "bot", kind: "activity", ...fields }) as Message;
@@ -131,5 +131,16 @@ describe("stoppedTurnRow", () => {
       row({ role: "user", kind: "text", text: "again" }),
     ];
     expect(stoppedTurnRow(messages, "turn-1", false)).not.toBeNull();
+  });
+});
+
+describe("parseRoomStop", () => {
+  it("reads what the Stop names, and nothing when it names nothing", () => {
+    expect(parseRoomStop({ threadId: "thread-1", turnId: "turn-1", stopId: "stop_1234567890123456" })).toEqual({ threadId: "thread-1", turnId: "turn-1", stopId: "stop_1234567890123456" });
+    expect(parseRoomStop(null)).toEqual({});
+  });
+
+  it.each([[[]], [{ threadId: "../x" }], [{ stopId: "short" }], [{ threadId: "thread-1", turnId: 7 }], [{ threadId: "thread-1", turnId: "" }], [{ turnId: "turn-1" }]])("refuses %j", (raw) => {
+    expect(parseRoomStop(raw)).toEqual({ error: expect.any(String) });
   });
 });

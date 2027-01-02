@@ -1,3 +1,5 @@
+import type { ModelSelection } from "./wire.ts";
+
 /** The bot that opened a thread on itself or a teammate. */
 export interface TaskOpenedBy {
   botId: string;
@@ -13,6 +15,9 @@ export interface TaskOpenedBy {
   /** start_thread with helper (and report_back): a temporary helper of its own bot. Its thread stays folded under the
    * sidebar's Helpers while it works, unless it is open or needs the person, and closes, like a one-shot hand-off, once its result is back. */
   helper?: true;
+  /** The model coordinate_bots chose for this thread alone. If the thread's model cannot run when the hand-off starts, it
+   * fails instead of falling back to the bot's model. A repeat of the same choice is recognised even if the thread's model later changes. */
+  pickedModel?: ModelSelection;
   /** Epoch ms this thread closes at, set when the person stopped the work handed to it: a new message there before then
    * takes it off and keeps the thread open. Older servers ignore it. */
   closesAt?: number;

@@ -142,16 +142,16 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+room": 62413,
   "default+room+meeting": 63652,
   "non-chief+room": 53879,
-  "skills+shared+voice+x+team+images": 82100,
+  "skills+shared+voice+x+team+images": 83791,
   "default+images": 71088,
   "skills+shared+voice+x+team+images+hosting": 84075,
   "default+hosting": 69655,
-  "default+tools-off": 62352,
+  "default+tools-off": 63697,
   "skills+shared+voice+x+team+board": 81409,
   "default+room+board": 64502,
   "skills+teammates-off": 71495,
   "default+page-cards": 68145,
-  "skills+shared+voice+x+team+images+hosting+video": 88430,
+  "skills+shared+voice+x+team+images+hosting+video": 90213,
   "default+hindsight": 68100,
   "default+call-phone": 68288,
   "default+app-watch": 68475,
@@ -276,7 +276,10 @@ describe("agents proxy tools/list golden", () => {
       for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools.has(alias), `${name}: ${alias}`).toBe(false);
       expect(JSON.stringify([...tools.values()])).not.toMatch(/Deprecated alias|works for this release/);
       const coordinate = tools.get("coordinate_bots")!.inputSchema.properties;
-      expect(Object.keys(coordinate)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "amend", "files"]);
+      expect(Object.keys(coordinate)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "model_selection", "in_my_folder", "reply", "consult", "done_when", "answers", "amend", "files"]);
+      expect(coordinate.model_selection).toMatchObject({ type: "string", description: expect.stringContaining('{"instanceId":"codex","model":"gpt-5"}') });
+      expect(coordinate.model_selection!.description).toMatch(/thread "new".*list_models/);
+      expect(tools.get("list_models")!.description).toMatch(/start_thread or coordinate_bots/);
       expect(coordinate.thread).toMatchObject({ type: "string", description: expect.stringContaining("threadId") });
       expect(coordinate.thread!.enum).toBeUndefined();
       expect(coordinate.reply!.enum).toEqual(["resume", "none"]);

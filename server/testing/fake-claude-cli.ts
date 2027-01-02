@@ -119,6 +119,7 @@
 //     environment); FAKE_CLAUDE_SHELL_LOG  path: each such call appends {command, output}
 // total_cost_usd and modelUsage are running totals (0.01 per result), as the real CLI reports them.
 import { splitLaunchNote } from "./launch-note.ts";
+const steeredWords = (text: string) => text.replace(/\[OpenMausBot: this is a modification of the task already in progress,[^\]]*\]\n\n/u, "");
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer as createAskServer } from "node:net";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -1620,7 +1621,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
         }
         const tail = steered.length ? ` + steered: ${steered.join(" | ")}` : "";
         replaySteered();
-        out({ type: "assistant", message: { content: [{ type: "text", text: `reply to: ${promptText(prompt)}${tail}` }] } });
+        out({ type: "assistant", message: { content: [{ type: "text", text: `reply to: ${steeredWords(promptText(prompt))}${tail}` }] } });
         if (!lateContinuation && finishGate && readFileSync(finishGate, "utf8").trim() === "fail") {
           out({ type: "result", is_error: true, stop_reason: "error", result: "fixture turn failed" });
           turnRunning = false;
@@ -1803,7 +1804,7 @@ process.stdin.on("data", (c) => {
     if (turnRunning || lateTurnWaiting) {
       if (process.env.FAKE_CLAUDE_LATE_STEER_GATE) lateSteers.push(prompt);
       else {
-        steered.push(steeredText(prompt));
+        steered.push(steeredWords(steeredText(prompt)));
         steeredMessages.push(prompt);
       }
       if (process.env.FAKE_CLAUDE_STEER_RECEIVED) writeFileSync(process.env.FAKE_CLAUDE_STEER_RECEIVED, "received");

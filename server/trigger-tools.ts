@@ -7,6 +7,7 @@ import { appWhenText } from "./app-trigger-requests.ts";
 import { canManage, type RosterMember } from "./peer-roster.ts";
 import { redactSecretsInText } from "./redact.ts";
 import type { Routine, RoutineRun } from "./routines.ts";
+import { localAddressNote } from "./webhook-address.ts";
 import type { WebhookTrigger } from "./webhooks.ts";
 
 export const NO_SUCH_TRIGGER = "No trigger with that id belongs to this bot. Call trigger_info without trigger_id to see its ids.";
@@ -90,6 +91,8 @@ function agentScript(routine: Routine, full: boolean, botId?: string) {
   return { script: { uses: routine.script.uses, ...(full ? scriptSource(routine.script, botId) : {}), lastRun } };
 }
 
+const askToReconnect = (app: string) => `${app} needs to be reconnected; ask the person to reconnect it in Connected apps.`;
+
 export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: string, full = false) {
   return {
     id: routine.id,
@@ -104,24 +107,27 @@ export function agentRoutine(routine: Routine, latestRun?: RoutineRun, botId?: s
     lastSkippedAt: timestamp(routine.lastSkippedAt),
     failureStreak: routine.failureStreak ?? 0,
     enabled: routine.enabled,
+    ...(routine.pausedForFailures ? { pausedForFailures: { runs: routine.pausedForFailures.runs, at: timestamp(routine.pausedForFailures.at), lastError: redactSecretsInText(routine.pausedForFailures.error, botId) } } : {}),
     runOn: routine.runOn,
     durationMinutes: routine.durationMinutes,
     ...(routine.timeoutMinutes === undefined ? {} : { timeoutMinutes: routine.timeoutMinutes }),
     ...(routine.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: routine.maxAiRunsPerDay }),
     schedule: agentSchedule(routine.schedule, routine.resetWarning),
     nextRunAt: timestamp(routine.nextRunAt),
+    ...(routine.signedOut?.length ? { problem: routine.signedOut.map(({ name }) => askToReconnect(name)).join(" ") } : {}),
     ...agentScript(routine, full, botId),
     latestRun: latestRun ? agentRun(latestRun, botId) : null,
   };
 }
 
-export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun, botId?: string) {
+export function agentWebhook(webhook: WebhookTrigger, webhookBase: string, latestRun?: RoutineRun, botId?: string) {
+  const localNote = localAddressNote(webhookBase);
   return {
     id: webhook.id, ...(webhook.automationId ? { automation_id: webhook.automationId } : {}),
     kind: "webhook" as const,
     name: redactSecretsInText(webhook.name, botId),
     ...instructionsOf(webhook.prompt, false, botId),
-    when: "When another app sends something to its address. For the address to paste into that app's setup, call trigger_info with this trigger_id and include_address; the person also has Copy address on the Automations page.",
+    when: `When another app sends something to its address. For the address to paste into that app's setup, call trigger_info with this trigger_id and include_address; the person also has Copy address on the Automations page.${localNote ? ` ${localNote}` : ""}`,
     enabled: webhook.enabled,
     runOn: webhook.runOn,
     eventTypes: webhook.eventTypes ?? [],
@@ -134,9 +140,9 @@ export function agentWebhook(webhook: WebhookTrigger, latestRun?: RoutineRun, bo
 }
 
 export function agentAppTrigger(trigger: AppTrigger, latestRun?: RoutineRun, botId?: string) {
-  const problem = trigger.problem?.kind === "reconnect"
-    ? `${trigger.appName} needs to be reconnected; ask the person to reconnect it in Connected apps.`
-    : trigger.problem?.text;
+  const problem = trigger.problem?.kind !== "reconnect" ? trigger.problem?.text
+    : trigger.problem.chooseAccount ? `The ${trigger.appName} account it used is not connected any more. Ask the person which other account to use, then change this trigger's account.`
+      : askToReconnect(trigger.appName);
   const skipped = trigger.skipped ? trigger.skipped.dailyLimit + trigger.skipped.queueFull + trigger.skipped.expired + trigger.skipped.tooMany : 0;
   return {
     id: trigger.id, ...(trigger.automationId ? { automation_id: trigger.automationId } : {}),
@@ -181,6 +187,8 @@ export function listTriggers(input: {
   appTriggers?: readonly AppTrigger[];
   runs: readonly RoutineRun[];
   timeZone: string;
+  /** Where webhook addresses start. */
+  webhookBase: string;
   now: number;
 }): TriggerListing {
   const latest = new Map<string, RoutineRun>();
@@ -199,7 +207,7 @@ export function listTriggers(input: {
     const app = apps.find((candidate) => candidate.id === input.triggerId);
     if (!routine && !webhook && !app) return { ...header, error: NO_SUCH_TRIGGER, missing: true };
     const fires = input.runs.filter((run) => run.botId === input.botId && (run.routineId === input.triggerId || run.webhookId === input.triggerId)).slice(0, FIRES_SHOWN).map((run) => agentRun(run, input.botId));
-    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
+    const shown = routine ? agentRoutine(routine, latest.get(routine.id), input.botId, true) : webhook ? agentWebhook(webhook, input.webhookBase, latest.get(webhook.id), input.botId) : agentAppTrigger(app!, latest.get(app!.id), input.botId);
     const prompt = (routine ?? webhook ?? app)!.prompt;
     return { ...header, trigger: { ...shown, ...instructionsOf(prompt, true, input.botId), recentFires: fires } };
   }
@@ -207,7 +215,7 @@ export function listTriggers(input: {
     ...header,
     triggers: [
       ...routines.map((routine) => agentRoutine(routine, latest.get(routine.id), input.botId)),
-      ...webhooks.map((webhook) => agentWebhook(webhook, latest.get(webhook.id), input.botId)),
+      ...webhooks.map((webhook) => agentWebhook(webhook, input.webhookBase, latest.get(webhook.id), input.botId)),
       ...apps.map((trigger) => agentAppTrigger(trigger, latest.get(trigger.id), input.botId)),
     ].slice(0, 100),
   };
@@ -223,7 +231,7 @@ const triggerRequestSchema = z.union([
 ]);
 
 const WEBHOOK_FIELDS = new Set(["name", "instructions", "runOn", "eventTypes", "payloadFilter", "sameConversation"]);
-const APP_FIELDS = new Set(["name", "instructions", "runOn", "filter", "config", "sameConversation"]);
+const APP_FIELDS = new Set(["name", "instructions", "runOn", "account", "filter", "config", "sameConversation"]);
 
 export type ParsedTriggerRequest =
   | { ok: false; error: string }
@@ -249,13 +257,13 @@ export function parseTriggerRequest(body: unknown, kindOf: (id: string) => "sche
   const changes = asked && kind !== "webhook" && payloadFilter === null ? rest : asked;
   if (kind === "app") {
     const misplaced = changes && Object.keys(changes).find((key) => !APP_FIELDS.has(key));
-    if (misplaced) return { ok: false, error: `An app-event trigger has no ${misplaced} to change. Change name, instructions, run_on, filter, event_config or same_conversation; to watch another app, event or account, delete it and create a new one.` };
+    if (misplaced) return { ok: false, error: `An app-event trigger has no ${misplaced} to change. Change name, instructions, run_on, account, filter, event_config or same_conversation; to watch another app or event, delete it and create a new one.` };
     return { ok: true, kind: "app", forBotId: request.forBotId, watchAppCannot: request.watchAppCannot, operation: { action: request.action, triggerId: request.triggerId, ...(changes ? { changes } : {}) } };
   }
   if (kind === "schedule") {
     if (changes && "eventTypes" in changes) return { ok: false, error: "webhook_event_types applies only to webhook triggers" };
     if (changes && "payloadFilter" in changes) return { ok: false, error: "webhook_payload_filter applies only to webhook triggers" };
-    if (changes && ("filter" in changes || "config" in changes)) return { ok: false, error: "filter and event_config apply only to app-event triggers" };
+    if (changes && ("account" in changes || "filter" in changes || "config" in changes)) return { ok: false, error: "account, filter and event_config apply only to app-event triggers" };
     return { ok: true, kind: "schedule", forBotId: request.forBotId, proposal: { action: request.action, routineId: request.triggerId, ...(changes ? { changes } : {}) } };
   }
   const misplaced = changes && Object.keys(changes).find((key) => !WEBHOOK_FIELDS.has(key));

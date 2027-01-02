@@ -22,6 +22,8 @@ export interface CloudMachine {
   operation?: import("./cloud-operation.mjs").CloudOperation;
   /** The Admin lets this account's computer move to it now (its `moves` gate). */
   moves?: true;
+  /** The Admin lets this account move single bots to it (its `botMoves` gate, of its own): never a move of everything. */
+  botMoves?: true;
   /** It ended (a trial not paid, a plan cancelled) and the Admin still holds it until it is deleted. `homecoming`: the one
    * computer its things come home to (its installation id and name), among those whose move is done; every other computer
    * keeps its own copy. Absent while none can be chosen: every computer comes home. */

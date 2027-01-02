@@ -5,10 +5,13 @@ import { expect, it, vi } from "vitest";
 
 import { initialState } from "@/state/store";
 
-const inventory = vi.hoisted(() => ({ services: {} as Record<string, { connected: boolean }> }));
+const inventory = vi.hoisted(() => ({ services: {} as Record<string, { connected: boolean }>, readers: new Set<() => void>() }));
 
 vi.mock("@/state/store", async (original) => ({ ...await original<typeof import("@/state/store")>(), useStore: () => ({ state: initialState, dispatch: vi.fn() }) }));
-vi.mock("@/lib/connected-apps", () => ({ preloadConnectedApps: async () => ({ services: inventory.services, authoritative: true }) }));
+vi.mock("@/lib/connected-apps", () => ({
+  preloadConnectedApps: async () => ({ services: inventory.services, authoritative: true }),
+  onConnectedAppsRead: (reader: () => void) => { inventory.readers.add(reader); return () => { inventory.readers.delete(reader); }; },
+}));
 vi.mock("./bot-settings/useBotApps", () => ({ loadAppCards: async () => new Map([["github", { slug: "github", label: "GitHub", logo: null, domain: "github.com" }]]) }));
 
 import { SidebarConnectApps } from "./SidebarConnectApps";
@@ -32,4 +35,20 @@ it("asks to connect apps until one is connected, then is simply the way into App
   expect(await pill({ github: { connected: false } }), "an app that is only listed is not connected").toEqual({ label: "Connect apps", faces: ["gmail", "slack", "notion"] });
   expect(await pill({ github: { connected: true } })).toEqual({ label: "Apps", faces: ["github", "gmail", "slack"] });
   expect((await pill({ github: { connected: true } }, true)).label, "and on the collapsed rail").toBe("Apps");
+});
+
+it("follows an app that is connected elsewhere, such as with a card in a chat", async () => {
+  inventory.services = { github: { connected: false } };
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  const label = () => document.querySelector("[data-apps-label]")!.textContent;
+  await act(async () => { root.render(createElement(SidebarConnectApps)); });
+  await settle();
+  expect(label()).toBe("Connect apps");
+  inventory.services = { github: { connected: true } };
+  for (const reader of inventory.readers) reader();
+  await settle();
+  expect(label()).toBe("Apps");
+  act(() => root.unmount());
+  expect(inventory.readers.size).toBe(0);
 });

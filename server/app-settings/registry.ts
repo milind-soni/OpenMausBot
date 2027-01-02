@@ -10,10 +10,12 @@ import { MAX_MCP_CALL_TIMEOUT_MINUTES, MAX_ROOM_TURN_TIMEOUT_MINUTES, mcpCallTim
 import type { InstanceConfig } from "../contracts.ts";
 import { BUILT_IN_DRIVERS } from "../drivers/builtIn.ts";
 import type { ProviderRegistry } from "../harness/registry.ts";
+import { libraryChiefChoices, saveLibraryChiefChoice, type ChiefChoice } from "../library-chief-choices.ts";
 import { endpointDisplayUrl, isAddedEndpoint, localServerAlreadyAdded } from "../openai-compat-endpoints.ts";
 import type { RequestAuth } from "../request-auth.ts";
 import { callRoute, type RouteReply } from "../routes/call-route.ts";
 import type { RouteHandler } from "../routes/table.ts";
+import { librarySkillOptOuts, setLibrarySkillOptOut } from "../skill-library.ts";
 import type { BotRecord, Store } from "../store.ts";
 import type { SettingsPlaceId } from "../../shared/settings-places.ts";
 import { placePath } from "./places.ts";
@@ -69,6 +71,10 @@ export type SettingEntry = Base & (Writable | Secret | OwnerOnly);
 export type WritableEntry = Base & Writable;
 
 export type AppRoute = "starterAwake" | "skills";
+export interface BotSkillStateSnapshot {
+  optOuts: string[];
+  chiefChoices: Record<string, ChiefChoice>;
+}
 export interface RegistryDeps {
   cfg(): AppConfig;
   /** PUT /api/config as Settings does; a refusal comes back as its text. */
@@ -96,6 +102,11 @@ export interface RegistryDeps {
   /** POST /api/instances/<path> and DELETE /api/instances/<id>, as Settings does; a refusal comes back as its text. */
   addEngine(path: "openai-compat" | "claude-bedrock", body: Record<string, unknown>): Promise<string | null>;
   removeEngine(instanceId: string): Promise<string | null>;
+  /** Reads and restores per-bot library opt-outs and Chief overrides around bots.skills Undo and rollback. */
+  botSkillState?: {
+    read(botId: string): BotSkillStateSnapshot;
+    restore(botId: string, state: BotSkillStateSnapshot): void;
+  };
 }
 
 /** A setting's value for a person or bot; empty when unset, so each edge can say "not set" in its own words. */
@@ -411,5 +422,22 @@ export function routeBackedRegistry(deps: {
     })),
     addEngine: (path, body) => refusal(callRoute(deps.routes.instances, { method: "POST", path: `/api/instances/${path}`, body, auth })),
     removeEngine: (instanceId) => refusal(callRoute(deps.routes.instances, { method: "DELETE", path: `/api/instances/${encodeURIComponent(instanceId)}`, auth })),
+    botSkillState: {
+      read: (botId) => ({
+        optOuts: [...librarySkillOptOuts(botId)].sort(),
+        chiefChoices: Object.fromEntries([...libraryChiefChoices(botId)].sort(([a], [b]) => a.localeCompare(b))),
+      }),
+      restore: (botId, state) => {
+        const currentOptOuts = librarySkillOptOuts(botId);
+        const wantedOptOuts = new Set(state.optOuts);
+        for (const name of currentOptOuts) if (!wantedOptOuts.has(name)) setLibrarySkillOptOut(botId, name, false);
+        for (const name of wantedOptOuts) if (!currentOptOuts.has(name)) setLibrarySkillOptOut(botId, name, true);
+        const currentChief = libraryChiefChoices(botId);
+        for (const name of currentChief.keys()) if (!Object.hasOwn(state.chiefChoices, name)) saveLibraryChiefChoice(botId, name, null);
+        for (const [name, choice] of Object.entries(state.chiefChoices)) {
+          if (currentChief.get(name) !== choice) saveLibraryChiefChoice(botId, name, choice);
+        }
+      },
+    },
   });
 }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLocale } from "@/lib/i18n";
 
 import type { Routine, RoutineRun } from "@/lib/routines";
+import { ROUTINE_PERSON_WAIT } from "../../shared/routines";
 import type { WebhookTrigger } from "@/lib/webhooks";
 import {
   automationSentence, automationsFrom, automationStatus, doesPhrase, lastReceived, lastWhen, nextWhen, orderAutomations, plainWhen, runAwaitingAnswer, runLine, scriptRunText, scriptUsesText, sourcePhrase, statusLine, statusWord,
@@ -174,6 +175,13 @@ describe("status: Working, Paused, Needs you", () => {
     expect(runLine(run("waiting", at(0, 9), { attention: "Approve the reply?" }), NOW)).toMatchObject({ mark: "!", text: "It's waiting for your answer." });
   });
 
+  it("asks the person while its run waits for them to answer a card in its chat", () => {
+    const asking = run("waiting", at(0, 9), { attention: ROUTINE_PERSON_WAIT });
+    expect(automationStatus(automation([asking]))).toEqual({ state: "needs-you", reason: "It's waiting for your answer.", fix: "answer" });
+    expect(runAwaitingAnswer([asking])?.id).toBe(asking.id);
+    expect(runLine(asking, NOW)).toMatchObject({ mark: "!", text: "It's waiting for your answer." });
+  });
+
   it("still asks the person when an older run waits for an answer behind a newer run that waits on teammates", () => {
     const asking = run("waiting", at(-1, 9), { attention: "Approve the reply?" });
     const runs = [run("waiting", at(0, 9), { attention: "Waiting for work it handed on to finish" }), asking];
@@ -189,6 +197,42 @@ describe("status: Working, Paused, Needs you", () => {
   it("ignores runs still waiting to start and runs a person stopped when judging the last run", () => {
     expect(automationStatus(automation([run("queued", at(0, 11)), run("cancelled", at(0, 10)), run("completed", at(0, 9))])).state).toBe("working");
     expect(automationStatus(automation([run("queued", at(0, 11)), run("cancelled", at(0, 10)), run("failed", at(0, 9)), run("failed", at(-1, 9))])).state).toBe("needs-you");
+  });
+});
+
+describe("an automation whose app is signed out", () => {
+  const signedOut = [{ app: "gmail", name: "Gmail", at: at(0, 8) }, { app: "googlesheets", name: "Google Sheets", at: at(0, 8) }];
+  const unread = "Couldn't read Gmail. Reconnect it in Connected apps.";
+  const reconnect = { state: "needs-you", reason: "Gmail needs to be reconnected.", fix: "reconnect" };
+  const runNow = (hours: number, extra: Partial<RoutineRun> = {}) => run("failed", at(0, hours), { manual: true, finishedAt: at(0, hours), error: unread, ...extra });
+
+  it.each<[what: string, runs: RoutineRun[], overrides?: Partial<Routine>]>([
+    ["it has not run since", [run("completed", at(0, 7))]],
+    ["its run failed for want of a sign-in", [run("failed", at(0, 9), { error: "The script failed: 401 Unauthorized (line 1)" })]],
+    ["its run waits for an answer", [run("waiting", at(0, 9), { attention: ROUTINE_PERSON_WAIT })]],
+    ["it failed again and again", [run("failed", at(0, 9)), run("failed", at(-1, 9))]],
+    ["its checks cannot read", [], { checks: ["mail"], checkTrouble: "The script failed: No connected account found (line 1)" }],
+  ])("asks for that app before anything else, when %s", (_when, runs, overrides) => {
+    const waits = automation(runs, { ...overrides, signedOut });
+    expect(automationStatus(waits, NOW)).toEqual(reconnect);
+    expect(statusLine(waits, NOW)).toMatch(/^Needs you · /);
+  });
+
+  it("asks nothing while it is paused", () => {
+    expect(automationStatus(automation([], { signedOut, enabled: false }), NOW)).toEqual({ state: "paused" });
+  });
+
+  it("says in the row of a run started by hand why it read nothing, and never sends the person to the AI's sign-in for it", () => {
+    expect(runLine(runNow(9), NOW)).toMatchObject({ mark: "✗", text: "Gmail needs to be reconnected." });
+    const chosen = "Couldn't read Gmail. The account this routine reads isn't connected, or its bot may not use it. Reconnect it in Connected apps, or choose another account in the routine.";
+    expect(runLine(runNow(9, { error: chosen }), NOW).text).toBe("Gmail needs to be reconnected.");
+    expect(automationStatus(automation([runNow(9)], { checks: ["mail"], checkTrouble: unread }), NOW)).toEqual({ state: "needs-you", reason: unread, fix: "reconnect" });
+  });
+
+  it.each<[what: string, overrides: Partial<Routine>]>([["checks", { checks: ["mail"] }], ["script", { script: { code: "", sha256: "", uses: ["app:gmail"] } }]])("is on again once nothing stops its %s any more, whatever a run by hand met before", (_what, overrides) => {
+    expect(automationStatus(automation([runNow(10), runNow(9)], overrides), NOW)).toEqual({ state: "working" });
+    const itsBotFailed = runNow(10, { threadId: "chat", checkKey: "gmail-1", error: "Claude is signed out. Run claude auth login." });
+    expect(automationStatus(automation([itsBotFailed], overrides), NOW)).toMatchObject({ fix: "sign-in" });
   });
 });
 

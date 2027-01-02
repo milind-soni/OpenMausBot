@@ -34,13 +34,13 @@ else {
   const runs = readFileSync(process.env.FAKE_NPM_LOG, 'utf8').trim().split('\\n').length;
   const broken = mode === 'broken' || (mode === 'broken-once' && runs === 1);
   if (mode !== 'no-bin' && process.platform === 'win32') {
-    writeFileSync(join(prefix, 'fakebin.js'), broken ? "throw new Error('Missing optional dependency fake-engine-platform.');\\n" : "console.log('fixture');\\n");
+    writeFileSync(join(prefix, 'fakebin.js'), (process.env.FAKE_BIN_LOG ? 'require("node:fs").appendFileSync(process.env.FAKE_BIN_LOG, "run\\\\n");\\n' : '') + (broken ? "throw new Error('Missing optional dependency fake-engine-platform.');\\n" : "console.log('fixture');\\n"));
     writeFileSync(join(prefix, 'fakebin.cmd'), '@echo off\\r\\nnode "%~dp0\\\\fakebin.js" %*\\r\\n');
   } else if (mode !== 'no-bin') {
     mkdirSync(join(prefix, 'bin'), { recursive: true });
     writeFileSync(join(prefix, 'bin', 'fakebin'), broken
-      ? '#!/bin/sh\\necho "fakebin.js:1" >&2\\necho "Error: Missing optional dependency fake-engine-platform." >&2\\nexit 1\\n'
-      : '#!/bin/sh\\necho fixture\\n', { mode: 0o755 });
+      ? '#!/bin/sh\\n[ -n "$FAKE_BIN_LOG" ] && echo run >> "$FAKE_BIN_LOG"\\necho "fakebin.js:1" >&2\\necho "Error: Missing optional dependency fake-engine-platform." >&2\\nexit 1\\n'
+      : '#!/bin/sh\\n[ -n "$FAKE_BIN_LOG" ] && echo run >> "$FAKE_BIN_LOG"\\necho fixture\\n', { mode: 0o755 });
   }
   if (mode === 'slow') setTimeout(() => process.exit(0), 300); else process.exit(0);
 }
@@ -105,9 +105,15 @@ describe("npm package detection", () => {
 describe("checking the installed command starts", () => {
   const { ctx, calls } = useFakeNpm();
 
+  const binRuns = () => { try { return readFileSync(join(ctx.scratch, "bin-runs.log"), "utf8").trim().split("\n").filter(Boolean).length; } catch { return 0; } };
+
   it("installs again when npm left a command that does not start", async () => {
     process.env.FAKE_NPM_MODE = "broken-once";
-    await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin" });
+    process.env.FAKE_BIN_LOG = join(ctx.scratch, "bin-runs.log");
+    try {
+      await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin" });
+    } finally { delete process.env.FAKE_BIN_LOG; }
+    expect(binRuns()).toBe(2);
     expect(calls()).toHaveLength(2);
     for (const call of calls()) expect(call.args).toContain("--include=optional");
   });
@@ -118,6 +124,18 @@ describe("checking the installed command starts", () => {
     expect(failure).toContain("`fakebin` does not start: Error: Missing optional dependency fake-engine-platform.");
     expect(failure).toContain("install again from Settings");
     expect(calls()).toHaveLength(2);
+  });
+
+  it("starts neither the command nor a second install once the engine is disabled", async () => {
+    process.env.FAKE_NPM_MODE = "broken-once";
+    process.env.FAKE_BIN_LOG = join(ctx.scratch, "bin-runs.log");
+    let failure: string;
+    try {
+      failure = await installNpmEngine("fake-engine", { baseDir: ctx.base, cli: "fakebin", stopped: () => true }).then(() => "", (error: Error) => error.message);
+    } finally { delete process.env.FAKE_BIN_LOG; }
+    expect(failure).toContain("was disabled during the install");
+    expect(binRuns()).toBe(0);
+    expect(calls()).toHaveLength(1);
   });
 });
 

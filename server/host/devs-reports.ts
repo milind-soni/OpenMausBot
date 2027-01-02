@@ -525,19 +525,38 @@ export function createDevsReports(deps: DevsReportsDeps) {
   const timer = deps.timer === false ? null : startDueTimer({ run: tick, now, retryMs: TICK_MS,
     next: () => waiting.length || told.length ? now() : Math.min(nextAskAt, ...outbox.map((queued) => queued.nextAt)) });
 
+  const prepareNote = (threadId: string, tools: boolean): { text: string; commit: () => void } => {
+    const fixed = tracked.filter((one) => one.threadId === threadId && one.told !== undefined && !one.noted);
+    const notes = fixed.map((one) => fixedNote(one, one.fixedIn ?? "")).join("");
+    const entry = waiting.filter((one) => one.threadId === threadId && !inFlight.has(one.messageId)).at(-1);
+    const text = entry ? notes + (tools ? TURN_NOTE : "") : notes;
+    let committed = false;
+    return {
+      text,
+      commit() {
+        if (committed) return;
+        committed = true;
+        if (fixed.length) {
+          for (const one of fixed) one.noted = true;
+          save();
+        }
+        if (entry) {
+          entry.answered = true;
+          entry.offered = entry.offered === true || tools;
+        }
+      },
+    };
+  };
+
   return {
+    /** Prepares the turn's @devs / fixed-report note without recording delivery until `commit()` is called. */
+    prepareNote,
     /** The note on a turn in this conversation while a @devs message waits for its summary (none for a turn without
      * OpenMausBot's tools); and, on the first turn after its line, that a report's fix runs here now. Empty otherwise. */
     note(threadId: string, tools: boolean): string {
-      const fixed = tracked.filter((one) => one.threadId === threadId && one.told !== undefined && !one.noted);
-      for (const one of fixed) one.noted = true;
-      if (fixed.length) save();
-      const notes = fixed.map((one) => fixedNote(one, one.fixedIn ?? "")).join("");
-      const entry = waiting.filter((one) => one.threadId === threadId && !inFlight.has(one.messageId)).at(-1);
-      if (!entry) return notes;
-      entry.answered = true;
-      entry.offered = entry.offered === true || tools;
-      return notes + (tools ? TURN_NOTE : "");
+      const prepared = prepareNote(threadId, tools);
+      prepared.commit();
+      return prepared.text;
     },
     /** A Team Cloud's member left: their reports are no longer followed, so nothing is told about them. */
     forget(person: string) {

@@ -70,6 +70,8 @@ describe("coming back", () => {
     expect(comingBackApplies({ ...person, memoryEnabled: false })).toBe(false);
     // a teammate on a shared bot, or a guest on a personal Cloud, never sees the owner's asks or words
     expect(comingBackApplies({ ...person, owner: false })).toBe(false);
+    // slash commands skip the note so missed-rule reminders are not spent on a turn whose recall block is stripped
+    expect(comingBackApplies({ ...person, slashCommand: true })).toBe(false);
   });
 
   it("leaves out a missed rule when the bot cannot write skills this turn", () => {
