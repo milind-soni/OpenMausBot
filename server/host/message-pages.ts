@@ -17,8 +17,8 @@ export function pageSize(raw: string | null): number | null | undefined {
 
 /** Provenance and Telegram reply context belong to the stored message and provider, not the client wire. */
 export function withoutServerMessageContext(message: Message): Message {
-  if (message.wordsFrom === undefined && message.telegramReplyContext === undefined) return message;
-  const { wordsFrom: _wordsFrom, telegramReplyContext: _telegramReplyContext, ...rest } = message;
+  if (message.wordsFrom === undefined && message.telegramReplyContext === undefined && message.answersRequest === undefined) return message;
+  const { wordsFrom: _wordsFrom, telegramReplyContext: _telegramReplyContext, answersRequest: _answersRequest, ...rest } = message;
   return rest;
 }
 

@@ -63,6 +63,7 @@ export type { InstalledPlaybook, InstalledPackageMetadata, MausColor } from "../
 export type Message = WireMessage & /* Server-only: message-pages.ts leaves it out. */ WordsFrom & {
   checkedFile?: import("./harness/task-file.ts").CheckedFile;
   skipMemoryCapture?: boolean;
+  answersRequest?: true;
   originalRequestId?: string;
   /** Server-held Telegram reply excerpt, never part of the person's typed text. */
   telegramReplyContext?: string;
