@@ -19,6 +19,7 @@
   "chat.draftBlock.copied": "Скопійовано",
   "chat.draftBlock.copyFailed": "Не вдалося скопіювати",
   "chat.draftBlock.useInMessage": "Вставити в повідомлення",
+  "chat.unsavedVersion": "Відкрити мою незбережену версію",
   "activity.tool.team.showDraft": "Показати чернетку",
   "serverError.draftBlock.notHere": "Цієї чернетки немає в цій розмові.",
   "chat.emailDraft.title": "Чернетка Gmail",

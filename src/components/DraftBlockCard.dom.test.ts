@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLocale } from "@/lib/i18n";
+import { forgetKeptDrafts } from "@/lib/kept-drafts";
 import type { Message } from "@/state/store";
 
 const voice = vi.hoisted(() => ({ configured: false, voice: "demo", playbackRate: 1.25 }));
@@ -33,6 +34,7 @@ beforeEach(() => {
   setLocale("en");
   posted.length = 0;
   composed.length = 0;
+  forgetKeptDrafts();
   container = document.createElement("div"); document.body.append(container); root = createRoot(container);
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -124,5 +126,32 @@ describe("the draft block", () => {
     expect(container.querySelector("textarea")).toBeNull();
     expect(container.textContent).toContain("We shipped it.");
     expect(buttons()).toEqual(["Copy"]);
+  });
+
+  describe("an edit that is not saved", () => {
+    const text = () => container.querySelector("textarea")!.value;
+    const write = (words: string) => act(async () => type(container.querySelector("textarea")!, words));
+    const leave = () => act(async () => root.render(null));
+    const changed: Message = { ...block, draftBlock: { ...block.draftBlock!, text: "Saved on the phone." } };
+
+    it("is there again after a look at another chat, until it is cancelled or saved", async () => {
+      await shown(); await write("My version."); await leave(); await shown();
+      expect(text()).toBe("My version.");
+      expect(buttons()).toContain("Save");
+      await click("Cancel"); await leave(); await shown();
+      expect(text()).toBe("We shipped it.");
+      await write("My version."); await click("Save"); await leave();
+      await shown(changed);
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
+    it("waits behind a button when the text was changed elsewhere meanwhile", async () => {
+      await shown(); await write("My version."); await leave(); await shown(changed);
+      expect(text()).toBe("Saved on the phone.");
+      await click("Open my unsaved version");
+      expect(text()).toBe("My version.");
+      await leave(); await shown(changed);
+      expect(text()).toBe("My version.");
+    });
   });
 });

@@ -17,6 +17,7 @@
   "chat.draftBlock.copied": "Kopiert",
   "chat.draftBlock.copyFailed": "Kopieren fehlgeschlagen",
   "chat.draftBlock.useInMessage": "In Nachricht übernehmen",
+  "chat.unsavedVersion": "Meine ungespeicherte Fassung öffnen",
   "activity.tool.team.showDraft": "Entwurf zeigen",
   "serverError.draftBlock.notHere": "Dieser Entwurf ist nicht in diesem Gespräch.",
   "settings.threads.saving": "Wird gespeichert …",

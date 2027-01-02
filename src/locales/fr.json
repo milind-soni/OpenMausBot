@@ -19,6 +19,7 @@
   "chat.draftBlock.copied": "Copié",
   "chat.draftBlock.copyFailed": "Copie impossible",
   "chat.draftBlock.useInMessage": "Utiliser dans le message",
+  "chat.unsavedVersion": "Ouvrir ma version non enregistrée",
   "activity.tool.team.showDraft": "Afficher le brouillon",
   "serverError.draftBlock.notHere": "Ce brouillon n'est pas dans cette conversation.",
   "settings.threads.saving": "Enregistrement…",

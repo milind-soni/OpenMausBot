@@ -9343,6 +9343,7 @@
   "chat.draftBlock.copied": "تم النسخ",
   "chat.draftBlock.copyFailed": "تعذّر النسخ",
   "chat.draftBlock.useInMessage": "استخدام في الرسالة",
+  "chat.unsavedVersion": "فتح نسختي غير المحفوظة",
   "activity.tool.team.showDraft": "عرض المسودة",
   "activity.tool.team.pinWidget": "تثبيت الأداة المصغّرة",
   "activity.tool.team.unpinWidget": "إلغاء تثبيت الأداة المصغّرة",

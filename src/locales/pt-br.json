@@ -14,6 +14,7 @@
   "chat.draftBlock.copied": "Copiado",
   "chat.draftBlock.copyFailed": "Não foi possível copiar",
   "chat.draftBlock.useInMessage": "Usar na mensagem",
+  "chat.unsavedVersion": "Abrir minha versão não salva",
   "activity.tool.team.showDraft": "Mostrar rascunho",
   "serverError.draftBlock.notHere": "Esse rascunho não está nesta conversa.",
   "voice.playbackRate": "Velocidade de reprodução",

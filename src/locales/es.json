@@ -19,6 +19,7 @@
   "chat.draftBlock.copied": "Copiado",
   "chat.draftBlock.copyFailed": "No se pudo copiar",
   "chat.draftBlock.useInMessage": "Usar en el mensaje",
+  "chat.unsavedVersion": "Abrir mi versión sin guardar",
   "activity.tool.team.showDraft": "Mostrar borrador",
   "serverError.draftBlock.notHere": "Ese borrador no está en esta conversación.",
   "chat.emailDraft.title": "Borrador de Gmail",

@@ -19,6 +19,7 @@
   "chat.draftBlock.copied": "Skopiowano",
   "chat.draftBlock.copyFailed": "Nie udało się skopiować",
   "chat.draftBlock.useInMessage": "Użyj w wiadomości",
+  "chat.unsavedVersion": "Otwórz moją niezapisaną wersję",
   "activity.tool.team.showDraft": "Pokaż szkic",
   "serverError.draftBlock.notHere": "Tego szkicu nie ma w tej rozmowie.",
   "chat.emailDraft.title": "Wersja robocza Gmaila",

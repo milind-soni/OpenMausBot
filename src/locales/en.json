@@ -10407,6 +10407,7 @@
   "chat.draftBlock.copied": "Copied",
   "chat.draftBlock.copyFailed": "Couldn't copy",
   "chat.draftBlock.useInMessage": "Use in message",
+  "chat.unsavedVersion": "Open my unsaved version",
   "activity.tool.team.showDraft": "Show draft",
   "activity.tool.team.pinWidget": "Pin widget",
   "activity.tool.team.unpinWidget": "Unpin widget",

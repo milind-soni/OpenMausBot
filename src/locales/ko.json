@@ -17,6 +17,7 @@
   "chat.draftBlock.copied": "복사됨",
   "chat.draftBlock.copyFailed": "복사하지 못했어요",
   "chat.draftBlock.useInMessage": "메시지에 사용",
+  "chat.unsavedVersion": "저장하지 않은 내 버전 열기",
   "activity.tool.team.showDraft": "초안 보기",
   "serverError.draftBlock.notHere": "그 초안은 이 대화에 없어요.",
   "chat.emailDraft.title": "Gmail 임시보관 메일",

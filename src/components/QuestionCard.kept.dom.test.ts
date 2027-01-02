@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BotEditorStore, type Message, type useStore } from "@/state/store";
-import { followKeptAnswers, keepAnswer, keptAnswer, MAX_KEPT_ANSWERS } from "@/lib/kept-answers";
+import { followKeptDrafts, keepDraft, keptDraft, MAX_KEPT_DRAFTS } from "@/lib/kept-drafts";
 import { publishLiveFrame } from "@/lib/live-events";
 import { noteRefusedRequest, sessionCheck } from "@/lib/session-ended";
 import type { ServerFrame } from "../../shared/wire";
@@ -68,7 +68,7 @@ beforeEach(() => {
   document.body.appendChild(host);
   root = createRoot(host);
   dispatch.mockReset();
-  stop = followKeptAnswers();
+  stop = followKeptDrafts();
 });
 
 afterEach(() => {
@@ -137,7 +137,7 @@ describe("a question card left half filled in", () => {
   it("is forgotten when the card comes back settled and nothing was heard of it", () => {
     open(); fillIn(); leave();
     open(asked({ answered: "answer" }));
-    expect(keptAnswer({ threadId: "t1", requestId: "req-1", part: "card" })).toBeUndefined();
+    expect(keptDraft({ threadId: "t1", id: "req-1", part: "card" })).toBeUndefined();
   });
 
   it("is forgotten with its conversation", () => {
@@ -178,7 +178,7 @@ describe("a question card left half filled in", () => {
     const password: AskQuestion = { question: "What is the router's password?", header: "Router", options: [] };
     const both = asked({}, [city, password]);
     open(both); fillIn("correct horse battery staple"); leave();
-    expect(JSON.stringify(keptAnswer({ threadId: "t1", requestId: "req-1", part: "card" }))).not.toContain("horse");
+    expect(JSON.stringify(keptDraft({ threadId: "t1", id: "req-1", part: "card" }))).not.toContain("horse");
     open(both);
     expect(shown()).toEqual({ tab: "Router", answered: 1, words: "" });
   });
@@ -190,18 +190,18 @@ describe("a question card left half filled in", () => {
 });
 
 it("keeps the newest answers only", () => {
-  for (let i = 0; i <= MAX_KEPT_ANSWERS; i++) keepAnswer({ threadId: "t", requestId: `r${i}`, part: "card" }, i);
-  expect(keptAnswer({ threadId: "t", requestId: "r0", part: "card" })).toBeUndefined();
-  expect(keptAnswer({ threadId: "t", requestId: "r1", part: "card" })).toBe(1);
-  expect(keptAnswer({ threadId: "t", requestId: `r${MAX_KEPT_ANSWERS}`, part: "card" })).toBe(MAX_KEPT_ANSWERS);
+  for (let i = 0; i <= MAX_KEPT_DRAFTS; i++) keepDraft({ threadId: "t", id: `r${i}`, part: "card" }, i);
+  expect(keptDraft({ threadId: "t", id: "r0", part: "card" })).toBeUndefined();
+  expect(keptDraft({ threadId: "t", id: "r1", part: "card" })).toBe(1);
+  expect(keptDraft({ threadId: "t", id: `r${MAX_KEPT_DRAFTS}`, part: "card" })).toBe(MAX_KEPT_DRAFTS);
 });
 
 it("forgets everything when the person is signed out", async () => {
   vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: "forbidden" }), { status: 403 }));
-  const spot = { threadId: "t", requestId: "r", part: "card" } as const;
-  keepAnswer(spot, WORDS);
+  const spot = { threadId: "t", id: "r", part: "card" } as const;
+  keepDraft(spot, WORDS);
   noteRefusedRequest();
   await sessionCheck();
-  expect(keptAnswer(spot)).toBeUndefined();
+  expect(keptDraft(spot)).toBeUndefined();
   vi.unstubAllGlobals();
 });
