@@ -1,4 +1,4 @@
-// Removes only the event logs of long-idle closed or archived threads; never transcripts or records, nor a busy, unread or handed-off thread.
+// Removes only the event logs of long-idle closed or archived threads, never transcripts or records.
 import { join } from "node:path";
 import { EVENTS_DIR, NATIVE_DIR } from "./config.ts";
 import { discardNativeLog } from "./drivers/native.ts";
@@ -8,6 +8,7 @@ export interface ThreadLogRetentionCandidate {
   threadId: string;
   closedAt: number | null;
   archivedAt: number | null;
+  snoozedUntil?: number;
   unread: boolean;
   busy: boolean;
   openDirectHandoff: boolean;
@@ -32,6 +33,7 @@ export function sweepThreadEventLogs(
   for (const candidate of candidates) {
     if (!ID.test(candidate.threadId)) continue;
     if (candidate.unread || candidate.busy || candidate.openDirectHandoff) continue;
+    if (candidate.snoozedUntil === 0 || (candidate.snoozedUntil !== undefined && candidate.snoozedUntil > now)) continue;
     const since = idleSince(candidate);
     if (since === null || since >= cutoff) continue;
     let removedAny = false;
