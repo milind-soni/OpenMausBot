@@ -704,6 +704,22 @@ describe("Bitwarden through its command line tool", () => {
     expect(unsupported.status()).toEqual({ connected: true, server: "vault.bitwarden.com", account: "bot@acme.test", items: 0, empty: { total: 2, hiddenPasswords: 0 } });
   });
 
+  it("does not retry an expired unlock after the account is cleared", async () => {
+    const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
+    const vault: BitwardenLogins = new BitwardenLogins({
+      credentials: () => CREDENTIALS,
+      run: async (args, env) => {
+        if (args[0] === "status" && env?.BW_SESSION) {
+          vault.clear();
+          fake.expire();
+        }
+        return fake.run(args, env);
+      },
+    });
+    await expect(vault.refresh(CREDENTIALS)).rejects.toThrow();
+    expect(fake.calls.filter(call => call.startsWith("unlock "))).toHaveLength(1);
+  });
+
   it("retries unlock once when post-unlock status briefly reports locked on connect, and keeps manual Refresh forced even during an automatic refresh", async () => {
     let now = 1_000_000;
     const fake = fakeBw({ ...CREDENTIALS, email: "bot@acme.test", items: ITEMS });
@@ -740,6 +756,8 @@ describe("Bitwarden through its command line tool", () => {
     const manualRefresh = vault.refresh();
     releaseAutoSync!();
     await Promise.all([autoRefresh, manualRefresh]);
+    expect(fake.calls.indexOf("list items [session]")).toBeGreaterThanOrEqual(0);
+    expect(fake.calls.indexOf("list items [session]")).toBeLessThan(fake.calls.indexOf("sync --force [session]"));
     expect(fake.calls.filter((call) => call.startsWith("sync"))).toEqual(["sync [session]", "sync --force [session]"]);
   });
 });

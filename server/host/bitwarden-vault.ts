@@ -226,10 +226,14 @@ export class BitwardenLogins implements VaultProvider {
 
   private reload({ candidate, forceCli }: { candidate?: BitwardenCredentials; forceCli: boolean }): Promise<BitwardenStatus> {
     if (!candidate && this.refreshing && (!forceCli || this.refreshing.forceCli)) return this.refreshing.run;
-    const entry = { forceCli, run: Promise.resolve({ connected: false } as BitwardenStatus) };
-    entry.run = this.load(candidate, forceCli).finally(() => { if (this.refreshing === entry) this.refreshing = null; });
-    if (!candidate) this.refreshing = entry;
-    return entry.run;
+    if (candidate) return this.load(candidate, forceCli);
+    const generation = this.generation;
+    const load = () => generation === this.generation ? this.load(undefined, forceCli) : this.status();
+    // Wait for the prior list operation too, so stale results cannot overwrite a manual refresh.
+    const pending = this.refreshing ? this.refreshing.run.then(load, load) : this.load(undefined, forceCli);
+    const run = pending.finally(() => { if (this.refreshing?.run === run) this.refreshing = null; });
+    this.refreshing = { forceCli, run };
+    return run;
   }
 
   async fresh(): Promise<void> {
@@ -379,8 +383,13 @@ export class BitwardenLogins implements VaultProvider {
     const generation = this.generation;
     const host = hostOf(credentials.serverUrl);
     const check = (result: BwResult) => { if (result.code !== 0 || result.timedOut) throw bitwardenProblem(result, host); return result.stdout; };
+    const ensureCurrent = () => {
+      if (generation !== this.generation) throw new BitwardenProblem(UNREADABLE, "unavailable");
+    };
     for (let attempt = 0; ; attempt++) {
+      ensureCurrent();
       const before = this.statusOf(check(await this.run(["status"])));
+      ensureCurrent();
       let signedOut = before.status === "unauthenticated";
       const server = bitwardenServerUrl(before.serverUrl ?? DEFAULT_SERVER);
       const elsewhere = server !== bitwardenServerUrl(credentials.serverUrl) || (this.signedInAs !== null && this.signedInAs !== credentials.clientId);
@@ -395,10 +404,13 @@ export class BitwardenLogins implements VaultProvider {
         signedOut = true;
       }
       if (signedOut) {
+        ensureCurrent();
         check(await this.run(["config", "server", credentials.serverUrl]));
+        ensureCurrent();
         check(await this.run(["login", "--apikey"], { BW_CLIENTID: credentials.clientId, BW_CLIENTSECRET: credentials.clientSecret }));
         if (generation === this.generation) this.signedInAs = credentials.clientId;
       }
+      ensureCurrent();
       const key = check(await this.run(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], { BW_PASSWORD: credentials.password })).trim();
       if (!key) throw new BitwardenProblem(LOCKED, "unreadable");
       const after = await this.run(["status"], { BW_SESSION: key });
