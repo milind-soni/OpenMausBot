@@ -265,6 +265,40 @@ it("recovers a coordinated specialist and returns its result to the Chief exactl
   });
 }, 90_000);
 
+it("fails a picked coordinated hand-off with its reason instead of recovering it on the backup AI", async () => {
+  await withRecoveryFixture({ scripted: true }, async ({ api, control, calls, dataDir, backupPrompts, evidence }) => {
+    const { bot: chief } = await control("new-bot", "--name", "Picked recovery Chief", "--section", "Leadership");
+    const { bot: specialist } = await control("new-bot", "--name", "Picked recovery specialist", "--section", "Engineering");
+    await api("PATCH", `/api/bots/${chief.id}`, {
+      chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true,
+    });
+    await api("PATCH", `/api/bots/${specialist.id}/tasks/${specialist.activeTaskId}`, {
+      modelSelection: primary, updateBotDefault: true, approvalMode: "ask",
+    });
+    const brief = "PICKED_RECOVERY_MUST_NOT_SWITCH_8M";
+    const planPath = join(dataDir, "room-plan.json");
+    writeFileSync(planPath, JSON.stringify({
+      [chief.id]: { turns: [
+        { steps: [{ arguments: { bot_ids: [specialist.id], thread: "new", model_selection: primary, request_key: "picked-recovery", message: brief } }], reply: "Assigned the picked check" },
+        { reply: "Chief heard the picked hand-off failed" },
+      ] },
+      [specialist.id]: { turns: [{ reply: "SHOULD_NOT_RUN_ON_BACKUP" }] },
+    }));
+    await control("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Ask Engineering to check this picked task and report the result.");
+    expect((await control("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "30")).status).toBe("settled");
+    const nodes = readHandoffs(dataDir);
+    evidence.push({ nodes });
+    const child = nodes.find((node) => node.botId === specialist.id)!;
+    expect(child.status).toBe("failed");
+    expect(JSON.stringify(child)).toContain("Internal error");
+    expect(backupPrompts().filter((prompt) => JSON.stringify(prompt).includes(brief))).toHaveLength(0);
+    expect(calls().filter((call) => call.method === "initialize.error")).toHaveLength(1);
+    expect(calls().some((call) => call.method === "session/prompt")).toBe(false);
+    const after = (await api("GET", "/api/bots")).bots.find((bot: any) => bot.id === specialist.id);
+    expect(after.tasks.find((task: any) => task.threadId === child.threadId)).toMatchObject({ modelSelection: primary, busy: false });
+  });
+}, 90_000);
+
 it("tries the next backup when the first saved backup model is no longer offered", async () => {
   await withRecoveryFixture({ enabled: false }, async ({ api, control, calls, backupPrompts }) => {
     const { bot } = await control("new-bot", "--name", "Retired backup model");
@@ -483,7 +517,8 @@ it("carries an OpenCode bot at its usage limit on with the bot's own backup, and
       const rows = await messages();
       const followUp = rows.findLastIndex((message) => message.role === "user" && message.text === "try again");
       expect(rows.slice(followUp + 1).filter((message) => message.role === "bot" && message.kind === "text"), "the backup answers the follow-up too")
-        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true })]);
+        .toEqual([expect.objectContaining({ text: "hello from fake claude", turnSucceeded: true, ranOn: backup })]);
+      expect(rows.slice(0, followUp).findLast((message) => message.role === "bot" && message.kind === "text"), "the refused message's reply names the backup").toMatchObject({ ranOn: backup });
       expect(serverLog()).not.toContain("switch-refused");
       evidence.push({ messages: await messages() });
     });
@@ -513,4 +548,20 @@ it("moves an OpenCode bot whose refused turn had already run a tool to its own b
       expect(backupPrompts()).toHaveLength(1);
       evidence.push({ messages: await messages() });
     });
+}, 90_000);
+
+it("reaches the second provider when the first backup is signed out and removed from the eligible list", async () => {
+  await withRecoveryFixture({ enabled: false, backupFails: true, codexBackup: true }, async ({ api, control, backupPrompts }) => {
+    const { bot } = await control("new-bot", "--name", "Two backups");
+    const threadId = bot.activeTaskId;
+    const healthy = { instanceId: "codex", model: "gpt-fake-default" };
+    await api("PATCH", `/api/bots/${bot.id}`, { modelSelection: primary, fallback: [backup, healthy] });
+    await control("send", "--bot", bot.id, "--task", threadId, "--text", "TWO_BACKUPS_9T");
+    const wait = await control("wait", "--bot", bot.id, "--task", threadId, "--timeout", "30");
+    expect(backupPrompts()).toHaveLength(1);
+    expect(wait.status).toBe("settled");
+    const { messages } = await api("GET", `/api/threads/${threadId}/messages?limit=100`);
+    expect(messages.filter((message: any) => message.role === "user" && message.text === "TWO_BACKUPS_9T")).toHaveLength(1);
+    expect(messages.filter((message: any) => message.tool?.name?.startsWith("recovery:"))).toHaveLength(2);
+  });
 }, 90_000);

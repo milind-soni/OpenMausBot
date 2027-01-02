@@ -64,7 +64,7 @@
 //   FAKE_CODEX_TEXT_ROUTES  `codex exec`: JSON {"marker": "reply"}; the first marker in the prompt picks the reply
 //   FAKE_CODEX_TEXT_REPLY  `codex exec` reply when no route matches (default "fake background answer")
 //   FAKE_CODEX_TEXT_LOG  `codex exec`: append {argv, cwd, prompt, env} per call
-//   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | exit | hang | tool | noisy
+//   FAKE_CODEX_TEXT_MODE  `codex exec`: ok (default) | fail | signed-out | exit | hang | tool | noisy
 //   FAKE_CODEX_TEXT_REFUSE  `codex exec`: comma-separated models answered with the 400 a ChatGPT account gets for gpt-5.4-mini
 //   FAKE_CODEX_TEXT_BLOCK  `codex exec`: comma-separated models answered with the 403 OpenAI sends a region it does not serve
 //   FAKE_CODEX_CATALOG_FAILURES  the first N null-cursor model/list requests fail (count in FAKE_CODEX_STATE)
@@ -74,6 +74,7 @@
 //   FAKE_CODEX_EFFORTS  "1": model/list rows declare supportedReasoningEfforts (gpt-fake-default includes "ultra" and "persistent", gpt-page-two stops at "max")
 //   FAKE_CODEX_UPDATED_FILE  while this file exists, the CLI was updated in place: --version answers codex-cli 0.162.1
 //     and model/list also offers gpt-6.1-sol
+//   FAKE_CODEX_MCP_ENV  JSON config/read reports as every overridden mount's `env` (with FAKE_CODEX_MCP_OVERRIDES)
 //   FAKE_CODEX_MCP_START  "1": on thread/start, start each `-c mcp_servers.*` mount as codex-cli 0.160.1 does
 //     (its initialize, or FAKE_CODEX_MCP_HANDSHAKE) and dump mcpStartup[name]
 //   FAKE_CODEX_MCP_READY_MS  each `-c mcp_servers.*` mount is reported starting after the thread/start or
@@ -239,9 +240,10 @@ if (process.argv[2] === "exec") {
     event({ type: "turn.failed", error: { message } });
     process.exit(1);
   }
-  if (textMode === "fail") {
-    event({ type: "error", message: "unexpected status 401 Unauthorized" });
-    event({ type: "turn.failed", error: { message: "unexpected status 401 Unauthorized" } });
+  if (textMode === "fail" || textMode === "signed-out") {
+    const message = textMode === "fail" ? "unexpected status 401 Unauthorized" : "Your access token could not be refreshed. Please log out and sign in again.";
+    event({ type: "error", message });
+    event({ type: "turn.failed", error: { message } });
     process.exit(1);
   }
   if (textMode === "tool") {
@@ -277,9 +279,10 @@ for (let index = 0; process.env.FAKE_CODEX_MCP_OVERRIDES === "1" && index < proc
     for (const [, key] of process.argv[index]!.matchAll(/("(?:[^"\\]|\\.)*") = \{ enabled = false \}/g)) mcpOverrides[JSON.parse(key!) as string] = { enabled: false };
     continue;
   }
-  const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.]+)=(.*)$/.exec(process.argv[index]!) : null;
+  const match = process.argv[index - 1] === "-c" ? /^mcp_servers\.([^.]+)\.([^.=]+)=(.*)$/.exec(process.argv[index]!) : null;
   if (match) (mcpOverrides[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
 }
+if (process.env.FAKE_CODEX_MCP_ENV) for (const mount of Object.values(mcpOverrides)) mount.env = JSON.parse(process.env.FAKE_CODEX_MCP_ENV);
 // codex-cli 0.160 config/read reports every shell_environment_policy field, null when unset. A `-c
 // shell_environment_policy.exclude=[…]` override replaces the list and drops the lower `filters` (0.160.1).
 const shellExcludeOverride = process.argv.reduce<unknown>((found, arg, index) => {
@@ -350,11 +353,12 @@ const mcpMounts = (): Record<string, Record<string, unknown>> => {
     if (!match) return;
     (mounts[match[1]!] ??= {})[match[2]!] = tomlValue(match[3]!);
   });
-  // codex-cli 0.172.0 merges a thread's dotted `mcp_servers.*` config keys over the command line's, key by key.
+  // codex-cli 0.172.0 merges a thread's `mcp_servers` config, dotted or whole, over the command line's, key by key.
   const thread = [...calls].reverse().find((call) => call.method === "thread/start" || call.method === "thread/resume");
   for (const [key, value] of Object.entries((thread?.params as { config?: Record<string, unknown> } | null)?.config ?? {})) {
     const match = /^mcp_servers\.([^.]+)\.([^.]+)$/.exec(key);
     if (match) (mounts[match[1]!] ??= {})[match[2]!] = value;
+    if (key === "mcp_servers") for (const [name, fields] of Object.entries(value as Record<string, Record<string, unknown>>)) Object.assign(mounts[name] ??= {}, fields);
   }
   return mounts;
 };
@@ -368,6 +372,8 @@ const startStdioMcp = (mount: Record<string, unknown>, handshake: unknown): Prom
   const done = (result: McpStartup) => { clearTimeout(timer); child.kill(); resolve(result); };
   const timer = setTimeout(() => done({ status: "failed", error: "startup timed out" }), 20_000);
   child.on("error", (error) => done({ status: "failed", error: mcpError(error) }));
+  child.on("close", () => done({ status: "failed", error: "connection closed: initialize response" }));
+  child.stdin.on("error", () => {});
   const write = (frame: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
   let pending = "";
   child.stdout.on("data", (chunk) => {
@@ -623,6 +629,7 @@ const playRoomPlanTurn = (msg: any, planPath: string) => {
 };
 
 let buf = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
   buf += chunk;
   let nl;
@@ -760,7 +767,9 @@ process.stdin.on("data", (chunk) => {
         }
         break;
       }
-      case "config/read":
+      case "config/read": {
+        const path = process.env.FAKE_CODEX_INSTRUCTIONS_FILE;
+        const instructions = path && existsSync(path) ? readFileSync(path, "utf8") : process.env.FAKE_CODEX_INSTRUCTIONS ?? null;
         logStartup("config/read");
         if (process.env.FAKE_CODEX_CONFIG_HOLD_FILE && existsSync(process.env.FAKE_CODEX_CONFIG_HOLD_FILE) && !msg.released) {
           const held = process.env.FAKE_CODEX_CONFIG_HOLD_FILE;
@@ -806,8 +815,7 @@ process.stdin.on("data", (chunk) => {
                     harmless_name: { env: { DISPLAY_LABEL: "innocuous-config-secret-7a9c" } },
                   },
                 }),
-              developer_instructions: process.env.FAKE_CODEX_INSTRUCTIONS_FILE && existsSync(process.env.FAKE_CODEX_INSTRUCTIONS_FILE)
-                ? readFileSync(process.env.FAKE_CODEX_INSTRUCTIONS_FILE, "utf8") : process.env.FAKE_CODEX_INSTRUCTIONS ?? null,
+              developer_instructions: instructions,
               shell_environment_policy: shellEnvironmentPolicy(),
               features: Object.fromEntries(process.argv.flatMap((arg, index) => {
                 const match = process.argv[index - 1] === "-c" ? /^features\.(\w+)=(true|false)$/.exec(arg) : null;
@@ -818,6 +826,7 @@ process.stdin.on("data", (chunk) => {
           },
         });
         break;
+      }
       case "thread/resume":
         dump();
         developerInstructions = msg.params?.developerInstructions ?? "";

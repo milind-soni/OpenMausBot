@@ -1,3 +1,4 @@
+import { JobMemory } from "@/components/workflows/JobMemory";
 import { useEffect, useLayoutEffect, useRef, useState, type TextareaHTMLAttributes } from "react";
 import { X } from "lucide-react";
 
@@ -86,6 +87,8 @@ const NOTES = cn(WRITING_FIELD, "min-h-20");
 
 export function MemoryPage({ bot }: BotPageContext) {
   const memory = useMemoryDoc(bot);
+  /** The head of each version of the file this page saved against, by the version's hash. */
+  const heads = useRef(new Map<string, string>());
   const on = bot.memoryEnabled !== false;
   const team = useTeamMemoryEntries(bot.id, memory.mine && on && !bot.defaultBot?.person, memory.docs);
   if (!on) return <RowNote>{t("botPanel.library.memoryOff", { name: bot.name })}</RowNote>;
@@ -94,11 +97,19 @@ export function MemoryPage({ bot }: BotPageContext) {
   if (!index) return null;
   const { head, notes } = splitMemoryHead(index.text), thread = memory.thread;
   const save = async (text: string, hash: string) => {
-    const saved = await saveMemoryDoc(bot.id, MEMORY_INDEX, head + text, hash, memory.mine);
-    return saved.ok ? { ...saved, doc: { ...saved.doc, text } } : { ...saved, current: splitMemoryHead(saved.current).notes };
+    const ownHead = heads.current.get(hash) ?? head;
+    const saved = await saveMemoryDoc(bot.id, MEMORY_INDEX, ownHead + text, hash, memory.mine);
+    if (saved.ok) {
+      heads.current.set(saved.doc.hash, ownHead);
+      return { ...saved, doc: { ...saved.doc, text } };
+    }
+    const now = splitMemoryHead(saved.current);
+    heads.current.set(saved.currentHash, now.head);
+    return { ...saved, current: now.notes };
   };
   return (
     <div key={`${bot.id}:${bot.threadId}`} data-panel-memory="" className="flex flex-col gap-6">
+      <JobMemory botId={bot.id} reload={memory.reload}/>
       {thread && (thread.scoped || thread.text.trim()) && (
         <MemoryText field={NOTES} attr="thread" label={t("memoryPage.thisThread")} doc={thread} placeholder={t("memoryPage.empty")} save={(text, hash) => saveThreadNotes(bot.id, bot.threadId, text, hash)} />
       )}

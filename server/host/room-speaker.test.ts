@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { createRoomSetupEngines, createRoomSpeakers, forgetStaleSpeakers, ROOM_SPEAKER_GRACE_MS, type RoomSpeaker } from "./room-speaker.ts";
+import { canDispatchRoomSpeaker, createRoomSetupEngines, createRoomSpeakers, forgetStaleSpeakers, ROOM_SPEAKER_GRACE_MS, type RoomSpeaker } from "./room-speaker.ts";
 
 const speaker = (over: Partial<RoomSpeaker> = {}): RoomSpeaker => ({ botId: "bot-ada", name: "Ada", color: "blue", since: 0, ...over });
 
@@ -146,4 +146,23 @@ describe("a room turn's selected engine during setup", () => {
     expect(engines.instanceId("bot-ada", "room-main")).toBe("backup");
     expect(engines.instanceId("bot-ops", "room-main")).toBe("primary");
   });
+});
+
+it("checks current membership and speaker ownership when room recall completes", async () => {
+  const claimed = speaker();
+  let room: { memberIds: string[] } | undefined = { memberIds: [claimed.botId] };
+  const dispatch = vi.fn();
+  const afterRecall = async (recall: Promise<string>) => {
+    const memory = await recall;
+    if (canDispatchRoomSpeaker(room, claimed, claimed)) dispatch(memory);
+  };
+  const pending = afterRecall(Promise.resolve("private memory"));
+  room = { memberIds: [] };
+  await pending;
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(canDispatchRoomSpeaker(undefined, claimed, claimed)).toBe(false);
+  room = { memberIds: [claimed.botId] };
+  expect(canDispatchRoomSpeaker(room, claimed, speaker())).toBe(false);
+  await afterRecall(Promise.resolve("allowed memory"));
+  expect(dispatch).toHaveBeenCalledWith("allowed memory");
 });

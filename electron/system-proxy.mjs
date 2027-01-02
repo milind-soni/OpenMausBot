@@ -1,6 +1,7 @@
 // A Mac app opened from Finder or the Dock never gets the shell's proxy variables, so on a network that only reaches the
 // internet through a proxy set in System Settings, the server's HTTPS calls (ChatGPT sign-in, model APIs) fail.
 import { execFile } from "node:child_process";
+import { failureKind } from "./cloud-signin.mjs";
 
 const PROXY_ENV = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"];
 /** Node's env proxy, unlike curl, does not exempt loopback, and matches an IPv6 host only bracketed ("[::1]"). */
@@ -81,5 +82,54 @@ export function createSystemProxyCache(lookup = systemProxyEnvironment) {
       const found = await lookup();
       if (generation === started) latest = found;
     },
+  };
+}
+
+/** Chromium's errors (Electron 43) for a proxy that refused, or could not be reached, before it opened a way to the service.
+ * Security: no certificate or TLS error belongs here, nor ERR_PROXY_CERTIFICATE_INVALID, a proxy's own bad certificate. */
+const PROXY_REFUSED = new Set(["ERR_TUNNEL_CONNECTION_FAILED", "ERR_PROXY_CONNECTION_FAILED", "ERR_PROXY_AUTH_UNSUPPORTED", "ERR_SOCKS_CONNECTION_FAILED"]);
+
+/** A main-process `fetch` that reaches the internet as the person's browser does. Node's own ignores the system proxy and
+ * trusts only its bundled certificates; Electron's `net` follows the system proxy (manual, PAC or WPAD) and trusts what the
+ * system trusts. Electron 43 has no network before the app is ready, and unlike Node keeps the app's web cookies and a
+ * response cache, which these requests must not touch. When the proxy itself refuses, the request goes once more, directly,
+ * through Node's fetch. */
+export function createSystemNetworkFetch({ app, net }) {
+  const answered = new Set();
+  let logged = "";
+  const log = (refusal, outcome) => {
+    const line = `[network] the system proxy refused a request (${refusal}); without the proxy: ${outcome}`;
+    if (line !== logged) console.warn(logged = line);
+  };
+  return async (url, init) => {
+    await app.whenReady();
+    const { origin } = new URL(url);
+    const answeredBefore = answered.has(origin);
+    let refusal;
+    try {
+      const response = await net.fetch(url, { ...init, cache: "no-store", credentials: "omit" });
+      // Electron 43 answers with the 407 a proxy gave instead of a tunnel, and only reading its body fails.
+      if (response.status === 407) await response.clone().arrayBuffer();
+      answered.add(origin);
+      return response;
+    } catch (error) {
+      refusal = failureKind(error);
+      if (!PROXY_REFUSED.has(refusal)) throw error;
+      // Chromium resends a request by itself when a kept connection closes unanswered, and then reports only the refusal of
+      // the new connection. After an answer from this service, one refusal does not prove that it never got the request.
+      const maybeSent = answered.delete(origin) || answeredBefore;
+      if (maybeSent && (init?.method ?? "GET") !== "GET") {
+        log(refusal, "not tried");
+        throw error;
+      }
+    }
+    try {
+      const response = await fetch(url, init);
+      log(refusal, "answered");
+      return response;
+    } catch (error) {
+      log(refusal, failureKind(error));
+      throw error;
+    }
   };
 }

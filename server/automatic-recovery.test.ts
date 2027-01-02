@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { recoveryCapabilityError, startupBackups } from "./automatic-recovery.ts";
+import { projectTurnBot, recoveryAttempts, recoveryCapabilityError, startupBackups, untriedBackups } from "./automatic-recovery.ts";
+import { threadModelFallback, type ThreadEngine } from "./thread-model.ts";
 
 describe("automatic recovery capabilities", () => {
   const engine = { driverKind: "qwenAgent", capabilities: {
@@ -47,5 +48,52 @@ describe("startup backups", () => {
     expect(startupBackups({}, { enabled: false, backup: app })).toEqual([]);
     expect(startupBackups({}, { enabled: false })).toEqual([]);
     expect(startupBackups({})).toEqual([]);
+  });
+});
+
+it("keeps a different provider of the same model and skips previous attempts even when reordered", () => {
+  const first = { instanceId: "provider-a", model: "shared" };
+  const second = { instanceId: "provider-b", model: "shared" };
+  const third = { instanceId: "provider-b", model: "other" };
+  expect(untriedBackups([second], first)).toEqual([second]);
+  expect(untriedBackups([third, first, second], second, [first])).toEqual([third]);
+  expect(untriedBackups([third, first, second], third, [first, second])).toEqual([]);
+});
+
+it("advances past an unavailable backup when thread healing returns to the failing primary", () => {
+  const primary = { instanceId: "primary", model: "sonnet" };
+  const unavailable = { ...primary, instanceId: "offline" };
+  const healthy = { ...primary, instanceId: "healthy" };
+  const engine = (instanceId: string): ThreadEngine => ({
+    instanceId, driverKind: "claudeAgent", enabled: true,
+    models: { default: "sonnet", options: [{ id: "sonnet", label: "Sonnet" }] },
+    snapshot: instanceId === unavailable.instanceId
+      ? { state: "unavailable", reason: "missing" }
+      : { state: "available", authenticated: true },
+  });
+  const backups = [unavailable, healthy];
+  const [selected] = untriedBackups(backups, primary);
+  expect(threadModelFallback(selected, primary, engine)).toBe("unavailable");
+  const givesWay = (candidate: typeof primary) => threadModelFallback(candidate, primary, engine);
+  expect(untriedBackups(backups, primary, [], givesWay)).toEqual([healthy]);
+  const attempts = recoveryAttempts(undefined, primary, selected);
+  expect(untriedBackups(backups, primary, attempts)).toEqual([healthy]);
+});
+
+describe("model selection before dispatch", () => {
+  const primary = { instanceId: "a", model: "main" };
+  const backup = { instanceId: "b", model: "backup" };
+  const attempts = recoveryAttempts(undefined, primary, backup);
+
+  it("defers a reset until the next ordinary turn", () => {
+    let modelSelection = backup;
+    const restore = () => { modelSelection = primary; };
+    const project = () => ({ modelSelection });
+    expect(projectTurnBot(attempts, restore, project)?.modelSelection).toEqual(backup);
+    expect(projectTurnBot(undefined, restore, project)?.modelSelection).toEqual(primary);
+  });
+
+  it.each([primary, { ...backup, instanceId: "another" }])("refuses a retry after projection changes to %j", modelSelection => {
+    expect(() => projectTurnBot(attempts, () => {}, () => ({ modelSelection }))).toThrow(/model changed/);
   });
 });

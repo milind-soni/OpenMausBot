@@ -10,8 +10,13 @@ tool output.
 - Better Auth 1.7.7 with email OTP, signed bearer sessions, hashed OTP storage,
   and D1-backed IP plus recipient rate limits.
 - A Cloudflare Email Sending binding that produces both HTML and plain-text OTP
-  messages. Authentication responses remain generic even when delivery fails;
-  email addresses, OTPs, secrets, and provider errors are never logged.
+  messages. A sign-in code the email provider refuses answers `503
+  email_not_sent`, the same for every address; password-reset and verification
+  requests stay generic, because only they skip addresses without an account.
+  Email addresses, OTPs, secrets, and provider errors are never logged.
+- A code request over a limit answers `429 rate_limited` with `Retry-After`. The
+  recipient limit (three per address in 15 minutes) counts before any account
+  lookup, so it says nothing about whether an account exists.
 - Owner-scoped desktop installations and independently revocable
   `omb_install_…` credentials. Account bearer tokens are never accepted as
   installation credentials, or vice versa.
@@ -236,13 +241,19 @@ shape.
 - `activity` `{ "v": 1, "token", "event": "start" | "update" | "end", "alert"?,
   "activity": { "botId", "botName", "kind": "needsYou" | "working", "headline",
   "since", "link", "color", "gradient", "body", "version"?, "ask"?, "status"?,
-  "waiting"? } }` starts, updates or ends a
+  "waiting"?, "request"?, "answers"? } }` starts, updates or ends a
   bot's Live Activity on iPhone, or sends an FCM token the data message the
   Android app turns into its ongoing "working" notification. The schema is as
   strict as `send`'s: `headline` is one line of at most 120 characters (the
   phone's own words, "Scout needs you", with the name filled in), `link` must
   be the app's chat link, colours are `#rrggbb`, and there is no field for a
-  line of text or an answer. `alert` is accepted on a `start` only (`400`
+  line of text. A version 1 `needsYou` may carry the waiting card and its own
+  choices, both or neither: `request` `{ "threadId", "requestId",
+  "permission" }` and `answers`, one to three `{ "label", "refusal" }` with a
+  one-line label of at most 60 characters. Each becomes a button whose target
+  is `{"answer", "t", "choice", "p"}` as JSON, never a URL. Choices that would
+  make the push larger than the 4,096 bytes APNs takes are left out, and the
+  ask is shown without them. `alert` is accepted on a `start` only (`400`
   elsewhere): an alerting update or end lights the screen and expands the
   Dynamic Island. `version: 1` with `ask` (`approval` | `question` | `signIn`
   | `other`), `status` (one line of at most 80, the phone's words without the
@@ -264,6 +275,16 @@ shape.
 stream would have posted (`openmaus.<threadId>.<seq>`), so a push and that
 notification replace each other instead of showing twice. Without one, the
 Worker uses the first 32 hex characters of SHA-256(`kind:threadId`).
+
+An installation can send a notification log UUID (v4) in the optional
+`X-OMB-Reply-Preview` header. Only paired APNs alerts of kind `done` use
+it to request a preview from the paired server. The alert identifier stays
+the same. Older relays and Cloud Admin keep the generic alert.
+
+Beside it, `X-OMB-Direct-Reply: 1` says that the alert is a bot's answer in
+its own chat. The payload then carries `directReply: true`, so that a phone can
+show the bot's picture for these alone. The header is ignored without a preview
+and for a room, and the picture never passes through the relay.
 
 **APNs.** `POST https://api.push.apple.com/3/device/<token>` (or
 `api.sandbox.push.apple.com` for a `sandbox` token) with `apns-push-type:
@@ -292,8 +313,8 @@ priority 10 for a start and 5 otherwise, a 15-minute expiration, and
 `{ "aps": { "timestamp", "event", "content-state": { "name": "BotActivity",
 "props": <the app's BotActivityProps as JSON: version 1 (`version`, `name`,
 `color`, `body`, `mood`, `kind`, `ask`, `status`, `waiting`, `since`, `link`,
-no answers) when asked for, else the earlier shape with `headline`, an empty
-line and no answers> }, "stale-date" (now + 15 min) | "dismissal-date" (an
+`answers`, empty without choices) when asked for, else the earlier shape with
+`headline`, an empty line and no answers> }, "stale-date" (now + 15 min) | "dismissal-date" (an
 end), and for a start only "attributes-type": "LiveActivityAttributes",
 "attributes": { "url" } and the alert ActivityKit requires to start one
 remotely, "alert": { "title": <headline>, "body": <bot name>, "sound" } } }`.

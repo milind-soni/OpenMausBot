@@ -7,7 +7,7 @@ export type LiveCardKind = "approval" | "review" | "question";
 
 /** "approval": a provider or peer ask the voice may decide with a strict yes/no.
  * "review": a harness-native proposal (skill, routine, profile, default
- * model, team setup, an MCP server change, a quota-switch offer) that must be
+ * model, team setup, an MCP server change, a quota-switch offer, a move) that must be
  * reviewed on screen.
  * "question": a provider question. An expired proposal is settled: nothing
  * can answer it any more. */
@@ -18,7 +18,7 @@ export function liveCardKind(card: OptionCardData | undefined): LiveCardKind | n
 
 /** What a card asks, answered or not. */
 export function cardKind(card: OptionCardData): LiveCardKind {
-  if (card.skillRequest || card.skillBatch || card.routineRequest || card.profileRequest || card.modelRequest || card.teamSetupRequest || card.mcpRequest || card.quotaSwitch || card.lendingLift) {
+  if (card.skillRequest || card.skillBatch || card.routineRequest || card.profileRequest || card.modelRequest || card.teamSetupRequest || card.mcpRequest || card.quotaSwitch || card.lendingLift || card.moveAsk) {
     return "review";
   }
   return card.tool ? "approval" : "question";

@@ -1,3 +1,5 @@
+import { offerWarmSnapshot } from "../harness/warm-snapshot.ts";
+import { WARM_HEADER } from "../../shared/warm-snapshot.ts";
 import { userError, userErrorFields } from "../user-errors.ts";
 import { basename, join } from "node:path";
 import { buffer as readWhole } from "node:stream/consumers";
@@ -41,7 +43,7 @@ import { answerAsleep, backgroundWhileAsleep } from "../cloud-power.ts";
 import { heldTail } from "../host/snapshot-tail.ts";
 import { createReadAhead } from "../read-ahead.ts";
 import type { WorkspaceBackupMaintenance } from "../workspace-backup-maintenance.ts";
-import { createJobRoutes } from "./jobs.ts";
+import { createJobRoutes, type JobRouteDeps } from "./jobs.ts";
 import { PASS, type RouteContext, type RouteHandler } from "./table.ts";
 
 const UPLOADED_NAME = /^[A-Za-z0-9-]+\.[A-Za-z0-9]{1,10}$/;
@@ -53,7 +55,8 @@ export interface ThreadRouteDeps {
     | "activeLeaf" | "activePath" | "bot" | "botByThread" | "bots" | "groupByThread" | "groupTaskByThread" | "groups" | "messagesFor"
     | "onChange" | "sections" | "tails" | "taskByThread" | "tasks">;
   coordinator: Pick<Coordinator, "job" | "node" | "stopHandoff">;
-  stopRefusal?(auth: RequestAuth, threadId: string): string | null;
+  recoveryPending?: JobRouteDeps["recoveryPending"];
+  workStopRefusal?: JobRouteDeps["workStopRefusal"];
   groupThreadIsWorking(groupId: string, threadId: string): boolean;
   /** What people's lines are called in this conversation (replies.ts PersonName). */
   userName(threadId: string): PersonName;
@@ -131,7 +134,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
     const cursor = shown.tasks?.find((task) => task.threadId === threadId)?.lastReadMessageId;
     return { ...shown, ...snapshotPage(threadId, limit, tail, cursor) };
   };
-  const jobs = createJobRoutes({ store, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.stopRefusal ? { stopRefusal: deps.stopRefusal } : {}) });
+  const jobs = createJobRoutes({ store, recoveryPending: deps.recoveryPending, coordinator: deps.coordinator, groupThreadIsWorking: deps.groupThreadIsWorking, viewerFor, visibleTo, sessions, ...(deps.workStopRefusal ? { workStopRefusal: deps.workStopRefusal } : {}) });
   const handle = async ({ req, res, url, path, method, auth, json, readBody }: RouteContext): Promise<unknown> => {
     let m: RegExpMatchArray | null = null;
     const member = auth.kind === "session" && auth.session.membershipAuthority === "team" ? auth.session.email : undefined;
@@ -189,6 +192,9 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const home = onOwnChat() && member ? shownBots.find((bot) => defaultBotPerson(bot) === member.trim().toLowerCase())?.id : undefined;
       const queued = publicBotQueuedMessages();
       const cursor = deps.streamCursor?.();
+      if (cursor && (auth.kind === "session" || auth.desktopViewer)) {
+        offerWarmSnapshot(res, req.headers[WARM_HEADER], auth.kind === "session" ? "session:" + auth.session.id : "desktop");
+      }
       return json(res, 200, {
         ...(cursor === undefined ? {} : { cursor }), ...(home ? { home } : {}),
         bots: shownBots.map((bot) => {
@@ -321,7 +327,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const messageText = message.text ?? "";
       // Only this viewer's link for this message; every check below runs again on what it stands for.
       const mediaGrant = mediaId ? mediaLinks.use(mediaId, threadId, message.id, auth) : null;
-      if (mediaId && !mediaGrant) return json(res, 404, { error: "that video link has expired", code: "media_link_expired" });
+      if (mediaId && !mediaGrant) return json(res, 404, { ...userError("serverError.attachment.mediaExpired"), code: "media_link_expired" });
       const body = method === "POST" ? await readBody(req) : null;
       // Access may have been revoked while the body was in flight; ask again before any file is opened.
       if (body && !visibleTo(viewerFor(auth)).thread(threadId)) return json(res, 404, { error: "no such conversation" });
@@ -423,10 +429,13 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
           return json(res, 415, { error: "only images can be previewed here" });
         }
         if ((asksMediaLink || mediaGrant) && !STREAMABLE_MEDIA_MIMES.has(file.mime)) {
-          return json(res, 415, { error: "only videos and audio can be played here" });
+          return json(res, 415, userError("serverError.attachment.mediaUnsupported"));
+        }
+        if (mediaGrant && (mediaGrant.canonicalPath !== file.path || mediaGrant.mime !== file.mime)) {
+          return json(res, 415, userError("serverError.attachment.mediaChanged"));
         }
         if (asksMediaLink) {
-          const id = mediaLinks.issue({ threadId, messageId: message.id, path: href, ...(folderEntry ? { entry: folderEntry } : {}) }, auth);
+          const id = mediaLinks.issue({ threadId, messageId: message.id, path: href, canonicalPath: file.path, mime: file.mime, ...(folderEntry ? { entry: folderEntry } : {}) }, auth);
           res.setHeader("x-openmausbot-media", "1");
           res.setHeader("cache-control", "private, no-store");
           return json(res, 200, { url: `/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(message.id)}/file?media=${id}`, mime: file.mime, bytes: file.bytes });
@@ -712,7 +721,7 @@ export function createThreadRoutes(deps: ThreadRouteDeps): RouteHandler {
       const filename = (title.replace(/[^\w\- ]+/g, "").trim() || "conversation").slice(0, 60);
       const messages = store.activePath(threadId);
       if (format === "json") {
-        const slim = messages.map(({ png: _png, mime: _mime, ...rest }) => rest);
+        const slim = messages.map(({ png: _png, mime: _mime, wordsFrom: _wordsFrom, ...rest }) => rest);
         res.writeHead(200, {
           "content-type": "application/json",
           "content-disposition": `attachment; filename="${filename}.json"`,

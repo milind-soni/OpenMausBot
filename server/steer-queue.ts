@@ -9,6 +9,7 @@ import { workOriginSchema, type WorkOrigin } from "./peer-provenance.ts";
 import type { BotQueuedMessages, ResolvedSender, SteerQueueReason } from "../shared/wire.ts";
 import type { BotRecord, Message } from "./store.ts";
 import { isTurnCommand } from "./turn-commands.ts";
+import { modificationContinuationPrompt } from "./task-modification.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
 
 export interface SteerStore {
@@ -37,11 +38,14 @@ interface QueueEntry {
     sender?: ResolvedSender;
     trigger?: UsageTrigger;
     queuedAt: number;
+    /** When it was typed, if that was before it was queued. */
+    typedAt?: number;
     via?: "call";
     callId?: string;
     fromApp?: Message["fromApp"];
     /** What the person pointed at or commented on, as the transcript row shows it. */
     pointedRefs?: Message["pointed"];
+    wordsFrom?: Message["wordsFrom"];
     reaction?: string;
     relay?: Message["relay"];
     /** The person's row already in the transcript, steered into a turn that was stopped before it read it: it runs as
@@ -50,10 +54,12 @@ interface QueueEntry {
     /** Bot ids picked from the @ list. */
     mentions?: string[];
     tagAnswers?: true;
+    modification?: true;
+    originalRequestId?: string;
   }>;
 }
 
-export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers">;
+export type SteerQueueHead = Pick<QueueEntry["items"][number], "trigger" | "sender" | "peerAsk" | "origin" | "mentions" | "tagAnswers" | "originalRequestId">;
 
 const queues = new Map<string, QueueEntry>();
 
@@ -68,17 +74,21 @@ export interface HeldSteerQueue {
 /** Placement hints stored beside a follow-up payload; rows from older builds do not carry them. */
 type PlacedPayload = FollowupPayload & { first?: boolean; aheadOfOthers?: string };
 
-/** What a queued direct message pointed at or commented on, for its line when a restart cut its dispatch short. */
-export function queuedPointed(payload: FollowupPayload): { pointed?: Message["pointed"] } {
-  return payload.pointedRefs?.length ? { pointed: payload.pointedRefs } : {};
+/** What a queued direct message pointed at or commented on, whose words it carries and when it was typed, for its line in the conversation. */
+export function queuedPointed(payload: Pick<FollowupPayload, "pointedRefs" | "wordsFrom" | "queuedAt" | "typedAt">): Pick<Message, "pointed" | "wordsFrom" | "typedAt"> {
+  const typedAt = payload.typedAt ?? payload.queuedAt;
+  return { ...(typedAt !== undefined ? { typedAt } : {}), ...(payload.pointedRefs?.length ? { pointed: payload.pointedRefs } : {}), ...(payload.wordsFrom !== undefined ? { wordsFrom: payload.wordsFrom } : {}) };
 }
 
 /** `first`: ahead of everything queued but the person's own messages sent before it; with `aheadOfOthers` (the person
  * whose request runs, where several people write), ahead of everyone else's too. Live enqueue and restore share this, so
  * the two orders cannot drift. */
 function insertQueuedItem(entry: QueueEntry, item: QueueEntry["items"][number], first?: boolean, aheadOfOthers?: string): void {
-  const ahead = first ? entry.items.findIndex((other) => other.peerAsk !== undefined || other.unattended === true || other.queuedAt > item.queuedAt
-    || (aheadOfOthers !== undefined && other.sender?.id !== aheadOfOthers)) : -1;
+  const ahead = !first ? -1 : entry.items.findIndex(other => {
+    if (item.modification) return !other.modification || other.queuedAt > item.queuedAt;
+    return other.peerAsk !== undefined || other.unattended === true || other.queuedAt > item.queuedAt
+      || (aheadOfOthers !== undefined && other.sender?.id !== aheadOfOthers);
+  });
   if (ahead < 0) entry.items.push(item);
   else entry.items.splice(ahead, 0, item);
 }
@@ -100,7 +110,7 @@ export function restoreSteeredMessages(): void {
       // A row from a build before queuedAt has no time of its own: it was written before anything this build queues,
       // and a fixed time keeps a later first insert behind it on every restart.
       queuedAt: row.payload.queuedAt ?? 0,
-    }, first, aheadOfOthers);
+    }, first ?? payload.modification, aheadOfOthers);
     queues.set(row.threadId, entry);
   }
 }
@@ -121,6 +131,7 @@ export function queuedSteerSnapshot(ownsThread: (botId: string, threadId: string
     .map(([threadId, entry]) => [threadId, entry.items.filter((item) => !item.rowId).map((item) => ({
       queueId: item.messageId, text: item.text, ...(item.reason ? { reason: item.reason, why: whyHeld(threadId, item.reason) } : {}),
       ...(item.sender && shownSender(threadId, item.sender) ? { sender: shownSender(threadId, item.sender) } : {}),
+      ...(item.modification ? { modification: true as const } : {}),
     }))]));
 }
 
@@ -138,7 +149,7 @@ export function queueSteeredMessage(
   botId: string,
   threadId: string,
   text: string,
-  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string } = {},
+  options: { prompt?: string; replyToId?: string; sendId?: string; blockedBy?: "images"; dataContext?: Message["dataContext"]; reason?: SteerQueueReason; unattended?: boolean; peerAsk?: Message["peerAsk"]; origin?: WorkOrigin; sender?: ResolvedSender; trigger?: UsageTrigger; callId?: string; via?: "call"; reaction?: string; fromApp?: Message["fromApp"]; pointedRefs?: Message["pointed"]; wordsFrom?: Message["wordsFrom"]; relay?: Message["relay"]; rowId?: string; first?: boolean; queuedAt?: number; typedAt?: number; mentions?: string[]; tagAnswers?: true; aheadOfOthers?: string; modification?: true; originalRequestId?: string } = {},
 ): QueuedSteer {
   const id = newId();
   const entry = queues.get(threadId) ?? { botId, items: [] };
@@ -158,22 +169,25 @@ export function queueSteeredMessage(
     sender: options.sender,
     trigger: options.trigger,
     queuedAt: options.queuedAt ?? Date.now(),
+    ...(options.typedAt !== undefined ? { typedAt: options.typedAt } : {}),
     ...spokenLineFields(options.via, options.callId),
     ...(options.fromApp ? { fromApp: options.fromApp } : {}),
     ...(options.pointedRefs?.length ? { pointedRefs: options.pointedRefs } : {}),
+    ...(options.wordsFrom !== undefined ? { wordsFrom: options.wordsFrom } : {}),
     ...(options.reaction ? { reaction: options.reaction } : {}),
     ...(options.relay ? { relay: options.relay } : {}),
     ...(options.rowId ? { rowId: options.rowId } : {}),
     ...(options.mentions?.length ? { mentions: options.mentions } : {}),
     ...(options.tagAnswers ? { tagAnswers: true as const } : {}),
+    ...(options.modification ? { modification: true as const, originalRequestId: options.originalRequestId } : {}),
   };
   const placed: PlacedPayload = {
     ...item,
-    ...(options.first ? { first: true } : {}),
+    ...(options.first || item.modification ? { first: true } : {}),
     ...(options.aheadOfOthers !== undefined ? { aheadOfOthers: options.aheadOfOthers } : {}),
   };
   saveChatFollowup({ id, kind: "bot", ownerId: botId, threadId, payload: placed });
-  insertQueuedItem(entry, item, options.first, options.aheadOfOthers);
+  insertQueuedItem(entry, item, placed.first, placed.aheadOfOthers);
   queues.set(threadId, entry);
   changed();
   return { id, queuedAt: item.queuedAt };
@@ -194,10 +208,14 @@ export function hasQueuedSteeredMessages(botId: string, threadId: string): boole
   return entry?.botId === botId && entry.items.length > 0;
 }
 
+function isQueuedPersonMessage(item: QueueEntry["items"][number]): boolean {
+  return !item.peerAsk && !item.unattended && !item.relay && !item.fromApp;
+}
+
 /** A message the person typed waits to run next, not a teammate's ask, an incident report, a relay or unattended work. */
 export function hasQueuedPersonMessage(botId: string, threadId: string): boolean {
   const entry = queues.get(threadId);
-  return entry?.botId === botId && entry.items.some((item) => !item.peerAsk && !item.unattended && !item.relay && !item.fromApp);
+  return entry?.botId === botId && entry.items.some(isQueuedPersonMessage);
 }
 
 export function isSteeredMessageQueued(botId: string, threadId: string, queueId: string): boolean {
@@ -218,6 +236,7 @@ export function drainSteeredMessages(
     head: SteerQueueHead,
   ) => void | Promise<void>,
   isBlocked?: (botId: string, threadId: string, head: SteerQueueHead) => boolean,
+  chiefChat?: (bot: BotRecord, threadId: string) => boolean,
 ): void {
   // deleting only the entry being visited is safe under Map iteration
   for (const [threadId, entry] of queues) {
@@ -234,7 +253,13 @@ export function drainSteeredMessages(
     if (bot.busy || isBlocked?.(entry.botId, threadId, entry.items[0])) continue;
     // isBlocked can re-enter this drain; if a nested drain took this entry, it is stale.
     if (queues.get(threadId) !== entry) continue;
-    const group = drainCoalesceHead(entry.items, coalesceIdentity, (item) => item.queuedAt);
+    const chiefInbox = chiefChat?.(bot, threadId);
+    const isPlain = (item: QueueEntry["items"][number]) => isQueuedPersonMessage(item) && !item.via &&
+      (item.trigger?.kind === "user" || item.trigger?.kind === "owner");
+    const classify = chiefInbox && isPlain(entry.items[0]!);
+    const identity = (item: QueueEntry["items"][number]) => chiefInbox
+      ? `${coalesceIdentity(item)}:${isPlain(item) ? "plain" : "other"}` : coalesceIdentity(item);
+    const group = drainCoalesceHead(entry.items, identity, (item) => item.queuedAt, classify ? 20 : undefined);
     const ids = group.map((item) => item.messageId);
     settleChatFollowups(ids, "dispatching");
     const rest = entry.items.slice(group.length);
@@ -244,6 +269,9 @@ export function drainSteeredMessages(
     let running: void | Promise<void>;
     try {
       const appended: Message[] = [];
+      const continuing = group.every((item) => item.modification === true);
+      const source = group[0]?.originalRequestId;
+      const original = continuing && source ? store.messagesFor?.(threadId).find(row => row.id === source && row.role === "user" && row.kind === "text" && !row.peopleOnly) : undefined;
       for (const item of group) {
         const recorded = item.rowId ? store.messagesFor?.(threadId).find((message) => message.id === item.rowId) : undefined;
         appended.push(
@@ -255,11 +283,12 @@ export function drainSteeredMessages(
             sendId: item.sendId,
             ...(item.dataContext ? { dataContext: item.dataContext } : {}),
             queueId: item.messageId,
+            ...(original ? { originalRequestId: original.id } : {}),
             peerAsk: item.peerAsk,
             sender: item.sender,
             ...spokenLineFields(item.via, item.callId),
             ...(item.fromApp ? { fromApp: item.fromApp } : {}),
-            ...(item.pointedRefs?.length ? { pointed: item.pointedRefs } : {}),
+            ...queuedPointed(item),
             ...(item.relay ? { relay: item.relay } : {}),
             ...(item.reaction ? { reaction: item.reaction } : {}),
           }),
@@ -268,7 +297,9 @@ export function drainSteeredMessages(
       const last = appended.at(-1);
       if (!last) continue;
       // A blank line keeps each message its own Markdown block; otherwise a trailing attachment tag merges into the next and stops being an image.
-      const prompt = group.map((item) => item.prompt).join("\n\n");
+      const joined = group.map((item, index) => classify && group.length > 1
+        ? `Message ${index + 1} of ${group.length}:\n\n${item.prompt}` : item.prompt).join("\n\n");
+      const prompt = continuing ? modificationContinuationPrompt(original?.text, group.map((item) => item.prompt)) : joined;
       const mentions = group.flatMap((item) => item.mentions ?? []);
       running = run(
         entry.botId,
@@ -278,7 +309,7 @@ export function drainSteeredMessages(
         appended.map((message) => message.id),
         // One unattended line makes the turn unattended: a person's words in the group cannot re-attend a bot's own.
         group.some((item) => item.unattended === true),
-        { trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
+        { ...(original ? { originalRequestId: original.id } : {}), trigger: group[0].trigger, sender: group[0].sender, peerAsk: group[0].peerAsk, origin: group[0].origin, ...(mentions.length ? { mentions } : {}),
           ...(group.some((item) => item.tagAnswers) ? { tagAnswers: true as const } : {}) },
       );
     } catch (error) { console.warn("steer-queue: queued dispatch threw", error); running = Promise.reject(error); }
@@ -299,18 +330,19 @@ function coalesceIdentity(item: QueueEntry["items"][number]): string {
   const mode = item.tagAnswers ? "tags:" : "";
   const person = item.sender ? `person:${item.sender.id ?? item.sender.name}` : "person:local";
   const source = mode + (item.via === "call" ? `call:${item.callId ?? ""}|${person}` : person);
-  return item.fromApp ? JSON.stringify(["app", item.fromApp.messageId, source]) : source;
+  const task = item.modification ? JSON.stringify(["modify", item.originalRequestId, source]) : source;
+  return item.fromApp ? JSON.stringify(["app", item.fromApp.messageId, task]) : task;
 }
 
 export function queuedSteeredMessage(
   botId: string,
   threadId: string,
   sendId: string,
-): { id: string; text: string; queuedAt: number; replyToId?: string; reason?: SteerQueueReason; blockedBy?: "images" } | null {
+): { id: string; text: string; queuedAt: number; replyToId?: string; reason?: SteerQueueReason; blockedBy?: "images"; modification?: true } | null {
   const entry = queues.get(threadId);
   if (!entry || entry.botId !== botId) return null;
   const item = entry.items.find((candidate) => candidate.sendId === sendId);
-  return item ? { id: item.messageId, text: item.text, queuedAt: item.queuedAt, replyToId: item.replyToId, ...(item.reason ? { reason: item.reason } : {}), ...(item.blockedBy ? { blockedBy: item.blockedBy } : {}) } : null;
+  return item ? { ...(item.modification ? { modification: true } : {}), id: item.messageId, text: item.text, queuedAt: item.queuedAt, replyToId: item.replyToId, ...(item.reason ? { reason: item.reason } : {}), ...(item.blockedBy ? { blockedBy: item.blockedBy } : {}) } : null;
 }
 
 /** Whose waiting line this is, or null when nothing waits under that id. */

@@ -35,6 +35,7 @@ import {
   type Action,
 } from "./store";
 import { LAST_CONVERSATION_KEY } from "@/lib/last-conversation";
+import { confirmSend, failedComposerSends, rememberFailedComposerSend } from "@/lib/drafts";
 import { cacheDesktopCapabilities, desktopCapabilitiesNow } from "@/lib/desktop";
 import { LAST_BOT_SECTION_KEY } from "@/lib/last-bot-section";
 import { NOTIFICATION_TRAY_PINNED_KEY } from "@/lib/notification-preferences";
@@ -891,7 +892,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       openThread(dispatch, { botId: "runner", threadId: "detached-thread" }, { bots: [...named, { id: "runner", name: "Runner", threadId: "runner-thread", tasks: [] }], groups }, true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -911,7 +912,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       expect(openThread(dispatch, { botId: "bot-1", threadId: "detached-thread" }, { bots: named, groups }, true)).toBe(true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -1006,7 +1007,7 @@ describe("notification routing", () => {
 
     it("opens a thread a notification names as before while threads are shown", () => {
       expect(followed("later-chat", true)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "later-chat" },
       ]);
     });
@@ -2692,9 +2693,11 @@ describe("live config frames", () => {
 
   it("keeps an OMB Cloud home's flag through live config refreshes, and adds none elsewhere", () => {
     expect(configStatusFromFrame({ ...baseFrame, cloudHome: true }).cloudHome).toBe(true);
+    expect(configStatusFromFrame({ ...baseFrame, mcpLink: true }).mcpLink).toBe(true);
     expect(configStatusFromFrame({ ...baseFrame, awakeLimit: 3, pausedBots: ["scout"] })).toMatchObject({ awakeLimit: 3, pausedBots: ["scout"] });
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("pausedBots");
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
+    expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("mcpLink");
   });
 
   it("preserves edition, budgets and billing through configStatusFromFrame", () => {
@@ -3162,7 +3165,8 @@ describe("restoring the open conversation", () => {
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-plain", onSettled: settled }));
       await settle();
       expect(settled).toHaveBeenCalledTimes(1);
-      expect(seen.notice).toBeNull();
+      expect(seen.notice).toMatchObject({ kind: "note", text: "Your message stayed queued. It will send when this turn finishes.", threadId: "bot-1-thread" });
+      flushSync(() => dispatch({ type: "notice", notice: null }));
 
       flushSync(() => dispatch({ type: "steerQueued", botId: "bot-1", queueId: "q-image", onSettled: settled }));
       await settle();
@@ -3303,6 +3307,73 @@ describe("restoring the open conversation", () => {
       expect(seen.pendingQueued["room-thread"]?.map((entry) => entry.queueId)).toEqual(["q-refused", "q-behind"]);
       expect(seen.error).toBeFalsy();
       expect(seen.notice).toMatchObject({ kind: "note", text: expect.stringContaining("ahead of this one"), threadId: "room-thread" });
+    });
+
+    it("a busy Steer send that the server queues keeps the chip and says it stayed queued", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.replace(/\?since=[^&]*$/, "").startsWith("/api/bots/bot-1/messages")
+          ? { ok: true, queued: true, threadId: "bot-1-thread", queueId: "q-steer-held" }
+          : {},
+      ))));
+      flushSync(() => dispatch({
+        type: "send",
+        botId: "bot-1",
+        text: "and this",
+        threadId: "bot-1-thread",
+        followUp: "steer",
+        sendId: "send-held",
+      }));
+      await settle();
+      expect(seen.pendingQueued["bot-1-thread"]).toEqual([{ queueId: "q-steer-held", text: "and this" }]);
+      expect(seen.notice).toMatchObject({ kind: "note", text: "Your message stayed queued. It will send when this turn finishes.", threadId: "bot-1-thread" });
+    });
+
+    it.each([
+      { answer: "a chat line", body: { ok: true, threadId: "bot-1-thread", message: { id: "m-kept", role: "user", kind: "text", text: "keep me", at: 1, parentId: null, sendId: "send-kept" } }, kept: false },
+      { answer: "a queued chip", body: { ok: true, queued: true, threadId: "bot-1-thread", queueId: "q-kept" }, kept: false },
+      { answer: "neither", body: { ok: true }, kept: true },
+    ])("a saved send answered with $answer is kept: $kept", async ({ body, kept }) => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.replace(/\?since=[^&]*$/, "").startsWith("/api/bots/bot-1/messages") ? body : {},
+      ))));
+      const draftId = "bot:bot-1:bot-1-thread", saved = { sendId: "send-kept", text: "keep me", requestText: "keep me", threadId: "bot-1-thread" };
+      const remembered = () => failedComposerSends(draftId).map((send) => send.sendId);
+      rememberFailedComposerSend(draftId, saved);
+      flushSync(() => dispatch({ type: "send", botId: "bot-1", text: "keep me", threadId: "bot-1-thread", sendId: "send-kept", onError: () => rememberFailedComposerSend(draftId, saved) }));
+      await settle();
+      expect(remembered()).toEqual(kept ? ["send-kept"] : []);
+      confirmSend("send-kept");
+    });
+
+    it("a send whose answer is neither a chat line nor a queued chip restores the draft", async () => {
+      const { stream } = await boot();
+      stream.send(hello());
+      await settle();
+      const onError = vi.fn();
+      vi.stubGlobal("fetch", (path: string) => Promise.resolve(new Response(JSON.stringify(
+        path.replace(/\?since=[^&]*$/, "").startsWith("/api/bots/bot-1/messages")
+          ? { ok: true }
+          : {},
+      ))));
+      flushSync(() => dispatch({
+        type: "send",
+        botId: "bot-1",
+        text: "did this land",
+        threadId: "bot-1-thread",
+        followUp: "steer",
+        sendId: "send-missing",
+        onError,
+      }));
+      await settle();
+      expect(onError).toHaveBeenCalledOnce();
+      expect(seen.error).toBe("This message didn't appear in the chat or the queue. Try sending it again.");
+      expect(seen.bots.find((bot) => bot.id === "bot-1")?.messages.some((message) => message.sendId === "send-missing")).toBe(false);
     });
 
     it("a Steer send that stays queued because of pictures says why", async () => {

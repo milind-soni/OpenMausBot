@@ -170,9 +170,17 @@ Tailscale is an optional route away from home and on Wi-Fi networks that
 isolate clients. In desktop **Settings → Devices**, choose **Set up Tailscale** on the **Private network** row:
 until you do, the app never runs Tailscale.
 Install or open Tailscale on both devices, sign in to the same tailnet and
-leave MagicDNS enabled, then choose **Pair a device**. OpenMausBot places the
-computer's tailnet name in the QR beside its other ways in; it never silently
-replaces the default route. Manual entry remains available as a fallback.
+leave MagicDNS enabled.
+
+Choose **Add a phone** under **Phones and tablets**. If **Same Wi-Fi** or
+**Anywhere** is also on, choose **Pair using Tailscale** beside
+the first QR code. This creates a fresh code with the computer's MagicDNS name.
+The Wi-Fi code deliberately leaves out Tailscale so the two routes never share
+a one-time pairing credential.
+
+If Tailscale is the only route enabled, **Add a phone** shows its code directly.
+Scan the Tailscale QR code on the iPhone, or choose **Copy link** while that
+code is displayed to get the full pairing link.
 
 With the switch on, the link also answers on this computer's tailnet address
 (found by Tailscale's own interface, never by a 100.64/10 address alone),
@@ -234,7 +242,8 @@ local port cannot inherit the public route.
 
 The hop from this computer to Cloudflare runs on the home upload,
 uncompressed, so the sidecar gzips JSON replies of 1 KB or more on that
-private socket when the phone accepts gzip. The event stream, file downloads
+private socket when the phone, or a desktop app connected to this computer,
+accepts gzip. The event stream, file downloads
 and the LAN port are sent as they always were.
 
 ## Pairing and device security

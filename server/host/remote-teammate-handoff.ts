@@ -1,6 +1,7 @@
 // Hand-offs to teammates on other servers (server/remote-teammates.ts): list_bots names them, coordinate_bots queues work
 // for them as for any teammate, and their turn is a Bot API call to the other server whose reply comes back as the
 // result. Everything else (rooms, answers, posts, files) stays with this server's own bots.
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
@@ -39,7 +40,7 @@ const SEND_WAIT_S = 50;
 const REPLY_CHARS = 20_000;
 /** A sent hand-off's thread is kept this long, so a restart reads its reply instead of sending the work again. */
 const KEEP_MS = 30 * 24 * 60 * 60_000;
-/** The work thread of a hand-off with `thread: "new"` starts with this, after the teammate's address: it never goes on in an earlier conversation. */
+/** The work thread of a hand-off with `thread: "new"` starts with this, after the teammate's address; its name is its own, so only a follow-up to it goes on in its conversation. */
 const NEW_THREAD = "new:";
 /** Rework sent to one teammate on another server under one request. Each round is a turn there on its owner's key and
  * nothing there sees the loop, so a worker here and a checker there that never agree stop after this many. */
@@ -51,7 +52,7 @@ const workSchema = z.object({
   version: z.literal(1),
   /** By hand-off: the other server's thread, or none yet while the work is being sent. */
   work: z.record(z.string(), conversationSchema.extend({ thread: z.string().optional(), scopedThread: z.string().optional(), requestId: z.string().optional() })),
-  /** By standing work thread here: the other server's thread a later hand-off goes on in. */
+  /** By work thread here: the other server's thread a later hand-off in it goes on in. */
   conversations: z.record(z.string(), conversationSchema).default({}),
 });
 type Sent = z.output<typeof workSchema>["work"][string];
@@ -130,6 +131,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     return context.problem ? context.problem
       : deps.outside(context.address.threadId) ?? (call.groupId || context.address.groupId ? "Teammates on other servers are in no room here: hand it to them from your own conversation"
         : call.answers || call.post || call.ownThread ? "That does not reach another server: send the bot plain work or a question instead"
+          : call.modelSelection ? "That does not reach another server: model_selection works only on teammates on this server; leave it out for a teammate on another server"
           : call.consult && call.reply === "none" ? "consult asks a question whose answer comes back to you; leave reply out" : null);
   }
 
@@ -140,6 +142,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     for (const raw of call.botIds) { const teammate = resolve(raw); if (teammate) away.set(raw, teammate); }
     if (away.size === 0) return local(call);
     const here = call.botIds.filter((raw) => !away.has(raw));
+    if (call.modelSelection && here.length > 0) return { status: 409, body: { error: "That does not reach another server: model_selection works only on teammates on this server; leave it out for a teammate on another server" } };
     const receipts: PeerDeliveryReceipt[] = [], refused: string[] = [];
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;
     const coordinator = deps.coordinator();
@@ -154,7 +157,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
         const stop = `coordinate_bots was not run: this would be rework number ${REMOTE_REWORK_MAX + 1} sent to ${teammate.name} on another server for the same request, past the limit of ${REMOTE_REWORK_MAX}, so nothing was sent. Stop here: give the person the latest result and say what is still open, with ${teammate.name}'s last reply.`;
         refused.push(stop); receipts.push(receipt("failed", stop)); continue;
       }
-      const threadId = `${botId}:${call.thread === "new" ? `${NEW_THREAD}${context.generation}:${receipts.length}` : context.address.threadId}`;
+      const threadId = call.continues ? call.thread : `${botId}:${call.thread === "new" ? `${NEW_THREAD}${randomUUID()}` : context.address.threadId}`;
       try {
         const { node, duplicate } = coordinator.enqueue(context.address, context.generation, context.parentId, { botId, threadId }, call.message, {
           mode, reply: call.reply === "none" ? "none" : "resume", thread: call.thread === "new" ? "new" : "standing", rework: call.rework, ...(call.doneWhen ? { doneWhen: call.doneWhen } : {}) });
@@ -209,9 +212,8 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
     let requestId = earlier?.requestId;
     const ambiguous = () => failed(`${name}'s server did not identify this request. No later reply was used.`);
     if (thread && !requestId) return ambiguous();
-    // Standing work goes on in the conversation the last hand-off in this thread had there, so a follow-up has its context.
-    const standing = !node.threadId.startsWith(`${node.botId}:${NEW_THREAD}`);
-    let goOn = standing && conversations[node.threadId]?.teammate === teammate.id ? conversations[node.threadId]!.thread : undefined;
+    // Work goes on in the conversation the last hand-off in this thread had there, so a follow-up has its context.
+    let goOn = conversations[node.threadId]?.teammate === teammate.id ? conversations[node.threadId]!.thread : undefined;
     let misses = 0, answeredAt = now(), approvalSince: number | undefined;
     const readPause = () => Math.min(LONGEST_READ_MS, Math.max(SHORTEST_READ_MS, (now() - (sent[node.id]?.at ?? now())) * READ_SHARE));
     try {
@@ -231,7 +233,7 @@ export function createRemoteHandoff(deps: RemoteHandoffDeps) {
           thread = handle;
           // A reader without request IDs must see only a pre-send marker after rollback.
           sent[node.id] = { teammate: teammate.id, scopedThread: thread, requestId, at: now() };
-          if (standing) conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
+          conversations[node.threadId] = { teammate: teammate.id, thread, at: now() };
           if (!save() && needsRead) return failed(`Could not save the request sent to ${name}. It was not sent again.`);
           if (!result.ok) continue;
         }

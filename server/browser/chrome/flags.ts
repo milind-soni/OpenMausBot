@@ -5,6 +5,7 @@
 import { userInfo } from "node:os";
 
 import { credentialStoreFlags, gateChromeFlags } from "../egress/gate.ts";
+import type { ChromeGpuBackend } from "./gpu.ts";
 
 export type BrowserMode = "headless" | "window";
 export type HostKind = "desktop" | "server" | "container";
@@ -21,6 +22,10 @@ export interface ScreenSpec {
 
 /** Servers declare a display the way Xvfb's -screen does. */
 export const SERVER_SCREEN: ScreenSpec = { width: 1920, height: 1080, deviceScaleFactor: 1 };
+
+/** Chrome for Testing 157 and later puts a search icon in the macOS menu bar and the Windows tray for each running browser,
+ * headless ones too: the field-trial config it runs with turns on a feature that is off by default in Chromium. */
+export const NO_SEARCH_ICON = "--disable-features=OmniboxEverywhere";
 
 /** New headless reserves this much of a window's height on macOS and Linux; the driver fits other platforms' windows. */
 const HEADLESS_CHROME_HEIGHT = 143;
@@ -73,6 +78,8 @@ export interface ChromeFlagsInput {
   windowPosition?: { x: number; y: number } | null;
   /** A window only: it fills this display from its top left corner, with no window manager to place it. */
   fillScreen?: { width: number; height: number } | null;
+  /** Linux only: opt-in hardware GPU acceleration backend when a GPU device is passed through to the host or container. */
+  gpu?: ChromeGpuBackend | null;
 }
 
 const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/;
@@ -122,9 +129,16 @@ export function chromeArgs(input: ChromeFlagsInput): string[] {
   }
   // Chrome for Testing 155 keeps a --top-chrome-webui renderer for the omnibox popups and the WebUI reload button, which
   // headless never shows: about 50 MB per browser.
-  if (headless) args.push("--mute-audio", "--disable-features=WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton");
+  if (headless) args.push("--mute-audio", `${NO_SEARCH_ICON},WebUIOmniboxPopup,WebUIOmniboxAimPopup,WebUIReloadButton`);
   if (input.host !== "desktop") args.push("--disk-cache-size=52428800");
   if (input.host === "container" || input.smallShm) args.push("--disable-dev-shm-usage");
+  if (platform === "linux" && input.gpu) {
+    args.push("--ignore-gpu-blocklist", "--use-gl=angle", `--use-angle=${input.gpu}`);
+    if (input.gpu === "vulkan") {
+      args.push("--enable-features=Vulkan");
+      if (headless) args.push("--disable-vulkan-surface");
+    }
+  }
   if (input.sandbox === false) args.push("--no-sandbox");
   if (input.startUrl !== null) args.push(input.startUrl ?? "about:blank");
   return args;

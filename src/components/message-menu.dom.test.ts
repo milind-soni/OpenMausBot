@@ -48,6 +48,16 @@ describe("Download as .md on a bot's reply", () => {
     host.remove();
   });
 
+  it("offers teaching to an eligible editor even without the Advanced share menu",()=>{
+    const onTeach=vi.fn();
+    const item=menuFor({onTeach,reply:undefined}).find(entry=>entry.key==="teach");
+    expect(item?.label).toBe("Teach this");
+    expect(onTeach).not.toHaveBeenCalled();
+    item!.onSelect();
+    expect(onTeach).toHaveBeenCalledOnce();
+    expect(menuFor({}).some(entry=>entry.key==="teach")).toBe(false);
+  });
+
   it("saves only that reply, named after its sender and time", () => {
     const item = menuFor({}).find((entry) => entry.key === "download");
     expect(item?.label).toBe("Download as .md");
@@ -60,6 +70,10 @@ describe("Download as .md on a bot's reply", () => {
 
   it("is not offered without a sender, for an empty reply, or while the reply streams", () => {
     const keys = (args: Partial<MenuArgs>) => menuFor(args).map((entry) => entry.key);
+    expect(keys({})).toContain("share-result");
+    for (const fields of [{ reply: undefined }, { text: "  " }, { messageId: "live:turn-1" }]) {
+      expect(keys(fields)).not.toContain("share-result");
+    }
     expect(keys({ reply: undefined })).not.toContain("download");
     expect(keys({ text: "  \n" })).not.toContain("download");
     expect(keys({ messageId: "live:turn-1" })).not.toContain("download");

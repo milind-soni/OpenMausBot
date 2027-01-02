@@ -18,9 +18,9 @@ const { NewConversationInstead } = await import("../NewConversationInstead");
 
 const payroll = { id: "payroll", name: "Payroll", threadId: "t", createdBy: "ada@acme.test", yourAccess: "view", tasks: [], messages: [] } as unknown as Bot;
 let root: Root;
-const draw = (bot: Bot) => act(async () => root.render(createElement(StoreContext.Provider, { value: {
+const draw = (bot?: Bot, onNew: () => void = () => {}) => act(async () => root.render(createElement(StoreContext.Provider, { value: {
   state: { ...initialState, config: { team: { id: "acme", name: "Acme", role: "member" }, features: { teamLayout: true } } } as unknown as AppState,
-  dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(NewConversationInstead, { bot, onNew: () => {} }))));
+  dispatch: vi.fn(), flushBotPatches: vi.fn(), refreshInstances: vi.fn(), refreshModels: vi.fn() } as never }, createElement(NewConversationInstead, { bot, onNew }))));
 const words = () => document.querySelector('[data-testid="view-only-composer"]')!.textContent;
 
 beforeEach(async () => {
@@ -33,6 +33,18 @@ afterEach(async () => {
   await act(async () => { root.unmount(); setTeamPeople(null); });
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+});
+
+it("offers a Cloud guest a new conversation in one click, with no dialog", async () => {
+  const onNew = vi.fn();
+  await draw(undefined, onNew);
+  const composer = document.querySelector('[data-testid="cloud-guest-composer"]')!;
+  expect(composer.textContent).toContain("You can only write in conversations you started on this Cloud.");
+  expect(composer.querySelector("textarea")).toBeNull();
+  const button = composer.querySelector("button")!;
+  expect(button.textContent).toBe("New conversation");
+  await act(async () => button.click());
+  expect(onNew).toHaveBeenCalledOnce();
 });
 
 it("says what a viewer may do with one button, and who was asked for as long as nobody answered", async () => {

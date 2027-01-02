@@ -119,6 +119,7 @@
 //     environment); FAKE_CLAUDE_SHELL_LOG  path: each such call appends {command, output}
 // total_cost_usd and modelUsage are running totals (0.01 per result), as the real CLI reports them.
 import { splitLaunchNote } from "./launch-note.ts";
+const steeredWords = (text: string) => text.replace(/\[OpenMausBot: this is a modification of the task already in progress,[^\]]*\]\n\n/u, "");
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createServer as createAskServer } from "node:net";
 import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -642,13 +643,17 @@ async function playOneShot(prompt: string): Promise<void> {
     }, code);
   };
   // The server's connection check (server/engine-check.ts) stays out of every turn and one-shot capture and knob
-  // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it.
+  // above, so a test sees only the calls it makes: FAKE_CLAUDE_CHECK_LOG records it, FAKE_CLAUDE_CHECK fail | hang scripts it,
+  // and FAKE_CLAUDE_SIGNED_OUT_FILE refuses it as signed out while that file exists.
   if (prompt.startsWith("This is a connection check.")) {
     if (process.env.FAKE_CLAUDE_CHECK_LOG) appendFileSync(process.env.FAKE_CLAUDE_CHECK_LOG, `${JSON.stringify({ prompt })}\n`);
     if (process.env.FAKE_CLAUDE_CHECK === "hang") await new Promise(() => setInterval(() => {}, 1 << 30));
     if (process.env.FAKE_CLAUDE_CHECK === "fail") {
       process.stderr.write("fake connection check failed\n");
       await replyText("fake connection check failed", 1, null);
+    }
+    if (process.env.FAKE_CLAUDE_SIGNED_OUT_FILE && existsSync(process.env.FAKE_CLAUDE_SIGNED_OUT_FILE)) {
+      await replyText("Not logged in \u00b7 Please run /login", 1, null);
     }
     await replyText("OK", 0, null);
   }
@@ -677,7 +682,8 @@ async function playOneShot(prompt: string): Promise<void> {
     process.exit(1);
   }
   // Background one-shots never overwrite the shared turn dump; FAKE_CLAUDE_TEXT_DUMP records them.
-  const upkeepCall = titleCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
+  const feedbackCall = prompt.startsWith("Classify the intent of the latest human turn in this conversation");
+  const upkeepCall = titleCall || feedbackCall || /You are the (?:CAPTURE|TIDY|ORGANIZE) step of a memory system|You are the SKILL REVIEW step/.test(prompt);
   const oneShotDump = process.env.FAKE_CLAUDE_TEXT_DUMP ?? (upkeepCall ? undefined : process.env.FAKE_CLAUDE_DUMP);
   if (oneShotDump) {
     writeDumpAtomic(
@@ -708,6 +714,7 @@ async function playOneShot(prompt: string): Promise<void> {
     }
     await replyText(reply);
   }
+  if (feedbackCall) await replyText(JSON.stringify({ kind: "ordinary", preference: "" }));
   await replyText("fake generated text\n");
 }
 
@@ -906,7 +913,8 @@ child.stdout.on("data", (chunk) => {
   buffer = buffer.slice(buffer.lastIndexOf("\\n") + 1);
 });
 child.on("exit", () => process.exit(1));
-child.stdin.write(JSON.stringify(request) + "\\n");
+const initialize = { id: "fake-init", method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake-claude", version: "1" } } };
+for (const frame of [initialize, { method: "notifications/initialized" }, request]) child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...frame }) + "\\n");
 `;
 
 // A URL server, as Claude Code reaches one: initialize, list its tools, and call the one asked for, with the headers
@@ -1613,7 +1621,7 @@ const playTurnNow = (prompt: JsonValue, late = false) => {
         }
         const tail = steered.length ? ` + steered: ${steered.join(" | ")}` : "";
         replaySteered();
-        out({ type: "assistant", message: { content: [{ type: "text", text: `reply to: ${promptText(prompt)}${tail}` }] } });
+        out({ type: "assistant", message: { content: [{ type: "text", text: `reply to: ${steeredWords(promptText(prompt))}${tail}` }] } });
         if (!lateContinuation && finishGate && readFileSync(finishGate, "utf8").trim() === "fail") {
           out({ type: "result", is_error: true, stop_reason: "error", result: "fixture turn failed" });
           turnRunning = false;
@@ -1744,6 +1752,7 @@ function answerSdkControl(control: { request_id: unknown; request: Record<string
 
 if (process.env.FAKE_CLAUDE_LAUNCHES) appendFileSync(process.env.FAKE_CLAUDE_LAUNCHES, `${JSON.stringify({ pid: process.pid, argv })}\n`);
 let buf = "";
+process.stdin.setEncoding("utf8");
 process.stdin.on("data", (c) => {
   buf += c;
   let nl;
@@ -1795,7 +1804,7 @@ process.stdin.on("data", (c) => {
     if (turnRunning || lateTurnWaiting) {
       if (process.env.FAKE_CLAUDE_LATE_STEER_GATE) lateSteers.push(prompt);
       else {
-        steered.push(steeredText(prompt));
+        steered.push(steeredWords(steeredText(prompt)));
         steeredMessages.push(prompt);
       }
       if (process.env.FAKE_CLAUDE_STEER_RECEIVED) writeFileSync(process.env.FAKE_CLAUDE_STEER_RECEIVED, "received");

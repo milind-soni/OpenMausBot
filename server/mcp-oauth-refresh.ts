@@ -12,6 +12,9 @@ import type { McpOAuthRecord, McpOAuthStore } from "./mcp-oauth-store.ts";
 /** What a refresh did, told to the cards that show it. */
 export type McpRefreshOutcome = "refreshed" | "rejected" | "expired" | "unreachable";
 
+/** `unconnected`: no connection to the token endpoint opened, so nothing was sent. */
+export interface McpRefreshResult { token: string | null; outcome: McpRefreshOutcome | null; unconnected?: true }
+
 /** How the server at a sign-in's token endpoint treats the refresh token it issued. */
 export type RefreshTokenPolicy = "replaces" | "keeps";
 
@@ -38,7 +41,7 @@ export function sentTokenState(policy: RefreshTokenPolicy, sentAt: number | unde
 
 /** The sign-in as the token exchange cares about: a diagnosis a probe writes while the request is out changes no token,
  * so it does not make the answer belong to another sign-in. */
-const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
+export const sameSignIn = (stored: McpOAuthRecord | undefined, started: McpOAuthRecord): boolean => stored !== undefined
   && isDeepStrictEqual({ ...stored, refused: undefined }, { ...started, refused: undefined });
 
 export interface RefreshDeps {
@@ -57,27 +60,30 @@ export interface RefreshDeps {
 }
 
 /** One refresh of a sign-in's access token, and what became of the refresh token it presented. */
-export async function renewSignIn({ name, record, forced, store, google, backoff, resource, post, recordClient, markNeedsSignIn }: RefreshDeps): Promise<{ token: string | null; outcome: McpRefreshOutcome | null }> {
+export async function renewSignIn({ name, record, forced, store, google, backoff, resource, post, recordClient, markNeedsSignIn }: RefreshDeps): Promise<McpRefreshResult> {
   const tokens = record.tokens!;
-  const stillValid = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
+  const usableAccess = () => !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now() ? tokens.access : null;
   const client = recordClient(record);
   if (!tokens.refresh || !record.tokenEndpoint || !client) {
-    if (stillValid) return { token: tokens.access, outcome: null };
+    const access = usableAccess();
+    if (access !== null) return { token: access, outcome: null };
     markNeedsSignIn(record.url);
     return { token: null, outcome: "expired" };
   }
   const relay = isRelayRecord(google, name, record);
   // MausBot's sign-in relay, when it asked to wait (Retry-After), is not asked again yet.
-  if (relay && backoff.waiting(name)) return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+  if (relay && backoff.waiting(name)) return { token: usableAccess(), outcome: "unreachable" };
   const sentBefore = store.spentRefreshFor(name);
   const policy = refreshTokenPolicy(name, relay);
   if (sentBefore === tokens.refresh) {
     const state = sentTokenState(policy, store.spentRefreshSentAt(name));
     if (state === "end") {
+      const access = usableAccess();
+      if (access !== null) return { token: access, outcome: "unreachable" };
       markNeedsSignIn(record.url);
       return { token: null, outcome: "expired" };
     }
-    if (state === "wait") return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+    if (state === "wait") return { token: usableAccess(), outcome: "unreachable" };
     store.clearSpentRefresh(name, sentBefore);
   }
   // Remember it before the request leaves: if the answer is lost the server may have rotated it, and the next
@@ -96,9 +102,10 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     // because the server may have rotated it; but not through the relay, which keeps a replaced refresh token valid for
     // ten minutes. A server that keeps its token needs no clearing: its mark only holds until the attempt that sent it
     // is over, and then the token is presented again.
-    if (relay || neverSent(error)) store.clearSpentRefresh(name, sent);
+    const unconnected = !relay && neverSent(error);
+    if (relay || unconnected) store.clearSpentRefresh(name, sent);
     if (!sameSignIn(store.get(name, record.url), record)) return { token: null, outcome: null };
-    return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+    return { token: usableAccess(), outcome: "unreachable", ...(unconnected ? { unconnected } : {}) };
   }
   if (!sameSignIn(store.get(name, record.url), record)) return { token: null, outcome: null };
   if (answer.status >= 200 && answer.status < 300 && (answer.tooLarge || answer.unreadable)) {
@@ -107,8 +114,7 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     // been replaced: its mark stands, and the wait it keeps holds the next attempt back until no answer can still be on
     // its way.
     if (answer.tooLarge && policy === "keeps") store.clearSpentRefresh(name, sent);
-    const stillValidNow = !forced && tokens.expiresAt !== undefined && tokens.expiresAt > Date.now();
-    return { token: stillValidNow ? tokens.access : null, outcome: "unreachable" };
+    return { token: usableAccess(), outcome: "unreachable" };
   }
   const next = answer.status >= 200 && answer.status < 300 ? tokensFrom(answer.body, tokens, name === GOOGLE_ACCOUNT_KEY) : null;
   if (!next) {
@@ -121,7 +127,7 @@ export async function renewSignIn({ name, record, forced, store, google, backoff
     if (!dead) {
       store.clearSpentRefresh(name, sent);
       if (relay) backoff.note(name, answer.retryAfter);
-      return { token: stillValid ? tokens.access : null, outcome: "unreachable" };
+      return { token: usableAccess(), outcome: "unreachable" };
     }
     markNeedsSignIn(record.url);
     return { token: null, outcome: "rejected" };

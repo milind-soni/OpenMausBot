@@ -273,6 +273,25 @@ describe("Runtime: one tree, one lane", () => {
     expect(w.store.get(held.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
   });
 
+  it("holds a resume past both watchdogs while its place is away", async () => {
+    const w = world(undefined, { queueMs: 1_000, stallMs: 1_000 });
+    const root = w.runtime.begin(beginReq());
+    ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.end(root.id, { ok: true, text: "delegated" });
+    w.runtime.tick(); await flush();
+    w.runner.canStartAnswer = false;
+    w.runner.away = () => true;
+    w.runtime.tick();
+    w.clock.advance(2_000);
+    w.runtime.tick();
+    expect(w.store.get(root.id)?.status).toBe("resume");
+    w.clock.advance(2_000);
+    w.runner.away = () => false;
+    w.runner.canStartAnswer = true;
+    w.runtime.tick(); await flush();
+    expect(w.store.get(root.id)?.status).toBe("completed");
+  });
+
   it("expires a queue entry that never started and a question nobody answered, never as completed", async () => {
     const w = world(undefined, { queueMs: 1_000, inputWaitMs: 5_000 });
     const root = w.runtime.begin(beginReq());
@@ -475,6 +494,7 @@ describe("Runtime: one tree, one lane", () => {
     const rerun = second.runner.runs.find(r => r.a.id === solo.id)!;
     expect(rerun.input.resumed).toBe(true);
     expect(rerun.input.restartNote).toMatch(/restarted while your previous turn/);
+    expect(rerun.input.restartNote).toMatch(/A restart alone is not a blocker\. If a command of that turn may itself have caused the restart, .*don't run it the same way again\.\n$/);
     await flush();
     expect(store.get(solo.id)?.status).toBe("completed");
     expect(store.get(solo.id)?.restart).toBeUndefined();
@@ -483,6 +503,7 @@ describe("Runtime: one tree, one lane", () => {
     second.runtime.tick();
     const leadResume = second.runner.runs.find(r => r.a.id === lead.id)!;
     expect(leadResume.input.restartNote).toMatch(/restarted before your previous turn here finished/);
+    expect(leadResume.input.restartNote).toContain("If a command of that turn may itself have caused the restart");
     expect(leadResume.input.settled?.map(s => s.id)).toEqual([helper.id]);
     await flush();
     second.runtime.answer(asker.id, "eu");
@@ -977,6 +998,62 @@ describe("Runtime: what the host relies on for the new modes and openers", () =>
     invariants(w);
   });
 
+  it.each([
+    { queueMs: 1_000, stallMs: 10_000, outcome: "expired" },
+    { queueMs: 10_000, stallMs: 1_000, outcome: "stalled" },
+  ])("a blocked notice resume is $outcome after its own window, even with a busy sibling", async ({ queueMs, stallMs, outcome }) => {
+    const w = world(() => "hold", { queueMs, stallMs });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    const sibling = ok(w.runtime.enqueue(toBot("sales", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    expect(w.store.get(root.id)?.status).toBe("completed");
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    w.clock.advance(2_000);
+    w.runtime.progress(sibling.id);
+    await w.runner.release(child.id, { kind: "completed", text: "passed" });
+    w.runner.canStartAnswer = false;
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("resume");
+    w.clock.advance(999);
+    w.runtime.progress(sibling.id);
+    w.runtime.tick();
+    expect(w.store.get(notice.id)?.status).toBe("resume");
+    w.clock.advance(2);
+    w.runtime.tick();
+    expect(w.store.get(notice.id)).toMatchObject({ status: "failed", outcome });
+    if (outcome === "expired") expect(w.store.get(notice.id)?.outcomeDetail).toBe("not resumed");
+    expect(w.store.get(sibling.id)?.status).toBe("running");
+    expect(w.store.get(root.id)?.status).toBe("completed");
+    invariants(w);
+  });
+
+  it("a notice whose teammate is still working is not stalled after its requester finished", async () => {
+    const w = world(() => "hold", { stallMs: 30_000 });
+    const root = w.runtime.begin(beginReq());
+    const notice = ok(w.runtime.enqueue(toBot("ops", root.id, "FYI", { mode: "notify" })));
+    w.runtime.end(root.id, { ok: true, text: "sent" });
+    w.runtime.tick();
+    const child = ok(w.runtime.enqueue(toBot("builder", notice.id, "Check the build", {
+      requester: { kind: "bot_turn", botId: "ops", threadId: "ops-work" },
+    })));
+    await w.runner.release(notice.id, { kind: "completed", text: "checking" });
+    w.runtime.tick();
+    for (let i = 0; i < 3; i++) {
+      w.clock.advance(20_000);
+      w.runtime.progress(child.id);
+      w.runtime.tick();
+    }
+    expect(w.store.get(notice.id)?.status).toBe("waiting");
+    expect(w.store.get(child.id)?.status).toBe("running");
+  });
+
   it("an external poll root whose only children are notices completes at end()", async () => {
     const w = world(() => "hold");
     const ext = { kind: "external_runtime" as const, runId: "run-3" };
@@ -1279,13 +1356,14 @@ describe("Runtime: a cut turn that already acted outward (contract §5)", () => 
     first.runtime.tick();
     expect(first.runner.runs).toHaveLength(2);
     first.runtime.end(root.id, { ok: true, text: "handed out" });
+    store.update({ ...store.get(sender.id)!, pendingAmendments: ["Use the updated source"] });
     first.runtime.close();
 
     const asked: string[] = [];
     const second = world(undefined, {}, store, { outward: a => { asked.push(a.assignee.botId); return a.assignee.botId === "sender" ? ["GMAIL_SEND_EMAIL"] : []; } });
     expect(asked.sort()).toEqual(["quiet", "sender"]);
     expect(store.get(sender.id)).toMatchObject({ status: "failed", outcome: "interrupted", restarts: 0, executions: 1,
-      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice.` });
+      outcomeDetail: `${INTERRUPTED_OUTWARD} sent an email (GMAIL_SEND_EMAIL); not resumed, so nothing is done twice. The assignment ended before it applied a saved amendment.` });
     expect(store.get(sender.id)?.restart).toBeUndefined();
     expect(store.events(sender.id).map(e => e.kind)).toEqual(["enqueued", "admitted", "started", "restart_reconciled", "settled", "reported", "woken"]);
     expect(store.events(sender.id).find(e => e.kind === "restart_reconciled")?.detail).toBe("failed: outward action done");
@@ -1825,6 +1903,29 @@ describe("Runtime: a turn cut by the restart after a memory freeze", () => {
   });
 });
 
+describe("Runtime: unapplied amendments", () => {
+  it.each(["stall", "validation refusal"] as const)("reports unsent saved amendments after %s", async failure => {
+    const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+    w.store.update({ ...w.store.get(child.id)!, pendingAmendments: ["Use the updated source"] });
+    if (failure === "stall") {
+      w.clock.advance(2_000);
+      w.runtime.tick();
+    } else {
+      w.runner.validate = a => a.id === child.id ? "Route closed" : undefined;
+      await w.runner.release(child.id, { kind: "completed", text: "Previous work" });
+    }
+    const reported = w.runner.reports.find(r => r.a.id === child.id)?.a;
+    expect(reported).toMatchObject({ status: "failed", outcome: failure === "stall" ? "stalled" : "refused" });
+    expect(reported?.result).toContain("before it applied a saved amendment");
+    expect(reported?.outcomeDetail).toContain("before it applied a saved amendment");
+    expect(w.store.get(child.id)?.pendingAmendments).toBeUndefined();
+    invariants(w);
+  });
+});
+
 describe("Runtime: a settlement the store refused is retried, not lost", () => {
   it("keeps a completed result whose settle threw, settles it on the next tick, and never expires the tree meanwhile", async () => {
     const w = world(() => "hold", { turnStallMs: 1_000, stallMs: 10_000 });
@@ -1934,5 +2035,25 @@ describe("Runtime: a settlement the store refused is retried, not lost", () => {
     expect(w.store.events(root.id).some(e => e.kind === "stalled")).toBe(true);
     expect(w.store.get(child.id)?.status).not.toBe("running");
     expect(w.store.get(child.id)?.result).not.toBe("all done");
+  });
+});
+
+describe("Runtime: the queue window", () => {
+  it("expires a queue entry that never started after two hours", () => {
+    const w = world();
+    w.runner.canStartAnswer = false;
+    const root = w.runtime.begin(beginReq());
+    const child = ok(w.runtime.enqueue(toBot("builder", root.id)));
+    w.runtime.tick();
+
+    w.clock.advance(2 * 60 * 60_000 - 1);
+    w.runtime.tick();
+    expect(w.store.get(child.id)).toMatchObject({ status: "queued" });
+
+    w.clock.advance(2);
+    w.runtime.tick();
+    expect(w.store.get(child.id)).toMatchObject({ status: "failed", outcome: "expired", outcomeDetail: "never started" });
+    expect(w.store.get(child.id)?.executions).toBe(0);
+    invariants(w);
   });
 });

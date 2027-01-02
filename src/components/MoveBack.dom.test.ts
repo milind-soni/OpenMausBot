@@ -140,6 +140,32 @@ it("a bot back here: the line says where it lives now, what stays off, and opens
   expect(q("[data-row-move-line]")!.textContent).toBe("Rover couldn't move to this computer yet. It's still working on Mac mini.");
 });
 
+it("a bot back here with its code: the line says where the code is, and which folder it left alone", async () => {
+  const done: PlaceMoveView = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, state: "done", step: "done", cancel: false };
+  const said: Array<[PlaceMoveView["project"], string | undefined]> = [
+    [{ how: "forward", folder: "~/code/app" }, "Its changes are in ~/code/app."],
+    [{ how: "own", folder: "~/bots/app" }, "Its code is in ~/bots/app."],
+    [{ how: "own", folder: "~/bots/app", left: "~/code/app" }, "~/code/app couldn't simply be brought up to date, so nothing in it was changed. The code is in ~/bots/app."],
+    [{ how: "own", folder: "~/bots/app", left: "~/code/app", partly: true }, "~/code/app couldn't be brought fully up to date, and some of its files may have changed. The code is in ~/bots/app."],
+    [{ how: "stayed" }, "Its code couldn't be put on this computer. It is still on Mac mini."],
+    [undefined, undefined],
+  ];
+  for (const [project, line] of said) {
+    state.now = { ...state.now, moves: [{ ...done, ...(project ? { project } : {}) }] };
+    await show(createElement(Notes));
+    expect(q("[data-row-move-project]")?.textContent).toBe(line);
+  }
+});
+
+it("the line of its code comes first, back here and carried on, in both modes", () => {
+  const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: { name: "Claude", kind: "claudeAgent" }, folder: null, webhooks: 1, code: { goes: true, lines: ["The code goes.", "And its history."] } };
+  for (const on of [false, true]) {
+    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on)).toHaveLength(on ? 5 : 4);
+    expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, on).slice(0, 2)).toEqual(["The code goes.", "And its history."]);
+    expect(carriedLines(facts, { bot: "Rover", place: "Studio", from: "Mac mini" }, false, on).slice(0, 2)).toEqual(["The code goes.", "And its history."]);
+  }
+});
+
 it("Simple keeps the two lines that matter most; with nothing special, both modes say what stays where it is", () => {
   const facts: PlaceMoveFacts = { bot: { id: "rover", name: "Rover" }, to: { key: "computer", name: "Work laptop" }, from: MINI, ai: null, folder: null, webhooks: 0 };
   expect(backLines(facts, { bot: "Rover", from: "Mac mini" }, false)).toEqual(["Sign-ins and connected apps stay on Mac mini."]);
@@ -170,6 +196,18 @@ it.each([false, true])("advanced %s: a bot on a server can be carried to My Clou
   await click(button("Move"));
   expect(page.start).toHaveBeenCalledWith("rover", STUDIO.key);
   expect(q("[data-move-carried-confirm]")).toBeNull();
+});
+
+it("while no move to My Cloud begins, a bot on a server isn't offered it, and one on My Cloud can leave as ever", async () => {
+  state.now = { ...state.now, sources: [{ ...MINI, state: "ready" }, { ...CLOUD, state: "ready", onward: false }] };
+  await show(createElement(MovedToPlaceRows, { bots: [onMini("rover", "Rover")] as never }));
+  await click(q("[data-moved-row-actions]"));
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.getAttribute("data-move-to"))).toEqual(["computer"]);
+  await show(createElement(MovedToMyCloudRow, { bots: [onCloud("ada", "Ada")] as never }));
+  await click(q("[data-moved-row-actions]"));
+  await click(q("[data-move-to-open]"));
+  expect(all("[data-move-to]").map((item) => item.getAttribute("data-move-to"))).toEqual(["computer", MINI.key]);
 });
 
 it.each([false, true])("advanced %s: a bot on My Cloud can go to a server of the person's own, never to My Cloud again; a refusal stays in the confirm", async (on) => {

@@ -58,6 +58,14 @@ it("asks /btw side questions beside a chat, leaves the chat as it was, and keeps
 
     const dismissed = await api("POST", "/api/side-question", { botId: bot.id, threadId, text: "What is a release train?" });
     expect((await api("DELETE", `/api/side-question/${dismissed.body.sideId}`, { botId: bot.id, threadId })).status).toBe(200);
+
+    // A guest's questions keep their name in the new chat: a line with nobody's name is the owner's.
+    const { code } = (await api("POST", "/api/auth/pairing", { scopes: ["client"], label: "Tom" })).body;
+    const { token } = (await api("POST", "/api/auth/pair", { code, label: "Tom" })).body;
+    const asGuest = async (path: string, body: unknown) => (await fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify(body) })).json() as Promise<any>;
+    const theirs = await asGuest("/api/side-question", { botId: bot.id, threadId, text: "What is a release train?" });
+    const kept = await asGuest(`/api/bots/${bot.id}/tasks/${threadId}/forks`, { side: theirs.sideId });
+    expect((await messages(kept.task.threadId)).slice(copied)).toMatchObject([{ role: "user", sender: { name: "Tom" } }, { role: "bot" }]);
     expect((await api("POST", `/api/bots/${bot.id}/tasks/${threadId}/forks`, { side: dismissed.body.sideId })).status).toBe(404);
     expect(await messages(threadId)).toEqual(before);
   } finally {

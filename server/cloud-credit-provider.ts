@@ -6,11 +6,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic.ts";
-import type { InstanceConfigMap, ModelCatalog, ProviderInstance, RuntimeEvent, TextGenerationOptions } from "./contracts.ts";
+import { newEventId, newId, type InstanceConfigMap, type ModelCatalog, type ProviderInstance, type RuntimeEvent, type RuntimeEventListener, type TextGenerationOptions } from "./contracts.ts";
+import { httpErrorDetail } from "./drivers/openai-chat-refusals.ts";
 import type { ProviderRegistry } from "./harness/registry.ts";
 import type { ServiceCredential } from "./included-services.ts";
 import { TRIAL_CREDIT_NAME } from "../shared/trial-credit.ts";
-import { TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, trialCreditRefusal, type TrialCreditEnd } from "./trial-credit.ts";
+import { creditComesBack, creditRefusalWords, TRIAL_CREDIT_REFUSED, trialCreditEnds, trialCreditFailure, type TrialCreditEnd } from "./trial-credit.ts";
 
 export const CLOUD_CREDIT_INSTANCE = "trial-credit";
 /** The credit is Claude's, so it shows Claude's mark, not the generic one of the relay it goes through. */
@@ -26,6 +27,10 @@ const MAX_MODELS = 20;
 const CREDIT_CONTEXT_WINDOW = 200_000;
 /** The models it lists are asked for again this often while it cannot answer, at most. */
 const RETRY_MS = [15_000, 30_000, 60_000, 120_000, 300_000, 600_000] as const;
+/** The relay lists its models with or without credit left, so only a turn can find a plan's credit back: one may try this
+ * long after a refusal, which costs nothing when it is refused again. Shorter than the shortest routine interval, so a
+ * routine runs again at its first slot after the credit returns. */
+const PLAN_REFUSAL_MS = 60_000;
 /** Listed for a credit refused before it ever listed a model, so it can say why; nothing is ever sent to it. */
 const PLACEHOLDER: readonly CreditModel[] = [{ id: "claude-haiku-4-5", label: "Claude Haiku 4.5" }];
 
@@ -56,7 +61,7 @@ export function cloudCreditInstanceConfig(credential: ServiceCredential, models:
   };
 }
 
-interface Saved { token: string; models: CreditModel[]; refused?: TrialCreditEnd }
+interface Saved { token: string; models: CreditModel[]; refused?: TrialCreditEnd; ranOut?: boolean; over?: string }
 
 export interface CloudCreditOptions {
   registry: ProviderRegistry;
@@ -71,6 +76,15 @@ export interface CloudCreditOptions {
 
 export class CloudCreditProvider {
   private refused: TrialCreditEnd | null = null;
+  /** The refusal lapses by itself and is never saved. */
+  private comesBack = false;
+  /** Why it was refused, as a person reads it. */
+  private words = "";
+  /** The relay's words that the plan includes no credit now (its first month is over, say), until a turn is answered.
+   * Unlike `refused` it stops no turn: it only keeps the list of AIs from offering a credit that may never come back. */
+  private noCredit = "";
+  /** The credit was refused once, whether or not it came back since. */
+  private ranOut = false;
   private models: CreditModel[] = [];
   private loaded = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -86,14 +100,21 @@ export class CloudCreditProvider {
   /** The credit's engine id, on this Cloud home: also a selection left on it after the token went. */
   owns(instanceId: string): boolean { return instanceId === CLOUD_CREDIT_INSTANCE; }
   status(): CloudCreditStatus { return this.refused ?? "active"; }
-  /** A credit is there and not used up or ended. */
-  lasts(): boolean { return this.options.credential !== null && this.refused === null; }
+  /** Refused, but the same token may pay again later. */
+  returns(): boolean { return (this.refused !== null && this.comesBack) || this.noCredit !== ""; }
+  /** Why the plan includes no credit now, as the relay last said it; empty when it may. */
+  over(): string { return this.noCredit; }
+  /** A credit is there and has not run out, not even once: keys held for it are never taken back from the bots using them. */
+  lasts(): boolean { return this.options.credential !== null && this.refused === null && !this.ranOut; }
 
   async start(): Promise<void> {
     if (!this.options.credential) return;
     const saved = this.saved();
     if (saved) {
       this.refused = saved.refused ?? null;
+      if (this.refused) this.words = TRIAL_CREDIT_REFUSED[this.refused];
+      this.ranOut = saved.ranOut === true;
+      this.noCredit = saved.over ?? "";
       this.models = saved.models.length ? saved.models : [...PLACEHOLDER];
       await this.load();
       if (!this.refused) this.schedule(0);
@@ -114,8 +135,9 @@ export class CloudCreditProvider {
       });
       const text = await response.text().catch(() => "");
       const body = (() => { try { return JSON.parse(text) as unknown; } catch { return null; } })();
-      const refused = response.ok ? null : trialCreditRefusal(response.status, text);
-      if (refused && trialCreditEnds(refused)) { await this.refuse(refused); return; }
+      const failure = `upstream HTTP ${response.status}: ${httpErrorDetail(text)}`;
+      const refused = response.ok ? null : trialCreditFailure(failure);
+      if (refused && trialCreditEnds(refused)) { await this.refuse(refused, failure); return; }
       const models = response.ok ? parseCreditModels(body) : [];
       if (!models.length) throw new Error(`the relay answered ${response.status} with no model`);
       this.attempt = 0;
@@ -133,17 +155,27 @@ export class CloudCreditProvider {
     }
   }
 
-  private schedule(delay: number) {
+  private schedule(delay: number, act = () => { void this.ask(); }) {
     clearTimeout(this.timer);
     if (this.closed) return;
-    this.timer = setTimeout(() => { void this.ask(); }, delay);
+    this.timer = setTimeout(act, delay);
     this.timer.unref?.();
   }
 
-  private async refuse(reason: TrialCreditEnd): Promise<void> {
-    if (this.refused === reason) return;
+  private async refuse(reason: TrialCreditEnd, failure: string): Promise<void> {
+    const comesBack = creditComesBack(failure);
+    if (this.refused === reason && this.comesBack === comesBack) return;
     this.refused = reason;
+    this.comesBack = comesBack;
+    this.words = creditRefusalWords(reason, failure);
+    this.ranOut = true;
+    this.noCredit = comesBack && reason === "ended" ? this.words : "";
     clearTimeout(this.timer);
+    if (comesBack) this.schedule(PLAN_REFUSAL_MS, () => {
+      this.refused = null;
+      this.options.onChange?.([CLOUD_CREDIT_INSTANCE]);
+      void this.ask();
+    });
     this.save();
     // Kept listed, so Engines and My Cloud's sign-in say why.
     if (!this.models.length) this.models = [...PLACEHOLDER];
@@ -162,47 +194,68 @@ export class CloudCreditProvider {
   private plain(event: RuntimeEvent): RuntimeEvent {
     if (event.type !== "runtime.error") return event;
     const refused = trialCreditFailure(event.message);
-    return refused ? { ...event, message: TRIAL_CREDIT_REFUSED[refused], ...(refused === "paused" ? {} : { setup: true }), trialCredit: refused } : event;
+    return refused ? { ...event, message: creditRefusalWords(refused, event.message), ...(refused === "paused" ? {} : { setup: true }), trialCredit: refused } : event;
   }
 
   private decorate(instance: ProviderInstance, models: ModelCatalog): ProviderInstance {
     instance.adapter.onEvent(event => {
-      const refused = event.type === "runtime.error" ? trialCreditFailure(event.message) : null;
-      if (refused && trialCreditEnds(refused)) void this.refuse(refused);
+      // An answer within the minute after a refusal is a turn the relay let in before it: it shows nothing come back.
+      if (event.type === "turn.completed" && event.ok && this.noCredit && !this.refused) {
+        this.noCredit = "";
+        this.save();
+        this.options.onChange?.([CLOUD_CREDIT_INSTANCE]);
+      }
+      if (event.type !== "runtime.error") return;
+      const refused = trialCreditFailure(event.message);
+      if (refused && trialCreditEnds(refused)) void this.refuse(refused, event.message);
     });
-    const blocked = () => this.refused ? new Error(TRIAL_CREDIT_REFUSED[this.refused]) : null;
+    const listeners = new Set<RuntimeEventListener>();
+    // Ends as the relay's own refusal does, so a chat, a room and a routine read both the same way.
+    const refuseTurn = (threadId: string, refused: TrialCreditEnd) => {
+      const turnId = newId(), message = this.words;
+      setImmediate(() => {
+        for (const body of [
+          { type: "turn.started" },
+          { type: "runtime.error", message, setup: true, terminal: true, trialCredit: refused },
+          { type: "turn.completed", ok: false, stopReason: "error", cost: null },
+        ] as const) {
+          const event: RuntimeEvent = { eventId: newEventId(), provider: instance.driverKind, threadId, turnId, createdAt: new Date().toISOString(), ...body };
+          for (const listener of listeners) listener(event);
+        }
+      });
+      return { turnId };
+    };
     return {
       ...instance, models,
       refreshModels: async () => {},
       installRuntime: undefined, startAuthentication: undefined, getAuthentication: undefined, completeAuthentication: undefined,
       cancelAuthentication: undefined, signOut: undefined,
       snapshot: async () => {
-        if (this.refused) return { state: "unavailable", reason: TRIAL_CREDIT_REFUSED[this.refused] };
+        if (this.refused) return { state: "unavailable", reason: this.words };
         const snapshot = await instance.snapshot();
         return { ...snapshot, authenticated: snapshot.state === "available", billing: "metered", account: undefined };
       },
       adapter: {
         ...instance.adapter,
         prestart: undefined, // every start goes through the check below
-        onEvent: listener => instance.adapter.onEvent(event => listener(this.plain(event))),
-        sendTurn: async input => {
-          const refused = blocked();
-          if (refused) throw refused;
-          return instance.adapter.sendTurn(input);
+        onEvent: listener => {
+          const stop = instance.adapter.onEvent(event => listener(this.plain(event)));
+          listeners.add(listener);
+          return () => { listeners.delete(listener); stop(); };
         },
+        sendTurn: async input => this.refused ? refuseTurn(input.threadId, this.refused) : instance.adapter.sendTurn(input),
       },
       // Background calls (a title, a summary) spend the credit too, and stop with it.
       ...(instance.generateText ? {
         generateText: async (prompt: string, options?: TextGenerationOptions) => {
-          const refused = blocked();
-          if (refused) throw refused;
+          if (this.refused) throw new Error(this.words);
           try {
             return await instance.generateText!(prompt, options);
           } catch (error) {
-            const reason = trialCreditFailure(error instanceof Error ? error.message : "");
+            const message = error instanceof Error ? error.message : "", reason = trialCreditFailure(message);
             if (!reason) throw error;
-            if (trialCreditEnds(reason)) void this.refuse(reason);
-            throw new Error(TRIAL_CREDIT_REFUSED[reason]);
+            if (trialCreditEnds(reason)) void this.refuse(reason, message);
+            throw new Error(creditRefusalWords(reason, message));
           }
         },
       } : {}),
@@ -232,7 +285,7 @@ export class CloudCreditProvider {
       if (raw?.token !== this.tokenKey()) return null;
       const models = parseCreditModels({ data: (raw.models ?? []).map(model => ({ id: model?.id, display_name: model?.label })) });
       const refused = raw.refused === "used_up" || raw.refused === "ended" ? raw.refused : undefined;
-      return models.length || refused ? { token: raw.token, models, ...(refused ? { refused } : {}) } : null;
+      return models.length || refused ? { token: raw.token, models, ...(refused ? { refused } : {}), ranOut: raw.ranOut === true, ...(typeof raw.over === "string" ? { over: raw.over } : {}) } : null;
     } catch {
       return null;
     }
@@ -240,7 +293,7 @@ export class CloudCreditProvider {
 
   private save(): void {
     try {
-      writeFileAtomic(join(this.storage(), "state.json"), JSON.stringify({ token: this.tokenKey(), models: this.models, ...(this.refused ? { refused: this.refused } : {}) }), { mode: 0o600 });
+      writeFileAtomic(join(this.storage(), "state.json"), JSON.stringify({ token: this.tokenKey(), models: this.models, ...(this.refused && !this.comesBack ? { refused: this.refused } : {}), ...(this.ranOut ? { ranOut: true } : {}), ...(this.noCredit ? { over: this.noCredit } : {}) }), { mode: 0o600 });
     } catch (error) {
       this.options.log?.(`[trial credit] could not save its state (${error instanceof Error ? error.name : "error"})`);
     }

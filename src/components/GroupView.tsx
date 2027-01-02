@@ -65,7 +65,7 @@ import { useLiveToolIds } from "@/hooks/use-live-tool-ids";
 import { useComposerDockPad } from "@/lib/composer-dock";
 import { ChatBackdrop, GlassBar, GlassScrollFrame } from "./GlassScrollFrame";
 import { awaitedMemberId, showWorkingDots } from "@/lib/turn-tail";
-import { turnNowPhrases } from "@/lib/live-activity"; import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, roomLiveSpeaker, StreamingReplyContext, useLiveRow, useLiveTranscriptLayout } from "@/state/live-reply";
+import { turnNowPhrases } from "@/lib/live-activity"; import { runningStep } from "@/lib/now-steps"; import { useTurnLive } from "@/state/turn-status"; import { isLiveReply, roomLiveSpeaker, StreamingReplyContext, useLiveRow, useLiveTranscriptLayout } from "@/state/live-reply";
 import { useTranscriptViewport } from "@/hooks/use-transcript-viewport"; import { staysInView } from "../../shared/person-wait";
 import { useUnreadDivider } from "@/hooks/use-unread-divider";
 import { unreadMessageIds } from "@/lib/unread-divider";
@@ -76,7 +76,7 @@ import { pendingApprovals } from "./PendingApproval";
 import { DataResultChip } from "./DataResultChip"; import { PublishedPageCard } from "./PublishedPageCard"; import { LazyTemplateChatCard } from "./lazy-overlays"; import { RoomRichRow } from "./RichMessageRow";
 import { TranscriptAnnouncer } from "./TranscriptAnnouncer";
 import { dayLabel, localDay } from "@/lib/transcript-derivations";
-import { roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
+import { roomThreadAttention, roomThreadSpeakerId, roomThreadWorking } from "@/lib/room-threads";
 import { RoomQueueList } from "./RoomQueueList";
 import { JumpToLatestButton } from "./JumpToLatestButton";
 import { HandoffChip } from "./HandoffReply"; import { TeammateChip } from "./TeammateChip"; import { RefusedHandoffChip } from "./RefusedHandoffChip"; import { useTeammates } from "@/state/team-people";
@@ -148,6 +148,7 @@ export const Transcript = memo(function Transcript({
   emergingId,
   unreadDividerId = null,
   unreadDividerFading = false,
+  timestampBelow = false,
   onReply,
 }: {
   group: Group;
@@ -159,6 +160,7 @@ export const Transcript = memo(function Transcript({
   emergingId?: string | null;
   unreadDividerId?: string | null;
   unreadDividerFading?: boolean;
+  timestampBelow?: boolean;
   onReply: (message: Message) => void;
 }) {
   const dispatch = useStoreDispatch(), store = useStoreRef(), config = useStoreSelector((s) => s.config), focus = useStoreSelector((s) => s.focusMessage);
@@ -208,7 +210,7 @@ export const Transcript = memo(function Transcript({
       message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined} joinAbove={join.above} joinBelow={join.below}
       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
   ) : (
-    <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy}
+    <RoomTextMessage groupId={group.id} threadId={group.threadId} dm={Boolean(group.dm)} pinned={group.pinnedMessageId === message.id} working={roomBusy} timestampBelow={timestampBelow}
       message={message} members={members} replyTarget={message.replyToId ? byId.get(message.replyToId) : undefined}
       emerging={emerging} eager={eager} onReply={onReply} canReact={canReact} phone={phone} locale={locale} localVoice={localVoice} />
   );
@@ -397,6 +399,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
   );
   const waiting =
     Boolean(speaker && showWorkingDots(true, group.messages.at(-1), speaker.id, live.ended)) || awaited !== undefined;
+  const waitsOnPerson = roomThreadAttention(group, group.tasks?.find((task) => task.threadId === group.threadId) ?? group, members).waiting;
   const wasWaiting = useRef(false);
   const [popping, setPopping] = useState<{ id: string; botId?: string } | null>(null);
   const poppingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -582,6 +585,7 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
               emergingId={popping?.id}
               unreadDividerId={unreadDivider.messageId}
               unreadDividerFading={unreadDivider.fading}
+              timestampBelow={inForkPanel}
               onReply={selectReply}
             />
           </TranscriptImageQueueProvider>
@@ -608,11 +612,11 @@ export function GroupView({ group, inForkPanel = false, bare = false }: { group:
                 />
               }
               simple={shell} close={shell} reserve={shell} className={shell ? TEAM_STACKED : undefined}
-              visible={presenceVisible} threadId={group.threadId}
+              visible={presenceVisible} threadId={waitsOnPerson ? undefined : group.threadId}
               stepCount={advancedMode ? live.toolSteps : undefined}
               phrases={activity?.phrases}
               phase={activity?.phase}
-              size={activity?.size} hover={activity?.hover} quiet={live.status && "quiet" in live.status ? live.status.quiet : undefined}
+              size={activity?.size} hover={activity?.hover} quiet={live.status && "quiet" in live.status ? live.status.quiet : undefined} step={runningStep(group.messages, live)}
               seed={`${group.id}:${group.turnStartedAt ?? ""}:${speaker?.id ?? ""}`}
               answering={popping !== null}
               since={speaker ? group.turnStartedAt ?? null : null}

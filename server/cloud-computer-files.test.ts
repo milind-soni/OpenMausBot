@@ -530,4 +530,12 @@ describe("as cloud computer tools", () => {
       journal.retireBoatDeletion("bx_3456789a");
     }
   });
+
+  it("refuses transfer links pointing to unspecified, transition, or Alibaba metadata addresses", async () => {
+    for (const host of ["[::]", "[::7f00:1]", "[::ffff:0:127.0.0.1]", "[64:ff9b::a9fe:a9fe]", "[64:ff9b:1::1]", "[2001::1]", "[2002:7f00:1::]", "[fec0::1]", "[ff02::1]", "100.100.100.200"]) {
+      mintAnswer = () => ({ status: 200, body: { ok: true, type: "file.download_url", url: `https://${host}/a.txt`, method: "GET", path: "/tmp/a.txt", expiresAt: new Date(Date.now() + 300_000).toISOString() } });
+      expect(await from("/tmp/a.txt"), host).toEqual({ error: "The cloud computer answered with a transfer link that can't be used. Try the copy again in a minute." });
+    }
+    expect(sandboxCalls()).toEqual([]);
+  });
 });

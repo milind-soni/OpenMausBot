@@ -1,7 +1,8 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runPair, type CliOptions } from "./cli.ts";
+import { runPair, runServe, runStatus, type CliOptions } from "./cli.ts";
+import { listenUrlPath } from "./listen-url.ts";
 import { removeTempDir } from "./testing/cleanup.ts";
 
 const mocks = vi.hoisted(() => ({
@@ -20,7 +21,7 @@ vi.mock("./tailscale.ts", () => ({
 vi.mock("./tunnel.ts", () => ({
   createTunnelAccount: mocks.createTunnelAccount, describeTunnelAccount: mocks.describeTunnelAccount,
   cleanupTunnelOrigin: vi.fn(), createTunnelOrigin: vi.fn(), describeTunnelState: vi.fn(),
-  ensureCloudflared: vi.fn(), guardianEntry: vi.fn(), startTunnel: vi.fn(), tunnelAccess: vi.fn(),
+  ensureCloudflared: vi.fn(), fleetCredential: vi.fn(), guardianEntry: vi.fn(), startTunnel: vi.fn(), tunnelAccess: vi.fn(),
 }));
 
 const advertisedOrigin = "https://current.example.test";
@@ -92,7 +93,7 @@ describe("openmausbot pair", () => {
     expect(printed()).toMatch(new RegExp(`Pairing code {3}${code} {3}works once, until .+ · everything`));
     expect(printed()).toContain(`Link           ${advertisedOrigin}/pair#code=${code}`);
     expect(printed()).toMatch(/[▀▄█]/);
-    expect(printed()).toContain("For a phone (chat and approvals only)   openmausbot pair --phone");
+    expect(printed()).toContain("For a phone (chat and approvals only)   openmausbot pair --phone --port 18451");
     expect(printed()).not.toContain("doesn't reach");
   });
 
@@ -119,6 +120,7 @@ describe("openmausbot pair", () => {
     const carried = fetchMock.mock.calls.filter(([, init]) => new Headers(init?.headers).get("authorization") !== null).map(([url]) => new URL(String(url)));
     expect(new Set(carried.map((url) => url.href))).toEqual(new Set([`http://127.0.0.1:${options.port}/api/auth/pairing`]));
     expect(printed()).not.toContain("omb_sess_fixture");
+    expect(printed(), "without the token the server refuses it").toMatch(/openmausbot pair --phone --token-file \S+admin-token --port 18451/);
   });
 
   it("--phone mints a chat-only code", async () => {
@@ -175,7 +177,73 @@ describe("openmausbot pair", () => {
   it("says how to start a server when none runs", async () => {
     fetchMock.mockImplementation(async () => { throw new Error("offline"); });
     expect(await runPair(options)).toBe(1);
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No MausBot server is running here. Start it: openmausbot serve"));
+    expect(console.error).toHaveBeenCalledWith(expect.stringMatching(/^No MausBot server answers on port 18451 or from the data folder .*add its --port or --data-dir\. To start one: openmausbot serve --port 18451 --data-dir /));
+  });
+
+  it("on a port where nothing answers, finds the server that runs in the data folder", async () => {
+    writeFileSync(listenUrlPath(dataDir), JSON.stringify({ url: `http://127.0.0.1:${options.port}`, pid: process.pid }));
+    const wrong = { ...options, port: 9000, portChosen: true }, error = vi.fn();
+    expect(await runPair(wrong)).toBe(0);
+    expect(printed()).toContain(`${advertisedOrigin}/pair#code=${code}`);
+    expect(console.error).toHaveBeenLastCalledWith("No MausBot server answers on port 9000. The one in this data folder runs on port 18451, so the code is for that one. For another server, add its --port.");
+    expect(await runStatus(wrong, { log: vi.fn(), error, ask: vi.fn() })).toBe(1);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("The one in this data folder runs on port 18451: openmausbot account status --port 18451 --data-dir "));
+    expect(await runServe(wrong)).toBe(1);
+    expect(console.error).toHaveBeenLastCalledWith("something already answers on http://127.0.0.1:18451; use openmausbot pair --port 18451 against it, or give a second server its own --port and --data-dir");
+  });
+
+  describe("on a port that is a proxy", () => {
+    const proxied = 8084;
+    let behind: string;
+    const refusal = "forbidden: this request came through a proxy (pair this device to use the server remotely)";
+    const posted = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => String(url));
+
+    beforeEach(() => {
+      behind = workspaceId;
+      const direct = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = new URL(String(input));
+        if (url.port !== String(proxied)) return direct(input, init);
+        if (url.pathname === "/api/health") return Response.json({ app: "openmausbot", pid: 12345 });
+        if (url.pathname === "/.well-known/openmausbot/environment") return Response.json({ environmentId: behind });
+        if (new Headers(init?.headers).has("authorization")) return Response.json(init?.method === "POST" ? { code, expiresAt: Date.now() + 300_000, url: null } : { pairings: [], publicUrl: null });
+        return Response.json({ error: refusal }, { status: 403 });
+      });
+      writeFileSync(listenUrlPath(dataDir), JSON.stringify({ url: `http://127.0.0.1:${options.port}`, pid: process.pid }));
+      writeFileSync(join(dataDir, "environment-id"), `${workspaceId}\n`);
+    });
+
+    it("makes the code at this folder's server behind it, and says on which port", async () => {
+      expect(await runPair({ ...options, port: proxied, portChosen: true })).toBe(0);
+      expect(printed()).toContain(`Pairing code   ${code} `);
+      expect(posted()).toEqual([`http://127.0.0.1:${options.port}/api/auth/pairing`]);
+      expect(vi.mocked(console.error).mock.calls).toEqual([["Port 8084 is a proxy in front of a MausBot server, which makes codes only on its own port. The one in this data folder runs on port 18451, so the code is for that one. For another server, add its --port."]]);
+    });
+
+    it("makes no code when it leads to another server than this folder's", async () => {
+      behind = "0b6d2c0e-5b0c-4d0a-9c35-6f5a2f0b7a11";
+      expect(await runPair({ ...options, port: proxied, portChosen: true })).toBe(1);
+      expect(posted()).toEqual([]);
+      expect(console.error).toHaveBeenLastCalledWith("Port 8084 is a proxy in front of a MausBot server, which makes codes only on its own port. This data folder's server is a different one, on port 18451. Use the --port of the one behind the proxy, or add its --data-dir.");
+    });
+
+    it.each([
+      ["has ended", () => writeFileSync(listenUrlPath(dataDir), JSON.stringify({ url: `http://127.0.0.1:${options.port}`, pid: 2 ** 30 }))],
+      ["has ended and another server took its port", () => writeFileSync(join(dataDir, "environment-id"), "0b6d2c0e-5b0c-4d0a-9c35-6f5a2f0b7a11\n")],
+    ])("says what to add when the folder's server %s", async (_, ended) => {
+      ended();
+      expect(await runPair({ ...options, port: proxied, portChosen: true })).toBe(1);
+      expect(posted()).toEqual([]);
+      expect(console.error).toHaveBeenLastCalledWith(`Port 8084 is a proxy in front of a MausBot server, which makes codes only on its own port. No server answers from the data folder ${dataDir}. Use the server's own --port, or add its --data-dir.`);
+    });
+
+    it("keeps an admin's token on the named port, where the server takes it", async () => {
+      const tokenFile = join(dataDir, "admin-token");
+      writeFileSync(tokenFile, "omb_sess_fixture\n");
+      expect(await runPair({ ...options, port: proxied, portChosen: true, tokenFile })).toBe(0);
+      expect(new Set(fetchMock.mock.calls.map(([url]) => new URL(String(url)).port))).toEqual(new Set([String(proxied)]));
+      expect(console.error).not.toHaveBeenCalled();
+    });
   });
 });
 

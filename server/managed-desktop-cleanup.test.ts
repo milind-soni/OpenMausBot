@@ -113,6 +113,7 @@ function fixture(kind: "direct" | "group", threadIds = ["first"]) {
     watchdog: { settle: (threadId: string) => watched.delete(threadId) },
     closeOpenApprovals: (threadId: string) => approvals.delete(threadId),
     finalizeDelegationWatch() {}, routines: { failThread() {} },
+    cancelIncidentRetry() {},
     settleDirectFollowup: (generation: string) => settled.push(generation),
   });
   context.runningTurnInstance = (bot: Bot) => context.registry.get(bot.modelSelection.instanceId);
@@ -394,7 +395,7 @@ it("a changed key replaces only its engine and tells only that engine's requeste
 });
 
 it("ends a room stopped by the harness with its cause, and one the person stopped as theirs", () => {
-  const run = (outcome?: { status: "stopped"; detail: string; byHarness: true }) => {
+  const run = (outcome?: { status: "stopped"; detail: string; byHarness: true }, shutdown = false) => {
     const calls: string[] = [];
     const context = vm.createContext({
       coordinator: {
@@ -403,6 +404,8 @@ it("ends a room stopped by the harness with its cause, and one the person stoppe
       },
       stopParkedCards: (threadId: string) => calls.push(`cards-stopped:${threadId}`),
       roomMemberLock: { releaseThread: (threadId: string) => calls.push(`member-claims:${threadId}`) },
+      companyShutdown: shutdown,
+      roomReplyJournal: { cancel: (threadId: string) => calls.push(`saved-replies:${threadId}`) },
       groupTurnOperations: new Map([["g", new Set([{ threadId: "room", cancellation: new AbortController() }])]]),
       finishGroupGoalRun: (_groupId: string, _operation: unknown, status: string, detail: string) => calls.push(`goal:${status}|${detail}`),
       markCancelledProviderHandshake() {},
@@ -415,9 +418,14 @@ it("ends a room stopped by the harness with its cause, and one the person stoppe
   expect(run({ status: "stopped", detail: "Turn interrupted — provider settings changed.", byHarness: true })).toEqual([
     "assignments:g|room|Turn interrupted — provider settings changed.|failed",
     "member-claims:room",
+    "saved-replies:room",
     "goal:stopped|Turn interrupted — provider settings changed.",
   ]);
   expect(run()).toEqual([
+    "cards-stopped:room", "stop-awaiting:room",
+    "assignments:g|room", "member-claims:room", "saved-replies:room", "goal:stopped|Stopped by you.",
+  ]);
+  expect(run(undefined, true)).toEqual([
     "cards-stopped:room", "stop-awaiting:room",
     "assignments:g|room", "member-claims:room", "goal:stopped|Stopped by you.",
   ]);

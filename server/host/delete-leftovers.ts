@@ -1,6 +1,6 @@
 // Deleting a conversation or a bot removes what it kept on disk outside its transcript: the files uploaded to the
-// conversation, its box uploads folder, its own notes, the session files the engines wrote for it, and for a bot its checkpoints and
-// the memory layers kept beside its own folder. A conversation's own folder (task-workspaces/<bot>/<thread>) holds
+// conversation, its box uploads folder, its own notes, the session files the engines wrote for it, and for a bot its checkpoints,
+// the record of its moved files and the memory layers kept beside its own folder. A conversation's own folder (task-workspaces/<bot>/<thread>) holds
 // files the bot made for the person, and stays when the conversation or the bot is deleted: on a Cloud home only its
 // package installs, and the conversation's full tool results, go (conversation-folder-cleanup.ts).
 //
@@ -13,6 +13,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import type { AttachmentReferences } from "../attachment-references.ts";
 import { baseBotId, isLayerId } from "../audience.ts";
+import { cameFile } from "../move-files-came.ts";
 
 /** A file in attachments/, by its URL or by its path (as JSON escapes it) a sent document's tag carries. */
 const ATTACHMENT = /attachments(?:\/|\\)+([A-Za-z0-9][\w.-]{0,200})/g;
@@ -331,6 +332,7 @@ export function createDeleteLeftovers(deps: DeleteLeftoversDeps) {
     if (deps.checkpointsQuiet) void deps.checkpointsQuiet(botId).then(removeCheckpoints, removeCheckpoints);
     else removeCheckpoints();
     attempt(`box uploads of ${botId}`, () => void removeUnder(dataDir, join(dataDir, "box-uploads", botId)));
+    attempt(`the record of moved files of ${botId}`, () => void removeUnder(dataDir, join(dataDir, cameFile(botId))));
     const live = new Set(deps.store.bots.map((bot) => bot.id));
     for (const layer of entries(join(dataDir, "workspaces"))) {
       if (!isLayerId(layer) || baseBotId(layer) !== botId || live.has(layer)) continue;

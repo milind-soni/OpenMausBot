@@ -3,7 +3,7 @@
 import { createReadStream } from "node:fs";
 import { cloudHomeConfigured } from "../cloud-home.ts";
 import { DATA_DIR } from "../config.ts";
-import { SyncError, TOGETHER_LIST_BYTES, createCloudSync, type CloudSync } from "../cloud-sync.ts";
+import { SyncError, TOGETHER_LIST_BYTES, createCloudSync, listHash, type CloudSync } from "../cloud-sync.ts";
 import { createLentCopies, type LentCopies } from "../lent-copies.ts";
 import { createLentClones, type LentClones } from "../lent-clone.ts";
 import { answerAsleep, cloudPowerNow, type CloudPower } from "../cloud-power.ts";
@@ -81,7 +81,14 @@ export function createCloudSyncRoutes(options: {
         return;
       }
       if (method === "GET" && path === "/api/sync/trash") { const shown = folderFilter(auth); json(res, 200, { entries: s.trash().entries.filter((entry) => shown(entry.folderId)) }); return; }
-      if (method === "POST" && path === "/api/sync/trash/restore") { json(res, 200, await s.restore((await readBody(req, 10_000))?.entryId)); return; }
+      if (method === "POST" && path === "/api/sync/trash/restore") {
+        const entryId = ((await readBody(req, 10_000)) as { entryId?: unknown } | null)?.entryId;
+        // Looked up by itself: the list above ends at the newest 200.
+        const found = typeof entryId === "string" ? s.store.trashEntry(entryId) : null;
+        if (found && !folderFilter(auth)(found.entry.folderId)) { json(res, 404, { error: "no such deleted file" }); return; }
+        json(res, 200, await s.restore(entryId));
+        return;
+      }
       if (method === "POST" && path === "/api/sync/folders") {
         const body = await readBody(req, 100_000);
         const folder = s.register(body);
@@ -95,7 +102,11 @@ export function createCloudSyncRoutes(options: {
         res.writeHead(204).end();
         return;
       }
-      if (method === "GET" && (m = match(`/api/sync/folders/${FOLDER}/files`))) { json(res, 200, { files: await s.files(m[1]!) }); return; }
+      if (method === "GET" && (m = match(`/api/sync/folders/${FOLDER}/files`))) {
+        const files = await s.files(m[1]!), same = url.searchParams.get("same");
+        json(res, 200, same !== null && listHash(files) === same ? { same: true } : { files });
+        return;
+      }
       if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/uploads`))) { json(res, 200, s.beginUpload(m[1]!, await readBody(req, 100_000))); return; }
       if (method === "POST" && (m = match(`/api/sync/folders/${FOLDER}/together`))) { json(res, 200, await s.uploadTogether(m[1]!, req as AsyncIterable<Buffer>, () => res.destroyed)); return; }
       if (method === "PUT" && (m = match(`/api/sync/uploads/${UPLOAD}`))) {

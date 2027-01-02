@@ -12,6 +12,7 @@ export interface ServiceSpec {
   user: string;
   home: string;
   bindsLowPorts: boolean;
+  drainOnStop?: boolean;
   label?: string;
   /** How the person runs the CLI by hand, when it isn't `openmausbot` (a copy installed for the service). */
   cliPrefix?: string;
@@ -54,8 +55,10 @@ export function systemdUnit(spec: ServiceSpec): string {
     // 78: a start that needs a person's choice (registry-stop.ts) is not started again in a loop.
     "RestartPreventExitStatus=78",
     "RestartSec=3",
+    // A child killed under memory pressure should not take the server and other bots down with it.
+    "OOMPolicy=continue",
     "KillMode=mixed",
-    "TimeoutStopSec=30",
+    spec.drainOnStop ? "TimeoutStopSec=infinity" : "TimeoutStopSec=30",
   ];
   if (spec.bindsLowPorts) {
     lines.push("# serve --domain: Caddy binds ports 80 and 443 without running as root.");
@@ -99,6 +102,7 @@ export function launchdPlist(spec: ServiceSpec): string {
     "\t<true/>",
     "\t<key>KeepAlive</key>",
     "\t<true/>",
+    ...(spec.drainOnStop ? ["\t<key>ExitTimeOut</key>", "\t<integer>0</integer>"] : []),
     "\t<key>StandardOutPath</key>",
     `\t<string>${xml(join(spec.dataDir, "logs", "service.log"))}</string>`,
     "\t<key>StandardErrorPath</key>",
@@ -124,7 +128,7 @@ export function servicePlan(platform: NodeJS.Platform, dataDir: string, home = h
     return {
       file: join(dataDir, SYSTEMD_UNIT_NAME),
       installed,
-      activate: [`sudo install -m 644 ${join(dataDir, SYSTEMD_UNIT_NAME)} ${installed}`, "sudo systemctl daemon-reload", `sudo systemctl enable --now ${basename(SYSTEMD_UNIT_NAME, ".service")}`],
+      activate: [`sudo install -m 644 ${shellArg(join(dataDir, SYSTEMD_UNIT_NAME))} ${installed}`, "sudo systemctl daemon-reload", `sudo systemctl enable --now ${basename(SYSTEMD_UNIT_NAME, ".service")}`],
       deactivate: [`sudo systemctl disable --now ${basename(SYSTEMD_UNIT_NAME, ".service")}`, `sudo rm ${installed}`, "sudo systemctl daemon-reload"],
     };
   }
@@ -133,7 +137,7 @@ export function servicePlan(platform: NodeJS.Platform, dataDir: string, home = h
     return {
       file: join(dataDir, `${LAUNCHD_LABEL}.plist`),
       installed,
-      activate: [`mkdir -p ${dirname(installed)} && cp ${join(dataDir, `${LAUNCHD_LABEL}.plist`)} ${installed}`, `launchctl bootstrap gui/$(id -u) ${installed}`],
+      activate: [`mkdir -p ${dirname(installed)} && cp ${shellArg(join(dataDir, `${LAUNCHD_LABEL}.plist`))} ${installed}`, `launchctl bootstrap gui/$(id -u) ${installed}`],
       deactivate: [`launchctl bootout gui/$(id -u)/${LAUNCHD_LABEL}`, `rm ${installed}`],
     };
   }

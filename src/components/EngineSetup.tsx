@@ -6,9 +6,11 @@ import { cn } from "@/lib/cn";
 import { useSignInStarted } from "@/lib/connect-ai-events";
 import { intlLocale, t } from "@/lib/i18n";
 import { localizedEngineCliReason } from "@/lib/engine-cli-reason";
+import { engineForDriver } from "@/lib/analytics-allowlist";
 import { engineDisplayName } from "@/lib/engine-name";
 import { copyText } from "@/lib/copy-text";
-import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInProvider } from "./DeviceSignIn";
+import { safeHttpUrl } from "@/lib/app-links";
+import { DEVICE_SIGN_IN_COPY, DeviceSignIn, deviceSignInOffered, deviceSignInProvider } from "./DeviceSignIn";
 import { EngineBrowserSignIn } from "./EngineBrowserSignIn";
 import { ClaudeSignIn, useClaudeSignInWay } from "./ClaudeSignIn";
 import { claudeSignInOffered, claudeWayFor } from "@/lib/claude-sign-in";
@@ -23,6 +25,7 @@ import { openKeySettings } from "./keys/key-focus";
 import { KeyRow, SavedKeyLine } from "./keys/KeyRow";
 import { OllamaStatusLine } from "./OllamaStatusLine";
 import { PaidPlanNotice } from "./PaidPlanNotice";
+import { SwitchCopilotAccount } from "./CopilotAccount";
 import { keyOnlyEngine } from "../../shared/engine-sign-in";
 
 function localizedEngineReason(snapshot: InstanceInfo["snapshot"] | undefined): string | undefined {
@@ -168,6 +171,7 @@ function ServerEngineInstall({ instance, mode, command, quiet = false, stepsOnly
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const standalone = instance.install?.server?.standalone;
+  const step = useInstallStep(instance, busy);
   // The app installs its own build without npm; the npm command only helps when the server has npm.
   const terminalCommand = standalone && !instance.install?.server?.package ? null : command;
 
@@ -206,7 +210,8 @@ function ServerEngineInstall({ instance, mode, command, quiet = false, stepsOnly
       >
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
         {busy
-          ? t("engineSetup.serverInstalling")
+          ? downloadLine(step) ?? t("engineSetup.serverInstalling")
+          : error && standalone ? t("common.tryAgain")
           : t(mode === "update" ? "engineSetup.serverUpdate" : stepsOnly ? "engineSetup.setupTitle" : "engineSetup.serverInstall", { name: engineDisplayName(instance) })}
       </button>
       {standalone && mode === "install" && !stepsOnly && !busy && !done && (
@@ -288,19 +293,23 @@ export function AntigravitySignIn({ instance, onDone }: { instance: InstanceInfo
 
 type InstallStep = { phase: "downloading"; bytes: number; total: number | null } | { phase: "checking" };
 const megabytes = (bytes: number) => String(Math.round(bytes / 1_000_000));
+export const downloadLine = (step: InstallStep | null) => step?.phase === "downloading" && step.total
+  ? t("engineSetup.installDownloading", { done: megabytes(step.bytes), total: megabytes(step.total) }) : null;
 
 /** Where the server's install of this engine is, read every second while it runs. */
-function useInstallStep(instance: InstanceInfo, installing: boolean): InstallStep | null {
+export function useInstallStep(instance: InstanceInfo | undefined, installing: boolean): InstallStep | null {
   const [step, setStep] = useState<InstallStep | null>(null);
+  const id = instance?.instanceId ?? "";
+  const reported = instance?.driverKind === "antigravityAgent" || Boolean(instance?.install?.server?.standalone);
   useEffect(() => {
-    if (!installing || instance.driverKind !== "antigravityAgent") { setStep(null); return; }
+    if (!installing || !reported) { setStep(null); return; }
     let live = true;
-    const read = () => void api<{ step?: InstallStep }>(`/api/instances/${encodeURIComponent(instance.instanceId)}/install`)
+    const read = () => void api<{ step?: InstallStep }>(`/api/instances/${encodeURIComponent(id)}/install`)
       .then((answer) => { if (live) setStep(answer.step ?? null); }, () => {});
     read();
     const timer = window.setInterval(read, 1_000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [installing, instance.instanceId, instance.driverKind]);
+  }, [installing, id, reported]);
   return step;
 }
 
@@ -384,8 +393,10 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
   });
 
   const openLink = async (link: string) => {
-    if (window.ogb?.openExternal) await window.ogb.openExternal(link);
-    else window.open(link, "_blank", "noopener,noreferrer");
+    const safe = safeHttpUrl(link);
+    if (!safe) return;
+    if (window.ogb?.openExternal) await window.ogb.openExternal(safe);
+    else window.open(safe, "_blank", "noopener,noreferrer");
   };
 
   const signedIn = async () => {
@@ -459,8 +470,7 @@ function ManagedEngineSetup({ instance, signInOnly, autoStart = false, onDone }:
     const installing = busy === "install" || instance.snapshot.installing === true;
     const installLine = !installing ? null
       : step?.phase === "checking" ? t("engineSetup.installChecking")
-      : step?.phase === "downloading" && step.total ? t("engineSetup.installDownloading", { done: megabytes(step.bytes), total: megabytes(step.total) })
-      : t("engineSetup.installing");
+      : downloadLine(step) ?? t("engineSetup.installing");
     return (
       <div className="mt-3">
         <button
@@ -699,12 +709,14 @@ export function EngineSetup({
   const installCommand = installCommandFor(install);
   const signInCommand = install?.signInCommand;
   const signInOnly = intent === "cloud" && needsSignIn(instance);
+  const nodeMissing = !signInOnly && install?.needsNode === true && !install.server;
   /** On a Cloud, an engine the app can't install there and that isn't installed: nothing the person can run will. */
   const cloudCantInstall = cloudHome && !signInOnly && needsCli(instance) && !install?.server && !install?.managed;
   /** A Cloud's "not installed" reason only says to install it in a terminal or use Set CLI; the card says what to do instead. */
   const cloudReasonHidden = cloudCantInstall || (cloudHome && !signInOnly && Boolean(install?.server) && instance.snapshot.notEngineCli !== true);
-  const deviceSignIn = signInOnly && instance.authentication?.method === "device-code";
-  const engineBrowserSignIn = signInOnly && instance.authentication?.method === "browser";
+  const deviceSignIn = signInOnly && deviceSignInOffered(instance);
+  const engineBrowserUrlSignIn = signInOnly && instance.authentication?.method === "browser-url";
+  const engineBrowserSignIn = signInOnly && (instance.authentication?.method === "browser" || engineBrowserUrlSignIn);
   const browserSignIn = signInOnly && instance.authentication?.method === "browser-pkce";
   const claudeSignIn = signInOnly && claudeSignInOffered(instance, claudeWay);
   const provider = deviceSignInProvider(instance.driverKind);
@@ -713,7 +725,9 @@ export function EngineSetup({
     ? t("engineSetup.signInTitle", { name: engineDisplayName(instance) })
     : t("engineSetup.setupTitle", { name: engineDisplayName(instance) });
   const description = descriptionOverride ?? (signInOnly
-    ? engineBrowserSignIn
+    ? engineBrowserUrlSignIn
+      ? t("engineSetup.engineBrowserUrl.description", { name: engineDisplayName(instance) })
+      : engineBrowserSignIn
       ? t("engineSetup.engineBrowser.description", { name: engineDisplayName(instance) })
       : browserSignIn
       ? t("engineSetup.chatgpt.description")
@@ -726,6 +740,8 @@ export function EngineSetup({
       : t("engineSetup.terminalSignInCheck")
     : intent === "inject"
       ? t("engineSetup.injectDesc")
+      : install?.server && instance.driverKind === "opencodeGo"
+        ? t("cloudSignIn.opencodeHint")
       : install?.server
         ? t("engineSetup.serverInstallDesc")
       : install?.managed
@@ -755,7 +771,7 @@ export function EngineSetup({
         <div className="text-[13px] font-semibold text-ink">{t("engineSetup.notReady", { name: engineDisplayName(instance) })}</div>
         {instance.snapshot.ollama
           ? <div className="mt-1 flex flex-col items-start gap-2"><OllamaStatusLine status={instance.snapshot.ollama} /><CheckEnginesAgain /></div>
-          : instance.snapshot.paidPlanRequired ? <PaidPlanNotice method={instance.snapshot.paidPlanRequired} />
+          : instance.snapshot.paidPlanRequired ? <><PaidPlanNotice provider={provider} method={instance.snapshot.paidPlanRequired} /><SwitchCopilotAccount instance={instance} /></>
           : <p className="mt-1 text-[12px] leading-relaxed text-ink-secondary">
               {instance.snapshot.authenticationUnavailableReason ?? localizedEngineReason(instance.snapshot) ?? t("engineSetup.noReason")}
             </p>}
@@ -800,7 +816,7 @@ export function EngineSetup({
       )}
 
       {engineBrowserSignIn ? (
-        <EngineBrowserSignIn key={instance.instanceId} instanceId={instance.instanceId} name={engineDisplayName(instance)} onStart={signInStarted} />
+        <EngineBrowserSignIn key={instance.instanceId} instanceId={instance.instanceId} name={engineDisplayName(instance)} engine={engineForDriver(instance.driverKind)} pairing={engineBrowserUrlSignIn} onStart={signInStarted} />
       ) : deviceSignIn || browserSignIn ? (
         <>
           <DeviceSignIn key={instance.instanceId} instanceId={instance.instanceId} browserPkce={browserSignIn} provider={provider} stepsOnly={stepsOnly} onStart={signInStarted} />
@@ -834,7 +850,11 @@ export function EngineSetup({
         </p>
       )}
 
-      {!signInOnly && install?.needsNode && !install.server && (
+      {!signInOnly && instance.driverKind === "claudeAgent" && install?.platform === "win32" && !install.server && (
+        <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">{t("engineSetup.powerShell")}</p>
+      )}
+
+      {nodeMissing && (
         <p className="mt-2 text-[11px] leading-relaxed text-ink-tertiary">
           {t("engineSetup.needsNode").split("{npm}").flatMap((part, index) =>
             index === 0
@@ -846,7 +866,7 @@ export function EngineSetup({
 
       {!stepsOnly && (install?.command || signInCommand) && !deviceSignIn && !browserSignIn && !claudeSignIn && !install?.managed && (
         <div className="mt-3 border-t border-hairline/40 pt-2">
-          {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.sameMachine")}</p>}
+          {!cloudHome && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t(nodeMissing && install?.platform === "win32" ? "engineSetup.sameMachineNode" : "engineSetup.sameMachine")}</p>}
           {!cloudHome && needsCli(instance) && <p className="mb-1 text-[12px] leading-relaxed text-ink-secondary">{t("engineSetup.pathHint")}</p>}
           <RefreshEngines key={instance.instanceId} />
         </div>

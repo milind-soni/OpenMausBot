@@ -4,6 +4,11 @@ import type { Routine, RoutineRun } from "./routines.ts";
 import { runLimitAt } from "./routine-bounds.ts";
 import { codeFirst } from "./routine-check-pacing.ts";
 
+export function schedulableRuns(routines: readonly Routine[], runs: readonly RoutineRun[], warning: (schedule: Routine["schedule"]) => string | undefined) {
+  const blocked = new Set(routines.filter(routine => warning(routine.schedule)).map(routine => routine.id));
+  return blocked.size ? runs.filter(run => run.status !== "queued" || (run.triggerSource ?? (run.manual ? "manual" : "schedule")) === "manual" || !blocked.has(run.routineId)) : runs;
+}
+
 type Due = Pick<Routine, "enabled" | "nextRunAt" | "checks" | "wakeAt" | "checkedAt"> & Partial<Pick<Routine, "id" | "createdAt" | "script" | "scriptRun">>;
 type Run = Pick<RoutineRun, "status" | "retryAt">;
 type Ended = Run & Partial<Pick<RoutineRun, "routineId" | "finishedAt">>;
@@ -69,7 +74,7 @@ export function nextDueOf<R extends Due>(routines: readonly R[], runs: readonly 
   return due.length ? Math.min(...due) : null;
 }
 
-type Started = Run & Pick<RoutineRun, "startedAt" | "timeoutMinutes" | "waitedMs" | "workedMs" | "asked" | "target">;
+type Started = Run & Pick<RoutineRun, "startedAt" | "timeoutMinutes" | "waitedMs" | "workedMs" | "asked" | "attention" | "waitingSince" | "target">;
 /** When this process's scheduler next has work: a routine's next run, or its checks once `checksFrom` has passed; a queued
  * run (now, or its retry); a started run reaching its limit (routine-bounds.ts). `skip` leaves out routines whose target is gone. */
 export function schedulerDueOf<R extends Due>(routines: readonly R[], runs: readonly Started[], now: number, checksFrom: number, skip: (routine: R) => boolean = () => false): number | null {

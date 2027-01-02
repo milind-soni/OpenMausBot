@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { createComputerSharing } from "../electron/computer-sharing.mjs";
 import { createLendingTarget } from "../electron/lending-target.mjs";
 import { launchOwnHomeFixture, type OwnHomeFixture, type OwnServer } from "../scripts/testing/own-home-fixture.ts";
+import { failedTurns } from "./testing/failed-turns.ts";
 import { hostTimeout } from "./testing/host-timeout.ts";
 import { movedRefusal } from "./move-freeze.ts";
 import { webhookMovedLine } from "./cloud-send-arrived.ts";
@@ -38,12 +39,21 @@ async function turn(side: Side, bot: { id: string; threadId: string }, text: str
   const before = (await rows(side, bot.threadId)).length;
   expect((await side("POST", `/api/bots/${bot.id}/messages`, { text, threadId: bot.threadId })).status).toBe(202);
   await expect.poll(async () => await idle(side) && (await rows(side, bot.threadId)).length >= before + 2, { timeout: 60_000, interval: 100 }).toBe(true);
+  expect(failedTurns((await rows(side, bot.threadId)).slice(before))).toEqual([]);
 }
 const routines = async (side: Side) => (await side("GET", "/api/routines")).body as { routines: Array<{ id: string; enabled: boolean }>; runs: Run[] };
 
 it("only a server that is the person's alone says it is theirs, takes a move and is offered as their bots' home", async () => {
   expect((await garage.as("GET", "/api/auth/session")).body).toMatchObject({ kind: "session", own: true });
   expect((await family.as("GET", "/api/auth/session")).body.own, "others sign in there").toBeUndefined();
+  const pairAgain = async (scopes: string[]) => {
+    const post = async (path: string, body: object) => await (await fetch(`${garage.base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json() as { code: string; token: string };
+    const { token } = await post("/api/auth/pair", { code: (await post("/api/auth/pairing", { label: "Laptop", scopes })).code });
+    return (await (await fetch(`${garage.base}/api/auth/session`, { headers: { authorization: `Bearer ${token}` } })).json() as { person: string }).person;
+  };
+  const owner = (await garage.as("GET", "/api/auth/session")).body.person;
+  expect(await pairAgain(["admin", "client"]), "the one person's devices are theirs, however often they pair").toBe(owner);
+  expect(await pairAgain(["client"]), "a device that may only chat may be anyone's").not.toBe(owner);
   const described = async (server: OwnServer) => ((await (await fetch(`${server.base}/.well-known/openmausbot/environment`)).json()) as { capabilities: { move?: number } }).capabilities;
   expect((await described(garage)).move).toBe(1);
   expect((await described(family)).move).toBeUndefined();

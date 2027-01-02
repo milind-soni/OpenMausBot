@@ -204,7 +204,7 @@ export type IssuedSession = Pick<SessionRecord, "id" | "scopes" | "email" | "tea
 
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 /** The English fallback's clock; a client words `until` in its own time zone. */
-const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
+export const utcClock = (at: number) => `${new Date(at).toISOString().slice(11, 16)} UTC`;
 
 function deviceLabel(value: string | undefined): string {
   return (value ?? "").replace(/[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").trim();
@@ -263,6 +263,7 @@ export class SessionRegistry {
   private codeFailures: Failures = new Map();
   private replays: Array<{ codeHash: string; attemptId: string; browser: boolean; cookie: boolean | "guarded"; result: ExchangeResult; expiresAt: number }> = [];
   private readonly onRevoked = new Set<(sessionId: string, reason: SessionEndReason) => void>();
+  prepareTeamPairing?: (member: TeamMember) => void;
   private readonly onIssued = new Set<(session: IssuedSession) => void>();
   private lastSeenWrites = new Map<string, number>();
   private readonly now: () => number;
@@ -316,13 +317,16 @@ export class SessionRegistry {
   }
 
   /** Atomic write, owner-only, directory owner-only. */
-  private persist(): void {
+  private persist(sessions = this.sessions): void {
     if (this.closed) throw new Error("Session registry is closed.");
     const dir = dirname(this.options.file);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const file = { version: 1, sessions: this.sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
+    const file = { version: 1, sessions, ended: this.ended.rows(), removedInstallations: this.removals.rows() };
     writeFileAtomic(this.options.file, JSON.stringify(file, null, 2) + "\n", { mode: 0o600 });
-    this.syncDirectory();
+    try { this.syncDirectory(); } catch (error) {
+      if (sessions === this.sessions) throw error;
+      console.warn("The pairing was saved but directory sync failed.");
+    }
   }
 
   /** Call after HTTP/stream shutdown. Never remove the open marker before the reduced set is saved. */
@@ -585,24 +589,24 @@ export class SessionRegistry {
       else this.recordFailure(this.codeFailures, PAIRING_LOCKOUT, input.source);
       return { ok: false, status: 401, code: "pairing_code_wrong", ...userError("serverError.pair.codeWrong") };
     }
-    const [pairing] = this.pairings.splice(index, 1);
+    const pairing = this.pairings[index]!;
     this.codeFailures.delete(input.source);
-    if (this.personal(pairing.scopes)) return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    if (this.personal(pairing.scopes)) {
+      this.pairings.splice(index, 1);
+      return { ok: false, status: 403, code: "cloud_personal", ...this.adminOnly! };
+    }
     // Security: only a code made for a copy of MausBot, or a pasted one redeemed from MausBot's own origin, makes a MausBot
     // session (an ordinary device never claims a copy's ID), and redeeming never lifts a removal (openPairing's `restore` does).
     const installation = pairing.installation ?? (input.fromExtension === true && !browser && isInstallation(input.installation) ? input.installation : undefined);
     if (installation && this.removals.removed(installation, pairing.member?.email ?? pairing.account?.email)) {
+      this.pairings.splice(index, 1);
       return { ok: false, status: 403, code: "installation_removed", ...userError("serverError.auth.installationRemoved") };
     }
     const token = `omb_sess_${randomBytes(32).toString("base64url")}`;
     const checkedAt = pairing.memberCheckedAt ?? now;
     const label = (deviceLabel(input.label) || deviceLabel(pairing.label) || deviceLabel(input.fallbackLabel) || "Unnamed device").slice(0, 80);
     const deviceKind = inferSessionDeviceKind({
-      browser,
-      userAgent: input.userAgent,
-      platform: input.platform,
-      label,
-      fallbackLabel: input.fallbackLabel,
+      browser, userAgent: input.userAgent, platform: input.platform, label, fallbackLabel: input.fallbackLabel,
     });
     const record: SessionRecord = {
       id: randomUUID(),
@@ -623,10 +627,14 @@ export class SessionRegistry {
         && pairing.tokenTtlMs === undefined && pairing.audience !== "guest" ? { madeOnServer: true as const } : {}),
       ...(pairing.account ? { email: pairing.account.email, ...(pairing.account.userId ? { userId: pairing.account.userId } : {}) } : {}),
     };
-    if (pairing.member && pairing.memberCheckedAt === undefined) this.memberChecked(pairing.member, now);
+    if (pairing.member) this.prepareTeamPairing?.(pairing.member);
+    const next = pairing.member && pairing.memberCheckedAt === undefined ? this.memberChecked(pairing.member, now) : this.sessions.slice();
+    next.push(record);
+    this.persist(next);
+    this.pairings.splice(index, 1);
+    for (const [i, session] of this.sessions.entries()) if (session !== next[i]) Object.assign(session, next[i]);
     this.sessions.push(record);
     this.lastSeenWrites.set(record.id, now);
-    this.persist();
     for (const listener of this.onIssued) listener({ ...record, pairingLabel: record.token ? "" : pairing.label });
     const result: ExchangeResult = { ok: true, token, session: publicSession(record) };
     if (attemptId) this.replays.push({ codeHash: presented, attemptId, browser, cookie, result, expiresAt: now + EXCHANGE_REPLAY_MS });
@@ -635,12 +643,12 @@ export class SessionRegistry {
 
   /** The Admin vouched for a member just now: the sessions their own codes opened (their phones) live on another hour.
    * One whose role changed since is left to end. */
-  private memberChecked(member: TeamMember, now: number): void {
-    for (const session of this.sessions) {
-      if (session.memberCheckedAt === undefined || session.membershipAuthority !== "team" || session.email !== member.email || session.teamRole !== member.role || session.expiresAt <= now) continue;
-      session.memberCheckedAt = now;
-      session.expiresAt = Math.max(session.expiresAt, teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)));
-    }
+  private memberChecked(member: TeamMember, now: number): SessionRecord[] {
+    return this.sessions.map(session => {
+      if (session.memberCheckedAt === undefined || session.membershipAuthority !== "team" || session.email !== member.email || session.teamRole !== member.role || session.expiresAt <= now) return session;
+      const expiresAt = Math.max(session.expiresAt, teamSessionExpiresAt(now, Math.min(now + SESSION_TTL_MS, session.createdAt + SESSION_MAX_AGE_MS)));
+      return { ...session, memberCheckedAt: now, expiresAt };
+    });
   }
 
   /** The team members the roster check asks about: those with a session used within the last hour (never a script's token

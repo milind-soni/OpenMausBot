@@ -2,6 +2,7 @@
 // and each cap's use now; PUT replaces the saved caps, PATCH changes only the ones it names (0 removes one).
 // /api/usage/caps/customers holds the SDK customers' own: GET lists them with their use, PUT replaces one customer's.
 // Admin scope only: on a self-hosted server that is its owner.
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { CAP_FIELDS, customerCapsSchema, usageCapsSchema, type CapLimits, type CustomerCapsConfig, type UsageCapsConfig } from "../usage-caps.ts";
 import type { CustomerCapView, UsageCapView } from "../host/usage-cap-gate.ts";
@@ -70,8 +71,15 @@ export function createUsageCapRoutes(deps: UsageCapRouteDeps): RouteHandler {
     if (method === "GET") return void json(res, 200, deps.view());
     const parsed = usageCapsSchema.safeParse(await readBody(req, 65_536).catch(() => null));
     if (!parsed.success) return void json(res, 400, { error: schemaIssue(parsed.error, "Send stops (unattended or everything), server and bots, each cap a number of dollars or tokens.") });
-    const unknown = Object.keys(parsed.data.bots ?? {}).find((botId) => !deps.botExists(botId));
-    if (unknown) return void json(res, 404, { error: `No such bot: ${unknown}` });
+    let savedBots: UsageCapView["bots"] | undefined;
+    for (const [botId, limits] of Object.entries(parsed.data.bots ?? {})) {
+      if (deps.botExists(botId)) continue;
+      if (method === "PUT") {
+        savedBots ??= deps.view().bots;
+        if (Object.hasOwn(savedBots, botId) && isDeepStrictEqual(savedBots[botId], limits)) continue;
+      }
+      return void json(res, 404, { error: `No such bot: ${botId}` });
+    }
     const kept: Pick<UsageCapView, "savedStops" | "server" | "bots"> = method === "PATCH" ? deps.view() : { savedStops: "unattended", server: {}, bots: {} };
     const named = Object.entries(parsed.data.bots ?? {}).map(([botId, limits]) => [botId, { ...kept.bots[botId], ...limits }] as const);
     const bots = Object.fromEntries(Object.entries({ ...kept.bots, ...Object.fromEntries(named) }).map(([botId, limits]) => [botId, setLimits(limits)] as const).filter(([, limits]) => Object.keys(limits).length));

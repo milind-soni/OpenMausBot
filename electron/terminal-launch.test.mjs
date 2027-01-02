@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 
@@ -39,11 +40,24 @@ describe("blank terminal launcher", () => {
     expect(fake.calls).toEqual([
       {
         executable: "powershell.exe",
-        args: ["-NoProfile", "-NonInteractive", "-Command", "Start-Process powershell.exe"],
+        args: ["-NoProfile", "-NonInteractive", "-Command", expect.stringMatching(/; Start-Process powershell\.exe$/)],
         options: { windowsHide: true },
       },
     ]);
   });
+
+  it.skipIf(process.platform !== "win32")("gives that window the PATH Windows has now, after the app's own", async () => {
+    const fake = launcher(["spawn"]);
+    await openBlankTerminal("win32", fake.run);
+    const [{ executable, args }] = fake.calls;
+    const system = `${process.env.SystemRoot}\\System32`;
+    const started = `${system};${system}\\WindowsPowerShell\\v1.0`;
+    const run = (script) => execFileSync(executable, [...args.slice(0, -1), script], { encoding: "utf8", env: { ...process.env, PATH: started } }).trim();
+    const machine = run("[Environment]::GetEnvironmentVariable('Path', 'Machine')");
+    const path = run(args.at(-1).replace("Start-Process powershell.exe", "$env:Path"));
+    expect(machine).not.toBe("");
+    expect(path.startsWith(`${started};${machine}`)).toBe(true);
+  }, 60_000);
 
   it("tries the next Linux terminal after an asynchronous launch error", async () => {
     const fake = launcher(["throw", "spawn"]);

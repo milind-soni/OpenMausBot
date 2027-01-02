@@ -10,6 +10,7 @@ import { codexHasCreditRoom } from "./codex-credits.ts";
 import { claudeHasExtraUsageRoom, loadPlanUsage, type PlanAccount, type PlanExtra, type PlanProviderRow, type PlanUsageCli, type PlanUsageReport, type PlanWindow } from "./plan-usage.ts";
 import type { RuntimeEvent } from "../shared/runtime-events.ts";
 import { engineFailureKind } from "./drivers/engine-errors.ts";
+import { antigravityMeterMatchesFamily, antigravityQuotaFamily, type AntigravityQuotaFamily } from "../shared/antigravity-quota.ts";
 import { OPENCODE_GO_MODEL_PREFIX, typedOpenCodeModel } from "../shared/opencode-model-id.ts";
 
 /** A refusal's reset is kept a little past its time, so a run due right then still finds it. */
@@ -214,6 +215,23 @@ export class LimitResetClock {
     const usage = this.meterFor(engine, model);
     if (refused === null) return usage?.resetsAt ?? null;
     return usage?.blocked && usage.resetsAt !== null && usage.resetsAt > refused ? usage.resetsAt : refused;
+  }
+
+  /** When `model`'s own separately metered allowance resets according to the latest fresh usage reading, when at least
+   * one of its windows is at its limit: Antigravity's meter is shown-only so it never holds the account on its own, yet
+   * once a refusal happens without a reset timestamp this supplies that allowance's real reset instead of a 1-hour guess. */
+  allowanceResetAt(engine: string, model?: string): number | null {
+    if (!model) return null;
+    const usage = this.reading(engine);
+    if (!usage || usage.checkedAt !== undefined || usage.driver !== "antigravity" || !usage.windows?.length) return null;
+    const family = antigravityQuotaFamily(model);
+    const matching = (target: AntigravityQuotaFamily) =>
+      usage.windows!.filter((window) => window.meter !== undefined && antigravityMeterMatchesFamily(window.meter, target));
+    let windows = matching(family);
+    if (!windows.length && (family === "gemini-argon" || family === "gemini-carbon")) windows = matching("gemini");
+    const now = this.now();
+    const fullResets = windows.filter((window) => window.usedPercent >= 100 && window.resetsAt !== null && window.resetsAt > now).map((window) => window.resetsAt!);
+    return fullResets.length ? Math.max(...fullResets) : null;
   }
 
   /** Until when this engine refuses work, as far as is known; null when it should be working. With `model`, for that

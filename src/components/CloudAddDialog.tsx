@@ -5,12 +5,14 @@ import { X } from "lucide-react";
 import type { CloudColor } from "../../electron/cloud-buy.mjs";
 import type { CloudAccountState, CloudCheckoutOutcome } from "../../electron/cloud-account.mjs";
 import type { CloudOffer } from "../../electron/cloud-home.mjs";
+import { movableRoutine } from "@/lib/cloud-suggestion";
+import { useMoveToMyCloud } from "./MoveToMyCloud";
 import { track } from "@/lib/analytics";
 import { cloudAccountBridge } from "@/lib/cloud-add-web";
 import { createCloudFunnel } from "@/lib/cloud-funnel";
 import { cn } from "@/lib/cn";
 import { cloudColor, cloudNameShown, DEFAULT_CLOUD_COLOR } from "@/lib/cloud-look";
-import { blockedProblem, cloudAddView, offerPlan, planCards, sameTerms, startedSleeps, type CloudAddView, type CloudSignInPhase } from "@/lib/cloud-plan";
+import { blockedProblem, cloudAddView, offerPlan, planCards, sameTerms, startedSleeps, startProblem, type CloudAddView, type CloudSignInPhase } from "@/lib/cloud-plan";
 import { t } from "@/lib/i18n";
 import { welcomeOnScreen } from "@/lib/onboarding";
 import { hasBotsHere } from "@/lib/move-changes";
@@ -35,6 +37,8 @@ export interface CloudAddActions {
   resetSaved(): void;
   /** Ends the sign-in under way in the browser, then sends the code. */
   cancelBrowser(): void;
+  /** Puts the address the Cloud suggested in the field, then sends the code there. */
+  takeSuggestion(email: string): void;
   changeEmail(): void;
   code(value: string): void;
   resend(): void;
@@ -49,6 +53,7 @@ export interface CloudAddActions {
   name(value: string): void;
   color(value: CloudColor): void;
   openCloud(): void;
+  move?: { name: string; review(): void };
   /** A Team or Business plan's Cloud: the team's, opened as the switcher opens it. */
   openTeam(teamId: string): void;
   notNow(): void;
@@ -81,14 +86,14 @@ export function CloudAddPanel({ view, ui, actions }: { view: CloudAddView; ui: C
       onCompare={actions.compare} onStart={actions.start} onSignIn={actions.signIn} />;
     case "sign-in": return <SignInScreen plan={view.phase.intent ? selected : undefined} phase={view.phase} email={ui.email} code={ui.code} profileEmail={ui.profileEmail} busy={ui.busy} now={ui.now}
       onBack={actions.back} onEmail={actions.email} onSend={actions.sendCode} onChangeEmail={actions.changeEmail} onCode={actions.code}
-      onResend={actions.resend} onBrowser={actions.browser} onReset={actions.resetSaved} onCancelBrowser={actions.cancelBrowser} />;
+      onResend={actions.resend} onBrowser={actions.browser} onReset={actions.resetSaved} onCancelBrowser={actions.cancelBrowser} onSuggestion={actions.takeSuggestion} />;
     case "signing-in": return <BrowserSignInScreen plan={view.checkout ? selected : undefined} code={view.code} checkout={view.checkout} busy={ui.busy}
       trial={ui.offerShown ? Boolean(offerPlan(ui.offerShown, ui.chosen).trialDays) : false} onReopen={actions.reopenBrowser} onCancel={actions.cancelSignIn} />;
     case "waiting": return <PayScreen plan={view.plan} offer={ui.offerShown} browser={view.browser} late={view.late} link={view.link} email={view.email}
       busy={ui.busy} copied={ui.copied} failed={ui.payFailed} onReopen={actions.reopenCheckout} onCopy={actions.copyLink} onChangePlan={actions.changePlan} />;
     case "starting": case "ready": return <SetupScreen started={view} received={view.kind === "starting" && view.received} step={view.kind === "starting" ? view.step : null}
       slow={view.kind === "starting" && view.slow} ready={view.kind === "ready"} sleeps={startedSleeps(view, ui.offerShown)} name={ui.look.name} typed={ui.look.typed} color={ui.look.color}
-      counting={ui.counting} busy={ui.busy} openFailed={ui.openFailed} onName={actions.name} onColor={actions.color} onOpen={actions.openCloud} onNotNow={actions.notNow} />;
+      counting={ui.counting} busy={ui.busy} openFailed={ui.openFailed} onName={actions.name} onColor={actions.color} onOpen={actions.openCloud} move={actions.move} onNotNow={actions.notNow} />;
     case "has-cloud": return <OneCloudScreen name={ui.look.name} color={ui.look.color} busy={ui.busy} interest={ui.interest} openFailed={ui.openFailed}
       onInterest={actions.interest} onOpen={actions.openCloud} />;
     case "team-starting": return <TeamSetupScreen team={view.team} step={view.step} slow={view.slow} />;
@@ -238,10 +243,14 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     const timer = setTimeout(() => { void bridge.setLook?.(shownLook.name, look.color).catch(() => {}); }, 400);
     return () => clearTimeout(timer);
   }, [look?.typed, look?.color]);
+  const cue = request?.cue;
+  const bot = useStoreSelector(s => kind === "ready" && cue?.kind === "chat_result" && !s.config?.team && !s.config?.cloudHome
+    ? movableRoutine(s, cue.botId, cue.routineId) : undefined);
+  const move = useMoveToMyCloud(Boolean(bot));
   // Ready while this sheet is open in the focused window: "Opening in 3…", then the Cloud opens; Not now stops it.
   useEffect(() => {
     if (kind !== "ready" || auto !== null) return;
-    setAuto(!overWelcome && typeof document.hasFocus === "function" && document.hasFocus() ? 3 : "off");
+    setAuto(cue?.kind !== "chat_result" && !overWelcome && typeof document.hasFocus === "function" && document.hasFocus() ? 3 : "off");
   }, [kind]);
   const resendAt = signIn?.step === "code" ? signIn.resendAt : 0;
   useEffect(() => {
@@ -286,7 +295,7 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     window.addEventListener("blur", stop);
     return () => window.removeEventListener("blur", stop);
   }, [counting]);
-  if (!open || !view || !request || !bridge || view.kind === "settings") return null;
+  if (!open || !view || !request || !bridge || view.kind === "settings") return move.dialog;
   if (view.kind === "has-cloud" && account?.status === "connected" && account.clouds && window.ogb?.cloudAdd
     && (account.addCloud?.canAdd !== false || (account.adding && !account.adding.done))) {
     return <CloudAddSheet kind={extraWide ? "offer" : "has-cloud"} staging={account.staging === true} onClose={close}>
@@ -316,19 +325,19 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     setForm({ email: form.email || profileEmail || "", code: "" });
   };
   /** `before`: what clears the way first (a saved sign-in cleared, the browser's ended), as one step with the send. */
-  const send = (before: () => Promise<unknown> = async () => {}) => {
+  const send = (before: () => Promise<unknown> = async () => {}, email = form.email) => {
     if (busy || !bridge.signInStart || !signIn || signIn.step === "done") return;
     const phase = signIn;
     funnel.event(phase.step === "code" ? "code_resent" : "code_requested");
     setBusy(true);
-    void before().then(() => bridge.signInStart!(form.email)).then(result => {
+    void before().then(() => bridge.signInStart!(email)).then(result => {
       if (result.outcome === "sent") {
         setSignIn({ step: "code", intent: phase.intent, email: result.email, resendAt: result.resendAt, problem: null, triesLeft: null,
           ...(result.signupOpen === false ? { signupOpen: false } : {}) });
         setForm({ email: result.email, code: "" });
         funnel.event("code_sent");
         track("cloud_signin", { step: "code_sent", source: request.source });
-      } else setSignIn({ ...phase, problem: result.outcome === "blocked" ? blockedProblem(result) : result.outcome });
+      } else setSignIn({ ...phase, ...startProblem(result) });
     }, () => setSignIn({ ...phase, problem: "failed" })).finally(() => setBusy(false));
   };
   const sendCode = () => send();
@@ -368,10 +377,14 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     },
     signIn: () => { funnel.signin(); enterSignIn(false); },
     back: () => { funnel.event("back"); setSignIn(null); void bridge.signInCancel?.().catch(() => {}); },
-    email: value => setForm({ email: value, code: form.code }),
+    email: value => {
+      setForm({ email: value, code: form.code });
+      if (signIn?.step === "email" && signIn.problem === "check-email") setSignIn({ step: "email", intent: signIn.intent, problem: null });
+    },
     sendCode,
     resetSaved: () => { if (bridge.resetSaved) send(async () => setAccount(await bridge.resetSaved!())); },
     cancelBrowser: () => send(async () => setAccount(await bridge.cancel())),
+    takeSuggestion: email => { setForm({ email, code: "" }); send(undefined, email); },
     changeEmail: () => { if (signIn) { setSignIn({ step: "email", intent: signIn.intent, problem: null }); void bridge.signInCancel?.().catch(() => {}); } },
     code: value => {
       const digits = codeDigits(value);
@@ -407,6 +420,11 @@ export function CloudAddDialog({ now = Date.now }: { now?: () => number }) {
     name: value => setLook({ typed: value, color: shownLook.color, dirty: true }),
     color: value => setLook({ typed: shownLook.typed, color: value, dirty: true }),
     openCloud,
+    move: bot && move.can(bot) ? { name: bot.name, review: () => {
+      track("cloud_suggestion", { source: request.source, placement: "chat_result", action: "review_move" });
+      move.ask(bot);
+      close();
+    } } : undefined,
     openTeam,
     notNow: () => setAuto("off"),
     interest: () => {

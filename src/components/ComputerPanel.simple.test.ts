@@ -277,11 +277,12 @@ describe("Computer panel tabs", () => {
     expect(render(makeBot()).nodes.find((node) => node.props["data-testid"] === "where-works")).toBeDefined();
   });
 
-  it("links the Screen view in Simple to the browser, the files this chat changed, and a phone while one is connected", () => {
+  it("links the Screen view in Simple to the browser, data, the files this chat changed, and a phone while one is connected", () => {
     const links = (rendered: ReturnType<typeof render>) => rendered.nodes.find((node) => node.type === SimplePanelLinks)?.props.views;
     const opened = render(makeBot());
-    expect(links(opened)).toEqual(["browser", "files"]);
+    expect(links(opened)).toEqual(["browser", "data", "files"]);
     expect(opened.html).toContain('data-computer-panel-link="browser"');
+    expect(opened.html).toContain('data-computer-panel-link="data"');
     expect(opened.html).toContain('data-computer-panel-link="files"');
     (panelLinks(opened).find((node) => node.props["data-computer-panel-link"] === "files")!.props.onClick as () => void)();
     expect(render(makeBot()).nodes.some((node) => node.type === ComputerFilesPane)).toBe(true);
@@ -291,7 +292,7 @@ describe("Computer panel tabs", () => {
     fixture.values = [];
     fixture.own = 0;
     fixture.android = true;
-    expect(links(render(makeBot()))).toEqual(["android", "browser", "files"]);
+    expect(links(render(makeBot()))).toEqual(["android", "browser", "data", "files"]);
     fixture.advanced = true;
     expect(links(render(makeBot()))).toBeUndefined();
   });
@@ -430,6 +431,39 @@ describe("Simple Browser tab with the browser off", () => {
 function browserSwitch(rendered: ReturnType<typeof render>) {
   return rendered.nodes.find((node) => node.props["aria-label"] === "Let Scout use a browser")!;
 }
+
+describe("Bot's screen while the browser is not installed", () => {
+  const browserEngine = { kind: "unavailable", installable: true } as const;
+  const onBrowser = (computer?: "browser") => {
+    fixture.seed = { phase: "browser", resolved: { botId: "scout", threadId: "thread-scout", computer: computer ?? "auto", cloudBackend: "box" } };
+    return render(makeBot({ computer }));
+  };
+
+  it.each([undefined, "browser"] as const)("offers the install in place (Works on: %s)", (computer) => {
+    fixture.config = { features: { browser: true }, browserEngine };
+    const rendered = onBrowser(computer);
+    expect(rendered.html).toContain("BROWSER-PANEL");
+    expect(rendered.html).not.toContain("switched off");
+    const tile = grid(rendered).find((node) => text(node.props.children).startsWith("Browser"))!;
+    expect(tile.props.title).toBe("The browser isn't installed");
+  });
+
+  it("stays on the install while it runs, and after it fails half way", () => {
+    for (const engine of [{ kind: "engine", installing: true }, { kind: "engine", installError: "Chrome download failed" }] as const) {
+      fixture.config = { features: { browser: true }, browserEngine: engine };
+      expect(onBrowser().html).toContain("BROWSER-PANEL");
+    }
+  });
+
+  it("offers no install to a person who switched the browser off, and none once it is ready", () => {
+    fixture.config = { features: { browser: false }, browserEngine };
+    const off = onBrowser("browser");
+    expect(off.html).not.toContain("BROWSER-PANEL");
+    expect(off.html).toContain("The bot&#x27;s own browser is switched off");
+    fixture.config = { features: { browser: true }, browserEngine: { kind: "engine" } };
+    expect(onBrowser().html).not.toContain("BROWSER-PANEL");
+  });
+});
 
 describe("Where the bot works", () => {
   it("offers six places in a 3-column grid with plain names", () => {

@@ -45,6 +45,10 @@ const say = (s: Setup, threadId: string) => s.store.appendMessage(threadId, { ki
 /** Each site: what it needs first (outside the measured call), and the call. */
 const SITES: Record<string, { before?: (s: Setup) => void; run: (s: Setup) => unknown }> = {
   "clearAutoSurfacePins": { run: (s) => s.store.clearAutoSurfacePins(s.botId, "vm" as never) },
+  "readThreads, held and archived ones among them": {
+    before: (s) => { s.store.patchTask(s.botId, botTasks(s)[1]!.threadId, { unread: true, archivedAt: 5, archiveReadId: "a1" } as never); },
+    run: (s) => s.store.readThreads(s.botId, new Map(botTasks(s).map((task) => [task.threadId, { lastReadMessageId: "m1" }]))),
+  },
   "deleteTasks, every thread (opens a fresh one)": { run: (s) => s.store.deleteTasks(s.botId, botTasks(s).map((task) => task.threadId)) },
   "deleteTasks, the active thread": { run: (s) => s.store.deleteTasks(s.botId, [activeBotThread(s)]) },
   "deleteTask": { run: (s) => s.store.deleteTask(s.botId, botTasks(s)[3]!.threadId) },

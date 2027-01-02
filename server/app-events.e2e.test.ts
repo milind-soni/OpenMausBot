@@ -78,7 +78,7 @@ it("sets up an app-event automation from chat, runs on a Composio event, and sho
   expect(toolText(created, "create_trigger")).toContain("applied at once");
   const card = (await messages()).findLast((message) => message.card?.appTriggerRequest)!.card;
   expect(card).toMatchObject({ autoApplied: true, answered: "allow", tool: "create_trigger" });
-  expect(card.subtitle).toContain("When an email arrives in Gmail (sales) from acme.com (it checks every 15 minutes), Scout follows");
+  expect(card.subtitle).toContain("When an email arrives in Gmail (sales) from acme.com (it can take up to 15 minutes), Scout follows");
   expect((await messages()).filter((message) => message.card && !message.card.answered && !message.card.dismissed)).toEqual([]);
   const id = card.appTriggerRequest.resultId as string;
   const made = await trigger(id);
@@ -121,9 +121,27 @@ it("sets up an app-event automation from chat, runs on a Composio event, and sho
   const listedAgain = await turn("How are my automations?", [{ tool: "list_triggers", arguments: {} }]);
   expect(toolText(listedAgain, "list_triggers")).toContain("needs to be reconnected");
 
-  // 6. Undo on the card deletes it here and at the service.
+  // 6. That account is gone and another one is connected: the person chooses it, and an email there starts a run.
+  const support = broker.account(owner.userId, "gmail", "support");
+  const { accounts } = broker.harness.composio;
+  accounts.splice(accounts.findIndex((account) => account.id === gmail), 1);
+  await api("POST", "/api/app-triggers/sync");
+  expect((await trigger(id)).problem).toMatchObject({ kind: "reconnect", chooseAccount: true });
+  const choices = await api("GET", `/api/app-triggers/events?botId=${bot.id}&app=gmail`);
+  expect(choices.apps[0].accounts).toEqual([{ id: support, alias: "support" }]);
+  const moved = (await api("PATCH", `/api/app-triggers/${id}`, { account: support })).trigger;
+  expect(moved).toMatchObject({ accountId: support, accountLabel: "support", remote: { state: "active" }, received: 1 });
+  expect(moved.problem).toBeUndefined();
+  expect(broker.harness.composio.instances.has(remoteId)).toBe(false);
+  broker.setQueuedToday(owner.id, 0);
+  writeFileSync(planPath, JSON.stringify({ [bot.id]: { steps: [], reply: "Drafted a reply to Bo." } }));
+  expect((await broker.deliver(moved.remote.triggerId, { sender: "Bo <bo@acme.com>", subject: "Where is mine?" }, "msg_e2e_2")).status).toBe(200);
+  await expect.poll(async () => (await trigger(id)).received, { timeout: 30_000 }).toBe(2);
+  await expect.poll(async () => { const { runs } = await api("GET", "/api/routines"), { lastRunId } = await trigger(id); return runs.find((run: any) => run.id === lastRunId)?.status; }, { timeout: 30_000 }).toBe("completed");
+
+  // 7. Undo on the card deletes it here and at the service.
   await api("POST", `/api/threads/${threadId}/undo`, { requestId: card.requestId });
   expect(await trigger(id)).toBeUndefined();
-  expect(broker.harness.composio.instances.has(remoteId)).toBe(false);
+  expect(broker.harness.composio.instances.has(moved.remote.triggerId)).toBe(false);
   expect((await messages()).find((message) => message.card?.requestId === card.requestId)!.card.undone).toBe(true);
 }, 180_000);

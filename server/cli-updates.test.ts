@@ -13,6 +13,7 @@ import { BUILT_IN_DRIVERS } from "./drivers/builtIn.ts";
 
 const CLAUDE: CliPlan = { driverKind: "claudeAgent", name: "Claude Code", cli: "claude", npm: "@anthropic-ai/claude-code", selfUpdate: ["update"], installer: "npm install -g @anthropic-ai/claude-code" };
 const GEMINI: CliPlan = { driverKind: "geminiAgent", name: "Gemini CLI", cli: "gemini", npm: "@google/gemini-cli", installer: "npm install -g @google/gemini-cli" };
+const COPILOT: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot", programUpdate: ["--no-auto-update", "update"], installer: "npm install -g @github/copilot" };
 const KIMI: CliPlan = { driverKind: "kimiAgent", name: "Kimi Code", cli: "kimi", npm: "@moonshot-ai/kimi-code", installer: "curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash" };
 
 function facts(over: Partial<InstallFacts> & { files?: string[]; readOnly?: string[] } = {}): InstallFacts {
@@ -49,6 +50,7 @@ describe("cliPlans", () => {
     expect(plans.get("geminiAgent")?.selfUpdate).toBeUndefined();
     expect(plans.get("qwenAgent")).toMatchObject({ npm: "@qwen-code/qwen-code" });
     expect(plans.get("kimiAgent")).toMatchObject({ npm: "@moonshot-ai/kimi-code" });
+    expect(plans.get("copilotAgent")).toEqual(COPILOT);
     for (const absent of ["antigravityAgent", "grokBuild", "droidAgent", "openai-compat"]) expect(plans.has(absent), absent).toBe(false);
   });
 });
@@ -75,7 +77,7 @@ describe("cliInstallOf", () => {
     const windows = facts({ platform: "win32", files: ["C:\\Users\\a\\AppData\\Roaming\\npm\\node_modules\\@google\\gemini-cli", "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd"] });
     const shim = "C:\\Users\\a\\AppData\\Roaming\\npm\\gemini.cmd";
     expect(cliInstallOf(GEMINI, shim, shim, false, windows))
-      .toEqual({ kind: "npm", program: "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd", prefix: "C:\\Users\\a\\AppData\\Roaming\\npm", pkg: "@google/gemini-cli", command: "npm install -g @google/gemini-cli@latest" });
+      .toEqual({ kind: "npm", program: "C:\\Users\\a\\AppData\\Roaming\\npm\\npm.cmd", prefix: "C:\\Users\\a\\AppData\\Roaming\\npm", pkg: "@google/gemini-cli", command: "npm.cmd install -g @google/gemini-cli@latest" });
   });
 
   it("upgrades a Homebrew cask with that Homebrew, and only shows the command for a formula, whose dependencies it would upgrade too", () => {
@@ -84,8 +86,20 @@ describe("cliInstallOf", () => {
       .toEqual({ kind: "manual", command: "brew upgrade gemini-cli" });
     expect(cliInstallOf(CLAUDE, "/opt/homebrew/bin/claude", "/opt/homebrew/Cellar/claude-code/2.1.290/libexec/lib/node_modules/@anthropic-ai/claude-code/cli.js", false, facts()))
       .toMatchObject({ kind: "self", command: "claude update", fallback: "brew upgrade claude-code" });
-    expect(cliInstallOf({ ...GEMINI, driverKind: "copilotAgent", npm: "@github/copilot" }, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
+    expect(cliInstallOf(COPILOT, "/usr/local/bin/copilot", "/usr/local/Caskroom/copilot-cli/1.0.100/copilot", false, facts()))
       .toEqual({ kind: "brew", program: "/usr/local/bin/brew", name: "copilot-cli", command: "brew upgrade --cask copilot-cli" });
+  });
+
+  it("runs the update command of the vendor's own program, and leaves a package manager's copy to that manager", () => {
+    const program = "/Users/a/.local/bin/copilot";
+    expect(cliInstallOf(COPILOT, program, program, false, facts()))
+      .toEqual({ kind: "self", program, args: ["--no-auto-update", "update"], command: "copilot --no-auto-update update" });
+    expect(cliInstallOf(COPILOT, "/Users/a/builds/copilot", "/Users/a/builds/copilot", true, facts()))
+      .toEqual({ kind: "manual", command: "/Users/a/builds/copilot --no-auto-update update" });
+    expect(cliInstallOf(COPILOT, "/opt/homebrew/bin/copilot", "/opt/homebrew/lib/node_modules/@github/copilot/npm-loader.js", false, facts()))
+      .toMatchObject({ kind: "npm", command: "npm install -g @github/copilot@latest" });
+    expect(cliInstallOf(COPILOT, "/x/node_modules/.bin/copilot", "/x/node_modules/@github/copilot/npm-loader.js", false, facts()))
+      .toEqual({ kind: "manual", command: "npm install -g @github/copilot@latest" });
   });
 
   it("only shows the command for package managers it does not run", () => {
@@ -130,6 +144,8 @@ function harness(options: {
   latest?: (pkg: string) => Promise<string | null>;
   real?: string;
   run?: (program: string, args: readonly string[]) => Promise<RunResult>;
+  disabled?: () => ReadonlySet<string>;
+  stopping?: () => Promise<void>;
 } = {}) {
   let clock = 1_000_000;
   const asked: string[] = [];
@@ -155,17 +171,53 @@ function harness(options: {
     },
     updated: () => { updated += 1; },
     busy: () => options.busy?.() ?? null,
-    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); },
+    stop: async (ids) => { stopped.push([...ids]); options.live?.splice(0); await options.stopping?.(); },
     liveCommands: () => options.live ?? [],
     gate,
     lock: options.lock ?? createUpdateLock(),
     sleep: () => new Promise((done) => setTimeout(done, 1)),
     now: () => clock,
+    ...(options.disabled ? { disabled: options.disabled } : {}),
   });
   return { updates, asked, ran, stopped, gate, updated: () => updated, tick: (ms: number) => { clock += ms; } };
 }
 
 describe("createCliUpdates", () => {
+  it("settles a queued update without running it once its AI is disabled", async () => {
+    const lock = createUpdateLock();
+    const off = new Set<string>();
+    const { updates, ran } = harness({ lock, disabled: () => off });
+    const [row] = await updates.rows();
+    let release!: () => void;
+    const ahead = lock.run(() => new Promise<void>((done) => { release = done; }));
+    expect(await updates.start(row!.key)).toMatchObject({ state: "waiting" });
+    off.add("claudeAgent");
+    release();
+    await ahead;
+    await updates.settled();
+    expect(ran).toEqual([]);
+    expect(await updates.rows()).toEqual([]);
+  });
+
+  it("offers no update for an AI disabled while the registry was being asked", async () => {
+    const off = new Set<string>();
+    const { updates } = harness({ disabled: () => off, latest: async () => { off.add("claudeAgent"); return "2.1.300"; } });
+    expect(await updates.rows({ fresh: true })).toEqual([]);
+  });
+
+  it("runs no command once its AI is disabled while the update closes its processes", async () => {
+    const off = new Set<string>();
+    let resume!: () => void;
+    const { updates, ran, stopped } = harness({ disabled: () => off, stopping: () => new Promise<void>((done) => { resume = done; }) });
+    const [row] = await updates.rows();
+    await updates.start(row!.key);
+    await vi.waitFor(() => expect(stopped).toHaveLength(1));
+    off.add("claudeAgent");
+    resume();
+    await updates.settled();
+    expect(ran).toEqual([]);
+  });
+
   it("offers one update per executable, for every account that runs it", async () => {
     const { updates } = harness();
     expect(await updates.rows()).toEqual([expect.objectContaining({
@@ -277,9 +329,8 @@ describe("createCliUpdates", () => {
 
   it("upgrades a cask alone, without Homebrew's dependents check", async () => {
     const ran: Array<{ program: string; args: readonly string[]; env?: Readonly<Record<string, string>> }> = [];
-    const copilot: CliPlan = { driverKind: "copilotAgent", name: "GitHub Copilot CLI", cli: "copilot", npm: "@github/copilot" };
     const updates = createCliUpdates({
-      plans: [copilot],
+      plans: [COPILOT],
       instances: () => [{ instanceId: "copilot", driverKind: "copilotAgent", cli: "copilot", version: "1.0.100" }],
       latest: async () => "1.0.106",
       locate: () => ({ found: "/opt/homebrew/bin/copilot", real: "/opt/homebrew/Caskroom/copilot-cli/1.0.100/copilot" }),

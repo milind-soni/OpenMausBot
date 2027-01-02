@@ -33,6 +33,15 @@ describe("what a bot on My Cloud is told about connections that need the person"
     expect(prompt({ mcpServers: ["dodo", "off"] })).toBe("");
   });
 
+  it("names a selected-only server that needs a sign-in only to the bots it was picked for", () => {
+    const optIn = { ...SERVERS, linear: { ...SERVERS.linear, optIn: true } };
+    const prompt = createConnectionPrompt({ ...sources({ linear: "needs-sign-in" }), mcpServers: () => optIn }, ORIGIN);
+    expect(prompt({})).not.toContain("linear");
+    expect(prompt({ mcpOptIns: ["linear"] })).toContain("linear (sign in here:");
+    expect(prompt({ mcpServers: ["linear"] })).toContain("linear (sign in here:");
+    expect(prompt({ mcpServers: ["dodo"], mcpOptIns: ["linear"] })).not.toContain("linear");
+  });
+
   it("in a turn, a server on the person's computer is named only when it can't be reached now, with the reason lending gives", () => {
     const prompt = createConnectionPrompt(sources(), ORIGIN);
     expect(prompt({ mcpServers: ["notes"] }, new Map()), "reached through the lent computer: nothing to say").toBe("");

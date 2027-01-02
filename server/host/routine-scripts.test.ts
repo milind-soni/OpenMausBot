@@ -195,7 +195,7 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.routineById(routine.id)?.scriptRun?.state).toBeUndefined();
     // The backup gate, asked as the server asks it: refused, and told as background work.
     const quiet: WorkspaceBusyProbe = { providerFleetReloading: false, providerSignIn: false, browserEngineInstall: false, routinesTicking: false, routinesChecking: false,
-      calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false, localVmImageBusy: false, localVmProvisionBusy: false,
+      calendarCallsTicking: false, botWaitsTicking: false, checkBacksTicking: false, teamBoardTicking: false, suggestionsWorking: false, appWatchWorking: false, localVmImageBusy: false, localVmProvisionBusy: false,
       localVmModeChangeBusy: false, localVmLifecycleBusy: 0, boatLifecycleBusy: 0, computerPreviews: 0, orphanBoatLifecycleBusy: 0, computerProviderConfigTransitions: 0,
       teamComputerInUse: false, bots: [{ id: "bot", activeTurn: false, waitingOnPerson: false, automation: Boolean(h.manager.activeRunForBot("bot")), computerHeld: false }], groups: [] };
     const reasons = () => workspaceBusyReasons({ ...quiet, routinesTicking: h.manager.isTicking, routinesChecking: h.manager.isChecking });
@@ -230,6 +230,73 @@ describe("a routine's script on the scheduler", () => {
     expect(h.started).toHaveLength(0);
   });
 
+  it("keeps a scheduled script's progress across restart without triggering failure spacing", async () => {
+    const fixture = harness();
+    const routine = fixture.create("if (!state) return {state:7,result:'partial'}; if (runs > 1) return {result:'verified',done:true};");
+    await first(fixture);
+    fixture.manager.close(); fixture.restart();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ state: 7, failures: 0, result: "partial" });
+    const silent = fixture.manager.runNow(routine.id)!;
+    await fixture.tick(); await fixture.drain();
+    expect(fixture.manager.runById(silent.id)?.scriptResult).toBeUndefined();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ result: "partial", runs: 2 });
+    await every(fixture);
+    expect(fixture.manager.routineById(routine.id)).toMatchObject({ enabled: false, scriptRun: { result: "verified" } });
+  });
+
+  it.each(["verified", "timeout", "paused", "missing"])("keeps the script receipt separate from execution on %s", async (mode) => {
+    const fixture = harness();
+    const routine = fixture.create(`if (!state) return {state:42, result:'pending', resume:{types:['ready'], key:'42', at:now+10000}};
+      if (event.data?.missing) return {done:true};
+      return {result:'verified', done:true};`, { schedule: { type: "event" } });
+    const publish = async (id: string, key: string) => {
+      const run = fixture.manager.enqueueEvent(routine.id, { id, type: "ready", data: { key, missing: mode === "missing" } });
+      await fixture.tick(); await fixture.drain();
+      return fixture.manager.runById(run.id);
+    };
+    const first = await publish("start", "42");
+    expect(first).toMatchObject({ status: "completed", scriptResult: "pending" });
+    fixture.manager.close(); fixture.restart();
+    await publish("wrong", "43");
+    expect(fixture.manager.routineById(routine.id)?.scriptRun?.result).toBe("pending");
+    if (mode === "timeout" || mode === "paused") {
+      if (mode === "paused") fixture.pause.text = "Paused";
+      fixture.advance(MINUTE); await fixture.tick(); await fixture.drain();
+      await fixture.tick();
+      expect(fixture.manager.routineById(routine.id)?.scriptRun?.result).toBe("unknown");
+      expect(fixture.emitted.findLast(item => item.kind === "routine")?.routine).toMatchObject({ scriptRun: { result: "unknown" } });
+      expect(fixture.manager.routineById(routine.id)?.scriptRun?.runs).toBe(1);
+      expect(fixture.closed()).toBe(1);
+    } else {
+      const wake = await publish("wake", "42");
+      expect(wake?.status).toBe(mode === "missing" ? "failed" : "completed");
+      expect((await publish("wake", "42"))?.id).toBe(wake?.id);
+    }
+    fixture.manager.close(); fixture.restart();
+    expect(fixture.manager.runById(first!.id)?.scriptResult).toBe("pending");
+    expect(fixture.manager.routineById(routine.id)).toMatchObject({
+      enabled: mode !== "verified", scriptRun: { result: mode === "verified" ? "verified" : "unknown", state: 42 },
+    });
+    expect(fixture.started).toHaveLength(0);
+  });
+
+  it.each(["timeout", "ready"])("settles a pending receipt on %s after the daily AI allowance is used", async (mode) => {
+    const fixture = harness();
+    const routine = fixture.create(`if (!runs) return {send:{prompt:'review'}};
+      if (state) return {result:'verified',done:true};
+      return {state:42,result:'pending', resume:{types:['ready'],key:'42',at:now+10000}};`, { schedule: { type: "event" } });
+    const sent = fixture.manager.enqueueEvent(routine.id, { id: "send", type: "start" });
+    await fixture.tick(); await fixture.drain(); fixture.complete(fixture.manager.runById(sent.id)!);
+    fixture.manager.enqueueEvent(routine.id, { id: "park", type: "wait" });
+    await fixture.tick(); await fixture.drain();
+    fixture.manager.update(routine.id, { maxAiRunsPerDay: 1 });
+    if (mode === "ready") fixture.manager.enqueueEvent(routine.id, { id: "receipt", type: "ready", data: { key: "42" } });
+    else fixture.advance(MINUTE);
+    await fixture.tick(); await fixture.drain();
+    expect(fixture.manager.routineById(routine.id)?.scriptRun).toMatchObject({ result: mode === "ready" ? "verified" : "unknown", runs: mode === "ready" ? 3 : 2 });
+    expect(fixture.started).toHaveLength(1);
+  });
+
   it("previews decisions without invoking tools, starting AI or changing durable state", async () => {
     const h = harness();
     const routine = h.create("if (event.type === 'late') return {resume:{at:1}}; if (event.type === 'tool') await tools.app('github','GITHUB_X',{}); return {state:42,send:{prompt:'review'}};", { schedule: { type: "event" } });
@@ -243,18 +310,24 @@ describe("a routine's script on the scheduler", () => {
     expect(h.manager.listRuns()).toEqual([]);
   });
 
-  it("consumes the checkpoint before a tool call, even if shutdown loses the result", async () => {
+  it.each([false, true])("consumes the checkpoint before a tool call, even if shutdown loses the result (receipt=%s)", async receipt => {
     const h = harness();
-    const routine = h.create("if (!state) return {state:'waiting',resume:{types:['go'],at:now+10000}}; await tools.app('github','GITHUB_X',{}); return {state:'finished'};", { schedule: { type: "event" } });
+    const routine = h.create(`if (!state) return {state:'waiting',${receipt ? "result:'pending'," : ""}resume:{types:['go'],key:'42',at:now+10000}};
+      await tools.app('github','GITHUB_X',{}); return {state:'finished'};`, { schedule: { type: "event" } });
     h.manager.enqueueEvent(routine.id, { id: "start", type: "start" });
     await h.tick(); await h.drain();
     let release!: () => void;
     h.hold.wait = new Promise(resolve => { release = resolve; });
-    const wake = h.manager.enqueueEvent(routine.id, { id: "wake", type: "go" });
+    const wake = h.manager.enqueueEvent(routine.id, { id: "wake", type: "go", data: { key: "42" } });
     await h.tick();
     await expect.poll(() => h.calls.length).toBe(1);
+    const consumed = h.manager.routineById(routine.id)?.scriptRun?.result;
+    const broadcast = h.emitted.findLast(item => item.kind === "routine")?.routine;
     h.manager.close(); release(); await h.drain();
     h.advance(MINUTE); h.restart(); await h.tick(); await h.drain();
+    expect(consumed).toBe(receipt ? "unknown" : undefined);
+    if (receipt) expect(broadcast).toMatchObject({ scriptRun: { result: "unknown" } });
+    expect(h.manager.routineById(routine.id)?.scriptRun?.result).toBe(consumed);
     expect(h.manager.routineById(routine.id)?.scriptRun?.resume).toBeUndefined();
     expect(h.manager.listRuns().find(run => run.id === wake.id)?.status).toBe("failed");
     expect(h.calls).toHaveLength(1);

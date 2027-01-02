@@ -123,7 +123,7 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
     expect(s.remote.resolve("LOCAL-ADA-TWIN")).toBeUndefined();
   });
 
-  it("refuses rooms, answers, posts, consult without a reply, and work that came in from outside", async () => {
+  it("refuses rooms, answers, posts, model choices, consult without a reply, and work that came in from outside", async () => {
     const outside = "This work came in from outside, so it stays in this conversation.";
     const s = setup({ outside: (threadId) => (threadId === "guest-chat" ? outside : undefined) });
     local.mockClear();
@@ -131,6 +131,7 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
       [call([REMOTE]), { ...s.context, address: { ...s.context.address, groupId: "room-1" } }, "in no room here"],
       [call([REMOTE], { answers: "a-1" }), s.context, "plain work or a question"],
       [call([REMOTE], { post: { deliveryId: "d", wake: true } }), s.context, "plain work or a question"],
+      [call([REMOTE], { thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } }), s.context, "model_selection works only on teammates on this server"],
       [call([REMOTE], { consult: true, reply: "none" }), s.context, "leave reply out"],
       [call([REMOTE]), { ...s.context, address: { ...s.context.address, threadId: "guest-chat" } }, "came in from outside"],
       [call([REMOTE]), { ...s.context, problem: "Your task is gone." }, "Your task is gone."],
@@ -140,6 +141,16 @@ describe("remote teammate hand-off: list_bots and coordinate_bots", () => {
       expect(result.status).toBe(409);
       expect(result.body.error).toContain(said);
     }
+    expect(local).not.toHaveBeenCalled();
+    expect(s.coordinator.children("gen-1")).toEqual([]);
+  });
+
+  it("refuses the whole call before sending when model_selection is mixed with a remote teammate", async () => {
+    const s = setup();
+    local.mockClear();
+    const result = await s.remote.coordinate(call([REMOTE, "Builder"], { thread: "new", modelSelection: { instanceId: "claude", model: "claude-opus-5" } }), s.context, local);
+    expect(result.status).toBe(409);
+    expect(String(result.body.error)).toContain("model_selection works only on teammates on this server");
     expect(local).not.toHaveBeenCalled();
     expect(s.coordinator.children("gen-1")).toEqual([]);
   });
@@ -373,6 +384,24 @@ describe("remote teammate hand-off: the teammate's turn", () => {
     const fresh = s.coordinator.children("gen-1").find((node) => node.text === "Something else")!;
     await run(s, fresh);
     expect(threads()).toEqual([undefined, "t-1", "t-1", undefined]);
+  });
+
+  it("goes on with a hand-off in a thread of its own in that one's conversation, never in another's", async () => {
+    const send = vi.fn(async (_teammate: RemoteTeammate, sent: { thread?: string }) => reply("Done.", sent.thread ?? `t-${send.mock.calls.length}`));
+    const s = setup({ send });
+    const sentAs = (message: string) => s.coordinator.children("gen-1").find((node) => node.text === message)!;
+    const hand = async (message: string, more: Partial<CoordinateBotsCall>) => {
+      await s.remote.coordinate(call([REMOTE], { message, ...more }), s.context, local);
+      await run(s, sentAs(message));
+      return sentAs(message);
+    };
+    const shop = await hand("Check the shop", { thread: "new" });
+    const blog = await hand("Check the blog", { thread: "new" });
+    expect(shop.threadId).not.toBe(blog.threadId);
+    const followUp = await hand("Now its archive", { thread: blog.threadId, rework: true, continues: blog.id });
+    expect(followUp.threadId).toBe(blog.threadId);
+    expect(send.mock.calls.map(([, sent]) => (sent as { thread?: string }).thread)).toEqual([undefined, undefined, "t-2"]);
+    expect(JSON.parse(readFileSync(s.deps.file, "utf8")).conversations[blog.threadId]).toMatchObject({ teammate: ADA.id, thread: "t-2" });
   });
 
   it("starts a new conversation there when the other server no longer has the standing one", async () => {

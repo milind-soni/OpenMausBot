@@ -535,6 +535,7 @@ it("archives only the original owner copies and rolls back a failed write", () =
   const ids = f.inbox.archiveItems(OWNER, "eli-main");
   expect(ids).toHaveLength(1);
   expect(f.inbox.archiveItems(GUEST, "eli-main")).toEqual([]);
+  expect(f.inbox.ownerArchiveItems("eli-main")).toEqual(ids);
   f.inbox.message("eli", "eli-main", "Later");
   const file = join(f.dataDir, PLACE_INBOX_FILE);
   const before = readFileSync(file);

@@ -79,11 +79,11 @@ const autosave = async () => {
   await settle();
 };
 
-it("shows only Everywhere in the bot's main conversation, as plain text that saves itself", async () => {
+it("offers Memory by job and automatically saves Everywhere in the main conversation", async () => {
   await show(bot("main"));
   expect(field("thread")).toBeNull();
   expect(field("everywhere")?.value).toBe("- Prefers short replies.\n");
-  expect(host.querySelector("button")).toBeNull();
+  expect([...host.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Memory by job"]);
   await type("everywhere", "- Prefers short replies.\n- Works from Pune.\n");
   expect(puts).toEqual([]);
   await autosave();
@@ -106,15 +106,120 @@ it("shows This thread above Everywhere in a conversation that keeps its own note
   expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n");
 });
 
-it("lets what is on disk win when the bot wrote meanwhile", async () => {
-  scoped.add("acme");
-  await show(bot("acme"));
-  files["memory/threads/acme.md"] = "- Counterparty is Supermouse Ltd\n";
-  await type("thread", "- Signing on Friday\n");
+it("keeps what the person typed and what the bot wrote meanwhile", async () => {
+  await show(bot("main"));
+  files["MEMORY.md"] = "- Prefers short replies.\n- Counterparty is Supermouse Ltd\n";
+  await type("everywhere", "- Prefers long replies.\n- Signing on Friday\n");
   await autosave();
-  expect(puts).toHaveLength(1);
-  expect(field("thread")?.value).toBe("- Counterparty is Supermouse Ltd\n");
-  expect(files["memory/threads/acme.md"]).toBe("- Counterparty is Supermouse Ltd\n");
+  const both = "- Prefers long replies.\n- Signing on Friday\n- Counterparty is Supermouse Ltd\n";
+  expect(field("everywhere")?.value).toBe(both);
+  expect(files["MEMORY.md"]).toBe(both);
+  expect(host.textContent).toContain("Saved");
+});
+
+it("keeps words typed while a save meets the bot's change, and the caret beside them", async () => {
+  await show(bot("main"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  let release = () => {};
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    const response = await answer(...args);
+    await new Promise<void>((resolve) => { release = resolve; });
+    return response;
+  });
+  field("everywhere")!.focus();
+  files["MEMORY.md"] = "- The bot's new first note\n- Prefers short replies.\n";
+  await type("everywhere", "- Prefers short replies.\n- Signing");
+  await autosave();
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday");
+  field("everywhere")!.setSelectionRange(9, 9);
+  release();
+  await settle();
+  const both = "- The bot's new first note\n- Prefers short replies.\n- Signing on Friday";
+  expect(field("everywhere")?.value).toBe(both);
+  expect(field("everywhere")!.selectionStart).toBe(both.indexOf("- Prefers") + 9);
+  await autosave();
+  expect(files["MEMORY.md"]).toBe(both);
+});
+
+it("saves one draft at a time, so its own earlier save is never taken for the bot's change", async () => {
+  await show(bot("main"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  const waiting: Array<() => void> = [];
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    const response = await answer(input, init);
+    if (init?.method === "PUT") await new Promise<void>((resolve) => { waiting.push(resolve); });
+    return response;
+  });
+  const release = async () => {
+    for (const resolve of waiting.splice(0)) resolve();
+    await settle();
+  };
+  await type("everywhere", "- Prefers short replies.\n- Sign");
+  await autosave();
+  await type("everywhere", "- Prefers short replies.\n- Signing on Fri");
+  await autosave();
+  await act(async () => { field("everywhere")!.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+  await release();
+  expect(waiting).toHaveLength(1);
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday");
+  await release();
+  await autosave();
+  await release();
+  expect(field("everywhere")?.value).toBe("- Prefers short replies.\n- Signing on Friday");
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Signing on Friday");
+});
+
+it("knows its own draft again when the answer to that save got lost", async () => {
+  await show(bot("main"));
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementationOnce(async (...args) => {
+    await answer(...args);
+    throw new TypeError("Failed to fetch");
+  });
+  await type("everywhere", "- Prefers short replies.\n- Signing on Fri");
+  await autosave();
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Signing on Fri");
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday");
+  await autosave();
+  expect(field("everywhere")?.value).toBe("- Prefers short replies.\n- Signing on Friday");
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Signing on Friday");
+});
+
+it("saves both when the panel closes right after typing", async () => {
+  await show(bot("main"));
+  files["MEMORY.md"] = "- Prefers short replies.\n- Counterparty is Supermouse Ltd\n";
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday\n");
+  act(() => root.render(null));
+  await settle();
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Counterparty is Supermouse Ltd\n- Signing on Friday\n");
+});
+
+it("keeps the typed text and says so when the file never stops changing", async () => {
+  await show(bot("main"));
+  let writes = 0;
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => {
+    if (init?.method === "PUT") files["MEMORY.md"] += `- Note ${writes += 1}\n`;
+    return answer(input, init);
+  });
+  await type("everywhere", "- Prefers short replies.\n- Signing on Friday\n");
+  await autosave();
+  expect(writes).toBe(3);
+  expect(field("everywhere")?.value).toContain("- Signing on Friday\n");
+  expect(host.textContent).toContain("Couldn't read the memory file");
+});
+
+it("leaves a word being composed alone until it is finished", async () => {
+  await show(bot("main"));
+  files["MEMORY.md"] = "- Prefers short replies.\n- Counterparty is Supermouse Ltd\n";
+  const element = field("everywhere")!;
+  await act(async () => { element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  await type("everywhere", "- Prefers short replies.\n- に");
+  await autosave();
+  expect(element.value).toBe("- Prefers short replies.\n- に");
+  await act(async () => { element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+  await settle();
+  expect(files["MEMORY.md"]).toBe("- Prefers short replies.\n- Counterparty is Supermouse Ltd\n- に");
 });
 
 it("says memory is off and nothing else when it is off", async () => {
@@ -131,5 +236,5 @@ it("keeps the one review a lent computer needs: someone else's change to memory,
   await act(async () => looked.click());
   await settle();
   expect(review).toBeNull();
-  expect(host.querySelectorAll("button")).toHaveLength(0);
+  expect([...host.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Memory by job"]);
 });

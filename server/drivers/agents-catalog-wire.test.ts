@@ -25,7 +25,7 @@ interface Profile {
 const flag = (on: boolean) => (on ? "1" : "0");
 
 /** Every combination agentsIntegration() can produce; a name without "+non-chief" is a Chief of Staff's conversation, and
- * every one is a direct chat whose bot may pick its computer, unless it says otherwise. */
+ * every one is a direct chat whose bot may pick its computer and whose pages sit in its replies, unless it says otherwise. */
 function profiles(): Record<string, Profile> {
   const all: Record<string, Profile> = {};
   for (const chief of [true, false]) {
@@ -42,6 +42,7 @@ function profiles(): Record<string, Profile> {
               OMB_SPEECH: flag(voice),
               OMB_CHIEF_OF_STAFF: flag(chief),
               OMB_COMPUTER_SELECTION: "1",
+              OMB_INLINE_PAGES: "1",
             },
           };
         }
@@ -63,7 +64,7 @@ function profiles(): Record<string, Profile> {
   for (const name of ["default", "skills+shared+voice"]) all[`${name}+mausbot`] = { env: { ...all[name]!.env, OMB_MAUSBOT: "1" } };
   // A chat that can never pick its computer: its Works on is Off, or it works on its team's computer. A room is one too.
   all["default+no-computer-pick"] = { env: { ...all.default!.env, OMB_COMPUTER_SELECTION: "0" } };
-  for (const name of ["default", "non-chief"]) all[`${name}+room`] = { env: { ...all[name]!.env, OMB_COMPUTER_SELECTION: "0", OMB_ROOM: "1" } };
+  for (const name of ["default", "non-chief"]) all[`${name}+room`] = { env: { ...all[name]!.env, OMB_COMPUTER_SELECTION: "0", OMB_INLINE_PAGES: "0", OMB_ROOM: "1" } };
   // A room thread a meeting was held in mounts meeting_work.
   all["default+room+meeting"] = { env: { ...all["default+room"]!.env, OMB_ROOM_MEETING: "1" } };
   all["default+images"] = { env: { ...all.default!.env, OMB_IMAGE_GENERATION: "1" } };
@@ -71,18 +72,24 @@ function profiles(): Record<string, Profile> {
   all["skills+shared+voice+x+team+images+hosting"] = { env: { ...all["skills+shared+voice+x+team+images"]!.env, OMB_APP_HOSTING: "1" } };
   all["default+hosting"] = { env: { ...all.default!.env, OMB_APP_HOSTING: "1" } };
   // generate_video is mounted only while a video key is saved; the fullest profile carries it.
-  all["skills+shared+voice+x+team+images+hosting+video"] = { env: { ...all["skills+shared+voice+x+team+images+hosting"]!.env, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1", OMB_CALL_PHONE: "1" } };
+  all["skills+shared+voice+x+team+images+hosting+video"] = { env: { ...all["skills+shared+voice+x+team+images+hosting"]!.env, OMB_VIDEO_GENERATION: "1", OMB_HINDSIGHT: "1", OMB_CALL_PHONE: "1", OMB_APP_WATCH: "1", OMB_WATCH_CUE: "1" } };
   all["default+video"] = { env: { ...all.default!.env, OMB_VIDEO_GENERATION: "1" } };
   // The three Hindsight tools are mounted only in a one-to-one chat whose bot has Hindsight memory here.
   all["default+hindsight"] = { env: { ...all.default!.env, OMB_HINDSIGHT: "1" } };
   // call_phone is mounted only in a one-to-one chat while the owner has a phone bots may ring and Live calls are set up.
   all["default+call-phone"] = { env: { ...all.default!.env, OMB_CALL_PHONE: "1" } };
+  // watch_app is mounted only in a one-to-one chat while Watch apps for me is on.
+  all["default+app-watch"] = { env: { ...all.default!.env, OMB_APP_WATCH: "1" } };
+  // In work the person asked for, trigger and watch_app also say which of the two a wish about email is for.
+  all["default+app-watch+cue"] = { env: { ...all["default+app-watch"]!.env, OMB_WATCH_CUE: "1" } };
   // Every Team Cloud bot has the three board tools, in a chat and in a room. The Team profiles without them, the fullest
   // one among them, still pin the rest of the list but no longer ship as they are: see the Gemini check below.
   all["skills+shared+voice+x+team+board"] = { env: { ...all["skills+shared+voice+x+team"]!.env, OMB_TEAM_BOARD: "1" } };
   all["default+room+board"] = { env: { ...all["default+room"]!.env, OMB_TEAM_PEOPLE: "1", OMB_TEAM_BOARD: "1" } };
   // A bot whose person turned groups off; the fullest profile has every group on.
   all["default+tools-off"] = { env: { ...all.default!.env, OMB_TOOLS_OFF: "pages,meetings" } };
+  // features.inlinePages off, and any direct chat that work from outside drives: a page comes in a card.
+  all["default+page-cards"] = { env: { ...all.default!.env, OMB_INLINE_PAGES: "0" } };
   // A server whose teammateSkills is "off": a Chief keeps its tools but skill_manage loses the teammates action.
   all["skills+teammates-off"] = { env: { ...all.skills!.env, OMB_TEAMMATE_SKILLS: "0" } };
   return all;
@@ -135,17 +142,20 @@ const BUDGET_BASELINE: Record<string, number> = {
   "default+room": 62413,
   "default+room+meeting": 63652,
   "non-chief+room": 53879,
-  "skills+shared+voice+x+team+images": 81638,
+  "skills+shared+voice+x+team+images": 82100,
   "default+images": 71088,
-  "skills+shared+voice+x+team+images+hosting": 83613,
+  "skills+shared+voice+x+team+images+hosting": 84075,
   "default+hosting": 69655,
   "default+tools-off": 62352,
   "skills+shared+voice+x+team+board": 81409,
   "default+room+board": 64502,
   "skills+teammates-off": 71495,
+  "default+page-cards": 68145,
   "skills+shared+voice+x+team+images+hosting+video": 88430,
   "default+hindsight": 68100,
   "default+call-phone": 68288,
+  "default+app-watch": 68475,
+  "default+app-watch+cue": 68890,
   "default+video": 69181,
 };
 
@@ -249,7 +259,10 @@ describe("agents proxy tools/list golden", () => {
         if (profile.env.OMB_TEAMMATE_SKILLS === "0" && tool.name === "skill_manage") continue;
         if (profile.env.OMB_TEAM_BOARD === "1" && BOARD_TOOLS.includes(tool.name)) continue;
         if (profile.env.OMB_ROOM === "1" && ROOM_ONLY_TOOLS.includes(tool.name)) continue;
+        if (profile.env.OMB_INLINE_PAGES === "0" && tool.name === "show_html") continue;
         if (profile.env.OMB_ROOM_MEETING === "1" && MEETING_ONLY_TOOLS.includes(tool.name)) continue;
+        // The fullest profile's trigger and watch_app say which of the two a wish about email is for.
+        if (profile.env.OMB_WATCH_CUE !== "1" && ["trigger", "watch_app"].includes(tool.name)) continue;
         expect(JSON.stringify(tool), `${name}: ${tool.name}`).toBe(full.get(tool.name));
       }
     }
@@ -263,7 +276,10 @@ describe("agents proxy tools/list golden", () => {
       for (const alias of ["delegate_bot", "ask_bot", "send_to_bot", "check_delegation", "wait_delegation"]) expect(tools.has(alias), `${name}: ${alias}`).toBe(false);
       expect(JSON.stringify([...tools.values()])).not.toMatch(/Deprecated alias|works for this release/);
       const coordinate = tools.get("coordinate_bots")!.inputSchema.properties;
-      expect(Object.keys(coordinate)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "in_my_folder", "reply", "consult", "done_when", "answers", "files"]);
+      expect(Object.keys(coordinate)).toEqual(["group_id", "bot_ids", "message", "reason", "rework", "thread", "title", "model_selection", "in_my_folder", "reply", "consult", "done_when", "answers", "amend", "files"]);
+      expect(coordinate.model_selection).toMatchObject({ type: "string", description: expect.stringContaining('{"instanceId":"codex","model":"gpt-5"}') });
+      expect(coordinate.model_selection!.description).toMatch(/thread "new".*list_models/);
+      expect(tools.get("list_models")!.description).toMatch(/start_thread or coordinate_bots/);
       expect(coordinate.thread).toMatchObject({ type: "string", description: expect.stringContaining("threadId") });
       expect(coordinate.thread!.enum).toBeUndefined();
       expect(coordinate.reply!.enum).toEqual(["resume", "none"]);
@@ -315,8 +331,8 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
-  it("fits a Team Cloud's real fullest list (no Hindsight or call_phone: a Team Cloud has neither), the board tools included, under Gemini's list budget with every name kept", async () => {
-    const tools = toolsOf(await toolsListWire(PROXY_SOURCE, { ...PROFILES[FULL]!.env, OMB_TEAM_BOARD: "1", OMB_HINDSIGHT: "0", OMB_CALL_PHONE: "0" })) as Array<Tool & { inputSchema?: unknown }>;
+  it("fits a Team Cloud's real fullest list (no Hindsight, call_phone or watch_app: a Team Cloud has none of them), the board tools included, under Gemini's list budget with every name kept", async () => {
+    const tools = toolsOf(await toolsListWire(PROXY_SOURCE, { ...PROFILES[FULL]!.env, OMB_TEAM_BOARD: "1", OMB_HINDSIGHT: "0", OMB_CALL_PHONE: "0", OMB_APP_WATCH: "0" })) as Array<Tool & { inputSchema?: unknown }>;
     for (const tool of BOARD_TOOLS) expect(tools.map((one) => one.name)).toContain(tool);
     const gemini = toolSchemaProfile("gemini")!;
     const fitted = fitToolListForBudget(tools, gemini);
@@ -358,6 +374,25 @@ describe("agents proxy tools/list golden", () => {
     }
   });
 
+  it("mounts watch_app only while Watch apps for me is on, and adds nothing else but, in work the person asked for, one field of trigger", () => {
+    const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
+    expect(names(wires["default+app-watch"]!).filter((tool) => tool !== "watch_app")).toEqual(names(wires.default!));
+    const fields = (wire: string) => Object.keys((toolsOf(wire).find((tool) => tool.name === "trigger") as Tool & { inputSchema: { properties: object } }).inputSchema.properties);
+    expect(names(wires["default+app-watch+cue"]!)).toEqual(names(wires["default+app-watch"]!));
+    expect(fields(wires["default+app-watch+cue"]!)).toEqual([...fields(wires.default!), "watch_app_cannot"]);
+    for (const [name, profile] of Object.entries(PROFILES)) {
+      expect([names(wires[name]!).includes("watch_app"), fields(wires[name]!).includes("watch_app_cannot")], name).toEqual([profile.env.OMB_APP_WATCH === "1", profile.env.OMB_WATCH_CUE === "1"]);
+    }
+  });
+
+  it("gives a page in a card its own show_html, and changes nothing else", () => {
+    const others = (name: string) => toolsOf(wires[name]!).filter((tool) => tool.name !== "show_html");
+    const page = (name: string) => JSON.stringify(toolsOf(wires[name]!).find((tool) => tool.name === "show_html"));
+    expect(others("default+page-cards")).toEqual(others("default"));
+    expect(page("default+page-cards")).not.toBe(page("default"));
+    for (const room of ["default+room", "non-chief+room", "default+room+meeting", "default+room+board"]) expect(page(room), room).toBe(page("default+page-cards"));
+  });
+
   it("leaves out only the tools of the groups a bot has off", () => {
     const names = (wire: string) => toolsOf(wire).map((tool) => tool.name);
     const PAGE_TOOLS = ["show_html", "publish_page", "unpublish_page", "share"];
@@ -369,7 +404,7 @@ describe("agents proxy tools/list golden", () => {
 
   it("ignores the switches that once picked a catalog profile", () => {
     expect(wires["default+legacy-switches"]).toBe(wires.default);
-    const profile = catalogProfileFromEnv({ OMB_BOT_ID: "bot-golden", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1", OMB_ROOM_TURN: "1", OMB_OWN_THREAD_CREATION: "1", OMB_EXTERNAL_RUNTIME: "1", OMB_ACTIVE_WAITS: "0" });
+    const profile = catalogProfileFromEnv({ OMB_BOT_ID: "bot-golden", OMB_CHIEF_OF_STAFF: "1", OMB_COMPUTER_SELECTION: "1", OMB_INLINE_PAGES: "1", OMB_ROOM_TURN: "1", OMB_OWN_THREAD_CREATION: "1", OMB_EXTERNAL_RUNTIME: "1", OMB_ACTIVE_WAITS: "0" });
     expect(JSON.stringify({ tools: availableTools(profile) })).toBe(wires.default);
     expect(profile).not.toHaveProperty("activeWaits");
     expect(profile).not.toHaveProperty("coordinating");
@@ -449,7 +484,7 @@ describe("agents proxy tools/list golden", () => {
     const names = (name: string) => toolsOf(wires[name]!).map((tool) => tool.name);
     expect(names("default+no-computer-pick")).toEqual(names("default").filter((tool) => tool !== "select_computer"));
     for (const name of ["default", "non-chief"]) {
-      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "swarm", "set_main_thread", "chat_folders"].includes(tool))
+      const expected = names(name).filter((tool) => !["select_computer", "wait_until", "list_waits", "cancel_wait", "automation_event", "check_back", "swarm", "set_main_thread", "chat_folders", "handoff"].includes(tool))
         .flatMap((tool) => tool === "react" ? [tool, ...ROOM_ONLY_TOOLS] : [tool]);
       expect(names(`${name}+room`), name).toEqual(expected);
     }

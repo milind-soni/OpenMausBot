@@ -2,14 +2,13 @@
 // than it uses: a job that copies a `contents: write` block by mistake passes CI, and the token it holds can then push
 // a branch, comment on a pull request or upload an asset that the job never meant to.
 //
-// A static read cannot tell what a third-party action needs (`contributor-assistant/github-action` writes a branch and
-// comments, `dorny/paths-filter` only reads), so this guard does not guess from a job's steps. Instead it holds the
-// workflows to what a reviewer can check by eye:
+// The guard holds the workflows to what a reviewer can check by eye:
 //   - every workflow states its permissions, so a new one cannot fall back to the default token;
 //   - a job never holds a scope at write that the workflow does not also grant somewhere, and never holds more than
 //     the project has agreed to at once;
 //   - a job that writes to a scope must actually be one the project has already agreed this repository needs;
 //   - `id-token: write` belongs to the job that publishes, and to no other.
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -77,12 +76,6 @@ function jobText(name: string, job: string): string {
 const AGREED_WRITE_SCOPES = new Set(["actions", "contents", "packages", "pull-requests", "statuses", "id-token"]);
 
 /**
- * Jobs that need more than three scopes at once, and why. `contributor-assistant/github-action` writes the CLA
- * signatures branch, comments on the pull request, sets its status and reruns the action, so its one job holds four.
- */
-const AGREED_BROAD_JOBS = new Set(["contributors.yml:cla"]);
-
-/**
  * The jobs that may hold `id-token: write`, which is the token that proves a build to npm without a stored one.
  * Each package npm trusts has one job that publishes it (the app, and the SDK), so only those hold it.
  */
@@ -93,7 +86,7 @@ const APPROVED_OIDC_JOBS = new Set(["npm-package.yml:publish-npm", "mausbot-sdk.
  * environment, not the ref, so the environment (limited to release tags, approved by the owner) is what keeps a copy of
  * the workflow on a branch from publishing.
  */
-const OIDC_ENVIRONMENTS: Record<string, string> = { "mausbot-sdk.yml:publish": "npm-sdk" };
+const OIDC_ENVIRONMENTS: Record<string, string> = { "npm-package.yml:publish-npm": "npm-release", "mausbot-sdk.yml:publish": "npm-sdk" };
 
 /** What a scope lets a job do, so a grant can be matched against the step that uses it. Only scopes whose use is
  * visible in the step's own text can be checked; the rest are left to the agreed list above. The publishing patterns
@@ -147,7 +140,6 @@ describe("what a workflow may do with the token", () => {
         byJob.set(grant.job, [...(byJob.get(grant.job) ?? []), grant.scope]);
       }
       for (const [job, scopes] of byJob) {
-        if (AGREED_BROAD_JOBS.has(`${name}:${job}`)) continue;
         expect(scopes.length, `${name}: job "${job}" holds ${scopes.join(", ")}`).toBeLessThanOrEqual(3);
       }
     }
@@ -197,5 +189,32 @@ describe("what a workflow may do with the token", () => {
       const named = document?.jobs?.[job]?.environment;
       expect(typeof named === "object" && named ? (named as { name?: unknown }).name : named, `${key} must run in environment ${environment}`).toBe(environment);
     }
+  });
+
+  it("every job that holds id-token: write also waits on an environment", () => {
+    for (const key of APPROVED_OIDC_JOBS) expect(OIDC_ENVIRONMENTS[key], `${key} holds id-token: write, so it must name a GitHub environment`).toBeDefined();
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    ["behind", true], ["identical", true], ["ahead", false], ["diverged", false], ["unknown", false], ["api-error", false],
+  ] as const)("the package tag guard enforces the main comparison for %s", (status, allowed) => {
+    const workflow = parse(textOf("npm-package.yml"));
+    const { steps } = workflow.jobs["publish-npm"];
+    const named = (name: string) => steps.findIndex((step: { name?: string }) => step.name === name);
+    const guard = steps[named("Check the tagged commit is on main")];
+    expect(named("Check the tagged commit is on main")).toBeLessThan(named("Publish to npm"));
+    expect(guard.if).toBeUndefined();
+    expect(guard["continue-on-error"]).toBeUndefined();
+    const stub = `gh() {
+      [[ "$*" == "api repos/fixture/repo/compare/main...abc123 --jq .status" ]] || exit 2
+      [[ "$STATUS" != api-error ]] || exit 3
+      echo "$STATUS"
+    }`;
+    const result = spawnSync("bash", ["-c", stub + "\n" + guard.run], {
+      env: { GITHUB_SHA: "abc123", GITHUB_REPOSITORY: "fixture/repo", GITHUB_REF_NAME: "v1", STATUS: status },
+      encoding: "utf8",
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(allowed ? 0 : status === "api-error" ? 3 : 1);
   });
 });

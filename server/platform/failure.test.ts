@@ -24,6 +24,7 @@ it.each<[string, string, Flags?]>([
   ["provider_limit", "OpenAI HTTP 429: You exceeded your current quota, please check your plan and billing details."],
   ["provider_limit", "Your Claude account is out of credits. Add credits with Claude, then run it again.", { setup: true }],
   ["provider_limit", "Your Claude weekly limit is used up. For now, switch this bot to another AI or Claude account."],
+  ["provider_limit", "Your $20 of Claude credit for this month is used up. It renews on 21 Jan.", { setup: true, trialCredit: "used_up" }],
   ["provider_limit", "The AI stopped.", { limitResetsAt: 1_900_000_000_000 }],
   ["timeout", "no activity for 10 minutes — the turn was stopped"],
   ["timeout", "the command `sleep 9999` ran for 30 minutes without finishing and looks stuck — the turn was stopped"],

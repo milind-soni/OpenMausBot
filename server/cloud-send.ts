@@ -20,6 +20,8 @@ export interface CloudSendItem {
   /** Of a bot coming back here (server/bot-moves.ts "returning"), or one of its own: a move sends what the other side
    * has of it, which is newer than what this line kept. */
   returning?: true;
+  /** The MausBot every place has, while nobody wrote to it here: nothing worth offering a copy for. */
+  unspoken?: true;
 }
 
 export interface CloudSendSummary { v: 1; appVersion: string; items: CloudSendItem[] }
@@ -29,6 +31,8 @@ export interface CloudSendSources {
   bots(): readonly BotRecord[];
   /** The conversation holds only the greeting a new bot starts with, still under this name. */
   greetingOnly(threadId: string, name: string): boolean;
+  /** Someone wrote to the bot, in any of its conversations. */
+  spokenTo?(bot: BotRecord): boolean;
   /** The bot is in a room, whose chats go to My Cloud only with their bots. */
   inRoom?(botId: string): boolean;
   /** The bot has routines here the person set up or changed, which a move takes to My Cloud only with their bot. */
@@ -121,7 +125,7 @@ export function cloudSendSummary(sources: CloudSendSources, { move = false, bot:
     if (back) returning.add(bot.id);
     const parts: Record<string, string> = { ...botParts(bot, sources.picture), ...(move && sources.move ? sources.move.botParts(bot) : {}) };
     if (only !== undefined) for (const part of TEAM_HELD_PARTS) delete parts[part];
-    items.push({ key: itemKey.bot(bot.id), kind: "bot", label: bot.name, id: bot.id, parts, ...(back ? { returning: true as const } : {}) });
+    items.push({ key: itemKey.bot(bot.id), kind: "bot", label: bot.name, id: bot.id, parts, ...(back ? { returning: true as const } : {}), ...(bot.defaultBot && sources.spokenTo?.(bot) === false ? { unspoken: true as const } : {}) });
     for (const skill of skills) {
       items.push({ key: itemKey.skill(bot.id, skill.name), kind: "skill", label: skill.name, id: skill.name, bot: bot.id,
         parts: { text: skill.sha256.slice(0, 24) || EMPTY, on: skill.enabled ? "on" : "off" }, ...(back ? { returning: true as const } : {}) });

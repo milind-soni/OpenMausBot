@@ -1,6 +1,14 @@
 import type { Bot, BotAnnouncement } from "./store";
 import { relayLink } from "../lib/relay-server";
 
+export function taskRoutingSaved(saved: BotAnnouncement, expected: Bot): boolean {
+  return Boolean(saved.taskRouting) === Boolean(expected.taskRouting) &&
+    (["free", "daily", "advanced"] as const).every(name => {
+      const a = saved.taskRoutingTiers?.[name], b = expected.taskRoutingTiers?.[name];
+      return a?.instanceId === b?.instanceId && a?.model === b?.model && a?.effort === b?.effort && a?.variant === b?.variant;
+    });
+}
+
 export type BotUpdatePatch = Partial<
   Pick<
     Bot,
@@ -34,6 +42,8 @@ export type BotUpdatePatch = Partial<
     | "mayCallPhone"
     | "voiceNoteEveryReply"
     | "xResearch"
+    | "taskRouting"
+    | "taskRoutingTiers"
     | "teamFilesEdit"
     | "toolsOff"
     | "pinned"
@@ -191,6 +201,8 @@ export function createBotPatchQueue(options: BotPatchQueueOptions): BotPatchQueu
       const bot = await options.send(entry.botId, patch, controller.signal, entry.fallback, leaving);
       if (disposed || entry.cancelled) return;
       entry.fallback = bot;
+      // Saved, so it no longer goes over what the page heard since, which may be a later change of the same field.
+      entry.inFlight = {};
       options.onAuthoritative(bot, stateOverlay(entry.pending));
     } catch (caught) {
       if (!disposed && !entry.cancelled) {

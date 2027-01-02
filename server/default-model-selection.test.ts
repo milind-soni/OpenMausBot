@@ -205,6 +205,16 @@ describe("new bot default: one ranking with the welcome, tested AIs first", () =
     expect(selectDefaultModelSelection([openCodeFree])).toEqual({ instanceId: "opencodeGo", model: "opencode/big-pickle" });
   });
 
+  it("keeps a saved model its engine lacks only while that engine runs another in its place, and never past a sign-out", () => {
+    const saved = { instanceId: "opencodeGo", model: "opencode/gone-free" };
+    const standIn = (model: string, instanceId: string) => instanceId === "opencodeGo" && model === "opencode/gone-free" ? "opencode/big-pickle" : null;
+    const setup = { instanceId: "", model: "" };
+    expect(selectDefaultModelSelection([claudeReady, openCodeFree], saved, { standIn })).toEqual(saved);
+    expect(selectDefaultModelSelection([claudeReady, openCodeFree], saved, { standIn: () => null })).toEqual(setup);
+    expect(selectDefaultModelSelection([claudeReady, ready("opencodeGo", "opencodeGo", "opencode/big-pickle", { authenticated: false })], saved, { standIn })).toEqual(setup);
+    expect(selectDefaultModelSelection([claudeReady], saved, { standIn })).toEqual(setup);
+  });
+
   it("always keeps a saved default, over the ranking and over any test", () => {
     const saved = { instanceId: "opencodeGo", model: "opencode/big-pickle" };
     expect(selectDefaultModelSelection([claudeReady, openCodeFree], saved, { answered: (instance) => instance.instanceId === "claude" }))
@@ -315,7 +325,7 @@ describe("new bot default model selection wiring in index.ts", () => {
     const cloudCredit = credit ? { owns: (instanceId: string) => instanceId === credit } : null;
     const describe = vi.fn(async () => instances);
     const defaultSelection = new Function("hostedModels", "cfg", "registry", "managedDesktop", "managedPolicy", "BUILT_IN_DRIVERS", "selectDefaultModelSelection", "cloudCredit", "providerConfigs", "heldKeys", "withInstanceConfig", "testedAi", "openAIReplacement",
-      `${code}; return defaultSelection;`)(undefined, { defaultModelSelection: saved }, { describe }, managedDesktop, managedPolicy,
+      `${code}; return defaultSelection;`)(undefined, { defaultModelSelection: saved }, { describe, get: () => null }, managedDesktop, managedPolicy,
       [{ driverKind: "claudeAgent", metadata: { displayName: "Claude" } }], selectDefaultModelSelection, cloudCredit, () => configs, null, withInstanceConfig,
       { answered: answered ?? (() => undefined) }, openAIReplacement) as (saved?: ModelSelection | null, instances?: readonly SelectableInstance[]) => Promise<ModelSelection>;
     return { defaultSelection, describe, close: () => managedPolicy.close() };

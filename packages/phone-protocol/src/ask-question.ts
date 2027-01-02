@@ -115,6 +115,7 @@ function parseQuestion(value: unknown): AskQuestion | null {
     options,
     // only meaningful beside options: with none, free text is the only answer
     ...(value.custom === false && options.length ? { custom: false as const } : {}),
+    ...(value.optional === true ? { optional: true } : {}),
   };
 }
 
@@ -235,23 +236,61 @@ export const ASK_USER_TOOL_DEFINITION = {
 export const ANSWER_PREAMBLE = "The user answered your questions.";
 const JSON_ANSWERS_PREFIX = `${ANSWER_PREAMBLE}\n\nAnswers (JSON):\n`;
 
+/** Multi-select answers keep picked labels apart from custom text, so a later decoder does not have to guess the boundary. */
+export interface QuestionAnswerParts {
+  picked: readonly string[];
+  custom?: string;
+}
+
+export type QuestionAnswerInput = readonly string[] | QuestionAnswerParts;
+
+const structuredAnswer = (value: unknown): value is QuestionAnswerParts => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const picked = (value as QuestionAnswerParts).picked;
+  if (!Array.isArray(picked) || !picked.every((entry) => typeof entry === "string")) return false;
+  const custom = (value as QuestionAnswerParts).custom;
+  return custom === undefined || typeof custom === "string";
+};
+
+function answerValues(answer: QuestionAnswerInput | undefined): { values: string[]; parts?: QuestionAnswerParts } {
+  if (!answer) return { values: [] };
+  if (structuredAnswer(answer)) {
+    const picked = answer.picked.map((value) => value.trim()).filter(Boolean);
+    const custom = answer.custom?.trim() ?? "";
+    return { values: custom ? [...picked, custom] : picked, parts: { picked, ...(custom ? { custom } : {}) } };
+  }
+  return { values: answer.map((value) => value.trim()).filter(Boolean) };
+}
+
+function displayAnswer(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (!structuredAnswer(value)) return null;
+  const { values } = answerValues(value);
+  return values.length ? values.join(", ") : "";
+}
+
 /** Arrives as the tool's result, so it names each question and what was picked. */
 export function formatQuestionAnswers(
   questions: readonly AskQuestion[],
-  answers: readonly (readonly string[])[],
+  answers: readonly QuestionAnswerInput[],
 ): string {
-  const pairs: [string, string][] = [];
+  const pairs: [string, string | QuestionAnswerParts][] = [];
+  let structured = false;
   questions.forEach((question, index) => {
-    const picked = (answers[index] ?? []).map((value) => value.trim()).filter(Boolean);
-    if (!picked.length) return;
-    pairs.push([question.question, picked.join(", ")]);
+    const { values, parts } = answerValues(answers[index]);
+    if (!values.length) return;
+    if (parts) {
+      structured = true;
+      pairs.push([question.question, parts]);
+    } else pairs.push([question.question, values.join(", ")]);
   });
   if (!pairs.length) return "";
   // Newlines can contain Q:/A: headers; JSON preserves them as answer text.
-  if (pairs.some(pair => pair.some(value => /[\r\n]/.test(value)))) {
+  // Structured multi-select answers also travel as JSON so picked labels and custom text stay separate.
+  if (structured || pairs.some(pair => typeof pair[1] === "string" && /[\r\n]/.test(pair[1]) || /[\r\n]/.test(pair[0]))) {
     return JSON_ANSWERS_PREFIX + JSON.stringify(pairs);
   }
-  return `${ANSWER_PREAMBLE}\n\n${pairs.map(([question, answer]) => `Q: ${question}\nA: ${answer}`).join("\n\n")}`;
+  return `${ANSWER_PREAMBLE}\n\n${pairs.map(([question, answer]) => `Q: ${question}\nA: ${typeof answer === "string" ? answer : displayAnswer(answer)}`).join("\n\n")}`;
 }
 
 export function answerWithoutPreamble(answer: string): string {
@@ -282,6 +321,30 @@ export function questionAnswersByQuestion(
   questions: readonly AskQuestion[],
 ): Record<string, string> {
   return questionAnswersById(message, questions.map(question => ({ id: question.question, question })));
+}
+
+/** Structured multi-select parts when the card sent them; otherwise the joined answer text. */
+export function questionAnswerPartsByQuestion(
+  message: string,
+  questions: readonly AskQuestion[],
+): Record<string, { text: string; picked?: string[]; custom?: string }> {
+  const text = questionAnswersByQuestion(message, questions);
+  const parts: Record<string, { text: string; picked?: string[]; custom?: string }> = Object.create(null);
+  for (const [question, value] of Object.entries(text)) parts[question] = { text: value };
+  if (!message.startsWith(JSON_ANSWERS_PREFIX)) return parts;
+  let pairs: unknown;
+  try { pairs = JSON.parse(message.slice(JSON_ANSWERS_PREFIX.length)); }
+  catch { return parts; }
+  if (!Array.isArray(pairs)) return parts;
+  for (const pair of pairs) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !structuredAnswer(pair[1])) continue;
+    const question = pair[0];
+    if (!Object.hasOwn(parts, question)) continue;
+    const picked = pair[1].picked.flatMap((value) => typeof value === "string" && value.trim() ? [value.trim()] : []);
+    const custom = pair[1].custom?.trim() ?? "";
+    parts[question] = { text: parts[question]!.text, picked, ...(custom ? { custom } : {}) };
+  }
+  return parts;
 }
 
 /**
@@ -375,10 +438,11 @@ export function questionAnswersById(
     let pairs: unknown;
     try { pairs = JSON.parse(message.slice(JSON_ANSWERS_PREFIX.length)); }
     catch { return {}; }
-    if (!Array.isArray(pairs) || !pairs.every(pair => Array.isArray(pair) && pair.length === 2 && pair.every(value => typeof value === "string"))) return {};
-    for (const [asked, answer] of pairs as [string, string][]) {
+    if (!Array.isArray(pairs) || !pairs.every(pair => Array.isArray(pair) && pair.length === 2 && typeof pair[0] === "string" && displayAnswer(pair[1]) !== null)) return {};
+    for (const [asked, answer] of pairs as [string, unknown][]) {
       const id = idByText.get(asked);
-      if (id && !ambiguous.has(asked) && answer.trim()) answers[id] = answer;
+      const text = displayAnswer(answer);
+      if (id && !ambiguous.has(asked) && text?.trim()) answers[id] = text;
     }
     return answers;
   }

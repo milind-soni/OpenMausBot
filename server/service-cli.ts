@@ -8,7 +8,8 @@ import {
   servicePlan, shippedSentinelCli, systemdUnit, unstableInstallWarning,
 } from "./service-unit.ts";
 import { defaultSentinelOut, outRefusal } from "./sentinel/paths.ts";
-import { cliCommand } from "./cli-invocation.ts";
+import { commandFor } from "./cli-invocation.ts";
+import { requireDeclaredNode } from "./old-node.mjs";
 
 export interface ServiceInstallInput {
   action: "install" | "uninstall";
@@ -21,6 +22,7 @@ export interface ServiceInstallInput {
   lan?: boolean;
   relay?: boolean;
   label?: string;
+  drainOnStop?: boolean;
   sentinel?: boolean;
   /** Defaults to the platform's Sentinel folder. */
   sentinelOut?: string;
@@ -42,19 +44,22 @@ export interface ServiceIo {
   error(line: string): void;
 }
 
-/** The same `serve` flags the person gave, so the service reaches people the way `serve` did. Not a terminal, `serve`
- * prints no pairing code into the service log. */
-export function serviceServeArgs(input: Pick<ServiceInstallInput, "port" | "dataDir" | "domain" | "tunnel" | "tailscale" | "publicUrl" | "lan" | "relay" | "label">): string[] {
-  const args = ["--port", String(input.port), "--data-dir", input.dataDir];
+/** How people reach the server. */
+export function wayInArgs(input: Pick<ServiceInstallInput, "domain" | "tunnel" | "tailscale" | "publicUrl" | "lan" | "relay">): string[] {
+  const args: string[] = [];
   if (input.domain) args.push("--domain", input.domain);
   else if (input.tunnel) args.push("--tunnel");
   else if (input.tailscale) args.push("--tailscale");
   if (input.publicUrl && !input.domain && !input.tunnel) args.push("--public-url", input.publicUrl);
   if (input.lan) args.push("--lan");
   if (input.relay && !input.tunnel) args.push("--relay");
-  if (input.label) args.push("--label", input.label);
   return args;
 }
+
+/** The same `serve` flags the person gave, so the service reaches people the way `serve` did. Not a terminal, `serve`
+ * prints no pairing code into the service log. */
+export const serviceServeArgs = (input: Pick<ServiceInstallInput, "port" | "dataDir" | "domain" | "tunnel" | "tailscale" | "publicUrl" | "lan" | "relay" | "label" | "drainOnStop">): string[] =>
+  ["--port", String(input.port), "--data-dir", input.dataDir, ...wayInArgs(input), ...(input.label ? ["--label", input.label] : []), ...(input.drainOnStop ? ["--drain-on-stop"] : [])];
 
 export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): number {
   const platform = input.platform ?? process.platform;
@@ -70,6 +75,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
     for (const line of plan.deactivate) io.log(`  ${line}`);
     return 0;
   }
+  requireDeclaredNode();
   let script = input.script;
   if (unstableInstallWarning(script)) {
     const pinned = pinnedCopy(input, io);
@@ -84,6 +90,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
     user: input.user ?? currentUser(),
     home,
     bindsLowPorts: Boolean(input.domain),
+    ...(input.drainOnStop ? { drainOnStop: true } : {}),
     ...(input.label ? { label: input.label } : {}),
     ...(script !== input.script ? { cliPrefix: "npx openmausbot" } : {}),
   };
@@ -97,7 +104,7 @@ export function runServiceCommand(input: ServiceInstallInput, io: ServiceIo): nu
   io.log("");
   if (input.domain && platform === "linux") io.log("the unit grants Caddy the capability for ports 80 and 443, so no setcap is needed under the service");
   io.log(`logs: ${platform === "darwin" ? `${input.dataDir}/logs/service.log` : "journalctl -u openmausbot -f"}`);
-  io.log(`change options later by running \`${cliCommand("service install")}\` again with the new ones, then: ${platform === "darwin" ? plan.activate[1] : "sudo systemctl daemon-reload && sudo systemctl restart openmausbot"}`);
+  io.log(`change options later by running \`${commandFor(input)("service install")}\` again with the new ones, then: ${platform === "darwin" ? plan.activate[1] : "sudo systemctl daemon-reload && sudo systemctl restart openmausbot"}`);
   return 0;
 }
 

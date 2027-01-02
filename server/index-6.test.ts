@@ -384,7 +384,7 @@ describe("harness HTTP API", () => {
         expect((await api("PATCH", `/api/bots/${copies.at(-1)}`, { section: imported.body.bots[0].section })).status).toBe(200);
       }
       const after = (await api("GET", "/api/bots")).body;
-      for (const bot of before.bots) expect(after.bots.find((value: { id: string }) => value.id === bot.id)).toEqual(bot);
+      for (const bot of before.bots) expect(after.bots.find((value: { id: string }) => value.id === bot.id)).toEqual({ ...bot, asOf: expect.any(String) });
       expect(after.groups).toEqual(before.groups);
     } finally {
       await api("DELETE", `/api/groups/${room.id}`);

@@ -172,6 +172,45 @@ describe("a bot's settings on a team", () => {
   });
 });
 
+describe("a bot's working folder", () => {
+  const openFolder = vi.fn();
+  const folderRow = () => q('[data-bot-group="folder"]');
+  const openButton = () => q('[data-bot-action="open-folder"]');
+  const files = async (value: Bot) => { await draw(value); await click(row("files")); };
+
+  beforeEach(() => { openFolder.mockReset().mockResolvedValue("opened"); vi.stubGlobal("ogb", { openFolder }); });
+
+  it("opens from its row in the desktop app on this computer", async () => {
+    await files(bot({ cwd: "/projects/site" }));
+    expect(openButton()?.textContent).toBe("Open folder");
+    expect(openButton()?.getAttribute("title")).toBe("/projects/site");
+    await click(openButton());
+    expect(openFolder).toHaveBeenCalledWith("/projects/site");
+    expect(folderRow()?.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("says under the row what to do when the folder is gone", async () => {
+    openFolder.mockResolvedValue("missing");
+    await files(bot({ cwd: "/projects/site" }));
+    await click(openButton());
+    expect(folderRow()?.querySelector('[role="alert"]')?.textContent).toContain("Choose it again");
+  });
+
+  it("is not offered in a browser", async () => {
+    vi.stubGlobal("ogb", undefined);
+    await files(bot({ cwd: "/projects/site" }));
+    expect(openButton()).toBeNull();
+    expect(folderRow()?.textContent).toContain("Use its own");
+  });
+
+  it("is not offered in a window connected to another computer", async () => {
+    vi.stubGlobal("ogb", { openFolder, remoteClient: { active: true } });
+    await files(bot({ cwd: "/projects/site" }));
+    expect(openButton()).toBeNull();
+    expect(openFolder).not.toHaveBeenCalled();
+  });
+});
+
 describe("the model a member picks", () => {
   it("is the open conversation's, and so is the reasoning, until they use it everywhere", async () => {
     as(BOB, false);
@@ -282,7 +321,7 @@ describe("Apps", () => {
     expect(items().map((item) => [...item.querySelectorAll("span[dir=auto]")].map((each) => each.textContent))).toEqual([["Notion"], ["Slack"], ["Support inbox"], ["Wiki", "Didn't start for this bot"]]);
     expect(host.querySelectorAll("[role=switch]"), "one that is off for the team isn't here").toHaveLength(4);
     await click(button("Prod triage can use Support inbox"));
-    expect(patched()).toEqual([{ mcpServers: expect.not.arrayContaining(["support-inbox"]) }]);
+    expect(wrote).toEqual([["/api/bots/triage", { mcpSwitch: { name: "support-inbox", on: false } }]]);
   });
   it("have the picture they have on the Apps page, and Email, which is no app of the logo service, its initial", async () => {
     answers = { "/api/connectors/connected": { services: { slack: { connected: true, accounts: [] } } }, "/api/email": { state: "connected" }, "/api/mcp/servers": { servers: [] } };
@@ -341,6 +380,13 @@ describe("the other pages", () => {
     await click(row("automations"));
     expect(items()[0]!.textContent).toContain("Didn't work the last 3 times");
     expect(items()[0]!.querySelector("[role=switch]")!.getAttribute("aria-checked")).toBe("true");
+  });
+  it("say which app an automation needs is signed out, before anything else that is wrong with it", async () => {
+    const routine = { id: "r1", botId: "triage", name: "Morning summary", prompt: "Sum up", enabled: true, failureStreak: 3, signedOut: [{ app: "gmail", name: "Gmail", at: 1 }], schedule: { kind: "daily", time: "08:00" }, nextRunAt: 9 };
+    await draw(bot(), null, undefined, {}, { routines: [routine] } as never);
+    await click(row("automations"));
+    expect(items()[0]!.textContent).toContain("Gmail needs to be reconnected.");
+    expect(items()[0]!.textContent).not.toContain("Didn't work");
   });
 });
 

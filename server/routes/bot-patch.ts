@@ -32,13 +32,14 @@ import type { ProviderRegistry } from "../harness/registry.ts";
 import type { hostedModelPolicy } from "../hosted-models.ts";
 import { heldFrom } from "../host/room-reads.ts";
 import { unreadTargetTask } from "../task-record.ts";
-import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError } from "../mcp-registry.ts";
+import { MAX_MCP_SERVERS_TOTAL, mcpServerNameError, storedMcpPickerServers, storedMcpSelectionFacts } from "../mcp-registry.ts";
+import { mcpFirstListIsStale, mcpPickerApply, mcpSelectionWidens, parseMcpPickerAction } from "../../shared/mcp-bot-access.ts";
 import { mainThreadChoicePatch } from "../main-thread.ts";
 import type { MemoryUpkeep } from "../memory-upkeep.ts";
 import { phoneAppsFor } from "../phones/access.ts";
 import { profileSnapshot } from "../profile-revision.ts";
 import { recordProfileChange } from "../profile-versions.ts";
-import { memberBotPatchViolation, ownerOrAdmin, pairedDeviceBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
+import { fromPairedDevice, memberBotPatchViolation, ownerOrAdmin, pairedDeviceBotPatchViolation, requestSource, type RequestAuth } from "../request-auth.ts";
 import { FISH_AGENT_ID } from "../live-fish.ts"; import { defaultBotPatchRefusal, ownsDefaultBot } from "../default-bot.ts";
 import type { RoutineManager } from "../routines.ts";
 import type { SessionRegistry } from "../sessions.ts";
@@ -52,6 +53,8 @@ import { pinnedClientThreadGuard } from "./pinned-client-thread.ts";
 import type { ModelSelectionCheck } from "./bots-create.ts";
 import { PASS, type RouteHandler } from "./table.ts";
 import { MAX_CONCURRENT_BOT_THREADS } from "../bot-thread-limits.ts";
+
+const MCP_CHOICES_CHANGED = "The bot's server choices changed. Review them and try again.";
 
 export interface BotPatchRouteDeps {
   store: Store;
@@ -344,7 +347,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         if (body.phoneApps === null) patch.phoneApps = undefined;
         else {
           const apps = normalizePhoneApps(body.phoneApps);
-          if (!apps) return json(res, 400, { error: "phoneApps must be { <calendar|reminders|contacts|location|home|messages|alarms|shortcuts>: read | write } or null" });
+          if (!apps) return json(res, 400, { error: "phoneApps must be { <calendar|reminders|contacts|location|home|messages|alarms|shortcuts|notifications>: read | write } or null" });
           patch.phoneApps = apps;
         }
       }
@@ -373,7 +376,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       }
       // The bot's own Live call voice; "" or null: the app's voice again.
       if (body.liveVoice !== undefined) {
-        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live or Gemini Live voice, or empty" });
+        if (body.liveVoice !== null && body.liveVoice !== "" && !isBotLiveVoice(body.liveVoice)) return json(res, 400, { error: "liveVoice must be a GPT-Live, Gemini Live or Codex voice, or empty" });
         patch.liveVoice = body.liveVoice || undefined;
       }
       if (body.liveOverride !== undefined) {
@@ -386,6 +389,26 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.xResearch !== undefined) {
         if (typeof body.xResearch !== "boolean") return json(res, 400, { error: "xResearch must be true or false" });
         patch.xResearch = body.xResearch;
+      }
+      if (body.taskRouting !== undefined) {
+        if (typeof body.taskRouting !== "boolean") return json(res, 400, { error: "taskRouting must be true or false" });
+        patch.taskRouting = body.taskRouting || undefined;
+      }
+      if (body.taskRoutingTiers !== undefined) {
+        if (body.taskRoutingTiers === null) patch.taskRoutingTiers = undefined;
+        else if (!body.taskRoutingTiers || typeof body.taskRoutingTiers !== "object" || Array.isArray(body.taskRoutingTiers)) return json(res, 400, { error: "taskRoutingTiers must be an object of free, daily and advanced models" });
+        else {
+          const tiers: { free?: ModelSelection; daily?: ModelSelection; advanced?: ModelSelection } = {};
+          for (const name of ["free", "daily", "advanced"] as const) {
+            const raw = (body.taskRoutingTiers as Record<string, unknown>)[name];
+            if (raw === undefined || raw === null) continue;
+            const checked = checkedModelSelection(raw);
+            if (!checked.ok) return json(res, checked.status, refusalBody(checked));
+            if (!registry.get(checked.selection.instanceId)) return json(res, 400, { error: `task routing engine "${checked.selection.instanceId}" is not available` });
+            tiers[name] = checked.selection;
+          }
+          patch.taskRoutingTiers = Object.keys(tiers).length ? tiers : undefined;
+        }
       }
       // Lets the bot write the Team Cloud's shared folder from every chat, members' private ones too: an admin decision.
       if (body.teamFilesEdit !== undefined) {
@@ -432,6 +455,20 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         }
         patch.maxThreads = own ?? undefined;
       }
+      const pickerSnapshot = body.mcpSwitch === undefined ? null : {
+        servers: cfg.mcpServers,
+        mcpServers: existingBot?.mcpServers,
+        mcpOptIns: existingBot?.mcpOptIns,
+      };
+      if (pickerSnapshot) {
+        if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) return json(res, 400, { error: "Send either mcpSwitch or the lists, not both." });
+        const action = parseMcpPickerAction(body.mcpSwitch);
+        if (!action.ok) return json(res, 400, { error: action.error });
+        if (!existingBot) return json(res, 404, userError("serverError.bot.missing"));
+        const picked = mcpPickerApply(existingBot, storedMcpPickerServers(cfg.mcpServers), action.value);
+        if (picked.mcpServers !== undefined) body.mcpServers = picked.mcpServers;
+        if (picked.mcpOptIns !== undefined) body.mcpOptIns = picked.mcpOptIns;
+      }
       // Omitted keeps the selection; null restores all enabled servers; [] mounts none.
       let requestedMcpServers = existingBot?.mcpServers;
       if (Object.hasOwn(body, "toolScope")) {
@@ -452,9 +489,35 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           if (requestedMcpServers.length > MAX_MCP_SERVERS_TOTAL) {
             return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
           }
+          if (existingBot && fromPairedDevice(req, auth) && mcpFirstListIsStale(existingBot, storedMcpPickerServers(cfg.mcpServers), requestedMcpServers)) {
+            return json(res, 409, { error: MCP_CHOICES_CHANGED });
+          }
         }
         patch.mcpServers = requestedMcpServers;
       }
+      let requestedMcpOptIns = existingBot?.mcpOptIns;
+      if (body.mcpOptIns !== undefined) {
+        if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
+          return json(res, 401, userError("serverError.auth.sessionRevoked"));
+        }
+        if (body.mcpOptIns === null) {
+          requestedMcpOptIns = undefined;
+        } else if (!Array.isArray(body.mcpOptIns) || body.mcpOptIns.some((t: unknown) => typeof t !== "string" || mcpServerNameError(t) !== null)) {
+          return json(res, 400, { error: "mcpOptIns must be a list of server names, or null" });
+        } else {
+          requestedMcpOptIns = [...new Set(body.mcpOptIns as string[])];
+          if (requestedMcpOptIns.length > MAX_MCP_SERVERS_TOTAL) {
+            return json(res, 400, { error: `Select at most ${MAX_MCP_SERVERS_TOTAL} MCP servers.` });
+          }
+        }
+      }
+      if (Array.isArray(requestedMcpServers) || requestedMcpOptIns?.length === 0) requestedMcpOptIns = undefined;
+      if (body.mcpOptIns !== undefined || Array.isArray(patch.mcpServers)) patch.mcpOptIns = requestedMcpOptIns;
+      const widensMcpSelection = (current: BotRecord | null | undefined) => current && (body.mcpServers !== undefined || body.mcpOptIns !== undefined) &&
+        mcpSelectionWidens(current, {
+          mcpServers: Object.hasOwn(patch, "mcpServers") ? requestedMcpServers : current.mcpServers,
+          mcpOptIns: Object.hasOwn(patch, "mcpOptIns") ? requestedMcpOptIns : current.mcpOptIns,
+        }, storedMcpSelectionFacts(cfg.mcpServers));
       if (body.memoryUpkeep !== undefined) {
         if (typeof body.memoryUpkeep !== "boolean") return json(res, 400, { error: "memoryUpkeep must be true or false" });
         patch.memoryUpkeep = body.memoryUpkeep;
@@ -621,6 +684,15 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
         patch.autoApprove = requestedApprovalMode === "auto";
       }
       const targetSelection = normalizedSelection ?? existingBot?.modelSelection;
+      if (targetSelection && patch.taskRoutingTiers) {
+        const from = registry.get(targetSelection.instanceId);
+        for (const tier of Object.values(patch.taskRoutingTiers)) {
+          const to = registry.get(tier.instanceId);
+          if (!from || !to || to.enabled === false || recoveryCapabilityError({ driverKind: from.driverKind, capabilities: from.adapter.capabilities }, { driverKind: to.driverKind, capabilities: to.adapter.capabilities }) ||
+            !supportsApprovalMode(tier, requestedApprovalMode) || engineSwitchNeedsAsk(requestedApprovalMode, targetSelection, tier))
+            return json(res, 400, { error: "Choose a task routing model that supports this bot's workspace, tools and approval mode." });
+        }
+      }
       if (normalizedSelection && movedTask) {
         const mode = approvalModeFor(movedTask);
         if (mode === "custom" &&
@@ -746,7 +818,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (body.outbound !== undefined && trustPatch.outbound?.policy === "allow" && existingBot?.outbound?.policy !== "allow") loosened.push("outbound");
       if (body.connectorScopes !== undefined && widensConnectorScopes(existingBot?.connectorScopes, trustPatch.connectorScopes)) loosened.push("connectorScopes");
       if (body.phoneApps !== undefined && existingBot) {
-        // Compare effective grants: clearing falls back to every app.
+        // Compare effective grants: clearing falls back to the default apps.
         const before = phoneAppsFor(existingBot);
         const after = phoneAppsFor({ ...existingBot, phoneApps: (patch as Pick<Partial<BotRecord>, "phoneApps">).phoneApps });
         if (Object.entries(after).some(([cap, grant]) => !before[cap as keyof typeof before] || (grant === "write" && before[cap as keyof typeof before] === "read"))) loosened.push("phoneApps");
@@ -764,10 +836,7 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
       if (Array.isArray(patch.alwaysAllow) && patch.alwaysAllow.some((key) => !(existingBot?.alwaysAllow ?? []).includes(key))) {
         loosened.push("alwaysAllow");
       }
-      if (body.mcpServers !== undefined && Array.isArray(existingBot?.mcpServers) &&
-          (requestedMcpServers === undefined || requestedMcpServers.some((name) => !existingBot.mcpServers!.includes(name)))) {
-        loosened.push("mcpServers");
-      }
+      if (widensMcpSelection(existingBot)) loosened.push("mcpServers");
       if (Object.hasOwn(body, "toolScope") && toolScopeWidens(existingBot?.toolScope, patch.toolScope)) loosened.push("toolScope");
       if (patch.mayCallPhone === true && existingBot?.mayCallPhone === false) loosened.push("mayCallPhone");
       const browserOrigin = typeof req.headers.origin === "string" && req.headers.origin.trim() !== "";
@@ -827,12 +896,20 @@ export function createBotPatchRoutes(deps: BotPatchRouteDeps): RouteHandler {
           store.bots.some((candidate) => candidate.busy || activeGroupTurnForBot(candidate.id))) {
         return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
       }
-      if (body.mcpServers !== undefined) {
+      if (pickerSnapshot && (pickerSnapshot.servers !== cfg.mcpServers ||
+        pickerSnapshot.mcpServers !== freshBrowserBot?.mcpServers || pickerSnapshot.mcpOptIns !== freshBrowserBot?.mcpOptIns)) {
+        return json(res, 409, { error: MCP_CHOICES_CHANGED });
+      }
+      if (body.mcpServers !== undefined || body.mcpOptIns !== undefined) {
         if (auth.kind === "session" && !sessions.isLive(auth.session.id)) {
           return json(res, 401, userError("serverError.auth.sessionRevoked"));
         }
-        if (Array.isArray(freshBrowserBot?.mcpServers) &&
-            (requestedMcpServers === undefined || requestedMcpServers.some((name) => !freshBrowserBot.mcpServers!.includes(name))) &&
+        const effectiveMcpServers = Object.hasOwn(patch, "mcpServers") ? patch.mcpServers : freshBrowserBot?.mcpServers;
+        if (Object.hasOwn(patch, "mcpOptIns") && Array.isArray(effectiveMcpServers)) {
+          requestedMcpOptIns = undefined;
+          patch.mcpOptIns = undefined;
+        }
+        if (widensMcpSelection(freshBrowserBot) &&
             auth.kind === "loopback" && !DESKTOP_MANAGED && !browserOrigin && store.bots.some((candidate) => candidate.busy)) {
           return json(res, 409, { error: "A bot is working right now, so this change has to come from the desktop app or a paired device. Try again once every bot is idle." });
         }

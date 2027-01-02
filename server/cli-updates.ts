@@ -10,8 +10,10 @@ import { accessSync, constants, existsSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
 
 import type { CliUpdateRow } from "../shared/cli-update.ts";
+import { engineDriverDisplayName } from "../shared/disabled-engines.ts";
 import { cliProbeEnvironment } from "./cli-probe.ts";
 import { DATA_DIR } from "./config.ts";
+import { currentDisabledEngines } from "./disabled-engines.ts";
 import { busyProviderSelections, type BusyProviderDeps } from "./busy-providers.ts";
 import type { AnyProviderDriver, ProviderInstance, ProviderSnapshot } from "./contracts.ts";
 import { engineGate, type EngineGate } from "./engine-gate.ts";
@@ -43,6 +45,12 @@ const SELF_UPDATE: Readonly<Record<string, readonly string[]>> = {
   codex: ["update"],
 };
 
+/** An app whose own update command is only for the vendor's program: a copy from a package manager is that manager's.
+ * GitHub Copilot's leaves the program alone when it runs as a newer copy it downloaded for itself (CLI 1.0.129). */
+const PROGRAM_UPDATE: Readonly<Record<string, readonly string[]>> = {
+  copilotAgent: ["--no-auto-update", "update"],
+};
+
 /** The npm package whose `latest` tag follows an app's releases, where its install descriptor is a script instead. */
 const RELEASE_PACKAGE: Readonly<Record<string, string>> = {
   qwenAgent: "@qwen-code/qwen-code",
@@ -64,6 +72,8 @@ export interface CliPlan {
   /** Packages an older release of this app was published as: a copy installed from one updates under that name. */
   formerNpm?: readonly string[];
   selfUpdate?: readonly string[];
+  /** The same, for a copy no package manager installed. */
+  programUpdate?: readonly string[];
   /** The vendor's install command for this platform, offered to copy when nothing else fits. */
   installer?: string;
 }
@@ -85,6 +95,7 @@ export function cliPlans(drivers: readonly AnyProviderDriver[], platform: NodeJS
       driverKind: driver.driverKind, name: NAMES[driver.driverKind] ?? driver.metadata.displayName, cli, npm,
       ...(formerNpm?.length ? { formerNpm } : {}),
       ...(SELF_UPDATE[driver.driverKind] ? { selfUpdate: SELF_UPDATE[driver.driverKind] } : {}),
+      ...(PROGRAM_UPDATE[driver.driverKind] ? { programUpdate: PROGRAM_UPDATE[driver.driverKind] } : {}),
       ...(installer ? { installer } : {}),
     }];
   });
@@ -139,7 +150,7 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   const root = slash(facts.appRoot).replace(/\/+$/, "");
   if (path === root || path.startsWith(`${root}/`) || slash(found).startsWith(`${root}/`)) return { kind: "app" };
   const pkg = cliPackageOf(plan, real);
-  const npmCommand = `npm install -g ${pkg}@latest`;
+  const npmCommand = npmUpdateCommand(pkg, facts);
   const owner = packageOwner(pkg, found, real, facts);
   if (plan.selfUpdate && (owner || !custom)) {
     const shown = custom ? quoted(found) : plan.cli;
@@ -152,9 +163,16 @@ export function cliInstallOf(plan: CliPlan, found: string, real: string, custom:
   if (/\/\.bun\/install\/global\//.test(path)) return { kind: "manual", command: `bun add -g ${pkg}@latest` };
   if (/\/yarn\/global\//.test(path)) return { kind: "manual", command: `yarn global add ${pkg}@latest` };
   if (plan.selfUpdate) return { kind: "manual", command: `${quoted(found)} ${plan.selfUpdate.join(" ")}` };
+  if (plan.programUpdate && !path.includes("/node_modules/")) {
+    const command = `${custom ? quoted(found) : plan.cli} ${plan.programUpdate.join(" ")}`;
+    return custom ? { kind: "manual", command } : { kind: "self", program: found, args: plan.programUpdate, command };
+  }
   if (new RegExp(`/node_modules/${escape(pkg)}/`).test(path)) return { kind: "manual", command: npmCommand };
   return { kind: "manual", command: plan.installer && !plan.installer.startsWith("npm ") ? plan.installer : npmCommand };
 }
+
+// PowerShell runs npm.ps1 for a bare `npm`, and Windows' default execution policy blocks every .ps1.
+const npmUpdateCommand = (pkg: string, facts: InstallFacts): string => `${facts.platform === "win32" ? "npm.cmd" : "npm"} install -g ${pkg}@latest`;
 
 /** Homebrew or npm's global folder, when the path shows one of them installed this copy and this user may change it.
  * Homebrew comes first: a formula such as gemini-cli keeps an npm tree inside its keg (Cellar/<formula>/<version>/libexec/
@@ -181,7 +199,7 @@ function packageOwner(pkg: string, found: string, real: string, facts: InstallFa
   const bin = win ? prefix : [prefix, "bin"].join(sep);
   if (!facts.writable(modules) || !facts.writable(bin)) return null;
   const own = win ? [prefix, "npm.cmd"].join(sep) : [prefix, "bin", "npm"].join(sep);
-  return { kind: "npm", program: facts.exists(own) ? own : "npm", prefix, pkg, command: `npm install -g ${pkg}@latest` };
+  return { kind: "npm", program: facts.exists(own) ? own : "npm", prefix, pkg, command: npmUpdateCommand(pkg, facts) };
 }
 
 export const MAX_REGISTRY_BODY_BYTES = 1024 * 1024;
@@ -267,6 +285,7 @@ export interface CliUpdatesOptions {
   lock?: UpdateLock;
   sleep?(ms: number): Promise<void>;
   now?(): number;
+  disabled?(): ReadonlySet<string>;
 }
 
 export interface UpdateLock {
@@ -352,8 +371,10 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
   const installed = new Map<string, string>();
 
   const groups = (): Group[] => {
+    const off = options.disabled?.();
     const byKey = new Map<string, Group>();
     for (const instance of options.instances()) {
+      if (off?.has(instance.driverKind)) continue;
       const plan = plans.get(instance.driverKind);
       const current = cliVersionOf(instance.version);
       if (!plan || !instance.cli || !current) continue;
@@ -437,7 +458,7 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
     return false;
   };
 
-  const update = async (group: Group, latest: string): Promise<Omit<Job, "done" | "latest" | "group">> => {
+  const update = async (group: Group, latest: string, cancelled: () => Omit<Job, "done" | "latest" | "group"> | null): Promise<Omit<Job, "done" | "latest" | "group">> => {
     const install = group.install;
     const step = install.kind === "self" ? { program: install.program, args: [...install.args], timeout: SELF_UPDATE_TIMEOUT_MS }
       : install.kind === "npm" ? { program: install.program, args: ["install", "-g", "--prefix", install.prefix, `${install.pkg}@latest`], timeout: PACKAGE_UPDATE_TIMEOUT_MS }
@@ -446,8 +467,11 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
     if (!step) return { state: "failed", reason: "Nothing to run here." };
     await stop(group.instanceIds).catch(() => {});
     for (let waited = 0; waited < PROCESS_EXIT_WAIT_MS && runsFrom(group); waited += WAIT_EVERY_MS) await sleep(WAIT_EVERY_MS);
+    const before = cancelled();
+    if (before) return before;
     const result = await run(step.program, step.args, step.timeout, "env" in step ? step.env : undefined);
     if (!result.ok) return { state: "failed", reason: lastLine(result.output) || `${basename(step.program)} did not finish.` };
+    if (cancelled()) return { state: "failed", reason: `${engineDriverDisplayName(group.plan.driverKind)} was disabled during the update, so its new version was not checked.` };
     const version = cliVersionOf((await run(group.found, ["--version"], VERSION_TIMEOUT_MS)).output);
     if (version && (version === latest || isNewerVersion(version, group.current))) {
       installed.set(group.key, version);
@@ -462,9 +486,13 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
       const found = groups();
       await Promise.all([...new Set(found.map((group) => group.feed))].map((pkg) => ask(pkg, fresh)));
       // An update's row stays while its AI's status is read again after it.
+      const off = options.disabled?.();
       const keys = new Set(found.map((group) => group.key));
-      const ended = [...jobs.keys()].filter((key) => !keys.has(key)).flatMap((key) => liveJob(key)?.group ?? []);
-      return [...found, ...ended].flatMap((group) => rowOf(group) ?? []);
+      const ended = [...jobs.keys()].filter((key) => !keys.has(key)).flatMap((key) => {
+        const group = liveJob(key)?.group;
+        return group && !off?.has(group.plan.driverKind) ? [group] : [];
+      });
+      return [...found.filter((group) => !off?.has(group.plan.driverKind)), ...ended].flatMap((group) => rowOf(group) ?? []);
     },
     async start(key) {
       const group = groups().find((one) => one.key === key);
@@ -474,12 +502,19 @@ export function createCliUpdates(options: CliUpdatesOptions): CliUpdates {
       if (row.state === "waiting" || row.state === "updating") return row;
       const job: Job = { group, state: "waiting", latest: row.latest, done: Promise.resolve() };
       jobs.set(key, job);
+      const cancelled = () => options.disabled?.().has(group.plan.driverKind)
+        ? { state: "failed" as const, reason: `${engineDriverDisplayName(group.plan.driverKind)} is disabled, so it was not updated.` }
+        : null;
       job.done = lock.run(async () => {
+        const queued = cancelled();
+        if (queued) return queued;
         const open = await whenFree(job);
         try {
+          const freed = cancelled();
+          if (freed) return freed;
           job.state = "updating";
           delete job.waitingFor;
-          return await update(group, row.latest);
+          return await update(group, row.latest, cancelled);
         } finally {
           open();
         }
@@ -546,15 +581,17 @@ export function cliUpdatesFor(deps: {
     get(instanceId: string): Pick<ProviderInstance, "adapter"> | null;
   };
   busy: BusyProviderDeps;
+  disabled?(): ReadonlySet<string>;
   updated(): void;
 }): CliUpdates {
   return createCliUpdates({
     plans: cliPlans(deps.drivers),
     instances: () => deps.registry.instances().map(({ instanceId, driverKind }) => {
       const snapshot = deps.registry.lastSnapshot(instanceId);
-      return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.state === "available" ? snapshot.version ?? null : null };
+      return { instanceId, driverKind, cli: deps.registry.cliTarget(instanceId)?.cli ?? null, version: snapshot?.version ?? null };
     }),
     ...(sealedFixture() ? { latest: async () => null } : {}),
+    disabled: deps.disabled ?? currentDisabledEngines,
     busy: (instanceIds) => busyProviderSelections(deps.busy).find(({ selection }) => instanceIds.includes(selection.instanceId))?.botName ?? null,
     stop: async (instanceIds) => { await Promise.allSettled(instanceIds.map((id) => deps.registry.get(id)?.adapter.stopAll())); },
     updated: deps.updated,

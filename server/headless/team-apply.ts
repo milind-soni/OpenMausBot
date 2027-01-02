@@ -16,6 +16,8 @@ import type { VerbContext, VerbOutcome } from "./context.ts";
 import { applyEngine, ENGINE_KINDS, readSecret } from "./engine.ts";
 import { everyTool, loadTeamFile, type DesiredBot, type TeamFile } from "./team-file.ts";
 import { exportRoutines, reconcileRoutines, routinePatch } from "./team-routines.ts";
+import { changed, view } from "./view.ts";
+import { planLines, type PlanKind, type PlanStep } from "./views.ts";
 
 export { routinePatch };
 
@@ -30,11 +32,15 @@ export interface ApplyOptions {
   rotateSecrets: boolean;
   waitIdleMs: number;
   env: NodeJS.ProcessEnv;
-  progress?(event: Rec): void;
+  progress?(event: Rec, words?: string): void;
+  /** What a person who waits is shown meanwhile. */
+  working?(words: string): void;
 }
 
 export interface Tally {
   lines: string[];
+  /** What each of `lines` is. */
+  kinds: PlanKind[];
   created: number;
   changed: number;
   unchanged: number;
@@ -45,6 +51,7 @@ export interface Tally {
 const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item) => b.includes(item));
 const canonicalScope = (scope: Rec | null | undefined) => everyTool(scope) ? "every tool"
   : JSON.stringify(Object.fromEntries(["allow", "deny"].filter((field) => Array.isArray(scope![field])).map((field) => [field, [...new Set(scope![field] as string[])].sort()])));
+const canonicalStarters = (cards: Rec[] | undefined | null) => JSON.stringify((cards ?? []).map((card) => [card.title, card.hint ?? "", card.start]));
 
 const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
 
@@ -63,6 +70,10 @@ export function botPatch(desired: DesiredBot, echo: Rec, team: string | undefine
   if (desired.soul !== undefined && (echo.soul ?? "").trimEnd() !== desired.soul.trimEnd()) {
     patch.soul = desired.soul.trimEnd();
     changes.push(echo.soul ? `soul ${lines(changedLines(echo.soul ?? "", desired.soul))} changed` : `soul set (${lines(desired.soul.trimEnd().split("\n").length)})`);
+  }
+  if (desired.starters !== undefined && canonicalStarters(echo.starters) !== canonicalStarters(desired.starters)) {
+    patch.starters = desired.starters;
+    changes.push(desired.starters.length ? `starters set (${desired.starters.length} card${desired.starters.length === 1 ? "" : "s"})` : "starters cleared");
   }
   if (desired.model || desired.effort) {
     const current: Rec = echo.modelSelection ?? {};
@@ -114,9 +125,12 @@ const describeNew = (bot: DesiredBot) => [
 ].filter(Boolean).join(" · ");
 
 export async function reconcile(client: HeadlessClient, file: TeamFile, options: ApplyOptions): Promise<Tally> {
-  const tally: Tally = { lines: [], created: 0, changed: 0, unchanged: 0, deleted: 0, writes: 0 };
-  const note = (line: string, kind: "created" | "changed" | "unchanged" | "deleted" | "kept") => {
-    if (kind !== "unchanged") tally.lines.push(line);
+  const tally: Tally = { lines: [], kinds: [], created: 0, changed: 0, unchanged: 0, deleted: 0, writes: 0 };
+  const note = (line: string, kind: PlanKind | "unchanged") => {
+    if (kind !== "unchanged") {
+      tally.lines.push(line);
+      tally.kinds.push(kind);
+    }
     if (kind !== "kept") tally[kind] += 1;
   };
   const write = async (path: string, init: RequestInit): Promise<any> => { tally.writes += 1; return client.json(path, init); };
@@ -243,7 +257,11 @@ export async function reconcile(client: HeadlessClient, file: TeamFile, options:
     if (!changes.length) { note("", "unchanged"); continue; }
     note(`bot "${desired.name}": update ${changes.join("; ")}`, "changed");
     if (!options.apply) continue;
-    if (existing.busy) await waitIdle(client, existing, options.waitIdleMs);
+    if (existing.busy) {
+      options.working?.(`Waiting for ${existing.name} to finish its work…`);
+      await waitIdle(client, existing, options.waitIdleMs);
+      options.working?.("Making the changes…");
+    }
     await write(`/api/bots/${enc(existing.id)}`, { method: "PATCH", body: JSON.stringify(patch) });
   }
   if (options.apply) current = await fleet();
@@ -378,6 +396,7 @@ async function waitIdle(client: HeadlessClient, bot: Rec, waitMs: number): Promi
 }
 
 const summary = (tally: Tally) => `${tally.created} to create, ${tally.changed} to change, ${tally.unchanged} unchanged, ${tally.deleted} to delete`;
+const stepsOf = (plan: Tally): PlanStep[] => plan.lines.map((line, at) => ({ line, kind: plan.kinds[at]! }));
 
 export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
   const path = ctx.positionals[0];
@@ -387,10 +406,11 @@ export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
   if (check && dryRun) throw usageError("choose one of --dry-run and --check");
   const file = loadTeamFile(path);
   const options = {
-    prune: ctx.flags.prune === true, rotateSecrets: ctx.flags["rotate-secrets"] === true, env: ctx.env, progress: (event: Rec) => ctx.output.progress(event),
+    prune: ctx.flags.prune === true, rotateSecrets: ctx.flags["rotate-secrets"] === true, env: ctx.env, progress: (event: Rec, words?: string) => ctx.output.progress(event, words),
+    working: (words: string) => ctx.output.working(words),
     waitIdleMs: flag(ctx.flags, "wait-idle") ? parseDuration(flag(ctx.flags, "wait-idle")!, "--wait-idle", { min: 0 }) : 120_000,
   };
-  for (const warning of file.warnings) ctx.output.progress({ event: "warning", warning });
+  for (const warning of file.warnings) ctx.output.notice({ event: "warning", warning }, `warning: ${warning}`);
   const client = await ctx.client();
   const plan = await reconcile(client, file, { ...options, apply: false });
   const changes = plan.created + plan.changed + plan.deleted;
@@ -399,9 +419,11 @@ export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
     return {
       result: { ok: !check || !changes, file: file.path, plan: plan.lines, ...countsOf(plan), applied: false, writes: 0, warnings: file.warnings },
       exitCode: check && changes ? EXIT.changes : EXIT.done, human: planText,
+      view: view({ steps: stepsOf(plan), ...(changes ? { ahead: countsOf(plan), next: `openmausbot team apply ${JSON.stringify(path)} makes these changes` } : {}) }, planLines),
     };
   }
   let applied: Tally | undefined;
+  ctx.output.working("Making the changes…");
   try {
     applied = await reconcile(client, file, { ...options, apply: true });
   } catch (error) {
@@ -412,6 +434,7 @@ export async function teamApplyVerb(ctx: VerbContext): Promise<VerbOutcome> {
     result: { ok: true, file: file.path, plan: plan.lines, ...countsOf(plan), applied: true, writes: applied.writes, warnings: file.warnings },
     exitCode: EXIT.done,
     human: [...planText, `Applied: ${applied.created} created, ${applied.changed} changed, ${applied.deleted} deleted.`],
+    view: view({ steps: stepsOf(plan), done: countsOf(applied) }, planLines),
   };
 }
 
@@ -468,6 +491,13 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
       ...(bot.description ? { description: clean(bot.description, `bot "${bot.name}" description`) } : {}) };
     if (bot.chiefOfStaff) Object.assign(entry, { chief: true, ...(bot.managedSections?.length ? { manages: bot.managedSections } : {}) });
     if (bot.soul?.trim()) entry.soul = clean(bot.soul, `bot "${bot.name}" soul`);
+    if (Array.isArray(bot.starters) && bot.starters.length) {
+      entry.starters = bot.starters.map((card: Rec, index: number) => ({
+        title: clean(String(card.title), `bot "${bot.name}" card ${index + 1} title`),
+        ...(card.hint ? { hint: clean(String(card.hint), `bot "${bot.name}" card ${index + 1} hint`) } : {}),
+        start: clean(String(card.start), `bot "${bot.name}" card ${index + 1} start`),
+      }));
+    }
     if (bot.modelSelection?.instanceId) {
       entry.model = `${bot.modelSelection.instanceId}/${bot.modelSelection.model}`;
       if (bot.modelSelection.effort) entry.effort = bot.modelSelection.effort;
@@ -533,5 +563,11 @@ export async function teamExportVerb(ctx: VerbContext): Promise<VerbOutcome> {
       ...(Object.keys(engines).length ? ["Engine keys are placeholders (SET_ME): set them before applying it elsewhere."] : []),
       ...(redacted.length ? [`A secret was taken out of: ${redacted.join(", ")} (apply leaves those as they are).`] : []),
       ...skipped.map((line) => `not exported: ${line}`)],
+    view: changed(`Saved the workspace to ${out}`, [
+      [[teamEntries.length, "team"], [botEntries.length, "bot"], [roomEntries.length, "room"], [skills, "skill"], [routineEntries.length, "routine"]].filter(([count]) => count)
+        .map(([count, what]) => `${count} ${what}${count === 1 ? "" : "s"}`).join(", "),
+      ...(Object.keys(engines).length ? ["The AI keys are placeholders (SET_ME): fill them in before you apply it elsewhere"] : []),
+      ...(redacted.length ? [`Left out a secret in ${redacted.join(", ")}`] : []),
+      ...skipped.map((line) => `Not exported: ${line}`)]),
   };
 }

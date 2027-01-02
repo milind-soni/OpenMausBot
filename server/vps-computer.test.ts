@@ -2,10 +2,6 @@ import { ComputerIdleTimer } from "./computer-idle.ts";
 import { loopbackHttpAnswers } from "./vps-loopback.ts";
 import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { createServer, type Server } from "node:net";
 
@@ -67,6 +63,7 @@ import {
 } from "./vps-computer.ts";
 import { vpsSshTunnelArgs } from "./vps-viewer.ts";
 import { desktopCheckArgs } from "./vps-desktop-check.ts";
+import { previewArgs } from "./vps-preview.ts";
 
 const BOT_ID = "bot-1234-abcd";
 const CONFIG: AppConfig = { vps: { sshAlias: "production-vps" } };
@@ -78,11 +75,7 @@ const screenshot = Buffer.concat([
   Buffer.from("IEND", "ascii"),
 ]);
 const checksDesktop = (args: string[]) => args.at(-1) === desktopCheckArgs(CONTAINER_ID).at(-1);
-const hasPillow = (() => {
-  if (process.platform === "win32") return false;
-  try { execFileSync("python3", ["-I", "-c", "from PIL import Image"], { stdio: "ignore" }); return true; }
-  catch { return false; }
-})();
+const takesPreview = (args: string[]) => args.at(-1) === previewArgs(CONTAINER_ID).at(-1);
 
 function fixture({
   image = true,
@@ -237,8 +230,8 @@ function fixture({
       };
     }
     if (command === "exec") {
-      if (screenshotCaptureFails && args.includes("--screenshot-out-file")) throw new Error("capture failed");
-      if (args.includes("openmausbot-preview")) return { stdout: screenshotValid ? screenshot.toString("base64") : "not-an-image", stderr: "" };
+      if (screenshotCaptureFails && takesPreview(args)) throw new Error("capture failed");
+      if (takesPreview(args)) return { stdout: screenshotValid ? screenshot.toString("base64") : "not-an-image", stderr: "" };
       if (args.includes("tail")) {
         return { stdout: "X display :1 did not become ready within 45 seconds\n", stderr: "" };
       }
@@ -359,8 +352,7 @@ describe("VPS computer", () => {
     expect(probes.every(({ args }) => !args.includes(fake.name))).toBe(true);
     expect(probes.every(({ args }) => args.includes(`DISPLAY=${DISPLAY}`))).toBe(true);
     expect(probes.every(({ args }) => args.includes("CUA_DRIVER_RS_TELEMETRY_ENABLED=false") && args.includes("CUA_DRIVER_RS_UPDATE_CHECK=false"))).toBe(true);
-    expect(fake.calls.some(({ args }) => args.includes("openmausbot-preview"))).toBe(false);
-    expect(fake.calls.some(({ args }) => args.includes("--screenshot-out-file"))).toBe(false);
+    expect(fake.calls.some(({ args }) => takesPreview(args))).toBe(false);
   });
 
   it.each([
@@ -636,7 +628,7 @@ describe("VPS computer", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const fake = fixture();
     const runner: VpsCommandRunner = async (args, options) => {
-      if (args.includes("--screenshot-out-file")) await gate;
+      if (takesPreview(args)) await gate;
       return fake.runner(args, options);
     };
     const preview = vpsComputerScreenshot(CONFIG, BOT_ID, runner);
@@ -735,80 +727,23 @@ describe("VPS computer", () => {
     const frame = await vpsComputerScreenshot(CONFIG, BOT_ID, fake.runner);
     expect(frame).toEqual({ png: screenshot.toString("base64"), format: "png" });
     expect(fake.calls.some(({ args }) => checksDesktop(args))).toBe(true);
-    const transfer = fake.calls.find(({ args }) => args.includes("openmausbot-preview"))!.args;
-    expect(transfer.slice(2)).toEqual([
-      "exec", "-u", "cua", "-e", "HOME=/home/cua", CONTAINER_ID,
-      "sh", "-c", expect.stringContaining('quality=70'), "openmausbot-preview", "/tmp/openmausbot-vps-preview.png",
-    ]);
-    expect(transfer[transfer.indexOf("-c") + 1]).toContain("image.thumbnail((1280, 1280))");
-    expect(fake.calls.some(({ args }) => args.includes("rm") && args.includes("-f"))).toBe(true);
+    const previews = fake.calls.filter(({ args }) => args[2] === "exec" && !checksDesktop(args));
+    expect(previews.map(({ args }) => args.slice(2))).toEqual([previewArgs(CONTAINER_ID)]);
 
     await expect(vpsComputerScreenshot(CONFIG, BOT_ID, fixture({ screenshotValid: false }).runner)).rejects.toThrow(/incomplete/);
 
     const failedCapture = fixture({ screenshotCaptureFails: true });
     await expect(vpsComputerScreenshot(CONFIG, BOT_ID, failedCapture.runner)).rejects.toThrow(/capture failed/);
-    expect(failedCapture.calls.some(({ args }) => args.includes("rm") && args.includes("-f"))).toBe(true);
   });
 
-  it.skipIf(!hasPillow)("transfers real JPEG previews at quality 70, within 1280px without upscaling", async () => {
-    const fake = fixture();
-    await vpsComputerScreenshot(CONFIG, BOT_ID, fake.runner);
-    const transfer = fake.calls.find(({ args }) => args.includes("openmausbot-preview"))!.args;
-    // The exact in-container script with only the local Pillow interpreter and a disposable image swapped in; no Docker or SSH.
-    const script = transfer[transfer.indexOf("-c") + 1].replace("/opt/venv/bin/python", "python3");
-    const scratch = mkdtempSync(join(tmpdir(), "omb-vps-preview-image-"));
-    try {
-      for (const [width, height, expected] of [[2560, 1600, [1280, 800]], [1600, 2560, [800, 1280]], [320, 200, [320, 200]]] as const) {
-        const original = execFileSync("python3", ["-I", "-c", `from PIL import Image; import sys; Image.effect_noise((${width}, ${height}), 64).convert("RGBA").save(sys.stdout.buffer, format="PNG")`], { maxBuffer: 32 * 1024 * 1024 });
-        const path = join(scratch, "preview.png");
-        writeFileSync(path, original);
-        const encoded = execFileSync("sh", ["-c", script, "openmausbot-preview", path], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-        const jpeg = Buffer.from(encoded, "base64");
-        const decoded = execFileSync("python3", ["-I", "-c", [
-          "from PIL import Image",
-          "import io, json, sys",
-          "image = Image.open(io.BytesIO(sys.stdin.buffer.read()))",
-          "image.load()",
-          "reference = io.BytesIO()",
-          "Image.new('RGB', (1, 1)).save(reference, format='JPEG', quality=70)",
-          "print(json.dumps(dict(format=image.format, size=image.size, mode=image.mode, quality70=image.quantization == Image.open(reference).quantization)))",
-        ].join("\n")], { input: jpeg, encoding: "utf8" });
-        expect(JSON.parse(decoded)).toEqual({ format: "JPEG", size: expected, mode: "RGB", quality70: true });
-        expect(jpeg.length).toBeLessThan(original.length / 2);
-        expect(readFileSync(path).equals(original)).toBe(true);
-        const frame = await vpsComputerScreenshot(CONFIG, BOT_ID, async (args, options) => args.includes("openmausbot-preview")
-          ? { stdout: encoded, stderr: "" }
-          : fake.runner(args, options));
-        expect(frame).toEqual({ png: encoded, format: "jpeg" });
-      }
-    } finally { rmSync(scratch, { recursive: true, force: true }); }
-  });
-
-  it.skipIf(process.platform === "win32")("falls back to the original PNG when conversion is unavailable or fails", async () => {
-    const fake = fixture();
-    await vpsComputerScreenshot(CONFIG, BOT_ID, fake.runner);
-    const transfer = fake.calls.find(({ args }) => args.includes("openmausbot-preview"))!.args;
-    const originalScript = transfer[transfer.indexOf("-c") + 1];
-    const scratch = mkdtempSync(join(tmpdir(), "omb-vps-preview-fallback-"));
-    try {
-      const path = join(scratch, "preview.png");
-      writeFileSync(path, screenshot);
-      for (const interpreter of [join(scratch, "missing-python"), "false"]) {
-        const script = originalScript.replace("/opt/venv/bin/python", interpreter);
-        const encoded = execFileSync("sh", ["-c", script, "openmausbot-preview", path], { encoding: "utf8" });
-        expect(encoded).toBe(screenshot.toString("base64"));
-      }
-    } finally { rmSync(scratch, { recursive: true, force: true }); }
-  });
-
-  it("shares overlapping captures of the same target through cleanup", async () => {
+  it("shares overlapping captures of the same target", async () => {
     const fake = fixture();
     let release!: () => void;
     let entered!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const capturing = new Promise<void>((resolve) => { entered = resolve; });
     const runner: VpsCommandRunner = async (args, options) => {
-      if (args.includes("--screenshot-out-file")) { entered(); await gate; }
+      if (takesPreview(args)) { entered(); await gate; }
       return fake.runner(args, options);
     };
     const first = vpsComputerScreenshot(CONFIG, BOT_ID, runner);
@@ -818,9 +753,7 @@ describe("VPS computer", () => {
     release();
     const frames = await Promise.all([first, second]);
     expect(frames[0]).toEqual(frames[1]);
-    expect(fake.calls.filter(({ args }) => args.includes("--screenshot-out-file"))).toHaveLength(1);
-    expect(fake.calls.filter(({ args }) => args.includes("openmausbot-preview"))).toHaveLength(1);
-    expect(fake.calls.filter(({ args }) => args.includes("rm"))).toHaveLength(1);
+    expect(fake.calls.filter(({ args }) => takesPreview(args))).toHaveLength(1);
     expect(vpsLifecycleBusy()).toBe(false);
   });
 
@@ -832,7 +765,7 @@ describe("VPS computer", () => {
     const gate = new Promise<void>((resolve) => { release = resolve; });
     const capturing = new Promise<void>((resolve) => { entered = resolve; });
     const runner: VpsCommandRunner = async (args, options) => {
-      if (args[1] === "ssh://first-preview-vps" && args.includes("--screenshot-out-file")) { entered(); await gate; }
+      if (args[1] === "ssh://first-preview-vps" && takesPreview(args)) { entered(); await gate; }
       return fake.runner(args, options);
     };
     const first = vpsComputerScreenshot(cfg, BOT_ID, runner);
@@ -842,12 +775,11 @@ describe("VPS computer", () => {
     release();
     await first;
     for (const alias of ["first-preview-vps", "second-preview-vps"]) {
-      expect(fake.calls.filter(({ args }) => args[1] === `ssh://${alias}` && args.includes("--screenshot-out-file"))).toHaveLength(1);
-      expect(fake.calls.filter(({ args }) => args[1] === `ssh://${alias}` && args.includes("openmausbot-preview"))).toHaveLength(1);
+      expect(fake.calls.filter(({ args }) => args[1] === `ssh://${alias}` && takesPreview(args))).toHaveLength(1);
     }
   });
 
-  it("bounds the complete slow preview, holds its lock through timed-out cleanup, and recovers", async () => {
+  it("bounds the complete slow preview, holds its lock until the timed-out capture has ended, and recovers", async () => {
     vi.useFakeTimers();
     try {
       const fake = fixture();
@@ -855,21 +787,20 @@ describe("VPS computer", () => {
       const runner: VpsCommandRunner = async (args, options) => {
         const timeoutMs = options?.timeoutMs ?? 120_000;
         calls.push({ args, timeoutMs });
-        if (args.includes("openmausbot-preview") || args.includes("rm")) {
+        if (takesPreview(args)) {
           // Like defaultRunner: time out, terminate, then wait its 6s kill grace before settling.
           await new Promise((resolve) => setTimeout(resolve, timeoutMs + 6_000));
           throw new Error("Docker-over-SSH command timed out");
         }
-        await new Promise((resolve) => setTimeout(resolve, args.includes("--screenshot-out-file") ? 4_000 : checksDesktop(args) ? 10_000 : 2_000));
+        await new Promise((resolve) => setTimeout(resolve, checksDesktop(args) ? 10_000 : 2_000));
         return fake.runner(args, options);
       };
       const start = Date.now();
       let settled = false;
       const first = vpsComputerScreenshot(CONFIG, BOT_ID, runner).finally(() => { settled = true; });
       const rejected = expect(first).rejects.toMatchObject({ status: 504 });
-      await vi.advanceTimersByTimeAsync(35_000);
-      expect(calls.find(({ args }) => args.includes("openmausbot-preview"))?.timeoutMs).toBe(13_000);
-      expect(calls.find(({ args }) => args.includes("rm"))?.timeoutMs).toBe(4_000);
+      await vi.advanceTimersByTimeAsync(25_000);
+      expect(calls.find(({ args }) => takesPreview(args))?.timeoutMs).toBe(17_000);
       expect(vpsLifecycleBusy()).toBe(true);
       expect(settled).toBe(false);
       const joined = expect(vpsComputerScreenshot(CONFIG, BOT_ID, runner)).rejects.toMatchObject({ status: 504 });
@@ -877,8 +808,8 @@ describe("VPS computer", () => {
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       await Promise.all([rejected, joined]);
-      expect(Date.now() - start).toBe(45_000);
-      expect(calls.filter(({ args }) => args.includes("--screenshot-out-file"))).toHaveLength(1);
+      expect(Date.now() - start).toBe(35_000);
+      expect(calls.filter(({ args }) => takesPreview(args))).toHaveLength(1);
       expect(vpsLifecycleBusy()).toBe(false);
       await expect(vpsComputerScreenshot(CONFIG, BOT_ID, fixture().runner)).resolves.toMatchObject({ format: "png" });
     } finally { vi.useRealTimers(); }
@@ -903,7 +834,7 @@ describe("VPS computer", () => {
         });
         queueMicrotask(() => {
           void (async () => {
-            if (args.includes("--screenshot-out-file") && ++captures === 1) { entered(); await gate; }
+            if (takesPreview(args) && ++captures === 1) { entered(); await gate; }
             const output = await fake.runner(args);
             child.stdout.end(output.stdout);
             child.stderr.end(output.stderr);

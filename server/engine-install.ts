@@ -7,6 +7,7 @@ import type { EngineInstall, StandaloneRelease } from "./contracts.ts";
 import { DATA_DIR, stripWorkspaceCredentialEnv } from "./config.ts";
 import { npmEnginesPrefix } from "./engine-roots.ts";
 import { registerStandaloneBinDirs, standaloneAssetFor, standaloneRunEnv } from "./engine-standalone.ts";
+import { INSTALLED_COPY_ENV } from "./engine-versions.ts";
 import { STANDALONE_RELEASES } from "./standalone-releases.ts";
 import { augmentedPath, findCliCandidates, registerPathDir, resetPathCache } from "./env-path.ts";
 import { botBox } from "./bot-box/box.ts";
@@ -109,6 +110,8 @@ interface InstallOptions {
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   path?: string;
+  /** The engine was disabled: no further command starts. */
+  stopped?: () => boolean;
 }
 
 const running = new Map<string, Promise<void>>();
@@ -149,6 +152,7 @@ export function npmEnvironment(base: NodeJS.ProcessEnv = process.env, path: stri
     npm_config_update_notifier: "false",
     npm_config_fund: "false",
     npm_config_audit: "false",
+    ...INSTALLED_COPY_ENV,
   };
   // Workspace credentials (xai/box/voice keys) are not npm's to see.
   stripWorkspaceCredentialEnv(env as Record<string, string | undefined>);
@@ -195,10 +199,14 @@ async function installOnce(pkg: string, options: InstallOptions): Promise<void> 
   if (!installed) {
     throw new Error(`${pkg} installed, but it did not provide a \`${options.cli}\` command. Check the package name in this engine's install descriptor.`);
   }
+  const stopped = () => { if (options.stopped?.()) throw new Error(`${pkg} was disabled during the install, so it was not started.`); };
   // npm exits 0 even after dropping an optional dependency it failed to download, so prove the CLI starts; a second run fetches it.
+  stopped();
   let failure = await probeCli(installed, env);
   if (failure === null) return;
+  stopped();
   await runInstall(pkg, args, env, prefix, timeoutMs);
+  stopped();
   failure = await probeCli(installed, env);
   if (failure === null) return;
   throw new Error(`npm installed ${pkg}, but \`${options.cli}\` does not start: ${failure}\nnpm can leave out a platform package when its download fails, even after a retry. Check this server's network connection, then install again from Settings.`);

@@ -4,7 +4,7 @@ import { ArrowUp, Check, Copy, LoaderCircle } from "lucide-react";
 import { claudeSignInLink, useClaudeSignInWay } from "@/components/ClaudeSignIn";
 import { chatgptPlanLink, deviceSignInProvider, type DeviceSignInStatus } from "@/components/DeviceSignIn";
 import { engineReady } from "@/components/EngineLibrary";
-import { needsSignIn } from "@/components/EngineSetup";
+import { downloadLine, needsSignIn, useInstallStep } from "@/components/EngineSetup";
 import { openExternalLink } from "@/lib/app-links";
 import type { ConnectAiPlace } from "@/lib/analytics-allowlist";
 import { connectAiStep, useConnectAiPlace, useConnectAiSteps } from "@/lib/connect-ai-events";
@@ -26,6 +26,7 @@ const QUIET_PILL = "ui-button ui-button-pill ui-button-lg w-[288px] max-w-full";
 type Slot =
   | { kind: "start" }
   | { kind: "busy" }
+  | { kind: "installing" }
   | { kind: "terminal" }
   | { kind: "waiting"; flowId: string; link: string | null }
   | { kind: "paste"; flowId: string }
@@ -37,8 +38,8 @@ export function pillWay(instance: InstanceInfo | undefined, way: ClaudeSignInWay
   if (instance && needsSignIn(instance) && claudeTerminal(instance, way)) return "sign-in";
   if (!instance || !plainSignIn(instance)) return "dialog";
   if (!needsSignIn(instance)) return "install";
-  // A sign-in that may need its redirect pasted back has no room in the pill.
-  return instance.authentication?.method === "callback-url" ? "dialog" : "sign-in";
+  // A sign-in that may need its redirect pasted back, or a pairing link the pill cannot show, has no room in the pill.
+  return instance.authentication?.method === "callback-url" || instance.authentication?.method === "browser-url" ? "dialog" : "sign-in";
 }
 
 function claudeTerminal(instance: InstanceInfo | undefined, way: ClaudeSignInWay): boolean {
@@ -47,8 +48,8 @@ function claudeTerminal(instance: InstanceInfo | undefined, way: ClaudeSignInWay
 
 /** One AI connected from the first screen's pill: installed (when the app installs it), signed in on the provider's
  * page, and the code pasted or shown in the same place. A finished sign-in refreshes the AIs, where the welcome's test
- * message takes over. `place` names the first-run flow for usage analytics. */
-export function useSignInPill(instance: InstanceInfo | undefined, place: ConnectAiPlace | null = null) {
+ * message takes over (`onSignedIn`). `place` names the first-run flow for usage analytics. */
+export function useSignInPill(instance: InstanceInfo | undefined, place: ConnectAiPlace | null = null, onSignedIn?: (instanceId: string) => void) {
   const { refreshInstances, refreshModels } = useStoreActions();
   const way = useClaudeSignInWay();
   const terminal = claudeTerminal(instance, way);
@@ -60,15 +61,20 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
   const provider = deviceSignInProvider(instance?.driverKind ?? "");
   const base = `/api/instances/${encodeURIComponent(id)}`;
   const live = useRef(true);
-  useEffect(() => () => { live.current = false; }, []);
+  useEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
 
   const done = useCallback(async (counted = true) => {
     if (counted) engineSignedIn(method === "paste-code" ? "claude" : provider,
       method === "browser-pkce" ? "browser" : method === "paste-code" ? "code" : "device_code");
     try { await refreshInstances(); } catch {}
     try { await refreshModels(id); } catch {}
-    if (live.current) setSlot({ kind: "start" });
-  }, [id, provider, method, refreshInstances, refreshModels]);
+    if (!live.current) return;
+    setSlot({ kind: "start" });
+    onSignedIn?.(id);
+  }, [id, provider, method, refreshInstances, refreshModels, onSignedIn]);
 
   const fail = (cause: unknown) => {
     if (!live.current) return;
@@ -76,8 +82,9 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
     setSlot({ kind: "start" });
   };
 
+  const installing = downloadLine(useInstallStep(instance, slot.kind === "installing")) ?? t("engineSetup.serverInstalling");
   const install = async () => {
-    setSlot({ kind: "busy" });
+    setSlot({ kind: instance?.install?.server?.standalone ? "installing" : "busy" });
     setError(null);
     try {
       await api(`${base}/install`, { method: "POST" });
@@ -93,8 +100,13 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
     if (place) connectAiStep("sign_in_started", place, { driverKind: instance?.driverKind ?? "" });
     try {
       if (terminal) {
-        await api(`${base}/auth/terminal`, { method: "POST", body: JSON.stringify({}) });
-        return setSlot({ kind: "terminal" });
+        try {
+          await api(`${base}/auth/terminal`, { method: "POST", body: JSON.stringify({}) });
+          // The CLI already reports the refused login as signed in, so its status can't say when the new one is done.
+          return setSlot({ kind: signedIn ? "start" : "terminal" });
+        } catch (error) {
+          if (!(error instanceof ApiError) || error.status !== 500 || method !== "paste-code") throw error;
+        }
       }
       const { auth }: { auth: DeviceSignInStatus } = await api(`${base}/auth/start`, { method: "POST" });
       if (auth.phase === "succeeded") return void await done();
@@ -179,7 +191,7 @@ export function useSignInPill(instance: InstanceInfo | undefined, place: Connect
     };
   }, [polling, base, done, provider]);
 
-  return { slot, error, install, start, submit, way };
+  return { slot, error, installing, install, start, submit, way };
 }
 
 type PillState = ReturnType<typeof useSignInPill>;
@@ -215,37 +227,41 @@ function PasteSlot({ name, onSubmit }: { name: string; onSubmit: (code: string) 
 /** The first screen's 288×36 slot while an AI is still to connect: its one button, the field for the code a provider
  * shows, or the code to enter on the provider's page. A `quiet` pill is one of the choices under the first, and one
  * that already works (OpenCode's free backup) is used as it is once picked. */
-export function SignInPill({ pill, instance, name = instance?.displayName ?? "", quiet = false, setUp = false, waiting, onDialog, onPick }: {
+export function SignInPill({ pill, instance, name = instance?.displayName ?? "", quiet = false, setUp = false, failed = false, waiting, onDialog, onPick }: {
   pill: PillState;
   instance: InstanceInfo | undefined;
   name?: string;
   quiet?: boolean;
   /** Its command-line app isn't here yet: the pill says Set up, not Install or Connect. */
   setUp?: boolean;
+  /** Its last try failed and the reason is on screen: an install offers to try again. */
+  failed?: boolean;
   /** The test message after a sign-in is under way: the pill waits with it. */
   waiting: boolean;
   onDialog: () => void;
   /** The person picked this AI. */
   onPick?: () => void;
 }) {
-  const { slot, install, start, submit, way } = pill;
+  const { slot, installing, install, start, submit, way } = pill;
   const step = useConnectAiSteps(useConnectAiPlace());
   const look = quiet ? QUIET_PILL : PILL;
-  if (waiting || slot.kind === "busy" || slot.kind === "waiting" || slot.kind === "terminal") {
+  if (waiting || slot.kind === "busy" || slot.kind === "installing" || slot.kind === "waiting" || slot.kind === "terminal") {
     const link = slot.kind === "waiting" ? slot.link : null;
     return (
       <button type="button" data-sign-in="waiting" className={look} aria-disabled={!link}
         onClick={() => link && void openExternalLink(link).catch(() => {})}>
         <LoaderCircle size={14} aria-hidden="true" className="shrink-0 animate-spin" />
-        {slot.kind === "terminal" && !waiting ? t("claudeSignIn.terminal.waiting") : t("onboarding.meet.waiting", { name })}
+        {slot.kind === "terminal" && !waiting ? t("claudeSignIn.terminal.waiting")
+          : slot.kind === "installing" && !waiting ? installing : t("onboarding.meet.waiting", { name })}
       </button>
     );
   }
   if (slot.kind === "paste") return <PasteSlot name={name} onSubmit={(code) => void submit(code)} />;
   if (slot.kind === "code") return <CodeSlot code={slot.code} />;
   const action = instance && engineReady(instance) ? "use" : pillWay(instance, way);
-  const label = setUp && (action === "install" || action === "dialog") ? t("onboarding.meet.setUp", { name })
-    : action === "install" ? t("onboarding.meet.install", { name })
+  const label = action === "use" && instance?.driverKind !== "opencodeGo" ? t("onboarding.meet.continueWith", { name })
+    : setUp && (action === "install" || action === "dialog") ? t("onboarding.meet.setUp", { name })
+    : action === "install" ? failed ? t("common.tryAgain") : t("onboarding.meet.install", { name })
     : action === "sign-in" ? t("onboarding.meet.signIn", { name })
     : instance ? t("onboarding.meet.connectNamed", { name }) : t("onboarding.meet.connectAi");
   return (

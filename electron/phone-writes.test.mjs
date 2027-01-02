@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CREDENTIAL_PATCH } from "./credential-patch.mjs";
-import { isPhoneKeyPatch, isPhoneSettingsPatch, PHONE_KEYS, phoneBotPatchViolation, phoneKeyCredential, phoneWriteLists } from "./phone-writes.mjs";
+import { isPhoneKeyPatch, isPhoneSettingsPatch, isPlainPhoneSettings, PHONE_CONFIG, PHONE_KEYS, phoneBotPatchViolation, phoneKeyCredential, phoneWriteLists } from "./phone-writes.mjs";
 
 import { MAX_THREAD_EVENT_LOG_BYTES, MIN_THREAD_EVENT_LOG_BYTES } from "../server/config.ts";
 import { MAX_ATTACHMENTS_MAX_BYTES, MIN_ATTACHMENTS_MAX_BYTES } from "../server/config-switches.ts";
@@ -38,7 +38,7 @@ describe("the lists a paired phone is sent", () => {
     const sample = {
       "profile.avatarUrl": "/api/attachments/photo.png", "profile.aboutMe": "I work nights.",
       "privacy.offTheGrid": true, "privacy.usageData": false, "privacy.dailyCheckin": true,
-      "features.skillBurger": true, "features.threadTabs": false, "features.teamLayout": true, "features.suggestedReplies": true, "features.skillsLibrary": true, "features.promotions": false, "features.continueAfterLimit": true,
+      "features.skillBurger": true, "features.threadTabs": false, "features.teamLayout": true, "features.suggestedReplies": true, "features.automationCanvas": true, "features.skillsLibrary": true, "features.promotions": false, "features.continueAfterLimit": true,
       "imageGen.primary": { provider: "openai", model: "gpt-image-2" }, "imageGen.fallback": null, "imageGen.provider": null, "imageGen.maxPerTurn": 3, "imageGen.complexity": "low",
       "videoGen.provider": "xai", "videoGen.model": "grok-imagine-video-1.5", "videoGen.maxPerTurn": 4, "videoGen.dailyUsd": 10,
       "profile.name": "Omar", "profile.email": "omar@example.com",
@@ -46,7 +46,7 @@ describe("the lists a paired phone is sent", () => {
       newBotDefaults: { profile: { approvalMode: "ask", computer: "vm" } },
       "rooms.turnTimeoutMinutes": 30, "mcp.callTimeoutMinutes": 10, "threads.maxConcurrentPerBot": 3,
       "cacheKeepWarm.enabled": true, "cacheKeepWarm.windowMinutes": 120, teammateSkills: "ask",
-      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true,
+      "features.skillAuthoring": true, "features.skillReview": false, "features.skillReviewSteps": 12, "features.shareLearnedSkills": "ask", "features.roomMemoryCapture": true, "features.suggestions": "more", "features.appWatch": "on",
       "tts.provider": "gemini", "tts.voice": "Kore", "tts.model": "gemini-2.5-flash-preview-tts", "tts.fishModel": "s1", "tts.playbackRate": 1.25,
       "tts.callPauseMs": 2500, "tts.everyReply": true, "tts.hearWith": "elevenlabs", "tts.hearLanguage": "nl",
       "automaticRecovery.enabled": true, "automaticRecovery.backup": { instanceId: "codex", model: "gpt-5.5" },
@@ -116,7 +116,7 @@ describe("the lists a paired phone is sent", () => {
 
   it("name every bot field the paired-device guard takes", () => {
     const { botFields } = phoneWriteLists(true);
-    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true, voiceNotes: true, voiceNoteEveryReply: false, mayCallPhone: true };
+    const sample = { computer: "vm", cloudBackend: "vps", chiefOfStaff: true, memoryUpkeep: false, memoryLearnAboutMe: true, voiceNotes: true, voiceNoteEveryReply: false, mayCallPhone: true, taskRouting: true, taskRoutingTiers: { free: { instanceId: "claude", model: "claude-haiku-4-5" } } };
     for (const field of botFields) expect(phoneBotPatchViolation({ [field]: sample[field] ?? "x" }), field).toBeNull();
     expect(botFields).toEqual(expect.arrayContaining(["unread", "approvalMode", "mainThreadChoice"]));
     expect(phoneBotPatchViolation({ soul: "x" })).toBe("soul");
@@ -141,6 +141,13 @@ describe("the lists a paired phone is sent", () => {
     expect(isPhoneSettingsPatch({ features: { shareLearnedSkills: "always" } })).toBe(false);
     expect(isPhoneSettingsPatch({ features: { roomMemoryCapture: 1 } })).toBe(false);
     expect(isPhoneSettingsPatch({ features: { autoRecall: false } })).toBe(false);
+  });
+
+  it("takes each suggestions level, and Watch apps for me on or off, and no other value", () => {
+    for (const suggestions of ["off", "fewer", "normal", "more"]) expect(isPhoneSettingsPatch({ features: { suggestions } })).toBe(true);
+    for (const suggestions of ["lots", true, null]) expect(isPhoneSettingsPatch({ features: { suggestions } })).toBe(false);
+    for (const appWatch of ["off", "on"]) expect(isPhoneSettingsPatch({ features: { appWatch } })).toBe(true);
+    for (const appWatch of [true, "always", null]) expect(isPhoneSettingsPatch({ features: { appWatch } })).toBe(false);
   });
 });
 
@@ -167,5 +174,28 @@ describe("AI behaviour from a paired phone", () => {
     expect(phoneKeyCredential({ decider: { customKey: "k" } })).toEqual({ name: "customDeciderKey", value: "k", options: undefined });
     expect(phoneKeyCredential({ decider: { key: "k", enabled: true } })).toBeNull();
     expect(isPhoneSettingsPatch({ decider: { enabled: true }, features: { continueAfterLimit: true } })).toBe(false);
+  });
+});
+
+describe("what a phone may save without an encrypted connection", () => {
+  it("is every listed setting but the ones that hold a key", () => {
+    // A new section belongs here only when a phone can read its value on the same connection anyway.
+    expect(Object.keys(PHONE_CONFIG).filter((section) => !PHONE_CONFIG[section].secret).sort()).toEqual([
+      "attachmentsMaxBytes", "automaticRecovery", "cacheKeepWarm", "computerName", "decider", "everyBotRules", "features", "hindsight", "imageGen",
+      "mcp", "newBotDefaults", "newBots", "privacy", "profile", "rooms", "teammateSkills", "threads", "tts", "videoGen",
+    ]);
+    expect(isPlainPhoneSettings({ features: { threadTabs: true } })).toBe(true);
+    expect(isPlainPhoneSettings({ features: { appWatch: "on" } })).toBe(false);
+    expect(isPlainPhoneSettings({ features: { appWatch: "off", threadTabs: true } })).toBe(false);
+    expect(isPlainPhoneSettings({ opencodeGo: { providerKeys: { A_API_KEY: "a" } } })).toBe(false);
+  });
+
+  it("is never a key, nor a setting with one beside it", () => {
+    for (const path of Object.keys(PHONE_KEYS)) {
+      const [section, field] = path.split(".");
+      expect(isPlainPhoneSettings(nested(path, "k")), path).toBe(false);
+      expect(isPlainPhoneSettings({ features: { threadTabs: true }, ...nested(path, "k") }), path).toBe(false);
+      expect(isPlainPhoneSettings({ [section]: { enabled: true, [field]: "k" } }), path).toBe(false);
+    }
   });
 });

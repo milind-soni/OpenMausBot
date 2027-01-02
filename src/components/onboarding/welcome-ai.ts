@@ -10,9 +10,10 @@ type Answer = { ok?: boolean | null; error?: string; reason?: string } | undefin
 type Known = { state: AiTestState; error?: string; reason?: string };
 
 const keyOf = (instance: InstanceInfo) => `${instance.instanceId}\n${aiSignInKey(instance.snapshot)}`;
+/** The model a bot starts on with this AI. */
+export const aiModel = (instance: InstanceInfo) => instance.models.default.trim() || instance.models.options.find((option) => option.id.trim())?.id;
 /** As the new-bot default sees it: an AI that offers no model yet (OpenCode still listing them) can't run a bot. */
-export const aiRuns = (instance: InstanceInfo) =>
-  engineReady(instance) && Boolean(instance.models.default.trim() || instance.models.options.some((option) => option.id.trim()));
+export const aiRuns = (instance: InstanceInfo) => engineReady(instance) && Boolean(aiModel(instance));
 
 export type WelcomeAiNow = NonNullable<ReturnType<typeof welcomeAi<InstanceInfo>>> & {
   /** The plain reason its test failed, when it gave one (signed out, a used-up limit…). */
@@ -22,6 +23,15 @@ export type WelcomeAiNow = NonNullable<ReturnType<typeof welcomeAi<InstanceInfo>
   /** Check again: one more test message. */
   retry(): void;
 };
+
+/** `instance` as its test message showed it. Claude Code and other CLIs report an expired or revoked login as signed in
+ * until a request is refused, so an AI whose test was refused as signed out reads signed out here and gets its sign-in. */
+export function asTested(instance: InstanceInfo, tested: WelcomeAiNow | null): InstanceInfo {
+  const { state, reason } = tested?.instance.instanceId === instance.instanceId ? tested
+    : { state: instance.aiTest, reason: instance.aiTestReason };
+  return state === "failed" && reason === "signed_out"
+    ? { ...instance, snapshot: { ...instance.snapshot, authenticated: false } } : instance;
+}
 
 /** The AI the welcome stands on (welcomeAi), after one tiny test message through the server's check when this sign-in
  * hasn't had one: the server shares a test already under way, and its result also settles the new-bot default. A check

@@ -52,6 +52,7 @@ import { closeFilePreview, previewHoldsChatSide, useFilePreview } from "@/lib/fi
 import { WorkspaceBackupRecovery } from "@/components/WorkspaceBackupRecovery";
 import { NotificationRail, NotificationsPanel } from "@/components/NotificationsPanel";
 import { useNotificationFeed } from "@/lib/notification-preferences";
+import { shareNotificationChoices } from "@/lib/notify";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { CliLoginCard } from "@/components/CliLoginCard";
 import { ExtensionLoginCard } from "@/components/ExtensionLoginCard";
@@ -69,7 +70,6 @@ import { needsYouVersion, useTeamPeopleLoader } from "@/state/team-people";
 import { newChatBot } from "@/state/new-chat";
 import { useTeamPresence } from "@/state/team-presence";
 import { closeInbox, inboxVersion, useInboxLoader, useInboxPanel, useInboxReady } from "@/state/inbox";
-import { PlacesRail } from "@/components/PlacesRail";
 import { RailFootRelay } from "@/components/RailFoot";
 import { NewLocalFromMenu } from "@/components/PlaceAddSheet";
 import { CloudHowTo } from "@/components/CloudHowTo";
@@ -115,6 +115,7 @@ import { AppPreviewPanel } from "@/components/published-apps/AppPreviewPanel";
 import { FilePreviewPanel } from "@/components/FilePreviewPanel";
 import { refreshPublishedApps } from "@/lib/own-published-apps";
 import { serverFetch } from "@/lib/relay-server";
+import { followUnsentSender } from "@/lib/unsent-sender";
 import { replaceUrl } from "@/lib/replace-url";
 import { api } from "@/state/api";
 
@@ -166,7 +167,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const inboxPanel = useInboxPanel();
   const inboxShown = inboxPanel.open && (shell || inboxReady);
   // A Switch AI pick lands once its stopped turn's chat is idle, wherever the person is by then.
-  useAiSwitchKeeper({ bots, dispatch });
+  useAiSwitchKeeper({ bots, groups, sidePanel: forkPanel, dispatch });
   const showThreads = useShowThreads();
   const { capabilities } = useDesktopCapabilities();
   const captionChrome = useCaptionChrome();
@@ -223,6 +224,7 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
   const leaveFinder = useCallback(() => dismissFinder(true), [dismissFinder]);
   useExternalChatLinks({ hydrated, read: store.state }, dispatch, leaveFinder);
   useDesktopNotificationOpens({ hydrated, read: store.state }, dispatch, leaveFinder);
+  useEffect(() => shareNotificationChoices(), []);
   useNewBotFromOtherPlace(hydrated === true, useCallback(() => dispatch({ type: "newBot" }), [dispatch]));
   usePresence({ hydrated, language: config?.language, read: store.state }, dispatch);
   usePageLanguage(effectiveLanguage(useLanguageChoice(), config?.language), true);
@@ -536,7 +538,6 @@ function Shell({ viewer }: { viewer: WelcomeViewer | null }) {
           className="absolute inset-0 z-30 bg-black/50 md:hidden"
         />
       )}
-      {!calendarFocus && <PlacesRail />}
       <RailFootRelay />
       <NewLocalFromMenu />
       {/* A framed window: the sidebar sits on the frame with the top bar and the rail, one field in one colour, and the
@@ -692,6 +693,7 @@ function Application() {
   useEffect(() => {
     initAnalytics();
   }, []);
+  useEffect(followUnsentSender, []);
   const viewer = useWelcomeViewer();
   return (
     <DesktopCapabilitiesProvider>

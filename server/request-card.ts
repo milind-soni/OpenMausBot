@@ -24,7 +24,7 @@ export function runtimeRequestCardFields(event: RequestOpened, context: RequestC
     options: event.choices?.length ? event.choices : permission ? ["Allow", "Deny"] : [],
     requestId: event.requestId,
     requestType: permission ? "permission" : "question",
-    tool: permission ? event.tool : undefined,
+    tool: permission || event.tool === "mcp" || event.tool?.startsWith("mcp__") ? event.tool : undefined,
     questionRequest: questions
       ? { version: 1, questions, ...(event.origin === "output" ? { origin: "output" as const } : {}), ...(event.declinable ? { declinable: true as const } : {}) }
       : undefined,
@@ -50,7 +50,7 @@ export function liveDenialMessage(
     && !card.accessRequest && !card.skillRequest && !card.skillBatch && !card.questionRequest && !card.routineRequest
     && !card.profileRequest && !card.modelRequest && !card.teamSetupRequest && !card.mcpRequest && !card.waitRequest
     && !card.webhookRequest && !card.appTriggerRequest && !card.appSettingRequest && !card.teamMemoryRequest
-    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.quotaSwitch ? message : undefined;
+    && !card.outboundRequest && !card.outsideWrite && !card.computerAsk && !card.moveAsk && !card.quotaSwitch ? message : undefined;
 }
 
 export interface RequestAnswers {

@@ -19,6 +19,7 @@ export function resolveMentions<T extends { id?: string; name: string; hidden?: 
   text: string,
   peers: readonly T[],
   picked: readonly string[] = [],
+  onMention?: (offset: number, targets: readonly T[]) => void,
 ): ResolvedMentions<T> {
   const candidates = peers
     .filter((peer) => !peer.hidden && peer.name.trim())
@@ -33,7 +34,9 @@ export function resolveMentions<T extends { id?: string; name: string; hidden?: 
     const sharing = candidates.filter((peer) => peer.name.toLowerCase() === hit.name.toLowerCase());
     const chosen = sharing.filter((peer) => peer.id !== undefined && picked.includes(peer.id));
     if (sharing.length > 1 && !chosen.length && !ambiguous.some((group) => group[0] === sharing[0])) ambiguous.push(sharing);
-    for (const peer of sharing.length > 1 && chosen.length ? chosen : sharing) if (!bots.includes(peer)) bots.push(peer);
+    const targets = sharing.length > 1 && chosen.length ? chosen : sharing;
+    onMention?.(at, targets);
+    for (const peer of targets) if (!bots.includes(peer)) bots.push(peer);
   }
   return { bots, ambiguous };
 }

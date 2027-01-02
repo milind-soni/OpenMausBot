@@ -261,8 +261,8 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   ("Stopped: this run ran longer than the 3-hour limit"), and the schedule
   carries on. A run that had already delivered its report keeps it: its row
   says the work was partly done. A routine may set its own limit, 5 minutes to 24 hours: that one
-  counts the time since the run started, less the time its approvals and
-  questions were open. Without one, the default applies to every run, whether
+  counts the time since the run started, less the time its approvals,
+  questions and cards were open. Without one, the default applies to every run, whether
   the schedule, an event or **Run now** started it: 3 hours of work for a
   bot's run, 12 hours for a room goal's run (which stays running across every
   member's turn). A server whose routines run longer may set another default
@@ -302,6 +302,13 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
   nobody's answer, the run stops with "Stopped: nobody answered the approval to
   use …" and the routine-failed notification. A run still waiting when its
   routine's next occurrence is due gives way to that occurrence.
+- A card the bot leaves in the chat (an app to connect, a sign-in, a password)
+  is a wait for you too: the log says "Waiting for your answer in its chat",
+  and the time it waits does not count toward the routine's own limit. A
+  routine with checks or a script, or one an event starts, has no next
+  occurrence to give way to. Once its card has waited 30 minutes and keeps back
+  the next run, its run stops with "Stopped: nobody answered in its chat, and
+  the next run was waiting", and the items it held go back to the next check.
 - An unattended run (scheduled, webhook or Run now) recovers from a passing
   failure by itself, the same on the desktop, a headless server and a Cloud
   home (`server/routine-recovery.ts`):
@@ -320,10 +327,19 @@ use an appropriate event/webhook workflow instead of a fake weekly schedule.
     out" in self-hosting.md), and the owner hears once that the bot is using it.
   - Signed out, out of credit, payment required, a usage limit nothing can carry
     on from, or an engine that needs setting up: no retry. The owner gets one
-    notification per bot and cause saying what to do, and no more until one of
-    that bot's runs completes. A usage limit that says when it resets (Claude
-    Code does) puts the run back for just after the reset, if that is within
-    12 hours.
+    notification per bot and cause saying what to do. While that bot's runs keep
+    failing on it, one more comes about once a day, with how many have failed
+    since; a run that gets through ends it. The bot's Chief hears only of the
+    first. A usage limit that says when it
+    resets (Claude Code does) puts the run back for just after the reset, if
+    that is within 12 hours.
+  - A run that posts in a room or works on a goal is never started again by
+    itself, because its message is already in the conversation. A room's bot with
+    a backup AI of its own answers on that one in the same run; a goal in a
+    bot's own chat does not move to a backup. When only you can fix the cause,
+    you get one notification in the same way. It is the routine's, so the
+    routine's bot decides whether you get it, and it names the bot that was
+    refused. The next scheduled run tries again.
   - The log says what happened ("Retried after the engine stalled ·
     Completed"), and each routine shows "N of M runs OK this week".
 - Existing one-time, daily/weekday and interval schedules are not migrated or

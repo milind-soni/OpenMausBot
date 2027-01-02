@@ -4,13 +4,14 @@ import { cronPresetText, cronText } from "@/lib/cron-text";
 import { clockOptions } from "@/lib/clock-time";
 import { activeLocale, t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
+import { ROUTINE_HANDOFF_WAIT, isCountedSkip, isRoutineProblemRun, runsByRoutine, type Routine, type RoutineRun, type RoutineSchedule, type RoutineScript, type RoutineScriptRun } from "@/lib/routines";
 import type { WebhookAttempt, WebhookTrigger } from "@/lib/webhooks";
 import type { AppTrigger } from "@/lib/app-triggers";
 import { appProblem, appStatusParts, appWhen, skippedToday } from "@/lib/app-automations";
 import { limitResetWhen } from "@/lib/limit-resets";
 import { routineLineText } from "@/lib/activity-text";
-import { partlyDone } from "@/lib/routine-display";
+import { partlyDone, pausedAfterFiringNote, routineSignedOut } from "@/lib/routine-display";
+import { plainPreviewText } from "@/lib/plain-preview";
 import type { OptionCardData } from "@/state/store";
 
 export type AutomationKind = "schedule" | "webhook" | "app";
@@ -36,10 +37,16 @@ export interface Automation {
   checkedAt?: number;
   checkTrouble?: string;
   checkTroubleCode?: string;
+  /** Connected apps it needs that are signed out. */
+  signedOut?: Routine["signedOut"];
+  /** Plain code reads these before any run. */
+  checks?: Routine["checks"];
   /** Its runs read and draft only. */
   readsAndDrafts?: boolean;
   /** Its runs may use the computer the person lends this server. */
   useLentComputer?: true;
+  /** When it paused itself after a scheduled report fired. */
+  pausedAfterFiringAt?: number;
   /** Its newest runs in a row whose cloud desktop did not start, while its scheduled runs are spaced out for it. */
   noStartStreak?: number;
   /** Runs this program on each check before any AI run, and what it did last. */
@@ -52,15 +59,19 @@ const newestFirst = (left: RoutineRun, right: RoutineRun) => runTime(right) - ru
 
 /** With `bots`, an automation whose bot no longer exists is left out: it can never run, so it is never shown. */
 export function automationsFrom(sources: { routines: readonly Routine[]; webhooks: readonly WebhookTrigger[]; appTriggers?: readonly AppTrigger[]; runs: readonly RoutineRun[]; bots?: readonly { id: string }[] }): Automation[] {
-  const runsOf = (id: string) => sources.runs.filter((run) => run.routineId === id).sort(newestFirst);
+  const count = sources.routines.length + sources.webhooks.length + (sources.appTriggers?.length ?? 0);
+  const groups = count > 1 ? runsByRoutine(sources.runs) : null;
+  const runsOf = (id: string) => (groups ? groups.get(id) ?? [] : sources.runs.filter((run) => run.routineId === id)).sort(newestFirst);
   const botIds = sources.bots && new Set(sources.bots.map((bot) => bot.id));
   return [
     ...sources.routines.map((routine): Automation => ({
       kind: "schedule", id: routine.id, name: routine.name, botId: routine.botId, instructions: routine.prompt, enabled: routine.enabled,
       ...(routine.readOnly ? { readOnly: true } : {}), ...(routine.mayChange === false ? { mayChange: false as const } : {}), schedule: routine.schedule, nextRunAt: routine.enabled ? routine.nextRunAt : null, runs: runsOf(routine.id),
       ...(routine.checkedAt !== undefined ? { checkedAt: routine.checkedAt } : {}), ...(routine.checkTrouble ? { checkTrouble: routine.checkTrouble, ...(routine.checkTroubleCode ? { checkTroubleCode: routine.checkTroubleCode } : {}) } : {}),
+      ...(routine.signedOut ? { signedOut: routine.signedOut } : {}), ...(routine.checks ? { checks: routine.checks } : {}),
       ...(routine.access === "read-and-draft" ? { readsAndDrafts: true } : {}), ...(routine.noStartStreak ? { noStartStreak: routine.noStartStreak } : {}),
       ...(routine.useLentComputer ? { useLentComputer: true as const } : {}),
+      ...(routine.pausedAfterFiringAt != null ? { pausedAfterFiringAt: routine.pausedAfterFiringAt } : {}),
       ...(routine.script ? { script: routine.script, ...(routine.scriptRun ? { scriptRun: routine.scriptRun } : {}) } : {}),
     })),
     ...sources.webhooks.map((webhook): Automation => ({
@@ -196,10 +207,12 @@ const keepsCase = (word: string) => /\p{Lu}/u.test(word.slice(1));
 const TECHNICAL_TAIL = /\s+(?:in|from|of|inside)\s+(?:the\s+)?(?:(?:incoming|webhook|trigger|app)\s+)?(?:event(?:'s)?(?:\s+(?:data|payload|body))?|payload|webhook(?:\s+(?:data|body|payload|call))?|trigger(?:\s+(?:data|payload))?)$/i;
 
 export function doesPhrase(instructions: string, english = activeLocale().startsWith("en")): string {
-  let clause = instructions.replace(/^\s*please\s+/i, "").split(/[.:;!?\n]|\s[—–-]\s/)[0]?.trim().replace(TECHNICAL_TAIL, "") ?? "";
+  let clause = instructions.replace(/^\s*please\s+/i, "").split(/[.:;!?]+(?=\s|$)|\n|\s[—–-]\s/)[0]?.trim().replace(TECHNICAL_TAIL, "") ?? "";
   if (!clause) return t("automations.does.default");
   if (english) {
-    clause = clause.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you");
+    // Not inside an address: "my.example.com" stays as it is.
+    clause = clause.replace(/\S+/g, (word) => /[.:@][\p{L}\p{N}]|:\/\//u.test(word) ? word
+      : word.replace(/\bme\b/gi, "you").replace(/\bmy\b/gi, "your").replace(/\bmine\b/gi, "yours").replace(/\bI\b/g, "you"));
     const [first = "", ...rest] = clause.split(/\s+/);
     clause = keepsCase(first) ? clause : /^[A-Za-z]+$/.test(first) && !NOT_A_VERB.has(first.toLowerCase())
       // "Summarize the inbox and post the top three" → "summarizes the inbox and posts the top three".
@@ -257,8 +270,12 @@ export const latestRun = (automation: Pick<Automation, "runs">): RoutineRun | un
 const SIGNED_OUT = /sign(ed)?[ -]?(in|out)\b|log(ged)?[ -]?(in|out)\b|unauthori[sz]ed|\b401\b|not authenticated|authentication (failed|required)|(token|session|credential)s? (has |have )?expired|expired (token|session|credential)|invalid api key|reconnect/i;
 const OUT_OF_CREDIT = /credit|quota|billing|payment|insufficient|out of tokens|usage limit|rate.?limit|\b429\b|limit (reached|exceeded)|plan limit/i;
 const OUT_OF_TIME = /run limit|time limit|timed out|minute limit/i;
+/** What the server says of a run whose checks could not read an app that is signed out. */
+const UNREAD_APP = /^Couldn't read (.+?)\. .*in Connected apps\b/;
 
 function ownerFix(run: RoutineRun): { reason: string; fix: AutomationFix } | null {
+  const unread = UNREAD_APP.exec(run.error ?? "")?.[1];
+  if (unread) return { reason: t("automations.reason.reconnect", { app: unread }), fix: "reconnect" };
   const error = `${run.error ?? ""} ${run.goalStatus === "limit-reached" ? "run limit" : ""}`;
   if (SIGNED_OUT.test(error)) return { reason: t("automations.reason.signIn"), fix: "sign-in" };
   if (OUT_OF_TIME.test(error)) return { reason: t("automations.reason.timeLimit"), fix: "edit" };
@@ -267,7 +284,7 @@ function ownerFix(run: RoutineRun): { reason: string; fix: AutomationFix } | nul
 }
 
 /** A bot's waiting run that waits only on work it handed to teammates: nothing is asked of the person. */
-const waitsOnTeammates = (run: Pick<RoutineRun, "target" | "attention">) => run.target === "bot" && run.attention === ROUTINE_HANDOFF_WAIT;
+export const waitsOnTeammates = (run: Pick<RoutineRun, "target" | "attention">) => run.target === "bot" && run.attention === ROUTINE_HANDOFF_WAIT;
 
 /** The run whose question the person should answer: the newest run, looking past runs that only wait on teammates. */
 export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | undefined {
@@ -275,19 +292,26 @@ export function runAwaitingAnswer(runs: readonly RoutineRun[]): RoutineRun | und
   return run?.status === "waiting" ? run : undefined;
 }
 
+/** A run that failed at its automation's checks, before its bot had anything to do. While what stopped it stands, the
+ * automation's `checkTrouble` says so. */
+const failedAtChecks = (run: RoutineRun) => run.status === "failed" && !run.threadId && !run.checkKey;
+
 /** Done when a one-time automation's time has passed, Paused when switched off. Needs you when its last run waits on the
  * person, its app needs reconnecting, failed for a reason only the person can fix, or failed twice running. A run that
  * failed and then recovered is Working. */
-export function automationStatus(automation: Pick<Automation, "enabled" | "runs"> & Partial<Pick<Automation, "schedule" | "appTrigger" | "checkTrouble" | "checkTroubleCode" | "scriptRun">>, now = Date.now()): AutomationStatus {
+export function automationStatus(automation: Pick<Automation, "enabled" | "runs"> & Partial<Pick<Automation, "schedule" | "appTrigger" | "checkTrouble" | "checkTroubleCode" | "checks" | "signedOut" | "script" | "scriptRun" | "pausedAfterFiringAt">>, now = Date.now()): AutomationStatus {
   if (!automation.enabled) {
-    if (!isDone(automation, now)) return { state: "paused" };
+    if (!isDone(automation, now)) return { state: "paused", ...(automation.pausedAfterFiringAt != null ? { reason: pausedAfterFiringNote(automation.pausedAfterFiringAt) } : {}) };
     const last = latestRun(automation);
     return last && (isProblem(last) || last.status === "cancelled") ? { state: "done", unfinished: true } : { state: "done" };
   }
+  const signedOut = routineSignedOut(automation);
+  if (signedOut) return { state: "needs-you", reason: signedOut, fix: "reconnect" };
   const app = automation.appTrigger && appProblem(automation.appTrigger);
   if (app) return { state: "needs-you", ...app };
   if (automation.checkTrouble) return { state: "needs-you", reason: routineLineText(automation.checkTroubleCode, automation.checkTrouble), fix: SIGNED_OUT.test(automation.checkTrouble) ? "reconnect" : "run" };
-  const settled = automation.runs.filter((run) => run.status !== "cancelled" && run.status !== "queued" && !isCountedSkip(run));
+  const checksFirst = Boolean(automation.checks?.length || automation.script);
+  const settled = automation.runs.filter((run) => run.status !== "cancelled" && run.status !== "queued" && !isCountedSkip(run) && !(checksFirst && failedAtChecks(run)));
   const latest = settled[0];
   if (runAwaitingAnswer(settled)) return { state: "needs-you", reason: t("automations.reason.answer"), fix: "answer" };
   if (latest && isProblem(latest)) {
@@ -353,6 +377,11 @@ export function statusLine(automation: Automation, now = Date.now(), word = true
   return parts.join(" · ");
 }
 
+export function quietText(run: RoutineRun): string | undefined {
+  if (run.report?.state !== "quiet") return undefined;
+  return t(run.report.postedElsewhere ? "automations.run.postedElsewhere" : "automations.run.nothingNew");
+}
+
 /** One recent run in plain words: "Today 9:02 AM", a mark, and its one-line result or reason. */
 export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark: "✓" | "✗" | "…" | "!"; text: string } {
   const firstLine = (text: string | undefined) => (text ?? "").split("\n").map((line) => line.trim()).find(Boolean) ?? "";
@@ -363,7 +392,7 @@ export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark
       const reason = short(firstLine(run.error && routineLineText(run.errorCode, run.error, run.errorParams)));
       return { when, mark: "!", text: t("automations.run.partial", { reason }) };
     }
-    return { when, mark: "✓", text: run.report?.state === "quiet" ? t("automations.run.nothingNew") : short(firstLine(run.output)) || t("automations.run.done") };
+    return { when, mark: "✓", text: quietText(run) ?? (short(plainPreviewText(firstLine(run.output)) || plainPreviewText(run.output ?? "")) || t("automations.run.done")) };
   }
   if (run.status === "waiting") return waitsOnTeammates(run) ? { when, mark: "…", text: t("automations.run.waitingOnTeam") } : { when, mark: "!", text: t("automations.reason.answer") };
   if (run.status === "running" || run.status === "queued") return { when, mark: "…", text: t("automations.runningNow") };
@@ -373,7 +402,7 @@ export function runLine(run: RoutineRun, now = Date.now()): { when: string; mark
   }
   const reason = short(firstLine(run.error && routineLineText(run.errorCode, run.error, run.errorParams)));
   if (partlyDone(run)) return { when, mark: "!", text: t("automations.run.partial", { reason }) };
-  return { when, mark: "✗", text: ownerFix(run)?.reason ?? (reason || t("automations.run.failed")) };
+  return { when, mark: "✗", text: short(ownerFix(run)?.reason ?? (reason || t("automations.run.failed"))) };
 }
 
 export const AUTOMATION_FIX_LABEL: Record<AutomationFix, LocaleKey> = {

@@ -69,6 +69,35 @@ describe("mark all bot conversations as read", () => {
     expect(retry.mock.calls.map(([, init]) => JSON.parse(String(init.body)).threadId)).toEqual(["filed", "working", "approval", "archived"]);
   });
 
+  it("asks a server that takes a list once, and again only past what one list holds", async () => {
+    const read = { ...owner, tasks: owner.tasks!.map((task) => ({ ...task, unread: false })) };
+    const asked: string[][] = [];
+    const request = vi.fn(async (_path: string, init?: RequestInit) => {
+      const { threadIds } = JSON.parse(String(init?.body)) as { threadIds: string[] };
+      asked.push(threadIds);
+      return { bot: read, read: threadIds.length };
+    });
+    const onRead = vi.fn();
+    await markBotRead(owner, request, onRead);
+    expect(asked).toEqual([["selected", "filed", "working", "approval", "archived"]]);
+    expect(onRead).toHaveBeenCalledExactlyOnceWith(read);
+    asked.length = 0;
+    await markBotRead({ ...owner, tasks: Array.from({ length: 1_100 }, (_, i) => ({ threadId: `report-${i}`, title: "Report", createdAt: i, unread: true })) }, request, onRead);
+    expect(asked.map((ids) => ids.length)).toEqual([500, 500, 100]);
+    expect(new Set(asked.flat()).size).toBe(1_100);
+  });
+
+  it("reads one by one what a refused list left unread, up to the conversation that is refused itself", async () => {
+    const gone = new Error("no such task");
+    const request = vi.fn(async (_path: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { threadId: string; threadIds?: string[] };
+      if ((body.threadIds ?? [body.threadId]).includes("approval")) throw gone;
+      return { bot: owner };
+    });
+    await expect(markBotRead(owner, request, vi.fn())).rejects.toBe(gone);
+    expect(request.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)))).toEqual(["selected", "filed", "working", "approval"].map((threadId) => ({ threadId })));
+  });
+
   it("does not extend the initial snapshot to new threads arriving during the read", async () => {
     const bot = structuredClone(owner);
     const request = vi.fn(async () => {

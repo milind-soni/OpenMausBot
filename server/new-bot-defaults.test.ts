@@ -71,12 +71,27 @@ describe("new-bot templates", () => {
     ]) expect(newBotDefaultsSchema.safeParse({ profile }).success).toBe(false);
   });
 
+  it("accepts fixed server selections at creation and rejects per-bot grant updates", () => {
+    expect(resolveBotCreationDefaults(undefined, { settings: { mcpServers: ["notes"] } }).profile).toEqual({ mcpServers: ["notes"] });
+    expect(() => resolveBotCreationDefaults(undefined, { useDefaults: false, settings: { mcpOptIns: ["notes"] } })).toThrow("unsupported bot field: mcpOptIns");
+    expect(() => resolveBotCreationDefaults(undefined, { useDefaults: false, settings: { mcpSwitch: { all: true } } })).toThrow("unsupported bot field: mcpSwitch");
+  });
+
   it("never permits memory paths to escape the new bot's memory folder", () => {
     const accepted = { "MEMORY.md": "Index", "memory/preferences.md": "Keep replies short" };
     expect(newBotDefaultsSchema.parse({ memory: accepted }).memory).toEqual(accepted);
     for (const path of ["../config.json", "memory/../../config.json", "C:\\secret.md", "memory/x/y.md", "SOUL.md"]) {
       expect(newBotDefaultsSchema.safeParse({ memory: { [path]: "text" } }).success, path).toBe(false);
     }
+  });
+
+  it("saves an automation template that pauses after firing, reloads it, and keeps it on the created routine", () => {
+    const routine = { name: "Watch", prompt: "Check the status", schedule: { type: "daily", time: "09:00", weekdays: [1, 2, 3] }, pauseAfterFiring: true };
+    const defaults = newBotDefaultsSchema.parse({ routines: [routine] });
+    expect(defaults.routines).toEqual([routine]);
+    expect(parseConfigPatch({ newBotDefaults: { routines: [routine] } }).newBotDefaults?.routines).toEqual([routine]);
+    expect(newBotDefaultsSchema.parse(JSON.parse(JSON.stringify(defaults))).routines).toEqual([routine]);
+    expect(resolveBotCreationDefaults(defaults, {}).routines).toEqual([routine]);
   });
 
   it("rejects malformed routines before saving a reusable template", () => {

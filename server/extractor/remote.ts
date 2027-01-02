@@ -1,7 +1,7 @@
 // Extraction through Cloud's included relay (POST <relay>/v1/extract) and the OpenRouter LLM fallback (a chat model
 // asked for strict JSON). Error bodies are never read into a message: they can echo the request.
 import { refusal, RELAY_SEAM_HEADER } from "../decider/jev.ts";
-import { openrouterEndpoint } from "../decider/openrouter.ts";
+import { openrouterEndpoint, reasoningBudget, reasoningParams } from "../decider/openrouter.ts";
 import { isLoopback } from "../provider-key-check.ts";
 import { EXTRACT_PATH, parseExtractResponse, parseExtractValues } from "./contract.ts";
 import type { ExtractBackendRequest, ExtractBackendResult, FieldSchema, FieldSpec } from "./types.ts";
@@ -86,7 +86,7 @@ const SYSTEM_PROMPT = [
   "Dates are YYYY-MM-DD; today is given for dates written without a year. Reply with JSON only, in the schema you were given.",
 ].join("\n");
 
-export function openrouterExtractBody(request: Pick<ExtractBackendRequest, "fields" | "input" | "referenceDate" | "model">) {
+export function openrouterExtractBody(request: Pick<ExtractBackendRequest, "fields" | "input" | "referenceDate" | "model" | "reasoning">) {
   const text = JSON.stringify({ today: request.referenceDate, fields: request.fields, input: request.input.text ?? "" });
   const content = request.input.images?.length
     ? [{ type: "text", text }, ...request.input.images.map((image) => ({ type: "image_url", image_url: { url: `data:${image.mime};base64,${image.data}` } }))]
@@ -94,7 +94,8 @@ export function openrouterExtractBody(request: Pick<ExtractBackendRequest, "fiel
   return {
     model: request.model || OPENROUTER_EXTRACT_MODEL,
     temperature: 0,
-    max_tokens: MAX_TOKENS_FLOOR + MAX_TOKENS_PER_FIELD * Object.keys(request.fields).length,
+    ...reasoningParams(request.reasoning, "openrouter"),
+    max_tokens: reasoningBudget(request.reasoning) + MAX_TOKENS_FLOOR + MAX_TOKENS_PER_FIELD * Object.keys(request.fields).length,
     provider: { require_parameters: true },
     response_format: { type: "json_schema", json_schema: { name: "extraction", strict: true, schema: openrouterExtractSchema(request.fields) } },
     messages: [{ role: "system", content: SYSTEM_PROMPT }, { role: "user", content }],

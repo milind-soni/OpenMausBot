@@ -1,3 +1,6 @@
+import { STEERED_CONTINUATION_GRACE_MS, STEERED_CONTINUATION_SILENCE_MS, fakeTimerScale, steerGraceScale, steerSilenceScale } from "./claude-steer-timing.ts";
+export { STEERED_CONTINUATION_GRACE_MS, STEERED_CONTINUATION_SILENCE_MS } from "./claude-steer-timing.ts";
+
 // Claude Code through the official Claude Agent SDK: one long-lived query (one CLI process) per thread, its prompt a
 // stream of user messages, each turn settled by the CLI's own `result` message.
 import { createHash, randomUUID } from "node:crypto";
@@ -21,7 +24,7 @@ import { claudeAuthFailure, claudeAuthRecovery, claudeOAuthExpired, readRefusalF
 import { knownContextWindow } from "../context-budget.ts";
 import { CLAUDE_MODEL_ID, STATIC_CLAUDE_MODELS, claudeModelExtras, isolatesClaudeAccount, autoCompactWindow, currentEngineCatalog, endpointContextWindowsField, endpointModelCatalog, withCliVersionGate } from "./claude-model-extras.ts";
 import { mountsLoopback, withLoopbackNoProxy } from "./own-mcp-http.ts"; import { claudeAgentsMount, claudeToolSearchOn, claudeToolSearchSetting } from "./claude-tool-search.ts"; import { claudeDisabledNativeSkillRules, unusableBuiltIns } from "./claude-unusable-tools.ts"; import { claudeNativeDenies, configureClaudeMcp } from "./claude-tool-scope.ts"; import { shellOff } from "./shell-off.ts"; import { EMAIL_READ_TOOL_NAMES } from "../../shared/email.ts"; import { ICLOUD_CALENDAR_READ_TOOL_NAMES } from "../../shared/icloud-calendar.ts";
-import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, turnLaunches, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
+import { claudeElicitations } from "./claude-elicitation.ts"; import { claudePrestartTools, type ClaudePrestartTools } from "./claude-prestart.ts"; import { claudeStartup, serversWaitedFor, turnLaunches, withMcpClock } from "./claude-startup.ts"; import { spawnContractDiff } from "./claude-spawn-contract.ts"; import { liveContextBreakdown } from "./claude-context-usage.ts";
 import { claudeCostSnapshot, noteCostState, recordCostState, settleTurnCost, type ClaudeCostRun } from "./claude-cost-history.ts";
 export { claudeCostSnapshot, restoredCostBase, turnCostFromRunningTotal } from "./claude-cost-history.ts";
 import { classifyResumeFailure, mayReplay, rebuiltSessionNotice, recoveryPromptFor } from "../resume-recovery.ts"; import { CLAUDE_REPLAY_FLOOR, type ClaudeCliVersion, claudeCliSupports, claudeCliUpdate, parseClaudeCliVersion } from "./claude-cli-version.ts";
@@ -37,7 +40,7 @@ import type {
   SteerOutcome,
   TextGenerationOptions,
 } from "../contracts.ts";
-import { gateQueryTools, limitUngatedOutput } from "../mcp-gate-config.ts";
+import { connectsItself, gateQueryTools, limitUngatedOutput } from "../mcp-gate-config.ts";
 import { allowsTool } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { newEventId, newId } from "../contracts.ts";
@@ -271,23 +274,11 @@ function askSummary(ask: Ask): string {
   return askInputSummary(ask.input) ?? ask.tool ?? "tool";
 }
 
-/** How long after a `result` the CLI may announce, with `init`, the native turn for a steer sent
- * after the last model call (about 60 ms on 2.1.282). */
-export const STEERED_CONTINUATION_GRACE_MS = 2_000;
-
-/** How long a steered continuation may stay silent after its `init` (2.1.282 sends `status` within
- * milliseconds) before the turn closes on the held result. */
-export const STEERED_CONTINUATION_SILENCE_MS = 30_000;
-
 /** How long a new CLI may take to start up (a loaded machine takes minutes). */
 const CLAUDE_START_MS = 5 * 60_000;
 
 /** How long an interrupted turn may take to end with its `result` before its process is stopped. */
 export const INTERRUPT_SETTLE_MS = 10_000;
-
-const fakeTimerScale = (name: string) => Number(process.env[name] ?? "1") || 1;
-const steerGraceScale = () => fakeTimerScale("FAKE_CLAUDE_STEER_GRACE_SCALE");
-const steerSilenceScale = () => fakeTimerScale("FAKE_CLAUDE_STEER_SILENCE_SCALE");
 
 /** In a folder of its own, which the bot box puts back read-only: a bind of the file alone would keep showing the box the
  * copy it was started with after a turn renames a new token over it. */
@@ -398,11 +389,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
   metadata: { displayName: "Claude", supportsMultipleInstances: true, signInAccount: "Claude" },
   install: {
     command: {
-      darwin: "npm install -g @anthropic-ai/claude-code",
-      linux: "npm install -g @anthropic-ai/claude-code",
-      win32: "npm install -g @anthropic-ai/claude-code",
+      darwin: "curl -fsSL https://claude.ai/install.sh | bash",
+      linux: "curl -fsSL https://claude.ai/install.sh | bash",
+      win32: "irm https://claude.ai/install.ps1 | iex",
     },
-    needsNode: true,
+    npmPackage: "@anthropic-ai/claude-code",
     docsUrl: "https://claude.com/claude-code",
     signInCommand: "claude auth login",
   },
@@ -418,7 +409,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
     if (inheritsUserConfig(catalogEnv)) {
       console.error(`claude (${instanceId}): OMB_CLAUDE_INHERIT_USER_CONFIG=1 — bots inherit this machine's Claude Code MCP servers, skills, hooks and CLAUDE.md on every turn; remove it unless a bot needs a user-scope server`);
     }
-    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false;
+    let cliVersion: ClaudeCliVersion | null = null, cliVersionChecked = false; const waitedFor = serversWaitedFor();
     let models = config.managedModels ? { default: config.managedModels[0], options: config.managedModels.map(id => ({ id, label: id })) }
       : endpointModelCatalog(config.endpointModels, config.endpointContextWindows) ?? currentEngineCatalog("claude");
     const orgBlocks = createOrgModelBlocks(() => engineHomes.everyHome(catalogEnv), (blocked) => { models = withOrgBlocks(models, blocked); });
@@ -1189,7 +1180,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                 held.continuationSilence.unref?.();
               }
               const currentRetry = retryState.get(threadId) ?? retry;
-              const failedMcp = failedCustomMcp(o.mcp_servers, session.turn?.input.integrations?.custom); if (failedMcp.mcpFailed?.length) session.customMcpFailed = true;
+              const failedMcp = failedCustomMcp(o.mcp_servers, session.turn?.input.integrations?.custom); if (failedMcp.mcpFailed?.length) session.customMcpFailed = true; waitedFor.note(o.mcp_servers, session.turn?.input.integrations?.custom, firstInit && !spare ? Date.now() - spawnedAt : null);
               emit({ ...base(threadId, currentTurnId()), type: "session.started", sessionId: o.session_id, model: o.model, ...(currentRetry.rebuilt ? { rebuilt: true } : {}), ...failedMcp, ...(firstInit && !spare ? { startup: claudeStartup(spawnedAt, clockDir) } : {}) });
               if (currentRetry.rebuilt) emit({ ...base(threadId, currentTurnId()), type: "runtime.notice", message: rebuiltSessionNotice("Claude Code") });
               currentRetry.rebuilt = false;
@@ -1350,8 +1341,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
                   if (session.turn !== t || t.settled) return;
                   if (t.stopRequested || session.closing) return;
                   t.continuationGrace = null;
-                  if (t.deferred) settleResult(t.deferred);
-                }, STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
+                  if (session.replaysUserMessages && t.pendingSteers.size > 0) {
+                    emit({ ...base(threadId, t.turnId), type: "runtime.error", message: "Claude did not start the steered message; the turn was closed. Please retry it." });
+                    closeSession(threadId, "steered message did not start");
+                    settle(false, "steer_timeout", t.deferred?.cost ?? null, t.deferred?.usage);
+                  } else if (t.deferred) settleResult(t.deferred);
+                }, session.replaysUserMessages && t.pendingSteers.size > 0
+                  ? STEERED_CONTINUATION_SILENCE_MS * steerSilenceScale()
+                  : STEERED_CONTINUATION_GRACE_MS * steerGraceScale());
                 t.continuationGrace.unref?.();
               };
               t.armGrace();
@@ -1409,7 +1406,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           if (session.turn.continuationGrace) {
             settleResult(held);
           } else {
-            emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: `claude exited ${code ?? signal} before result${session.stderr ? `: ${session.stderr.trim().slice(-300)}` : ""}` });
+            emit({ ...base(threadId, currentTurnId()), type: "runtime.error", message: `claude exited ${code ?? signal} before result${session.stderr ? `: ${redactSecretsInText(session.stderr.trim()).slice(-300)}` : ""}` });
             settleResult({ ...held, ok: false, stopReason: "exit_before_result" });
           }
         } else if (session.turn && !session.turn.settled) {
@@ -1418,7 +1415,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           const refusedAutocompact = session.passedAutocompact && !session.sawInit && /unknown option '--autocompact'/.test(session.stderr);
           if (refusedAutocompact) { if (session.cliVersion !== null) autocompactRefusedBy.add(session.cliVersion); if (session.cliVersion === cliHelpVersion) cliHasAutocompact = false; }
           const retry = retryState.get(threadId) ?? { attempt: 0, cancelled: false };
-          const message = `claude exited ${code ?? signal} before result${session.stderr ? `: ${session.stderr.trim().slice(-300)}` : ""}`;
+          const message = `claude exited ${code ?? signal} before result${session.stderr ? `: ${redactSecretsInText(session.stderr.trim()).slice(-300)}` : ""}`;
           const verdict = classifyError({ exitCode: code, stderr: message });
           const endedBeforeTurn = session.turn.awaitingInit === true || (refusedAutocompact && !session.turn.sawStreamDelta && session.turn.answered !== true);
           if (!retry.cancelled && !stoppedForRoom(threadId, session.child.pid) && mayResendTurn({ endedBeforeTurn, exitCode: code, transient: verdict.transient,
@@ -1641,7 +1638,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
       };
     };
 
-    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"]): Promise<string> => {
+    const generateReview = async (prompt: string, signal?: AbortSignal, onUsage?: TextGenerationOptions["onUsage"], timeoutMs?: number, named?: string, maxOutputTokens?: number, effort?: TextGenerationOptions["effort"], requireModel?: boolean): Promise<string> => {
       const model = named ?? backgroundModel("claude-haiku-5-5");
       const { dispose, ...launch } = await backgroundLaunch(model, undefined, maxOutputTokens, effort);
       try {
@@ -1650,7 +1647,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           timedOut: "Claude review timed out", aborted: "Claude review aborted",
         });
         if (signal?.aborted) throw new Error("Claude review aborted");
-        return backgroundTextResult(ran, model, onUsage);
+        return backgroundTextResult(ran, model, onUsage, requireModel);
       } finally { dispose(); }
     };
     const openTextSession = (options: TextSessionOptions): TextSession => {
@@ -1696,7 +1693,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           localComputerMcp: true, nativeCompaction: true,
           hooks: true, askTool: { kind: "mcp", server: ASK_SERVER, name: ASK_TOOL },
         },
-        sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
+        connectsUrlMcp: (_name, server) => waitedFor.has(server.url) && connectsItself(server.url, environment()), sendTurn: (turn) => authRecovery.send(turn, (input) => launches.track(input.threadId, sendTurn(input))),
         steer: async (threadId, text, images) => await launches.settled(threadId) ? steer(threadId, text, images) : "refused",
         interruptTurn: async (threadId, turnId) => { if (!turnId) launches.stop(threadId); active.get(threadId)?.stop(); }, // a turn whose id is known has its process
         respondToRequest: async (threadId, requestId, decision) => {
@@ -1735,7 +1732,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeConfig> = {
           return () => listeners.delete(listener);
         },
       },
-      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort),
+      generateText: (prompt, options) => generateReview(prompt, options?.signal, options?.onUsage, options?.timeoutMs, options?.model, options?.maxOutputTokens, options?.effort, options?.requireModel),
       openTextSession,
       reviewPermission: generateReview,
       dispose: async () => {

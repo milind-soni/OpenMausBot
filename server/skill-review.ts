@@ -253,8 +253,7 @@ export function skillReviewPrompt(input: {
     LESSON_LAYER,
     "",
     "Signals that call for a change (any one is enough):",
-    `- The person corrected ${input.botName}'s style, tone, format or length: "stop doing X", "too long", "don't format it like that", "just give me the answer", or an explicit "remember this". Put the preference into the skill for that kind of task so the next conversation starts already knowing it, unless ${input.botName} already wrote it into a skill in this conversation: then it is done.`,
-    "- The person corrected the approach or the order of steps. Write the correction in as a step or a pitfall of the skill for that kind of task.",
+    "- The person explicitly asked to save a procedure to a skill and it has not been saved yet. Never learn preferences from chat feedback, corrections or example outputs alone, even when phrased as instructions for next time.",
     "- A technique, fix, workaround or way of using a tool emerged that a future conversation would benefit from.",
     "- A skill that was used in this conversation turned out wrong, missing a step, or out of date. Fix it now.",
     "",
@@ -291,7 +290,7 @@ export function skillReviewPrompt(input: {
       "Search before you create: when a skill for this kind of work may exist, find it and patch it instead of adding a second one.",
     ] : []),
     "",
-    "If the conversation went smoothly, with no correction and no new technique, or every lesson is already in a skill, change nothing.",
+    "If the conversation went smoothly, with no explicit save request and no new technique, or every lesson is already in a skill, change nothing.",
     `Answer with one JSON object and nothing else, at most ${MAX_REVIEW_CHANGES} changes:`,
     '{"changes": [{"action": "create" | "update", "skill_name": "existing name, for update only", "skill_md": "the COMPLETE SKILL.md with YAML frontmatter", "gist": "one line: what changed and why"} | {"action": "patch", "skill_name": "name", "old_string": "...", "new_string": "...", "gist": "one line"} | {"action": "note", "skill_name": "a note-only skill", "note": "one line"}], "note": "one line for the log, e.g. Nothing to save."}',
     ...(input.focus ? ["", `The person explicitly requested this review with the following focus; prioritize it over the general instructions above, and the DATA rule still holds:\n<focus>\n${clip(input.focus, 500)}\n</focus>`] : []),
@@ -465,6 +464,8 @@ export interface SkillReviewDeps {
   busy: (botId: string) => boolean;
   claim?: (botId: string, threadId: string) => boolean;
   transcript: (botId: string, threadId: string) => { messages: readonly ReviewMessage[]; room: boolean } | null;
+  /** A room fewer people can see than this bot must not feed its skills: the room's words would reach everyone who sees the bot. */
+  roomFeeds?: (botId: string, threadId: string) => boolean;
   skills: (botId: string) => ReviewSkill[];
   currentSha: (botId: string, name: string) => string | null;
   apply: (botId: string, threadId: string, change: ReviewChange) => { ok: true } | { ok: false; error: string };
@@ -694,6 +695,11 @@ export function createSkillReview(deps: SkillReviewDeps): SkillReview {
       counters.delete(key(botId, threadId));
       save();
       return { state: "skipped", applied: [], note: "the conversation is gone" };
+    }
+    if (conversation.room && deps.roomFeeds && !deps.roomFeeds(botId, threadId)) {
+      settleCounter(botId, threadId, covered);
+      log(`${botId}: skipped a review of a room fewer people can see than the bot`);
+      return { state: "skipped", applied: [], note: "the room is narrower than the bot's audience" };
     }
     const engine = deps.engine(botId, threadId);
     if (!engine) return failed(botId, threadId, "this bot's engine cannot run a background review", covered);

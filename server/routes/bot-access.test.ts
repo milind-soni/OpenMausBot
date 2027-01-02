@@ -42,7 +42,27 @@ describe("sharing a bot when only admins may share with everyone", () => {
   });
 });
 
+describe("a bot's sharing sent whole, as phones, older apps, the command line and the SDK send it", () => {
+  it("is set as it is sent: whoever it leaves out is taken off, whoever it names has that level", async () => {
+    const { bot, put } = setup({ everyone: "none", people: { ...MARTA, "bob@acme.test": "view" } });
+    const sent: BotAccess = { everyone: "view", people: { "bob@acme.test": "edit", "eve@acme.test": "chat" } };
+    expect((await setup({ everyone: "none", people: {} }).put(sent)).status, "held to the team's rule").toBe(403);
+    const answer = await put({ ...sent, everyone: "none" });
+    expect(answer).toMatchObject({ status: 200, body: { bot: { id: "notes", access: { ...sent, everyone: "none" } } } });
+    expect(bot.access).toEqual({ ...sent, everyone: "none" });
+    expect((await put({ everyone: "none" } as BotAccess)).status, "half a sharing is refused, not merged").toBe(400);
+    expect((await put({ everyone: "none", people: {} })).status).toBe(200);
+    expect(bot.access).toEqual({ everyone: "none", people: {} });
+  });
+});
+
 describe("one change to a bot's sharing", () => {
+  it("takes off a whole domain an older list carries", async () => {
+    const { bot, patch } = setup({ everyone: "none", people: { ...MARTA, "@acme.test": "chat" } });
+    expect((await patch({ people: { "@acme.test": null } })).status).toBe(200);
+    expect(bot.access).toEqual({ everyone: "none", people: MARTA });
+  });
+
   it("leaves what it doesn't name, so two people sharing at once both succeed", async () => {
     const { bot, patch } = setup({ everyone: "none", people: MARTA });
     const [bob, eve] = await Promise.all([patch({ people: { "Bob@acme.test": "chat" } }), patch({ people: { "eve@acme.test": "edit" } })]);

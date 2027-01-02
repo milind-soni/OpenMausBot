@@ -1,5 +1,8 @@
 export interface DirectMessage {
   id: number;
+  /** Root message in this same pair. Replies stay visible in the chronological feed too. */
+  thread?: number;
+  attachment?: { name: string; bytes: number };
   mine: boolean;
   text: string;
   at: number;
@@ -14,6 +17,8 @@ export interface DirectChat {
 }
 
 export interface DirectPage {
+  rich?: boolean;
+  root?: DirectMessage;
   messages: DirectMessage[];
   earlier: boolean;
 }

@@ -17,6 +17,11 @@ remain active in the running app even if saving fails; retry the save to keep
 them after a restart. Duplicating a bot preserves its selection from the moment
 the copy is created.
 
+To use a selection for new bots, open **New bot defaults → Access → Tool
+selection**, configure Allow and Exclude, and save the defaults. New bots inherit
+that selection; existing bots keep theirs. You can change the selection in a
+bot’s creation review or its Access settings afterward.
+
 ## Names and examples
 
 Use the tool's original, case-sensitive name, before any model-specific alias:
@@ -75,13 +80,17 @@ only stops creating one, and `mcp:agents:manage_trigger` still stops every other
 change, deleting included. A tool is listed when the selection allows any of what it does; each call is
 checked against what it does.
 
+On this computer, excluding `mcp:computer:write_file` also excludes
+`edit_file`, and excluding `mcp:computer:read_file` also excludes
+`search_text`. Excluding only the newer tool leaves the older one.
+
 ## Engine support
 
 | Engines | Available selection |
 | --- | --- |
 | Pi, Grok API, Grok Build, OpenAI compatible, Mistral, MiniMax | Native and app-supplied MCP tools |
 | Claude | App-supplied MCP tools and native exclusions by name; keep `native:*` in Allow and do not exclude `native:*` |
-| Codex, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
+| Codex, GitHub Copilot, Gemini, Kimi, Droid, OpenCode Go, Qwen, Hermes, Custom ACP, Antigravity | App-supplied MCP tools; keep `native:*` in Allow and do not exclude native tools |
 | Boat native | Meaningful tool restrictions are unsupported |
 
 Grok Build names its built-in tools as Cursor does (`native:read`, `native:edit`,

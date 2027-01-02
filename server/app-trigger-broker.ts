@@ -1,6 +1,15 @@
 // The connected-apps service's app-event routes (cloudflare/composio-broker), called with this installation's token.
 import { z } from "zod";
 
+import { linkFailed, retryAfterSeconds } from "./retry-after.ts";
+
+/** Where a home stands at the service, as app-triggers.json keeps it: its own, never one from a backup (workspace-backup.ts). */
+export const servicePlace = {
+  pollerId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  cursor: z.number().int().nonnegative(),
+  watched: z.object({ triggers: z.record(z.string(), z.string()), lost: z.array(z.string()) }).optional().catch(undefined),
+};
+
 export interface BrokerAccess {
   url: string;
   token: string;
@@ -9,16 +18,19 @@ export interface BrokerAccess {
 export class BrokerError extends Error {
   readonly status: number;
   readonly retryAfterS?: number;
+  /** The link refused or dropped the request: it had no answer, and did not run into its time limit. */
+  readonly linkFailed: boolean;
 
-  constructor(message: string, status: number, retryAfterS?: number) {
+  constructor(message: string, status: number, retryAfterS?: number, linkFailed = false) {
     super(message);
     this.status = status;
     this.retryAfterS = retryAfterS;
+    this.linkFailed = linkFailed;
   }
 
   /** The service or the network failed; the same call can work later. */
   get transient(): boolean {
-    return this.status === 0 || this.status === 429 || this.status >= 500;
+    return this.status === 0 || this.status === 429 || (this.status >= 500 && this.status !== 501);
   }
 }
 
@@ -76,7 +88,9 @@ const pollSchema = z.object({ events: z.array(z.unknown()), cursor: z.number() }
 export interface AppTriggerBroker {
   triggerTypes(apps: string[]): Promise<Record<string, { types?: BrokerTriggerType[]; error?: string }>>;
   triggerType(slug: string): Promise<BrokerTriggerType | null>;
-  create(input: { slug: string; connectedAccountId: string; config: Record<string, unknown> }): Promise<{ triggerId: string }>;
+  create(input: { slug: string; connectedAccountId: string; config: Record<string, unknown>; conversations?: string[] }): Promise<{ triggerId: string; followOnly?: boolean }>;
+  /** Only these conversations' messages from now on; null takes everything. */
+  follow(triggerId: string, conversations: string[] | null): Promise<"done" | "unsupported">;
   setEnabled(triggerId: string, enabled: boolean): Promise<void>;
   remove(triggerId: string): Promise<void>;
   inventory(): Promise<BrokerInventory>;
@@ -111,13 +125,11 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
         signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs ?? 30_000)]) : AbortSignal.timeout(init.timeoutMs ?? 30_000),
       });
     } catch (error) {
-      throw new BrokerError(error instanceof Error ? error.message : String(error), 0);
+      throw new BrokerError(error instanceof Error ? error.message : String(error), 0, undefined, linkFailed(error));
     }
     if (!response.ok) {
-      const header = response.headers.get("retry-after") ?? "";
-      const seconds = Number(header);
-      const retryAfter = Number.isFinite(seconds) ? seconds : (Date.parse(header) - Date.now()) / 1000;
-      throw new BrokerError(await errorText(response), response.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined);
+      const retryAfter = retryAfterSeconds(response.headers);
+      throw new BrokerError(await errorText(response), response.status, retryAfter);
     }
     return response;
   }
@@ -136,8 +148,17 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
       }
     },
     async create(input) {
-      const body = z.object({ triggerId: z.string().min(1) }).parse(await json(await call("/v1/triggers", { method: "POST", body: JSON.stringify(input) })));
-      return { triggerId: body.triggerId };
+      return z.object({ triggerId: z.string().min(1), followOnly: z.boolean().optional() })
+        .parse(await json(await call("/v1/triggers", { method: "POST", body: JSON.stringify(input) })));
+    },
+    async follow(triggerId, conversations) {
+      try {
+        await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}/follow`, { method: "PUT", body: JSON.stringify({ conversations }) })).body?.cancel();
+        return "done";
+      } catch (error) {
+        if (error instanceof BrokerError && (error.status === 404 || error.status === 501)) return "unsupported";
+        throw error;
+      }
     },
     async setEnabled(triggerId, enabled) {
       await (await call(`/v1/triggers/${encodeURIComponent(triggerId)}`, { method: "PATCH", body: JSON.stringify({ enabled }) })).body?.cancel();
@@ -151,7 +172,11 @@ export function brokerClient(access: () => BrokerAccess | null, fetchImpl: typeo
     async poll({ after, waitS, poller, signal }) {
       const query = new URLSearchParams({ after: String(after), wait: String(waitS), limit: "50" });
       const response = await call(`/v1/events?${query}`, { headers: { "x-omb-poller": poller }, signal, timeoutMs: (waitS + 15) * 1000 });
-      const body = pollSchema.parse(await json(response));
+      const answer = await json(response).catch((error: unknown) => {
+        if (error instanceof SyntaxError) throw error;
+        throw new BrokerError(error instanceof Error ? error.message : String(error), 0, undefined, linkFailed(error));
+      });
+      const body = pollSchema.parse(answer);
       // One malformed row must not stall the queue: it is skipped, and the cursor still moves past it.
       const events = body.events.flatMap((event) => {
         const parsed = brokerEventSchema.safeParse(event);

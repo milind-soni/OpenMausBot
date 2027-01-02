@@ -49,13 +49,14 @@ export function GrokLink({ url, where = "grokMove.connect.where", label = "grokM
 }
 
 /** Settings → Import & export: the link any agent adds as an MCP server, on until it is turned off, and the last tasks
- * handed off through it. The desktop app's own server and a personal My Cloud make it: everywhere else the row stays,
- * inert, and says where to go. */
+ * handed off through it. The desktop app's own server, a personal My Cloud, and a self-hosted server for its signed-in
+ * admin make it: everywhere else the row stays, inert, and says where to go. */
 export function GrokConnectorPart() {
   const store = useStoreRef(), dispatch = store.dispatch;
   const showThreads = useShowThreads();
   const myCloud = useStoreSelector((state) => state.config?.cloudHome === true && !state.config.team);
-  const local = localSetupImport(useStoreSelector((state) => state.config?.cloudHome === true)) || myCloud;
+  const serverLink = useStoreSelector((state) => state.config?.mcpLink === true);
+  const local = localSetupImport(useStoreSelector((state) => state.config?.cloudHome === true)) || myCloud || serverLink;
   const [connector, setConnector] = useState<GrokConnector | null>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);

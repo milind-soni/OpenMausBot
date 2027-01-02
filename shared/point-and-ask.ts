@@ -103,7 +103,11 @@ export interface PointCardBridge {
   paired?: {
     scope: string;
     replies?(): Promise<false | { state: "idle" | "working" | "needs-you"; messages: Array<{ id: string; text: string }> }>;
-    list?(): Promise<false | Array<{ id: string; name: string; chiefOfStaff?: boolean; defaultBot?: { person?: string }; tasks: Array<{ threadId: string }> }>>;
+    list?(): Promise<false | Array<{
+      id: string; name: string; chiefOfStaff?: boolean; defaultBot?: { person?: string };
+      mainThreadId?: string; threadId?: string;
+      tasks: Array<{ threadId: string; quiet?: boolean; sharedChat?: boolean; closed?: boolean; archived?: boolean }>;
+    }>>;
     create?(botId: string, sendId: string): Promise<string | false>;
     send(draft: {
       deliveryId: string; botId: string; threadId: string; text: string; pictures: Uint8Array[];

@@ -61,6 +61,18 @@ describe("an MCP server's key kept in the Vault", () => {
     probe.mockRestore();
   });
 
+  it("Test does not start a server whose choice of bots stopped half-way while its key was being read", async () => {
+    const probe = vi.spyOn(probeModule, "probeMcpServer").mockResolvedValue({ ok: true, tools: [] });
+    const { cfg, config } = fixture({ keys: {
+      warm: async () => { cfg.mcpServers = { keyed: { ...server, enabled: false, accessPending: true } as never }; },
+      resolve: (_name: string, target: StoredMcpServer) => ({ ok: true, server: target }),
+    } as never });
+    cfg.mcpServers = { keyed: server as never };
+    expect(await config.test("keyed", { signal: new AbortController().signal })).toMatchObject({ status: 409, code: "access_pending" });
+    expect(probe).not.toHaveBeenCalled();
+    probe.mockRestore();
+  });
+
   it("a server added or replaced by a move is given its items before it is saved, and removing it forgets them", () => {
     const grant = vi.fn();
     const forgetServer = vi.fn();
@@ -183,7 +195,8 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
   async function signedIn(options: { rejectRefresh?: boolean; refuseEveryToken?: boolean } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "mcp-config-refused-"));
     const oauth = await startFakeOAuth({ rejectRefresh: options.rejectRefresh });
-    const mcp = await startFakeHttpMcp({ acceptBearer: (header) => !options.refuseEveryToken && oauth.isValid(header), wwwAuthenticate: oauth.challenge });
+    const ended = new Set<string>();
+    const mcp = await startFakeHttpMcp({ acceptBearer: (header) => !options.refuseEveryToken && !ended.has(header ?? "") && oauth.isValid(header), wwwAuthenticate: oauth.challenge });
     const mcpOAuth = new McpOAuthManager({ file: join(dir, "mcp-oauth.json") });
     const started = await mcpOAuth.start("granola", mcp.url);
     await fetch(started.authorizationUrl!, { redirect: "follow" });
@@ -198,7 +211,21 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
       return "body" in result ? result.body as { ok: boolean; auth?: string } : null;
     };
     const close = async () => { mcpOAuth.dispose(); await mcp.close(); await oauth.close(); rmSync(dir, { recursive: true, force: true }); };
-    return { oauth, mcp, mcpOAuth, test, close };
+    /** A renewal under way brings its token just before the first refusal is reported. */
+    const renewedMeanwhile = () => {
+      const refuse = mcpOAuth.tokenRefused.bind(mcpOAuth);
+      const brought = { bearer: "" };
+      vi.spyOn(mcpOAuth, "tokenRefused").mockImplementationOnce(async (...refusal) => {
+        const record = mcpOAuth.signInRecord("granola", mcp.url)!;
+        const answer = await fetch(record.tokenEndpoint!, { method: "POST", body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: record.tokens!.refresh!, client_id: record.clientId! }) });
+        const fresh = await answer.json() as { access_token: string; refresh_token?: string };
+        mcpOAuth.adopt("granola", mcp.url, { ...record, tokens: { ...record.tokens!, access: fresh.access_token, refresh: fresh.refresh_token ?? record.tokens!.refresh } }, () => true);
+        brought.bearer = `Bearer ${fresh.access_token}`;
+        return refuse(...refusal);
+      });
+      return brought;
+    };
+    return { oauth, mcp, mcpOAuth, test, close, ended, renewedMeanwhile };
   }
 
   it("refreshes the sign-in and passes when the refresh token still works", async () => {
@@ -206,6 +233,27 @@ describe("Test of a signed-in MCP server that refuses the access token it was se
     try {
       expect(await test()).toMatchObject({ ok: true });
       expect(oauth.counts.refresh).toBe(1);
+      expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
+    } finally { await close(); }
+  });
+
+  it("tries the token a renewal under way brought in meanwhile, instead of renewing once more", async () => {
+    const { oauth, test, close, renewedMeanwhile } = await signedIn();
+    try {
+      renewedMeanwhile();
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh, "only the renewal that was under way").toBe(1);
+    } finally { await close(); }
+  });
+
+  it("renews once more before it ends a sign-in whose token from a renewal under way is refused too", async () => {
+    const { oauth, mcp, mcpOAuth, test, close, ended, renewedMeanwhile } = await signedIn();
+    try {
+      const brought = renewedMeanwhile();
+      const withSignIn = mcpOAuth.accessToken.bind(mcpOAuth);
+      vi.spyOn(mcpOAuth, "accessToken").mockImplementation(async (...server) => { ended.add(brought.bearer); return withSignIn(...server); });
+      expect(await test()).toMatchObject({ ok: true });
+      expect(oauth.counts.refresh).toBe(2);
       expect(mcpOAuth.authState("granola", mcp.url)).toBe("signed-in");
     } finally { await close(); }
   });

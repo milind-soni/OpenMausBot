@@ -85,3 +85,20 @@ it("OwnServerLink surfaces online non-mobile Tailscale peers and fills the addre
   const input = document.querySelector<HTMLInputElement>("[data-own-server-link]")!;
   expect(input.value).toBe("work-mac.tail1234.ts.net");
 });
+
+it("keeps a server address typed one key at a time, and still moves a code to its own field", async () => {
+  Object.assign(window, { ogb: { workspaces: { add: vi.fn(async () => ({ outcome: "connected" as const })) } } });
+  root = createRoot(host);
+  await act(async () => { root!.render(createElement(OwnServerLink, { onBack: null, onConnected: () => {} })); });
+  const address = () => document.querySelector<HTMLInputElement>("[data-own-server-link]")!;
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  const type = async (text: string) => {
+    for (const key of text) await act(async () => { setValue.call(address(), address().value + key); address().dispatchEvent(new Event("input", { bubbles: true })); });
+  };
+  await type("https://maus.example.com");
+  expect(address().value).toBe("https://maus.example.com");
+  await act(async () => { setValue.call(address(), ""); address().dispatchEvent(new Event("input", { bubbles: true })); });
+  await type("ABCD-EFGH-JKLM");
+  expect(address().value).toBe("");
+  expect(document.querySelector<HTMLInputElement>("[data-own-server-code]")!.value).toBe("ABCD-EFGH-JKLM");
+});

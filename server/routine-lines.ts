@@ -36,6 +36,7 @@ export const ROUTINE_LINE = {
   "routines.server.busyTooLong": "Did not run: the bot was busy for more than {minutes} minutes",
   "routines.server.overLimit": "Stopped: this run ran longer than the {hours}-hour limit",
   "routines.server.overOwnLimit": "Stopped after reaching the {minutes}-minute run limit",
+  "routines.server.unanswered": "Stopped: nobody answered in its chat, and the next run was waiting",
   "routines.server.stopPending": "Its turn has not confirmed that it stopped. The next run waits for that, up to {minutes} minutes.",
   "routines.server.stopUnconfirmed": "Its turn never confirmed that it stopped, so the next run started without that.",
   "routines.server.skippedOne": "Skipped because {why}",
@@ -160,10 +161,13 @@ type Checked = RoutineTroubleCode & { checkTrouble?: string; wakeAt?: number; ch
 /** A check's result kept on its routine, a script's run with it; a script's `done` ends the routine. */
 export function applyCheckResult(routine: Checked, result: RoutineCheckResult, now: number): void {
   for (const field of ["wakeAt", "checkTrouble", "checkTroubleCode"] as const) delete routine[field];
+  const previous = routine.scriptRun?.result;
+  const scriptRun = result.script && !result.script.result && previous && previous !== "pending"
+    ? { ...result.script, result: previous } : result.script;
   Object.assign(routine, result.wakeAt === undefined ? {} : { wakeAt: result.wakeAt },
     result.trouble ? { checkTrouble: result.trouble.slice(0, 300), ...(result.troubleCode ? { checkTroubleCode: result.troubleCode } : {}) } : {},
     result.trouble || result.run ? {} : { checkedAt: now },
-    result.script ? { scriptRun: result.script } : {});
+    scriptRun ? { scriptRun } : {});
   if (result.done) Object.assign(routine, { enabled: false, nextRunAt: null, updatedAt: Math.max(now, (routine.updatedAt ?? 0) + 1) });
 }
 

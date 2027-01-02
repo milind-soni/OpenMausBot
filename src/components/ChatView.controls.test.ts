@@ -53,7 +53,6 @@ vi.mock("./ModelPicker", () => ({ ModelPicker: (props: ComponentProps<typeof Mod
 
 const { ChatView, ErrorRow, FailedTurnRow } = await import("./ChatView");
 const { claudeUpdateTarget } = await import("@/lib/failed-turn");
-const { NewConversationInstead } = await import("./NewConversationInstead");
 const { activityPreview } = await import("@/lib/failed-turn");
 afterAll(() => vi.unstubAllGlobals());
 
@@ -100,7 +99,7 @@ describe("the header's right side", () => {
       expect(markup).toContain('data-tour="computer"');
       expect(markup).toContain('data-testid="chat-more"');
       const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "pin-thread", "publish", "copy", "download"]);
+      expect(more.items.map((item) => item.key)).toEqual(["find", "new-thread", "start-fresh", "review-now", "pin-thread", "publish", "copy", "download"]);
     } finally {
       delete window.ogb;
       fixture.advanced = true;
@@ -135,7 +134,7 @@ describe("the header's right side", () => {
     expect(markup).toContain('data-tour="computer"');
     expect(markup).toContain('data-testid="chat-more"');
     const more = fixture.menus.find((menu) => menu.ariaLabel === "More")!;
-    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
+    expect(more.items.map((item) => item.key)).toEqual(["find", "start-fresh", "review-now", "pin-thread", "publish", "copy", "download", "activity", "inspector"]);
     const inspector = more.items.find((item) => item.key === "inspector")!;
     expect(inspector.disabled).toBeFalsy();
     expect(inspector.heading).toBeUndefined();
@@ -322,8 +321,8 @@ describe("header name", () => {
     expect(markup()).not.toContain("data-chat-welcome");
     fixture.advanced = false;
     try {
-      expect(markup()).toContain(">I can help you do anything.</h2>");
-      expect(markup()).toContain("Just say what you need. Pepper sets itself up for the job.");
+      expect(markup()).toContain(">What would you like to do?</h2>");
+      expect(markup()).toContain("Type a request or drop files here for Pepper. Review before you send.");
       expect(markup().match(/<button[^>]*data-starter=/g)).toHaveLength(4);
     } finally {
       fixture.advanced = true;
@@ -802,17 +801,6 @@ describe("screen reader announcements", () => {
 });
 
 describe("a guest's composer on a Cloud home", () => {
-  it("offers a new conversation in one click, with no dialog", () => {
-    const onNew = vi.fn();
-    const markup = renderToStaticMarkup(createElement(NewConversationInstead, { onNew }));
-    expect(markup).toContain("You can only write in conversations you started on this Cloud.");
-    expect(markup).toContain(">New conversation<");
-    expect(markup).not.toContain("<textarea");
-    const tree = NewConversationInstead({ onNew }) as { props: { children: Array<{ type: string; props: { onClick?: () => void } }> } };
-    tree.props.children.find((child) => child.type === "button")!.props.onClick!();
-    expect(onNew).toHaveBeenCalledOnce();
-  });
-
   it("takes the composer's place only where the device may not write", () => {
     fixture.canWrite = false;
     const refused = renderToStaticMarkup(createElement(ChatView, { bot }));

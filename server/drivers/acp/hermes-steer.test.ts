@@ -13,7 +13,6 @@ import { publishedMessages } from "../../harness/text-items.testkit.ts";
 import { AntigravityDriver } from "../antigravity.ts";
 import { ClineAgentDriver } from "./cline.ts";
 import { CommandCodeAgentDriver } from "./command-code.ts";
-import { CopilotAgentDriver } from "./copilot.ts";
 import { CustomAcpDriver } from "./custom.ts";
 import { DeepSeekAgentDriver } from "./deepseek.ts";
 import { DroidAgentDriver } from "./droid.ts";
@@ -206,8 +205,8 @@ describe("Hermes's answers to /steer", () => {
 describe("other ACP engines", () => {
   // Each runs against an agent that offers /steer: an engine whose own support is unproven still never steers.
   it.each([
-    GeminiAgentDriver, KimiAgentDriver, DroidAgentDriver, QwenAgentDriver, ClineAgentDriver,
-    CopilotAgentDriver, CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver,
+    GeminiAgentDriver, KimiAgentDriver, QwenAgentDriver, ClineAgentDriver,
+    CommandCodeAgentDriver, KiroAgentDriver, CustomAcpDriver,
   ] as AnyProviderDriver[])("$driverKind does not steer", async (driver) => {
     await start(driver);
     expect(instance!.adapter.capabilities.queueing).toBeUndefined();
@@ -220,8 +219,8 @@ describe("other ACP engines", () => {
     expect(instance!.adapter.steer).toBeTypeOf("function");
   });
 
-  it("DeepSeek Harness refuses a steer when the agent offers only Hermes's /steer command", async () => {
-    await start(DeepSeekAgentDriver, { DSH_HOME: join(scratch, "dsh"), FAKE_ACP_GATE_FILE: gate() });
+  it.each([DeepSeekAgentDriver, DroidAgentDriver])("$driverKind refuses a steer when the agent offers only Hermes's /steer command", async (driver) => {
+    await start(driver, { DSH_HOME: join(scratch, "dsh"), FAKE_ACP_GATE_FILE: gate() });
     const turnId = await runningTurn();
     expect(await instance!.adapter.steer!(threadId, "Use pytest.")).toBe("refused");
     await finished(turnId);

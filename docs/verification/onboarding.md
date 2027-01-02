@@ -1,13 +1,6 @@
 # Welcome flow and guided tour
 
-The first run lands in the chat. With an AI working, there is no screen at all: MausBot is introduced as the Chief of
-Staff where there is none, and its chat opens with its three lines, its follow-up (written once by the server,
-`POST /api/bots/:id/helper-followup`, from what the app found, never by asking an AI) and chips that offer only what is
-still missing. With no AI working, one screen comes first, "Welcome to OpenMausBot": the sign-ins (Claude, ChatGPT and
-OpenCode) with "Other ways to connect · Set up later" under them; once an AI answers its one test message, or Set up
-later is pressed, the same chat opens. Someone new (no welcome finished before, no reply yet) has What's new counted as
-seen, so it never covers their first reply; someone upgrading keeps it. The app tour starts only from Settings → Replay
-app tour.
+On a new personal workspace, connect an AI first. Even when an AI is already connected, the person chooses which account to continue with before the goals appear. Each goal creates two specialists, opens a group chat and sends one starter request to both of them. Choosing **Start with a chat instead** opens MausBot without creating any bots. **Set up later** keeps the chat available and defers the picker until an AI is ready, provided nobody has started work yet. Personal Cloud setup offers the same goals after the initial transfer choice when an AI is ready. Team setup keeps its existing flow.
 
 Launch the isolated full-app fixture following [Chat UI](chat-ui.md):
 
@@ -26,7 +19,7 @@ first-run onboarding through the fixture-only `?onboarding=1` entry. It uses
 the real renderer and fake-engine server. No provider login, real phone
 pairing, native permissions or user workspace is involved.
 
-Assertions cover the chat a first run lands in: no welcome screen with an AI working, MausBot introduced so its old
+The recipe checks four goals and takes the chat option. It verifies that MausBot is introduced so its old
 first-launch card never comes, its first messages and one saved follow-up, the completion saved with `met-chief-v1` and
 What's new counted as seen; no app tour after the welcome or a reload; automatic starter-model selection and a
 successful first composer message without opening the model picker; every app tour step from Settings, persistence after
@@ -58,13 +51,23 @@ The server tests launch only disposable homes and repository-owned fake engines.
 They cover a genuinely signed-out first install, a missing CLI connected later,
 and first-send discovery without opening settings. They assert the selected model
 in persisted bot records and fake-provider arguments, settled turns and bounded
-transcripts. Existing bot choices and explicitly pinned thread models survive
+transcripts. A send before any provider is ready is refused as `409` with `code: "no_ai"` and
+stores nothing. Existing bot choices and explicitly pinned thread models survive
 both automatic repair and a restart. Disabled and signed-out engines stay unset.
 Guarded messages recheck permissions after held provider discovery before starting.
 Pure-picker tests cover API/custom engines, empty catalogs, fallback model options
 and organization policy. Dialog tests cover blank saved new-bot templates without
 replacing deliberate choices. Real provider authentication and packaged native
 installation are not exercised by these offline fixtures.
+
+While a bot on the person's own computer has no AI, a line above its message box says so and opens Connect an AI
+(`src/components/NoAiLine.test.ts`). It is read from the bot's own model selection, so it survives a reload and goes
+once the server gives the bot an AI. MausBot's unanswered intro offers the same itself, so the line waits for the first
+message there.
+
+A new bot never moves off the AI saved for new bots by itself. While that AI is signed out or not ready, the line names
+it and offers its sign-in or setup, and **Use … for …** when another AI is ready. Pressing that moves this bot only; the
+saved default stays. The refused send says the same, so the terminal and the phone get it too.
 
 ## Organization row, hosted beats and member note (Sep 23 2026)
 

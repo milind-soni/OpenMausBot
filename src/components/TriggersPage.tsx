@@ -1,5 +1,6 @@
+import { ExampleRun } from "./workflows/ExampleRun";
 import { imeComposing } from "@/lib/send-key";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Pause, Play, Plus, Search, Zap } from "lucide-react";
 
 import { automationsFrom, automationSentence, automationStatus, capital, orderAutomations, runLine, statusLine, statusWord, type Automation } from "@/lib/automations";
@@ -13,6 +14,7 @@ import { useBotsApartFromTurns } from "@/state/apart-from-turns";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { useAppTriggers } from "@/lib/app-triggers";
 import { useMinuteTick } from "@/lib/minute-tick";
+import { useFeature } from "@/lib/use-feature";
 import { useTeamShell } from "@/lib/team-shell";
 import { AppEventEditor } from "./automations/AppEventEditor";
 import { type AutomationActions, SET_ALL_BUSY, useAllAutomationActions } from "./automations/app-actions";
@@ -35,6 +37,8 @@ import { UndoToast, useUndoToast } from "./UndoToast";
 import { WebhookEditor } from "./WebhookTrigger";
 import { schedulableBots, useTeamPeople } from "@/state/team-people";
 
+const AutomationCanvas = lazy(() => import("./automations/canvas/AutomationCanvas"));
+
 /** The bot filter earns its place only on a long list shared by several bots; the search box only on a long list. */
 const FILTER_FROM = 9;
 const NO_BOTS: Bot[] = [];
@@ -43,7 +47,7 @@ const NO_BOTS: Bot[] = [];
 export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpenRoom: (id: string) => void }) {
   const state = useStoreSelector((s) => ({
     routinesFocus: s.routinesFocus, routines: s.routines, webhooks: s.webhooks, routineRuns: s.routineRuns, routineRunsSince: s.routineRunsSince, sections: s.sections,
-    routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
+    teamMode: Boolean(s.config?.team), routinesUnreadable: s.config?.routinesUnreadable, routinesLoadState: s.routinesLoadState, hydrated: s.hydrated,
   }), sameFields), bots = useBotsApartFromTurns(), dispatch = useStoreDispatch();
   const actions = useAllAutomationActions(), shell = useTeamShell();
   useMinuteTick();
@@ -59,6 +63,8 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const [historyStatus, setHistoryStatus] = useState<RoutineRunStatusFilter>(focus?.runStatus ?? "all");
   const [newText, setNewText] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ kind: SetUpKind; id?: string; botId?: string } | null>(null);
+  const canvasOn = useFeature("automationCanvas");
+  const [canvasId, setCanvasId] = useState<string | null>(null);
   const routinesOnly = window.ogb?.remoteClient?.active === true;
   const visibleBots = bots.filter((bot) => !bot.hidden);
   // An editor reads each bot's threads, so while one is open the page follows every change to the bots.
@@ -72,6 +78,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
     // "Open" from a chat card or a notice names the automation: open its panel.
     if (focus?.routineId && focus.section !== "logs" && focus.section !== "history") setOpenId(focus.routineId);
     setHistoryStatus(focus?.runStatus ?? "all");
+    setCanvasId(null);
   }, [focus]);
   useEffect(() => { backButtonRef.current?.focus({ preventScroll: true }); }, []);
 
@@ -98,6 +105,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
   const emptyShown = view === "list" && listed.length === 0 && !query && !state.routinesUnreadable && (all.length > 0 || (state.routinesLoadState !== "loading" && state.hydrated));
   const groups = groupByBot(listed, botName);
   const open = all.find((automation) => automation.id === openId) ?? null;
+  const canvas = canvasOn ? all.find((automation) => automation.id === canvasId) ?? null : null;
   const history = focus?.section === "history";
   const openHistoryRun = (run: RoutineRun) => {
     const automation = all.find((candidate) => candidate.id === run.routineId);
@@ -107,7 +115,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       actions.openRun(automation, run);
     } else { setPinnedRunId(run.id); setOpenId(automation.id); }
   };
-  const setAll = usePauseAll(view === "list" && !history ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query, ...(folders.active ? [listed.map(item => item.id).sort()] : [])]), actions);
+  const setAll = usePauseAll(view === "list" && !history && !canvas ? listed : [], all, JSON.stringify([activeDepartment, showFilter ? botFilter : "all", query, ...(folders.active ? [listed.map(item => item.id).sort()] : [])]), actions);
   const toggle = (automation: Automation) => {
     if (actions.busy) return;
     setAll.forget(automation.id);
@@ -124,14 +132,14 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       <ToolPageHeader backLabel={t("automations.back")} onBack={onBack} backRef={backButtonRef} besideSidebar={view === "list"}>
           <h1 data-tour="automations-page" className={TOOL_PAGE_TITLE}>{t("automations.title")}</h1>
           <ToolPageActions>
-            {showDepartments && !history && (
+            {showDepartments && !history && !canvas && (
               <Select size="sm" aria-label={t("automations.allDepartments")} value={activeDepartment} onChange={(event) => { setDepartment(event.target.value); setBotFilter("all"); }} className="max-w-[180px]">
                 <option value="all">{t("automations.allDepartments")}</option>
                 {departments.names.map((name) => <option key={name} value={name}>{name}</option>)}
                 {departments.hasGeneral && <option value={GENERAL_DEPARTMENT}>{t("automations.generalDepartment")}</option>}
               </Select>
             )}
-            {showFilter && view === "list" && !history && (
+            {showFilter && view === "list" && !history && !canvas && (
               <Select size="sm" aria-label={t("automations.allBots")} value={botFilter} onChange={(event) => setBotFilter(event.target.value)} className="max-w-[180px]">
                 <option value="all">{t("automations.allBots")}</option>
                 {departmentBots.map((bot) => <option key={bot.id} value={bot.id}>{bot.name}</option>)}
@@ -156,7 +164,11 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
       </ToolPageHeader>
 
       <div className="relative flex min-h-0 flex-1">
-        {history ? (
+        {canvas ? (
+          <Suspense fallback={null}>
+            <AutomationCanvas key={canvas.id} automation={canvas} automations={orderAutomations(all)} botName={botName} onBack={() => { setOpenId(canvas.id); setCanvasId(null); }} onOpen={setCanvasId} />
+          </Suspense>
+        ) : history ? (
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-5xl px-4 pt-4 sm:px-6 sm:pt-6">
               <button type="button" onClick={() => dispatch({ type: "showRoutines", view: "list", botId: focus?.botId })} className="text-[12px] text-accent hover:underline">{t("automations.title")}</button>
@@ -168,6 +180,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
           <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto w-full max-w-3xl p-4 sm:p-6">
               <FolderFilter folders={folders} />
+              <ExampleRun team={state.teamMode} {...(botFilter!=="all"?{botId:botFilter}:{})}/>
               <LimitWarnings botFilter={showFilter ? botFilter : "all"} />
               {state.routinesUnreadable && <div role="alert" className="mb-4 rounded-lg bg-danger/10 p-3 text-[12px] leading-relaxed text-danger" data-routines-unreadable="">{t("routines.unreadable")}</div>}
               {all.length === 0 && state.routinesUnreadable ? null : all.length === 0 && (!state.hydrated || state.routinesLoadState === "loading") ? (
@@ -226,6 +239,7 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
                           {status.state === "needs-you"
                             ? <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[13px] text-warning">{status.reason}<FixButton automation={automation} status={status} actions={actions} onEdit={() => setEditing({ kind: automation.kind, id: automation.id })} className="relative z-10" /></div>
                             : <div className="mt-0.5 text-[12px] text-ink-tertiary">{capital(statusLine(automation, undefined, false))}</div>}
+                          {status.state === "paused" && status.reason && <div data-automation-paused-reason="" className="mt-0.5 text-[12px] text-ink-secondary">{status.reason}</div>}
                           <FolderChoice folders={folders} item={automation} title={name || sentenceOf(automation)} />
                           {problemLine && <button type="button" data-automation-problem="" onClick={() => setOpenId(automation.id)} className="mt-1 flex items-baseline gap-2 text-left text-[13px] text-ink-secondary hover:text-ink">
                             {!status.unfinished && <span aria-hidden="true" className="size-2 shrink-0 self-center rounded-full bg-danger" />}
@@ -249,9 +263,10 @@ export function TriggersPage({ onBack, onOpenRoom }: { onBack: () => void; onOpe
             </div>
           </div>
         )}
-        {open && (
+        {open && !canvas && (
           <div className="absolute inset-y-0 right-0 z-30 flex shadow-2xl lg:static lg:shadow-none">
-            <AutomationPanel key={`${open.id}:${pinnedRunId ?? ""}`} pinnedRunId={pinnedRunId} automation={open} sentence={sentenceOf(open)} actions={{ ...actions, toggle }} onClose={() => { setOpenId(null); setPinnedRunId(undefined); }} onDeleted={() => { setOpenId(null); setPinnedRunId(undefined); }} onEdit={() => setEditing({ kind: open.kind, id: open.id })} />
+            <AutomationPanel key={`${open.id}:${pinnedRunId ?? ""}`} pinnedRunId={pinnedRunId} automation={open} sentence={sentenceOf(open)} actions={{ ...actions, toggle }} onClose={() => { setOpenId(null); setPinnedRunId(undefined); }} onDeleted={() => { setOpenId(null); setPinnedRunId(undefined); }} onEdit={() => setEditing({ kind: open.kind, id: open.id })}
+              {...(canvasOn ? { onCanvas: () => setCanvasId(open.id) } : {})} />
           </div>
         )}
       </div>

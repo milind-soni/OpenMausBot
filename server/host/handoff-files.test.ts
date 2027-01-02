@@ -393,6 +393,45 @@ describe("returning", () => {
     expect((await files.forTurn(parent, true, "resume")).text).toBe(resumed.text);
   });
 
+  it("only carries attachments for the results selected for this review", async () => {
+    const { files, parent, child } = assigned(setup());
+    const other = node("a2", "cy", "t-cy", { parentId: "root" });
+    for (const [job, name] of [[child, "first.csv"], [other, "second.csv"]] as const) {
+      const { attachment: file, saved } = await attachment(name);
+      expect(files.attached(job.id, file, saved.bytes)).toBe(true);
+      job.status = "completed";
+    }
+    const first = (await files.forTurn(parent, true, "resume", [child.id])).text;
+    expect(first).toContain("first.csv");
+    expect(first).not.toContain("second.csv");
+    const second = (await files.forTurn(parent, true, "resume", [other.id])).text;
+    expect(second).toContain("second.csv");
+    expect(second).not.toContain("first.csv");
+  });
+
+  it("redelivers only the selected result's files after a review hits a cap", async () => {
+    const { files, parent, child } = assigned(setup());
+    const other = node("a2", "cy", "t-cy", { parentId: "root" });
+    for (const [job, name] of [[child, "reviewed.csv"], [other, "unrelated.csv"]] as const) {
+      const { attachment: file, saved } = await attachment(name);
+      expect(files.attached(job.id, file, saved.bytes)).toBe(true);
+      job.status = "completed";
+    }
+    const seen: string[] = [];
+    const wrapped = files.around(async (_node, _resumed, _signal, turn) => {
+      seen.push(turn.text);
+      return turn.turn === "resume" ? { ok: true, text: "", cap: { note: "Continue" } } : { ok: true, text: "Checked" };
+    });
+    const composed = { text: "report", note: "report", restartNote: "", returnedReportIds: [child.id] };
+    await wrapped(parent as never, true, new AbortController().signal, { ...composed, turn: "resume" });
+    await wrapped(parent as never, false, new AbortController().signal, { ...composed, turn: "continued" });
+    expect(seen).toHaveLength(2);
+    for (const text of seen) {
+      expect(text).toContain("reviewed.csv");
+      expect(text).not.toContain("unrelated.csv");
+    }
+  });
+
   it("starts a turn that has no files at once, as it would without this module", async () => {
     const { files, parent, child } = assigned(setup());
     const order: string[] = [];
@@ -625,6 +664,16 @@ describe("one coordinate_bots call", () => {
       send: async () => ({ status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "injected", requestId: "a1", detail: "already sent: it is under way and its result will resume you" }] } }) });
     expect(result.body.files).toBe("Not passed to @Ben: the same work is already with them and was not sent again, so these files did not go. Pass them in a message of its own, or with rework true once that work has finished.");
     expect(files.reserveDay("ana", HANDOFF_FILES_PER_DAY, 0)).toBeNull();
+  });
+
+  it("recognises a repeat that names the picked model at the end of its receipt", async () => {
+    const files = setup();
+    write("report.pdf");
+    files.sent("a1", ANA, [{ kind: "file", path: join(ATTACHMENTS_DIR, "earlier.pdf"), name: "earlier.pdf", mime: "application/pdf", bytes: 1 }]);
+    const result = await files.coordinate({ paths: ["report.pdf"], senderId: "ana", recipients: 1, saveOne: saver(),
+      send: async () => ({ status: 200, body: { receipts: [{ botId: "ben", botName: "Ben", outcome: "injected", requestId: "a1",
+        detail: "already sent: it is under way and its result will resume you · Verification fixture · Claude Opus 5" }] } }) });
+    expect(result.body.files).toBe("Not passed to @Ben: the same work is already with them and was not sent again, so these files did not go. Pass them in a message of its own, or with rework true once that work has finished.");
   });
 
   it("says the record of the files could not be saved, so nobody is promised a notice that will not come", async () => {

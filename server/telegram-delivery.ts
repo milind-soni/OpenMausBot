@@ -5,6 +5,11 @@ import type { TelegramChat } from "./telegram.ts";
 import type { TelegramMember, TelegramRoute } from "./telegram-store.ts";
 import type { TelegramIssue } from "../shared/telegram.ts";
 
+const RETRY_MS = 30_000;
+const QUICK_RETRY_MS = 2_000;
+// Telegram refuses a bot that sends more than about 30 messages a second to all its chats together.
+const BETWEEN_CHATS_MS = 50;
+
 type Delivery = {
   starting?: string;
   flushing?: boolean;
@@ -12,6 +17,9 @@ type Delivery = {
   unsettled?: string;
   settleTimer?: NodeJS.Timeout;
   retry?: NodeJS.Timeout;
+  waitsForLink?: boolean;
+  neverSent?: number;
+  quickRetryUsed?: boolean;
   issue?: TelegramIssue;
 };
 
@@ -33,12 +41,35 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
   }
   signal.addEventListener("abort", () => { for (const route of lanes.keys()) remove(route); }, { once: true });
 
+  function retryDelay(s: Delivery, error: unknown) {
+    if (!(error instanceof TelegramError)) return RETRY_MS;
+    if (error.retryMs) return error.retryMs;
+    const turn = [...lanes.values()].filter(other => other.retry).length * BETWEEN_CHATS_MS;
+    if (error.noAnswer === "neverSent") {
+      s.neverSent = (s.neverSent ?? 0) + 1;
+      return Math.min(RETRY_MS, QUICK_RETRY_MS * 2 ** Math.min(s.neverSent - 1, 4)) + turn;
+    }
+    if (!error.noAnswer || s.quickRetryUsed) return RETRY_MS;
+    s.quickRetryUsed = true;
+    return QUICK_RETRY_MS + turn;
+  }
+  function retryIn(route: TelegramRoute, s: Delivery, delay: number) {
+    clearTimeout(s.retry);
+    s.retry = setTimeout(() => { s.retry = undefined; void flush(route); }, delay);
+    s.retry.unref();
+  }
+  function linkBack() {
+    let turn = 0;
+    for (const [route, s] of lanes) if (s.retry && s.waitsForLink) retryIn(route, s, turn++ * BETWEEN_CHATS_MS);
+  }
+
   async function flush(route: TelegramRoute) {
     if (!current(route) || !route.pending.length) { presentation.stop(route); return; }
     const s = lane(route);
     if (s.retry || s.issue === "blocked" || s.issue === "token") return;
     if (s.flushing) { s.again = true; return; }
     const { chatId, topic, threadId, botId } = route;
+    const delivered = () => { s.neverSent = 0; s.quickRetryUsed = false; save(); };
     s.flushing = true;
     try {
       while (current(route) && route.pending.length && threadId) {
@@ -71,7 +102,8 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
           if (!item.notified) {
             await api.send(chatId, "MausBot needs your input. Open the Telegram conversation in OpenMausBot to continue.", topic);
             item.notified = true;
-            save();
+            s.issue = undefined;
+            delivered();
           }
           return;
         }
@@ -79,7 +111,7 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
         const parts = result.state === "joined" ? [] : telegramChunks(text || "No answer was available. Check the conversation in OpenMausBot.");
         if (text && parts.length && !item.sent && allowed() && await api.rich(chatId, text, topic)) {
           item.sent = parts.length;
-          save();
+          delivered();
         }
         for (let i = item.sent ?? 0; i < parts.length; i++) {
           if (!allowed()) return;
@@ -91,7 +123,7 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
             await api.send(chatId, parts[i]!, topic);
           }
           item.sent = i + 1;
-          save();
+          delivered();
         }
         if (item.voice && text && text.length <= 500 && chatId > 0 && allowed() && member(item.person)?.spoken) {
           try {
@@ -109,13 +141,12 @@ export function telegramDelivery(chat: TelegramChat, api: ReturnType<typeof tele
       const issue = error instanceof TelegramError ? error.issue : "delivery";
       s.issue = issue === "network" ? "delivery" : issue;
       if (s.issue === "token" || s.issue === "blocked") return;
-      const delay = error instanceof TelegramError && error.retryMs || 30_000;
-      s.retry = setTimeout(() => { s.retry = undefined; void flush(route); }, delay);
-      s.retry.unref();
+      s.waitsForLink = error instanceof TelegramError && error.noAnswer === "neverSent";
+      retryIn(route, s, retryDelay(s, error));
     } finally {
       s.flushing = false;
       if (s.again) { s.again = false; void flush(route); }
     }
   }
-  return { lane, remove, flush };
+  return { lane, remove, flush, linkBack };
 }

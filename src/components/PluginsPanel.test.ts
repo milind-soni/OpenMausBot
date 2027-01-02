@@ -187,11 +187,13 @@ describe("connected-app status races", () => {
 
   it("names the exact account and limits disconnect confirmation to that account", () => {
     expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", alias: "work" })).toBe(
-      "Disconnect “work” (ca_work) from Gmail? Only this Gmail account will be revoked. Your other Gmail accounts will stay connected.",
+      "Disconnect “work” (ca_work) from Gmail? Only this Gmail account will be disconnected. Your other Gmail accounts will stay connected.",
     );
     expect(disconnectAccountConfirmation("GitHub", { id: "ca_personal" })).toContain(
-      "Disconnect “ca_personal” from GitHub? Only this GitHub account will be revoked.",
+      "Disconnect “ca_personal” from GitHub? Only this GitHub account will be disconnected.",
     );
+    expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", alias: "work", name: "ada@example.com" })).toContain("Disconnect “work” (ada@example.com, ca_work) from Gmail?");
+    expect(disconnectAccountConfirmation("Gmail", { id: "ca_work", name: "ada@example.com" })).toContain("Disconnect “ada@example.com” (ca_work) from Gmail?");
   });
 
   it("recognizes the existing-account alias guard and ignores unrelated errors", () => {
@@ -274,6 +276,13 @@ describe("connected apps setup notice", () => {
     expect(connectorSetupNotice({ ...base, setup: "needs-setup", remoteClient: true })).toEqual({
       key: "connectors.setupNeededRemote",
       tone: "info",
+    });
+  });
+
+  it("never asks for a restart while the host is still trying by itself", () => {
+    expect(connectorSetupNotice({ ...base, setup: "service-retrying" })).toEqual({
+      key: "connectors.serviceRetrying",
+      tone: "warning",
     });
   });
 

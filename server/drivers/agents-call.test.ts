@@ -20,6 +20,20 @@ function context(overrides: Partial<ToolCallContext> = {}): ToolCallContext {
   };
 }
 
+describe("attach_file", () => {
+  it.each([
+    [true, "Held draft.txt (4 bytes) for review. It has not been published in the chat."],
+    [undefined, "Attached draft.txt (4 bytes). It now appears in the chat with a preview."],
+  ])("reports the actual publication status (heldForReview=%s)", async (heldForReview, text) => {
+    expect(await callTool("attach_file", { path: "draft.txt" }, context({
+      client: {
+        api: async () => ({}),
+        apiResponse: async () => ({ ok: true, status: 200, body: { name: "draft.txt", bytes: 4, heldForReview } }),
+      },
+    }))).toEqual({ text });
+  });
+});
+
 describe("send_voice_note", () => {
   it("refuses a missing or blank note with the shape a retry needs", async () => {
     for (const args of [{}, { text: "   " }]) {
@@ -197,6 +211,26 @@ describe("team creation with every optional field filled in", () => {
       recording(calls, { self: true, state: "queued", threadId: "t-1", title: "Review" }));
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
+  });
+
+  it("start_thread forwards an advertised model variant", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const modelSelection = { instanceId: "antigravity", model: "gemini-4-neon", variant: "high" };
+    const result = await callTool("start_thread", { title: "Second opinion", message: "Review this.", model_selection: modelSelection },
+      recording(calls, { self: true, state: "running", threadId: "t-1", title: "Second opinion" }));
+    expect(result.isError).toBeFalsy();
+    expect(calls[0].body.modelSelection).toEqual(modelSelection);
+  });
+
+  it("start_thread keeps its own refusal wording for a malformed model_selection, with a copyable example", async () => {
+    const calls: Array<{ path: string; body: any }> = [];
+    const result = await callTool("start_thread", { title: "Review", message: "Review it.", model_selection: { instanceId: "codex" } },
+      recording(calls, { self: true, state: "running", threadId: "t-1", title: "Review" }));
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("start_thread model_selection needs instanceId and model");
+    expect(result.text).toContain("list_models");
+    expect(result.text).toContain('{"model_selection":{"instanceId":"codex","model":"gpt-5"}}');
+    expect(calls).toEqual([]);
   });
 });
 
@@ -827,6 +861,13 @@ describe("coordinate_bots", () => {
     return { result, calls };
   }
 
+  it("treats a null amendment as omitted, and passes an explicit amendment through", async () => {
+    const { calls } = await coordinate({ ...BASE, amend: null });
+    expect(calls[0]!.body).not.toHaveProperty("amend");
+    expect((await coordinate({ ...BASE, amend: true })).calls[0]!.body.amend).toBe(true);
+    expect((await coordinate({ ...BASE, amend: "true" })).result.isError).toBe(true);
+  });
+
   it("passes files on as given, and refuses a files value that is not a short list of paths", async () => {
     const { result, calls } = await coordinate({ ...BASE, files: ["report.pdf", "/home/cua/workspace/chart.png"] });
     expect(result.isError).toBeFalsy();
@@ -944,6 +985,38 @@ it("falls back to a nonblank camelCase groupId when group_id is blank", async ()
     const { result, calls } = await coordinate({ ...BASE, group_id: "room-9", groupId: "room-9" });
     expect(result.isError).toBeFalsy();
     expect(calls[0].body.groupId).toBe("room-9");
+  });
+
+  it("forwards model_selection trimmed, drops blank effort or variant, and refuses a malformed choice before sending", async () => {
+    const { result, calls } = await coordinate({ ...BASE, thread: "new", model_selection: { instanceId: " codex ", model: " gpt-5 ", effort: " high ", variant: " " } });
+    expect(result.isError).toBeFalsy();
+    expect(calls).toEqual([{ path: "/api/internal/coordinate-bots", body: { botIds: ["bot-scout"], message: "Review the draft.", thread: "new", modelSelection: { instanceId: "codex", model: "gpt-5", effort: "high" } } }]);
+    for (const model_selection of ["codex", {}, { instanceId: "codex" }, { model: "gpt-5" }, { instanceId: "codex", model: "gpt-5", effort: 1 }, { instanceId: "codex", model: "gpt-5", variant: 1 }]) {
+      const refused = await coordinate({ ...BASE, thread: "new", model_selection });
+      expect(refused.result.isError, JSON.stringify(model_selection)).toBe(true);
+      expect(refused.result.text).toContain("coordinate_bots model_selection needs instanceId and model");
+      expect(refused.result.text).toContain("list_models");
+      expect(refused.result.text).toContain('{"model_selection":{"instanceId":"codex","model":"gpt-5"}}');
+      expect(refused.calls).toEqual([]);
+    }
+  });
+
+  it("reads coordinate_bots model_selection null or blank as left out and parses a JSON string object before cleaning blanks", async () => {
+    for (const blank of [null, "", " "]) {
+      const omitted = await coordinate({ ...BASE, thread: "new", model_selection: blank });
+      expect(omitted.result.isError).toBeFalsy();
+      expect(omitted.calls[0]!.body).toEqual({ botIds: ["bot-scout"], message: "Review the draft.", thread: "new" });
+    }
+    const asJson = await coordinate({ ...BASE, thread: "new", model_selection: ' {"instanceId":" codex ","model":" gpt-5 ","effort":"","variant":" "} ' });
+    expect(asJson.result.isError).toBeFalsy();
+    expect(asJson.calls[0]!.body.modelSelection).toEqual({ instanceId: "codex", model: "gpt-5" });
+    for (const bad of ['{"instanceId":', '[{"instanceId":"codex","model":"gpt-5"}]']) {
+      const refused = await coordinate({ ...BASE, thread: "new", model_selection: bad });
+      expect(refused.result.isError, bad).toBe(true);
+      expect(refused.result.text).toContain("list_models");
+      expect(refused.result.text).toContain('{"model_selection":{"instanceId":"codex","model":"gpt-5"}}');
+      expect(refused.calls).toEqual([]);
+    }
   });
 });
 

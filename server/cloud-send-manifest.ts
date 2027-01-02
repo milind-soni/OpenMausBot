@@ -2,7 +2,7 @@
 // fingerprint per kind, on this computer and on their Cloud alike, so the desktop can check that a move carried it all.
 // Read only, never a secret: credentials are named here and checked by fingerprint (cloud-send-verify.ts).
 import type { ChatStore } from "./cloud-chat-merge.ts";
-import { listBotFiles, type BotFile } from "./cloud-send-files.ts";
+import { foldsNames, listBotFiles, type BotFile, type Folds } from "./cloud-send-files.ts";
 import { chatHeads, conversationSettings } from "./cloud-send-chats.ts";
 import { activeLeaves, attachmentNamesOf } from "./cloud-send-rows.ts";
 import { roomGoes } from "./cloud-send-scope.ts";
@@ -38,6 +38,8 @@ export interface CloudSendManifest {
   attachments?: string[];
   /** Left out when not asked for: GET /api/cloud-send/files?bot= lists them a bot at a time. */
   files?: BotFile[];
+  /** Which names this server's disk takes for one; none on a disk that tells every name apart. */
+  folds?: Folds;
   /** Each automation and whether it is on: the switch turns on there what was on here. */
   automations: Array<{ key: string; on: boolean }>;
   /** The routines' finished runs, by id with their routine's. */
@@ -79,11 +81,12 @@ export async function cloudSendManifest(sources: ManifestSources): Promise<Cloud
     threadId: head.threadId, ...(head.bot ? { bot: head.bot } : { room: head.room }), rows: counts.get(head.threadId)?.rows ?? 0, newest: head.lastId, leaf: leaves.get(head.threadId) ?? head.lastId,
     settings: conversationSettings(store, head),
   }));
-  const attachments = sources.attachments === false ? {} : { attachments: [...attachmentNamesOf(new Set(conversations.map((head) => head.threadId)), sources.dataDir)].sort() };
+  const attachments = sources.attachments === false ? {} : { attachments: [...await attachmentNamesOf(new Set(conversations.map((head) => head.threadId)), sources.dataDir)].sort() };
   const files = sources.files === false ? {} : { files: await listBotFiles(sources.dataDir, sent) };
+  const folds = await foldsNames(sources.dataDir);
   if (only !== undefined) {
     return { v: 1, appVersion: summary.appVersion, items: summary.items, memory: [], journal: [], learned: [], forgotten: [], teams: [], rooms: [], connections: [],
-      conversations, ...attachments, ...files,
+      conversations, ...attachments, ...files, ...folds,
       automations: sources.kinds ? automationSwitches(sources.kinds, only) : [], runs: sources.kinds ? routineRunIds(sources.kinds, only) : [] };
   }
   return {
@@ -102,6 +105,7 @@ export async function cloudSendManifest(sources: ManifestSources): Promise<Cloud
     conversations,
     ...attachments,
     ...files,
+    ...folds,
     automations: sources.kinds ? automationSwitches(sources.kinds) : [],
     runs: sources.kinds ? routineRunIds(sources.kinds) : [],
   };

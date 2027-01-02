@@ -3,9 +3,9 @@ import { t } from "@/lib/i18n";
 import { threadApprovalModes, type Bot, type InstanceInfo } from "@/state/store";
 import type { BotUpdatePatch } from "@/state/bot-patch-queue";
 import { approvalModeFor, supportsApprovalMode, type ApprovalMode } from "../../shared/approval-mode";
-import { atLeast, sameAccess, type BotAccess, type BotAccessLevel, type GrantedLevel } from "../../shared/bot-access";
+import { atLeast, changedAccess, sameAccess, type BotAccessChange, type BotAccessLevel, type GrantedLevel } from "../../shared/bot-access";
 import { botOwner } from "../../shared/bot-owner";
-import { accessOfBot, withPerson } from "@/components/bot-access/access";
+import { accessOfBot } from "@/components/bot-access/access";
 import { offeredEffortLevels, type EffortLevel, type ModelSelection } from "../../shared/wire";
 
 /** Custom is per bot: it can only be granted through the desktop's confirmation for that one bot. */
@@ -20,7 +20,7 @@ export type TeamChange =
 
 export type TeamPlanRow =
   | { bot: Bot; status: "apply"; patch: BotUpdatePatch }
-  | { bot: Bot; status: "apply"; access: BotAccess }
+  | { bot: Bot; status: "apply"; access: BotAccessChange }
   | { bot: Bot; status: "unchanged" }
   | { bot: Bot; status: "skip"; reason: string };
 
@@ -76,18 +76,16 @@ export function teamEffortChoices(bots: readonly Bot[], instances: readonly Inst
   return order.filter((level) => offered.has(level));
 }
 
-/** Sharing is saved whole, so each bot's row is planned again from its latest copy just before it is sent: a grant
- * another admin changed since the preview is kept as they left it. */
+/** Names only what changes, so everyone else the bot is shared with stays as another admin left them. Planned again from
+ * the bot's latest copy just before it is sent, for whoever was given more since the preview. */
 export function planAccess(bot: Bot, change: Extract<TeamChange, { kind: "access" }>): TeamPlanRow {
   if (bot.defaultBot?.person) return { bot, status: "skip", reason: t("teamSettings.skip.ownMausBot") };
   if (bot.yourAccess !== "edit") return { bot, status: "skip", reason: t("teamSettings.skip.cantShare") };
-  const before = accessOfBot(bot);
-  let access: BotAccess = change.everyone ? { ...before, everyone: change.everyone } : before;
-  const person = change.person;
+  const before = accessOfBot(bot), person = change.person;
   // Adding never lowers someone who can already do more.
   const keep = !person || person.email === botOwner(bot) || (person.level && atLeast(before.people[person.email], person.level));
-  if (person && !keep) access = { ...access, ...withPerson(access, person.email, person.level) };
-  return sameAccess(before, access) ? { bot, status: "unchanged" } : { bot, status: "apply", access };
+  const access: BotAccessChange = { ...(change.everyone ? { everyone: change.everyone } : {}), ...(person && !keep ? { people: { [person.email]: person.level } } : {}) };
+  return sameAccess(before, changedAccess(before, access)) ? { bot, status: "unchanged" } : { bot, status: "apply", access };
 }
 
 export function planTeamChange(bots: readonly Bot[], instances: readonly InstanceInfo[], change: TeamChange): TeamPlanRow[] {
@@ -137,7 +135,7 @@ export function planNeedsLocalAutoConsent(plan: readonly TeamPlanRow[]): boolean
 export async function applyTeamPlan(
   plan: readonly TeamPlanRow[],
   persist: (bot: Bot, patch: BotUpdatePatch) => Promise<unknown>,
-  options: { acknowledgeLocalAuto?: boolean; onProgress?: (done: number) => void; share?: (bot: Bot, access: BotAccess) => Promise<"unchanged" | void> } = {},
+  options: { acknowledgeLocalAuto?: boolean; onProgress?: (done: number) => void; share?: (bot: Bot, access: BotAccessChange) => Promise<"unchanged" | void> } = {},
 ): Promise<TeamResultRow[]> {
   const results: TeamResultRow[] = [];
   for (const row of plan) {

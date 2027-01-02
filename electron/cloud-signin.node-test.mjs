@@ -62,8 +62,8 @@ test("the email, the code and the Admin's answers are read strictly", () => {
     assert.equal(parseSignInStart(bad), null, JSON.stringify(bad));
   }
   const admin = (status, code) => Object.assign(new Error("x"), { status, code });
-  assert.deepEqual([admin(403, "sso"), admin(429, "rate_limited"), admin(404, "unsupported"), Object.assign(new Error("x"), { status: 404, opaque: true }), admin(400, "invalid_request"), admin(503, "x"), new TypeError("fetch failed")].map(startFailure),
-    ["sso", "rate-limited", "browser", "browser", "invalid-email", "failed", "failed"]);
+  assert.deepEqual([admin(403, "sso"), admin(429, "rate_limited"), admin(404, "unsupported"), Object.assign(new Error("x"), { status: 404, opaque: true }), admin(400, "invalid_request"), admin(503, "mail_unavailable"), admin(503, "x"), Object.assign(new Error("x"), { status: 503, opaque: true }), new TypeError("fetch failed")].map(startFailure),
+    ["sso", "rate-limited", "browser", "browser", "check-email", "mail-unavailable", "failed", "failed", "unreachable"]);
   assert.deepEqual([admin(400, "invalid_code"), admin(410, "expired"), admin(403, "sso"), admin(403, "two_factor"), admin(403, "signup_closed"), admin(403, "device_limit"), admin(429, "rate_limited"),
     Object.assign(new Error("x"), { status: 403, opaque: true })].map(verifyFailure), ["wrong-code", "expired", "sso", "two-factor", "signup-closed", "device-limit", "rate-limited", "failed"]);
 });
@@ -151,6 +151,22 @@ test("limits, an expired code and the Admin's refusals each come back as one pla
   f.now += 600_001;
   assert.deepEqual(await f.client.emailVerify(CODE), { outcome: "expired" }, "past its ten minutes: not asked");
   assert.equal(f.saved, null);
+});
+
+test("a code that can't be sent says why: the Cloud's mail is down, the address looks misspelled, or nothing answered", async t => {
+  const warnings = [], f = await fixture(t, { warn: line => warnings.push(line) });
+  f.start = { status: 503, body: { error: "mail_unavailable", errorDescription: "We couldn't send the code just now. Try again in a few minutes.", interval: 60 } };
+  assert.deepEqual(await f.client.emailStart("person@gmial.com"), { outcome: "mail-unavailable" });
+  const misspelled = suggestion => ({ status: 400, body: { error: "invalid_request", errorDescription: "That email address doesn't look right.", suggestion } });
+  f.start = misspelled("person@gmail.com");
+  assert.deepEqual(await f.client.emailStart("person@gmial.com"), { outcome: "check-email", suggestion: "person@gmail.com" });
+  for (const none of [undefined, "not an address", { email: "person@gmail.com" }]) {
+    f.start = misspelled(none);
+    assert.deepEqual(await f.client.emailStart("person@gmial.com"), { outcome: "check-email" }, String(none));
+  }
+  assert.deepEqual(warnings, ["[cloud] email sign-in could not start: HTTP 503 mail_unavailable"]);
+  const offline = await fixture(t, { warn: () => {}, fetch: async () => { throw new TypeError("fetch failed"); } });
+  assert.deepEqual(await offline.client.emailStart("person@example.test"), { outcome: "unreachable" });
 });
 
 test("a refused Resend keeps the code already sent; a successful one replaces it; another address drops it", async t => {
@@ -297,6 +313,8 @@ test("a sign-in under way in the browser: the email code says so, and cancelling
 test("a sign-in request that fails is logged by its kind only: status, or the network error's code", () => {
   const network = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("unable to verify the first certificate"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }) });
   assert.equal(failureKind(network), "UNABLE_TO_VERIFY_LEAF_SIGNATURE");
+  assert.equal(failureKind(new Error("net::ERR_CERT_AUTHORITY_INVALID")), "ERR_CERT_AUTHORITY_INVALID");
+  assert.equal(failureKind(new Error("net::ERR_FAILED for person@example.test")), "Error", "only a bare network error is named");
   assert.equal(failureKind(Object.assign(new Error("x"), { status: 403, opaque: true })), "HTTP 403 (not the Admin's own answer)");
   assert.equal(failureKind(Object.assign(new Error("x"), { status: 503, code: "unavailable" })), "HTTP 503 unavailable");
   assert.equal(failureKind(Object.assign(new Error("x"), { name: "TimeoutError" })), "TimeoutError");

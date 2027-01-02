@@ -5,6 +5,7 @@
 
 import { execFile as nodeExecFile } from "node:child_process";
 import nodeFs from "node:fs";
+import { notifyBanner } from "./notify-banner.mjs";
 import { pageOf } from "./place-page.mjs";
 
 const ID = /^[\w-]{1,128}$/;
@@ -44,12 +45,21 @@ const WINDOWS_REFUSED = /\(HRESULT: (?:-2143420143|-2143420140)\)/;
 export const refusedBySystem = (platform, error) => platform !== "win32" || WINDOWS_REFUSED.test(String(error));
 const WINDOWS_READ_FOR_MS = 30_000;
 
-/** The last outcome, kept as `{ v: 1, last }`. */
-export function parseNotificationOutcome(text) {
-  try {
-    const value = JSON.parse(text);
-    return value?.v === 1 && (value.last === "shown" || value.last === "failed") ? value.last : null;
-  } catch { return null; }
+/** A place's switches as its page reported them; null is unknown, which may be off. */
+function choicesOf(value) {
+  const { sounds, finished, reports } = value ?? {};
+  return [sounds, finished, reports].every((on) => typeof on === "boolean") ? { sounds, finished, reports } : null;
+}
+
+/** The last outcome and each place's choices, kept as `{ v: 1, last, choices: { [origin]: { sounds, finished, reports } } }`. */
+export function parseNotificationState(text) {
+  let value = null;
+  try { value = JSON.parse(text); } catch { /* nothing kept yet */ }
+  if (value?.v !== 1) return { last: null, choices: {} };
+  return {
+    last: value.last === "shown" || value.last === "failed" ? value.last : null,
+    choices: value.choices && typeof value.choices === "object" ? value.choices : {},
+  };
 }
 
 /** Windows' switch for every app's notifications (Settings → System → Notifications); null when it can't be read. */
@@ -83,7 +93,8 @@ const originOf = (url) => { try { return new URL(url).origin; } catch { return n
  *   windowsOff?: () => Promise<boolean | null>,
  *   now?: () => number }} deps
  * `window`: the main window, if any. `mayNotify`: the same rule that lets its page use `new Notification`. `reveal`: raises
- * the window. `openPlace`: main's own switch to the place at an origin. `stateFile`: where the system's last answer is kept.
+ * the window. `openPlace`: main's own switch to the place at an origin. `stateFile`: where the system's last answer and the
+ * person's choices are kept.
  */
 export function installDesktopNotifications({
   ipcMain, Notification, nativeImage, fetch, window, mayNotify, reveal, openPlace, openExternal = () => false, stateFile = null,
@@ -92,19 +103,23 @@ export function installDesktopNotifications({
   // Electron drops a notification's handlers once nothing holds it, so each is held until it is replaced or dismissed.
   const live = new Map();
   let waiting = null;
-  let last;
+  let state = null;
   let refusedThisRun = false;
 
-  const lastOutcome = () => {
-    if (last === undefined) { try { last = stateFile ? parseNotificationOutcome(fs.readFileSync(stateFile(), "utf8")) : null; } catch { last = null; } }
-    return last;
+  const kept = () => {
+    if (!state) { let text = ""; try { if (stateFile) text = fs.readFileSync(stateFile(), "utf8"); } catch { /* nothing kept yet */ } state = parseNotificationState(text); }
+    return state;
   };
+  const keep = (change) => {
+    state = { ...kept(), ...change };
+    try { if (stateFile) fs.writeFileSync(stateFile(), JSON.stringify({ v: 1, ...state })); } catch { /* kept for this run */ }
+  };
+  const lastOutcome = () => kept().last;
   /** A first refusal on macOS is not kept: the banner may have come before the person answered macOS's question. */
   const record = (outcome) => {
     if (outcome === "failed" && platform === "darwin" && lastOutcome() === null && !refusedThisRun) { refusedThisRun = true; return; }
     if (outcome === lastOutcome()) return;
-    last = outcome;
-    try { if (stateFile) fs.writeFileSync(stateFile(), JSON.stringify({ v: 1, last })); } catch { /* kept for this run */ }
+    keep({ last: outcome });
   };
   const watch = (banner) => {
     banner.once("show", () => record("shown"));
@@ -151,13 +166,12 @@ export function installDesktopNotifications({
     } catch { return null; }
   };
 
-  ipcMain.handle("desktop-notifications:show", async (event, note) => {
-    const origin = askingOrigin(event);
+  /** `frame`: the page's frame that asked, null when main shows it with no window open. */
+  const show = async (origin, note, frame) => {
     if (!origin || !Notification.isSupported() || !note || typeof note !== "object") return false;
     const { title, body, tag, silent, picture, botId, threadId } = note;
     if (!text(title) || !ID.test(String(botId)) || !ID.test(String(threadId))) return false;
     const key = `${origin}\n${text(tag) || threadId}`;
-    const frame = event.senderFrame;
     const image = await pictureOf(origin, picture);
     const denial = note.denial;
     const canDeny = (platform === "darwin" || platform === "win32") && denial && denial.threadId === threadId
@@ -187,6 +201,13 @@ export function installDesktopNotifications({
     watch(shown);
     shown.show();
     return true;
+  };
+
+  ipcMain.handle("desktop-notifications:show", (event, note) => show(askingOrigin(event), note, event.senderFrame));
+
+  ipcMain.handle("desktop-notifications:choices", (event, value) => {
+    const origin = askingOrigin(event), choices = choicesOf(value);
+    if (origin && choices && JSON.stringify(kept().choices[origin]) !== JSON.stringify(choices)) keep({ choices: { ...kept().choices, [origin]: choices } });
   });
 
   ipcMain.handle("desktop-notifications:status", (event) => (askingOrigin(event) ? status() : null));
@@ -214,6 +235,11 @@ export function installDesktopNotifications({
   });
 
   return {
+    /** A `notify` frame heard with no window open: shown by the choices the page at `origin` last kept, never before it kept any. */
+    async notified(origin, frame) {
+      const choices = choicesOf(kept().choices[origin]);
+      return choices !== null && show(origin, notifyBanner(frame, choices, { picture: frame.avatarUrl }), null);
+    },
     /** The window finished loading a page: a click that was waiting for this place lands now. */
     arrived() {
       if (!waiting) return;

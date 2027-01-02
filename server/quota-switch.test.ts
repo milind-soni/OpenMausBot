@@ -1,15 +1,18 @@
+import { partialProviderFailure } from "./drivers/partial-provider-failure.ts";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { quotaResend, requestRecovery, settleRecovery } from "./host/quota-switch.ts";
 import { DATA_DIR } from "./config.ts";
 import type { ModelSelection, ProviderAdapter, ProviderSnapshot } from "./contracts.ts";
 import { createCoordinator, type Coordinator, type HostTurnResult } from "./coordinator.ts";
 import { PROBE_TIMEOUT_MS } from "./engine-install.ts";
 import { closeMessageDb } from "./message-db.ts";
-import { createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
+import { recoveredFailures, incidentAfterRecovery, canRecoverPartial, createQuotaSwitch, NOT_NOW, quotaSwitchEnabled, type QuotaRequest, type QuotaSwitch, type QuotaSwitchDeps, type QuotaSwitchEngine } from "./quota-switch.ts";
 import { Store, type BotRecord, type Message } from "./store.ts";
 import type { SkippedBackup } from "./host/limit-takeover.ts";
+import { createQuotaSwitchHost, type QuotaSwitchHostDeps } from "./host/quota-switch.ts";
 import { toolFailureMessage } from "./drivers/tool-failure.ts";
 
 const QUOTA = "You've hit your weekly limit · resets Oct 12 at 2:30pm (Asia/Calcutta)";
@@ -17,6 +20,16 @@ const defaultSelection = (): ModelSelection => ({ instanceId: "claude", model: "
 const caps = (extra: Partial<ProviderAdapter["capabilities"]> = {}): ProviderAdapter["capabilities"] =>
   ({ sessionModelSwitch: "unsupported", ...extra });
 const available = async (): Promise<ProviderSnapshot> => ({ state: "available", authenticated: true });
+
+it("only retries of the same request retain the original failure", () => {
+  const previous = { messageId: "ask", failureRowId: "first" };
+  const retry = { attemptedRecoveryModels: [defaultSelection()] };
+  expect(requestRecovery(previous, "ask", retry).recoveringRowIds).toEqual(new Set(["first"]));
+  expect(requestRecovery({ ...previous, recoveringRowIds: new Set(["original"]) }, "ask", retry).recoveringRowIds).toEqual(new Set(["original", "first"]));
+  expect(requestRecovery(previous, "other", retry).recoveringRowIds).toBeUndefined();
+  expect(requestRecovery(previous, "ask").recoveringRowIds).toBeUndefined();
+  expect(requestRecovery({ failureRowId: "first" }, undefined, retry).recoveringRowIds).toBeUndefined();
+});
 
 function engine(instanceId: string, driverKind: string, displayName: string, overrides: Partial<QuotaSwitchEngine> = {}): QuotaSwitchEngine {
   return {
@@ -130,7 +143,7 @@ describe("quota switch", () => {
     store = new Store(defaultSelection);
     bot = store.patchBot(store.createBot().id, { name: "Wren", modelSelection: defaultSelection() })!;
     engines = [engine("claude", "claudeAgent", "Claude"), engine("codex", "codex", "Codex"), engine("kimi", "kimiAgent", "Kimi")];
-    resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => undefined);
+    resend = vi.fn<QuotaSwitchDeps["resend"]>(async () => ({ dispatched: Promise.resolve(true) }));
     gate = vi.fn<QuotaSwitchDeps["gate"]>((_thread, selection) => switchRefusal ? { ok: false, error: switchRefusal } : { ok: true, selection });
     switchRefusal = undefined;
     enabled = true;
@@ -188,8 +201,9 @@ describe("quota switch", () => {
       passed = [];
       flags = undefined;
       deps.turnStops = { failureCause: () => cause, read: () => (flags ? { flags } : undefined) };
+      deps.startupBackups = () => backups;
       deps.takeover = {
-        weighBackups: () => ({ backups, skipped: [] }), passedOver: (_bot, _from, _scope, left) => { passed.push(...left); },
+        weighBackups: (_id, _from, _scope, _approval, chosen) => ({ backups: [...(chosen ?? backups)], skipped: [] }), passedOver: (_bot, _from, _scope, left) => { passed.push(...left); },
         tell: (who, from, facts) => { told.push({ botId: who.id, from, facts }); return null; },
         moved: (_botId, threadId, from, to, resetsAt) => { moves.push({ threadId, from, to, ...(resetsAt ? { resetsAt } : {}) }); },
       };
@@ -202,10 +216,177 @@ describe("quota switch", () => {
       return ranOut(turn, why);
     };
 
+    function partial(status: number | "timeout" = 503) {
+      cause = "provider interrupted";
+      const messageId = said("continue");
+      const turn = begin(bot.threadId, { messageId });
+      const request = requests.get(bot.threadId)!;
+      request.failureRowId = store.appendMessage(bot.threadId, {
+        role: "bot", kind: "activity", requestMessageId: messageId, tool: { name: cause, ok: false },
+      }).id;
+      coordinator.endTurn(turn.id, { ok: false, text: cause });
+      return { request, event: { ...turn.event, stopReason: "error", [partialProviderFailure]: status } };
+    }
+
+    it.each([true, false])("files a partial failure only if backup dispatch fails (available: %s)", async available => {
+      const { event } = partial();
+      if (!available) backups = [];
+      const report = vi.fn();
+      let settle!: () => void;
+      const settled = new Promise<void>(resolve => { settle = resolve; });
+      const switched = quota.turnFailed(bot, event, false, settled);
+      expect(quota.recoveryPending(event.threadId)).toBe(available);
+      const file = incidentAfterRecovery(event, switched, report, () => requests.get(event.threadId));
+      settle();
+      const filed = file();
+      expect(report).not.toHaveBeenCalled();
+      await filed;
+      expect(quota.recoveryPending(event.threadId)).toBe(false);
+      expect(report).toHaveBeenCalledTimes(available ? 0 : 1);
+    });
+
+    it.each(["stopped", "replaced", "removed", "advanced", "unchanged"])("checks the original request before filing a delayed incident (%s)", async change => {
+      const { event, request } = partial();
+      const report = vi.fn();
+      let finish!: () => void;
+      const result = new Promise<null>(resolve => { finish = () => resolve(null); });
+      const file = incidentAfterRecovery(event, result, report, () => requests.get(event.threadId));
+      const filed = file();
+      if (change === "stopped") request.stopped = true;
+      if (change === "replaced") requests.set(event.threadId, { ...request });
+      if (change === "removed") requests.delete(event.threadId);
+      if (change === "advanced") request.turnId = "next";
+      finish();
+      await filed;
+      expect(report).toHaveBeenCalledTimes(change === "unchanged" ? 1 : 0);
+    });
+
+    it.each([503, "timeout"] as const)("replays partial %s once without recording a limit", async status => {
+      const { event } = partial(status);
+      await Promise.all([quota.turnFailed(bot, event, false), quota.turnFailed(bot, event, false)]);
+      expect(resend).toHaveBeenCalledTimes(1);
+      expect(resend.mock.calls[0]?.[5]).toEqual([defaultSelection(), CODEX]);
+      expect(thread().modelSelection).toMatchObject(CODEX);
+      expect(moves).toHaveLength(0);
+      expect(told).toHaveLength(0);
+      expect(notices().some(row => /usage limit/.test(row.name))).toBe(false);
+      expect(notices()).toContainEqual(expect.objectContaining({ nameCode: "chat.notice.backupRequestUnderWay", nameParams: { name: "Codex" } }));
+    });
+
+    it("carries on after a partial 429 with the normal limit record", async () => {
+      const { event } = partial(429);
+      await quota.turnFailed(bot, event, false);
+      expect(resend).toHaveBeenCalledTimes(1);
+      expect(resend.mock.calls[0]?.[6]).toEqual([{ instanceId: "claude", driverKind: "claudeAgent", scope: "engine" }]);
+      expect(moves).toHaveLength(1);
+    });
+
+    it("skips a backup that would fall back to the default and retargets the existing hold", async () => {
+      const { event } = partial();
+      deps.canRecoverOn = (_bot, _thread, candidate) => candidate.instanceId !== CODEX.instanceId;
+      deps.retarget = vi.fn();
+      await quota.turnFailed(bot, event, false);
+      expect(thread().modelSelection).toMatchObject(KIMI);
+      expect(deps.retarget).toHaveBeenCalledWith(bot.id, bot.threadId, defaultSelection(), KIMI, true);
+    });
+
+    it("leaves an unpinned thread untouched", async () => {
+      const { event } = partial(429);
+      deps.canRecoverOn = () => false;
+      await quota.turnFailed(bot, event, false);
+      expect(resend).not.toHaveBeenCalled();
+      expect(thread().modelSelection).toMatchObject(defaultSelection());
+    });
+
+    it("uses only startup backups after a transient failure", async () => {
+      deps.startupBackups = () => [KIMI];
+      const { event } = partial();
+      await quota.turnFailed(bot, event, false);
+      expect(thread().modelSelection).toMatchObject(KIMI);
+      expect(resend.mock.calls[0]?.[6]).toEqual([]);
+    });
+
+    it("keeps a previous subscription limit when the next provider times out", async () => {
+      const { event, request } = partial("timeout");
+      request.recoveryLimits = [{ instanceId: "other-codex", driverKind: "codex", scope: "engine" }];
+      await quota.turnFailed(bot, event, false);
+      expect(thread().modelSelection).toMatchObject(KIMI);
+      expect(resend.mock.calls[0]?.[6]).toEqual(request.recoveryLimits);
+    });
+
+    it.each(["busy", "stop", "changed", "off"])("rechecks partial recovery during a probe: %s", async change => {
+      const { event, request } = partial();
+      let pending = false;
+      engines[1]!.snapshot = async () => {
+        pending = quota.recoveryPending(event.threadId);
+        if (change === "busy") deps.busy = () => true;
+        if (change === "stop") request.stopped = true;
+        if (change === "changed") said("wait");
+        if (change === "off") enabled = false;
+        return available();
+      };
+      await quota.turnFailed(bot, event, false);
+      expect(pending).toBe(true);
+      expect(quota.recoveryPending(event.threadId)).toBe(false);
+      expect(thread().modelSelection).toMatchObject(defaultSelection());
+      expect(resend).not.toHaveBeenCalled();
+    });
+
+    it("skips failed models and preserves the chain when recovery hits a quota", async () => {
+      const attempted = [CODEX, defaultSelection()];
+      const messageId = said("continue");
+      await limited({ messageId, attemptedRecoveryModels: attempted });
+      expect(thread().modelSelection).toMatchObject(KIMI);
+      expect(resend.mock.calls[0]?.[5]).toEqual([...attempted, defaultSelection(), KIMI]);
+      expect(attempted).toHaveLength(2);
+    });
+
+    it("stops when quota backups would cycle through prior attempts", async () => {
+      await limited({ messageId: said("continue"), attemptedRecoveryModels: [CODEX, KIMI, defaultSelection()] });
+      expect(moves).toHaveLength(0);
+      expect(resend).not.toHaveBeenCalled();
+    });
+
+    it("keeps the reset warning when the backup accepts the message but fails during dispatch", async () => {
+      resend.mockImplementationOnce(quotaResend(async ({ threadId, onDispatch }) => {
+        queueMicrotask(() => onDispatch!(false));
+        return { threadId };
+      }));
+      expect(await limited({ messageId: said("please continue") })).toBeNull();
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes prior selections through the backup adapter and waits for dispatch", async () => {
+      const attempted = [defaultSelection(), { instanceId: "other", model: "next" }];
+      const limits = [{ instanceId: "claude", driverKind: "claudeAgent", scope: "engine" as const }];
+      const send = quotaResend(async ({ threadId, attemptedRecoveryModels, recoveryLimits, onDispatch }) => {
+        expect(recoveryLimits).toEqual(limits);
+        expect(attemptedRecoveryModels).toEqual(attempted);
+        onDispatch!(false);
+        return { threadId };
+      });
+      const id = said("please continue");
+      const message = store.messagesFor(bot.threadId).find(row => row.id === id)!;
+      const receipt = await send(bot.id, bot.threadId, message, undefined, {}, attempted, limits);
+      expect(await receipt.dispatched).toBe(false);
+    });
+
+    it("counts a queued backup without waiting for a provider to start", async () => {
+      resend.mockImplementationOnce(quotaResend(async ({ threadId }) => ({ threadId, queued: true })));
+      const messageId = said("please continue");
+      expect(await limited({ messageId })).toMatchObject({ id: messageId });
+    });
+
+    it("does not report a continuation when resending on the backup fails", async () => {
+      resend.mockRejectedValueOnce(new Error("busy"));
+      expect(await limited({ messageId: said("please continue") })).toBeNull();
+      expect(resend).toHaveBeenCalledTimes(1);
+    });
+
     it("moves the request to the first AI that can take it, sends the same message again there, offers no card and says so once", async () => {
       const quoted = store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "It will rain on Friday." }).id;
       const messageId = said("how's the weather", { dataContext: { cardId: "sales" }, replyToId: quoted });
-      expect(await limited({ messageId })).toBeNull();
+      expect(await limited({ messageId })).toMatchObject({ id: messageId });
 
       expect(cards()).toHaveLength(0);
       expect(gate.mock.calls[0]![1]).toEqual(CODEX);
@@ -221,6 +402,25 @@ describe("quota switch", () => {
       expect(moves, "so it goes back once the limit resets").toEqual([{ threadId: bot.threadId, from: defaultSelection(), to: CODEX }]);
     });
 
+    it.each([["typed", 5], ["written, when nothing says it waited", undefined]])("sends a line again with the time it was %s", async (_what, typedAt) => {
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      const messageId = said("me@home.com", { typedAt });
+      await limited({ messageId });
+      expect(directDelivery.mock.calls[0]![0].typedAt).toBe(typedAt ?? store.messagesFor(bot.threadId).find(({ id }) => id === messageId)!.at);
+    });
+
+    it("sends a line again with whose words it carries", async () => {
+      const wordsFrom = { id: "p_guest", name: "Guest" };
+      const directDelivery = vi.fn<QuotaSwitchHostDeps["directDelivery"]>(async ({ threadId }) => ({ queued: true, threadId }));
+      quota = createQuotaSwitchHost({ ...deps, providerConfigs: () => ({}), policyModelRefusal: () => undefined, checkedTaskModelSwitch: gate, threadBusy: deps.busy, directRequestOwners: requests,
+        registry: { ...deps.registry, access: () => undefined }, directDelivery } as unknown as QuotaSwitchHostDeps).quotaSwitch;
+      await limited({ messageId: said("call the baker", { wordsFrom }) });
+      expect(directDelivery).toHaveBeenCalledTimes(1);
+      expect(directDelivery).toHaveBeenCalledWith(expect.objectContaining({ text: "call the baker", app: { wordsFrom } }));
+    });
+
     it("moves the request only once the turn's conversation has settled, since a working conversation's model cannot change", async () => {
       gate.mockImplementation((_thread, selection) => deps.busy(bot.id, bot.threadId) ? { ok: false, error: "the bot is working — stop it before changing models" } : { ok: true, selection });
       store.setTaskActivity(bot.id, bot.threadId, "working");
@@ -233,7 +433,7 @@ describe("quota switch", () => {
       expect(gate, "nothing is tried while the conversation still works").not.toHaveBeenCalled();
       store.setTaskActivity(bot.id, bot.threadId, "idle");
       settle();
-      expect(await failing).toBeNull();
+      expect(await failing).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
       expect(passed).toEqual([]);
@@ -282,7 +482,7 @@ describe("quota switch", () => {
       backups = [backupWithEffort];
       const turn = begin(bot.threadId, { messageId: said("use backup reasoning") });
       coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
-      expect(await ranOut(turn)).toBeNull();
+      expect(await ranOut(turn)).not.toBeNull();
       expect(thread().modelSelection).toEqual(backupWithEffort);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -306,7 +506,7 @@ describe("quota switch", () => {
       const turn = begin(bot.threadId, { messageId });
       store.appendMessage(bot.threadId, { role: "bot", kind: "compaction", compaction: { summary: "Earlier: the launch is on Friday.", firstKeptId: messageId, foldedThroughId: messageId, tokensBefore: 90_000, by: "harness" } });
       coordinator.endTurn(turn.id, { ok: false, text: QUOTA });
-      expect(await ranOut(turn)).toBeNull();
+      expect(await ranOut(turn)).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -318,7 +518,7 @@ describe("quota switch", () => {
       const failing = ranOut(turn, QUOTA, false, thread(), new Promise<void>((resolve) => { settle = resolve; }));
       store.appendMessage(bot.threadId, { role: "bot", kind: "screen", png: "iVBORw0KGgo=", mime: "image/png" });
       settle();
-      expect(await failing).toBeNull();
+      expect(await failing).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -331,7 +531,7 @@ describe("quota switch", () => {
       store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Your morning digest is ready.",
         automation: { routineId: "r1", runId: "run-1", name: "Morning digest", trigger: "schedule", executionThreadId: "routine-thread", scheduledFor: 1_800_000_000_000 } });
       settle();
-      expect(await failing).toBeNull();
+      expect(await failing).not.toBeNull();
       expect(thread().modelSelection).toEqual(CODEX);
       expect(resend).toHaveBeenCalledTimes(1);
     });
@@ -527,6 +727,15 @@ describe("quota switch", () => {
         expect(shown, "the notice is handed on, to say the AI is signed in again later").toEqual([{ threadId: bot.threadId, instanceId: defaultSelection().instanceId, id: notice.id }]);
         expect(thread().modelSelection).toEqual(defaultSelection());
         expect(resend).not.toHaveBeenCalled();
+      });
+
+      it("carries a refused account's request on, and never says it is signed out", async () => {
+        backups = [CODEX];
+        deps.turnStops = { failureCause: () => cause, read: () => ({ flags: { setup: true, accountRefused: true } }) };
+        deps.takeover!.tell = () => null;
+        await signedOut({ messageId: said("plan the launch") }, "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.");
+        expect(notices()).toEqual([{ name: "notice: Claude refused the signed-in account, so Codex took over.", nameCode: "chat.notice.backupAccountRefused", nameParams: { from: "Claude", to: "Codex" }, ok: true }]);
+        expect(resend).toHaveBeenCalledTimes(1);
       });
 
       it("takes an account out of credit that stopped the same way for no sign-out", async () => {
@@ -1036,5 +1245,72 @@ describe("quota switch", () => {
       quota.turnSucceeded(thread(), bot.threadId);
       expect(pending()).toBeUndefined();
     });
+  });
+});
+
+describe("partial reply recovery", () => {
+  const request: QuotaRequest = { generations: new Set(["g"]), turnId: "t", messageId: "m", failureRowId: "e", origin: { kind: "user", request: "hello" } };
+  const event = { threadId: "thread", turnId: "t", ok: false, stopReason: "error", [partialProviderFailure]: 503 };
+  const ask: Message = { id: "m", at: 1, role: "user", kind: "text", text: "hello" };
+  const reply: Message = { id: "r", at: 2, role: "bot", kind: "text", turnId: "t", requestMessageId: "m", text: "Starting" };
+  const failure: Message = { id: "e", at: 3, role: "bot", kind: "activity", requestMessageId: "m", tool: { name: "unavailable", ok: false } };
+  const path = [ask, reply, failure];
+  it("settles both failed attempts only after the matching backup succeeds", () => {
+    const retry = { attemptedRecoveryModels: [defaultSelection()] };
+    const first = requestRecovery(request, ask.id, retry);
+    const second = requestRecovery({ ...first, failureRowId: "quota" }, ask.id, retry);
+    const owner = { ...request, ...second, turnId: "backup" };
+    const receipt = { ...failure, tool: { ...failure.tool!, terminal: true } };
+    const answer = { ...reply, turnId: "backup" };
+    const rows = [ask, receipt, { ...receipt, id: "unrelated" }, { ...receipt, id: "quota" }, answer];
+    const patchMessage = vi.fn();
+    const store = { activePath: () => rows, patchMessage } as unknown as Store;
+    settleRecovery(store, "thread", owner, reply);
+    expect(patchMessage).not.toHaveBeenCalled();
+    settleRecovery(store, "thread", owner, answer);
+    expect(patchMessage.mock.calls).toEqual(["e", "quota"].map(id =>
+      ["thread", id, { tool: { ...receipt.tool, terminal: false } }]));
+  });
+  it("only clears the original failure for the same live request and backup turn", () => {
+    const owner = { ...request, recoveringRowIds: new Set([failure.id]), turnId: "backup" };
+    const receipt = { ...failure, tool: { ...failure.tool!, terminal: true } };
+    const answer = { ...reply, turnId: "backup" };
+    const rows = [ask, receipt, answer];
+    expect(recoveredFailures(owner, answer, rows)).toEqual([receipt]);
+    for (const change of [{ stopped: true }, { recoveringRowIds: new Set(["other"]) }, { turnId: "other" }]) {
+      expect(recoveredFailures({ ...owner, ...change }, answer, rows)).toEqual([]);
+    }
+    for (const change of [{ requestMessageId: "other" }, { text: " " }]) {
+      expect(recoveredFailures(owner, { ...answer, ...change }, rows)).toEqual([]);
+    }
+    expect(recoveredFailures(owner, answer, [...rows, { ...ask, id: "later" }])).toEqual([]);
+  });
+  it("allows only the failed turn’s own trailing digest", () => {
+    const digest: Message = { ...reply, id: "d", kind: "digest", turnSucceeded: false };
+    expect(canRecoverPartial(request, event, [...path, digest])).toBe(true);
+    for (const change of [{ turnId: "other" }, { requestMessageId: "other" }, { turnSucceeded: true }, { tool: failure.tool }]) {
+      expect(canRecoverPartial(request, event, [...path, { ...digest, ...change }])).toBe(false);
+    }
+    expect(canRecoverPartial(request, event, [...path, reply, digest])).toBe(false);
+  });
+  it("requires a live driver marker and the recorded failure row", () => {
+    expect(canRecoverPartial(request, { ...event }, path)).toBe(true);
+    expect(canRecoverPartial(request, JSON.parse(JSON.stringify(event)), path)).toBe(false);
+    expect(canRecoverPartial(request, event, [ask, reply, { ...failure, id: "other" }])).toBe(false);
+  });
+  it("accepts a failed stream with only live deltas and no completed reply", () => {
+    expect(canRecoverPartial(request, event, [ask, failure])).toBe(true);
+    expect(canRecoverPartial(request, JSON.parse(JSON.stringify(event)), [ask, failure])).toBe(false);
+  });
+  it("blocks any intervening action even without an item ID or with another turn ID", () => {
+    for (const extra of [{ ...failure, id: "tool", turnId: "earlier" }, { ...ask, id: "steer" }, { ...reply, requestMessageId: "other" }]) {
+      expect(canRecoverPartial(request, event, [ask, extra, reply, failure])).toBe(false);
+    }
+    expect(canRecoverPartial(request, event, [...path, reply])).toBe(false);
+  });
+  it("rejects a stopped, continued, or mismatched request", () => {
+    for (const change of [{ stopped: true }, { generations: new Set(["a", "b"]) }, { turnId: null }, { failureRowId: undefined }]) {
+      expect(canRecoverPartial({ ...request, ...change }, event, path)).toBe(false);
+    }
   });
 });

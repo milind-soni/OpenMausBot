@@ -247,10 +247,12 @@ describe("connected-apps broker boundaries", () => {
           ],
         },
       },
+      complete: true,
     });
-    const connectedResponse = await connectedServices(installation, env as never, ctx as never);
+    const connectedResponse = await connectedServices(new URL("https://broker.example/v1/connectors/connected"), installation, env as never, ctx as never);
     await expect(connectedResponse.json()).resolves.toMatchObject({
       configured: true,
+      complete: true,
       services: {
         toolkit_41: {
           connected: true,
@@ -289,9 +291,10 @@ describe("connected-apps broker boundaries", () => {
     )).toBe(true);
 
     connectedAccountsUnavailable = true;
-    const fallbackResponse = await connectedServices(installation, env as never, ctx as never);
+    const fallbackResponse = await connectedServices(new URL("https://broker.example/v1/connectors/connected"), installation, env as never, ctx as never);
     await expect(fallbackResponse.json()).resolves.toMatchObject({
       configured: true,
+      complete: false,
       services: {
         gmail: {
           connected: true,
@@ -449,7 +452,7 @@ describe("connected-apps broker boundaries", () => {
     ];
     const replaced = await fixture.authorize("Work");
     expect(replaced.status).toBe(200);
-    expect(fixture.deletes()).toEqual(["https://backend.composio.dev/api/v3.1/connected_accounts/ca_old_work?revoke_on_delete=true"]);
+    expect(fixture.deletes()).toEqual(["https://backend.composio.dev/api/v3.1/connected_accounts/ca_old_work"]);
     expect(fixture.links()).toEqual([{ toolkit: "gmail", alias: "Work" }]);
     const order = fixture.fetchCalls.map((call) => call.init?.method === "DELETE" ? "delete" : call.url.endsWith("/link") ? "link" : "other");
     expect(order.indexOf("delete")).toBeLessThan(order.indexOf("link"));
@@ -835,7 +838,7 @@ describe("MCP relay Session reuse", () => {
     ]);
   });
 
-  it("drops a reused Session after any other upstream failure", async () => {
+  it("looks a reused Session up again after any other refusal, but not at once after a broken connection", async () => {
     const relay = relayHarness("trs_unauthorized");
     await relay.mcp();
     relay.mcpFailures.push(401);
@@ -847,7 +850,7 @@ describe("MCP relay Session reuse", () => {
 
     relay.mcpFailures.push("throw");
     expect((await relay.mcp("mcp-1")).response.status).toBe(503);
-    expect((await relay.mcp("mcp-1")).calls).toEqual(["GET /tool_router/session/trs_unauthorized", "MCP trs_unauthorized"]);
+    expect((await relay.mcp("mcp-1")).calls).toEqual(["MCP trs_unauthorized"]);
   });
 
   it("writes last_seen_at at most once per hour", async () => {
@@ -942,6 +945,7 @@ describe("project auth configs", () => {
       const url = String(input);
       fetchCalls.push({ url, init });
       if (url.includes("/auth_configs")) return authConfigs();
+      if (url.includes("/connected_accounts")) return Response.json({ items: [] });
       if (init?.method === "POST") {
         const body = JSON.parse(String(init.body)) as { user_id: string; auth_configs?: Record<string, string> };
         const wire = session(`trs_new_${++created}`, body.user_id);
@@ -1003,7 +1007,7 @@ describe("project auth configs", () => {
     const upgraded = await ensureSession(harness.install("trs_old"), harness.env as never, harness.ctx as never);
     expect(upgraded.sessionId).toBe("trs_new_1");
     expect(harness.creations()).toEqual([expect.objectContaining({ user_id: "omb_stable", auth_configs: { zoho_crm: "ac_new" } })]);
-    expect(harness.dbRuns.filter((run) => run.sql.includes("SET session_id")).map((run) => [run.values[0], run.values[2]])).toEqual([["trs_new_1", "install-1"]]);
+    expect(harness.dbRuns.filter((run) => run.sql.includes("SET session_id = ?1")).map((run) => [run.values[0], run.values[2]])).toEqual([["trs_new_1", "install-1"]]);
 
     // Composio left auth_configs out of the echo: the upgrade is not retried.
     await expect(ensureSession(harness.install("trs_new_1"), harness.env as never, harness.ctx as never)).resolves.toMatchObject({ sessionId: "trs_new_1" });
@@ -1016,18 +1020,18 @@ describe("project auth configs", () => {
     expect(harness.authConfigReads()).toHaveLength(1);
   });
 
-  it("keeps Sessions working when the auth config read fails", async () => {
+  it("keeps Sessions working when the auth config read fails, and makes none", async () => {
     const { ensureSession } = await freshBroker();
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const harness = projectHarness(() => Response.json({ error: "auth configs unavailable" }, { status: 500 }));
     harness.sessions.set("trs_ok", session("trs_ok", "omb_stable"));
 
     await expect(ensureSession(harness.install("trs_ok"), harness.env as never, harness.ctx as never)).resolves.toMatchObject({ sessionId: "trs_ok" });
+    await expect(ensureSession(harness.install(null), harness.env as never, harness.ctx as never)).rejects.toMatchObject({ status: 503 });
     expect(harness.creations()).toEqual([]);
-    await expect(ensureSession(harness.install(null), harness.env as never, harness.ctx as never)).resolves.toMatchObject({ sessionId: "trs_new_1" });
-    expect(harness.creations()).toEqual([expect.not.objectContaining({ auth_configs: expect.anything() })]);
     expect(errors.mock.calls.map(([line]) => JSON.parse(String(line)) as { message: string })).toEqual([
       expect.objectContaining({ message: "auth config lookup failed", error: "auth configs unavailable" }),
+      { message: expect.stringContaining("the project's auth configs could not be read yet") },
     ]);
     errors.mockRestore();
   });

@@ -20,6 +20,7 @@ posixOnly("usage attribution e2e", () => {
   let home: string;
   let stderr = "";
   let finishGate: string;
+  let steerLog: string;
   let codexSteerGate: string;
   let costState: string;
   let subagentLaunches: string;
@@ -55,12 +56,13 @@ posixOnly("usage attribution e2e", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   };
+  /** The bot's booked turns, without the side jobs it triggers itself, such as the feedback check. */
   const ledger = (botId: string) => {
     const file = join(home, ".openmausbot", "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
     if (!existsSync(file)) return [];
     // The server may be appending a line as this reads: only complete lines count, and the caller's wait reads again.
     const text = readFileSync(file, "utf8");
-    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId);
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId && row.trigger.kind !== "bot");
   };
   const newBot = async (instanceId: string, model: string) => {
     const created = (await api("POST", "/api/bots")).body.bot;
@@ -74,6 +76,7 @@ posixOnly("usage attribution e2e", () => {
     for (const fake of [FAKE_CLAUDE, FAKE_ACP, FAKE_CODEX]) chmodSync(fake, 0o755);
     home = mkdtempSync(join(tmpdir(), "omb-attribution-"));
     mkdirSync(join(home, ".openmausbot"), { recursive: true });
+    steerLog = join(home, "claude-steers.jsonl");
     finishGate = join(home, "finish-steered-turn.gate");
     codexSteerGate = join(home, "codex-steer-refused.gate");
     costState = join(home, "claude-cost-state");
@@ -107,7 +110,7 @@ posixOnly("usage attribution e2e", () => {
           },
           claudeSlow: {
             driver: "claudeAgent",
-            environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate },
+            environment: { FAKE_CLAUDE_MODE: "slow", FAKE_CLAUDE_SLOW_FINISH_GATE: finishGate, FAKE_CLAUDE_STEER_LOG: steerLog },
             config: { cli: FAKE_CLAUDE, permissionMode: "bypassPermissions" },
           },
           acp: { driver: "customAcp", environment: { FAKE_ACP_MODELS: "fake-model,grok-4.7", FAKE_ACP_MODE: "hang" }, config: { cli: FAKE_ACP, fullAuto: true } },
@@ -224,18 +227,21 @@ posixOnly("usage attribution e2e", () => {
 
   it("words steered into a running turn do not re-book it", async () => {
     rmSync(finishGate, { force: true });
+    rmSync(steerLog, { force: true });
     const bot = await newBot("claudeSlow", "claude-fake");
     expect((await api("POST", `/api/bots/${bot.id}/messages`, { text: "first" })).status).toBe(202);
     await waitFor(async () => (await getBot(bot.id)).messages.some((m: any) => m.kind === "activity"), "the tool chip");
     const asPaired = await asPerson();
-    let steered: Reply;
     try {
-      steered = await asPaired("POST", `/api/bots/${bot.id}/messages`, { text: "and also this" });
+      const steered = await asPaired("POST", `/api/bots/${bot.id}/messages`, { text: "and also this" });
+      expect(steered.body.steered).toBe(true);
+      await waitFor(() => existsSync(steerLog) && readFileSync(steerLog, "utf8").includes("and also this"), "the running provider to receive the steer");
     } finally {
       writeFileSync(finishGate, "finish");
     }
-    expect(steered.body.steered).toBe(true);
-    await waitFor(() => ledger(bot.id).length === 1, "the steered turn to be booked");
+    await waitFor(() => ledger(bot.id).length > 0, "the steered turn to be booked");
+    await waitFor(async () => (await getBot(bot.id)).busy === false, "the steered turn to settle");
+    expect(ledger(bot.id)).toHaveLength(1);
     expect(ledger(bot.id)[0]).toMatchObject({ trigger: owner, costUsd: 0.01, costSource: "reported" });
   }, 40_000);
 

@@ -12,6 +12,10 @@ export interface RouteRequest {
   authenticated: boolean;
 }
 
+export function isSpeechRegistration(method: string, path: string): boolean {
+  return method === "POST" && /^\/api\/speech\/devices\/(?:begin|finish|status|challenge|confirm)$/.test(path);
+}
+
 export function isNativeConsentRoute(method: string, path: string): boolean {
   return (method === "POST" && /^\/api\/bots\/[\w-]+\/(?:speech|point-destination)$/.test(path)) ||
     ((method === "GET" || method === "POST") && /^\/api\/groups\/[\w-]+\/speech$/.test(path));
@@ -198,6 +202,12 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/bursts\/[\w-]+\/(?:run|cancel|retry|edit)$/ },
   // A check-back line's Cancel; the handler refuses a line whose turn already started.
   { method: "POST", path: /^\/api\/check-backs\/[\w-]+\/cancel$/ },
+  // The Don't of the line "I'll tell you when they answer.": closes that one follow and nothing else.
+  { method: "POST", path: /^\/api\/threads\/[\w-]+\/app-follows\/[\w-]+\/stop$/ },
+  // The apps bots watch: the list, start and stop. The handler takes only the owner or an admin.
+  { method: "GET", path: /^\/api\/app-watch$/ },
+  { method: "POST", path: /^\/api\/app-watch$/ },
+  { method: "POST", path: /^\/api\/app-watch\/[\w-]+\/stop$/ },
   // Forget the steps a reply saved; the handler takes one bot's one recipe id.
   { method: "DELETE", path: /^\/api\/bots\/[\w-]+\/saved-steps\/[\w-]+$/ },
   // Save or send a Gmail draft card, and save a draft block. Send runs through the bot's own Gmail connection, behind the
@@ -464,9 +474,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/threads\/[\w-]+\/messages\/[\w-]+\/app(?:\/download)?$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/rpc$/ },
   { method: "POST", path: /^\/api\/bots\/[\w-]+\/apps\/[\w-]+\/context$/ },
-  // The server checks conversation access and resolves the stored page. No edits to existing apps or sites.
+  // Device proof has no personal owner. Only a server session may save a page from a phone.
   { method: "GET", path: /^\/api\/local-apps$/ },
-  { method: "POST", path: /^\/api\/local-apps$/ },
   { method: "GET", path: /^\/api\/local-apps\/la_[A-Za-z0-9_-]{16}\/app$/ },
   { method: "GET", path: /^\/api\/published-apps$/ },
   // An "Only you" page opened from the phone: a one-time link for that page alone (the server answers it to the owner only).
@@ -521,6 +530,9 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "DELETE", path: /^\/api\/phones\/self$/ },
   { method: "GET", path: /^\/api\/phones\/self\/jobs$/ },
   { method: "POST", path: /^\/api\/phones\/self\/jobs\/[\w-]+\/(?:lease|result)$/ },
+  // The notifications an Android phone shares for its owner's bots to search, and wiping them; its own, never another phone's.
+  { method: "POST", path: /^\/api\/phones\/self\/notifications$/ },
+  { method: "DELETE", path: /^\/api\/phones\/self\/notifications$/ },
   // The phone's closed-app alert registration: its own device token, never another phone's.
   { method: "PUT", path: /^\/api\/push\/device$/ },
   { method: "GET", path: /^\/api\/push\/device$/ },
@@ -547,6 +559,8 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // dropped.
   { method: "POST", path: /^\/api\/presence\/active$/ },
 
+  { method: "GET", path: /^\/api\/workflows(?:\/decisions|\/weekly|\/[\w-]+(?:\/(?:results|context|review-policy))?)?$/ },
+  { method: "POST", path: /^\/api\/workflows(?:\/(?:import-cohort|propose-experiment|compare-campaigns|batch|start-batch|retry-failed|stop-batch|compare-models|use-model|preview-merge|merge|keep-weekly|try-example|install-example|prepare-copy|import-copy|test-copy|snooze-decision)|\/[\w-]+\/(?:outcomes|lessons|discard-lesson|compare|apply-lesson|undo-lesson|change-memory|resolve-source|clear-source|prepare-finding|share-finding|set-review|revoke-review|flag-review|draft-setup|try-setup|activate))?$/ },
   { method: "GET", path: /^\/api\/routines$/ },
   { method: "POST", path: /^\/api\/routines$/ },
   { method: "PATCH", path: /^\/api\/routines\/[\w-]+$/ },
@@ -671,6 +685,7 @@ export function denyReason({ path, method, authenticated }: RouteRequest): Denia
   if (isNativeConsentRoute(method, path)) return null;
   if (ALLOWED.some((route) => route.method === method && route.path.test(path))) return null;
 
+  if (method === "POST" && path === "/api/local-apps") return { status: 403, error: "Saving an app requires a personal session." };
   const explained = EXPLAINED.find((family) => family.path.test(path));
   if (explained) return { status: 403, error: explained.error };
 

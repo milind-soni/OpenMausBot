@@ -135,6 +135,21 @@ export function welcomeFinishedThisLaunch(): boolean {
   }
 }
 
+export const GOAL_DEFERRED = "first-goal-later";
+export const GOAL_FINISHED = "first-goal-done";
+
+const GOAL_STARTED_KEY = "omb.onboarding.goalStarted";
+let startedGoal = false;
+
+export function markGoalStarted(): void {
+  startedGoal = true;
+  try { sessionStorage.setItem(GOAL_STARTED_KEY, "1"); } catch {}
+}
+
+export function goalStartedThisLaunch(): boolean {
+  try { return sessionStorage.getItem(GOAL_STARTED_KEY) === "1"; } catch { return startedGoal; }
+}
+
 export const DEFAULT_ADMIN_ORIGIN = "https://admin.openmausbot.com";
 
 export function organisationSignIn<Bridge>(
@@ -263,12 +278,13 @@ export function noEnginesDue(state: { connected: boolean; instances: ReadonlyArr
   return state.connected && state.instances.length > 0 && !state.instances.some(engineMaybeThere) && earlier.length === 0;
 }
 
-export function cloudSignInDue<Instance>(
+/** Credit that comes back by itself keeps the chats on screen: each failed turn there offers the sign-in. */
+export function cloudSignInDue<Instance extends { creditReturns?: boolean }>(
   viewer: WelcomeViewer | null,
   state: { connected: boolean; instances: readonly Instance[] },
   ready: (instance: Instance) => boolean,
 ): boolean {
-  return Boolean(viewer?.cloudHome && viewer.canSave) && state.connected && state.instances.length > 0 && !state.instances.some(ready);
+  return Boolean(viewer?.cloudHome && viewer.canSave) && state.connected && state.instances.length > 0 && !state.instances.some((instance) => instance.creditReturns || ready(instance));
 }
 
 

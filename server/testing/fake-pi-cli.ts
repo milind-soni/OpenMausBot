@@ -17,6 +17,9 @@
 //   FAKE_PI_TOOLS  JSON tool calls ({name, args, result?, isError?}) for tooluse mode
 //   FAKE_PI_MODEL_MISSING  exit at start, as pi does for a --model it does not know
 //   FAKE_PI_MODEL_FUZZY  open a near match of the --model asked for, as pi's model pattern can
+//   FAKE_PI_COMMANDS  JSON list get_commands answers ({name, description?, source}); "unsupported" refuses get_commands.
+//     FAKE_PI_COMMANDS_DELAY_MS answers it that much later.
+//     A prompt starting with an "extension" command's /name is answered {disposition: "handled"} with no run, like pi
 // Like pi 1.8.0 it takes --provider/--model, --thinking, --session and --append-system-prompt at launch, opens a session
 // at start (get_state names it) and writes the session file once a prompt arrives. Modes session-error and
 // session-cancelled make a launch with --session fail to start or open another session; session-slow delays the first
@@ -27,6 +30,12 @@ import { join } from "node:path";
 import { playStreamScript, streamScript, type StreamScript } from "./stream-script.ts";
 
 const mode = process.env.FAKE_PI_MODE ?? "happy";
+const extensionCommand = (message: string): boolean => {
+  const listed = process.env.FAKE_PI_COMMANDS;
+  if (!listed || listed === "unsupported" || !message.startsWith("/")) return false;
+  const name = message.slice(1).split(/\s/)[0];
+  return (JSON.parse(listed) as Array<{ name: string; source?: string }>).some((command) => command.name === name && command.source === "extension");
+};
 const listedWindow = Number(process.env.FAKE_PI_CONTEXT_WINDOW);
 const modelWindow = Number.isFinite(listedWindow) && listedWindow > 0 ? { contextWindow: listedWindow } : {};
 const modelPairs = (process.env.FAKE_PI_MODELS ?? "ollama-cloud/glm-5.2,openai/gpt-4o")
@@ -82,6 +91,7 @@ if (argv[0] === "update" && argv.includes("--models")) {
 }
 
 if (mode === "exit-early") {
+  if (process.env.FAKE_PI_EXIT_STDERR) process.stderr.write(process.env.FAKE_PI_EXIT_STDERR);
   process.exit(1);
 }
 if (launchModel && process.env.FAKE_PI_MODEL_MISSING) {
@@ -91,6 +101,13 @@ if (launchModel && process.env.FAKE_PI_MODEL_MISSING) {
 if (launchSession && mode === "session-error") {
   process.stderr.write("Error: fake pi: session unavailable\n");
   process.exit(1);
+}
+
+// The extension's own line for a server it could not mount, in two writes.
+if (process.env.FAKE_PI_MCP_FAILED && !argv.includes("--no-session")) {
+  process.stderr.write("[openmausbot-pi-");
+  process.stderr.write(`mcp] ${process.env.FAKE_PI_MCP_FAILED} did not start: Remote MCP request failed\n`);
+  process.stderr.write("[openmausbot-pi-mcp] notes: skipped a tool with no valid name\n");
 }
 
 const send = (obj: any) => process.stdout.write(JSON.stringify(obj) + "\n");
@@ -400,6 +417,16 @@ function handle(cmd: any) {
       else send(response);
       return;
     }
+    case "get_commands": {
+      const listed = process.env.FAKE_PI_COMMANDS;
+      if (listed === "unsupported") send({ type: "response", command: "get_commands", success: false, error: "Unknown command: get_commands" });
+      else {
+        const answer = () => send({ type: "response", command: "get_commands", success: true, data: { commands: listed ? JSON.parse(listed) : [] } });
+        const delay = Number(process.env.FAKE_PI_COMMANDS_DELAY_MS ?? 0);
+        if (delay > 0) setTimeout(answer, delay); else answer();
+      }
+      return;
+    }
     case "get_state": {
       const state = { type: "response", command: "get_state", success: true, data: {
         model: currentModel, thinkingLevel: flag("--thinking") ?? "off", isStreaming: false, isCompacting: false,
@@ -497,6 +524,10 @@ function handle(cmd: any) {
             JSON.stringify({ prompt: { message: cmd.message, ...(Array.isArray(cmd.images) ? { images: cmd.images } : {}) } }) + "\n",
           );
         } catch {}
+      }
+      if (extensionCommand(String(cmd.message ?? ""))) {
+        send({ type: "response", command: "prompt", success: true, data: { disposition: "handled" } });
+        return;
       }
       send({ type: "response", command: "prompt", success: true });
       if (mode === "omp-start-fail") {

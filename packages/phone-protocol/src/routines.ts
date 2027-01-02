@@ -1,6 +1,6 @@
 /** Routine wire shapes: the routine and run records as they ride the REST
  * snapshot and the `routine` / `routine.run` live frames. */
-import type { LimitResetSchedule, LimitResetScheduleInput } from "./limit-reset.ts";
+import { type LimitResetSchedule, type LimitResetScheduleInput } from "./limit-reset.ts";
 import type { RoutineCronSchedule } from "./routine-schedule.ts";
 import type { ModelSelection } from "./wire.ts";
 import type { ServerTextParams } from "./server-text.ts";
@@ -93,6 +93,7 @@ export interface RoutineScript {
 
 /** What a routine's script did last, and what it keeps for its next run. */
 export interface RoutineScriptRun {
+  result?: "verified" | "partial" | "pending" | "needs_input" | "unknown";
   /** A parked script resumes on a matching delivery or its absolute deadline. */
   resume?: { types: string[]; key?: string; at?: number; token: string; external?: boolean };
   state?: RoutineScriptJson;
@@ -113,18 +114,42 @@ export type RoutineAccess = "read-and-draft";
 /** Where a routine's results go. `brief`: they become rows of the main agent's brief, not chat lines of their own. */
 export type RoutineDelivery = "brief";
 
+/** Whether a routine's alert can pause it after firing once: a bot's recurring timed automation that reports into chat.
+ * A limit-reset one continues a conversation there, so it has no alert of its own. */
+export function canPauseAfterFiring(routine: { target?: RoutineTarget; schedule: { type: string }; deliver?: RoutineDelivery | null }): boolean {
+  return (routine.target ?? "bot") === "bot" && routine.schedule.type !== "event" && routine.schedule.type !== "once" && routine.schedule.type !== "limit_reset" && routine.deliver !== "brief";
+}
+
 /** Why OpenMausBot paused a routine by itself, after its owner left: no AI of theirs is signed in here any more, they
  * removed every connected app and server, or the plan was cancelled. It turns back on once that changes. */
+/** The failed runs in a row that switched a routine off, when, and the last one's error. */
+export interface RoutineFailurePause {
+  runs: number;
+  at: number;
+  error: string;
+}
+
 export type RoutineHoldCause = "plan_cancelled" | "no_engine" | "no_connections";
 export const ROUTINE_HOLD_CAUSES: readonly RoutineHoldCause[] = ["plan_cancelled", "no_engine", "no_connections"];
 
 /** What a finished run left in the chat it reports to: nothing, because it
- * found nothing to tell; a report waiting for a turn there to end; or the bot
- * message it wrote. */
+ * found nothing to tell or posted into another chat itself (`postedElsewhere`);
+ * a report waiting for a turn there to end; or the bot message it wrote. */
 export type RoutineRunReport =
-  | { state: "quiet" }
-  | { state: "pending" }
-  | { state: "posted"; threadId: string; messageId: string };
+  | { state: "quiet"; postedElsewhere?: true }
+  | {
+    state: "pending"; postedElsewhere?: true;
+    /** The message in the run's own conversation its report is read from; null when the run said nothing; absent
+     * when saved before this field existed. */
+    replyId?: string | null;
+    /** Its refused room post was told to be kept in its own reply, which still posts. */
+    replyKept?: true;
+  }
+  | {
+    state: "posted"; threadId: string; messageId: string;
+    /** The server's own notice or question, not the run's delivered alert. */
+    notice?: "failure" | "recovery" | "question" | "note";
+  };
 
 export type RoutineRunStatus =
   | "queued"
@@ -162,6 +187,8 @@ export const ROUTINE_RUN_LIMIT_MIN_MINUTES = 5;
 
 /** A run's `attention` while it waits only on work it handed to teammates: nothing is asked of the person. */
 export const ROUTINE_HANDOFF_WAIT = "Waiting for work it handed on to finish";
+/** A run's `attention` while a card in its chat waits for the person: an app to connect, a sign-in, a password. */
+export const ROUTINE_PERSON_WAIT = "Waiting for your answer in its chat";
 
 export function isRoutineProblemRun(run: { status: RoutineRunStatus }): boolean {
   return ROUTINE_PROBLEM_STATUSES.includes(run.status);
@@ -180,6 +207,16 @@ export type RoutineRunStatusFilter = "all" | "problems" | RoutineRunStatus;
 /** A computer a routine's runs can be kept on: the person's own, the Local VM, the cloud computer, or the built-in browser only. */
 export type RoutineComputer = "local" | "vm" | "cloud" | "browser";
 export const ROUTINE_COMPUTERS: readonly RoutineComputer[] = ["local", "vm", "cloud", "browser"];
+
+/** A connected app that is signed out, in an automation that needs it. */
+export interface RoutineSignedOutApp {
+  app: string;
+  /** The app's own name, as the person knows it. */
+  name: string;
+  /** The account it needs, when its bot has another account of the app that works. */
+  account?: string;
+  at: number;
+}
 
 export interface Routine {
   id: string;
@@ -218,6 +255,10 @@ export interface Routine {
   modelSelection?: ModelSelection;
   /** Also run once each time OpenMausBot starts. */
   runOnStartup?: boolean;
+  /** Pauses the routine after a scheduled run actually posts its report, until the person turns it back on. */
+  pauseAfterFiring?: true;
+  /** When OpenMausBot paused the routine after a run fired: shown with the pause reason. */
+  pausedAfterFiringAt?: number;
   /** What a run missed while nothing could start it does once OpenMausBot is back: skip it, or run the newest one late. */
   misfire?: "skip" | "catch_up";
   /** How late the newest missed occurrence may still run, in minutes, 5 to 10080; only with `catch_up`. Missing means
@@ -239,6 +280,8 @@ export interface Routine {
   checkTrouble?: string;
   /** Catalog key for `checkTrouble` when it is one of the server's fixed lines; `checkTrouble` keeps the English. */
   checkTroubleCode?: string;
+  /** Connected apps it needs that are signed out: it can't do its work until the person reconnects them. */
+  signedOut?: RoutineSignedOutApp[];
   /** The next time its checks have something to do on time (a reminder, meeting prep): only this may keep the
    * computer awake or wake a sleeping Cloud. */
   wakeAt?: number;
@@ -254,6 +297,8 @@ export interface Routine {
   warning?: string;
   /** Set while OpenMausBot keeps it paused because its owner left; turning it on or off clears it. */
   heldFor?: RoutineHoldCause;
+  /** Set when OpenMausBot switched the routine off because its runs kept failing; any change to it clears it. */
+  pausedForFailures?: RoutineFailurePause;
   attachments?: RoutineContextAttachment[];
   sourceThreadId?: string;
   /** The computer each run works on, kept from the chat the routine was made in when that chat was set to one.
@@ -267,6 +312,7 @@ export interface Routine {
 }
 
 export interface RoutineRun {
+  scriptResult?: RoutineScriptRun["result"];
   id: string;
   routineId: string;
   routineName: string;
@@ -370,6 +416,8 @@ export interface RoutineInput {
   /** `null` removes it on updates; omission preserves it. */
   modelSelection?: ModelSelection | null;
   runOnStartup?: boolean;
+  /** Pause the routine after a scheduled run actually posts its report. Off unless true. */
+  pauseAfterFiring?: boolean;
   /** Omission preserves it on updates; a routine created without it catches up the newest run it missed, within twelve hours. */
   misfire?: "skip" | "catch_up" | null;
   /** `null` clears it back to twelve hours; omission preserves it. Kept only with `misfire: "catch_up"`. */

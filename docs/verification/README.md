@@ -80,6 +80,7 @@ Use only mapped, tested commands:
 - [Hand-off status: who's working on what](handoff-status.md)
 - [A new Cloud's first hour](first-hour.md)
 - [Chat widgets](widgets.md)
+- [Pages in the reply](reply-pages.md)
 - [Pages and apps in a room](room-pages.md)
 - [Published apps](published-apps.md)
 - [Included app hosting](included-hosting.md)
@@ -186,7 +187,8 @@ and the relay.
 
 The [Connected Apps OAuth fixture](connected-apps-oauth.md) checks blocked-popup
 recovery, safe authorization links and abandoned-account retries through real
-renderer components and isolated HTTP routes.
+renderer components and isolated HTTP routes, and what happens when a provider
+signs an app out, on a real server against the broker's own code.
 
 The [desktop server connection smoke](desktop-server-connection.md) mounts the
 real Settings connection component in disposable Electron windows.
@@ -230,6 +232,9 @@ and Docker-over-SSH timeout cleanup without contacting a real server.
 The [live browser fixture](browser-live.md) mounts the real Browser panel with
 an explicitly selected native engine and Chrome in a disposable home, covering
 watching, takeover, input, and profile switching.
+
+The [browser target check](browser-targeting.md) measures wrong presses,
+correct refusals and action latency on both browser engines.
 
 The [page health and recorded browser steps check](browser-steps.md) drives the
 real engine against a fixture page with failing requests and page errors, and
@@ -300,9 +305,9 @@ The [custom ACP model fixture](custom-acp-models.md) checks native model and
 thinking choices, independent bot defaults and thread overrides, and retained
 settings and catalogs after restart with an offline ACP engine.
 
-The [GitHub Copilot engine checks](copilot-engine.md) cover its ACP catalog,
-model and effort selection, sign-in detection, and moving a bot or conversation
-between Claude, Copilot and a custom ACP agent with fake engines.
+The [GitHub Copilot engine checks](copilot-engine.md) cover its models, account,
+sign-in, approvals and turns on a stand-in for Copilot's SDK, and moving a bot or
+conversation between Claude, Copilot and a custom ACP agent with fake engines.
 
 The [mobile generated-image checks](mobile-generated-images.md) cover native image
 attachments and message-scoped download authorization using isolated fixtures.

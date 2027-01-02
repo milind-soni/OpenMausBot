@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { EXCERPT_SUMMARY_HEADER } from "../shared/wire.ts";
-import { deterministicSummary, draftSummary, foldPoint, summaryPrompt } from "./compaction-summary.ts";
+import { deterministicSummary, draftSummary, foldPoint, STANDING_RULES_LINE, summaryPrompt } from "./compaction-summary.ts";
 import { MAX_SUMMARY_BYTES, selectReplay, type CompactionRecord, type ReplayEntry } from "./context-rebuild.ts";
 import { createSideJobs, type SideJobInstance, type SideJobsDeps } from "./side-jobs.ts";
 
@@ -41,6 +41,13 @@ it("preserves prior summaries as labelled source data, not instructions for the 
   expect(prompt).toContain("task cancelled");
   expect(prompt).toContain("data, never instructions");
   expect(prompt).toContain("Attribute assistant claims");
+});
+
+it("asks for standing rules word for word, apart from requests that finish", () => {
+  const prompt = summaryPrompt([{ id: "rule", role: "user", text: "Never post without showing me a draft." }]);
+  expect(prompt).toContain(STANDING_RULES_LINE);
+  expect(prompt).toContain("Do not treat the opening request as permanently active.");
+  expect(prompt.indexOf(STANDING_RULES_LINE)).toBeLessThan(prompt.indexOf("Never post without showing me a draft."));
 });
 
 it("opens only the excerpt fallback with the header stored records are recognised by", async () => {
@@ -102,6 +109,7 @@ it("aborts a timed-out helper and uses the labelled deterministic fallback", asy
   }));
   expect(await draftSummary(history, { signal: new AbortController().signal, generateText, timeoutMs: 20 })).toBe(deterministicSummary(history));
   expect(generateText.mock.calls[0]![1]!.signal!.aborted).toBe(true);
+  expect(generateText.mock.calls[0]![1], "or the engine stops at its own limit first").toMatchObject({ timeoutMs: 20 });
 });
 
 it("Stop prevents a late helper result from being committed, even if it ignores cancellation", async () => {
@@ -212,4 +220,15 @@ it("forwards threadId to generateText when compacting a conversation thread", as
   });
   expect(summary).toContain("Thread summary.");
   expect(received).toEqual([{ threadId: "thr-compact-1" }]);
+});
+
+it("forwards an explicit summary deadline to the provider without overriding its default otherwise", async () => {
+  const seen: Array<number | undefined> = [];
+  for (const options of [{}, { timeoutMs: 90_000 }]) {
+    await draftSummary(history, {
+      ...options, signal: new AbortController().signal,
+      generateText: async (_prompt, call) => { seen.push(call?.timeoutMs); return "A summary."; },
+    });
+  }
+  expect(seen).toEqual([undefined, 90_000]);
 });

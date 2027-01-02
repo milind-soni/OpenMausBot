@@ -2,16 +2,22 @@
 // changes behaviour.
 import type { ChildProcess } from "node:child_process";
 
-import type { SendTurnInput } from "../../contracts.ts";
+import type { ModelCatalog, SendTurnInput } from "../../contracts.ts";
 import type { ServerText } from "../../../shared/server-text.ts";
 import type { AcpConfig } from "./core.ts";
+import type { AcpElicitationSupport } from "./elicitation.ts";
 import type { AcpHost } from "./host.ts";
 import type { PromptTokenUsage } from "./prompt-usage.ts";
+import type { AcpTurnObserverFactory } from "./turn-observer.ts";
 
 /** The `clientInfo` of every ACP initialize this app sends to an engine: its own name, never another editor's. */
 export const ACP_CLIENT_INFO = { name: "openmausbot", version: "0.0.0" } as const;
 
 export interface AcpDriverHooks {
+  restoreModelCatalog?(saved: ModelCatalog): ModelCatalog;
+  /** Advertises `clientCapabilities.elicitation = { form: {} }` on initialize and routes `elicitation/create`
+   * (plus legacy `session/elicitation` / `_session/elicitation`) into OpenMausBot's question cards. */
+  elicitation?: boolean | AcpElicitationSupport;
   /** Local video, image, audio and PDF files named in the turn text go to the model as `resource_link` blocks
    * the agent reads itself, for an agent whose own file tool returns media as raw bytes (Antigravity). */
   mediaLinks?: boolean;
@@ -39,7 +45,7 @@ export interface AcpDriverHooks {
   sessionSystemPrompt?(initializeResult: unknown, instanceId: string): boolean;
   /** Whether the driver answers this permission request with "allow" itself, with no card: for an agent that asks
    * about actions the turn's approval level already covers. Never consulted for a question or a never-list command. */
-  allowsAlone?(instanceId: string, turn: { threadId?: string; approvalMode?: string; approvalModeNow?: () => string; cwd?: string; integrations?: SendTurnInput["integrations"]; toolScope?: SendTurnInput["toolScope"] }, toolCall: { title?: unknown; kind?: unknown; rawInput?: unknown; locations?: unknown }, sessionConfig?: unknown): boolean;
+  allowsAlone?(instanceId: string, turn: { threadId?: string; approvalMode?: string; approvalModeNow?: () => string; cwd?: string; integrations?: SendTurnInput["integrations"]; toolScope?: SendTurnInput["toolScope"]; skillFiles?: SendTurnInput["skillFiles"] }, toolCall: { title?: unknown; kind?: unknown; rawInput?: unknown; locations?: unknown; _meta?: unknown }, sessionConfig?: unknown): boolean;
   /** Called before each session/prompt, with the model the session is set to run. The check it returns gets that
    * prompt's result and names the failure the agent reported as an ordinary reply, which then fails the turn. Neither may throw. */
   promptOutcome?(instanceId: string, sessionId: string, model?: string): Promise<(result: unknown) => Promise<Error | undefined>>;
@@ -47,6 +53,8 @@ export interface AcpDriverHooks {
    * check it returns gets that prompt's result and returns the tokens the agent recorded for it elsewhere, or null. The
    * context count is used only when the agent sent no usage_update during the turn. Neither may throw. */
   promptTokens?(env: Record<string, string | undefined>, sessionId: string): Promise<(result: unknown) => Promise<(PromptTokenUsage & { contextTokens?: number }) | null>>;
+  /** A line for the chat in one of the agent's own notifications, or null for any other. Only a running turn shows one. */
+  chatNotice?(msg: { method?: unknown; params?: unknown }): string | null;
   /** The failure a turn's thrown error stands for, in the person's words (a usage limit with its reset), or undefined to
    * keep the error as it is. Must not throw. */
   reportedFailure?(error: unknown): Error | undefined;
@@ -70,6 +78,10 @@ export interface AcpDriverHooks {
   /** The part of spawnArgs a running process must match for a turn to reuse it. What it leaves out, configureSession
    * changes inside the live session, throwing LiveSwitchRefused when the agent refuses; a reused session then restarts. */
   spawnContractArgs?(config: AcpConfig, turn: SendTurnInput): string[];
+  /** Per-turn observer invoked on post-filter session updates and before turn completion, letting a driver emit
+   * canonical subagent events, suppress forwarded child tool updates, or normalize parent tool presentation.
+   * Must not throw. */
+  turnObserver?: AcpTurnObserverFactory;
 }
 
 /** How an agent names the end of a prompt outside its session/prompt reply. */

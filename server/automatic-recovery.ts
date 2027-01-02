@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./contracts.ts";
+import { sameModelSelection } from "../shared/thread-model.ts";
 import { recoveryCapabilityProblem, supportsWorkspaceFiles } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
 
@@ -39,4 +40,33 @@ export function recoveryCapabilityError(from: Engine, to: Engine): string | unde
       : "This backup can't continue work in the same project folder (chat-only model).";
   }
   if (problem === "tools") return "This backup can't continue work: it lacks this AI's tools or attachments.";
+}
+
+/** Eligibility is recomputed after each refusal, so positions in the previous list may now belong to other providers. */
+export function untriedBackups(backups: Backup[], current: Backup, attempted: Backup[] = [],
+  givesWay?: (candidate: Backup) => string | null | undefined): Backup[] {
+  const tried = [...attempted, current];
+  return backups.filter(candidate => !tried.some(
+    attempt => attempt.instanceId === candidate.instanceId && attempt.model === candidate.model,
+  ) && !givesWay?.(candidate));
+}
+
+export function recoveryAttempts(previous: Backup[] = [], failed: Backup, selected: Backup): Backup[] {
+  return [...previous, failed, selected];
+}
+
+export function waitForStartupAck(backups: Backup[], current: Backup, attempted?: Backup[]): boolean {
+  return attempted?.length ? untriedBackups(backups, current, attempted).length > 0 : backups.length > 0;
+}
+
+export function projectTurnBot<T extends { modelSelection: Backup }>(
+  attempted: Backup[] | undefined, restore: () => void, project: () => T | null,
+): T | null {
+  const selected = attempted?.at(-1);
+  if (!selected) restore();
+  const bot = project();
+  if (selected && bot && !sameModelSelection(bot.modelSelection, selected)) {
+    throw Object.assign(new Error("The thread’s model changed before recovery could start."), { status: 409 });
+  }
+  return bot;
 }

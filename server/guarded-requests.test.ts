@@ -43,6 +43,12 @@ describe("guarded request ancestry", () => {
     for (let i = 0; i < 500; i++) messages.push({ ...reply, id: `reply-${i}`, parentId: messages.at(-1)!.id });
     expect(() => path(messages)).toThrow(/response limit/);
   });
+  it("waits for an app to be connected, and not for one that was only said to be signed out", () => {
+    const connector = { slug: "gmail", label: "Gmail", description: "", status: "required" as const, resumeKey: "task-12345" };
+    expect(requestNeedsInput({ ...reply, kind: "connector", connector })).toBe(true);
+    expect(requestNeedsInput({ ...reply, kind: "connector", connector: { ...connector, status: "connected" } })).toBe(false);
+    expect(requestNeedsInput({ ...reply, kind: "connector", connector: { ...connector, signedOut: true } })).toBe(false);
+  });
   it("lets a completed run settle while its durable question stays open", () => {
     const card = { ...reply, card: { title: "Question", subtitle: "Choose in the workspace", options: [], requestId: "question-id" } };
     expect(requestNeedsInput(card)).toBe(false);

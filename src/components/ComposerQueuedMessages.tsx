@@ -41,6 +41,17 @@ export function roomSteersQueued(busyEngineCanSteer: boolean, busyBotId: string 
   return busyEngineCanSteer || !busyBotId;
 }
 
+/** Whether this chat can steer now. A missing AI account is unknown, so a busy send queues instead of guessing. */
+export function composerSteerSupport(
+  instances: ReadonlyArray<{ instanceId: string; capabilities?: { queueing?: boolean } }>,
+  instanceId: string | undefined,
+): "yes" | "no" | "unknown" {
+  if (!instanceId) return "unknown";
+  const instance = instances.find((candidate) => candidate.instanceId === instanceId);
+  if (!instance) return "unknown";
+  return instance.capabilities?.queueing === true ? "yes" : "no";
+}
+
 export const DOUBLE_ENTER_STEER_WINDOW_MS = 1_500;
 
 export function doubleEnterSteerWindowExpiresAt(
@@ -76,7 +87,7 @@ export function QueuedComposerMessages({
   oneThreadPerBot = false,
   onSeePlans,
 }: {
-  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason }>;
+  items: Array<{ queueId: string; text: string; reason?: SteerQueueReason; modification?: true }>;
   /** Those Steer takes, when some keep waiting. */
   steerable?: ReadonlyArray<{ queueId: string }>;
   oneThreadPerBot?: boolean;
@@ -127,6 +138,9 @@ export function QueuedComposerMessages({
       aria-live="polite"
     >
       {held && <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.roomHeld")}</p>}
+      {items.some((item) => item.modification) && (
+        <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.modification")}</p>
+      )}
       {items.some((item) => item.reason === "group-turn") && (
         <p className="px-3 pt-2 text-[12px] text-ink-secondary">{t("composer.queued.groupTurn")}</p>
       )}

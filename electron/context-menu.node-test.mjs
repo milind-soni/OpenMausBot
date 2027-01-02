@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { contextMenuTemplate, createMediaDownloads, fileLink, mediaCopyName, mediaLink, savedName } from "./context-menu.mjs";
+import { installMediaClicks, contextMenuTemplate, createMediaDownloads, fileLink, mediaCopyName, mediaLink, savedName } from "./context-menu.mjs";
 
 const CLOUD = "https://bright-otter.mausbot.cloud";
 const VIDEO = `${CLOUD}/api/threads/t1/messages/m1/file?media=${"a".repeat(43)}`;
@@ -153,7 +153,7 @@ function downloadItem({ url = VIDEO, filename = "file", mime = "video/mp4" } = {
   return item;
 }
 
-function mediaDownloads(dir, clock = { now: 1_000 }) {
+function mediaDownloads(dir, clock = { now: 1_000 }, inspectMedia) {
   const opened = [], told = [], fetched = [];
   const downloads = createMediaDownloads({
     dialog: { showMessageBox: async (options) => told.push(options) },
@@ -161,6 +161,7 @@ function mediaDownloads(dir, clock = { now: 1_000 }) {
     openDir: () => path.join(dir, "open"),
     downloadsDir: () => path.join(dir, "Downloads"),
     now: () => clock.now,
+    inspectMedia,
   });
   const webContents = { downloadURL: (url) => fetched.push(url) };
   return { downloads, webContents, opened, told, fetched, clock };
@@ -245,4 +246,196 @@ test("names stay inside the folder and away from Windows device names", () => {
   assert.equal(mediaCopyName('a<b>:"c|?*.jpg', ".jpg"), "abc.jpg");
   assert.equal(savedName(downloadItem({ filename: "report.pdf", mime: "application/pdf" })), "report.pdf");
   assert.equal(savedName(downloadItem({ filename: "", mime: "image/png" })), "download.png");
+});
+
+test("opening and saving chat pictures use the original while Copy Image stays on the page", () => {
+  for (const [original, suffix] of [
+    [`${CLOUD}/api/attachments/shot.png`, "?side=288"],
+    [`${CLOUD}/api/threads/t1/messages/m1/image`, "?side=768"],
+    [`${CLOUD}/api/threads/t1/messages/m1/file?preview=1&ref=4`, "&side=288"],
+  ]) {
+    const { calls, menu } = harness();
+    const items = menu({ mediaType: "image", hasImageContents: true, srcURL: original + suffix });
+    click(items, "Copy Image");
+    click(items, "Save Image As…");
+    click(items, "Open in Default App");
+    assert.deepEqual(calls, [["copyImageAt", 12, 34], ["download", original, "save"], ["download", original, "open"]]);
+  }
+});
+
+test("unrelated side parameters stay intact", () => {
+  for (const srcURL of [
+    "https://other.example/api/attachments/shot.png?side=288",
+    `${CLOUD}/other.png?side=288`,
+    `${CLOUD}/api/threads/t1/messages/m1/file?media=abc&side=288`,
+    `${CLOUD}/api/attachments/shot.png?side=left`,
+  ]) {
+    const { calls, menu } = harness();
+    click(menu({ mediaType: "image", srcURL }), "Open in Default App");
+    assert.deepEqual(calls, [["download", srcURL, "open"]]);
+  }
+});
+
+test("Mac media clicks accept only exact message media grants", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents, fetched } = mediaDownloads(dir);
+    const route = VIDEO.slice(CLOUD.length);
+    const image = "/api/threads/t/messages/m/file?preview=1&ref=0";
+    for (const bad of [VIDEO, "//elsewhere" + route, route + "&path=/tmp/a", route + "#x", image + "&side=288", image.replace("0", "-1"), image.replace("/t/", "/../")]) {
+      assert.equal(downloads.openMessage(webContents, CLOUD, bad, () => true), false);
+    }
+    assert.equal(downloads.openMessage(webContents, CLOUD, route, () => true), true);
+    assert.equal(downloads.openMessage(webContents, CLOUD, image, () => true), false);
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].split("&ombOpen=")[0], VIDEO);
+  } finally { done(); }
+});
+
+test("only the initiating window can claim a media click and redirects are cancelled", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents, fetched } = mediaDownloads(dir);
+    downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
+    assert.equal(downloads.claim(downloadItem(), {}), false);
+    const foreign = downloadItem({ url: fetched[0] });
+    assert.equal(downloads.claim(foreign, {}), true);
+    assert.equal(foreign.cancelled, true);
+    const item = downloadItem({ url: fetched[0] });
+    item.getURLChain = () => [fetched[0], CLOUD + "/other"];
+    assert.equal(downloads.claim(item, webContents), true);
+    assert.equal(item.cancelled, true);
+    assert.equal(item.savePath, null);
+  } finally { done(); }
+});
+
+test("Save As preserves an exact link that already carries a media click tag", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents } = mediaDownloads(dir);
+    const url = VIDEO + "&ombOpen=12345678-1234-4123-8123-123456789abc";
+    assert.equal(downloads.start(webContents, url, "save"), true);
+    const item = downloadItem({ url });
+    assert.equal(downloads.claim(item, webContents), true);
+    assert.equal(item.cancelled, false);
+    assert.ok(item.dialogOptions);
+  } finally { done(); }
+});
+
+test("media clicks cannot overwrite pending saves or open after expiry", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents, fetched, clock } = mediaDownloads(dir);
+    const route = VIDEO.slice(CLOUD.length);
+    downloads.start(webContents, VIDEO, "save");
+    assert.equal(downloads.openMessage(webContents, CLOUD, route, () => true), false);
+    const saved = downloadItem();
+    downloads.claim(saved);
+    assert.ok(saved.dialogOptions);
+    assert.equal(downloads.openMessage(webContents, CLOUD, route, () => true), true);
+    assert.equal(downloads.start(webContents, VIDEO, "save"), false);
+    clock.now += 61000;
+    const late = downloadItem({ url: fetched.at(-1) });
+    assert.equal(downloads.claim(late, webContents), true);
+    assert.equal(late.cancelled, true);
+    assert.equal(late.savePath, null);
+  } finally { done(); }
+});
+
+test("a swept message download cannot consume a new click for the same file", () => {
+  const { dir, done } = scratch();
+  try {
+    const { downloads, webContents, fetched, clock } = mediaDownloads(dir);
+    const click = () => downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
+    assert.equal(click(), true);
+    clock.now += 61000;
+    assert.equal(click(), true);
+    const late = downloadItem({ url: fetched[0] });
+    assert.equal(downloads.claim(late, webContents), true);
+    assert.equal(late.cancelled, true);
+    assert.equal(late.savePath, null);
+    const current = downloadItem({ url: fetched[1] });
+    assert.equal(downloads.claim(current, webContents), true);
+    assert.ok(current.savePath);
+    assert.equal(downloads.claim(downloadItem(), webContents), false);
+  } finally { done(); }
+});
+
+test("message clicks check the private copy and recheck consent after inspection", async () => {
+  const { dir, done } = scratch();
+  try {
+    for (const result of ["text/html", "revoked", "video/mp4"]) {
+      let allowed = true;
+      const { downloads, webContents, fetched, opened } = mediaDownloads(dir, undefined, async (file) => {
+        assert.equal(file, item.savePath);
+        if (result === "revoked") allowed = false;
+        return result === "text/html" ? result : "video/mp4";
+      });
+      assert.equal(downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => allowed), true);
+      const item = downloadItem({ url: fetched[0] });
+      downloads.claim(item, webContents);
+      await item.listeners("done")[0]({}, "completed");
+      assert.deepEqual(opened, result === "video/mp4" ? [item.savePath] : []);
+    }
+  } finally { done(); }
+});
+
+test("a message click loses authority with its frame, workspace, focus or server", () => {
+  let handle, check, server = {}, focused = true, local = true;
+  const frame = { url: CLOUD + "/" };
+  const sender = { mainFrame: frame, isFocused: () => focused };
+  const event = { senderFrame: frame, sender };
+  installMediaClicks({
+    ipcMain: { handle: (_, fn) => { handle = fn; } }, guard: (_, fn) => fn, platform: "darwin",
+    downloads: { openMessage: (_, origin, route, allowed) => { check = allowed; return origin === CLOUD && route === "test"; } },
+    origin: () => CLOUD, current: () => server, local: () => local,
+  });
+  assert.equal(handle(event), true);
+  assert.equal(handle(event, "test"), true);
+  focused = false; assert.equal(check(), false);
+  focused = true; local = false; assert.equal(check(), false);
+  local = true; sender.mainFrame = { ...frame }; assert.equal(check(), false);
+  sender.mainFrame = frame; assert.equal(check(), true);
+  server = {}; assert.equal(check(), false);
+  server = null; assert.equal(handle(event), false);
+});
+
+test("message downloads report interruptions but stay quiet on cancellation or lost consent", async () => {
+  const { dir, done } = scratch();
+  try {
+    for (const [state, allowed, warnings] of [["interrupted", true, 1], ["cancelled", true, 0], ["interrupted", false, 0]]) {
+      const { downloads, webContents, fetched, told, opened } = mediaDownloads(dir);
+      let active = true;
+      downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => active);
+      const item = downloadItem({ url: fetched[0] });
+      downloads.claim(item, webContents);
+      active = allowed;
+      await item.listeners("done")[0]({}, state);
+      assert.equal(told.length, warnings);
+      assert.deepEqual(opened, []);
+    }
+  } finally { done(); }
+});
+
+test("message copies accept inspector aliases only for the matching container", async () => {
+  const { dir, done } = scratch();
+  try {
+    for (const [mime, inspected, ok] of [
+      ["audio/opus", "audio/ogg", true],
+      ["audio/aac", "audio/x-hx-aac-adts", true],
+      ["video/x-m4v", "video/mp4", true],
+      ["audio/aac", "audio/ogg", false],
+      ["video/x-m4v", "audio/x-hx-aac-adts", false],
+      ["audio/opus", "text/html", false],
+      ["video/mp4", undefined, false],
+    ]) {
+      const { downloads, webContents, fetched, opened, told } = mediaDownloads(dir, undefined, async () => inspected);
+      downloads.openMessage(webContents, CLOUD, VIDEO.slice(CLOUD.length), () => true);
+      const item = downloadItem({ url: fetched[0], mime });
+      downloads.claim(item, webContents);
+      await item.listeners("done")[0]({}, "completed");
+      assert.deepEqual(opened, ok ? [item.savePath] : []);
+      assert.equal(told.length, ok ? 0 : 1);
+    }
+  } finally { done(); }
 });

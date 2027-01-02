@@ -88,7 +88,8 @@ function coerce(value: unknown, node: Json | null, root: Json, path: string, cha
         changed.push(`${path} as [{"${field}": …}]`);
         return [{ [field]: value }];
       }
-      if (typeOf(items) === "string") {
+      const acceptsSlug = path === "toolkits" && Array.isArray(items?.anyOf) && items.anyOf.some((option) => isObject(option) && option.type === "string");
+      if (typeOf(items) === "string" || acceptsSlug) {
         changed.push(`${path} as a list of one`);
         return [value];
       }

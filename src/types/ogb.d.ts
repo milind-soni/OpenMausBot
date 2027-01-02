@@ -200,6 +200,8 @@ const __APP_VERSION__: string;
        * the page beside it comes from main), and the button on the page beside it that hides and shows it. */
       rail?: import("../../electron/chrome-rail.mjs").ChromeRailBridge;
       workspaces?: {
+        /** The current origin's in-memory snapshot. Reading requires a server-confirmed key and content digest. */
+        warm?: (action: "validator" | "read" | "save" | "drop", key?: string, value?: string) => Promise<string | null>;
         /** `color`: a saved server's colour name (its owner chose it while setting the Cloud up); `home`: this window's
          * home is this Cloud, so there is nothing to switch to; `localPath`: a local workspace's folder, absent for This
          * computer's own; `profile`: this computer's page is a profile of its own (This Mac), by its id, and
@@ -404,6 +406,8 @@ const __APP_VERSION__: string;
         enable(): Promise<LinuxLocalControlStatus>;
         disable(): Promise<LinuxLocalControlStatus>;
         retry(): Promise<LinuxLocalControlStatus>;
+        permissionPrompts?(): Promise<{ disabled: boolean }>;
+        setPermissionPromptsDisabled?(disabled: boolean): Promise<{ disabled: boolean }>;
       };
       /** Arms one user-initiated display capture request from this frame. */
       beginScreenPreviewIntent(): boolean;
@@ -561,6 +565,7 @@ const __APP_VERSION__: string;
       openHtmlInBrowser?(source: string, name: string): Promise<unknown>;
       /** Points this computer's file manager at a file a bot linked outside
        * its workspace, without opening or reading it. Local app only. */
+      openMessageMedia?(route?: string): Promise<boolean>;
       revealInFolder?(filePath: string): Promise<"shown" | "missing" | "invalid">;
       /** Opens a folder (never a file) in Finder or Explorer; "not-folder" means keep the page's own handling. */
       openFolder?(folderPath: string): Promise<"opened" | "not-folder" | "missing" | "invalid" | "failed">;
@@ -720,6 +725,8 @@ export interface CompanionAccountState {
   email?: string;
   endpoint?: string;
   message?: string;
+  /** When the refusal in `message` ends (ms since the epoch); both are gone once it has passed. */
+  retryAt?: number;
   /** The HTTPS address was given back after 30 days with no paired phone
    * seen. Opening the phone page calls prepare(), which brings it back. */
   paused?: boolean;

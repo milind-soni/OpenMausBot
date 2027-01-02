@@ -71,12 +71,14 @@ export const ENGINE_FOLDERS: readonly EngineFolder[] = [
     // (oauth/<name>.lock) has to be one for every audience too.
     folders: ["credentials", "oauth"] },
   { env: "DSH_HOME", home: ".dsh", shared: [".credentials.yaml", ".env"], drivers: ["deepseekAgent"] },
-  { env: "FACTORY_HOME_OVERRIDE", home: "", shared: [".factory/auth.v2.file", ".factory/auth.v2.keyring", ".factory/settings.json"], drivers: ["droidAgent"] },
+  { env: "FACTORY_HOME_OVERRIDE", home: "", shared: [".factory/auth.v2.file", ".factory/auth.v2.loginkeychain", ".factory/auth.v2.keyring", ".factory/settings.json"], drivers: ["droidAgent"] },
   { env: "XDG_CONFIG_HOME", home: ".config", shared: ["muse/auth.json"], drivers: ["museCode"] },
   { env: "XDG_DATA_HOME", home: ".local/share", shared: ["opencode/auth.json"], drivers: ["opencodeGo"] },
+  { env: "XDG_DATA_HOME", home: ".local/share", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },
+  { env: "XDG_CONFIG_HOME", home: ".config", shared: ["devin/credentials.toml"], drivers: ["devinAgent"] },
   { home: ".gemini", shared: ["oauth_creds.json", "google_accounts.json", "settings.json"], drivers: ["geminiAgent"] },
   { env: "PI_CODING_AGENT_DIR", home: ".pi/agent", shared: ["auth.json"], drivers: ["piAgent"] },
-  // Its token once `copilot login` ran on a server (copilot.ts, prepareCopilotLogin).
+  // Copilot CLI 1.0.129 keeps its logins, and on a server without a keychain their tokens, in this one file.
   { env: "COPILOT_HOME", home: ".copilot", shared: ["config.json"], drivers: ["copilotAgent"] },
 ];
 

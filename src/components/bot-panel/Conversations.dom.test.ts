@@ -3,8 +3,8 @@ import { PERSON_STOPPED_TURN_NAME } from "../../../shared/client-cancel";
 import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Bot, Message, Task } from "@/state/store";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import type { AppState, Bot, Message, Task } from "@/state/store";
 import { setAdvancedMode } from "@/lib/interface-mode";
 
 const draft = vi.hoisted(() => vi.fn());
@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
   wide: true,
   api: vi.fn(),
   admin: true as boolean | null,
+  newChat: null as AppState["newChat"],
 }));
 vi.mock("@/lib/use-owner-or-admin", () => ({ useOwnerOrAdmin: () => fixture.admin }));
 vi.mock("@/state/store", async (importOriginal) => {
@@ -23,7 +24,7 @@ vi.mock("@/state/store", async (importOriginal) => {
   return {
     ...original,
     api: (...args: unknown[]) => fixture.api(...args),
-    useStore: () => ({ state: original.initialState, dispatch: fixture.dispatch }),
+    useStore: () => ({ state: { ...original.initialState, newChat: fixture.newChat }, dispatch: fixture.dispatch }),
   };
 });
 vi.mock("@/lib/use-media-query", async (importOriginal) => ({
@@ -87,6 +88,7 @@ beforeEach(() => {
   draft.mockReset();
   fixture.dispatch.mockReset();
   fixture.wide = true;
+  fixture.newChat = null;
   fixture.api.mockReset();
   forgetConversationLines();
   fixture.api.mockImplementation((path: string) => {
@@ -236,6 +238,8 @@ describe("a bot's conversations in its panel", () => {
   });
 
   it("marks an unread reply with a dot and a pinned conversation with a pin before its time, a running one with how long it has worked, and one waiting on the person", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+    onTestFinished(() => clock.mockRestore());
     page(research());
     await settle();
     expect(row("launch").querySelector('[aria-label="Unread"]')).not.toBeNull();
@@ -248,7 +252,7 @@ describe("a bot's conversations in its panel", () => {
       expect(markers.nextElementSibling!.hasAttribute("data-thread-status")).toBe(true);
     }
     expect(row("who").querySelector("[data-thread-markers]")!.childElementCount).toBe(0);
-    expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toMatch(/^Working 1m 1[23]s$/);
+    expect(host.querySelector('[data-thread-group="working"] [data-conversation="pricing"] [data-thread-status]')!.textContent).toBe("Working 1m 12s");
     expect([...host.querySelectorAll("[data-thread-status]")].filter((status) => status.textContent!.startsWith("Working"))).toHaveLength(1);
     expect(row("launch").querySelector("[data-thread-status] time")).not.toBeNull();
     page(research({ tasks: tasks.map((task) => task.threadId === "launch" ? { ...task, activity: "waiting-on-you" as const } : task) }));
@@ -455,12 +459,43 @@ describe("a bot's conversations in its panel", () => {
       return [...document.querySelector(`[data-thread-overlay][aria-label="Actions for ${title}"]`)!.querySelectorAll("button")];
     };
     const items = menuFor("Translate the launch post");
-    expect(items.map((button) => button.textContent)).toEqual(["Rename thread", "Memory", "Pin", "Set as main thread", "Archive", "Delete thread"]);
+    expect(items.map((button) => button.textContent)).toEqual(["Open beside chat", "Rename thread", "Memory", "Pin", "Set as main thread", "Archive", "Delete thread"]);
     click(items.find((button) => button.textContent === "Pin")!);
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "updateTask", botId: "research", threadId: "launch", patch: { pinned: true } }]]);
     fixture.dispatch.mockReset();
     click(menuFor("Translate the launch post").find((button) => button.textContent === "Archive")!);
     expect(fixture.dispatch.mock.calls).toEqual([[{ type: "updateTask", botId: "research", threadId: "launch", patch: { archivedAt: expect.any(Number) } }]]);
+  });
+
+  it("keeps Open beside chat on the previous conversation while a blank chat is open", () => {
+    const itemsFor = (title: string) => {
+      click(host.querySelector(`[aria-label="Actions for ${title}"]`));
+      const buttons = [...document.querySelector(`[data-thread-overlay][aria-label="Actions for ${title}"]`)!.querySelectorAll("button")].map((button) => button.textContent);
+      click(host.querySelector(`[aria-label="Actions for ${title}"]`));
+      return buttons;
+    };
+    page(research());
+    expect(itemsFor("Who am I?")).not.toContain("Open beside chat");
+    page(research({ switchingTo: "launch" }));
+    expect(itemsFor("Translate the launch post")).not.toContain("Open beside chat");
+    fixture.newChat = { session: 1, botId: "research", held: [] };
+    page(research());
+    expect(itemsFor("Who am I?")).toContain("Open beside chat");
+  });
+
+  it("omits Open beside chat below 768px so keyboard focus lands on the first visible item and Escape closes the menu", () => {
+    fixture.wide = false;
+    page(research());
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Actions for Translate the launch post"]')!;
+    click(trigger);
+    const menu = document.querySelector('[data-thread-overlay][aria-label="Actions for Translate the launch post"]')!;
+    const items = [...menu.querySelectorAll("button")];
+    expect(items.map((button) => button.textContent)).not.toContain("Open beside chat");
+    expect(document.activeElement).toBe(items[0]);
+    expect(items[0]?.textContent).toBe("Rename thread");
+    flushSync(() => { items[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(document.querySelector("[data-thread-overlay]")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("sets the row's own thread as the main one from its menu, and not the one that already is, an archived one, or for a member", () => {
@@ -616,3 +651,17 @@ it("requires a kept version and a second click before redoing a failed job", () 
   page(research({ messages: [request, failed, { ...request, id: "later" }] }));
   expect(host.querySelector('[data-panel-card="jobs"]')).toBeNull();
 });
+
+ it("opens a short-list conversation beside the chat without selecting it, and offers the underlying chat while drafting", () => {
+   render(research());
+   const button = () => row("who").parentElement!.querySelector<HTMLButtonElement>("[data-thread-open-beside]");
+   expect(button()).toBeNull();
+   click(row("launch").parentElement!.querySelector("[data-thread-open-beside]"));
+   expect(fixture.dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "openForkPanel", kind: "bot", ownerId: "research", threadId: "launch", beside: true, focusComposer: true }]);
+   fixture.newChat = { botId: "research", session: 1, held: [] };
+   render(research());
+   expect(button()).not.toBeNull();
+   fixture.wide = false;
+   render(research());
+   expect(host.querySelector("[data-thread-open-beside]")).toBeNull();
+ });

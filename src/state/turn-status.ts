@@ -23,10 +23,15 @@ export interface TurnLive {
 
 const UNKNOWN: TurnLive = { ended: false, status: null };
 const MAX_THREADS = 500;
+export const SILENCE_SHOWN_MS = 2 * 60_000;
 const threads = new Map<string, TurnLive>();
 const lastFrames = new Map<string, number>();
 const listeners = new Map<string, Set<() => void>>();
-const toolTurnSeen = new Map<string, Set<string>>();
+/** The tool calls each turn started, and when this window's clock says each last began to run. */
+const toolTurnSeen = new Map<string, Map<string, number>>();
+/** After missed frames a chat shows a call that has ended until its new copy arrives. */
+const CATCH_UP_MS = 15_000;
+let missedAt = -Infinity;
 /** The turn each thread last started. Kept apart from the turn of the last frame, which a late frame of an earlier turn can change. */
 const lastStartedTurn = new Map<string, string>();
 
@@ -38,9 +43,9 @@ function bumpToolStep(threadId: string, turnId: string | undefined, itemId: stri
   if (!itemId) return current ?? 0;
   const key = toolSeenKey(threadId, turnId);
   let seen = toolTurnSeen.get(key);
-  if (!seen) toolTurnSeen.set(key, (seen = new Set()));
+  if (!seen) toolTurnSeen.set(key, (seen = new Map()));
   if (seen.has(itemId)) return current ?? 0;
-  seen.add(itemId);
+  seen.set(itemId, Date.now());
   return (current ?? 0) + 1;
 }
 
@@ -69,6 +74,10 @@ function put(threadId: string, next: TurnLive): void {
     clearToolSeen(dropped);
     lastStartedTurn.delete(dropped);
   }
+  notify(threadId);
+}
+
+function notify(threadId: string): void {
   for (const listener of Array.from(listeners.get(threadId) ?? [])) listener();
 }
 
@@ -76,9 +85,11 @@ function put(threadId: string, next: TurnLive): void {
  * the status describes: "Writing index.html · 14 KB" outlasts the call's own chip until the call finishes. */
 export function noteTurnEvent(event: RuntimeEvent): void {
   const { threadId } = event;
+  const before = lastFrames.get(threadId), at = Date.now();
   lastFrames.delete(threadId);
-  lastFrames.set(threadId, Date.now());
+  lastFrames.set(threadId, at);
   if (lastFrames.size > MAX_THREADS) lastFrames.delete(lastFrames.keys().next().value!);
+  if (before !== undefined && at - before >= SILENCE_SHOWN_MS) notify(threadId);
   const current = threads.get(threadId);
   const sameTurn = current && (!event.turnId || event.turnId === current.turnId);
   const turnId = event.turnId ?? current?.turnId;
@@ -129,6 +140,15 @@ export function noteTurnEvent(event: RuntimeEvent): void {
       const stillSummarizing = rest.status?.activity === "summarizing";
       return put(threadId, { ...rest, ended: rest.ended || (!!reopened && stillSummarizing), status: stillSummarizing ? null : rest.status });
     }
+    case "request.resolved":
+    case "turn.wait_ended":
+      // The wait for the person or for a computer was not the call running.
+      if (event.type === "turn.wait_ended" || event.blocking !== false) {
+        const seen = toolTurnSeen.get(toolSeenKey(threadId, turnId));
+        seen?.forEach((_, itemId) => seen.set(itemId, at));
+      }
+      if (live !== current) put(threadId, live);
+      return;
     default:
       if (live !== current) put(threadId, live);
   }
@@ -138,14 +158,27 @@ export function turnLive(threadId: string | null | undefined): TurnLive {
   return (threadId && threads.get(threadId)) || UNKNOWN;
 }
 
-/** When this thread last sent any live frame, or, before its first one, when this window first asked. Read on a clock
- * rather than subscribed, so streamed text never re-renders. */
+/** Live frames were missed, so no thread's silence is known: each counts again from now. */
+export function forgetSilence(): void {
+  lastFrames.clear();
+  missedAt = Date.now();
+  for (const threadId of listeners.keys()) notify(threadId);
+}
+
+/** When this thread last sent any live frame, or, before its first one, when this window first asked. */
 export function silentSince(threadId: string): number {
   const at = lastFrames.get(threadId);
   if (at !== undefined) return at;
   const now = Date.now();
   lastFrames.set(threadId, now);
   return now;
+}
+
+/** Since when a tool call has been running, or undefined while that is not known. `at`: when its row was made, for a call
+ * that started before this window opened. */
+export function runningSince(threadId: string, call: { itemId: string; turnId?: string; at?: number }, now: number): number | undefined {
+  if (now - missedAt < CATCH_UP_MS) return undefined;
+  return toolTurnSeen.get(toolSeenKey(threadId, call.turnId))?.get(call.itemId) ?? call.at;
 }
 
 function subscribe(threadId: string | null | undefined, listener: () => void): () => void {
@@ -167,10 +200,20 @@ export function useTurnLive(threadId: string | null | undefined): TurnLive {
   );
 }
 
+/** Renders again for the frame that ends a silence long enough to be shown, never for each streamed word. */
+export function useSilentSince(threadId: string): number {
+  return useSyncExternalStore(
+    (listener) => subscribe(threadId, listener),
+    () => silentSince(threadId),
+    () => silentSince(threadId),
+  );
+}
+
 /** Tests only. */
 export function resetTurnLive(): void {
   threads.clear();
   lastFrames.clear();
+  missedAt = -Infinity;
   toolTurnSeen.clear();
   lastStartedTurn.clear();
 }

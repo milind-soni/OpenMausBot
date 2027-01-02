@@ -89,8 +89,8 @@ export interface HandoffStatusDeps {
   /** On a Team Cloud: a person's name by key, and the person a conversation is private to. Absent off a team. */
   team?: { personName(person: string): string | undefined; privateTo(threadId: string): string | null };
   store: Pick<Store, "messagesFor" | "patchMessage">;
-  /** The work conversation's bot changed what it shows: publish it again. */
-  republish(botId: string): void;
+  /** The work conversation changed what its bot shows: publish it again. */
+  republish(botId: string, threadId: string): void;
   log?(text: string): void;
 }
 
@@ -144,7 +144,7 @@ export function createHandoffStatus(deps: HandoffStatusDeps) {
         if (ended(kept)) byWork.delete(thread);
       }
     }
-    try { deps.republish(row.workBotId); } catch (error) { log(`handoff status ${row.id}: could not publish: ${String(error)}`); }
+    try { deps.republish(row.workBotId, row.workThreadId); } catch (error) { log(`handoff status ${row.id}: could not publish: ${String(error)}`); }
   }
 
   function refresh(): void {

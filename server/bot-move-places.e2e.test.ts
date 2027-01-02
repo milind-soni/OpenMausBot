@@ -31,6 +31,13 @@ const live = (bot: Bot | undefined) => Boolean(bot && !bot.movedTo && !bot.hidde
 const make = async (side: Side, name: string) => (await side("POST", "/api/bots", { name, modelSelection: { instanceId: "claude", model: "claude-sonnet-5" } })).body.bot as Bot;
 const move = (side: Side, id: string, body: Record<string, unknown>) => side("POST", `/api/bot-moves/${id}`, { v: 1, ...body });
 const arriving = (side: Side, id: string, from: { id: string; name: string }) => side("POST", "/api/bots", { id, name: "Rover", modelSelection: { instanceId: "claude", model: "claude-sonnet-5" }, arriving: { team: from } });
+const THERE = { git: "ok", ignoresCase: false, pathRoom: 3_900, freeBytes: null, tip: null, branch: null };
+/** What each way to a bot's code answers: reading it here, and putting some in. */
+const codeAnswers = async (ask: (method: string, path: string, body?: unknown) => Promise<{ status: number }>, id: string) => [...new Set(await Promise.all(([
+  ["GET", "/there"], ["POST", "/look", { v: 1, ask: "a", there: THERE }], ["POST", "/pack", { v: 1, ask: "a", id: "m", there: THERE }], ["GET", "/part?id=m&offset=0&length=1"], ["POST", "/place", { v: 1, ask: "a", id: "m" }], ["DELETE", "?id=m"],
+] as const).map(async ([method, what, body]) => (await ask(method, `/api/bot-moves/${id}/code${what}`, body)).status)))];
+/** Asks `base` with a session's token. */
+const session = (base: string, token: string) => async (method: string, path: string, body?: unknown) => fetch(`${base}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
 /** Someone else signs in at `base` with a link its owner made for them. */
 async function guestSignsIn(owner: Side, base: string) {
   const made = await owner("POST", "/api/share/link", { address: "https://garage.example.test", audience: "guest" });
@@ -38,10 +45,11 @@ async function guestSignsIn(owner: Side, base: string) {
   const code = new URL(made.body.link).searchParams.get("code") ?? String(made.body.link).split("code=")[1];
   const paired = await fetch(`${base}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, label: "A friend's laptop" }) });
   expect(paired.status).toBe(200);
+  return (await paired.json() as { token: string }).token;
 }
 
 it("a computer and a server that is one person's alone say they move one bot; a server with members, or with a second owner, does not, and answers an admin 403", async () => {
-  expect((await described(fx.desktopBase)).capabilities.botMove).toBe(1);
+  expect((await described(fx.desktopBase)).capabilities.botMove).toBe(2);
   expect((await described(garage.base)).capabilities).toMatchObject({ botMove: 1, move: 1 });
   for (const shared of [family, office]) {
     expect((await described(shared.base)).capabilities.botMove, shared.name).toBeUndefined();
@@ -50,10 +58,23 @@ it("a computer and a server that is one person's alone say they move one bot; a 
     expect((await shared.as("GET", `/api/bot-moves/${theirs.id}/size`)).status, shared.name).toBe(403);
     for (const state of ["place-moving", "place-returning", "place-moved"]) expect((await move(shared.as, theirs.id, { state, team: LAPTOP })).status, `${shared.name} ${state}`).toBe(403);
     expect((await shared.as("DELETE", `/api/bot-moves/${theirs.id}`)).status, shared.name).toBe(403);
+    expect(await codeAnswers(shared.as, theirs.id), shared.name).toEqual([403]);
     expect((await arriving(shared.as, "rover-0001", LAPTOP)).status, shared.name).toBe(403);
     expect(await botOn(shared.as, "rover-0001"), shared.name).toBeUndefined();
     expect(live(await botOn(shared.as, theirs.id)), shared.name).toBe(true);
   }
+}, hostTimeout(60_000));
+
+it("a bot's code is given to this computer's own app and a server's one owner, not to a phone paired with this computer", async () => {
+  const mine = await make(fx.local, "Coder");
+  const made = (await fx.local("POST", "/api/auth/pairing", { label: "Phone" })).body as { code: string };
+  const paired = await (await fetch(`${fx.desktopBase}/api/auth/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: made.code, label: "Phone" }) })).json() as { token: string };
+  const phone = session(fx.desktopBase, paired.token);
+  expect((await phone("GET", `/api/bot-moves/${mine.id}/size`)).status, "it has full access").toBe(200);
+  expect(await codeAnswers(phone, mine.id)).toEqual([403]);
+  expect(await codeAnswers(session(fx.desktopBase, "x".repeat(43)), mine.id)).not.toContain(200);
+  expect(await codeAnswers(fx.local, mine.id)).toContain(200);
+  expect(await codeAnswers(garage.as, (await make(garage.as, "Coder")).id)).toContain(200);
 }, hostTimeout(60_000));
 
 it("the server holds its own bot for a move, lets it go when the move stops, and says how much the move would carry", async () => {
@@ -101,7 +122,8 @@ it("a bot goes from this computer to the server and is live in one place at ever
 it("once someone else can sign in, the server no longer says it moves bots and begins no move, but lets go of one it held", async () => {
   const scout = await make(garage.as, "Held");
   expect((await move(garage.as, scout.id, { state: "place-moving", team: LAPTOP, lapse: true })).status).toBe(200);
-  await guestSignsIn(garage.as, garage.base);
+  const guest = session(garage.base, await guestSignsIn(garage.as, garage.base));
+  expect(await codeAnswers(guest, scout.id)).toEqual([403]);
   expect((await described(garage.base)).capabilities.botMove).toBeUndefined();
   const other = await make(garage.as, "Other");
   expect(await move(garage.as, other.id, { state: "place-moving", team: LAPTOP })).toMatchObject({ status: 409, body: { error: NOT_ONE_OWNER, shared: true } });

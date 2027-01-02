@@ -172,6 +172,19 @@ describe("browser sign-in from a paired phone", () => {
     expect((await start(desktop.base, phoneHeaders)).status).toBe(403);
     expect((await start(desktop.base)).status).toBe(200);
   });
+
+  it("lets an authorized phone start URL device pairing and still refuses local-callback browser sign-in", async () => {
+    const phone: RequestAuth = { kind: "loopback", scopes: ["admin", "client"], companionDevice: "phone-1" };
+    const onPhone = await serve({}, phone);
+    const instance = onPhone.registry.get("a") as { authenticationMethod?: string };
+    instance.authenticationMethod = "browser-url";
+    expect((await start(onPhone.base)).status).toBe(200);
+
+    const member: RequestAuth = { kind: "session", scopes: ["client"], session: { id: "s-member" } } as unknown as RequestAuth;
+    const asMember = await serve({}, member);
+    (asMember.registry.get("a") as { authenticationMethod?: string }).authenticationMethod = "browser-url";
+    expect((await start(asMember.base, phoneHeaders)).status).toBe(403);
+  });
 });
 
 describe("whose sign-in it is", () => {
@@ -840,6 +853,15 @@ describe("an install's progress", () => {
     expect(antigravity.status).toBe(200);
     expect(antigravity.headers.get("cache-control")).toBe("no-store");
     expect(await antigravity.json()).toEqual({ installing: false });
+  });
+
+  it("answers for an engine the app installs as its own build", async () => {
+    const { base, fake } = await serve();
+    Object.assign(fake.driver, { install: { standalone: { name: "Fake", engine: "fake-progress", version: "1.0.0", hosts: [], assets: {} } } });
+    const response = await fetch(`${base}/api/instances/a/install`);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ installing: false });
   });
 });
 

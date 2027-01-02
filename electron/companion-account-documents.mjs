@@ -138,7 +138,7 @@ const PROBLEM_OF = {
 export const accountProblem = (code) => PROBLEM_OF[code] ?? "failed";
 
 /** `problem` is one fixed word for the renderer's diagnosis, never a message or a control-plane code. */
-export function publicState({ available, status, email, endpoint, message, paused, tunnelRetired, problem }) {
+export function publicState({ available, status, email, endpoint, message, paused, tunnelRetired, problem, retryAt }) {
   const state = { available: Boolean(available), status };
   if (PROBLEMS.has(problem)) state.problem = problem;
   if (paused === true) state.paused = true;
@@ -161,5 +161,6 @@ export function publicState({ available, status, email, endpoint, message, pause
     ? message
     : null;
   if (safeMessage) state.message = safeMessage;
+  if (Number.isSafeInteger(retryAt)) state.retryAt = retryAt;
   return Object.freeze(state);
 }

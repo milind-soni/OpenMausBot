@@ -8,11 +8,13 @@ import { VpsAliasField } from "./VpsAliasField";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import type { LocaleKey } from "@/locales";
-import { mcpServersForBot, mcpServersOfBot, mcpSwitch, useMcpServers } from "@/lib/mcp-servers";
+import { mcpServersForBot, mcpServersOfBot, offForKey, useMcpServers } from "@/lib/mcp-servers";
+import { useMcpSwitch } from "@/lib/use-mcp-switch";
 import { instanceSupportsLocalComputer, localComputerDisabledReason, localComputerSelectable } from "@/lib/local-computer";
 import { placeBlocked, placeFacts, placeHasIssue, placeViewFor, usePlaceSeat, type PlaceSeat } from "@/lib/place-view";
 import { shortPath } from "@/lib/short-path";
 import { isOwnThreadFolder } from "../../../shared/thread-folder";
+import { effectiveMcpNames, usesFixedMcpList, type McpPickerAction } from "../../../shared/mcp-bot-access";
 import { useDesktopCapabilities } from "../DesktopCapabilities";
 import { CloudBackendPicker } from "../CloudBackendPicker";
 import { placeManagedBy, worksOnChoices, WorksOnGrid, worksOnHintKey, worksOnSelected, type WorksOnMode } from "../WorksOnGrid";
@@ -30,6 +32,7 @@ import { BulkAccessDialog } from "./BulkAccessDialog";
 import { useCloudPlan } from "../ProIntroduction";
 import { xResearchAction } from "@/lib/cloud-plan";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useOpenWorkingFolder } from "@/lib/working-folder";
 import { useBotApps } from "./useBotApps";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import {
@@ -40,8 +43,10 @@ import {
 } from "@/lib/connector-grants";
 import { inputCls } from "./field";
 import { openKeySettings } from "../keys/key-focus";
+import { accountTitle } from "../../../shared/connector-account-link";
+import { accountWorks } from "../../../shared/connector-accounts";
 import type { ConnectorScope, ConnectorScopes } from "../../../shared/connector-scopes";
-import type { ConnectorAccount } from "@/lib/connector-status";
+import { accountStatusLabel, type ConnectorAccount } from "@/lib/connector-status";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { isPlaceId } from "@/lib/place-chat";
@@ -81,6 +86,7 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
   const { capabilities } = useDesktopCapabilities();
   const home = capabilities.host.homeDir;
   const { draft, setDraft, error, saving, canPick, save, pick } = useWorkingFolder(bot);
+  const opening = useOpenWorkingFolder(bot);
   const task = bot.tasks?.find((t) => t.threadId === bot.threadId);
   const pinned = task?.cwd;
   const pinnedElsewhere = pinned !== undefined && (pinned ?? undefined) !== bot.cwd && !isOwnThreadFolder(pinned, bot.id, bot.threadId);
@@ -98,6 +104,11 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
           <button onClick={() => void pick()} disabled={saving} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50">
             <FolderOpen size={14} /> {t("botAccess.folder.choose")}
           </button>
+          {opening.shown && (
+            <button onClick={() => void opening.open()} disabled={opening.opening} className="shrink-0 rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
+              {t("botAccess.folder.open")}
+            </button>
+          )}
           {bot.cwd && (
             <button onClick={() => void save(null)} disabled={saving} className="shrink-0 rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
               {t("botAccess.folder.clear")}
@@ -124,7 +135,7 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
           </button>
         </form>
       )}
-      {error && <div className="mt-2 text-[12px] text-danger">{error}</div>}
+      {(opening.problem || error) && <div className="mt-2 text-[12px] text-danger">{opening.problem || error}</div>}
       {pinnedElsewhere && (
         <div className="mt-2 text-[12px] text-ink-secondary">
           {t("botAccess.folder.pinned", { path: pinned ? shortPath(pinned, home) : t("botAccess.folder.home") })}
@@ -134,20 +145,32 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
   );
 }
 
-/**
- * Absent list = all enabled; the first flip writes an explicit list so servers added later never silently reach this
- * bot.
- */
-export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: { mcpServers: string[] | null }) => void }) {
+export function McpServersCard({ bot, patchDraft }: {
+  bot: Bot;
+  patchDraft?: (patch: { mcpServers: string[] | null }) => void;
+}) {
   const dispatch = useStoreDispatch();
   const { servers: all, error, refresh } = useMcpServers();
   const servers = all ? mcpServersOfBot(all, bot.id) : null;
-  const mounted = new Set((servers ? mcpServersForBot(servers, bot.mcpServers, bot.id) : []).map((server) => server.name));
-  const usesAll = bot.mcpServers == null;
+  const switching = useMcpSwitch();
+  const shown = switching.shown(bot, servers ?? []);
+  const mounted = new Set((servers ? mcpServersForBot(servers, shown) : []).map((server) => server.name));
+  const usesAll = !usesFixedMcpList(shown);
 
-  const toggle = (name: string) => {
+  const send = (action: McpPickerAction) => {
     if (!servers || error) return;
-    patch({ mcpServers: mcpSwitch(servers, bot.mcpServers, name) });
+    if (!patchDraft) {
+      switching.send(bot.id, action);
+      return;
+    }
+    if ("all" in action) {
+      patchDraft({ mcpServers: null });
+      return;
+    }
+    const list = usesFixedMcpList(bot) ? bot.mcpServers : effectiveMcpNames(bot, servers.map((server) => ({ ...server, enabled: true })));
+    patchDraft({
+      mcpServers: action.on ? [...new Set([...list, action.name])] : list.filter((name) => name !== action.name),
+    });
   };
   const openPlugins = () => {
     dispatch({ type: "toggleSettings", open: false });
@@ -180,28 +203,30 @@ export function McpServersCard({ bot, patch }: { bot: Bot; patch: (patch: { mcpS
             <div key={server.name} className="flex items-center justify-between gap-3 px-3 py-2">
               <div className="min-w-0 flex-1">
                 <div className="truncate font-mono text-[13px] text-ink">{server.name}</div>
+                {server.optIn && <div data-mcp-selected-only className="text-[12px] text-ink-secondary">{t("botAccess.mcpSelectedOnly")}</div>}
                 {!server.enabled && <div className="text-[12px] text-ink-secondary">{t("botAccess.mcpDisabled")}</div>}
-                {server.enabled && server.offFor?.includes(bot.id) && <div className="text-[12px] text-ink-secondary">{t("mcp.offFor", { bots: bot.name })}</div>}
+                {server.enabled && server.offFor?.includes(bot.id) && <div className="text-[12px] text-ink-secondary">{t(offForKey(server), { bots: bot.name })}</div>}
               </div>
               <Switch
                 checked={mounted.has(server.name)}
                 disabled={!server.enabled || error}
                 aria-label={t("botAccess.mcpAllow", { name: server.name })}
-                onClick={() => toggle(server.name)}
+                onClick={() => send({ name: server.name, on: !mounted.has(server.name) })}
                 className="disabled:cursor-not-allowed"
               />
             </div>
           ))}
         </div>
       )}
+      {switching.error && <div role="alert" className="mt-2 text-[12px] text-danger">{switching.error}</div>}
       <ToolBudgetLine botId={bot.id} busy={!!bot.busy} />
       <div className="mt-3 flex items-center gap-2">
         <button type="button" onClick={openPlugins} className="flex items-center gap-1.5 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover">
           <Plus size={14} /> {t("botAccess.mcpAdd")}
         </button>
         {!usesAll && servers && servers.length > 0 && (
-          <button type="button" disabled={error} onClick={() => { if (!error) patch({ mcpServers: null }); }} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
-            {t("botAccess.mcpUseAll")}
+          <button type="button" disabled={error} onClick={() => send({ all: true })} className="rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
+            {t(!patchDraft && servers.some((server) => server.optIn) ? "botAccess.mcpUseAllSelected" : "botAccess.mcpUseAll")}
           </button>
         )}
       </div>
@@ -761,7 +786,7 @@ export function AccessSection({
 
       {shows("phone") && <PhoneAppsCard bot={bot} patch={patch} />}
       {bulkOpen && state.bots && <BulkAccessDialog bot={bot} bots={state.bots} sections={state.sections} onClose={() => setBulkOpen(false)} />}
-      {shows("mcp") && <McpServersCard bot={bot} patch={patch} />}
+      {shows("mcp") && <McpServersCard bot={bot} patchDraft={draft ? patch : undefined} />}
       {!draft && shows("tools") && <ToolGroupsCard bot={bot} patch={patch} />}
       {shows("tools") && <ToolSelectionCard key={bot.id} bot={bot} engineKind={derived.engine?.driverKind} />}
 
@@ -770,7 +795,7 @@ export function AccessSection({
           <div>
             <div className="text-[15px] font-medium text-ink">{t("botAccess.browser.title")}</div>
             <div className="mt-0.5 text-[13px] text-ink-secondary">
-              {!desktopBrowser
+              {!desktopBrowser && browserEnabled
                 ? browserBlockedOnWindows && !browserInstallable
                   ? t("botAccess.browser.windowsUnavailable")
                   : browserUnavailableReason(state.config)
@@ -926,7 +951,7 @@ export function ConnectorScopesControl({ connectedSlugs, labels = {}, accounts =
             const on = allowed.includes(account.id);
             return <label key={account.id} className="flex items-center gap-1.5 text-[12px] text-ink">
               <input type="checkbox" checked={on} disabled={on && allowed.length === 1} onChange={(event) => setAccount(slug, account.id, event.target.checked)} />
-              {account.alias ?? account.id}
+              <span>{accountTitle(account, accounts[slug]!)}{!accountWorks(account.status) && <span className="text-ink-secondary"> · {accountStatusLabel(account.status)}</span>}</span>
             </label>;
           })}
         </fieldset>}

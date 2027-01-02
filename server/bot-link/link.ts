@@ -574,6 +574,7 @@ export function createBotLink(deps: BotLinkDeps) {
     const receipts: PeerDeliveryReceipt[] = [];
     const refused: string[] = [];
     const targets = [...new Map([...away.values()].map((remote) => [linkedId(remote.peer, remote.bot.id), remote])).values()];
+    if (call.modelSelection && here.length > 0) { const place = placeName(targets[0]!.peer); return { status: 409, body: { error: `That does not reach ${place} yet: model_selection works only on teammates on this server; leave it out for a bot on ${place}` } }; }
     const mode = call.consult ? "consult" as const : call.reply === "none" ? "notify" as const : "work" as const;
     const coordinator = deps.coordinator();
     const rootId = (context.parentId ? coordinator.node(context.parentId)?.rootId : undefined) ?? context.generation;
@@ -581,7 +582,7 @@ export function createBotLink(deps: BotLinkDeps) {
       const place = placeName(remote.peer), linked = linkedId(remote.peer, remote.bot.id);
       const unsupported = unsupportedHere(call, context, place) ?? context.notOwners ?? staysHere(rootId, remote.peer);
       if (unsupported) { refused.push(unsupported); receipts.push(receipt(remote, "failed", unsupported)); continue; }
-      const threadId = `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
+      const threadId = call.continues ? call.thread : `${linked}:${call.thread === "new" ? `${context.generation}:${receipts.length}` : context.address.threadId}`;
       try {
         // Masked here, before the runtime cuts the brief to its own size: a secret cut in half is no longer known as one.
         const brief = redactSecretsInText(call.message), doneWhen = call.doneWhen ? redactSecretsInText(call.doneWhen) : call.doneWhen;
@@ -623,6 +624,7 @@ export function createBotLink(deps: BotLinkDeps) {
     return context.problem ? context.problem
       : call.groupId && call.groupId !== context.address.groupId ? `${place}'s bots are in no room here: hand it to the bot from your own conversation, or from the room you are speaking in`
       : call.answers || call.post || call.ownThread ? `That does not reach ${place} yet: send the bot plain work or a question instead`
+      : call.modelSelection ? `That does not reach ${place} yet: model_selection works only on teammates on this server; leave it out for a bot on ${place}`
       : call.consult && call.reply === "none" ? "consult asks a question whose answer comes back to you; leave reply out" : null;
   }
   /** On a computer: work no person waits on, for a Cloud that cannot be reached now, that waits no longer (away.ts): why, or

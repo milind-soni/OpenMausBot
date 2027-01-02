@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { listBotFiles, movedFilePath, moveFilesRoute } from "./cloud-send-files.ts";
+import { foldsNames, listBotFiles, movedFilePath, moveFilesRoute } from "./cloud-send-files.ts";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -59,7 +59,18 @@ describe("bot-file digests after a timestamp-preserving edit", () => {
 describe("My Cloud takes a file", () => {
   const data = mkdtempSync(join(tmpdir(), "omb-files-"));
   const owner = { person: "p_owner", name: "Amit" };
-  const deps = (who: typeof owner | null = owner) => ({ dataDir: data, bots: () => [{ id: "b1" }], owner: () => who });
+  let movedTo: { at: number } | undefined;
+  const deps = (who: typeof owner | null = owner) => ({ dataDir: data, bots: () => [{ id: "b1", ...(movedTo ? { movedTo } : {}) }], owner: () => who });
+  const read = async (query = "") => {
+    let answered: { files: Array<{ path: string; sha256: string; came?: string; was?: string }>; left?: boolean; folds?: { case?: true; accents?: true }; respells?: boolean } | undefined;
+    await moveFilesRoute(deps(), { path: "/api/cloud-send/files", method: "GET", url: new URL(`http://127.0.0.1/api/cloud-send/files${query}`), auth: {} as never, req: {} as never,
+      res: { setHeader() {} } as never, json: ((_res: unknown, _status: number, body: typeof answered) => { answered = body; }) as never, readBody: (async () => null) as never });
+    return answered!;
+  };
+  const listing = async () => (await read()).files;
+  /** The check's word that all of these files stand where the bot goes, but those named. */
+  const left = async (files: Array<{ path: string; sha256: string }>, but: string[] = []) => (await read(`?left=${sha(files.map((entry) => `${entry.path}\0${entry.sha256}\n`).join(""))}`
+    + (but.length ? `&but=${but.map((name) => sha(`workspaces/b1/${name}`).slice(0, 16)).join(".")}` : ""))).left;
   async function send(query: Record<string, string | number>, bytes: string, who: typeof owner | null = owner) {
     let answered: { status: number; body: any } | undefined;
     const url = new URL(`http://127.0.0.1/api/cloud-send/files?${new URLSearchParams(Object.fromEntries(Object.entries(query).map(([k, v]) => [k, String(v)])))}`);
@@ -116,6 +127,155 @@ describe("My Cloud takes a file", () => {
     const newer = file("workspaces/b1/plan (Mac).md", "this computer's, edited", "replace", { expect: sha("this computer's") });
     expect((await send({ ...newer, offset: 0 }, "this computer's, edited")).status).toBe(201);
     expect(readFileSync(join(data, "workspaces", "b1", "plan (Mac).md"), "utf8")).toBe("this computer's, edited");
+  });
+
+  it("says in its listing what a move last put at each path, also once the file is another one, and nothing of a file no move brought", async () => {
+    const listed = async () => {
+      let files: Array<{ path: string; came?: string }> = [];
+      await moveFilesRoute(deps(), { path: "/api/cloud-send/files", method: "GET", url: new URL("http://127.0.0.1/api/cloud-send/files"), auth: {} as never, req: {} as never,
+        res: { setHeader() {} } as never, json: ((_res: unknown, _status: number, body: { files: typeof files }) => { files = body.files; }) as never, readBody: (async () => null) as never });
+      return (name: string) => files.find((entry) => entry.path === `workspaces/b1/${name}`);
+    };
+    mkdirSync(join(data, "workspaces", "b1"), { recursive: true });
+    writeFileSync(join(data, "workspaces", "b1", "own.md"), "made here");
+    const brought = file("workspaces/b1/brought.md", "brought");
+    expect((await send({ ...brought, offset: 0 }, "brought")).status).toBe(201);
+    expect((await listed())("brought.md")).toMatchObject({ came: sha("brought") });
+    expect((await listed())("own.md")).not.toHaveProperty("came");
+    // Edited with its old date kept: what came is still said, and it is no longer that.
+    writeFileSync(join(data, "workspaces", "b1", "brought.md"), "changed here");
+    utimesSync(join(data, "workspaces", "b1", "brought.md"), new Date(2020, 1, 1), new Date(2020, 1, 1));
+    expect((await listed())("brought.md")).toMatchObject({ sha256: sha("changed here"), came: sha("brought") });
+    expect((await send({ ...file("workspaces/b1/brought.md", "next", "replace", { expect: sha("changed here") }), offset: 0 }, "next")).status).toBe(201);
+    expect((await listed())("brought.md")).toMatchObject({ sha256: sha("next"), came: sha("next") });
+    // A line cut short by a crash, and many that no longer count: the last whole one for each path does.
+    const record = join(data, "move-files", "b1.ndjson");
+    writeFileSync(record, `${`${JSON.stringify(["workspaces/b1/brought.md", sha("older")])}\n`.repeat(3_000)}${JSON.stringify(["workspaces/b1/brought.md", sha("last")])}\n["workspaces/b1/bro`);
+    expect((await listed())("brought.md")).toMatchObject({ came: sha("last") });
+    expect(readFileSync(record, "utf8")).toBe(`${JSON.stringify(["workspaces/b1/brought.md", sha("last")])}\n`);
+  });
+
+  it("keeps in its record only files that are there when it writes it again, also where most are gone", async () => {
+    movedTo = undefined;
+    const record = join(data, "move-files", "b1.ndjson"), gone = Array.from({ length: 1_500 }, (_, at) => JSON.stringify([`workspaces/b1/gone-${at}.md`, sha("x")]));
+    writeFileSync(join(data, "workspaces", "b1", "brought.md"), "here");
+    writeFileSync(record, `${[...gone, JSON.stringify(["workspaces/b1/brought.md", sha("here")])].join("\n")}\n`);
+    expect((await listing()).find((entry) => entry.path === "workspaces/b1/brought.md")).toMatchObject({ came: sha("here") });
+    expect(readFileSync(record, "utf8")).toBe(`${JSON.stringify(["workspaces/b1/brought.md", sha("here")])}\n`);
+  });
+
+  it("knows a file that is still what its bot left with, also from two places ago, and by no time the disk keeps", async () => {
+    const at = (name: string) => join(data, "workspaces", "b1", name), old = new Date(2020, 1, 1), team = { id: "team-1", name: "Cloud" };
+    const came = async (name: string) => (await listing()).find((entry) => entry.path === `workspaces/b1/${name}`)?.came;
+    const names = ["left.md", "edited.md", "late.md", "swapped/page.md", "beside.md"], all = async () => Promise.all([...names, "unpacked.md"].map(came));
+    mkdirSync(at("swapped")); mkdirSync(at("mine"));
+    for (const name of names) writeFileSync(at(name), "as it left");
+    writeFileSync(at("mine/page.md"), "the person's own, from before the bot left");
+    // What a move put here before is still said to the place it came from, on every pass of the bot's way out.
+    expect((await send({ ...file("workspaces/b1/carried.md", "newer", "new"), offset: 0 }, "newer")).status).toBe(201);
+    writeFileSync(at("carried.md"), "worked on here");
+    movedTo = { team, state: "moving", at: 5 } as never;
+    writeFileSync(at("late.md"), "before the last pass");
+    expect([await came("carried.md"), await came("carried.md")]).toEqual([sha("newer"), sha("newer")]);
+    // Only what the check read, and only while the bot is held to leave.
+    expect(await left((await listing()).slice(1))).toBe(false);
+    movedTo = undefined;
+    expect(await left(await listing())).toBe(false);
+    movedTo = { team, state: "moving", at: 5 } as never;
+    expect(await left(await listing(), ["beside.md"])).toBe(true);
+    writeFileSync(at("late.md"), "after it, and carried by none");
+    movedTo = { team, state: "moved", at: 9 } as never;
+    writeFileSync(at("edited.md"), "since then");
+    writeFileSync(at("unpacked.md"), "an old one, put here since");
+    for (const name of ["edited.md", "unpacked.md"]) utimesSync(at(name), old, old);
+    // A folder put in the place of another keeps every time of the files in it.
+    renameSync(at("swapped"), at("was")); renameSync(at("mine"), at("swapped"));
+    expect(await all(), "one kept beside another there is not what stands there").toEqual([sha("as it left"), undefined, undefined, undefined, undefined, undefined]);
+    expect(await came("carried.md")).toBe(sha("worked on here"));
+    // On its way back, and once that stopped: what the way back put here counts from then on.
+    movedTo = { team, state: "moving", back: true, at: 20 } as never;
+    expect((await send({ ...file("workspaces/b1/left.md", "from there", "replace", { expect: sha("as it left") }), offset: 0 }, "from there")).status).toBe(201);
+    movedTo = { team, state: "moved", at: 20 } as never;
+    expect(await came("left.md")).toBe(sha("from there"));
+    writeFileSync(at("left.md"), "as it left");
+    expect(await came("left.md"), "put back by the person").toBe(sha("from there"));
+    movedTo = undefined;
+    expect(await came("carried.md"), "while the bot lives here any file may be newer").toBe(sha("newer"));
+    // It leaves again, and nothing says which files stand there this time: what the last time said is over.
+    movedTo = { team, state: "moving", at: 30 } as never;
+    await listing();
+    movedTo = { team, state: "moved", at: 31 } as never;
+    expect(await came("carried.md")).toBe(sha("newer"));
+    movedTo = undefined;
+  });
+
+  it("gives a file the spelling its name has where the bot comes from, on a disk that tells the two apart: only the one named, never over another", async () => {
+    const at = (name: string) => join(data, "workspaces", "b1", name), path = (name: string) => `workspaces/b1/${name}`;
+    const respell = (was: string, name: string, text: string, who: typeof owner | null = owner) => send({ path: path(name), was: path(was), sha256: sha(text) }, "", who);
+    mkdirSync(at("src/button"), { recursive: true });
+    for (const name of ["index.tsx", "style.css"]) expect((await send({ ...file(path(`src/button/${name}`), "one"), offset: 0 }, "one")).status).toBe(201);
+    expect((await respell("src/button/index.tsx", "src/Button/index.tsx", "one", null)).status).toBe(403);
+    expect((await respell("src/button/index.tsx", "src/other/index.tsx", "one")).status, "another name").toBe(400);
+    expect((await send({ path: "workspaces/b1/src/Button/index.tsx", was: "workspaces/B1/src/button/index.tsx", sha256: sha("one") }, "")).status, "another bot").toBe(400);
+    const { folds, respells } = await read();
+    expect(respells).toBe(folds?.case && folds.accents ? undefined : true);
+    if (folds?.case) { expect(await respell("src/button/index.tsx", "src/Button/index.tsx", "one")).toEqual({ status: 409, body: { respelled: false } }); return; }
+    expect(await respell("src/button/index.tsx", "src/Button/index.tsx", "since changed")).toEqual({ status: 409, body: { respelled: false } });
+    for (const name of ["index.tsx", "style.css"]) expect(await respell(`src/button/${name}`, `src/Button/${name}`, "one")).toEqual({ status: 200, body: { respelled: true } });
+    expect(readdirSync(at("src")), "the folder it left empty is gone").toEqual(["Button"]);
+    expect((await listing()).filter((entry) => entry.path.includes("/src/"))).toMatchObject([{ path: path("src/Button/index.tsx"), came: sha("one") }, { path: path("src/Button/style.css"), came: sha("one") }]);
+    mkdirSync(at("src/button")); writeFileSync(at("src/button/style.css"), "another");
+    expect(await respell("src/Button/style.css", "src/button/style.css", "one")).toEqual({ status: 409, body: { respelled: false } });
+    expect([readFileSync(at("src/Button/style.css"), "utf8"), readFileSync(at("src/button/style.css"), "utf8")]).toEqual(["one", "another"]);
+    symlinkSync(at("src/Button"), at("linked"));
+    expect((await respell("linked/index.tsx", "Linked/index.tsx", "one")).status, "never through a link").toBe(409);
+  });
+
+  it("says which name a file had before it was renamed only in case or accents, once no move knows the new one and the old one is gone", async () => {
+    const at = (name: string) => join(data, "workspaces", "b1", name), was = async () => (await listing()).filter((entry) => entry.was).map((entry) => [entry.path, entry.was]);
+    mkdirSync(at("lib/table"), { recursive: true });
+    for (const name of ["lib/table/row.ts", "lib/plan.md"]) expect((await send({ ...file(`workspaces/b1/${name}`, "one"), offset: 0 }, "one")).status).toBe(201);
+    expect(await was()).toEqual([]);
+    renameSync(at("lib/table"), at("lib/Table")); renameSync(at("lib/plan.md"), at("lib/other.md"));
+    appendFileSync(join(data, "move-files", "b1.ndjson"), (JSON.stringify(["obsolete", sha("old")]) + "\n").repeat(1_100));
+    const renamed = [["workspaces/b1/lib/Table/row.ts", "workspaces/b1/lib/table/row.ts"]];
+    expect(await was()).toEqual(renamed);
+    // Said on every pass of the way out, and no more once it stands there under its new name.
+    movedTo = { state: "moving", at: 40 } as never;
+    expect([await was(), await was()]).toEqual([renamed, renamed]);
+    expect(await left(await listing())).toBe(true);
+    movedTo = undefined;
+    expect(await was()).toEqual([]);
+    renameSync(at("lib/Table"), at("lib/table"));
+    expect(await was(), "and back").toEqual([["workspaces/b1/lib/table/row.ts", "workspaces/b1/lib/Table/row.ts"]]);
+    if ((await read()).folds?.case) return;
+    mkdirSync(at("lib/TABLE")); writeFileSync(at("lib/TABLE/row.ts"), "two");
+    expect(await was(), "two that both could be it").toEqual([]);
+  });
+
+  it("sets each file of a bot coming back aside in a place of its own, and is a conflict when it can't: nothing here is written over", async () => {
+    const path = "workspaces/b1/again.md", kept = join(data, "move-back-kept"), full = join(data, path), at = (hold: string) => join(kept, hold, path);
+    movedTo = { team: { id: "team-1", name: "Cloud" }, state: "moving", back: true, at: 7 } as never;
+    const pass = async (text: string, expects: string) => (await send({ ...file(path, text, "replace", { expect: sha(expects) }), offset: 0 }, text));
+    writeFileSync(full, "from before");
+    expect(await pass("first pass", "from before")).toEqual({ status: 201, body: { stored: true, setAside: true } });
+    expect((await pass("second pass", "first pass")).status).toBe(201);
+    expect([readFileSync(full, "utf8"), readFileSync(at("b1-7"), "utf8"), existsSync(at("b1-7-2"))], "what the first pass brought is not kept").toEqual(["second pass", "from before", false]);
+    writeFileSync(full, "edited in between");
+    expect((await pass("third pass", "edited in between")).status).toBe(201);
+    expect([readFileSync(full, "utf8"), readFileSync(at("b1-7"), "utf8"), readFileSync(at("b1-7-2"), "utf8")]).toEqual(["third pass", "from before", "edited in between"]);
+    renameSync(kept, `${kept}-real`);
+    writeFileSync(kept, "no folder");
+    expect(await pass("fourth pass", "third pass")).toEqual({ status: 409, body: { conflict: true } });
+    expect(readFileSync(full, "utf8")).toBe("third pass");
+    movedTo = undefined;
+  });
+
+  it("asks the disk which names it takes for one", async () => {
+    const { folds } = await foldsNames(data), there = (name: string) => existsSync(join(data, "workspaces", "b1", name));
+    writeFileSync(join(data, "workspaces", "b1", "R\u00e9sum\u00e9.md"), "x");
+    expect({ case: folds?.case === true, accents: folds?.accents === true }).toEqual({ case: there("r\u00e9sum\u00e9.md"), accents: there("Re\u0301sume\u0301.md") });
+    expect(readdirSync(join(data, "tmp", "move-files")).filter((name) => name.includes("-A"))).toEqual([]);
   });
 
   it("hands main a part of a bot file, never through a link", async () => {

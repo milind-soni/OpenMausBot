@@ -10,10 +10,14 @@ type Pending = { binding: string; match: string; digest: Buffer; sentAt: number;
 const digest = (proof: string) => createHash("sha256").update(proof).digest();
 const publicKey = (key: KeyObject) => key.export({ type: "spki", format: "der" }).toString("base64");
 
+export function verifiedSpeechHost(server: string) {
+  return /^desktop:[0-9a-f]{32}$/.test(server) || (server.startsWith("https://") && new URL(server).origin === server);
+}
+
 function binding({ account, verifiedEmail, server, session, device, key }: Request) {
   if (!account.trim() || !session.trim() || !/^[\w-]{1,128}$/.test(device) ||
       !/^[^\s@,;<>]+@[^\s@,;<>]+$/.test(verifiedEmail) ||
-      !server.startsWith("https://") || new URL(server).origin !== server ||
+      !verifiedSpeechHost(server) ||
       key.type !== "public" || key.asymmetricKeyType !== "ed25519") throw new Error("Invalid Mac enrollment");
   return JSON.stringify([account, verifiedEmail, server, session, device, publicKey(key)]);
 }

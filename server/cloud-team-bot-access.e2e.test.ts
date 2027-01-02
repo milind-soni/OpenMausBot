@@ -141,6 +141,15 @@ describe("a team bot shared with a level per person", () => {
     expect((await speech("cara", line)).status).toBe(409);
   });
 
+  it("gives nobody a bot's code through a move, not even the Owner: a team's bots don't move that way", async () => {
+    const there = { git: "ok", ignoresCase: false, pathRoom: 3_900, freeBytes: null, tip: null, branch: null }, route = `/api/bot-moves/${payroll.id}/code`;
+    for (const who of ["olive", "ada", "dan", "bob", "eve"]) {
+      for (const [method, what, body] of [["GET", "/there"], ["POST", "/look", { v: 1, ask: who, there }], ["POST", "/pack", { v: 1, ask: who, id: who, there }], ["GET", `/part?id=${who}&offset=0&length=1`], ["POST", "/place", { v: 1, ask: who, id: who }], ["DELETE", `?id=${who}`]] as const) {
+        expect([403, 404], `${who} ${method} ${what}`).toContain((await as(who, method, `${route}${what}`, body)).status);
+      }
+    }
+  });
+
   it("lists the bot with each person's own level, its sharing only to those who can edit it, and not at all for Eve", async () => {
     expect((await botOf("bob", payroll.id))).toMatchObject({ yourAccess: "view" });
     expect((await botOf("cara", payroll.id))).toMatchObject({ yourAccess: "chat" });
@@ -230,6 +239,7 @@ describe("a team bot shared with a level per person", () => {
       ["PATCH", `/api/bots/${payroll.id}`, { color: "teal" }],
       ["PATCH", `/api/bots/${payroll.id}`, { composio: true }],
       ["PATCH", `/api/bots/${payroll.id}/profile`, { soul: "Be brief." }],
+      ["PATCH", `/api/bots/${payroll.id}/profile`, { mascotBody: "obj-bull" }],
       ["PUT", `/api/bots/${payroll.id}/access`, { everyone: "chat", people: {} }],
       ["PATCH", `/api/bots/${payroll.id}/access`, { everyone: "chat" }],
       ["PATCH", `/api/routines/${adaRoutine}`, { enabled: false }],
@@ -446,9 +456,9 @@ describe("a team bot shared with a level per person", () => {
     const openAll = async () => { for (const [name, who] of windows) if (open.get(name)?.ended() !== false) open.set(name, await listen(who)); };
     let turn = 0;
     /** The windows a change to Payroll's sharing ended; every other one was sent the event that came next. */
-    const ended = async (access: Parameters<typeof share>[2]) => {
+    const ended = async (access: unknown, method = "PUT") => {
       await openAll();
-      expect((await share("ada", payroll.id, access)).status).toBe(200);
+      expect((await as("ada", method, `/api/bots/${payroll.id}/access`, access)).status).toBe(200);
       const title = `Desk ${turn += 1}`;
       expect((await as("ada", "PATCH", `/api/bots/${helpdesk.id}`, { title })).status).toBe(200);
       const next = (stream: Awaited<ReturnType<typeof listen>>) => stream.frames().some((frame) => frame.kind === "bot" && frame.bot?.id === helpdesk.id && frame.bot.title === title);
@@ -474,6 +484,11 @@ describe("a team bot shared with a level per person", () => {
 
       expect(await ended({ everyone: "view", people: {} }), "it opens to everyone").toEqual(["bob", "bob's phone", "cara", "dan", "eve"]);
       expect(await botOf("eve", payroll.id)).toMatchObject({ yourAccess: "view" });
+
+      expect(await ended({ everyone: "none", people: { [BOB.email]: "view", [DAN.email]: "chat" } }, "PATCH"), "only the people added see it again").toEqual(["bob", "bob's phone", "cara", "dan", "eve"]);
+      expect(await ended({ people: { [CARA.email]: "chat" } }, "PATCH"), "one change: Cara is added").toEqual(["cara"]);
+      expect(await ended({ people: { [DAN.email]: null } }, "PATCH"), "and Dan is taken out").toEqual(["dan"]);
+      expect([(await botOf("bob", payroll.id))?.yourAccess, (await botOf("cara", payroll.id))?.yourAccess, await botOf("dan", payroll.id)]).toEqual(["view", "chat", undefined]);
     } finally {
       for (const stream of open.values()) await stream.close();
     }
@@ -643,7 +658,7 @@ describe("copying connected-app access to several bots", () => {
       }
     }
     expect(await appsOf("ada", target.id)).toEqual({});
-    expect(await botOf("cara", caras.id)).toEqual(carasBefore);
+    expect(await botOf("cara", caras.id)).toEqual({ ...carasBefore, asOf: expect.any(String) });
   });
 
   it("lets Cara copy to and from her own MausBot, and nobody undo it for her", async () => {

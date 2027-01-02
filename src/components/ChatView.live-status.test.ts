@@ -10,10 +10,11 @@ import type { ModelPicker } from "./ModelPicker";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const dispatch = vi.hoisted(() => vi.fn());
+const stream = vi.hoisted(() => ({ connected: true }));
 vi.mock("@/state/store", async (importOriginal) => {
   const original = await importOriginal<typeof import("@/state/store")>();
   return { ...original, useStore: () => ({
-    state: { ...original.initialState, config: null, instances: [{ instanceId: "test", driverKind: "claudeAgent", displayName: "Test" } as InstanceInfo] },
+    state: { ...original.initialState, connected: stream.connected, config: null, instances: [{ instanceId: "test", driverKind: "claudeAgent", displayName: "Test" } as InstanceInfo] },
     dispatch,
   }) };
 });
@@ -42,6 +43,8 @@ vi.mock("./ApprovalModeSelector", () => ({ ApprovalModeSelector: (_props: Compon
 
 const { ChatView } = await import("./ChatView");
 const { noteTurnEvent, resetTurnLive } = await import("@/state/turn-status");
+const { publishMissedFrames } = await import("@/lib/live-events");
+const { keepLive, resetPlaceChatForTest } = await import("@/lib/place-chat");
 const { useActivityFocus } = await import("@/lib/activity-focus");
 
 const THREAD = "selected";
@@ -82,6 +85,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   mode.advanced = true;
+  stream.connected = true;
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -168,6 +172,258 @@ describe("Simple mode's working line", () => {
     const waiting = busyBot([ask, intro], false);
     render({ ...waiting, waitingForTeammates: true, tasks: waiting.tasks!.map((task) => ({ ...task, waitingForTeammates: true })) });
     expect(statusLine()).toBe("Teammates working");
+    act(() => void vi.advanceTimersByTime(10 * 60_000));
+    expect(statusLine(), "their work is in their own chats, so this one says nothing about silence").toBe("Teammates working");
+  });
+
+  it("says how long nothing new has come once a turn goes quiet, and stops saying it when something does", () => {
+    mode.advanced = false;
+    engine({ type: "turn.started" });
+    engine({ type: "content.delta", streamKind: "assistant_text", delta: "I'll build" } as Partial<RuntimeEvent>);
+    render(busyBot([ask]));
+    const silence = () => host.querySelector("[data-turn-silent]")?.textContent;
+    act(() => void vi.advanceTimersByTime(105_000));
+    expect(silence()).toBeUndefined();
+    act(() => void vi.advanceTimersByTime(15_000));
+    expect(silence()).toBe("nothing new for 2 min");
+    act(() => void vi.advanceTimersByTime(8 * 60_000));
+    expect(silence()).toBe("nothing new for 10 min");
+
+    engine({ type: "turn.progress", activity: "write", itemId: "toolu_write", file: "index.html", bytes: 300 } as Partial<RuntimeEvent>);
+    expect(silence()).toBeUndefined();
+  });
+
+  it.each([true, false])("never counts the time before a turn started as silence (advanced: %s)", (advanced) => {
+    mode.advanced = advanced;
+    engine({ type: "turn.completed", ok: true } as Partial<RuntimeEvent>);
+    act(() => void vi.advanceTimersByTime(60 * 60_000));
+    const sent = started + 72_000 + 60 * 60_000;
+    const next: Message = { id: "next", role: "user", kind: "text", at: sent, text: "Add a chart" };
+    const asking = busyBot([ask, intro, next]);
+    render({ ...asking, turnStartedAt: sent, tasks: asking.tasks!.map((task) => ({ ...task, turnStartedAt: sent })) });
+    expect(mascot()).not.toBeNull();
+    expect(host.querySelector("[data-turn-silent]")).toBeNull();
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(host.querySelector("[data-turn-silent]")?.textContent).toBe("nothing new for 3 min");
+  });
+
+  it.each([true, false])("says only what the turn waits for while it waits for its place (advanced: %s)", (advanced) => {
+    mode.advanced = advanced;
+    const wait: Message = { id: "wait", role: "bot", kind: "activity", at: started + 72_000, tool: { name: "notice:Waiting for memory on this Cloud. Running now: 2. Ahead of this one: 0." } };
+    render(busyBot([ask, wait]));
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(statusLine()).toContain("Waiting for memory on this Cloud.");
+    expect(host.querySelector("[data-turn-silent]")).toBeNull();
+  });
+
+  describe.each([true, false])("a reply after a long pause (advanced: %s)", (advanced) => {
+    const words = (delta: string) => engine({ type: "content.delta", streamKind: "assistant_text", delta } as Partial<RuntimeEvent>);
+    const silence = () => host.querySelector("[data-turn-silent]")?.textContent;
+    beforeEach(() => {
+      mode.advanced = advanced;
+      engine({ type: "turn.started" });
+      words("I'll build");
+      render(busyBot([ask]));
+      act(() => void vi.advanceTimersByTime(5 * 60_000));
+      expect(silence()).toBe("nothing new for 5 min");
+    });
+
+    it("stops saying nothing new came with the next word of the same reply", () => {
+      words(" the dashboard");
+      expect(silence()).toBeUndefined();
+    });
+
+    it("counts again from a reconnect that had to catch up, since what came meanwhile was not seen", () => {
+      act(() => publishMissedFrames());
+      expect(silence()).toBeUndefined();
+      act(() => void vi.advanceTimersByTime(3 * 60_000));
+      expect(silence()).toBe("nothing new for 3 min");
+    });
+
+    it("says nothing about silence while the connection is down, and keeps the count when nothing was missed", () => {
+      stream.connected = false;
+      render(busyBot([ask]));
+      expect(silence()).toBeUndefined();
+      act(() => void vi.advanceTimersByTime(60_000));
+      expect(silence()).toBeUndefined();
+      stream.connected = true;
+      render(busyBot([ask]));
+      expect(silence()).toBe("nothing new for 6 min");
+    });
+  });
+});
+
+describe.each([true, false])("a tool call that does not return (advanced: %s)", (advanced) => {
+  const at = started + 72_000;
+  const row = (itemId: string, name: string, tool: Partial<NonNullable<Message["tool"]>> = {}, begun = at): Message =>
+    ({ id: `row-${itemId}`, role: "bot", kind: "activity", at: begun, turnId: "t1", tool: { name, itemId, ...tool } });
+  const linear = row("linear", "mcp__linear__list_issues");
+  const named = advanced ? "List issues" : "Working in Linear";
+  const begin = (itemId: string) => engine({ type: "item.started", itemType: "tool", itemId, title: "tool" } as Partial<RuntimeEvent>);
+  const end = (itemId: string) => engine({ type: "item.completed", itemType: "tool", itemId, ok: true } as Partial<RuntimeEvent>);
+  /** Claude Code sends a heartbeat every 30 s while a tool runs. */
+  const beat = (seconds: number) => { for (let past = 0; past < seconds; past += 30) { act(() => void vi.advanceTimersByTime(30_000)); engine({ type: "item.updated", itemType: "tool" } as Partial<RuntimeEvent>); } };
+  const long = () => host.querySelector("[data-turn-silent]")?.textContent;
+  beforeEach(() => {
+    mode.advanced = advanced;
+    engine({ type: "turn.started" });
+  });
+
+  it("is named with its minutes from two minutes on, though its engine keeps sending heartbeats, and goes with its result", () => {
+    begin("linear");
+    render(busyBot([ask, linear]));
+    beat(90);
+    expect(long()).toBeUndefined();
+    beat(30);
+    expect(statusLine()).toContain(`${named} · still running, 2 min`);
+    beat(8 * 60);
+    expect(statusLine()).toContain(`${named} · still running, 10 min`);
+    beat(60 * 60);
+    expect(long()).toBe("still running, 1 h");
+
+    end("linear");
+    render(busyBot([ask, { ...linear, tool: { ...linear.tool!, ok: true } }]));
+    expect(long()).toBeUndefined();
+  });
+
+  it("says so in place of the silence of an engine that sends no heartbeat, and beside a command's own state", () => {
+    begin("linear");
+    render(busyBot([ask, linear]));
+    act(() => void vi.advanceTimersByTime(5 * 60_000));
+    expect(long()).toBe("still running, 5 min");
+
+    const step = { activity: "command" as const, target: "npm run build" };
+    engine({ type: "turn.progress", itemId: "build", ...step, quiet: { kind: "idle" } } as Partial<RuntimeEvent>);
+    begin("build");
+    render(busyBot([ask, { ...linear, tool: { ...linear.tool!, ok: true } }, row("build", "Bash", { step }, Date.now())]));
+    expect(statusLine()).toContain("Running npm run build · idle, no output yet");
+    expect(long()).toBeUndefined();
+    beat(3 * 60);
+    expect(statusLine()).toContain("Running npm run build · idle, no output yet · still running, 3 min");
+  });
+
+  it("is still named once a call made beside it has ended, but not once the turn went on to later steps", () => {
+    begin("linear");
+    begin("read");
+    end("read");
+    const read = row("read", "Read", { ok: true }, at + 1_000);
+    render(busyBot([ask, linear, read]));
+    beat(3 * 60);
+    expect(statusLine()).toContain(`${named} · still running, 3 min`);
+    begin("later");
+    end("later");
+    render(busyBot([ask, linear, read, row("later", "Read", { ok: true }, at + 3 * 60_000)]));
+    expect(long()).toBeUndefined();
+  });
+
+  it("counts from the person's answer, not from the question", () => {
+    begin("linear");
+    const card = { id: "card", role: "bot", kind: "options", at: at + 1_000, turnId: "t1", card: { title: "Allow?", options: [], requestId: "r1" } } as unknown as Message;
+    engine({ type: "request.opened", requestId: "r1", requestType: "permission", tool: "linear", summary: "" } as Partial<RuntimeEvent>);
+    act(() => void vi.advanceTimersByTime(20 * 60_000));
+    engine({ type: "request.resolved", requestId: "r1", behavior: "allow", source: "user" } as Partial<RuntimeEvent>);
+    render(busyBot([ask, linear, card]));
+    beat(90);
+    expect(long()).toBeUndefined();
+    beat(30);
+    expect(long()).toBe("still running, 2 min");
+  });
+
+  it("is known after the window reloads from when its row was made, unless it may have waited for the person", () => {
+    resetTurnLive();
+    act(() => void vi.advanceTimersByTime(12 * 60_000));
+    render(busyBot([ask, linear]));
+    expect(statusLine()).toContain(`${named} · still running, 12 min`);
+    const card = { id: "card", role: "bot", kind: "options", at: at + 1_000, turnId: "t1", card: { title: "Allow?", options: [], requestId: "r1" } } as unknown as Message;
+    render(busyBot([ask, linear, card]));
+    expect(long()).toBeUndefined();
+  });
+
+  it("is not said while the connection is down, nor just after missed frames, when it may have ended meanwhile", () => {
+    begin("linear");
+    render(busyBot([ask, linear]));
+    beat(5 * 60);
+    stream.connected = false;
+    render(busyBot([ask, linear]));
+    expect(long()).toBeUndefined();
+    act(() => publishMissedFrames());
+    stream.connected = true;
+    render(busyBot([ask, linear]));
+    expect(long()).toBeUndefined();
+    beat(30);
+    expect(long()).toBe("still running, 5 min");
+  });
+});
+
+describe.each([true, false])("a My Cloud bot's silence, on a stream of its own (advanced: %s)", (advanced) => {
+  type Stream = ReturnType<NonNullable<Parameters<typeof keepLive>[2]>["createEventSource"]>;
+  let streams: Stream[], shown: boolean, awake: boolean, page: EventTarget;
+  const silence = () => host.querySelector("[data-turn-silent]")?.textContent;
+  const arrives = (frame: object) => act(() => streams.at(-1)!.onmessage?.({ data: JSON.stringify(frame) }));
+  const words = () => arrives({ kind: "runtime", event: { eventId: `e${++seq}`, provider: "claudeAgent", threadId: THREAD, createdAt: "", turnId: "t1", type: "content.delta", streamKind: "assistant_text", delta: "more " } });
+  const pass = (seconds: number) => act(() => vi.advanceTimersByTimeAsync(seconds * 1000));
+  const healthy = async (seconds: number) => { for (let past = 0; past < seconds; past += 15) { await pass(15); arrives({ kind: "ping" }); } };
+  const setShown = (next: boolean) => act(() => { shown = next; page.dispatchEvent(new Event("visibilitychange")); });
+
+  beforeEach(() => {
+    mode.advanced = advanced;
+    [streams, shown, awake, page] = [[], true, true, new EventTarget()];
+    keepLive("cloud:bot", () => {}, {
+      createEventSource: () => { const stream: Stream = { onopen: null, onerror: null, onmessage: null, close: () => {} }; streams.push(stream); return stream; },
+      visible: () => shown, awake: async () => awake, target: page as unknown as Window,
+    });
+    streams[0]!.onopen?.();
+    arrives({ kind: "hello", resumed: false });
+    words();
+    render({ ...busyBot([ask]), id: "cloud:bot" });
+  });
+  afterEach(() => resetPlaceChatForTest());
+
+  it("is said at two minutes while the stream's pings keep coming, and ends with the next word", async () => {
+    await healthy(105);
+    expect(silence()).toBeUndefined();
+    await healthy(15);
+    expect(silence()).toBe("nothing new for 2 min");
+    words();
+    expect(silence()).toBeUndefined();
+  });
+
+  it("is never said once the stream goes dead without closing, and counts from its first frame after that", async () => {
+    for (let past = 0; past < 5 * 60; past += 15) { await pass(15); expect(silence()).toBeUndefined(); }
+    arrives({ kind: "ping" });
+    await healthy(105);
+    expect(silence()).toBeUndefined();
+    await healthy(15);
+    expect(silence()).toBe("nothing new for 2 min");
+  });
+
+  it("is not said after the window was hidden until the stream is back, and counts from then", async () => {
+    await healthy(120);
+    expect(silence()).toBe("nothing new for 2 min");
+    awake = false;
+    setShown(false);
+    await pass(170);
+    setShown(true);
+    expect(silence()).toBeUndefined();
+    await pass(15);
+    expect(silence()).toBeUndefined();
+    awake = true;
+    await pass(10);
+    expect(streams, "the look again found My Cloud awake").toHaveLength(2);
+    arrives({ kind: "hello", resumed: true });
+    expect(silence()).toBeUndefined();
+    await healthy(105);
+    expect(silence()).toBeUndefined();
+    await healthy(15);
+    expect(silence()).toBe("nothing new for 2 min");
+  });
+
+  it("goes with the stream when it drops", async () => {
+    await healthy(120);
+    expect(silence()).toBe("nothing new for 2 min");
+    awake = false;
+    act(() => streams[0]!.onerror?.());
+    expect(silence()).toBeUndefined();
   });
 });
 
@@ -200,8 +456,7 @@ describe("the mascot and its status line through a long turn", () => {
       engine({ type: "item.updated", itemType: "tool" } as Partial<RuntimeEvent>);
     }
     expect(mascot()).not.toBeNull();
-    // The phrase may rest on its alternate by now; the call is still the one running.
-    expect(statusLine()).toMatch(/^Working · 11m 12s · 1 step · (Running a command|Checking the output)$/);
+    expect(statusLine()).toBe("Working · 11m 12s · 1 step · Running a command · still running, 10 min");
 
     engine({ type: "item.completed", itemType: "tool", itemId: "toolu_bash", ok: true } as Partial<RuntimeEvent>);
     render(busyBot([ask, intro, { ...bash, tool: { ...bash.tool!, ok: true } }]));
@@ -250,6 +505,17 @@ describe("what the bot is doing right now", () => {
     tool: { name: "Bash", itemId: "b1", step: { activity: "command", target: "scrape.py", detail: "python3 scrape.py --pages 40" } } };
   const toggle = () => host.querySelector<HTMLButtonElement>(".turn-presence button[aria-expanded]");
   const steps = () => [...host.querySelectorAll("[data-now-step]")].map((step) => `${step.getAttribute("data-now-step")}: ${step.querySelector("[dir=auto]")?.textContent}`);
+
+  it("shows a confirmed count in Simple mode alongside the current action", () => {
+    mode.advanced = false;
+    engine({ type: "turn.started" });
+    render(busyBot([ask, search, bash]));
+    expect(statusLine()).toBe("Running scrape.py · 1 step done");
+    render(busyBot([ask, search, { ...bash, tool: { ...bash.tool!, ok: false } }]));
+    expect(statusLine()).toContain("1 step done · 1 failed");
+    act(() => void vi.advanceTimersByTime(3 * 60_000));
+    expect(statusLine(), "one part after the phrase, so the line stays one line in a narrow window").toMatch(/^[^·]+ · nothing new for 3 min$/);
+  });
 
   it("names the step, says how it is doing, and unfolds the ask's steps with a way into the Activity panel at this run", () => {
     engine({ type: "turn.started" });

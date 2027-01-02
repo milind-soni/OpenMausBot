@@ -32,7 +32,11 @@ linux("an audience's engine home", () => {
     expect(homed.shared).toContainEqual({ source: "/data/.codex/auth.json", target: `${bob}/.codex/auth.json` });
     expect(homed.shared).toContainEqual({ source: "/data/.grok/auth.json", target: `${bob}/.grok/auth.json` });
     expect(homed.shared).toContainEqual({ source: "/data/.local/share/opencode/auth.json", target: `${bob}/.local/share/opencode/auth.json` });
+    for (const folder of [".local/share", ".config"]) {
+      expect(homed.shared).toContainEqual({ source: `/data/${folder}/devin/credentials.toml`, target: `${bob}/${folder}/devin/credentials.toml` });
+    }
     expect(homed.shared).toContainEqual({ source: "/data/.copilot/config.json", target: `${bob}/.copilot/config.json` });
+    expect(homed.shared).toContainEqual({ source: "/data/.factory/auth.v2.loginkeychain", target: `${bob}/.factory/auth.v2.loginkeychain` });
     expect(homed.shared.some((file) => file.target.endsWith(".copilot/settings.json"))).toBe(false);
     // Kimi renames each refresh into its credentials folder, so that folder (and its refresh lock's) is linked whole; its
     // sign-in files are copied only where a link cannot be made.

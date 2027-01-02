@@ -8,6 +8,7 @@ import { createCloudAccountClient as cloudAccountClient } from "./cloud-account.
 import { createDesktopPrefs, createDesktopText, relabelDesktop } from "./desktop-prefs.mjs";
 import { createActivityWindow } from "./lending-activity-window.mjs";
 import { createLendingIndicator } from "./lending-indicator.mjs";
+import { createSystemNetworkFetch } from "./system-proxy.mjs";
 import { createSystemTray } from "./system-tray.mjs";
 
 const require = createRequire(import.meta.url);
@@ -21,7 +22,7 @@ test("main's Cloud account factory keeps the same client in the current app lang
   assert.ok(initialization, "main initializes its native text and Cloud account factory");
   const { text, createClient } = vm.runInNewContext(`${initialization}\n({ text: nativeText, createClient: createCloudAccountClient })`, {
     app: { isReady: () => true, getLocale: () => "en" },
-    createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient,
+    createDesktopText: app => createDesktopText(app, prefs), cloudAccountClient, createSystemNetworkFetch, net: {},
   });
   const client = createClient({
     store: {}, platform: "darwin", deviceName: "Test computer", appVersion: "1.0.0",
@@ -68,7 +69,7 @@ test("main's activity window follows the shown Chinese language without a saved 
   assert.equal(windows.length, 1);
 });
 
-test("a new language redraws main's menu, both trays, the window title and the badge", () => {
+test("a new language redraws main's menu, both trays, the window title, the badge and the chat bubble", () => {
   const text = createNativeText({ saved: "en" });
   const trays = [], calls = [];
   class Tray {
@@ -88,6 +89,7 @@ test("a new language redraws main's menu, both trays, the window title and the b
     mainWindow: { isDestroyed: () => false, setTitle: (title) => calls.push(["title", title]) },
     environmentsState: { environments: [office], activeId: "o" }, desktopRemoteAccess: null,
     homeWindow: { cloudOrigin: () => null }, workspaceWindowTitle: environments.workspaceWindowTitle,
+    chatBubble: { relabel: () => calls.push(["bubble"]) },
   });
   const start = MAIN.indexOf("function mainWindowTitle() {"), end = MAIN.indexOf("async function workspaceMenuAction(", start);
   assert.ok(start > 0 && end > start, "main.mjs still has applyNativeLanguage");
@@ -98,7 +100,7 @@ test("a new language redraws main's menu, both trays, the window title and the b
 
   text.set("pt-br");
   context.applyNativeLanguage();
-  assert.deepEqual(calls, [["menu", "Servidor"], ["title", "OpenMausBot — Hospedado: Office (office.example.test)"], ["badge", "Nenhuma conversa não lida"]]);
+  assert.deepEqual(calls, [["menu", "Servidor"], ["title", "OpenMausBot — Hospedado: Office (office.example.test)"], ["badge", "Nenhuma conversa não lida"], ["bubble"]]);
   assert.deepEqual(said(trays[0]), ["Abrir o OpenMausBot", "Sair do OpenMausBot"]);
   assert.deepEqual(said(trays[1]), ["My Cloud com acesso a este PC", "Pausar", "Permitir que os Clouds executem comandos neste PC", "Ver atividade"]);
   assert.equal(trays[1].tip, "OpenMausBot: My Cloud com acesso a este PC");

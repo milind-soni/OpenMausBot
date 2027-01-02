@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { POINT_LIMITS } from "../../shared/app-frame/point";
 import type { ScreenPick } from "../../shared/screen-pick";
-import { addCapture, pictureName, pointBot, pointFrame, type PointCapture } from "./point-chat";
+import { addCapture, pictureName, pointBot, pointFrame, pointThreadFor, readPointDestination, rememberPointDestination, POINT_DESTINATION_KEY, type PointCapture } from "./point-chat";
 
 const SAVE: ScreenPick = {
   kind: "screen", what: "spot", app: { name: "Notes", bundleId: "com.apple.Notes" }, display: { width: 1440, height: 900 },
@@ -79,4 +79,63 @@ it("does not allocate a transcript copy for another conversation's events", () =
   const reply = { state: "working" as const, streaming: "" };
   const result = pointFrame(lines, reply, { kind: "runtime", event: { type: "turn.completed", threadId: "elsewhere" } }, "here");
   expect(result.lines).toBe(lines); expect(result.reply).toBe(reply);
+});
+
+describe("point destination and thread selection", () => {
+  it("defaults to reused and validates stored destination choices", () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => { store.set(key, value); },
+    });
+    try {
+      expect(readPointDestination()).toBe("reused");
+      rememberPointDestination("main");
+      expect(readPointDestination()).toBe("main");
+      rememberPointDestination("new");
+      expect(readPointDestination()).toBe("new");
+      store.set(POINT_DESTINATION_KEY, "invalid");
+      expect(readPointDestination()).toBe("reused");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("reuses an open quiet thread on self-hosted servers by default, supports main chat, and creates on new", async () => {
+    const create = vi.fn(async () => "fresh-thread");
+    const paired = { scope: "s".repeat(64), list: vi.fn(async () => []), create, send: vi.fn(async () => true), cancel: vi.fn() };
+    const bot = {
+      id: "scout",
+      mainThreadId: "main-thread",
+      threadId: "selected-thread",
+      tasks: [
+        { threadId: "closed-quiet", quiet: true, closed: true },
+        { threadId: "archived-quiet", quiet: true, archived: true },
+        { threadId: "quiet-thread", quiet: true },
+        { threadId: "main-thread" },
+      ],
+    };
+    await expect(pointThreadFor(bot, "send-1", undefined, undefined, paired, "reused")).resolves.toEqual({ botId: "scout", threadId: "quiet-thread" });
+    expect(create).not.toHaveBeenCalled();
+
+    await expect(pointThreadFor(bot, "send-2", undefined, undefined, paired, "main")).resolves.toEqual({ botId: "scout", threadId: "main-thread" });
+    expect(create).not.toHaveBeenCalled();
+
+    await expect(pointThreadFor(bot, "send-3", undefined, undefined, paired, "new")).resolves.toEqual({ botId: "scout", threadId: "fresh-thread" });
+    expect(create).toHaveBeenCalledTimes(1);
+
+    // Tasks are newest-first: after creating a newer quiet conversation, "reused" stays on the older open quiet thread.
+    const withNewerQuiet = {
+      ...bot,
+      tasks: [{ threadId: "fresh-thread", quiet: true }, ...bot.tasks],
+    };
+    await expect(pointThreadFor(withNewerQuiet, "send-3b", undefined, undefined, paired, "reused")).resolves.toEqual({ botId: "scout", threadId: "quiet-thread" });
+    expect(create).toHaveBeenCalledTimes(1);
+
+    const noOpenQuiet = { id: "scout", tasks: [{ threadId: "closed-quiet", quiet: true, closed: true }] };
+    await expect(pointThreadFor(noOpenQuiet, "send-4", undefined, undefined, paired, "reused")).resolves.toEqual({ botId: "scout", threadId: "fresh-thread" });
+    expect(create).toHaveBeenCalledTimes(2);
+    await expect(pointThreadFor(noOpenQuiet, "send-5", undefined, undefined, paired, "main")).resolves.toEqual({ botId: "scout", threadId: "fresh-thread" });
+    expect(create).toHaveBeenCalledTimes(3);
+  });
 });

@@ -352,6 +352,17 @@ It does **not** expose approval grants, deletion, arbitrary settings, credential
 
 See [MCP server setup and tool reference](docs/mcp-server.md).
 
+### Chat with your bots in a terminal
+
+`openmausbot chat` puts every bot, room and conversation in one terminal window,
+live. Write to a bot, add to what it is doing, and approve or answer what it
+asks, without leaving the keyboard. [How it works](docs/headless-cli.md#chat).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/site/terminal-chat-dark.webp">
+  <img src="docs/screenshots/site/terminal-chat-light.webp" alt="openmausbot chat: every bot on the left, a conversation on the right, and a reply being typed under it" width="900">
+</picture>
+
 ### Run it from scripts and CI
 
 The `openmausbot` command drives a running workspace without a screen: set a
@@ -481,7 +492,7 @@ receipts.
 a reply"). The bot finds the app's events with `trigger_info` (`action: "events"`) and calls `trigger` with
 `action: "create"` and `when: "app_event"`; the person can also choose **New → Set it up yourself → When something happens in an app**.
 Composio sends each event to OpenMausBot's connected-apps service, which queues it; the app collects the queue
-with a long poll, so a desktop needs no public address and events wait while it is closed. Gmail is checked every
+with a long poll, so a desktop needs no public address and events wait while it is closed. Gmail can take up to
 15 minutes; Slack, GitHub and other push apps arrive at once. A desktop keeps up to 500 events a day and a paid
 Cloud 2,000; what is skipped shows on the automation. App events need the included connected apps: a server
 using its own Composio key cannot watch apps yet. Details: [docs/composio.md](docs/composio.md#app-events).
@@ -538,10 +549,15 @@ openmausbot
 ```
 
 Or use `npx openmausbot` without a global install. First launch guides you with
-arrow-key choices: choose AI access, sign in or paste a hidden API key, choose
-a model, and optionally connect a phone. Next time, the same command reuses your
-saved setup and opens OpenMausBot on this computer. Keep the terminal open; Ctrl-C stops
-the server, not your saved work. Use `--no-open` to skip opening the browser.
+arrow-key choices: choose AI access, sign in, paste a hidden API key or pick
+OpenCode (free models, no account needed), choose a model, and optionally
+connect a phone. Next time, the same command reuses your saved setup and opens
+OpenMausBot on this computer. A new browser asks for a code
+once: type the one shown in the terminal, or open the link beside it. Keep the
+terminal open: Ctrl-C, closing the window or a dropped SSH connection stops the
+server, not your saved work. In a second window,
+[`openmausbot chat`](#chat-with-your-bots-in-a-terminal) talks to your bots. Use
+`--no-open` to skip opening the browser.
 
 Phone access is optional and defaults to skipping. Choose an explicitly
 approved managed public HTTPS endpoint protected by pairing, an existing
@@ -572,11 +588,14 @@ For a server on a VPS or an always-on computer, run `npx openmausbot serve`
 with one way in: `--public-url` behind your own cloudflared, Caddy or nginx,
 `--domain` for a certificate on your own domain, `--tailscale` for your
 tailnet, `--lan` for this network only, or `--tunnel` (after
-`npx openmausbot account login`) for a free MausBot web address. It prints one
-pairing link; paste it into the desktop app under **＋ → Connect to a
-server**. The short path for each install method (npx, Docker, a service) is
-at the top of [docs/self-hosting.md](docs/self-hosting.md); a server from
-scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
+`npx openmausbot account login`) for a free MausBot web address. Started in a
+terminal, it prints one pairing link; paste it into the desktop app under
+**＋ → Connect to a server**. Without a way in, `serve` prints no link, only
+these choices: run it again with one, or run `npx openmausbot pair` in a second
+terminal for a link that works in a browser on the server itself. That command
+also makes a new link later. The short path for each install method (npx,
+Docker, a service) is at the top of [docs/self-hosting.md](docs/self-hosting.md);
+a server from scratch is [docs/deploy-vps.md](docs/deploy-vps.md).
 
 ## License
 

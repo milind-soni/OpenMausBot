@@ -350,7 +350,7 @@ function normalizeDefinition(input: RoutineToolDefinitionInput, now: number, own
     durationMinutes: duration(input.durationMinutes),
     ...(input.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: input.maxAiRunsPerDay }),
     ...(timeoutMinutes == null ? {} : { timeoutMinutes }),
-    ...(input.continuity === true ? { continuity: true } : {}), ...((input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { sameConversation: true } : {}),
+    ...((input.continuity ?? input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { continuity: true } : {}), ...((input.sameConversation ?? keepsOneConversationByDefault({ schedule: input.schedule })) ? { sameConversation: true } : {}), // a routine that keeps one conversation remembers its last run unless told not to, as routine-input.ts creates it
     ...(input.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(input.runOnStartup === true ? { runOnStartup: true } : {}),
     ...(input.script ? { script: requestScript(input.script, undefined, input.schedule.type === "event") } : {}),
@@ -688,7 +688,7 @@ function inputFromDefinition(definition: RoutineRequestDefinition, botId: string
     durationMinutes: definition.durationMinutes,
     ...(definition.timeoutMinutes === undefined ? {} : { timeoutMinutes: definition.timeoutMinutes }),
     ...(definition.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: definition.maxAiRunsPerDay }),
-    ...(definition.continuity ? { continuity: true } : {}), sameConversation: definition.sameConversation === true,
+    continuity: definition.continuity === true, sameConversation: definition.sameConversation === true,
     ...(definition.overlap === "queue" ? { overlap: "queue" as const } : {}),
     ...(definition.runOnStartup ? { runOnStartup: true } : {}),
     ...(definition.script ? { script: definition.script } : {}),
@@ -933,20 +933,20 @@ export class RoutineRequestService {
       const refusal = this.validateTarget(botId, operation.forBot);
       if (refusal) throw new RoutineRequestError(refusal, 403);
     }
+    const definition = effectiveDefinition(operation, this.routines);
+    if (definition && (operation.action === "create" || operation.action === "update" || operation.action === "resume")) {
+      const warning = this.routines.resetWarning?.(definition.schedule);
+      if (warning) throw new RoutineRequestError(warning);
+    }
     await this.requireCloudReadiness(operation, botId);
     // The probe is async: re-check the captured revision before persisting the snapshot.
     const cardAt = this.now();
     revalidateOperation(operation, this.routines, botId, cardAt);
     const requestId = newId();
     const payload: RoutineRequestCardData = {
-      version: 1,
-      requestId,
-      botId,
-      threadId,
-      createdAt: cardAt,
+      version: 1, requestId, botId, threadId, createdAt: cardAt,
       operation,
     };
-    const definition = effectiveDefinition(operation, this.routines);
     const timeZone = definition?.schedule.type === "cron" ? definition.schedule.timeZone : this.timeZone();
     const copy = cardCopy(operation, this.routines, timeZone, cardAt, this.engines, conversationLanguage(threadId));
     const messageInput: Parameters<RoutineRequestStore["appendMessage"]>[1] = {
@@ -1093,7 +1093,7 @@ export class RoutineRequestService {
           const patch = operation.action === "update"
             ? restorePatch(undo.before!, now)
             : { enabled: undo.before?.enabled ?? (operation.action === "pause") };
-          if (!this.routines.update(routineId, patch)) return stale;
+          if (!this.routines.update(routineId, patch, undefined, true)) return stale;
           break;
         }
         case "delete": {
@@ -1111,7 +1111,7 @@ export class RoutineRequestService {
             durationMinutes: before.durationMinutes,
             ...(before.timeoutMinutes === undefined ? {} : { timeoutMinutes: before.timeoutMinutes }),
             ...(before.maxAiRunsPerDay === undefined ? {} : { maxAiRunsPerDay: before.maxAiRunsPerDay }),
-            ...(before.continuity ? { continuity: true } : {}), sameConversation: before.sameConversation === true,
+            continuity: before.continuity === true, sameConversation: before.sameConversation === true,
             ...(before.overlap === "queue" ? { overlap: "queue" as const } : {}),
             ...(before.runOnStartup ? { runOnStartup: true } : {}), pushLine: before.pushLine,
             ...(before.resultsThreadId ? { resultsThreadId: before.resultsThreadId } : {}),
