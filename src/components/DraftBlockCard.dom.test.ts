@@ -174,6 +174,27 @@ describe("the draft block", () => {
       expect(text()).toBe("My newer version.");
     });
 
+    it("offers no saved version again when the card was left before its new text arrived", async () => {
+      await shown(); await write("An old version."); await leave(); await shown(changed);
+      await write("A fresh version."); await click("Save"); await leave();
+      await shown({ ...block, draftBlock: { ...block.draftBlock!, text: "Written anew by the bot." } });
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
+    it("keeps the older version when something else typed is cancelled, and drops it when it is cancelled itself", async () => {
+      await shown(); await write("My version."); await leave(); await shown(changed);
+      await write("Saved on the phone.x"); await click("Cancel");
+      expect(buttons()).toContain("Open my unsaved version");
+      await leave(); await shown(changed);
+      await click("Open my unsaved version");
+      expect(text()).toBe("My version.");
+      await click("Cancel");
+      expect(text()).toBe("Saved on the phone.");
+      expect(buttons()).not.toContain("Open my unsaved version");
+      await leave(); await shown(changed);
+      expect(buttons()).not.toContain("Open my unsaved version");
+    });
+
     it.each(["before", "after"])("offers no older version after a save whose new text arrives %s the answer", async (order) => {
       let answer = () => {};
       await shown(); await write("An old version."); await leave(); await shown(changed);

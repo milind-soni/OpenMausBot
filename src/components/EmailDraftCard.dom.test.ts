@@ -362,6 +362,15 @@ describe("the Gmail draft card", () => {
       expect(body()).toBe("My own words.");
     });
 
+    it("is still offered when something else typed is cancelled, and no longer when it is cancelled itself", async () => {
+      await edit(); await leave(); await shown(rewritten);
+      await click("Edit"); await write("x"); await click("Cancel"); await leave(); await shown(rewritten);
+      await click("Open my unsaved version");
+      expect(body()).toBe("My own words.");
+      await click("Cancel"); await leave(); await shown(rewritten);
+      expect(buttonNamed("Open my unsaved version")).toBeUndefined();
+    });
+
     it("is offered no longer once a fresh edit is saved", async () => {
       await edit(); await leave(); await shown(rewritten);
       await click("Edit"); await write("A fresh edit."); await click("Save");

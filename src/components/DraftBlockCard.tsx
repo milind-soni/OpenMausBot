@@ -43,17 +43,17 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
   const [error, setError] = useState<string | null>(null);
   const { state: copied, copy } = useCopyFeedback(text);
   const changed = text !== block.text;
-  const unsaved = useMemo(() => (changed ? { text, base } : older), [changed, text, base, older]);
+  const edit = useMemo<Edit | null>(() => (changed ? { text, base } : null), [changed, text, base]);
+  const unsaved = edit ?? older;
   useKeepDraft(live ? threadId : undefined, message.id, "block", unsaved && !holdsCredential(unsaved.text) ? unsaved : undefined);
-  const open = (next: string) => { setText(next); setBase(block.text); setOlder(null); setError(null); };
+  const show = (next: string) => { setText(next); setBase(block.text); setError(null); };
 
   const save = async () => {
-    const sent: Edit = { text, base };
     setSaving(true);
     setError(null);
     try {
       await api(DRAFT_BLOCK_PATH, { method: "POST", body: JSON.stringify({ threadId, messageId: message.id, text }) });
-      forgetSent({ threadId: threadId!, id: message.id, part: "block" }, sent);
+      forgetSent({ threadId: threadId!, id: message.id, part: "block" }, edit);
       setOlder(null);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -83,10 +83,10 @@ export function DraftBlockCard({ botId, threadId, message, viewOnly }: { botId: 
         {live && changed && (
           <>
             <button type="button" disabled={saving || !text.trim()} onClick={() => void save()} className={`${button} ui-button-primary`}>{t(saving ? "common.saving" : "common.save")}</button>
-            <button type="button" disabled={saving} onClick={() => open(block.text)} className={button}>{t("common.cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => show(block.text)} className={button}>{t("common.cancel")}</button>
           </>
         )}
-        {live && !changed && older && <button type="button" onClick={() => open(older.text)} className={button}>{t("chat.unsavedVersion")}</button>}
+        {live && !changed && older && <button type="button" onClick={() => { show(older.text); setOlder(null); }} className={button}>{t("chat.unsavedVersion")}</button>}
         <button type="button" onClick={copy} className={button}>
           {t(copied === "copied" ? "chat.draftBlock.copied" : copied === "failed" ? "chat.draftBlock.copyFailed" : "chat.draftBlock.copy")}
         </button>
