@@ -1282,12 +1282,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...(promptText ? [{ type: "text" as const, text: withTrailingTurnClock(promptText) }] : []),
           ...await codexImageInputs(turn.images),
         ];
-        const startTurn = () => {
+        const startTurn = (missingTools: string | null) => {
           promptSubmitted = true;
           startingNativeTurn = true; keepable = { configDigest, cwd: turn.cwd ?? homedir(), identity: codexIdentityInputs(config.cli, env, ownLogin), provider: selection.modelProvider, model: turn.model && selection.serviceTier ? codexTierOf(turn.model)?.model ?? turn.model : turn.model ?? null, carried: { initialized, approvalParams, rolloutPath: rolloutAt?.path, legacySkills } };
           return request("turn/start", {
             threadId: codexThreadId,
-            input: turnInput, ...(additionalContext ? { additionalContext } : {}),
+            input: missingTools ? [...turnInput, { type: "text", text: missingTools }] : turnInput, ...(additionalContext ? { additionalContext } : {}),
             ...approvalParams.turn,
             // No environment: exec_command, apply_patch and view_image are refused (codex-cli 0.159.0).
             // Without the experimental API the field is rejected, not ignored.
@@ -1299,14 +1299,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         };
         const waitNames = supportsMcpStartup(initialized?.userAgent) ? enabledMcpMounts([...selectedMcp.keys(), ...directMounts, ...nativeMounts], effectiveConfig, turn.toolScope !== undefined) : [];
         for (;;) {
-          const missing = await mcpTools.wait(threadId, connection.mcpStartup, waitNames, stopSignal.signal, mcpStartupWaitMs(waitNames, effectiveConfig));
+          const missing = await mcpTools.wait(threadId, codexThreadId, connection.mcpStartup, waitNames, stopSignal.signal, mcpStartupWaitMs(waitNames, effectiveConfig));
           if (!missing || stopRequested || state.settled || abandoned || !connection.alive) return releaseSlot();
-          if (missing.length) {
-            const lines = missingToolLines(missing, new Map(customMounts.map(({ name, mountName }) => [mountName, name])), teamToolsNoticed ? ["agents"] : []);
-            turnInput.push({ type: "text", text: lines.model });
-            if (lines.person) emit({ ...base(threadId, turnId), type: "runtime.notice", message: lines.person });
-          }
-          try { await startTurn(); break; } catch (error) {
+          const news = missing.news.filter((name) => name !== "agents" || !teamToolsNoticed);
+          const lines = missingToolLines({ ...missing, news }, new Map(customMounts.map(({ name, mountName }) => [mountName, name])));
+          if (lines.person) emit({ ...base(threadId, turnId), type: "runtime.notice", message: lines.person });
+          try { await startTurn(lines.model); missing.told(); break; } catch (error) {
             if (!approvalParams.fallback || !permissionProfileUnsupported(error)) throw error;
             approvalParams = approvalParams.fallback;
           }

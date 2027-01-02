@@ -173,7 +173,8 @@ describe("CodexDriver turns (fake app-server)", () => {
     await fx.instance.adapter.sendTurn({ threadId: "mcp-fallback", text: "Fixture", integrations: startupMounts, approvalMode: "custom" });
     expect(await fx.recorder.until(event => event.type === "turn.completed")).toMatchObject({ ok: true });
     const seen = JSON.parse(readFileSync(dump, "utf8"));
-    expect(seen.calls.filter((call: { method: string }) => call.method === "turn/start")).toHaveLength(2);
+    const sent = seen.calls.filter((call: { method: string }) => call.method === "turn/start").map((call: { params: { input: { text: string }[] } }) => call.params.input.map(({ text }) => text));
+    expect(sent).toEqual([["Fixture"], ["Fixture", expect.stringContaining("right now: team tools.")]]);
   });
 
   it("resumes a thread without asking Codex for its past turns", async () => {

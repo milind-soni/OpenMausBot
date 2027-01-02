@@ -145,6 +145,26 @@ describe("kept Codex app-servers", () => {
     expect(other.connection.alive).toBe(false);
   });
 
+  it("keep no process that lacks a tool server, and hand none back that lost one while idle", async () => {
+    const warm = codexWarmSessions<null>("instance-tools");
+    const kept = session();
+    kept.connection.beginThread();
+    kept.connection.bindThread("native-1", null);
+    const report = (status: string) => kept.connection.mcpStartup!.record({ threadId: "native-1", name: "web", status });
+    report("ready");
+    await kept.connection.mcpStartup!.settled(["web"], new AbortController().signal);
+    expect(warm.keep("thread-1", kept)).toBe(true);
+    expect(warm.take("thread-1", "{}", "native-1")).toBe(kept);
+    report("failed");
+    expect(warm.keep("thread-1", kept)).toBe(false);
+    report("ready");
+    expect(warm.keep("thread-1", kept)).toBe(true);
+    report("cancelled");
+    expect(warm.take("thread-1", "{}", "native-1")).toBeNull();
+    await warm.retired();
+    expect(kept.connection.alive).toBe(false);
+  });
+
   it("close an idle process after the idle time, and stop counting one that is taken or gone", async () => {
     vi.spyOn(procs, "killCliTree").mockImplementation(async (child) => {
       if (child.exitCode !== null || child.signalCode !== null) return true;

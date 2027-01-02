@@ -123,11 +123,12 @@ describe("mcpStartupTracker", () => {
     let active: string | null = null;
     const tracker = mcpStartupTracker(new EventEmitter(), () => active);
     for (const [threadId, name, status] of [["current", "broken", "starting"], ["current", "broken", "failed"], ["current", "agents", "starting"],
-      ["current", "agents", "ready"], ["other", "web", "ready"], ["current", "again", "starting"]]) tracker.record({ threadId, name, status });
+      [null, "unused", "starting"], ["current", "agents", "ready"], ["other", "web", "ready"], ["current", "again", "starting"], [null, "unused", "failed"],
+      [null, "late", "ready"]]) tracker.record({ threadId, name, status });
     active = "current";
     tracker.record({ threadId: "current", name: "again", status: "ready" });
     await expect(tracker.settled(["broken", "agents", "again"], live(), 1_000)).resolves.toBe(true);
-    expect(tracker.missing(["broken", "agents", "again", "web"])).toEqual({ all: ["broken", "web"], late: [] });
+    expect(tracker.missing(["broken", "agents", "again", "web", "late"])).toEqual({ all: ["broken", "web", "late"], late: [] });
   });
 
   it("accepts startup updates with no threadId field from older Codex releases once the thread is bound", async () => {
@@ -213,7 +214,7 @@ describe("tools that did not connect", () => {
       const tracker = mcpStartupTracker(new EventEmitter());
       tracker.record({ name: "agents", status: "ready" });
       tracker.record({ name: "web", status: web });
-      return tools.wait("t", tracker, names, live(), 30_000);
+      return tools.wait("t", "session", tracker, names, live(), 30_000).then((missing) => missing?.news);
     };
     expect(await wait("failed")).toEqual(["web"]);
     expect(await wait("failed")).toEqual([]);
@@ -227,10 +228,10 @@ describe("tools that did not connect", () => {
     const tools = missingMcpTools();
     const begin = () => {
       const tracker = mcpStartupTracker(new EventEmitter());
-      const state: { missing?: string[] | null; tracker: typeof tracker } = { tracker };
+      const state: { missing?: string[]; tracker: typeof tracker } = { tracker };
       for (const name of names) tracker.record({ name, status: "starting" });
       tracker.record({ name: "agents", status: "ready" });
-      void tools.wait("t", tracker, names, live(), 30_000).then((missing) => { state.missing = missing; });
+      void tools.wait("t", "session", tracker, names, live(), 30_000).then((missing) => { state.missing = missing?.news; });
       return state;
     };
     const first = begin();
@@ -248,7 +249,7 @@ describe("tools that did not connect", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(second.missing).toEqual([]);
     second.tracker.record({ name: "web", status: "ready" });
-    expect(await tools.wait("t", second.tracker, names, live(), 30_000)).toEqual([]);
+    expect((await tools.wait("t", "session", second.tracker, names, live(), 30_000))?.news).toEqual([]);
 
     const third = begin();
     await vi.advanceTimersByTimeAsync(29_000);
@@ -260,12 +261,12 @@ describe("tools that did not connect", () => {
   it("gives the other servers their whole time beside one that never answered", async () => {
     vi.useFakeTimers();
     const tools = missingMcpTools();
-    const first = tools.wait("t", mcpStartupTracker(new EventEmitter()), ["web"], live(), 30_000);
+    const first = tools.wait("t", "session", mcpStartupTracker(new EventEmitter()), ["web"], live(), 30_000);
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(await first).toEqual(["web"]);
+    expect((await first)?.news).toEqual(["web"]);
     const tracker = mcpStartupTracker(new EventEmitter());
-    let missing: string[] | null | undefined;
-    void tools.wait("t", tracker, names, live(), 30_000).then((value) => { missing = value; });
+    let missing: string[] | undefined;
+    void tools.wait("t", "session", tracker, names, live(), 30_000).then((value) => { missing = value?.news; });
     await vi.advanceTimersByTimeAsync(20_000);
     expect(missing).toBeUndefined();
     tracker.record({ name: "agents", status: "ready" });
@@ -276,19 +277,37 @@ describe("tools that did not connect", () => {
   it("starts no turn after a stop or the process's exit", async () => {
     const tools = missingMcpTools();
     const appServer = new EventEmitter(), stop = new AbortController();
-    const stopped = tools.wait("t", mcpStartupTracker(new EventEmitter()), names, stop.signal, 30_000);
-    const exited = tools.wait("t", mcpStartupTracker(appServer), names, live(), 30_000);
+    const stopped = tools.wait("t", "session", mcpStartupTracker(new EventEmitter()), names, stop.signal, 30_000);
+    const exited = tools.wait("t", "session", mcpStartupTracker(appServer), names, live(), 30_000);
     stop.abort();
     appServer.emit("exit");
     expect([await stopped, await exited]).toEqual([null, null]);
   });
 
+  it("tells the model until a turn that says so was accepted, and again in a new session", async () => {
+    const tools = missingMcpTools();
+    const wait = async (session: string, web = "failed") => {
+      const tracker = mcpStartupTracker(new EventEmitter());
+      tracker.record({ name: "agents", status: "ready" });
+      tracker.record({ name: "web", status: web });
+      return (await tools.wait("t", session, tracker, names, live(), 30_000))!;
+    };
+    expect(await wait("one")).toMatchObject({ news: ["web"], untold: ["web"] });
+    const accepted = await wait("one");
+    expect(accepted).toMatchObject({ news: [], untold: ["web"] });
+    accepted.told();
+    expect(await wait("one")).toMatchObject({ news: [], untold: [] });
+    expect(await wait("two")).toMatchObject({ news: [], untold: ["web"] });
+    (await wait("one", "ready")).told();
+    expect(await wait("one")).toMatchObject({ news: ["web"], untold: ["web"] });
+  });
+
   it("says it with the names people know", () => {
-    const named = new Map([["wiki_openmausbot", "wiki"]]);
-    const both = missingToolLines(["wiki_openmausbot", "openmausbot_connectors"], named, []);
-    expect(both.person).toContain(": wiki, connected apps.");
-    expect(both.model).toContain(": wiki, connected apps.");
-    expect(missingToolLines(["agents", "wiki_openmausbot"], named, ["agents"]).person).toContain(": wiki.");
-    expect(missingToolLines(["agents"], named, ["agents"])).toEqual({ person: null, model: expect.stringContaining("team tools") });
+    const named = new Map([["wiki_openmausbot", "wiki"]]), missing = ["wiki_openmausbot", "openmausbot_connectors", "agents"];
+    const both = missingToolLines({ news: missing, untold: missing }, named);
+    expect(both.person).toContain(": wiki, connected apps, team tools.");
+    expect(both.model).toContain(": wiki, connected apps, team tools.");
+    expect(missingToolLines({ news: [], untold: ["agents"] }, named)).toEqual({ person: null, model: expect.stringContaining("team tools") });
+    expect(missingToolLines({ news: [], untold: [] }, named)).toEqual({ person: null, model: null });
   });
 });
