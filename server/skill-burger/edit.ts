@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { caseName, caseOf, onCase, workflowStepSchema, type Workflow, type WorkflowStep } from "../../shared/skill-burger/format.ts";
+import type { FileTargetBindings } from "../../shared/skill-burger/file-target.ts";
 import { writeFileAtomic } from "../atomic.ts";
 
 const condition = z.object({ $step: z.string(), path: z.string().max(200).optional(), op: z.enum(["eq", "ne", "gt", "lt", "exists"]), value: z.unknown().optional() }).strict();
@@ -46,13 +47,26 @@ function rewriteRefs(node: unknown, renamed: ReadonlyMap<string, string>): unkno
 
 /** The workflow with `edit` made, or what is wrong with it. */
 export function applyEdit(workflow: Workflow, edit: WorkflowEdit): Workflow | { error: string } {
+  const edited = applyEditWithTargets(workflow, edit);
+  return "error" in edited ? edited : edited.workflow;
+}
+
+export function retainedFileTargets(workflow: Workflow, fileTargets: FileTargetBindings): FileTargetBindings {
+  return Object.fromEntries(workflow.steps.filter((step) => step.kind === "file" && Object.hasOwn(fileTargets, step.id)).map((step) => [step.id, fileTargets[step.id]!]));
+}
+
+function renamedFileTargets(fileTargets: FileTargetBindings, renamed: ReadonlyMap<string, string>): FileTargetBindings {
+  return Object.fromEntries(Object.entries(fileTargets).filter(([id]) => renamed.has(id)).map(([id, parts]) => [renamed.get(id)!, parts]));
+}
+
+export function applyEditWithTargets(workflow: Workflow, edit: WorkflowEdit, fileTargets: FileTargetBindings = {}, addedTargets: FileTargetBindings = {}): { workflow: Workflow; fileTargets: FileTargetBindings } | { error: string } {
   const steps = [...workflow.steps];
   if (edit.action === "set_when") {
     const at = steps.findIndex((step) => step.id === edit.step);
     if (at < 0) return { error: `there is no step ${edit.step}` };
     const { when: _old, ...rest } = steps[at]!;
     steps[at] = (edit.when ? { ...rest, when: edit.when } : rest) as WorkflowStep;
-    return { ...workflow, steps };
+    return { workflow: { ...workflow, steps }, fileTargets };
   }
   if (edit.action === "remove_case") {
     const at = steps.findIndex((step) => step.id === edit.decide);
@@ -70,7 +84,8 @@ export function applyEdit(workflow: Workflow, edit: WorkflowEdit): Workflow | { 
     const cases = decide.cases.filter((one) => one !== edit.case);
     const rules = decide.rules?.filter((rule) => rule.case !== edit.case);
     const next = { ...decide, cases, ...(rules ? { rules } : {}), ...(decide.otherwise === edit.case ? { otherwise: undefined } : {}) };
-    return { ...workflow, steps: cases.length ? kept.map((step) => (step.id === edit.decide ? next : step)) : kept.filter((step) => step.id !== edit.decide) };
+    const edited = { ...workflow, steps: cases.length ? kept.map((step) => (step.id === edit.decide ? next : step)) : kept.filter((step) => step.id !== edit.decide) };
+    return { workflow: edited, fileTargets: retainedFileTargets(edited, fileTargets) };
   }
   let decideId = edit.decide.id;
   let at = decideId ? steps.findIndex((step) => step.id === decideId) : -1;
@@ -105,12 +120,17 @@ export function applyEdit(workflow: Workflow, edit: WorkflowEdit): Workflow | { 
     added.push(checked.data);
   }
   steps.splice(end + 1, 0, ...added);
-  return { ...workflow, steps };
+  return { workflow: { ...workflow, steps }, fileTargets: { ...fileTargets, ...renamedFileTargets(addedTargets, renamed) } };
 }
 
 /** The workflow with `fix` (the steps the bot took to get past step `id` when it failed) put just before that step. The
  * step stays: going on from it ran it again, and it worked once the fix was in. The fix steps take ids of their own. */
 export function insertFix(workflow: Workflow, id: string, fix: readonly WorkflowStep[]): Workflow | { error: string } {
+  const edited = insertFixWithTargets(workflow, id, fix);
+  return "error" in edited ? edited : edited.workflow;
+}
+
+export function insertFixWithTargets(workflow: Workflow, id: string, fix: readonly WorkflowStep[], fileTargets: FileTargetBindings = {}, addedTargets: FileTargetBindings = {}): { workflow: Workflow; fileTargets: FileTargetBindings } | { error: string } {
   const at = workflow.steps.findIndex((step) => step.id === id);
   if (at < 0) return { error: `there is no step ${id}` };
   if (!fix.length) return { error: "there is no fix to keep" };
@@ -130,7 +150,7 @@ export function insertFix(workflow: Workflow, id: string, fix: readonly Workflow
     if (!checked.success) return { error: `a fix step isn't one a Skill Burger can run: ${checked.error.issues[0]?.message ?? "invalid"}` };
     added.push(checked.data);
   }
-  return { ...workflow, steps: [...workflow.steps.slice(0, at), ...added, ...workflow.steps.slice(at)] };
+  return { workflow: { ...workflow, steps: [...workflow.steps.slice(0, at), ...added, ...workflow.steps.slice(at)] }, fileTargets: { ...fileTargets, ...renamedFileTargets(addedTargets, renamed) } };
 }
 
 const UNDO_FILE = "skill-burger-edits.json";
@@ -138,7 +158,8 @@ const UNDO_KEEP_MS = 24 * 60 * 60_000;
 
 /** What each change replaced, by id, so its Undo can put it back after a restart too. Kept a day on disk. */
 export function createEditUndo(root: string, now: () => number = Date.now) {
-  type Entry = { name: string; previous: Workflow; sha256: string; at: number };
+  type Snapshot = { name: string; previous: Workflow; sha256: string; fileTargets?: FileTargetBindings };
+  type Entry = Snapshot & { at: number };
   const file = join(root, UNDO_FILE);
   const read = (): Record<string, Entry> => {
     try {
@@ -157,24 +178,24 @@ export function createEditUndo(root: string, now: () => number = Date.now) {
     writeFileAtomic(file, `${JSON.stringify(entries)}\n`, { mode: 0o600 });
   };
   return {
-    keep(name: string, previous: Workflow, sha256: string): string | undefined {
+    keep(name: string, previous: Workflow, sha256: string, fileTargets?: FileTargetBindings): string | undefined {
       try {
         const entries = read();
         const id = randomUUID();
-        entries[id] = { name, previous, sha256, at: now() };
+        entries[id] = { name, previous, sha256, fileTargets, at: now() };
         write(entries);
         return id;
       } catch {
         return undefined;
       }
     },
-    take(id: string): { name: string; previous: Workflow; sha256: string } | null {
+    take(id: string): Snapshot | null {
       const entries = read();
       const entry = entries[id];
       if (!Object.hasOwn(entries, id) || !entry) return null;
       delete entries[id];
       write(entries);
-      return { name: entry.name, previous: entry.previous, sha256: entry.sha256 };
+      return { name: entry.name, previous: entry.previous, sha256: entry.sha256, fileTargets: entry.fileTargets };
     },
   };
 }

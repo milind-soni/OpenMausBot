@@ -14,7 +14,7 @@ import { dispatchRoutes } from "../routes/table.ts";
 import { createExecutors } from "./executors.ts";
 import { createRunStates } from "./run-state.ts";
 import type { StepExecutors } from "./runner.ts";
-import { createSkillBurgerRuns, RESUME_PATH, RUN_PATH, type BurgerTurn, type StepEvent } from "./runs.ts";
+import { createSkillBurgerRuns, RESUME_PATH, RUN_PATH, type BurgerTurn, type ScriptLookup, type StepEvent } from "./runs.ts";
 import { createScriptRuns } from "./script/state.ts";
 import { librarySkillDirectory } from "../skill-library.ts";
 import { findWorkflowSkill, removeWorkflowSkill, saveWorkflowSkill } from "./store.ts";
@@ -26,7 +26,7 @@ afterEach(async () => {
   roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true }));
 });
 
-async function serve(onPublish?: (event: StepEvent, cancel: () => void) => void, script?: string) {
+async function serve(onPublish?: (event: StepEvent, cancel: () => void) => void, script?: string, scripts?: ScriptLookup) {
   const root = mkdtempSync(join(tmpdir(), "burger-runs-"));
   roots.push(root);
   const bot = `run-burger-${Math.random().toString(36).slice(2, 10)}`;
@@ -46,7 +46,7 @@ async function serve(onPublish?: (event: StepEvent, cancel: () => void) => void,
     shell: async () => ({ ok: true, output: "" }), browser: async () => ({ ok: true, output: "" }), file: async () => ({ ok: true, output: "" }),
   };
   const runs = createSkillBurgerRuns({
-    dataDir: root, root, executors: () => exec, scripts: () => script ? { source: script, sha256: "x" } : null,
+    dataDir: root, root, executors: () => exec, scripts: scripts ?? (() => script ? { source: script, sha256: "x" } : null),
   });
   let mayEdit = true;
   const turnFor = (botId: string, cancel: () => void): BurgerTurn => ({
@@ -263,4 +263,21 @@ it("runs a burger saved from one bot from any other bot, and on a Team Cloud a b
   expect(await h.post("/api/internal/skill-burgers/resume", { run: paused.run, response: "Fine." })).toMatchObject({ ok: true, status: "ok" });
   h.teamCloud();
   expect((await h.post("/api/internal/skill-burgers/edit", { name: "email-the-sheet", action: "set_when", step: "s3", when: { $step: "s1", op: "exists" } })).error).toMatch(/whoever saved it/);
+});
+
+it("only looks up scripts when the library can rule out a saved workflow", async () => {
+  const lookups: string[] = [];
+  const h = await serve(undefined, undefined, (_bot, name) => {
+    lookups.push(name);
+    return { error: "script lookup reached" };
+  });
+  const run = "/api/internal/skill-burgers/run";
+  const index = join(h.root, "index.json");
+  const saved = readFileSync(index, "utf8");
+  writeFileSync(index, "{ not json");
+  expect(await h.post(run, { name: "email-the-sheet" })).toEqual({ error: expect.stringContaining("could not be verified") });
+  expect(lookups).toEqual([]);
+  writeFileSync(index, saved);
+  expect(await h.post(run, { name: "script-only" })).toEqual({ error: "script lookup reached" });
+  expect(lookups).toEqual(["script-only"]);
 });

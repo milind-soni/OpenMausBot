@@ -7,7 +7,7 @@ import { z } from "zod";
 import { RUN_STEP_MARK } from "../../shared/skill-burger/layers.ts";
 import type { WorkflowStep } from "../../shared/skill-burger/format.ts";
 import { PASS, type RouteHandler } from "../routes/table.ts";
-import { applyEdit, createEditUndo, editSchema } from "./edit.ts";
+import { applyEditWithTargets, createEditUndo, editSchema } from "./edit.ts";
 import { createExecutors, type ExecutorContext } from "./executors.ts";
 import { createRunHistory } from "./history.ts";
 import type { RunLease } from "./run-lease.ts";
@@ -162,8 +162,12 @@ export function createSkillBurgerRuns(deps: {
       if (!parsed.success) return json(res, 400, { error: "run_workflow needs the Skill Burger's name." });
       const found = findWorkflowSkill(turn.botId, parsed.data.name, deps.root);
       if (!found) {
+        const listed = workflowSkillListed(turn.botId, parsed.data.name, deps.root);
+        if (listed !== false) {
+          return json(res, 422, { error: "The saved workflow could not be verified. Check the skill library before running it again." });
+        }
         // A script Skill Burger: a skill of this bot's whose references/script.md holds an approved program.
-        const script = deps.scripts?.(turn.botId, parsed.data.name) ?? null;
+        const script = deps.scripts?.(turn.botId, parsed.data.name);
         if (!script) return json(res, 404, { error: `No Skill Burger named "${parsed.data.name}" here. Check the names in your skills index.` });
         if ("error" in script) return json(res, 422, { error: script.error });
         deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
@@ -171,7 +175,7 @@ export function createSkillBurgerRuns(deps: {
         return json(res, 200, finished(turn, parsed.data.name, envelope));
       }
       deps.ran?.({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId });
-      const envelope = await runSteps(turn, controller.signal, (options) => startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, options));
+      const envelope = await runSteps(turn, controller.signal, (options) => startRun({ name: parsed.data.name, botId: turn.botId, threadId: turn.threadId, sha256: found.sha256, workflow: found.workflow, fileTargets: found.fileTargets, ...(parsed.data.args ? { args: parsed.data.args } : {}) }, options));
       return json(res, 200, finished(turn, parsed.data.name, envelope));
     }
     if (path === RESUME_PATH) {
@@ -225,7 +229,7 @@ export function createSkillBurgerRuns(deps: {
       const found = findWorkflowSkill(turn.botId, kept.name, deps.root);
       if (!found) return json(res, 404, { error: "That Skill Burger is gone." });
       if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
-      const restored = replaceWorkflowSkill({ name: kept.name, workflow: kept.previous, sha256: kept.sha256, root: deps.root });
+      const restored = replaceWorkflowSkill({ name: kept.name, workflow: kept.previous, fileTargets: kept.fileTargets, sha256: kept.sha256, root: deps.root });
       if ("stale" in restored) return json(res, 409, { error: "The Skill Burger changed since; undo isn't safe now." });
       return "error" in restored ? json(res, 422, restored) : json(res, 200, { skill: restored });
     }
@@ -237,12 +241,12 @@ export function createSkillBurgerRuns(deps: {
     const found = findWorkflowSkill(turn.botId, name, deps.root);
     if (!found) return json(res, 404, { error: `No Skill Burger named "${name}" here.` });
     if (!turn.mayEditBurgers) return json(res, 403, { error: CANT_EDIT });
-    const next = applyEdit(found.workflow, edit.data);
+    const next = applyEditWithTargets(found.workflow, edit.data, found.fileTargets);
     if ("error" in next) return json(res, 422, next);
-    const saved = replaceWorkflowSkill({ name, workflow: next, sha256: found.sha256, root: deps.root });
+    const saved = replaceWorkflowSkill({ name, ...next, sha256: found.sha256, root: deps.root });
     if ("stale" in saved) return json(res, 409, { error: "The Skill Burger changed meanwhile; read it again and retry." });
     if ("error" in saved) return json(res, 422, saved);
-    return json(res, 200, { skill: saved, undo: editUndo.keep(name, found.workflow, saved.sha256) });
+    return json(res, 200, { skill: saved, undo: editUndo.keep(name, found.workflow, saved.sha256, found.fileTargets) });
   };
 
   /** The routes for one agents tool call: `authorization` is the bearer it came with. */
