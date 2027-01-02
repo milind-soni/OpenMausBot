@@ -421,6 +421,7 @@ image and opening a desktop through it have not been run there yet.
 | `No MausBot server answers on port … or from the data folder …` | `pair` found no server on this port or in this folder. | Add the server's `--port` or `--data-dir`, or start it. |
 | `Get a pairing code: openmausbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
 | "This shared server takes no pairing commands from this machine." | The server runs with `OMB_LOOPBACK_TRUST=service`. | Let people sign in with their email (`openmausbot access add you@example.com`), give the command an admin's token (`openmausbot pair --token-file FILE`), or pair from a signed-in admin's Settings. |
+| An HTML report in the web app has blank charts, missing images or no styling. | The preview blocks scripts and external resources. The original file is unchanged. | Use **Save a copy** in the preview and open the downloaded file in your browser only if you trust it. For a static preview in chat, ask the bot for a separate copy with inline SVG charts, inline CSS and embedded images. |
 
 ## Reference
 
