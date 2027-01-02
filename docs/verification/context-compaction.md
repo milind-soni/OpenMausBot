@@ -111,6 +111,14 @@ the next turn starts small.
   tool can run in it, and the engine hooks never hear it. When it finishes,
   the conversation moves to the fork: the old process is closed, and the
   next turn resumes the fork.
+- **Codex:** its own `thread/compact/start` on the kept app-server, in place,
+  with the same trigger as Claude Code and no setting of its own. It runs
+  only when `context.compactAt` is unset and the next turn would carry on
+  the conversation's same thread; a new message interrupts it, and a model
+  change or a moved session discards the result. The conversation keeps its
+  thread and its delivered exchanges, the context reading from before is
+  dropped, and the process stays held until the idle compaction is done.
+  When `context.compactAt` is set, the fold keeps compacting instead.
 - **Word for word:** the person's last two messages and everything since
   count as not yet seen by the new session. The next turn sends them on the
   existing "not seen yet" path, which is saved with the conversation.
