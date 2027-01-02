@@ -102,15 +102,16 @@ trust_level="trusted"
     cursor = events.find(event => event.type === "session.started").sessionId;
     const current = captures.slice(offset);
     const items = current.flatMap(row => row.value.input ?? []);
-    const outputs = items.filter(item => item.type === "function_call_output").map(item => String(item.output));
+    const readOutput = items.find(item => item.type === "function_call_output" && item.call_id === `call_${offset + 3}`);
     const toolList = items.filter(item => item.type === "custom_tool_call_output" && item.call_id === `call_${offset + 1}`);
     assert(toolList.length > 0);
     assert.equal(toolList.some(item => JSON.stringify(item.output).includes("write_fixture")), name === "normal");
     assert.equal(existsSync(marker), name === "normal");
-    assert(outputs.some(value => value.includes("fixture-read-731")));
+    assert(readOutput !== undefined && String(readOutput.output).includes("fixture-read-731"));
     if (name !== "normal") {
       assert.equal(existsSync(output), false);
-      assert(outputs.some(value => /Operation not permitted|Read-only file system|Permission denied/i.test(value)));
+      const writeOutput = items.find(item => item.type === "function_call_output" && item.call_id === `call_${offset + 4}`);
+      assert(writeOutput !== undefined && /Operation not permitted|Read-only file system|Permission denied/i.test(String(writeOutput.output)));
     }
     results.push({ name, readSucceeded: true, writeBlocked: name !== "normal", mcpMutationCalled: existsSync(marker), paidInference: false });
     console.log(JSON.stringify(results.at(-1)));
