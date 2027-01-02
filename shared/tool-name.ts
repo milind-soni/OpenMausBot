@@ -2,6 +2,7 @@
 // a command chip with the command line itself. Anything that counts or groups
 // tool calls needs the identity instead.
 import { HELD_SECRET_MASK } from "./redact.ts";
+import { TOOL_NAMESPACE } from "./tool-surface.ts";
 
 /** The generic identity every command-titled chip counts under. */
 export const SHELL_TOOL = "shell";
@@ -40,10 +41,12 @@ export function nameIsCommand(name: string): boolean {
   return /[\s/]/.test(name);
 }
 
+const REGISTERED_SHELL_SERVER = /^(?:mcp_)?(?:agents|computer|composio)_/;
+
 export function isShellToolName(name: unknown): boolean {
   if (typeof name !== "string") return false;
-  const bare = name.trim().replace(/^mcp__.+?__(?=.)/, "").toLowerCase();
-  return SHELL_TOOL_NAMES.has(bare.split(/\s+/, 1)[0] ?? "");
+  const bare = name.trim().toLowerCase().replace(TOOL_NAMESPACE, "").split(/\s+/, 1)[0] ?? "";
+  return SHELL_TOOL_NAMES.has(bare) || SHELL_TOOL_NAMES.has(bare.replace(REGISTERED_SHELL_SERVER, ""));
 }
 
 /** Whether a tool call carrying `summary` is a shell command (named after a

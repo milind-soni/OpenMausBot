@@ -165,8 +165,15 @@ describe("previewIsPartial", () => {
     const input = { command: "read notes.md", toolSummary: "Inspect notes" };
     expect(commandSummary(input, "Read")).toBeUndefined();
     expect(commandSummary(input, "lookup_data")).toBeUndefined();
+    expect(commandSummary(input, "agents_trigger")).toBeUndefined();
+    expect(commandSummary(input, "sql_execute")).toBeUndefined();
+    expect(commandSummary(input, "computer_click")).toBeUndefined();
     expect(commandSummary(input, "Bash")).toBe(input.command);
     expect(commandSummary(input, "mcp__agents__vm_exec")).toBe(input.command);
+    expect(commandSummary(input, "agents_vm_exec")).toBe(input.command);
+    expect(commandSummary(input, "mcp_agents_vm_exec")).toBe(input.command);
+    expect(commandSummary(input, "computer_computer_exec")).toBe(input.command);
+    expect(commandSummary(input, "composio_composio_remote_bash_tool")).toBe(input.command);
   });
 });
 
