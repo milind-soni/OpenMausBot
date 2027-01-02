@@ -3479,6 +3479,7 @@
   "sidebar.newChannel.createMany": "Create group chat · {count} bots",
   "sidebar.bot.pin": "Pin",
   "sidebar.bot.unpin": "Unpin",
+  "sidebar.bot.openWindow": "Open in its own window",
   "chat.pinThread": "Pin thread",
   "chat.unpinThread": "Unpin thread",
   "sidebar.bot.makeChief": "Make Chief of Staff",

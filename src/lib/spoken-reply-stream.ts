@@ -16,12 +16,24 @@
 // authoritative frame lands. Held secret values are known only to the server,
 // so `/api/tts/prepare` masks those itself.
 import type { RuntimeEvent } from "../../shared/runtime-events";
-import { currentCall } from "@/lib/call";
+import { callOnElsewhere, currentCall } from "@/lib/call";
 import { callVoice } from "@/lib/live-call-voice";
 import { speaker, type SpeechStream } from "@/lib/tts";
 import { speakableStreamText } from "./streamed-speech-text";
 import { heardOnCall } from "./turns-call-voice";
 import type { LiveCallState } from "../../shared/wire";
+
+// One window of the app speaks replies: the main window and a chat's own window show the same bots, and would say each
+// reply twice. The first page to load takes the lock, and the browser hands it to a page waiting for it when that one
+// closes. A page that cannot ask for it (no Web Locks API) speaks as before.
+const REPLY_SPEECH_LOCK = "openmausbot.reply-speech";
+let replySpeechHeld = typeof navigator === "undefined" || !navigator.locks;
+if (!replySpeechHeld) {
+  void navigator.locks.request(REPLY_SPEECH_LOCK, async () => {
+    replySpeechHeld = true;
+    await new Promise<never>(() => {});
+  }).catch(() => { replySpeechHeld = true; });
+}
 
 /** The bot whose reply may speak, when the store's speak gates pass. */
 export interface SpokenReplyOwner {
@@ -38,7 +50,8 @@ interface SpeechGateState {
 }
 
 /** The speak gates: a verbatim Live call this page holds in the thread speaks every reply there; otherwise the thread's
- * bot speaks its replies, no call (in-app or live) holds the speaker, and no in-app call began to say this `reply`. */
+ * bot speaks its replies in a window that holds the lock, no call (in-app, in this window or another, or live) holds the
+ * speaker, and no in-app call began to say this `reply`. */
 export function speechOwner(state: SpeechGateState, threadId: string, playbackRate?: number, reply?: { id?: string; itemId?: string }): SpokenReplyOwner | null {
   const owner = state.bots.find((b) => b.threadId === threadId || b.tasks?.some((task) => task.threadId === threadId));
   const verbatim = callVoice.speaksFor(threadId);
@@ -47,7 +60,7 @@ export function speechOwner(state: SpeechGateState, threadId: string, playbackRa
     return { botId: verbatim.botId, voiceId: verbatim.voiceId ?? owner?.voice, ...(rate !== undefined ? { playbackRate: rate } : {}), call: true };
   }
   const live = state.liveCall;
-  if (!owner?.speakReplies || currentCall() !== null || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(reply)) return null;
+  if (!replySpeechHeld || !owner?.speakReplies || currentCall() !== null || callOnElsewhere() || (live && live.status !== "ended" && live.botId === owner.id) || heardOnCall(reply)) return null;
   const rate = owner.voicePlaybackRate ?? playbackRate;
   return { botId: owner.id, voiceId: owner.voice, ...(rate !== undefined ? { playbackRate: rate } : {}) };
 }
