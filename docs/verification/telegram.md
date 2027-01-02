@@ -28,6 +28,8 @@ Send `/status` to check pending work, `/new` to start fresh once the current wor
 
 ## Replies and progress
 
+- Reply to an earlier message in the same chat or linked topic to include its text as reference context for your new request. A selected quote takes precedence over the whole original message; text, captions and supported rich text are included up to 4,096 characters. The connector does not fetch older chat history, cross-chat replies or quoted media. The reference is stored separately from the new message, including when the request waits in the queue. Local commands and typed stop still work as before, and a name mentioned only inside a quote is not treated as a current @-tag.
+
 - Standard Markdown bold is rendered as Telegram bold entities. Code, unsupported formatting and links are not interpreted as arbitrary Telegram markup.
 - While a Telegram request is active, the connector renews the typing indicator. In a private chat it can also use [ephemeral Telegram drafts](https://core.telegram.org/bots/api#sendmessagedraft) for the parent bot’s completed text fragments and a generic coordination status. With Check before done enabled or a handoff outstanding, preliminary text is not previewed. A provider that emits only a final text item may show typing until its reply is ready. Older Bot API servers fall back to typing.
 - The parent bot’s final response is sent as a regular message. Drafts do not contain raw model deltas, teammate transcripts, activity cards, tools, or approvals. Groups and topics receive typing and final text, not private draft previews; group access controls are unchanged.
@@ -36,6 +38,7 @@ Send `/status` to check pending work, `/new` to start fresh once the current wor
 
 - The connector uses outbound [long polling](https://core.telegram.org/bots/api#getupdates) while pairing or linked. It needs no public webhook or Composio key. It cannot wake a sleeping server. A bot with a webhook is refused without changing its settings. If another consumer is polling, use a dedicated bot.
 - Token, links and pending reply references live in an encrypted file with a separate key in the same data directory. Protect that directory. Both files are excluded from workspace backups. Reconnect after restoring a backup.
+- Each chat accepts up to eight pending requests. In a private chat, `/status` shows the pending count while work is in progress. After a rollback from a newer server, a private chat can resume up to 20 saved requests. It accepts new work once fewer than eight remain.
 - The server saves the update offset before submitting work and tracks delivered parts of [long answers](https://core.telegram.org/bots/api#sendmessage). A crash during submission can leave a request without an answer. A lost response from Telegram after delivery can cause a repeated answer. Check the conversation before repeating work.
 - Removing a group stops routing that group or topic. Unlinking a team account leaves other members connected. **Disconnect team bot** affects the whole workspace. Disconnecting the bot removes the saved token, key and links. Existing conversations and Telegram history remain. Stop active work in OpenMausBot. Revoke compromised tokens in BotFather.
 

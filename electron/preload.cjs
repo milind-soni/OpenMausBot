@@ -504,6 +504,10 @@ const bridge = {
     openWindow: (id) => ipcRenderer.invoke("local-apps:open-window", id),
     openChat: (link) => ipcRenderer.invoke("local-apps:open-chat", link),
   },
+  /** A chat of this computer's page in a window of its own: the chat without the sidebar (openmausbot://thread/<id>?bot=<id>). */
+  chatPopout: {
+    open: (link) => ipcRenderer.invoke("chat-popout:open", link),
+  },
   setUnreadCount: (count) => ipcRenderer.send("desktop:unread-count", count),
   desktopViewer: {
     open: (url, title, contextId) => ipcRenderer.invoke("desktop-viewer:open", url, title, contextId),

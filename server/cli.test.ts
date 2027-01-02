@@ -145,6 +145,22 @@ describe("openmausbot command line", () => {
       expect(pairingBlock({ ...base, inviteUrl: invite, phone: "ios" })).toContain(qrToString(link));
     });
 
+    it("keeps a phone pairing code out of the browser when the app refuses a raw tailnet IP", () => {
+      const phone = { ...base, chatOnly: true, phone: "ios" as const };
+      const raw = "http://100.101.102.103:8799/pair#code=ABCD-EFGH-JKLM";
+      const out = pairingBlock({ ...phone, link: raw });
+      expect(out).toContain("pair the browser and use up this code");
+      expect(out).toContain("npx openmausbot pair --phone");
+      expect(out).toContain("--public-url");
+      expect(out).not.toContain(raw);
+      expect(out).not.toContain(qrToString(raw));
+      const named = raw.replace("100.101.102.103", "mini.tail.ts.net");
+      const ready = pairingBlock({ ...phone, link: named });
+      expect(ready).toContain(qrToString(named));
+      expect(ready).toContain("scan this with the MausBot app");
+      expect(ready).not.toContain("your camera");
+    });
+
     it("still gives the camera a QR for an address the phone app refuses, and says what the app needs", () => {
       const tailnetIp = "http://100.101.102.103:8799/pair#code=ABCD-EFGH-JKLM";
       const out = pairingBlock({ ...base, link: tailnetIp });

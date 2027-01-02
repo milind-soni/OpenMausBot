@@ -1,12 +1,21 @@
 // A saved delegation run against a fake coordinator: the parts go out at once through coordinate_bots, the run pauses
 // for the replies, a reply that falls short goes back for the rounds the step allows, a gone teammate is matched by role
 // or picked by the bot, a failed step goes on once fixed, and a step's check is honoured.
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { IncomingMessage, ServerResponse } from "node:http";
+import { Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, type TestContext } from "vitest";
 
 import { workflowSchema, type Workflow } from "../../shared/skill-burger/format.ts";
 import { runText } from "../drivers/agents-workflow-tool.ts";
+import type { RequestAuth } from "../request-auth.ts";
 import { readReview } from "./delegate-step.ts";
+import { createRunStates } from "./run-state.ts";
 import { resumeRun, startRun, type RunDeps, type RunEnvelope, type RunState, type StepExecutors } from "./runner.ts";
+import { createSkillBurgerRuns, RESUME_PATH } from "./runs.ts";
+import { saveWorkflowSkill } from "./store.ts";
 
 const wf = (steps: unknown[], args: Workflow["args"] = {}): Workflow => {
   const checked = workflowSchema.safeParse({ version: 1, summary: "QA-test a site", args, steps });
@@ -53,7 +62,157 @@ function harness(exec: StepExecutors) {
   return { deps, saved, events, last, resume: (response: string) => resumeRun(last(), response, deps) };
 }
 
+async function prepareRound(phase: "initial" | "review") {
+  const t = team();
+  const h = harness(t.exec);
+  const workflow = qa();
+  if (phase === "initial") workflow.steps.unshift({ id: "scope", kind: "ai", deterministic: false, label: "Scope", prompt: "What to check?" });
+  const input = { name: "qa", botId: "lead", threadId: "t1", sha256: "x", workflow };
+  const { run } = await startRun(input, h.deps);
+  if (phase === "review") {
+    for (const bot of ["kiwi", "rio", "miso"]) t.reply(bot, "draft");
+    await h.resume("back");
+  }
+  const response = phase === "initial" ? "everything" : '{"redo":{"Kiwi":"fix","Rio":"fix","Miso":"fix"}}';
+  return { t, h, run, response };
+}
+
+async function pausedRound(onTestFinished: TestContext["onTestFinished"], phase: "initial" | "review") {
+  const root = mkdtempSync(join(tmpdir(), "burger-abort-"));
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+  const { t, h, run, response } = await prepareRound(phase);
+  const { name, botId, threadId, workflow } = h.last();
+  saveWorkflowSkill({ name, origin: botId, botIds: [], root, workflow });
+  const states = createRunStates(join(root, "skill-burger-runs"));
+  states.save(h.last());
+  const runs = createSkillBurgerRuns({ root, dataDir: root, executors: () => t.exec });
+  const route = runs.internalRoutes({
+    botId, threadId, cwd: root, mayEditBurgers: true, publish() {}, internal: async () => ({ ok: false, body: {} }),
+  });
+  const resume = async (response: string, signal?: AbortSignal) => {
+    const req = new IncomingMessage(new Socket());
+    const res = new ServerResponse(req);
+    if (signal?.aborted) res.destroy();
+    else signal?.addEventListener("abort", () => res.emit("close"), { once: true });
+    let result: unknown;
+    await route({
+      req, res, method: "POST", path: RESUME_PATH, url: new URL(RESUME_PATH, import.meta.url), auth: {} as RequestAuth,
+      readBody: async () => ({ run, response }),
+      json: (_res, status, body) => { expect(status).toBe(200); result = body; },
+    });
+    return result;
+  };
+  return { ...t, states, run, response, resume, original: h.last() };
+}
+
 describe("a saved delegation", () => {
+  it("releases a step-list pause when the resume is already cancelled", async ({ onTestFinished }) => {
+    const h = await pausedRound(onTestFinished, "initial");
+    expect(await h.resume("ignored", AbortSignal.abort())).toMatchObject({ ok: true, status: "cancelled" });
+    expect(h.sent).toEqual([]);
+    expect(h.states.take(h.run, "lead")).toEqual(h.original);
+  });
+
+  it.for(["initial", "review"] as const)("keeps the %s pause if dispatch aborts without a receipt", async (phase, { onTestFinished }) => {
+    const h = await pausedRound(onTestFinished, phase);
+    const stop = new AbortController();
+    h.exec.delegate = async ({ signal }) => {
+      stop.abort();
+      throw phase === "initial" ? signal.reason : new Error("send interrupted");
+    };
+    expect(await h.resume(h.response, stop.signal)).toMatchObject({ ok: true, status: "cancelled" });
+    expect(h.states.take(h.run, "lead")).toEqual(h.original);
+  });
+
+  it.for(["initial", "review"] as const)("keeps accepted %s hand-offs through dispatch and resume cancellation", async (phase, { onTestFinished }) => {
+    const h = await pausedRound(onTestFinished, phase);
+    const before = h.sent.length;
+    const stop = new AbortController();
+    const send = h.exec.delegate!;
+    h.exec.delegate = async (input) => {
+      const receipt = await send(input);
+      stop.abort();
+      return receipt;
+    };
+    expect(await h.resume(h.response, stop.signal)).toMatchObject({ ok: true, status: "cancelled" });
+    const requestId = `req-${before + 1}`;
+    const partial = h.states.waitingIn("t1", [requestId]);
+    expect(partial).toMatchObject({ id: h.run, delegation: { pendingSend: {}, requests: [{ requestId }] } });
+    expect(await h.resume("back", AbortSignal.abort())).toMatchObject({ ok: true, status: "cancelled" });
+    expect(h.states.waitingIn("t1", [requestId])).toEqual(partial);
+    expect(h.sent).toHaveLength(before + 1);
+    const last = new AbortController();
+    h.exec.delegate = async (input) => {
+      const receipt = await send(input);
+      if (input.botIds.includes("miso")) last.abort();
+      return receipt;
+    };
+    expect(await h.resume("back", last.signal)).toMatchObject({ ok: true, status: "cancelled" });
+    const all = h.states.waitingIn("t1", [requestId]);
+    expect(all?.delegation?.requests).toHaveLength(3);
+    expect(all?.delegation?.pendingSend).toBeUndefined();
+    expect(await h.resume("back")).toMatchObject({ requiresInput: { type: "teammates" } });
+    expect(h.sent.slice(before).map((one) => one.botIds)).toEqual([["kiwi"], ["rio"], ["miso"]]);
+  });
+
+  it.for(["initial", "review"] as const)("recovers each accepted batch during the %s round without repeating it", async (phase, { onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "burger-round-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const { t, h, run, response } = await prepareRound(phase);
+    const before = t.sent.length;
+    const states = createRunStates(dir);
+    states.save(h.last());
+    const lease = states.claim(run, "lead")!;
+    const interrupted = resumeRun(lease.state, response, {
+      ...h.deps,
+      checkpoint(state) {
+        lease.checkpoint(state);
+        if (state.delegation?.requests.length) throw new Error("interrupted");
+      },
+    });
+    await expect(interrupted).rejects.toThrow("interrupted");
+    expect(t.sent.slice(before).map((call) => call.botIds)).toEqual([["kiwi"]]);
+    const handoffs = [`req-${before + 1}`];
+    expect(states.waitingIn("t1", handoffs)).toBeNull();
+    const restarted = createRunStates(dir, Date.now, { ownerId: "ff" });
+    expect(restarted.waitingIn("t1", handoffs)).toMatchObject({ id: run, delegation: { round: phase === "initial" ? 1 : 2 } });
+    const next = restarted.claim(run, "lead")!;
+    await expect(resumeRun(next.state, "back", {
+      ...h.deps, checkpoint: next.checkpoint, save: () => { throw new Error("before saving"); },
+    })).rejects.toThrow("before saving");
+    expect(t.sent.slice(before).map((call) => call.botIds)).toEqual([["kiwi"], ["rio"], ["miso"]]);
+    const all = states.waitingIn("t1", [`req-${before + 3}`])!;
+    expect(all.delegation?.requests).toHaveLength(3);
+    expect(all.delegation?.pendingSend).toBeUndefined();
+    for (const bot of ["kiwi", "rio", "miso"]) t.reply(bot, "complete");
+    const done = await resumeRun(states.take(run, "lead")!, "back", h.deps);
+    expect(done.requiresInput?.type).toBe(phase === "initial" ? "review" : "ai_step");
+    expect(t.sent).toHaveLength(before + 3);
+  });
+
+  it("releases an aborted collection and an invalid review without spending either pause", async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), "burger-collect-"));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const t = team();
+    const h = harness(t.exec);
+    const states = createRunStates(dir);
+    const { run } = await startRun({ name: "qa", botId: "lead", threadId: "t1", sha256: "x", workflow: qa() }, { ...h.deps, save: states.save });
+    const stop = new AbortController();
+    const collecting = states.claim(run, "lead")!;
+    const aborted = await resumeRun(collecting.state, "back", {
+      ...h.deps, signal: stop.signal, release: collecting.release, save: collecting.saveNext,
+      exec: { ...t.exec, assignment: async () => { stop.abort(); return null; } },
+    });
+    expect(aborted.status).toBe("cancelled");
+    expect(states.waitingIn("t1", ["req-1"])).toEqual(collecting.state);
+    for (const bot of ["kiwi", "rio", "miso"]) t.reply(bot, "complete");
+    await resumeRun(states.take(run, "lead")!, "back", { ...h.deps, save: states.save });
+    const review = states.claim(run, "lead")!;
+    await resumeRun(review.state, "bad answer", { ...h.deps, release: review.release, save: () => { throw new Error("unexpected save"); } });
+    expect(states.take(run, "lead")).toEqual(review.state);
+    expect(t.sent).toHaveLength(3);
+  });
+
   it("sends every part at once with the new input, pauses, then reviews and goes on", async () => {
     const t = team();
     const h = harness(t.exec);

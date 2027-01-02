@@ -66,7 +66,9 @@ export async function seat({ columns = 100, rows = 24, theme = themeOn(0x101216,
   const [painter, keys] = [new Painter(), new KeyReader()];
   const settled = () => new Promise<void>((resolve) => setImmediate(resolve));
   const see = () => {
-    terminal.write(painter.paint(chat.frame(screen.columns, screen.rows, theme), screen.columns, screen.rows, 24));
+    const frame = chat.frame(screen.columns, screen.rows, theme);
+    terminal.write(painter.paint(frame, screen.columns, screen.rows, 24));
+    chat.painted(frame, screen.columns, screen.rows);
     return screen.text();
   };
   if (at) chat.open(at);

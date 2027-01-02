@@ -7,9 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 
 import { bindSafetyFloor } from "../safety-floor-gate.ts";
 
-import { acpAnswersAlone, acpCarriesCommand, acpFileEditWithin, acpFileReadWithin, acpPermissionCommand, acpShellRequest, answersAlone, permissionCommand } from "./permission-command.ts";
+import { acpAnswersAlone, acpCarriesCommand, acpFileEditWithin, acpFileReadWithin, acpPermissionCommand, acpSessionOperationKey, acpShellRequest, answersAlone, permissionCommand } from "./permission-command.ts";
 
 const CWD = "/home/user/work";
+
+it("keeps Antigravity's complete CommandLine in the session operation identity", () => {
+  const command = "echo " + "a".repeat(220);
+  const key = acpSessionOperationKey({ kind: "execute", rawInput: { CommandLine: command } });
+  expect(JSON.parse(key!)).toMatchObject({ command, input: { CommandLine: command } });
+});
 
 describe("acpPermissionCommand", () => {
   it("reads Antigravity's CommandLine/Cwd", () => {

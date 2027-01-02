@@ -331,6 +331,7 @@ describe("Live Activities by push", () => {
     });
     for (const body of activityPushes()) expect(body).not.toHaveProperty("alert");
     expect(JSON.stringify(activityPushes())).not.toContain("PRIVATE-REPLY-TEXT");
-    await expect.poll(() => stub.pushes.at(-1), { timeout: 10_000 }).toEqual({ path: "/v1/installations/self/push/unregister", body: { v: 1, platform: "apns", token: ACTIVITY } });
+    await expect.poll(() => stub.pushes.filter((push) => push.path.endsWith("/push/unregister") && push.body.token === ACTIVITY), { timeout: 10_000 })
+      .toEqual([{ path: "/v1/installations/self/push/unregister", body: { v: 1, platform: "apns", token: ACTIVITY } }]);
   }, 90_000);
 });

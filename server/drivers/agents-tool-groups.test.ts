@@ -56,12 +56,28 @@ describe("tool groups on the agents server", () => {
   });
 
   it("hides propose_team_memory along with personal memory tools when memoryEnabled is false", () => {
-    const off = names({ ...FULLEST, OMB_MEMORY_ENABLED: "0" });
+    const offTools = listed({ ...FULLEST, OMB_MEMORY_ENABLED: "0" });
+    const off = offTools.map((tool) => tool.name);
     expect(off).not.toContain("memory_update");
     expect(off).not.toContain("memory_log");
     expect(off).not.toContain("propose_team_memory");
-    const on = names({ ...FULLEST, OMB_MEMORY_ENABLED: "1" });
+    const offSearch = offTools.find((tool) => tool.name === "session_search")!;
+    expect(offSearch.description).toContain("earlier conversations, joined rooms and threads");
+    expect(offSearch.description).not.toContain("memory files");
+    expect(offSearch.description).not.toContain("accepted team notes");
+    expect(offSearch.description).not.toContain("scope=team");
+    const offScope = (offSearch.inputSchema as { properties: { scope: { enum: string[]; description: string } } }).properties.scope;
+    expect(offScope.enum).toEqual(["all", "conversations", "threads"]);
+    expect(offScope.description).not.toMatch(/\b(memory|team)\b/i);
+
+    const onTools = listed({ ...FULLEST, OMB_MEMORY_ENABLED: "1" });
+    const on = onTools.map((tool) => tool.name);
     expect(on).toContain("propose_team_memory");
+    const onSearch = onTools.find((tool) => tool.name === "session_search")!;
+    expect(onSearch.description).toContain("memory files");
+    expect(onSearch.description).toContain("scope=team");
+    const onScope = (onSearch.inputSchema as { properties: { scope: { enum: string[]; description: string } } }).properties.scope;
+    expect(onScope.enum).toEqual(["all", "conversations", "memory", "team", "threads"]);
   });
 
   it("is the same list for a variable naming no group, an unknown one or none", () => {

@@ -68,7 +68,7 @@ export type RoutineFailureClass =
 
 /** Why a run that ended well fails instead, when more than its words: `partial: false` reads "didn't finish" whatever the
  * bot said; `lendingRefused` marks a run only the owner can fix (server/host/refused-lending.ts). */
-export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true }
+export interface RefusedRunLine { text: string; partial?: false; lendingRefused?: true; status?: RoutineRun["businessResult"] }
 
 /** A failure notification's own words; null stays quiet because the owner was already told. A `reminder` of a cause already
  * told goes to the owner alone: telling the Chief would start a paid turn every day. */

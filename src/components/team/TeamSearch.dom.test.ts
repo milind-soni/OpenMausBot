@@ -13,6 +13,8 @@ vi.mock("@/hooks/use-message-search", () => ({
   useMessageSearch: (query: string) => { found.asked(query); return { hits: query ? found.hits : [], loading: false, failed: Boolean(query) && found.failed, retry: found.retry }; },
 }));
 vi.mock("@/lib/focus-message", async (original) => ({ ...await original<typeof import("@/lib/focus-message")>(), landOnSearchHit: found.landed }));
+const popout = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/chat-popout", async (original) => ({ ...await original<typeof import("@/lib/chat-popout")>(), popoutAddress: () => popout.on }));
 
 const { TeamSearch } = await import("./TeamSearch");
 const { BotEditorStore, initialState } = await import("@/state/store");
@@ -87,6 +89,18 @@ describe("searching a team", () => {
     await draw();
     expect(document.activeElement).toBe(field());
     expect(words()).toEqual(["Prod triage | Triages incidents", "Bob Chen | bob@acme.test", "Launch week | Dates", "Cara Novak | cara@acme.test"]);
+  });
+
+  it("offers no person in a chat's own window, which has no direct messages to open one beside", async () => {
+    popout.on = true;
+    try {
+      await draw();
+      expect(words()).toEqual(["Prod triage | Triages incidents", "Launch week | Dates"]);
+      await type("bob");
+      expect(words()).toEqual([]);
+      await type("cara");
+      expect(words()).toEqual([]);
+    } finally { popout.on = false; }
   });
 
   it("opens the first result with Enter, the next with the arrow, and closes", async () => {

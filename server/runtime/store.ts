@@ -69,6 +69,7 @@ const assignmentSchema = z.object({
   result: z.string(),
   evidence: evidenceSchema.optional(),
   statusOnly: z.boolean().optional(),
+  humanIntervened: z.boolean().optional(),
   reportedAt: z.number().optional(),
   delivered: z.object({ at: z.number(), withheld: z.string().optional() }).optional(),
   rework: z.boolean(),

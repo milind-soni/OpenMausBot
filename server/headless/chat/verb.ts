@@ -97,6 +97,7 @@ export async function chatVerb(ctx: VerbContext): Promise<VerbOutcome> {
       clearTimeout(timer);
       timer = setTimeout(draw, 0);
     }),
+    invalidate: () => chat.invalidate(), painted: (frame, columns, rows) => chat.painted(frame, columns, rows),
     redraw: () => soon(0), gone: () => ended.abort(),
   });
   if (place) chat.open(place);

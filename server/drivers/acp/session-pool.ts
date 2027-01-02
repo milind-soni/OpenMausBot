@@ -1,14 +1,19 @@
 import { MAX_QUESTION_TEXT, parseAskQuestions, parseChoices, questionAnswersByQuestion } from "../../../shared/ask-question.ts";
 import { spawnAllowEnv } from "../../bot-box/env.ts";
 import { newId, type DriverCreateInput, type RequestOutcome, type RuntimeEvent } from "../../contracts.ts";
+import { permissionSummary } from "../../harness/event-redaction.ts";
 import { acpReadPaths } from "../../own-file-reads.ts";
 import type { TurnStartClock } from "../../perf/turn-starts.ts";
 import { describeSpawnFailure, spawnCli } from "../../procs.ts";
 import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
+import { redactSecretsInText } from "../../redact.ts";
+import { COMMAND_SUMMARY_MAX } from "../../tool-summary.ts";
 import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
+import { deletePromptSplitReceipt } from "../prompt-split.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts";
 import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
 import { AppliedConfig } from "./applied-config.ts";
+import { acpCompactionUpdate, advertisesCompact, grokCompactCompleted } from "./compact.ts";
 import { answerClientFileRequest } from "./client-file-request.ts";
 import { SignInRequests } from "./driver-hooks.ts";
 import { openAcpElicitation, refuseAcpElicitation } from "./elicitation.ts";
@@ -58,10 +63,11 @@ interface SessionPoolContext {
   base(threadId: string, turnId: string): Pick<RuntimeEvent, "eventId" | "provider" | "threadId" | "turnId" | "createdAt">;
   endBackground(threadId: string, session: AcpSession): void;
   settle(threadId: string, session: AcpSession, ok: boolean, stopReason: string | null): void;
+  noteManualCompaction(): void;
 }
 
 export function createAcpSessionPool(context: SessionPoolContext) {
-  const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle } = context;
+  const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle, noteManualCompaction } = context;
   const { instanceId } = input;
   const nativeLogMessage = (msg: any): unknown => acpNativeLogMessage(msg, support.sanitizeToolPayload === true);
   const hosts = new Set<AcpHost>(), signIn = new SignInRequests(support, instanceId);
@@ -154,11 +160,14 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       const mcpTitle = !isQuestion && !/^(?:execute|edit|delete|move)$/.test(kind) && typeof toolCall.title === "string" && /^mcp__[\w-]+__[\w.-]+$/.test(toolCall.title) ? toolCall.title : undefined;
       const tool = mcpTitle ?? (kind === "execute" ? "shell" : kind === "edit" ? "edit" : kind || "tool");
       const isShellCommand = !isQuestion && kind === "execute" && !/^mcp(?:__|[.:])/i.test(String(toolCall.title ?? ""));
-      const rawSummary = String(shown.rawInput?.command ?? shown.title ?? tool);
-      const summary = rawSummary.slice(0, isQuestion ? MAX_QUESTION_TEXT : 200) + (!isQuestion && typeof shown.rawInput?.justification === "string" ? `\nReason: ${shown.rawInput.justification.slice(0, 300)}` : "");
-      const questionChoices = isQuestion
-        ? options.flatMap((option) => typeof option.name === "string" && option.name.trim() ? [option.name.trim()] : [])
+      const rawSummary = String(shown.rawInput?.command ?? shown.rawInput?.CommandLine ?? shown.title ?? tool);
+      const justification = shown.rawInput?.justification;
+      const summary = redactSecretsInText(rawSummary, current.turn.botId).slice(0, isQuestion ? MAX_QUESTION_TEXT : COMMAND_SUMMARY_MAX)
+        + (!isQuestion && typeof justification === "string" ? `\nReason: ${redactSecretsInText(justification, current.turn.botId).slice(0, 300)}` : "");
+      const labels = isQuestion
+        ? options.map(({ name }) => typeof name === "string" ? redactSecretsInText(name.trim(), current.turn.botId) : "")
         : [];
+      const questionChoices = labels.filter(Boolean);
       const askQuestions = isQuestion && questionChoices.length
         // An ACP question answers with one of its option ids, never free text.
         ? parseAskQuestions({ questions: [{ question: summary, options: questionChoices, custom: false }] }) ?? undefined
@@ -178,7 +187,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
           ? questionAnswersByQuestion(message ?? "", askQuestions)[askQuestions[0]!.question] ?? message
           : message;
         const named = isQuestion && behavior === "answer"
-          ? options.filter((option) => option.optionId === picked || parseChoices([option.name], 1)?.[0] === picked)
+          ? options.filter((option, index) => option.optionId === picked || parseChoices([labels[index]], 1)?.[0] === picked)
           : [];
         const optionId = behavior === "cancel"
           ? null
@@ -227,7 +236,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
         requestId,
         requestType: isQuestion ? "question" : "permission",
         tool,
-        summary,
+        ...(isQuestion ? { summary } : permissionSummary(tool, rawSummary, summary)),
         ...acpShellRequest(isShellCommand, isQuestion ? undefined : toolCall.rawInput, commandCwd), ...(!isQuestion && acpReadPaths(toolCall) ? { reads: acpReadPaths(toolCall) } : {}),
         requiresExplicitApproval: isShellCommand && (
           toolCall.rawInput?.dangerouslyDisableSandbox === true || toolCall.rawInput?.sandbox_permissions === "require_escalated"
@@ -242,10 +251,12 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     const filterUpdate = support.updateFilter?.(toolCalls);
     const handleNotification = (msg: any) => {
       // Vendor side-channels (grok's `_x.ai/*`) are only teed to the native log, beside a driver's lines for the chat.
+      if (grokCompactCompleted(msg)) { if (session.current?.state.promptSent) { session.current.state.usageCompacted = true; if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, session.current.turnId), type: "context.compacted" }); } return; }
       if (msg.method !== "session/update") { const message = session.current && support.chatNotice?.(msg); if (message) emit({ ...base(threadId, session.current!.turnId), type: "runtime.notice", message }); return; }
       const p = msg.params ?? {};
       if (p._meta?.isReplay === true) return;
-      if (sessionCommands.receive(threadId, session, p.sessionId, p.update, session.current?.turnId)) return;
+      if (acpCompactionUpdate(p.update)) { if (session.current?.state.promptSent) { session.current.state.usageCompacted = true; if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, session.current.turnId), type: "context.compacted" }); } return; }
+      if (sessionCommands.receive(threadId, session, p.sessionId, p.update, session.current?.turnId)) { if (advertisesCompact(session.commands)) noteManualCompaction(); return; }
       const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.appliedConfig.clear(); session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, updatedModeId), notifiedModeId: updatedModeId }; return; }
       const current = session.current;
       if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {
@@ -260,7 +271,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
       trackSuppressedToolUpdate(current, raw, filtered, u, Boolean(support.trackFilteredTools)); if (!u || (u.sessionUpdate === "agent_message_chunk" && typeof u.content?.text === "string" && current.steering?.swallow(u.content.text))) return;
       const finished = u.status === "completed" || u.status === "failed";
       const toolEnded = (itemId: string | undefined) => {
-        for (const event of acpToolEndEvents(u, itemId, current.endedToolIds, { ids: current.ownScreenToolIds, servers: current.ownScreen }, support.toolMedia && ((update) => support.toolMedia!(update, { env, cwd })))) {
+        for (const event of acpToolEndEvents({ ...u, ...current.toolDetails.merged(u) }, itemId, current.endedToolIds, { ids: current.ownScreenToolIds, servers: current.ownScreen }, support.toolMedia && ((update) => support.toolMedia!(update, { env, cwd })))) {
           trackToolEndShown(current.state);
           emit({ ...base(threadId, current.turnId), ...event });
         }
@@ -307,7 +318,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
           // tool_call_update after it.
           const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId
             : finished ? `acp-tool-unkeyed-${++unkeyedToolSeq}` : nextUnkeyedToolId(current);
-          emit({ ...base(threadId, current.turnId), type: "item.started", itemType: "tool", itemId, ...current.toolItems.start(itemId, u) });
+          emit({ ...base(threadId, current.turnId), type: "item.started", itemType: "tool", itemId, ...current.toolItems.start(itemId, u, cwd) });
           if (isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId); if (finished) toolEnded(itemId);
           break;
         }
@@ -315,7 +326,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
           trackRunningTool(current, u); current.toolDetails.record(u);
           const itemId = (typeof u.toolCallId === "string" && u.toolCallId) ? u.toolCallId : undefined;
           if (itemId && isOwnScreenToolName(u.title, current.ownScreen)) current.ownScreenToolIds.add(itemId);
-          const updated = itemId ? current.toolItems.update(itemId, current.toolDetails.merged(u), current.endedToolIds) : null;
+          const updated = itemId ? current.toolItems.update(itemId, current.toolDetails.merged(u), current.endedToolIds, cwd, u.status) : null;
           if (updated) emit({ ...base(threadId, current.turnId), ...updated });
           if (finished) toolEnded(itemId ?? current.unkeyedToolIds.shift());
           break;
@@ -324,7 +335,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
         case "session_info_update":
         case "plan": {
           const report = readSessionReport(u, p._meta, current.state, session);
-          if (report.compacted) { current.flushAssistantText(); emit({ ...base(threadId, current.turnId), type: "context.compacted" }); }
+          if (report.compacted) { current.flushAssistantText(); if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, current.turnId), type: "context.compacted" }); }
           if (report.context) emit({ ...base(threadId, current.turnId), type: "thread.token-usage.updated", input: 0, output: 0, ...report.context });
           if (!report.step) break;
           current.flushAssistantText();

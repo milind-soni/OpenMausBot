@@ -326,6 +326,9 @@ export interface ProviderAdapter {
     /** The engine compacts its own session as it nears its window and reports it (`context.compacted`), so OpenMausBot
      * leaves that session alone and folds only one its engine left uncompacted. */
     nativeCompaction?: boolean;
+    /** The engine can compact a kept session when asked (for example an advertised `/compact`). Compact now may use
+     * this; automatic folding still runs unless `nativeCompaction` is set. */
+    manualCompaction?: boolean;
     /** sendTurn can register the harness's hook helper with the engine (integrations.hooks). */
     hooks?: boolean;
     /** "confined": sendTurn honours `guestConfined`; absent, a guest turn is refused. */
@@ -374,7 +377,10 @@ export interface ProviderAdapter {
     hold(threadId: ThreadId, until: number | null): boolean;
     compact?(threadId: ThreadId, options: { instructions: string; session?: string; signal?: AbortSignal }): Promise<IdleCompactResult>;
   };
-  /** The engine's own compaction of this thread's native session, in place, asked for by the person. `session` is the
+  /** Keep this thread's idle native process through a scheduled operation; null releases the hold. */
+  holdSession?(threadId: ThreadId, until: number | null): void;
+  /** The engine's own compaction of this thread's native session, in place, asked for by the person or by the idle warm
+   * summary for Codex. `session` is the
    * resume cursor the host holds, `model` the selection the next turn would run on, and `selectionNow` the instance and model read again
    * when the engine is about to be asked. Only a kept engine process that is
    * still on that session takes it: otherwise `ok` is false and nothing was sent to the engine. `usage` is null when the
@@ -397,7 +403,7 @@ export interface ProviderAdapter {
   };
   /** The engine's own count, by category, of what fills this thread's context window. null when the thread has no live
    * engine process to ask or the engine gave no answer; never an estimate. */
-  contextBreakdown?(threadId: ThreadId, options?: { signal?: AbortSignal }): Promise<ContextBreakdown | null>;
+  contextBreakdown?(threadId: ThreadId, options?: { model?: string; signal?: AbortSignal }): Promise<ContextBreakdown | null>;
 }
 
 /** Tokens are the ping's own; `costUsd` is notional on a subscription. `busy`: a turn was running and nothing was sent;

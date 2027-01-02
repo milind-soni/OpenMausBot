@@ -343,6 +343,7 @@ export class Runtime {
     for (const snapshot of [...live].sort((a, b) => b.depth - a.depth)) {
       const n = this.store.get(snapshot.id);
       if (!n || isTerminal(n)) continue;
+      if (this.parkObsoleteResume(n, now)) continue;
       if ((n.status === "queued" || n.status === "resume") && !n.continuation && !this.away(n) && now - Math.max(this.since(n.lastActivityAt), this.heldAway.get(n.id) ?? 0) > this.limits.queueMs) {
         this.cancelTree(n, n.executions > 0 ? "not resumed" : "never started", "failed", "expired");
       } else if (n.status === "needs_input" && n.decide && !requesterDecides(n) && now - n.lastActivityAt > this.limits.decideWaitMs) {
@@ -406,12 +407,7 @@ export class Runtime {
       if (snapshot.status !== "queued" && snapshot.status !== "resume") continue;
       const n = this.store.get(snapshot.id);
       if (!n || (n.status !== "queued" && n.status !== "resume")) continue;
-      if (n.status === "resume" && n.restart !== "rerun" && !this.resumeReason(n)) {
-        n.status = "waiting";
-        this.store.update(n, { kind: "waiting", at: this.clock.now(), detail: "waiting: nothing left to resume for" });
-        this.touch(n);
-        continue;
-      }
+      if (this.parkObsoleteResume(n)) continue;
       const thread = n.assignee.destination.threadId;
       if (n.restart === "rerun" && this.store.hasOtherRootInThreadSince(thread, this.bootAt, n.rootId)) {
         this.cancelTree(n, RERUN_SUPERSEDED, "failed", "interrupted");
@@ -845,6 +841,7 @@ export class Runtime {
     if (n.reportedAt !== undefined) return;
     const now = this.clock.now();
     const parent = n.parentId ? this.store.get(n.parentId) : undefined;
+    if (n.parentId && !n.humanIntervened && this.safe("humanInChild", () => this.runner.humanInChild?.(n, parent)) === true) n.humanIntervened = true;
     if (!ownTurn) {
       this.safe("report", () => this.runner.report(n, parent));
       if (this.lastThrew) { this.reportDue.add(n.id); return; }
@@ -898,7 +895,15 @@ export class Runtime {
     const work = awaited(this.store.children(n.id));
     if (reviewsIndependently(n, work)) return !n.reviewingReports?.length && readyReviews(work).length === 0;
     const news = settledSince(this.store, n);
-    return news.length > 0 && news.every(c => c.status === "completed" && c.statusOnly === true);
+    return news.length > 0 && news.every(c => c.status === "completed" && (c.statusOnly === true || c.humanIntervened === true));
+  }
+
+  private parkObsoleteResume(n: Assignment, now?: number): boolean {
+    if (n.status !== "resume" || n.restart === "rerun" || this.resumeReason(n)) return false;
+    n.status = "waiting";
+    this.store.update(n, { kind: "waiting", at: now ?? this.clock.now(), detail: "waiting: nothing left to resume for" });
+    this.touch(n);
+    return true;
   }
 
   private resumeReason(n: Assignment): "settled" | "review" | "asked" | undefined {

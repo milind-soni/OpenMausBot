@@ -66,6 +66,9 @@ describe("skillSwitchCardCopy", () => {
 
   it("writes the card in the person's language but keeps the answer it sends back", () => {
     addServerLinePacks({ de });
-    expect(skillSwitchCardCopy("disable", "notes", "", "de")).toMatchObject({ title: "Skill „notes“ ausschalten?", option: "Turn off", done: "Skill „notes“ ausgeschaltet" });
+    expect(de["approval.status.skillTurnedOn"]).toBe("Skill aktiviert");
+    expect(de["approval.status.skillTurnedOff"]).toBe("Skill deaktiviert");
+    expect(skillSwitchCardCopy("enable", "notes", "", "de")).toMatchObject({ title: "Skill „notes“ aktivieren?", option: "Turn on", done: "Skill „notes“ aktiviert" });
+    expect(skillSwitchCardCopy("disable", "notes", "", "de")).toMatchObject({ title: "Skill „notes“ deaktivieren?", option: "Turn off", done: "Skill „notes“ deaktiviert" });
   });
 });

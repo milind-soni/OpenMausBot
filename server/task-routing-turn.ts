@@ -1,4 +1,4 @@
-import type { TaskRouteReceipt, TaskRoutingTiers, TaskTierName } from "../shared/model-routing.ts";
+import type { TaskRouteReceipt, TaskRoutingModels, TaskTierName } from "../shared/model-routing.ts";
 import { offeredEffortLevels } from "../shared/wire.ts";
 import { recoveryCapabilityError } from "./automatic-recovery.ts";
 import type { AppConfig } from "./config.ts";
@@ -29,7 +29,7 @@ export async function resolveTaskRoutedTurn(input: {
   imageRoute: boolean;
   fallback: ModelSelection;
   route: RouteResult;
-  tiers?: TaskRoutingTiers;
+  tiers?: TaskRoutingModels;
   engines: (instanceId: string) => ProviderInstance | undefined;
   text: string;
   images: number;

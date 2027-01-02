@@ -26,7 +26,7 @@ import { stripLeakedSystemHarnessMessages } from "../../../shared/system-message
 import { formatQuietLimit, lastSeenPhrase, LIMIT_WORDS, promptIdleTimeoutMs } from "./quiet-status.ts"; import { startAcpQuietWatch } from "./quiet-watch.ts"; import { offeredModels } from "./config-options.ts"; import { modelRefused, roomForReadBeside, startupRefresh } from "./startup-refresh.ts"; import { stderrFailureOf } from "./harness-failure.ts"; import { timed, turnStartClock, type TurnStartClock } from "../../perf/turn-starts.ts";
 import { acpMissingSession, acpVendorMessage, retryTransient, transientEntityNotFoundBackoff } from "./rpc-error.ts"; import { busyOf } from "../../harness/probe-hold.ts"; import { sessionNewRetried } from "./busy-start.ts";
 import { promptTokenUsage } from "./prompt-usage.ts";
-import { deliverAcpImageSteer, turnAnswers, turnSteering } from "./steer.ts"; import { createAcpSessionCommandsTracker } from "./session-commands.ts";
+import { deliverAcpImageSteer, turnAnswers, turnSteering } from "./steer.ts"; import { createAcpCompactSession } from "./compact.ts"; import { createAcpSessionCommandsTracker } from "./session-commands.ts";
 import { pickSessionModel, SessionModelControls } from "./session-model-controls.ts";
 import { readCurrentSessionModeId, readSessionModes, withSessionMode } from "./session-modes.ts";
 import { probeAcpVersion } from "./version-probe.ts"; import { engineHomes } from "../../engine-homes/engine-homes.ts"; import { apiKeyAccount } from "./api-key-account.ts";
@@ -85,7 +85,7 @@ const NEW_SESSION_TIMEOUT = 300_000;
 const LOAD_SESSION_TIMEOUT = 120_000;
 const ACP_STUCK_AFTER_MS = 180_000;
 /** Closing a session for these leaves its process fit for other threads' sessions; any other reason retires it. */
-const HEALTHY_CLOSE = new Set(["idle", "reset", "contract", "stop", "stopAll", "dispose", "approval-unconfirmed"]);
+const HEALTHY_CLOSE = new Set(["idle", "reset", "contract", "stop", "stopAll", "dispose", "approval-unconfirmed", "compact-timeout"]);
 /** ACP agents may compact their history silently; re-send the full prompt after this many bare turns. */
 const ACP_PROMPT_RE_ANCHOR_TURNS = 8;
 
@@ -170,7 +170,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         }
         return stopped;
       };
-      const sessionIdle = sessionIdlePolicy("ACP", process.env, undefined, support.coldStartCost);
+      const sessionIdle = sessionIdlePolicy("ACP", process.env, undefined, support.coldStartCost); let manualCompaction = false;
 
       const backgroundEnds = new Map<string, Promise<void>>(), endBackground = (threadId: string, session: AcpSession) => support.backgroundWork && !backgroundEnds.has(threadId) && session.child.exitCode === null
         && backgroundEnds.set(threadId, support.backgroundWork.end(session, (m, p, t) => session.host.request(null, m, p, t)).then(async (ended) => { if (ended === false) await endUncancelled(threadId, session); }).finally(() => backgroundEnds.delete(threadId)));
@@ -220,7 +220,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
       };
       // A shared process holding closed sessions gives their memory back only by exiting: once none of its sessions has
       // run a turn for a while, it ends and each thread's next turn loads its session in a new one.
-      const hostBusy = (host: AcpHost) => [...host.links].some((link) => sessions.get(link.threadId)?.current);
+      const hostBusy = (host: AcpHost) => [...host.links].some((link) => { const held = sessions.get(link.threadId); return Boolean(held?.current || held?.compacting); });
       const recycleWhenIdle = (host: AcpHost) => {
         if (!host.retired || host.recycle || hostBusy(host)) return;
         host.recycle = setTimeout(() => {
@@ -290,6 +290,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
 
       const { openSession, sharedHost, drainHosts, signIn } = createAcpSessionPool({
         support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle,
+        noteManualCompaction: () => { manualCompaction = true; },
       });
 
       const sendTurn = async (turn: SendTurnInput, retry?: AcpRetryPreparation, freshHost = false) => {
@@ -465,7 +466,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
           asks,
           runningTools: new Set(),
           unkeyedToolIds: [],
-          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(),
+          endedToolIds: new Set(), ownScreenToolIds: new Set(), ownScreen: ownScreenMounts(mcpServers.map((server) => server.name)), toolDetails: new ToolCallDetails(), toolItems: new AcpToolTracker(process.platform === "linux" || process.platform === "darwin"),
           interruptTimer: null, stopQuietWatch: null,
           observer: createAcpTurnObserver(support.turnObserver, { instanceId, env, turn: cliTurn, sessionId: () => session.sessionId, emit: (event) => emit({ ...base(threadId, turnId), ...event }) }),
           flushAssistantText,
@@ -935,7 +936,7 @@ export function createAcpDriver(support: AcpSupport): ProviderDriver<AcpConfig> 
         snapshot,
         adapter: {
           provider: DRIVER_KIND,
-          capabilities: acpCapabilities(support),
+          capabilities: { ...acpCapabilities(support), get manualCompaction() { return manualCompaction; } }, compactSession: createAcpCompactSession({ native: () => support.nativeCompaction === true, sessions, active, armIdle: (threadId) => { armIdle(threadId); const held = sessions.get(threadId); if (held) recycleWhenIdle(held.host); }, stopIdle: (threadId) => { const session = sessions.get(threadId); if (session?.idleTimer) { stopIdleClose(`${instanceId}\0${threadId}`, session.idleTimer); session.idleTimer = null; } if (session?.host.recycle) { clearTimeout(session.host.recycle); session.host.recycle = null; } }, forget: (threadId, sessionId) => deletePromptSplitReceipt(DRIVER_KIND, JSON.stringify([threadId, sessionId])), retire: (threadId) => { const held = sessions.get(threadId); closeSession(threadId, "compact-timeout"); return held?.closeConfirmed; } }),
           sendTurn,
           interruptTurn: async (threadId, turnId) => { const owner = active.get(threadId); if (turnId === undefined || owner?.turnId === turnId) owner?.interrupt(); },
           ...(support.steer ? { steer: (threadId: string, text: string, images?: readonly TurnImageInput[]) =>

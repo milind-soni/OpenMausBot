@@ -10,7 +10,6 @@ export interface ComposerLook {
   theme: Theme;
   /** Rows of text at most. */
   most: number;
-  placeholder: string;
   /** No room for edges. */
   tight: boolean;
   /** The words after a / that do something here. */
@@ -34,8 +33,8 @@ function marked(text: string, { commands, names }: ComposerLook): Array<{ from: 
 }
 
 /** Where the person types: as many rows as the draft takes, up to a limit, with the cursor always among them. */
-export function composerLines(draft: Draft, look: ComposerLook): { lines: Line[]; cursor: { row: number; column: number } } {
-  const { columns, theme, most, placeholder, tight } = look;
+export function layoutComposer(draft: Draft, look: ComposerLook): { height: number; lines(placeholder: string): Line[]; cursor: { row: number; column: number } } {
+  const { columns, theme, most, tight } = look;
   const { editor } = draft;
   const bare = tight && theme.raised.bg === undefined;
   const inside = bare ? columns - 3 : columns - 4;
@@ -55,9 +54,13 @@ export function composerLines(draft: Draft, look: ComposerLook): { lines: Line[]
     }
     return line;
   });
-  const lines = editor.text ? drawn : [[span(placeholder, theme.muted)]];
-  const at = { row: row - draft.top, column: Math.min(column, inside - 1) };
-  if (bare) return { lines: lines.map((line, index): Line => [span(index === 0 ? " › " : "   ", theme.accent), ...fit(line, inside)]), cursor: { row: at.row, column: at.column + 3 } };
-  const boxed = panel(lines, columns, theme);
-  return tight ? { lines: boxed.slice(1, -1), cursor: { row: at.row, column: at.column + 2 } } : { lines: boxed, cursor: { row: at.row + 1, column: at.column + 2 } };
+  const edge = tight ? 0 : 1;
+  const cursor = { row: row - draft.top + edge, column: Math.min(column, inside - 1) + (bare ? 3 : 2) };
+  const lines = (placeholder: string): Line[] => {
+    const content = editor.text ? drawn : [[span(placeholder, theme.muted)]];
+    if (bare) return content.map((line, index): Line => [span(index === 0 ? " › " : "   ", theme.accent), ...fit(line, inside)]);
+    const boxed = panel(content, columns, theme);
+    return tight ? boxed.slice(1, -1) : boxed;
+  };
+  return { height: drawn.length + 2 * edge, lines, cursor };
 }

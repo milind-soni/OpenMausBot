@@ -38,9 +38,11 @@ export interface WarmSummaryTarget {
  * turn that begins meanwhile waits for it. `ahead`: an ordinary turn could reach that point, so the summary starts after
  * the pause of a quick reply, and a turn that begins meanwhile is not held up by it. */
 export interface WarmSummaryPlan {
-  way: "native" | "harness";
+  way: "native" | "harness" | "codex-idle";
   soon: boolean;
   ahead?: boolean;
+  /** The summary runs on the conversation's kept engine process: keep it alive until the summary is done. */
+  keepSession?: boolean;
 }
 
 export type WarmSummaryOutcome = { ok: true } | { ok: false; reason: string; retry?: boolean; /** Nothing was wrong: there was nothing to summarize yet. Noted as skipped, not failed. */ nothingToDo?: boolean };
@@ -60,6 +62,8 @@ export interface WarmSummaryDeps {
   run(target: WarmSummaryTarget, plan: WarmSummaryPlan, control: { signal: AbortSignal; awaited(): boolean; stale(): { reason: string; retry: boolean } | null }): Promise<WarmSummaryOutcome>;
   /** A turn began waiting for the summary being written. */
   waiting?(target: WarmSummaryTarget): void;
+  /** Keep a native process available for an idle compaction, or release it when that work ends. */
+  holdSession?(target: WarmSummaryTarget, until: number | null): void;
   log?(line: string): void;
 }
 
@@ -112,6 +116,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
     p.timer = null;
     p.dueAt = null;
     if (pending.get(p.target.threadId) === p) pending.delete(p.target.threadId);
+    if (p.plan.keepSession) deps.holdSession?.(p.target, null);
     if (outcome) note(p.target.threadId, outcome);
   };
 
@@ -119,6 +124,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
     p.timer?.cancel();
     p.dueAt = deps.now() + ms;
     p.timer = deps.after(ms, () => { void fire(p); });
+    if (p.plan.keepSession) deps.holdSession?.(p.target, p.dueAt + WARM_SUMMARY_TURN_WAIT_MS * 2);
   };
 
   const fire = async (p: Pending): Promise<void> => {
@@ -199,6 +205,17 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
         deps.log?.(`warm summary ${threadId}: a turn that does not need it starts now`);
         overtake(p);
         run.controller.abort();
+        if (p.plan.way === "codex-idle") {
+          // An in-place compaction holds the thread in the driver until its interrupt and process discard settle.
+          const deadline = deps.now() + WARM_SUMMARY_TURN_WAIT_MS;
+          let settled = false;
+          void run.done.then(() => { settled = true; });
+          while (!settled && stillWanted() && deps.now() < deadline) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([run.done, new Promise<void>((resolve) => { timer = setTimeout(resolve, 250); })]);;
+            clearTimeout(timer);
+          }
+        }
         return "abandoned";
       }
       deps.log?.(`warm summary ${threadId}: a turn waits for it`);
@@ -247,6 +264,7 @@ export function createWarmSummary(deps: WarmSummaryDeps) {
       for (const p of pending.values()) {
         p.timer?.cancel();
         p.run?.controller.abort();
+        if (p.plan.keepSession) deps.holdSession?.(p.target, null);
       }
       pending.clear();
     },

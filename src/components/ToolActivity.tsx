@@ -13,6 +13,7 @@ import type { MessageAttachmentContext } from "./AttachmentPreview";
 import { PlaceIcon } from "./PlaceIcon";
 import { WorkingDots } from "./WorkingIndicator";
 import { SubagentList, SubagentMark } from "./SubagentActivity";
+import { ToolDiffView } from "./ToolDiffView";
 import type { SubagentRecord } from "../../shared/subagents";
 
 /** Which stored message a step is: a clipped step (its output cut short in conversation pages) loads the rest from it. */
@@ -49,6 +50,7 @@ export function ToolActivity({ tool, place = null, live = false, source, subagen
           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.tool")}</div>
           <p dir="ltr" className="break-words font-mono text-xs text-ink" data-testid="tool-name">{tool.name}</p>
         </div>}
+        {tool.diff && <ToolDiffView diff={tool.diff} />}
         <div>
           <div className="mb-1 text-[11px] font-medium">{t("toolDetail.input")}</div>
           <pre dir="ltr" className="max-h-52 overflow-auto rounded-lg bg-inset p-2.5 font-mono text-xs whitespace-pre-wrap break-words text-ink">{tool.input ?? (tool.summary ? summary : notice ? label : tool.name)}</pre>

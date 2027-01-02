@@ -125,6 +125,16 @@ describe("Grok Build updates as ACP", () => {
     expect(promptUsage(undefined)).toBeUndefined();
   });
 
+  it("forwards a finished summary as a compaction", () => {
+    expect(interactionUpdates({ type: "summary-started" })).toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: "running" } } }]);
+    expect(interactionUpdates({ type: "summary-completed" })).toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: "completed" } } }]);
+    expect(interactionUpdates({ type: "summary-completed", failed: true })).toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: "error" } } }]);
+    expect(streamMessageUpdates({ type: "summary", agent_id: "a", run_id: "r", status: "completed" }))
+      .toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: "completed" } } }]);
+    expect(streamMessageUpdates({ type: "summary", agent_id: "a", run_id: "r", status: "error" }))
+      .toEqual([{ sessionUpdate: "session_info_update", _meta: { grokBuild: { summary: "error" } } }]);
+  });
+
   it("reads a queued run's stream the same way", () => {
     expect(streamMessageUpdates({ type: "assistant", agent_id: "a", run_id: "r", message: { role: "assistant", content: [{ type: "text", text: "Hi" }] } }))
       .toEqual([{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } }]);

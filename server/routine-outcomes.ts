@@ -1,4 +1,24 @@
+import type { RoutineManagerOptions, RoutineRun } from "./routines.ts";
+
 type Outcome = { id: string; routineId: string; status: string; error?: string | null; createdAt: number; finishedAt?: number | null };
+
+export function unresolvedResult(status?: string): boolean {
+  return status === "pending" || status === "partial" || status === "unknown" || status === "needs_input";
+}
+
+export function failFinalResult(run: RoutineRun, options: RoutineManagerOptions, fail: (run: RoutineRun, text: string) => void, failedTurn = false) {
+  if (!run.threadId) return false;
+  const refusal = failedTurn ? undefined : options.refusedHandoff?.(run.threadId);
+  const problem = refusal ?? options.checkResult?.(failedTurn ? { ...run } : run, run.resultTurnId);
+  if (!problem) return false;
+  const said = typeof problem === "string" ? { text: problem } : problem;
+  if (failedTurn && !unresolvedResult(said.status)) return false;
+  if (said.status) run.businessResult = said.status;
+  if (said.lendingRefused) run.lendingRefused = true;
+  run.partial = (said.partial !== false && Boolean(run.output)) || undefined;
+  fail(run, said.text);
+  return true;
+}
 
 /** A routine's finished runs (failed or completed), newest first. */
 export function outcomesNewestFirst<T extends Outcome>(runs: readonly T[], routineId: string, exceptRunId?: string): T[] {

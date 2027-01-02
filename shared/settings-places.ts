@@ -63,6 +63,7 @@ export const SETTINGS_PLACES = [
   {"id":"external-memory","path":"Settings → Features → External memory","words":["hindsight","memory","long-term memory","remember","recall","memory provider","partner"]},
   {"id":"backup-model","path":"Settings → AI → Backup model → Automatic recovery","words":["backup model","fallback","recovery"],"advanced":true},
   {"id":"continue-after-limit","path":"Settings → AI → When a usage limit is reached → Continue by itself when the limit resets","words":["usage limit","limit reset","continue","resume","quota"],"advanced":true},
+  {"id":"task-routing-defaults","path":"Settings → AI → Routing and extraction → Auto routing defaults","words":["task routing","auto routing","free model","daily model","advanced model","routing defaults"],"advanced":true},
   {"id":"routing","path":"Settings → AI → Routing and extraction","words":["decision and extraction","decision","extraction","routing","who answers","jev","typesafe","cloudflare","workers ai"],"advanced":true},
   {"id":"meeting-decisions","path":"Settings → AI → Routing and extraction → Who answers in meetings","words":["meeting","voice meeting","jev"],"advanced":true},
   {"id":"images","path":"Settings → AI → Images","words":["image generation","images","generate","picture"],"advanced":true},

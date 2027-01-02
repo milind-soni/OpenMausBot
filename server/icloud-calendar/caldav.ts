@@ -16,10 +16,12 @@ export type CalDavErrorCode = "signin" | "unreachable" | "server" | "unavailable
 
 export class CalDavError extends Error {
   readonly code: CalDavErrorCode;
+  readonly status?: number;
 
-  constructor(code: CalDavErrorCode, message: string) {
+  constructor(code: CalDavErrorCode, message: string, status?: number) {
     super(message);
     this.code = code;
+    this.status = status;
   }
 }
 
@@ -109,7 +111,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
 
   async function call(url: URL, method: string, depth: "0" | "1", body: string, signal: AbortSignal | undefined): Promise<{ href: string; props: XmlNode }[]> {
     const answer = await exchange(url, method, { depth, "content-type": 'application/xml; charset="utf-8"' }, body, signal);
-    if (answer.status !== 207) throw new CalDavError("server", `The iCloud calendar server answered ${answer.status} to ${method}.`);
+    if (answer.status !== 207) throw new CalDavError("server", `The iCloud calendar server answered ${answer.status} to ${method}.`, answer.status);
     return multistatus(answer.body);
   }
 
@@ -134,18 +136,36 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
     if (answer.status < 200 || answer.status > 299) throw new CalDavError("server", `The iCloud calendar server answered ${answer.status} to PUT.`);
   }
 
+  function eventUrl(calendar: URL, uid: string): URL {
+    return new URL(`${calendar.pathname.replace(/\/?$/u, "/")}${uid}.ics`, calendar);
+  }
+
   /** The stored calendar object of event `uid`: where it is, its version and its text. */
   async function findEvent(calendar: URL, uid: string, signal: AbortSignal | undefined): Promise<{ url: URL; etag: string; text: string }> {
     const query = `<?xml version="1.0" encoding="utf-8"?><c:calendar-query ${DAV}><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:prop-filter name="UID"><c:text-match collation="i;octet">${encodeXml(uid)}</c:text-match></c:prop-filter></c:comp-filter></c:comp-filter></c:filter></c:calendar-query>`;
+    let fallback: { resource: URL; error: CalDavError } | undefined;
+    let results;
+    try {
+      results = await call(calendar, "REPORT", "1", query, signal);
+    } catch (error) {
+      if (!(error instanceof CalDavError) || error.status !== 412 || !/^[a-zA-Z0-9_@.-]+$/u.test(uid)) throw error;
+      const resource = eventUrl(calendar, uid);
+      fallback = { resource, error };
+      const read = `<?xml version="1.0" encoding="utf-8"?><c:calendar-multiget ${DAV}><d:prop><d:getetag/><c:calendar-data/></d:prop><d:href>${encodeXml(resource.pathname)}</d:href></c:calendar-multiget>`;
+      results = await call(calendar, "REPORT", "0", read, signal);
+    }
     // text-match also matches a uid that only contains this one, so each answer is checked.
-    for (const { href, props } of await call(calendar, "REPORT", "1", query, signal)) {
+    for (const { href, props } of results) {
       const text = childNamed(props, "calendar-data")?.text ?? "";
       const url = new URL(href, calendar);
+      if (fallback && url.href !== fallback.resource.href) continue;
       if (!within(url, calendar) || !parseEvents(text).some((event) => event.uid === uid)) continue;
       const etag = textIn(props, "getetag");
+      if (fallback && (!etag || !/^"[^"]*"$/u.test(etag))) throw fallback.error;
       if (!etag) throw new CalDavError("server", "The iCloud calendar server didn't give the event's version, so it wasn't changed.");
       return { url, etag, text };
     }
+    if (fallback) throw fallback.error;
     throw new CalDavError("changed", `There is no event with uid ${uid} in this calendar any more. List the events again.`);
   }
 
@@ -193,7 +213,7 @@ export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
     const calendar = calendarUrl(home, calendarId);
     const uid = randomUUID().toUpperCase();
     const text = writeEvent(uid, event, now);
-    await put(new URL(`${calendar.pathname.replace(/\/?$/u, "/")}${uid}.ics`, calendar), text, { "if-none-match": "*" }, signal);
+    await put(eventUrl(calendar, uid), text, { "if-none-match": "*" }, signal);
     return parseEvents(text)[0]!;
   }
 

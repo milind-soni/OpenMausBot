@@ -28,14 +28,12 @@ export type AcceptedSendMatch =
   | { kind: "match"; message: Message }
   | { kind: "conflict" };
 
-export function acceptedSendMatch(
-  messages: Message[],
-  sendId: string,
+export function matchAcceptedSend(
+  message: Message | undefined,
   text: string,
   replyToId?: string,
   channelMode?: "chat" | "goal",
 ): AcceptedSendMatch {
-  const message = messages.find((candidate) => candidate.sendId === sendId);
   if (!message) return { kind: "none" };
   if (
     message.role !== "user" ||
@@ -47,6 +45,32 @@ export function acceptedSendMatch(
     return { kind: "conflict" };
   }
   return { kind: "match", message };
+}
+
+export function acceptedSendMatch(
+  messages: Message[],
+  sendId: string,
+  text: string,
+  replyToId?: string,
+  channelMode?: "chat" | "goal",
+): AcceptedSendMatch {
+  return matchAcceptedSend(messages.find((candidate) => candidate.sendId === sendId), text, replyToId, channelMode);
+}
+
+/** Compares edit parents, normalizing legacy rows without stored `parentId` via `messagesFor` only when needed. */
+export function sameEditParent(
+  store: { messagesFor(threadId: string): Message[] },
+  threadId: string,
+  source: Message,
+  accepted: Message,
+): boolean {
+  if (source.parentId !== undefined && accepted.parentId !== undefined) {
+    return (accepted.parentId ?? null) === (source.parentId ?? null);
+  }
+  const normalized = store.messagesFor(threadId);
+  const normSource = normalized.find((msg) => msg.id === source.id) ?? source;
+  const normAccepted = normalized.find((msg) => msg.id === accepted.id) ?? accepted;
+  return (normAccepted.parentId ?? null) === (normSource.parentId ?? null);
 }
 
 /** The sequencer key of a send to one bot's thread (acceptDirectSend). */
