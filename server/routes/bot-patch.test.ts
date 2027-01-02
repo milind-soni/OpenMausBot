@@ -805,6 +805,18 @@ describe("PATCH /api/bots/:id mainThreadChoice", () => {
     expect(ownerPhone.status).toBe(200);
     expect(store.bot(bot.id)?.mainThreadChoice).toBe(bot.threadId);
   });
+
+  it("clears projectId when promoting a foldered thread to mainThreadChoice", async () => {
+    const { store, bot, patch } = fixture();
+    const folder = store.createProject(bot.id, "Clients")!;
+    const chosen = store.createTask(bot.id, "Client Thread", false, folder.id)!;
+    expect(store.taskByThread(bot.id, chosen.threadId)?.projectId).toBe(folder.id);
+
+    const res = await patch(bot.id, { mainThreadChoice: chosen.threadId });
+    expect(res.status).toBe(200);
+    expect(store.bot(bot.id)?.mainThreadChoice).toBe(chosen.threadId);
+    expect(store.taskByThread(bot.id, chosen.threadId)?.projectId).toBeUndefined();
+  });
 });
 
 describe("PATCH /api/bots/:id unread", () => {
