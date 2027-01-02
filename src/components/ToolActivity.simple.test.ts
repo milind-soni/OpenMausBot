@@ -81,6 +81,20 @@ describe("ToolActivity in Advanced mode", () => {
     expect(html).toContain("mcp__probe_fixture__probe_lookup — Fixture alpha lookup · Completed · Tool details");
     expect(html).toContain('title="Fixture alpha lookup"');
     expect(html).not.toContain("Run a command");
+
+    const both = render({ name: "custom_lookup", summary: "lookup alpha", displaySummary: "Find alpha", ok: true });
+    expect(both).toContain("custom_lookup — Find alpha · Completed · Tool details");
+    expect(both).toContain('title="Find alpha"');
+    expect(both).not.toContain('title="lookup alpha"');
+
+    const fallback = render({ name: "custom_lookup", summary: "lookup alpha", ok: true });
+    expect(fallback).toContain("custom_lookup · Completed · Tool details");
+    expect(fallback).toContain('title="lookup alpha"');
+
+    const shell = render({ name: "Bash", summary: "pnpm test", displaySummary: "Run tests", ok: true });
+    expect(shell).toContain("Bash · Completed · Tool details");
+    expect(shell).toContain('title="pnpm test"');
+    expect(shell).not.toContain('title="Run tests"');
   });
 });
 

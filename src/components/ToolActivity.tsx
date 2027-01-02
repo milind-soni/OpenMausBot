@@ -15,6 +15,7 @@ import { WorkingDots } from "./WorkingIndicator";
 import { SubagentList, SubagentMark } from "./SubagentActivity";
 import { ToolDiffView } from "./ToolDiffView";
 import type { SubagentRecord } from "../../shared/subagents";
+import { isShellCommandCall } from "../../shared/tool-name";
 
 /** Which stored message a step is: a clipped step (its output cut short in conversation pages) loads the rest from it. */
 export function ToolActivity({ tool, place = null, live = false, source, subagents = [] }: { tool: NonNullable<Message["tool"]>; place?: Place | null; live?: boolean; source?: MessageAttachmentContext; subagents?: readonly SubagentRecord[] }) {
@@ -28,11 +29,14 @@ export function ToolActivity({ tool, place = null, live = false, source, subagen
   const displaySummary = tool.displaySummary?.trim() ?? "";
   const problem = failed ? tool.problem : undefined;
   const label = problem ?? (advanced && !notice ? tool.label ?? tool.name : toolStepLabel(tool));
-  const inlineSummary = summary && summary !== tool.name && !nameIsCommand(tool.name)
-    ? { text: summary, mono: true }
-    : !summary && displaySummary && displaySummary !== label && displaySummary !== tool.name
+  const isCommand = isShellCommandCall(tool.name, summary);
+  const inlineSummary = isCommand
+    ? (summary !== tool.name && !nameIsCommand(tool.name) ? { text: summary, mono: true } : null)
+    : displaySummary && displaySummary !== label && displaySummary !== tool.name
       ? { text: displaySummary, mono: false }
-      : null;
+      : summary && summary !== tool.name && !nameIsCommand(tool.name)
+        ? { text: summary, mono: true }
+        : null;
   const status = tool.ok === undefined ? (live ? t("toolDetail.running") : t("toolDetail.unverified")) : failed ? t("toolDetail.failed") : t("toolDetail.completed");
   const accessibleName = advanced && inlineSummary && !inlineSummary.mono ? `${label} — ${inlineSummary.text}` : label;
   return (

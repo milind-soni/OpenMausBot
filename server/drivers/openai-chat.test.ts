@@ -1519,7 +1519,7 @@ describe("createOpenAIChatRuntime output-limit continuation", () => {
         { name: "write_note", description: "Write note", inputSchema: schema, annotations: { readOnlyHint: false } },
       ],
     });
-    const straddling = JSON.stringify({ toolSummary: `${"x".repeat(190)} ${turnSecret} tail` });
+    const straddling = JSON.stringify({ toolSummary: `${"x".repeat(188)} ${turnSecret} tail` });
     const inline = JSON.stringify({ toolSummary: `Inspect ${turnSecret} record` });
     let requests = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: unknown) => {
@@ -1555,10 +1555,14 @@ describe("createOpenAIChatRuntime output-limit continuation", () => {
       await remote.close();
     }
     const started = events.filter((event): event is Extract<RuntimeEvent, { type: "item.started" }> => event.type === "item.started");
-    expect(started.map((event) => event.itemId)).toEqual(["call_p1", "call_p2", "call_s1"]);
+    const expectedStraddling = `${"x".repeat(188)} [redacted]`;
+    expect(started.map((event) => ({ itemId: event.itemId, displaySummary: event.displaySummary }))).toEqual([
+      { itemId: "call_p1", displaySummary: expectedStraddling },
+      { itemId: "call_p2", displaySummary: "Inspect [redacted] record" },
+      { itemId: "call_s1", displaySummary: expectedStraddling },
+    ]);
     for (const event of started) {
-      expect(event.displaySummary).toBeTruthy();
-      expect(event.displaySummary).not.toContain("customturnsecret");
+      expect(event.displaySummary).not.toContain("custom");
       expect(event.displaySummary!.length).toBeLessThanOrEqual(200);
     }
   }, 30_000);
