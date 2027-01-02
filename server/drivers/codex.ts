@@ -3,7 +3,7 @@ export { managedCodexArgs, endpointCodexArgs } from "./codex-endpoint-config.ts"
 import { codexActionFailure } from "./codex-action-notice.ts";
 import { codexContextReading } from "./codex-usage.ts";
 import { CODEX_PLAN_TOOL_ARGS, codexToolSurfaceArgs } from "./codex-tool-surface.ts";
-import { codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
+import { CODEX_FOLLOWUP_ARGS, codexShellDisabled, codexTurnConfigArgs } from "./codex-guest.ts"; import { shellOff } from "./shell-off.ts"; import { withTrailingTurnClock } from "../turn-clock.ts";
 import { TEAM_TOOLS_FAILED, customAmong, teamToolsFailed } from "./team-tools.ts";
 import { enabledMcpMounts, mcpStartupError, mcpStartupWaitMs } from "./codex-mcp-startup.ts";
 import { boxProxyEnvNames, codexInSeccompBox, type McpApprovalMode, type McpConfigTarget, mountedAsGiven, type MountedCommand, mountMcpServer } from "./codex-mcp-mount.ts"; import { withSkillBox } from "./skill-reads.ts";
@@ -65,7 +65,7 @@ import { parseProtocolAskQuestions, questionChoices } from "../../shared/ask-que
 import { codexQuestionReply, openAsyncQuestion, type CodexAsk } from "./codex-questions.ts"; import { planChanges } from "./plan-checklist.ts";
 import { codexReleaseUpdate, codexUpdateCommand } from "./codex-update.ts";
 export { codexUpdateCommand };
-import { customApprovalParams, namedApprovalParams, permissionProfileUnsupported, withResolvedSandbox, type CodexApprovalParams } from "./codex-approval-config.ts"; import { CodexConnection, codexConfigDigest, codexContractDiff, codexIdentityInputs, codexOwnLoginNow, codexSpawnContract, codexWarmSessions, type CodexIdentityInputs } from "./codex-warm.ts"; import { codexCompactAdapter } from "./codex-compact.ts"; import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts"; import { COMPUTER_PROXY_TIMEOUT_MS } from "../harness-budget.ts";
+import { customApprovalParams, followupApprovalParams, namedApprovalParams, permissionProfileUnsupported, withResolvedSandbox, type CodexApprovalParams } from "./codex-approval-config.ts"; import { CodexConnection, codexConfigDigest, codexContractDiff, codexIdentityInputs, codexOwnLoginNow, codexSpawnContract, codexWarmSessions, type CodexIdentityInputs } from "./codex-warm.ts"; import { codexCompactAdapter } from "./codex-compact.ts"; import { AGENTS_TOOL_TIMEOUT_SECONDS } from "./agents-tool-limit.ts"; import { COMPUTER_PROXY_TIMEOUT_MS } from "../harness-budget.ts";
 import { canUseMcpServer } from "../../shared/tool-scope.ts";
 import { assertToolScopeSupported } from "../../shared/tool-scope-support.ts";
 import { appMountFor, connectsItself, gateServer, mcpStdioServer } from "../mcp-gate-config.ts"; import { withoutStartProgram } from "../mcp-inline-start.ts"; import { SERVER_ENV_PREFIX } from "../mcp-server-env.ts"; import { OWN_APPS_SERVER } from "../../shared/own-apps.ts";
@@ -372,8 +372,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       const stopSignal = new AbortController();
       const { threadId } = turn;
       const approvalMode: ApprovalMode = turn.approvalMode ?? (config.fullAuto ? "full" : "ask");
-      turn = perTurnCustomMcp(turn);
-      let autoAcceptPermissions = approvalMode === "full";
+      turn = perTurnCustomMcp(turn.readOnlyFollowup ? { ...turn, integrations: undefined } : turn);
+      let autoAcceptPermissions = !turn.readOnlyFollowup && approvalMode === "full";
       const chatgptTurn = ownLogin &&
         decodeCodexSelection(turn.model || models.default).modelProvider === OFFICIAL_CODEX_PROVIDER;
       const route: CodexRoute = plan ? "plan" : chatgptTurn ? "own" : "other";
@@ -413,9 +413,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           // Native shell snapshots can restore variables the shell policy removed.
           ...(turn.toolScope === undefined && !authBridge ? [] : ["-c", "features.shell_snapshot=false"]),
           // A guest-driven turn: no shell, no file reads (-c wins over config files).
-          ...turnConfigArgs];
+          ...turnConfigArgs, ...(turn.readOnlyFollowup ? CODEX_FOLLOWUP_ARGS : [])];
         const codexConfig = codexConfigMcp(env), declaredInCodexConfig = codexConfig.names;
-        if (turn.toolScope !== undefined) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
+        if (turn.toolScope !== undefined || turn.readOnlyFollowup) appServerArgs.push(...codexMcpDisableArgs(declaredInCodexConfig));
         const baseEnv = new Map(Object.entries(env).filter(([, value]) => value !== undefined));
         const mountedNames = new Set<string>();
         const selectedMcp = new Map<string, MountedCommand | null>();
@@ -504,10 +504,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             ...server, default_tools_approval_mode: selectedApprovals.get(name) ?? "prompt",
           }]),
         ) } };
-
+        if (turn.readOnlyFollowup) await warm.close(threadId, "read-only continuation");
         const commandCwd = permissionLaunchCwd(turn.cwd ?? homedir());
         // A plan login reaches its process through this turn's token or bridge, which end with the turn.
-        const contract = plan ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
+        const contract = plan || turn.readOnlyFollowup ? null : codexSpawnContract({ cli: config.cli, args: appServerArgs, env, cwd: turn.cwd ?? homedir(), box: customBox,
           login: await codexOwnLoginNow(config.cli, ownLogin, env), thread: { model: turn.model ?? null, approvalMode, ...threadConfig } });
         const reused = contract && attempt === 0 ? warm.take(threadId, contract, typeof turn.resumeCursor === "string" ? turn.resumeCursor : null) : null;
         const releaseSlot = reused ? () => {} : tryCodexLaunchSlot() ?? await waitForLaunchSlot();
@@ -755,11 +755,11 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               ? { permissions: allow ? grantedPermissions(params.permissions) : {}, scope: "turn" }
               : { decision: allow ? (legacy ? "approved" : "accept") : legacy ? "denied" : "decline" };
         const shell = method === "execCommandApproval" || method === "item/commandExecution/requestApproval" ? params.command : undefined;
-        if (isPermission && mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell })) {
+        if (isPermission && (turn.readOnlyFollowup || mayAnswerAlone({ approvalMode: autoAcceptPermissions ? "full" : undefined, command: shell }))) {
           return send({
             jsonrpc: "2.0",
             id: msg.id,
-            result: permissionResult(true),
+            result: permissionResult(!turn.readOnlyFollowup),
           });
         }
         const requestId = newId();
@@ -1196,12 +1196,12 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (reused && reused.carried.legacySkills !== legacySkills) return relaunch("", "Codex skills changed", "rpc_error", true);
         const promptSplit = stableInstructions !== null;
         // Omitting these on a resumed thread would keep the previous named mode.
-        let approvalParams: CodexApprovalParams = approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
+        let approvalParams: CodexApprovalParams = turn.readOnlyFollowup ? followupApprovalParams(effectiveConfig, codexInSeccompBox())
+          : approvalMode === "custom" ? customApprovalParams(effectiveConfig) : namedApprovalParams(approvalMode, codexInSeccompBox());
         const instructionsFor = (params: CodexApprovalParams) => codexDeveloperInstructions(effectiveConfig, stableInstructions ?? turn.system ?? "", shellOff(turn) ? "" : codexSandboxNote(params));
         // Validate effectiveConfig upfront so invalid native rules fail before thread creation/reuse.
         instructionsFor(approvalParams);
-        // `never` means no escalation requests. Only Full may synthesize approvals.
-        autoAcceptPermissions = approvalMode === "full";
+        autoAcceptPermissions = !turn.readOnlyFollowup && approvalMode === "full";
         const selection = codexThreadSelection({ routedProvider: routed ? routedProvider : undefined, plan }, turn.model);
         const cursor = !droppedSession && typeof turn.resumeCursor === "string" ? turn.resumeCursor : null;
         let startedModel: string | null = null; const coldEphemeral = !reused && cursor !== null && turn.ephemeral === true && Boolean(turn.recoveryText?.trim());

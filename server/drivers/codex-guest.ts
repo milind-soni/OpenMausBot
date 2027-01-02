@@ -87,6 +87,8 @@ export function codexDisabledNativeSkillArgs(
 /** Codex's own `image_gen` tool (feature `image_generation`, stable and on by default in codex-cli 0.146.0 and 0.167.0). */
 export const CODEX_IMAGE_TOOL_OFF = ["-c", "features.image_generation=false"] as const;
 
+export const CODEX_FOLLOWUP_ARGS = ["-c", 'web_search="disabled"', "-c", "features.view_image=false", ...CODEX_IMAGE_TOOL_OFF];
+
 /** Guest or link confinement, the engine's own picture tool and per-bot native skill disables for one Codex turn. */
 export function codexTurnConfigArgs(
   turn: Pick<SendTurnInput, "guestConfined" | "linkLimited" | "botId" | "noEngineImages" | "codexUserSkills">,
