@@ -88,7 +88,11 @@ export function resumeProgress(text: string, requestId: string, root: string | u
   const start = recent.findLastIndex(m => m.role === "user" || m.compaction?.fresh === true);
   const request = recent[start];
   if (!request?.text || request.kind !== "text" || workOrigin(request).kind !== "user" || request.origin !== "client" || request.fromApp || request.via || request.automation) return "";
-  const progress = recent.slice(start + 1);
+  return requestProgress(request, root, recent.slice(start + 1), turnText);
+}
+
+export function requestProgress(request: Message, root: string | undefined, progress: readonly Message[], turnText = ""): string {
+  if (!request.text) return "";
   const steps = progress.flatMap(({ tool }) => tool && !tool.setup && /^[\w.-]{1,64}$/.test(tool.name)
     ? [tool.name + (tool.ok === undefined ? " unconfirmed" : tool.ok ? " succeeded" : " failed")] : []).slice(-8);
   const previous = progress.findLast(m => m.checkedFile)?.checkedFile;

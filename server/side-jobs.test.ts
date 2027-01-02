@@ -103,6 +103,20 @@ function setup(options: { helper?: { instanceId: string; model?: string } | null
 }
 
 describe("who a job is booked to", () => {
+  it("checks replies on the thread's Codex model within the bot's own budget", async () => {
+    const { state, jobs, codex, claude } = setup();
+    const threadId = "original", model = "selected";
+    const check = jobs.text("reply-check", "claude", { threadId, modelSelection: { instanceId: "codex", model } })!;
+    await check.generateText("Check the result");
+    expect(codex.calls[0].options).toMatchObject({ threadId, model, requireModel: true, effort: "low" });
+    expect(state.booked[0].row).toMatchObject({ threadId, botId: "claude" });
+    state.cappedBots.add("claude");
+    await expect(check.generateText("More")).rejects.toThrow("usage cap");
+    expect(codex.calls).toHaveLength(1);
+    expect(jobs.text("reply-check", "claude", { threadId })).toBeNull();
+    expect(claude.calls).toHaveLength(0);
+  });
+
   it("names the person it is done for, on the bot's own engine and on a helper's, and nobody when none is given", async () => {
     const { state, jobs } = setup();
     state.helper = { instanceId: "openrouter" };

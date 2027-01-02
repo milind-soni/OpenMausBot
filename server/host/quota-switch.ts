@@ -13,7 +13,7 @@ import { resolveYourComputerAsk } from "../your-computer-consent.ts";
 
 export type DirectRequestOwner = QuotaRequest & {
   generation: string; reportAnchor?: ReportAnchor; generations: Set<string>; autoEffort?: ModelSelection;
-  automation?: RoutineRunTrigger; automationRunId?: string;
+  automation?: RoutineRunTrigger; automationRunId?: string; readOnlyFollowup?: true;
   personLine?: true; kind?: TurnKind; jsonOnly?: boolean; taskCheck?: TaskCheck;
   gmailDrafts?: Set<string>; checkBack?: { id: string; ownerLine: string };
 };
