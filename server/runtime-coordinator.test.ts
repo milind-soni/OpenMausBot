@@ -95,10 +95,11 @@ const begun = (w: World, source: RoomAddress, generation: string, sourceText = "
 };
 
 const send = (w: World, source: RoomAddress, generation: string, parentId: string | undefined, target: RoomAddress, text: string,
-  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string; thread?: "new" } = {}) => {
+  opts: { rework?: boolean; batchKey?: string; fanOut?: string; sourceText?: string; thread?: "new"; otherChoice?: (threadId: string) => boolean } = {}) => {
   if (!parentId) begun(w, source, generation, opts.sourceText);
   return w.coordinator.enqueue(source, generation, parentId, target, text, { rework: opts.rework ?? false,
-    requestBatchKey: opts.batchKey, ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.fanOut ? { fanOut: opts.fanOut } : {}) });
+    requestBatchKey: opts.batchKey, ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.fanOut ? { fanOut: opts.fanOut } : {}),
+    ...(opts.otherChoice ? { otherChoice: opts.otherChoice } : {}) });
 };
 
 const ended = (w: World, generation: string, ok = true) =>
@@ -610,6 +611,60 @@ describe("RuntimeCoordinator: refusals in the legacy words", () => {
     expect(rework.duplicate).toBe(false);
     expect(rework.node.id).not.toBe(first.node.id);
   });
+
+  it("treats a repeat direct thread \"new\" send with no choice as a duplicate, even with a fresh thread id", () => {
+    const w = world();
+    const first = send(w, chief, "gen-1", undefined, { botId: "builder", threadId: "builder-new-1" }, "Build it", { thread: "new" });
+    const repeat = send(w, chief, "gen-1", undefined, { botId: "builder", threadId: "builder-new-2" }, "Build it", { thread: "new" });
+    expect(repeat).toMatchObject({ duplicate: true, node: { id: first.node.id, threadId: "builder-new-1" } });
+    expect(w.coordinator.children("gen-1")).toHaveLength(1);
+  });
+
+  it("matches the explicit choice in the duplicate lookup: same is a repeat, different or none is separate, A then B then A repeats the first A", () => {
+    const w = world();
+    const choices = new Map<string, string>();
+    const fresh = (threadId: string, choice?: string) => {
+      if (choice) choices.set(threadId, choice);
+      return send(w, chief, "gen-1", undefined, { botId: "builder", threadId }, "Build it", {
+        thread: "new", ...(choice ? { otherChoice: (sibling: string) => choices.get(sibling) !== choice } : {}),
+      });
+    };
+    const firstA = fresh("builder-a-1", "A");
+    const firstB = fresh("builder-b-1", "B");
+    expect(firstB.duplicate).toBe(false);
+    expect(firstB.node.id).not.toBe(firstA.node.id);
+    expect(fresh("builder-a-2", "A")).toMatchObject({ duplicate: true, node: { id: firstA.node.id, threadId: "builder-a-1" } });
+    expect(fresh("builder-b-2", "B")).toMatchObject({ duplicate: true, node: { id: firstB.node.id, threadId: "builder-b-1" } });
+    expect(w.coordinator.children("gen-1").map((node) => node.threadId)).toEqual(["builder-a-1", "builder-b-1"]);
+
+    const plain = send(w, chief, "gen-1", undefined, { botId: "tester", threadId: "tester-plain-1" }, "Review it", { thread: "new" });
+    const afterPlain = send(w, chief, "gen-1", undefined, { botId: "tester", threadId: "tester-picked-1" }, "Review it", {
+      thread: "new", otherChoice: (sibling) => choices.get(sibling) !== "A",
+    });
+    expect(afterPlain.duplicate).toBe(false);
+    expect(afterPlain.node.id).not.toBe(plain.node.id);
+    expect(send(w, chief, "gen-1", undefined, { botId: "builder", threadId: "builder-plain-2" }, "Build it", { thread: "new" }))
+      .toMatchObject({ duplicate: true, node: { id: firstB.node.id } });
+  });
+
+  it("ignores completed work on a different explicit choice, while no choice or the same choice refuses as main", async () => {
+    const w = world();
+    const choices = new Map<string, string>();
+    const fresh = (threadId: string, brief: string, choice?: string) => {
+      if (choice) choices.set(threadId, choice);
+      return send(w, chief, "gen-1", undefined, { botId: "builder", threadId }, brief, {
+        thread: "new", ...(choice ? { otherChoice: (sibling: string) => choices.get(sibling) !== choice } : {}),
+      });
+    };
+    const doneA = fresh("builder-done-a", "Build it", "A");
+    w.coordinator.tick(); await flush();
+    expect(w.coordinator.node(doneA.node.id)?.status).toBe("completed");
+    const other = fresh("builder-done-b", "Build it", "B");
+    expect(other.duplicate).toBe(false);
+    expect(other.node.id).not.toBe(doneA.node.id);
+    expect(() => fresh("builder-done-a-2", "Another brief", "A")).toThrow(/already completed your assignment/);
+    expect(() => fresh("builder-done-none", "Another brief")).toThrow(/already completed your assignment/);
+  });
 });
 
 // Modelled on a real day: the mail bot asked the chief of staff for yesterday's mailbox details, and before that was answered
@@ -762,6 +817,29 @@ describe("RuntimeCoordinator: one answer to the same request from two teammates"
     expect(w.coordinator.node(first.node.id)?.result).toBe("About 15 days.");
     expect(w.host.runs.filter((run) => run.node.botId === "builder")).toHaveLength(1);
     expect(w.host.reports.map((report) => report.child.id).sort()).toEqual([first.node.id, second.node.id].sort());
+  });
+
+  it("works on the second request itself when sharing no longer holds once the first completes", async () => {
+    const w = world(hold);
+    const joined = sharing(w);
+    let shares = 0;
+    w.host.shareAnswer = () => ++shares === 1;
+    const first = send(w, chief, "gen-1", undefined, builder, ASK);
+    const second = send(w, lead, "gen-2", undefined, builderForLead, ASKED_AGAIN);
+    w.coordinator.tick(); await flush();
+    expect(joined).toEqual([{ node: second.node.id, first: first.node.id }]);
+    expect(w.host.runs.map((run) => run.node.id)).toEqual([first.node.id]);
+    await w.host.release(first.node.id, { ok: true, text: "About 15 days." });
+    w.coordinator.tick(); await flush();
+    await vi.waitFor(() => expect(w.host.held.has(second.node.id)).toBe(true), { timeout: 5_000 });
+    expect(w.host.runs.filter((run) => run.node.botId === "builder").map((run) => run.node.id)).toEqual([first.node.id, second.node.id]);
+    await w.host.release(second.node.id, { ok: true, text: "About 20 days." });
+    w.coordinator.tick(); await flush();
+    const answered = await settledChild(w, second.node.id);
+    expect(answered.result).toBe("About 20 days.");
+    expect(w.coordinator.node(first.node.id)?.result).toBe("About 15 days.");
+    expect(w.host.reports.map((report) => report.child.id).sort()).toEqual([first.node.id, second.node.id].sort());
+    expect(shares).toBe(2);
   });
 
   it("gives the answer at once when it came while the second request waited for its turn", async () => {

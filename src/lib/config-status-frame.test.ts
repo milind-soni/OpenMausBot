@@ -7,6 +7,11 @@ const baseFrame: ConfigStatusFrame = {
   rooms: { turnTimeoutMinutes: 10 }, localVm: { mode: "shared", maxInstances: 1 },
 };
 
+it("keeps the selected Grok video provider and its settings through a config broadcast", () => {
+  const videoGen = { provider: "xai", model: "grok-imagine-video-1.5", ready: true, auto: false, maxPerTurn: 2, dailyUsd: 7 } as const;
+  expect(configStatusFromFrame({ ...baseFrame, videoGen }).videoGen).toEqual(videoGen);
+});
+
 it("keeps person-paused bots and departments through a config broadcast", () => {
   const frame = { ...baseFrame, pausedByPerson: { bots: ["ada"], departments: ["Sales"] }, heldBots: ["ada", "bo"] };
   expect(configStatusFromFrame(frame)).toMatchObject({ pausedByPerson: frame.pausedByPerson, heldBots: frame.heldBots });

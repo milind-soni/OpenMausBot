@@ -13,7 +13,7 @@ import { writeFileAtomic } from "./atomic.ts";
 
 export const SIGN_IN_TRACE_FILE = "sign-in-trace.json";
 /** The methods a sign-in can take (the provider card's `authentication.method`), and `other`. */
-export const SIGN_IN_METHODS = ["paste-code", "device-code", "callback-url", "browser-pkce", "browser", "other"] as const;
+export const SIGN_IN_METHODS = ["paste-code", "device-code", "callback-url", "browser-pkce", "browser", "browser-url", "other"] as const;
 export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
 /** Events kept for the report, newest last; engines counted; attempts the file holds open at once. */
 const RECENT = 10, ENGINES = 20, OPEN = 20, INTERRUPTED = 20, COUNT_MAX = 1_000_000;
@@ -27,7 +27,7 @@ const INTERRUPTED_BY: Record<SignInInterruption, string> = {
 
 /** How an instance signs in (what its provider card shows): named, or told apart by the calls it offers. */
 export function signInMethodOf(inst: { authenticationMethod?: string; getAuthentication?: unknown; completeAuthentication?: unknown }): Exclude<SignInMethod, "other"> {
-  if (inst.authenticationMethod === "browser-pkce" || inst.authenticationMethod === "browser" || inst.authenticationMethod === "callback-url") return inst.authenticationMethod;
+  if (inst.authenticationMethod === "browser-pkce" || inst.authenticationMethod === "browser" || inst.authenticationMethod === "browser-url" || inst.authenticationMethod === "callback-url") return inst.authenticationMethod;
   return inst.getAuthentication && inst.completeAuthentication ? "paste-code" : inst.getAuthentication ? "device-code" : "callback-url";
 }
 

@@ -81,7 +81,7 @@ export function parseCloudSummary(input) {
   // cloud-operation.mjs). Never on a failed Cloud, whatever an Admin sends: that keeps its own screen and its Try again.
   const operation = ["ready", "provisioning"].includes(status) ? parseCloudOperation(input.operation) : null;
   return { status, ...(origin ? { origin } : {}), ...(formerOrigins.length ? { formerOrigins } : {}), ...(setup ? { setup } : {}), ...(retryAt ? { retryAt } : {}), ...(disk ? { disk } : {}), ...(unreachable ? { unreachable } : {}), ...(power ? { power } : {}),
-    ...(input.moves === true ? { moves: true } : {}), ...(hold ? { hold } : {}), ...(operation ? { operation } : {}) };
+    ...(input.moves === true ? { moves: true } : {}), ...(input.botMoves === true ? { botMoves: true } : {}), ...(hold ? { hold } : {}), ...(operation ? { operation } : {}) };
 }
 
 const UNREACHABLE_TEXT = Object.freeze({ host: "native.cloud.unreachable.host", no_answer: "native.cloud.unreachable.noAnswer" });

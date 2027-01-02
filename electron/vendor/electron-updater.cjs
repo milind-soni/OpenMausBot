@@ -6189,9 +6189,9 @@ var require_out = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/common.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/common.js
 var require_common2 = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/common.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/common.js"(exports2, module2) {
     "use strict";
     function isNothing(subject) {
       return typeof subject === "undefined" || subject === null;
@@ -6233,9 +6233,9 @@ var require_common2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/exception.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/exception.js
 var require_exception = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/exception.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/exception.js"(exports2, module2) {
     "use strict";
     function formatError(exception, compact) {
       let where = "";
@@ -6271,9 +6271,9 @@ var require_exception = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/snippet.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/snippet.js
 var require_snippet = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/snippet.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/snippet.js"(exports2, module2) {
     "use strict";
     var common = require_common2();
     function getLine(buffer, lineStart, lineEnd, position, maxLineLength) {
@@ -6351,9 +6351,9 @@ var require_snippet = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type.js
 var require_type = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type.js"(exports2, module2) {
     "use strict";
     var YAMLException = require_exception();
     var TYPE_CONSTRUCTOR_OPTIONS = [
@@ -6415,9 +6415,9 @@ var require_type = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema.js
 var require_schema = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema.js"(exports2, module2) {
     "use strict";
     var YAMLException = require_exception();
     var Type = require_type();
@@ -6504,9 +6504,9 @@ var require_schema = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/str.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/str.js
 var require_str = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/str.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/str.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     module2.exports = new Type("tag:yaml.org,2002:str", {
@@ -6518,9 +6518,9 @@ var require_str = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/seq.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/seq.js
 var require_seq = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/seq.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/seq.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     module2.exports = new Type("tag:yaml.org,2002:seq", {
@@ -6532,9 +6532,9 @@ var require_seq = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/map.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/map.js
 var require_map = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/map.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/map.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     module2.exports = new Type("tag:yaml.org,2002:map", {
@@ -6546,9 +6546,9 @@ var require_map = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/failsafe.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/failsafe.js
 var require_failsafe = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/failsafe.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/failsafe.js"(exports2, module2) {
     "use strict";
     var Schema = require_schema();
     module2.exports = new Schema({
@@ -6561,9 +6561,9 @@ var require_failsafe = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/null.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/null.js
 var require_null = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/null.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/null.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     function resolveYamlNull(data) {
@@ -6604,9 +6604,9 @@ var require_null = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/bool.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/bool.js
 var require_bool = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/bool.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/bool.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     function resolveYamlBoolean(data) {
@@ -6641,9 +6641,9 @@ var require_bool = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/int.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/int.js
 var require_int = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/int.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/int.js"(exports2, module2) {
     "use strict";
     var common = require_common2();
     var Type = require_type();
@@ -6757,9 +6757,9 @@ var require_int = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/float.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/float.js
 var require_float = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/float.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/float.js"(exports2, module2) {
     "use strict";
     var common = require_common2();
     var Type = require_type();
@@ -6842,9 +6842,9 @@ var require_float = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/json.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/json.js
 var require_json2 = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/json.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/json.js"(exports2, module2) {
     "use strict";
     module2.exports = require_failsafe().extend({
       implicit: [
@@ -6857,17 +6857,17 @@ var require_json2 = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/core.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/core.js
 var require_core = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/core.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/core.js"(exports2, module2) {
     "use strict";
     module2.exports = require_json2();
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/timestamp.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/timestamp.js
 var require_timestamp = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/timestamp.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/timestamp.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     var YAML_DATE_REGEXP = new RegExp(
@@ -6927,9 +6927,9 @@ var require_timestamp = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/merge.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/merge.js
 var require_merge = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/merge.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/merge.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     function resolveYamlMerge(data) {
@@ -6942,9 +6942,9 @@ var require_merge = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/binary.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/binary.js
 var require_binary = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/binary.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/binary.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     var BASE64_MAP = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=\n\r";
@@ -7034,9 +7034,9 @@ var require_binary = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/omap.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/omap.js
 var require_omap = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/omap.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/omap.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     var _hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -7073,9 +7073,9 @@ var require_omap = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/pairs.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/pairs.js
 var require_pairs = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/pairs.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/pairs.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     var _toString = Object.prototype.toString;
@@ -7111,9 +7111,9 @@ var require_pairs = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/set.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/set.js
 var require_set = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/type/set.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/type/set.js"(exports2, module2) {
     "use strict";
     var Type = require_type();
     var _hasOwnProperty = Object.prototype.hasOwnProperty;
@@ -7138,9 +7138,9 @@ var require_set = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/default.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/default.js
 var require_default = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/schema/default.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/schema/default.js"(exports2, module2) {
     "use strict";
     module2.exports = require_core().extend({
       implicit: [
@@ -7157,9 +7157,9 @@ var require_default = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/loader.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/loader.js
 var require_loader = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/loader.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/loader.js"(exports2, module2) {
     "use strict";
     var common = require_common2();
     var YAMLException = require_exception();
@@ -7173,6 +7173,8 @@ var require_loader = __commonJS({
     var CHOMPING_CLIP = 1;
     var CHOMPING_STRIP = 2;
     var CHOMPING_KEEP = 3;
+    var MAX_SEQ_KEY_ITEMS = 20;
+    var MAX_SEQ_KEY_LENGTH = 256;
     var PATTERN_NON_PRINTABLE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x84\x86-\x9F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/;
     var PATTERN_NON_ASCII_LINE_BREAKS = /[\x85\u2028\u2029]/;
     var PATTERN_FLOW_INDICATORS = /[,\[\]{}]/;
@@ -7461,43 +7463,70 @@ var require_loader = __commonJS({
         state.result += _result;
       }
     }
+    function chargeMergeWork(state) {
+      state.totalMergeKeys++;
+      if (state.maxTotalMergeKeys !== -1 && state.totalMergeKeys > state.maxTotalMergeKeys) {
+        throwError(state, "merge keys exceeded maxTotalMergeKeys (" + state.maxTotalMergeKeys + ")");
+      }
+    }
     function mergeMappings(state, destination, source, overridableKeys) {
       if (!common.isObject(source)) {
         throwError(state, "cannot merge mappings; the provided source object is unacceptable");
       }
+      chargeMergeWork(state);
       const sourceKeys = Object.keys(source);
       for (let index = 0, quantity = sourceKeys.length; index < quantity; index += 1) {
         const key = sourceKeys[index];
-        if (state.maxTotalMergeKeys !== -1 && ++state.totalMergeKeys > state.maxTotalMergeKeys) {
-          throwError(state, "merge keys exceeded maxTotalMergeKeys (" + state.maxTotalMergeKeys + ")");
-        }
+        chargeMergeWork(state);
         if (!_hasOwnProperty.call(destination, key)) {
           setProperty(destination, key, source[key]);
           overridableKeys[key] = true;
         }
       }
     }
-    function storeMappingPair(state, _result, overridableKeys, keyTag, keyNode, valueNode, startLine, startLineStart, startPos) {
-      if (Array.isArray(keyNode)) {
-        keyNode = Array.prototype.slice.call(keyNode);
-        for (let index = 0, quantity = keyNode.length; index < quantity; index += 1) {
-          if (Array.isArray(keyNode[index])) {
-            throwError(state, "nested arrays are not supported inside keys");
+    function normalizeKey(key) {
+      if (Array.isArray(key)) {
+        let result = "";
+        for (let index = 0; index < key.length; index++) {
+          if (index === MAX_SEQ_KEY_ITEMS || result.length === MAX_SEQ_KEY_LENGTH) return result + "...";
+          let item = key[index];
+          if (Array.isArray(item)) return null;
+          if (index > 0) result += ",";
+          const remaining = MAX_SEQ_KEY_LENGTH - result.length;
+          if (item === null || item === void 0) {
+            item = "";
+          } else if (typeof item === "object") {
+            const cls = _class(item);
+            if (cls === "[object Object]") item = "[object Object]";
+            else if (cls === "[object Uint8Array]") item = "[Binary]";
           }
-          if (typeof keyNode === "object" && _class(keyNode[index]) === "[object Object]") {
-            keyNode[index] = "[object Object]";
-          }
+          const part = String(item);
+          if (part.length > remaining) return result + part.slice(0, remaining) + "...";
+          result += part;
         }
+        return result;
       }
-      if (typeof keyNode === "object" && _class(keyNode) === "[object Object]") {
-        keyNode = "[object Object]";
+      if (typeof key === "object" && key !== null) {
+        const cls = _class(key);
+        if (cls === "[object Object]") return "[object Object]";
+        if (cls === "[object Uint8Array]") return null;
       }
-      keyNode = String(keyNode);
+      return String(key);
+    }
+    function storeMappingPair(state, _result, overridableKeys, keyTag, keyNode, valueNode, startLine, startLineStart, startPos) {
+      const normalizedKey = normalizeKey(keyNode);
+      if (normalizedKey === null) {
+        throwError(state, Array.isArray(keyNode) ? "nested arrays are not supported inside keys" : "binary keys are not supported");
+      }
+      keyNode = normalizedKey;
       if (_result === null) {
         _result = {};
       }
       if (keyTag === "tag:yaml.org,2002:merge") {
         if (Array.isArray(valueNode)) {
+          if (valueNode.length > 100) {
+            throwError(state, "abnormal merge sequence size");
+          }
           for (let index = 0, quantity = valueNode.length; index < quantity; index += 1) {
             mergeMappings(state, _result, valueNode[index], overridableKeys);
           }
@@ -8529,9 +8558,9 @@ var require_loader = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/dumper.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/dumper.js
 var require_dumper = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/lib/dumper.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/lib/dumper.js"(exports2, module2) {
     "use strict";
     var common = require_common2();
     var YAMLException = require_exception();
@@ -9182,9 +9211,9 @@ var require_dumper = __commonJS({
   }
 });
 
-// node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/index.js
+// node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/index.js
 var require_js_yaml = __commonJS({
-  "node_modules/.pnpm/js-yaml@4.3.1/node_modules/js-yaml/index.js"(exports2, module2) {
+  "node_modules/.pnpm/js-yaml@4.3.3/node_modules/js-yaml/index.js"(exports2, module2) {
     "use strict";
     var loader = require_loader();
     var dumper = require_dumper();

@@ -183,6 +183,7 @@ describe("the sign-in trace", () => {
     expect(signInMethodOf({ getAuthentication: () => {} })).toBe("device-code");
     expect(signInMethodOf({})).toBe("callback-url");
     expect(signInMethodOf({ authenticationMethod: "browser-pkce", getAuthentication: () => {} })).toBe("browser-pkce");
+    expect(signInMethodOf({ authenticationMethod: "browser-url", getAuthentication: () => {} })).toBe("browser-url");
     expect(signInMethodOf({ authenticationMethod: "callback-url", getAuthentication: () => {}, completeAuthentication: () => {} })).toBe("callback-url");
   });
 });

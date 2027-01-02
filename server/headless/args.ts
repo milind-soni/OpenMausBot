@@ -296,21 +296,24 @@ export function oneOf<T extends string>(raw: string | undefined, name: string, a
 /** A backup being restored is checked and copied in one go before the server listens, and a server stopped part-way starts
  * that over: the desktop app waits as long (SERVER_RESTORE_BOOT_TIMEOUT_MS in electron/server-boot-probe.mjs). */
 const RESTORE_READY_TIMEOUT_MS = 30 * 60_000;
+/** Drain-on-stop deployments often host large data directories whose startup takes longer than a minute. */
+const DRAIN_READY_TIMEOUT_MS = 10 * 60_000;
 
 /** How long `serve` waits for the server's HTTP health before giving up: `OMB_SERVE_READY_TIMEOUT_MS`,
- * else 60s. A bare number is milliseconds, as the name says; `5m` and the like also read. An unreadable value keeps
- * the default; a machine with a cold start needs this without a rebuild. At least RESTORE_READY_TIMEOUT_MS while a
- * restore waits in the data folder. */
+ * else 10m when `OMB_DRAIN_ON_STOP=1`, else 60s. A bare number is milliseconds, as the name says; `5m` and the like
+ * also read. An unreadable value keeps the default; a machine with a cold start needs this without a rebuild. At least
+ * RESTORE_READY_TIMEOUT_MS while a restore waits in the data folder. */
 export function serveReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
   const restoring = env.OMB_DATA_DIR && existsSync(join(env.OMB_DATA_DIR, ".backups", "pending-restore.json"));
-  return Math.max(configuredReadyTimeoutMs(env), restoring ? RESTORE_READY_TIMEOUT_MS : 0);
+  const fallback = env.OMB_DRAIN_ON_STOP?.trim() === "1" ? DRAIN_READY_TIMEOUT_MS : 60_000;
+  return Math.max(configuredReadyTimeoutMs(env, fallback), restoring ? RESTORE_READY_TIMEOUT_MS : 0);
 }
 
-function configuredReadyTimeoutMs(env: NodeJS.ProcessEnv): number {
+function configuredReadyTimeoutMs(env: NodeJS.ProcessEnv, fallback: number): number {
   const raw = env.OMB_SERVE_READY_TIMEOUT_MS?.trim();
-  if (!raw) return 60_000;
+  if (!raw) return fallback;
   try { return parseDuration(/^\d+$/.test(raw) ? `${raw}ms` : raw, "OMB_SERVE_READY_TIMEOUT_MS", { min: 5_000, max: 3_600_000 }); }
-  catch { return 60_000; }
+  catch { return fallback; }
 }
 
 /** The UI folder `serve` hands the server: a pre-set OMB_STATIC_DIR, else the bundled one. */

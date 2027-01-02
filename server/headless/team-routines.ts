@@ -43,6 +43,10 @@ export function routinePatch(desired: DesiredRoutine, existing: Rec): { patch: R
     patch.sameConversation = desired.sameConversation;
     changes.push(`same conversation ${desired.sameConversation ? "on" : "off"}`);
   }
+  if (desired.continuity !== undefined && Boolean(existing.continuity) !== desired.continuity) {
+    patch.continuity = desired.continuity;
+    changes.push(`remember the last run ${desired.continuity ? "on" : "off"}`);
+  }
   if (desired.runOn !== undefined && (existing.runOn ?? "maus") !== desired.runOn) {
     patch.runOn = desired.runOn;
     changes.push(`run on ${existing.runOn ?? "maus"} → ${desired.runOn}`);
@@ -150,6 +154,7 @@ export async function reconcileRoutines(deps: ReconcileRoutinesDeps): Promise<vo
             enabled,
             ...(desired.overlap !== undefined ? { overlap: desired.overlap } : {}),
             ...(desired.sameConversation !== undefined ? { sameConversation: desired.sameConversation } : {}),
+            ...(desired.continuity !== undefined ? { continuity: desired.continuity } : {}),
             ...(desired.runOn !== undefined ? { runOn: desired.runOn } : {}),
             ...(desired.timeoutMinutes !== undefined ? { timeoutMinutes: desired.timeoutMinutes } : {}),
           }),
@@ -204,7 +209,6 @@ export function whyNotInTeamFile(routine: Rec): string | undefined {
     routine.deliver ||
     routine.computer ||
     routine.useLentComputer ||
-    routine.continuity ||
     routine.runOnStartup
   ) return "uses fields not yet exported in a team file";
   const rawName = String(routine.name ?? "");
@@ -246,7 +250,8 @@ export function exportRoutines(
       prompt: clean(String(routine.prompt ?? ""), `${label} prompt`),
       enabled: Boolean(routine.enabled),
       ...(routine.overlap === "queue" ? { overlap: "queue" } : {}),
-      ...(routine.sameConversation ? { sameConversation: true } : {}),
+      sameConversation: Boolean(routine.sameConversation),
+      ...(routine.sameConversation || routine.continuity ? { continuity: Boolean(routine.continuity) } : {}),
       ...(routine.runOn && routine.runOn !== "maus" ? { runOn: routine.runOn } : {}),
       ...(routine.timeoutMinutes !== undefined ? { timeoutMinutes: routine.timeoutMinutes } : {}),
     });

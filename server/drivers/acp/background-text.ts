@@ -66,7 +66,7 @@ export function applyOneShotEnv(
     ),
   );
   return model && selection
-    ? { configId: selection.configId, id: model, legacy: selection.allowLegacy, ...(allowUnlisted ? { allowUnlisted: true } : {}) }
+    ? { configId: selection.configId, id: model, legacy: selection.allowLegacy, setWhenUnlisted: selection.setModelWhenUnlisted, ...(allowUnlisted ? { allowUnlisted: true } : {}) }
     : undefined;
 }
 
@@ -101,8 +101,9 @@ export interface AcpOneShotInput {
   defaultModel: string;
   /** Picked through this session config option when the session offers it; otherwise the session's own model runs.
    * `legacy`: a required model may also be picked from ACP's older models list, with session/set_model.
+   * `setWhenUnlisted`: with `legacy: true`, call session/set_model even when the session lists no models.
    * `allowUnlisted`: attempt the exact known model via session/set_config_option even if omitted from session options, requiring explicit confirmation. */
-  model?: { configId: string; id: string; legacy?: boolean | "configure" | undefined; allowUnlisted?: boolean | undefined } | undefined;
+  model?: { configId: string; id: string; legacy?: boolean | "configure" | undefined; setWhenUnlisted?: boolean | undefined; allowUnlisted?: boolean | undefined } | undefined;
   /** The model's reasoning level or mode, picked the same way, among those the session offers for that model. */
   variant?: string;
   /** Model applied outside `selectModel` (e.g. via argv or `configure`), used for usage attribution once configured. */
@@ -306,9 +307,11 @@ export function runAcpOneShot(input: AcpOneShotInput): Promise<string> {
         expectedModel = wanted.id;
         afterModelVersion = observedModelVersion;
         model = wanted.id;
-      } else if (wanted && input.options?.requireModel) {
+      } else if (wanted && (input.options?.requireModel || (wanted.legacy && wanted.setWhenUnlisted && (!offered || offered.options.length === 0)))) {
+        const listed = offered?.options.some(({ id }) => id === wanted.id) === true;
+        const unlisted = wanted.legacy === true && wanted.setWhenUnlisted === true && (!offered || offered.options.length === 0);
         if ((offered?.currentValue ?? model) !== wanted.id) {
-          if (wanted.legacy !== true || !offered?.options.some(({ id }) => id === wanted.id)) throw unavailable(wanted.id);
+          if (wanted.legacy !== true || (!listed && !unlisted)) throw unavailable(wanted.id);
           const reply = await request("session/set_model", { sessionId, modelId: wanted.id });
           const now = reply?.models?.currentModelId ?? wanted.id;
           if (now !== wanted.id) throw new Error(`${name} background call did not switch to ${wanted.id} (still ${now})`);

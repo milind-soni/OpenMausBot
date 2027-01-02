@@ -50,3 +50,22 @@ it.each(["threadBusy", "atCapacity", "groupTurn", "parksBehindCoordination"])("r
   expect(host.prompt).not.toHaveBeenCalled();
   expect(host.start).not.toHaveBeenCalled();
 });
+
+it("copies recovery attempts into an immediate start", async () => {
+  const start = vi.fn();
+  const recoveryLimits = [{ instanceId: "one", driverKind: "codex", scope: "engine" as const }];
+  const attemptedRecoveryModels = [{ instanceId: "one", model: "first" }, { instanceId: "two", model: "second" }];
+  await deliverDirect({ state: {}, prompt: vi.fn(), why: vi.fn(), start },
+    { botId: "bot", threadId: "chat", text: "hello", attemptedRecoveryModels, recoveryLimits }, true);
+  expect(start.mock.calls[0][2].recoveryLimits).toEqual(recoveryLimits);
+  expect(start.mock.calls[0][2].attemptedRecoveryModels).toEqual(attemptedRecoveryModels);
+  expect(start.mock.calls[0][2].attemptedRecoveryModels).not.toBe(attemptedRecoveryModels);
+});
+
+it.each(["threadBusy", "atCapacity", "groupTurn", "parksBehindCoordination"])("never queues a recovery behind %s", async reason => {
+  const host = { state: { [reason]: true }, prompt: vi.fn(), why: vi.fn(), start: vi.fn() };
+  await expect(deliverDirect(host, { botId: "bot", threadId: "chat", text: "hello",
+    attemptedRecoveryModels: [{ instanceId: "one", model: "first" }] })).rejects.toMatchObject({ status: 409, body: { code: "recovery_busy" } });
+  expect(host.prompt).not.toHaveBeenCalled();
+  expect(host.start).not.toHaveBeenCalled();
+});

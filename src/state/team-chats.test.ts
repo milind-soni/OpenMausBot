@@ -67,7 +67,7 @@ it("a Member's existing conversation opens with no request; a refusal shows as a
   setTeamChats({ ...MEMBER, opened: [] });
   const dispatch = vi.fn();
   openBot(dispatch, scout([{ threadId: "ada-chat", private: true, createdAt: 5 }]), true);
-  expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "scout" }, { type: "switchTask", botId: "scout", threadId: "ada-chat" }]);
+  expect(dispatch.mock.calls.map(([action]) => action)).toEqual([{ type: "select", id: "scout", keepPanel: true }, { type: "switchTask", botId: "scout", threadId: "ada-chat" }]);
   expect(server.calls).toEqual([]);
   dispatch.mockClear();
   server.fail = new Error("Members can't start a conversation here.");

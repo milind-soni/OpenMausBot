@@ -106,6 +106,18 @@ describe("the Live call voice for all bots", () => {
     expect(fx.api).toHaveBeenLastCalledWith("/api/live/settings", { method: "PATCH", body: JSON.stringify({ geminiVoice: "Puck" }) });
   });
 
+  it("saves Codex's own voice for Codex calls", async () => {
+    const codex: LiveSettings = { ...openAiLive, provider: "codex", voice: "marin", codexVoice: "cove" };
+    fx.api.mockResolvedValue({ live: { ...codex, codexVoice: "sol" } });
+    await show(LiveDefaultVoiceSetting, { live: codex });
+    const select = host.querySelector<HTMLSelectElement>("[data-voice-default-live] select")!;
+    expect(select.value).toBe("cove");
+    expect([...select.options].map((option) => option.value)).toContain("juniper");
+    expect([...select.options].map((option) => option.value)).not.toContain("marin");
+    await choose(select, "sol");
+    expect(fx.api).toHaveBeenLastCalledWith("/api/live/settings", { method: "PATCH", body: JSON.stringify({ codexVoice: "sol" }) });
+  });
+
   it("is not there when the call service speaks in its agent's own voice", async () => {
     await show(LiveDefaultVoiceSetting, { live: { ...openAiLive, provider: "fish" } });
     expect(host.querySelector("[data-voice-default-live]")).toBeNull();

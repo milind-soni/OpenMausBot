@@ -1343,6 +1343,7 @@ describe("ACP turns (fake CLI)", () => {
     recorder = recordEvents(instance.adapter);
     const dump = join(scratch, "droid-dump.json");
     process.env.FAKE_ACP_DUMP = dump;
+    process.env.FAKE_ACP_MODELS = "claude-opus-5,claude-sonnet-5";
 
     await instance.adapter.sendTurn({ threadId: "t-droid", text: "go", model: "claude-sonnet-5" });
     await recorder.until((e) => e.type === "turn.completed");
@@ -1353,8 +1354,8 @@ describe("ACP turns (fake CLI)", () => {
 
     const applied = JSON.parse(readFileSync(`${dump}.config.json`, "utf8"));
     expect(applied).toEqual([
+      { method: "session/set_config_option", params: { sessionId: "fake-acp-session", configId: "model", value: "claude-sonnet-5" } },
       { method: "session/set_mode", params: { sessionId: "fake-acp-session", modeId: "auto-high" } },
-      { method: "session/set_model", params: { sessionId: "fake-acp-session", modelId: "claude-sonnet-5" } },
     ]);
   });
 
@@ -1370,7 +1371,7 @@ describe("ACP turns (fake CLI)", () => {
     const dump = join(scratch, "droid-safe.json");
     process.env.FAKE_ACP_DUMP = dump;
 
-    await instance.adapter.sendTurn({ threadId: "t-droid-safe", text: "go" });
+    await instance.adapter.sendTurn({ threadId: "t-droid-safe", text: "go", model: "claude-opus-5" });
     await recorder.until((e) => e.type === "turn.completed");
 
     expect(JSON.parse(readFileSync(`${dump}.config.json`, "utf8"))).toEqual([

@@ -31,7 +31,7 @@ async function sent(response, what) {
  *   fetch: typeof fetch,
  *   environments(): any[],
  *   cloud(): { origin: string | null, asleep: boolean },
- *   oneHome: { journal(): unknown, keep: { state(): { shown: boolean, on: boolean, moved: boolean }, set(on: boolean): Promise<unknown> } },
+ *   oneHome: { journal(): unknown, keep: { state(): { shown: boolean, on: boolean, moved: boolean }, set(on: boolean): Promise<unknown>, takesAll?(): boolean } },
  *   ownHome: { owns(place: any): boolean, offers(place: any): boolean, start(id: string): Promise<unknown>, active(): boolean, away(): boolean, refresh(): void },
  *   dismissed: { read(): unknown, write(value: unknown): void },
  *   lastRead?: { read(): unknown, write(value: unknown): void },
@@ -65,7 +65,8 @@ export function installTwoPlacesMain({ ipcMain, guard, localRequest, fetch: fetc
           return sent(await request(ROUTE, { ...put(payload), headers: { "content-type": "application/json" } }), t("cloudSetup.myCloud"));
         } }),
         // Never for bots taken as home in a profile (one-home-stayed.mjs): bringing them would freeze the folder they live in.
-        ...(keep.on && !keep.moved && !keep.stayed && !mine.asleep && !together() ? { bring: () => oneHome.keep.set(false) } : {}) });
+        // Nor while the Admin lets only single bots move: letting them go would start nothing.
+        ...(keep.on && oneHome.keep.takesAll?.() !== false && !keep.moved && !keep.stayed && !mine.asleep && !together() ? { bring: () => oneHome.keep.set(false) } : {}) });
     }
     for (const place of environments().filter((entry) => handSaved(entry) && ownHome.owns(entry))) {
       const server = serverRequests(place, fetchImpl);

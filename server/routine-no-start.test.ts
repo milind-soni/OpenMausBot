@@ -79,6 +79,10 @@ describe("routines an earlier version turned off after three such failures", () 
     expect(switchedOffByNoStarts([off({ updatedAt: 351 })], three, 10_000)).toHaveLength(1);
   });
 
+  it("leave alone a routine this version switched off for its failed runs, which says so", () => {
+    expect(switchedOffByNoStarts([off({ pausedForFailures: { runs: 10, at: 350, error: "x" } })], three, 10_000)).toEqual([]);
+  });
+
   it("are left as they are when the switch-off is more than thirty days old", () => {
     expect(switchedOffByNoStarts([off()], three, 350 + SWITCHED_OFF_WITHIN_MS)).toHaveLength(1);
     expect(switchedOffByNoStarts([off()], three, 350 + SWITCHED_OFF_WITHIN_MS + 1)).toEqual([]);

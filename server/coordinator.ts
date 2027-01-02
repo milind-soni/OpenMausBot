@@ -22,6 +22,8 @@ export type CoordinateBotsCall = {
   doneWhen?: string;
   title?: string;
   projectId?: string;
+  /** The model chosen for a new teammate thread by this call (coordinate_bots thread "new"). */
+  modelSelection?: ModelSelection;
   /** The assignment whose question the message answers, instead of new work. */
   answers?: string;
   amend?: true;
@@ -140,6 +142,8 @@ export interface HandoffOptions {
   doneWhen?: string;
   /** The target is a new thread of the requester's own bot (start_thread with report_back). */
   ownThread?: boolean;
+  /** Whether the thread a sibling opened was made for a different choice than this send, so it is not the same work. */
+  otherChoice?: (threadId: string) => boolean;
 }
 
 export type RoomAddress = Pick<HandoffView, "groupId" | "threadId" | "botId">;

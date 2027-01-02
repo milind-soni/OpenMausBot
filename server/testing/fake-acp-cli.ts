@@ -104,6 +104,7 @@
 //   FAKE_ACP_MODE_ACK_FILE  while it exists a mode switch answers "empty" (no configOptions) or "error"
 //   FAKE_ACP_EXTRA_CONFIG_ERROR  JSON {code, message}: every set of a FAKE_ACP_EXTRA_CONFIG_IDS option answers this error
 //   FAKE_ACP_HANG_ON  a prompt whose text holds this hangs as in mode hang; others answer
+//   FAKE_ACP_DROID_SIGNIN=1  authenticate with methodId device-pairing sends elicitation/create {mode:url} and holds until the client accepts
 //   FAKE_ACP_SESSION_CLOSE=1  initialize advertises sessionCapabilities.close (OpenCode 1.19); session/close answers {}
 //     after FAKE_ACP_SESSION_CLOSE_MS; =error advertises it and answers every session/close with an error
 //   FAKE_ACP_SESSION_ID  the first session's id (default fake-acp-session); later ones add -2, -3, …
@@ -651,6 +652,7 @@ let permissionPriorSent = false;
 let onPermissionAnswered: ((allowed: boolean) => void) | null = null;
 let lastPermissionCancelled = false;
 let pendingAskQuestionId: number | null = null;
+let pendingDroidSignInId: unknown = null;
 let onAskQuestionAnswered: (() => void) | null = null;
 
 let hangingPromptId: unknown = null;
@@ -1189,7 +1191,7 @@ function gatedPrompt(msg: any) {
     gatedTurn.pending.push(msg.id);
     return;
   }
-  if (gatedTurn && mode === "devin-steer") {
+  if (gatedTurn && (mode === "devin-steer" || mode === "prompt-steer")) {
     recordMethod("session/prompt.steer");
     if (process.env.FAKE_ACP_STEER_FAIL === "rpc") {
       out({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: "steer prompt failed" } });
@@ -1303,6 +1305,23 @@ function hermesPrompt(msg: any) {
 function handle(msg: any) {
   if (msg.id !== undefined && (msg.result !== undefined || msg.error !== undefined) && msg.id === pendingAskQuestionId) {
     pendingAskQuestionId = null;
+    if (pendingDroidSignInId !== null) {
+      const accepted = msg.result?.action === "accept" || msg.result?.action?.action === "accept";
+      const id = pendingDroidSignInId;
+      pendingDroidSignInId = null;
+      if (!accepted) {
+        out({ jsonrpc: "2.0", id, error: { code: -32000, message: "Sign-in cancelled" } });
+        return;
+      }
+      const home = process.env.FACTORY_HOME_OVERRIDE || process.env.HOME || "";
+      const authFile = `${home}/.factory/auth.v2.file`;
+      const poll = setInterval(() => {
+        if (!existsSync(authFile)) return;
+        clearInterval(poll);
+        result(id, {});
+      }, 50);
+      return;
+    }
     if (process.env.FAKE_ACP_ASK_ANSWER) {
       // Written aside and renamed in, so a test that sees the file never reads it half-written.
       const partial = `${process.env.FAKE_ACP_ASK_ANSWER}.partial`;
@@ -1357,11 +1376,15 @@ function handle(msg: any) {
           ? {
               ...(mode === "devin-steer" && process.env.FAKE_ACP_STEERING !== "off" ? { _meta: { "cognition.ai/midTurnPrompts": true } } : {}),
               ...(capabilityMeta ? { _meta: JSON.parse(capabilityMeta) } : {}),
-              ...(agentName ? { loadSession: true, sessionCapabilities: { resume: true }, auth: { logout: true } } : {}),
-              ...(closesSessions || deletesSessions
-                ? { sessionCapabilities: { ...(closesSessions ? { close: {} } : {}), ...(deletesSessions ? { delete: {} } : {}),
+              ...(agentName ? { loadSession: true, auth: { logout: true } } : {}),
+              ...(agentName || closesSessions || deletesSessions
+                ? { sessionCapabilities: {
+                  ...(agentName ? { resume: true } : {}),
+                  ...(closesSessions ? { close: {} } : {}),
+                  ...(deletesSessions ? { delete: {} } : {}),
                   ...(mode === "background-wake" ? { ...(process.env.FAKE_ACP_NO_CLOSE === "1" ? {} : { close: {} }),
-                    ...(process.env.FAKE_ACP_NO_FORK === "1" ? {} : { fork: {} }) } : {}) } }
+                    ...(process.env.FAKE_ACP_NO_FORK === "1" ? {} : { fork: {} }) } : {}),
+                } }
                 : {}),
               ...(acceptsImages ? { promptCapabilities: { image: true } } : {}),
               ...(mcpTransports.length ? { mcpCapabilities: { http: mcpTransports.includes("http"), sse: mcpTransports.includes("sse") } } : {}),
@@ -1388,6 +1411,21 @@ function handle(msg: any) {
           break;
         }
         apiKeyAuthenticated = true;
+      }
+      if (process.env.FAKE_ACP_DROID_SIGNIN === "1") {
+        pendingDroidSignInId = msg.id;
+        pendingAskQuestionId = 9400;
+        out({
+          jsonrpc: "2.0",
+          id: pendingAskQuestionId,
+          method: "elicitation/create",
+          params: {
+            mode: "url",
+            url: "https://app.factory.ai/pair?code=TEST",
+            message: "Pair this Droid CLI.",
+          },
+        });
+        break;
       }
       result(msg.id, {});
       break;
@@ -1746,7 +1784,7 @@ function handle(msg: any) {
         hermesPrompt(msg);
         return;
       }
-      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "grok-steer" || mode === "agy-steer") {
+      if (mode === "opencode-steer" || mode === "devin-steer" || mode === "prompt-steer" || mode === "grok-steer" || mode === "agy-steer") {
         gatedPrompt(msg);
         return;
       }
@@ -2322,6 +2360,23 @@ function handle(msg: any) {
               },
             ],
           },
+        });
+        return;
+      }
+      if (mode === "elicitation") {
+        pendingAskQuestionId = 9300;
+        hangingPromptId = msg.id;
+        onAskQuestionAnswered = () => {
+          if (hangingPromptId === null) return;
+          hangingPromptId = null;
+          out({ jsonrpc: "2.0", method: "session/update", params: { update: { sessionUpdate: "agent_message_chunk", content: { text: "answered the question" } } } });
+          complete();
+        };
+        out({
+          jsonrpc: "2.0",
+          id: pendingAskQuestionId,
+          method: "elicitation/create",
+          params: process.env.FAKE_ACP_ASK_PARAMS ? JSON.parse(process.env.FAKE_ACP_ASK_PARAMS) : { mode: "form", requestedSchema: { type: "object", properties: {} } },
         });
         return;
       }

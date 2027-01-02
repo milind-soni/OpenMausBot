@@ -87,7 +87,7 @@ export function buildTask(bot: BotRecord, title?: string, projectId?: string, op
     ...(openedBy ? { openedBy: structuredClone(openedBy) } : {}),
     ...(replacementApplied && modelSelection ? { replacementApplied: structuredClone(modelSelection) } : {}),
     resumeCursors: {},
-    ...(modelSelection && !sameModelSelection(modelSelection, bot.modelSelection) ? { modelSelection: structuredClone(modelSelection) } : {}),
+    ...(modelSelection && (openedBy?.pickedModel !== undefined || !sameModelSelection(modelSelection, bot.modelSelection)) ? { modelSelection: structuredClone(modelSelection) } : {}),
     ...(typeof approvalMode === "string" ? { approvalMode, autoApprove: false, alwaysAllow: [] } : approvalMode ? levelFrom(bot, approvalMode.from) : botLevel(bot)),
     unread: false,
     activity: "idle",

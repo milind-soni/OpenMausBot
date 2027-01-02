@@ -385,3 +385,58 @@ it("a webhook's run may read a setting but not change it", async () => {
   expect(refused).toMatchObject({ isError: true, text: expect.stringMatching(/^Settings change only in the owner's own conversation\./) });
   expect(config().rooms?.turnTimeoutMinutes).toBe(value);
 }, 60_000);
+
+it("bots.skills updates multiple bots in one call (botIds and assignments) and one Undo puts every bot back", async () => {
+  await api("PATCH", "/api/config", { features: { skillsLibrary: true } });
+  const peer = (await api("POST", "/api/bots", { name: "Peer" }, 201)).bot;
+  try {
+    await api("POST", "/api/skills-library", { text: "---\nname: triage\ndescription: Triage bugs\n---\nCheck logs first.\n" }, 201);
+    await api("POST", "/api/skills-library", { text: "---\nname: release\ndescription: Cut releases\n---\nTag and verify.\n" }, 201);
+    await api("POST", "/api/skills-library", { text: "---\nname: shared-rule\ndescription: Shared team rule\n---\nFollow checklist.\n" }, 201);
+    await api("PATCH", "/api/skills-library/triage", { enabled: true });
+    await api("PATCH", "/api/skills-library/release", { enabled: true });
+    await api("PATCH", "/api/skills-library/shared-rule", { enabled: true });
+    await api("PATCH", "/api/skills-library/shared-rule", { everyBot: true });
+    await api("PUT", `/api/bots/${peer.id}/skills-library`, { skills: ["release"] });
+    await api("DELETE", `/api/bots/${peer.id}/skills-library/shared-rule`);
+
+    const assigned = async (id: string) => (await api("GET", `/api/bots/${id}/skills`)).assignedSkills ?? [];
+    const granted = async (id: string) => ((await api("GET", `/api/bots/${id}/skills`)).skills as Array<{ name: string }>).map((skill) => skill.name);
+    const allBots = (await api("GET", "/api/bots")).bots as Array<{ id: string }>;
+    expect(await granted(peer.id)).not.toContain("shared-rule");
+
+    await start("SKILLS-BATCH", [
+      step({ action: "set", id: "bots.skills", value: JSON.stringify({ botIds: "all", skills: ["triage", "shared-rule"] }) }),
+    ], 60_000);
+    const [uniform] = results(await finished("SKILLS-BATCH"));
+    expect(uniform).toMatchObject({ isError: false, text: expect.stringMatching(new RegExp(`^Done: Give ${allBots.length} bots \\(.+\\) the library skills triage, shared-rule\\.`)) });
+    for (const one of allBots) expect(await assigned(one.id)).toEqual(["triage", "shared-rule"]);
+    expect(await granted(peer.id)).toContain("shared-rule");
+
+    const uniformCard = await newest("bots.skills");
+    expect(await api("POST", `/api/threads/${bot.threadId}/undo`, { requestId: uniformCard.requestId })).toMatchObject({ ok: true, undone: true });
+    for (const one of allBots) expect(await assigned(one.id)).toEqual(one.id === peer.id ? ["release"] : []);
+    expect(await granted(peer.id), "Undo restores Peer's opt-out so everyBot does not re-grant shared-rule").not.toContain("shared-rule");
+
+    await start("SKILLS-ASSIGNMENTS", [
+      step({ action: "set", id: "bots.skills", value: JSON.stringify({
+        assignments: [
+          { botId: bot.id, skills: ["triage"] },
+          { botId: peer.id, skills: ["triage", "release"] },
+        ],
+      }) }),
+    ], 60_000);
+    const [perBot] = results(await finished("SKILLS-ASSIGNMENTS"));
+    expect(perBot).toMatchObject({ isError: false, text: expect.stringMatching(/^Done: Update library skills for 2 bots \(.+\)\./) });
+    expect(await assigned(bot.id)).toEqual(["triage"]);
+    expect(await assigned(peer.id)).toEqual(["triage", "release"]);
+
+    const perBotCard = await newest("bots.skills");
+    expect(await api("POST", `/api/threads/${bot.threadId}/undo`, { requestId: perBotCard.requestId })).toMatchObject({ ok: true, undone: true });
+    expect(await assigned(bot.id)).toEqual([]);
+    expect(await assigned(peer.id)).toEqual(["release"]);
+  } finally {
+    await api("DELETE", `/api/bots/${peer.id}`, undefined, 200);
+    await api("PATCH", "/api/config", { features: { skillsLibrary: false } });
+  }
+}, 90_000);

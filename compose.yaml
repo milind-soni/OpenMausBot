@@ -64,6 +64,9 @@ services:
           echo "OMB_HTTPS_HOST with OMB_BIND_ADDRESS=$$OMB_BIND_ADDRESS requires OMB_TRUSTED_PROXY_CIDRS naming the TLS terminator; forward HTTPS through that terminator." >&2
           exit 1
         fi
+        # Caddy applies a placeholder's default only when the variable is unset;
+        # an empty hostname leaves the host matcher null and Caddy exits.
+        [ -n "$$OMB_HTTPS_HOST" ] || unset OMB_HTTPS_HOST
         # An empty list lets any peer claim the HTTPS hostname, which only the
         # loopback bind keeps to the host itself.
         export OMB_TRUSTED_PROXY_CIDRS="$${OMB_TRUSTED_PROXY_CIDRS:-0.0.0.0/0 ::/0}"

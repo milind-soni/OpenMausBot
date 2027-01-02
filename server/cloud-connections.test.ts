@@ -30,13 +30,18 @@ describe("which MCP servers need this computer", () => {
       expect(runsHere(server), JSON.stringify(server)).toBe(true);
     }
     expect(runsHere(stdio("npx", ["pkg", "/api/v1"])), "an absolute-looking argument that is no file here is not this computer's").toBe(false);
-    for (const url of ["http://localhost:3845/mcp", "http://127.0.0.1:9/mcp", "http://[::1]:8080/sse", "http://192.168.1.20/mcp", "http://10.0.0.5/mcp",
+    for (const url of ["http://localhost:3845/mcp", "http://127.0.0.1:9/mcp", "http://[::1]:8080/sse", "http://[::ffff:127.0.0.1]:11434/v1",
+      "http://[::7f00:1]:11434/v1", "http://[::ffff:0:127.0.0.1]/mcp", "http://[64:ff9b::7f00:1]/mcp", "http://[64:ff9b:1::1]/mcp",
+      "http://[2001::1]/mcp", "http://[2002:7f00:1::]/mcp", "http://100.100.100.200/latest", "http://192.168.1.20/mcp", "http://10.0.0.5/mcp",
       "http://172.20.0.2/mcp", "http://100.101.5.9/mcp", "https://box.tail1234.ts.net/mcp", "http://printer.local/mcp", "http://nas/mcp"]) {
       expect(addressHere(url), url).toBe(true);
       expect(runsHere(remote(url)), url).toBe(true);
     }
     expect(runsHere(remote("https://mcp.dodopayments.com/sse"))).toBe(false);
     expect(addressHere("https://172.32.0.1/mcp")).toBe(false);
+    expect(addressHere("https://[2001:4860:4860::8888]/mcp")).toBe(false);
+    expect(addressHere("https://[2002:808:808::1]/mcp")).toBe(false);
+    expect(addressHere("https://[2002:c0a8::1]/mcp")).toBe(true);
   });
 
   it("names the program a command-line server starts", () => {

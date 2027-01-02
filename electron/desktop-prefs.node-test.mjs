@@ -546,3 +546,13 @@ test("Settings reads and changes the window's frame on any page of the window; o
   asking = null;
   assert.throws(() => handlers.get("window-frame:set")({}, true), /only available in this app's window/);
 });
+
+test("media clicks require explicit opt-in and keep the choice across launches", () => {
+  let saved = { openMedia: "true" };
+  const load = () => createDesktopPrefs({ read: () => saved, write: next => { saved = next; } });
+  assert.equal(load().openMedia(), false);
+  load().setOpenMedia(true);
+  assert.equal(load().openMedia(), true);
+  load().setOpenMedia(false);
+  assert.equal(load().openMedia(), false);
+});

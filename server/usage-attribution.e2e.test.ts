@@ -56,12 +56,13 @@ posixOnly("usage attribution e2e", () => {
       await new Promise((r) => setTimeout(r, 100));
     }
   };
+  /** The bot's booked turns, without the side jobs it triggers itself, such as the feedback check. */
   const ledger = (botId: string) => {
     const file = join(home, ".openmausbot", "usage", `${new Date().toISOString().slice(0, 7)}.jsonl`);
     if (!existsSync(file)) return [];
     // The server may be appending a line as this reads: only complete lines count, and the caller's wait reads again.
     const text = readFileSync(file, "utf8");
-    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId);
+    return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((row) => row.botId === botId && row.trigger.kind !== "bot");
   };
   const newBot = async (instanceId: string, model: string) => {
     const created = (await api("POST", "/api/bots")).body.bot;
@@ -238,7 +239,7 @@ posixOnly("usage attribution e2e", () => {
     } finally {
       writeFileSync(finishGate, "finish");
     }
-    await waitFor(() => ledger(bot.id).length >= 1, "the steered turn to be booked");
+    await waitFor(() => ledger(bot.id).length > 0, "the steered turn to be booked");
     await waitFor(async () => (await getBot(bot.id)).busy === false, "the steered turn to settle");
     expect(ledger(bot.id)).toHaveLength(1);
     expect(ledger(bot.id)[0]).toMatchObject({ trigger: owner, costUsd: 0.01, costSource: "reported" });

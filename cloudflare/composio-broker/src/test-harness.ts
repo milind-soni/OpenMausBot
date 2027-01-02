@@ -151,6 +151,8 @@ export interface FakeAccount {
   updated_at?: string;
   is_disabled?: boolean;
   auth_config?: { id: string; is_disabled?: boolean };
+  /** The account's credentials, with its name in the app among them. */
+  state?: { authScheme?: string; val: Record<string, unknown> };
 }
 export interface FakeAuthConfig { id: string; toolkit: { slug: string }; is_composio_managed?: boolean; last_updated_at?: string; status?: string }
 interface FakeInstance {

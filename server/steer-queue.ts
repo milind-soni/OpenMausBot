@@ -110,7 +110,7 @@ export function restoreSteeredMessages(): void {
       // A row from a build before queuedAt has no time of its own: it was written before anything this build queues,
       // and a fixed time keeps a later first insert behind it on every restart.
       queuedAt: row.payload.queuedAt ?? 0,
-    }, first, aheadOfOthers);
+    }, first ?? payload.modification, aheadOfOthers);
     queues.set(row.threadId, entry);
   }
 }

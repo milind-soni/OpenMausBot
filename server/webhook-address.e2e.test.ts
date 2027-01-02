@@ -58,6 +58,7 @@ it("gives the address to the owning bot and its Chief, never to a teammate, anot
     const address = urlIn(said(created, "create_trigger"))!;
     expect(address).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/hooks\/wh_[\w-]+\/whsec_[\w-]+$/u);
     expect(said(created, "create_trigger")).toContain("never repeat it in chat, notes, files or messages to other bots");
+    expect(said(created, "create_trigger")).toContain("GitHub, Stripe and other services on the internet cannot reach it");
     const secret = address.split("/").at(-1)!;
     const webhookId = (await api("GET", "/api/webhooks")).webhooks.find((hook: any) => hook.botId === courier.id).id as string;
     await turn(courier, "Did it work?", [], `Connected the watcher to ${address}.`);
@@ -82,6 +83,7 @@ it("gives the address to the owning bot and its Chief, never to a teammate, anot
     // 4. A teammate in the same section can see the automation but not its address.
     const peer = said(await turn(ledger, "Get Courier's watcher address.", [ask(webhookId, courier.id)]), "list_triggers");
     expect(peer).toContain("Only Courier, which owns this automation, or a Chief of Staff gets its address.");
+    expect(peer).toContain("GitHub, Stripe and other services on the internet cannot reach it");
     expect(peer).not.toContain(secret);
 
     // 5. The section's Chief gets it.

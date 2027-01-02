@@ -107,6 +107,19 @@ describe("attachment download filenames", () => {
     expect(safeDownloadFilename("area².pdf")).toBe("area².pdf");
   });
 
+  it("only reads filename parameters outside quoted values", () => {
+    expect(contentDispositionFilename(
+      `attachment; filename="report; filename*=UTF-8''notes; final.pdf"; filename*=UTF-8''r%C3%A9sum%C3%A9.pdf`,
+    )).toBe("résumé.pdf");
+    expect(contentDispositionFilename(
+      'attachment; description="draft\\"; filename=notes.txt; v2"; filename=real.pdf',
+    )).toBe("real.pdf");
+    expect(contentDispositionFilename('attachment; filename="part; name.pdf"')).toBe("part; name.pdf");
+    expect(contentDispositionFilename('attachment; filename=""')).toBe("download");
+    expect(contentDispositionFilename("attachment; filename=plain.pdf; filename*=UTF-8''")).toBe("plain.pdf");
+    expect(contentDispositionFilename("attachment; filename=plain.pdf; filename*=UTF-8''bad%ZZ")).toBe("plain.pdf");
+  });
+
   it("uses a safe fallback when the response has no filename", () => {
     expect(canonicalDownloadFilename({
       fallback: "../reports/quarterly?.pdf",

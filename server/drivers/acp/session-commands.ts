@@ -52,9 +52,15 @@ export function parseAvailableCommandsUpdate(update: unknown): SessionSlashComma
   if (!isRecord(update) || update.sessionUpdate !== "available_commands_update" || !Array.isArray(update.availableCommands)) {
     return null;
   }
+  return normalizeSlashCommands(update.availableCommands);
+}
+
+/** An engine's advertised commands as the chat lists them: named without the leading `/`, one per name whatever its
+ * case, with a short one-line description. */
+export function normalizeSlashCommands(items: readonly unknown[]): SessionSlashCommand[] {
   const seen = new Set<string>();
   const result: SessionSlashCommand[] = [];
-  for (const item of update.availableCommands) {
+  for (const item of items) {
     if (result.length >= MAX_COMMANDS) break;
     if (!isRecord(item) || typeof item.name !== "string") continue;
     const stripped = item.name.startsWith("/") ? item.name.slice(1) : item.name;
