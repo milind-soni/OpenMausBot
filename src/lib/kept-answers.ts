@@ -1,5 +1,6 @@
 // What a person has filled in on a question card and not sent. Security: in this page's memory only, never in the
-// browser's storage, and never what may be a secret.
+// browser's storage. Leaving out secrets is a best effort: one asked for in unusual words stays until the question closes
+// or the page reloads.
 import type { ServerFrame } from "../../shared/wire";
 import type { Message } from "@/state/store";
 import { listenLiveFrames } from "./live-events";

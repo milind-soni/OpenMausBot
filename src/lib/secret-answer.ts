@@ -3,10 +3,10 @@ import { holdsCredential } from "../../shared/redact";
 import type { Message } from "@/state/store";
 
 const ASKS_A_SECRET = new RegExp([
-  "passw(?:or[dt]|d)", "pass ?(?:code|phrase|key)s?", "secret", "credential", "(?:api|access|private|secret|licen[cs]e|recovery)[-_ ]?keys?", "(?:api|access|auth\\w*|bearer|refresh|bot|session)[-_ ]tokens?",
+  "passw(?:or[dt]|d)", "pass ?(?:code|phrase|key)s?", "secret(?!ar)", "credential", "(?:api|access|private|secret|recovery)[-_ ]?keys?(?![a-z])", "(?:product|activation|serial|licen[cs]e)[-_ ]?(?:keys?|codes?|numbers?)(?![a-z])", "(?:api|access|auth\\w*|bearer|refresh|bot|session)[-_ ]tokens?",
   "\\b(?:2fa|otp|totp|cvv|cvc|pins?|ssn|cpf)\\b", "two[- ]factor", "card (?:number|details)",
-  "(?:one[- ]time|verification|security|sign[- ]?in|log[- ]?in|auth\\w*|confirmation|recovery|backup|pairing|sms|digit)[- ]codes?",
-  "(?:seed|recovery|backup|wallet|restore)[- ](?:\\w+[- ])?(?:phrases?|words?)\\b", "(?:12|24|twelve|twenty[- ]four)[- ]words?\\b", "mn[eé]m[oó]ni", "social security",
+  "(?:one[- ]time|verification|security|sign[- ]?in|log[- ]?in|auth\\w*|confirmation|recovery|backup|pairing|sms|digit)[- ]codes?", "codes? (?:\\S+ ){0,3}(?:sent|texted|e-?mailed)\\b", "codes? from (?:your |the )?(?:phone|sms|text|e-?mail|authenticator)",
+  "(?:seed|recovery|backup|wallet|restore)[- ](?:\\w+[- ])?(?:phrases?|words?|word ?lists?)\\b", "(?:12|24|twelve|twenty[- ]four)[- ]words?\\b", "mn[eé]m[oó]ni", "social security",
   "(?:seed|wiederherstellungs)[- ]?(?:phrase|wörter)", "frase (?:de |di )?(?:recuperación|recuperação|recupero|semilla|semente|seed)", "phrase (?:de )?(?:récupération|secrète)", "herstel(?:zin|woorden)", "fraz\\S* (?:odzyskiwania|seed)",
   "kurtarma (?:ifade|kelime)", "cụm từ (?:khôi phục|hạt giống)", "frasa (?:pemulihan|benih|seed)", "фраз\\S* (?:восстановления|відновлення)", "(?:сид|seed)[- ]?фраз", "мнемон", "助记词", "助記詞", "(?:リカバリー|シード|復元)・?フレーズ", "ニーモニック",
   "(?:복구|시드) ?(?:구문|문구)", "니모닉", "عبارة (?:ال)?(?:استرداد|استعادة)", "(?:रिकवरी|सीड) ?(?:फ़्रेज़|फ्रेज)", "วลี(?:กู้คืน|ช่วยจำ)",
@@ -23,8 +23,8 @@ const MAY_ASK_A_SECRET = new RegExp([
 ].join("|"), "iu");
 const readsAsWords = (text: string) => !/\p{Nd}/u.test(text) && text.trim().split(/\s+/).length > 3;
 
-/** Security: whether what a person is typing may be a password, a code, a key or a sign-in, by what was asked and by
- * what it looks like. When in doubt it is. An MCP form says what it is for above its fields. */
+/** Security: a best effort to tell whether what a person is typing may be a password, a code, a key or a sign-in, by the
+ * wording of the question and by what the text looks like. A secret asked for in other words passes. An MCP form says what it is for above its fields. */
 export function maySecretAnswer(question: Pick<AskQuestion, "question" | "header">, card: Message["card"], text: string): boolean {
   if (!text) return false;
   const words = [question.header, question.question, card?.tool ? card.subtitle : ""].join("\n");
