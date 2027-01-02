@@ -124,6 +124,7 @@ function asBridgeError(error: unknown, runRequestId?: string): BridgeError {
 }
 
 interface TurnOwner {
+  summary?: boolean;
   cancelled: boolean;
 }
 
@@ -323,6 +324,7 @@ export class AgentHost {
     let agent: SDKAgent;
     try { agent = await this.options.sdk.Agent.create(this.agentOptions(cwd, mcpServers, model, store, selection)); } catch (error) { throw asBridgeError(error); }
     this.sessions.set(agent.agentId, { agent, cwd, mcpServers, selection, catalog, config, mode: "agent", active: null, starting: null, turn: null, lineDepth: 0, line: Promise.resolve(), configLine: Promise.resolve() });
+    this.advertiseCompact(agent.agentId);
     return agent.agentId;
   }
 
@@ -332,6 +334,7 @@ export class AgentHost {
     const existing = this.sessions.get(sessionId);
     const mcpServers = sdkMcpServers(servers);
     if (existing && sameSelection(existing.selection, selection) && sameMcpServers(existing.mcpServers, mcpServers)) {
+      this.advertiseCompact(sessionId);
       return;
     }
     // Tool selection and MCP servers are bound when the agent is created or resumed (Cursor SDK 1.7.0), so changing either resumes as a new agent.
@@ -375,6 +378,11 @@ export class AgentHost {
     } finally {
       if (this.loading.get(sessionId) === ticket) this.loading.delete(sessionId);
     }
+    if (this.sessions.has(sessionId)) this.advertiseCompact(sessionId);
+  }
+
+  private advertiseCompact(sessionId: string): void {
+    this.options.notify(sessionId, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Summarize the conversation" }] });
   }
 
   private session(sessionId: unknown): Session {
@@ -461,13 +469,35 @@ export class AgentHost {
     }
   }
 
+  async summarize(sessionId: unknown): Promise<Record<string, unknown>> {
+    if (typeof sessionId !== "string") throw unknownSession();
+    const session = this.session(sessionId);
+    if (session.active || session.starting || session.lineDepth) throw new BridgeError(-32000, "Grok Build is busy.", { grokBuild: "busy" });
+    if (typeof session.agent.summarize !== "function") throw new BridgeError(-32601, "Grok Build cannot summarize this session");
+    return this.inLine(session, async () => {
+      const owner: TurnOwner = { cancelled: false, summary: true };
+      session.starting = owner;
+      let run: Run;
+      try {
+        run = await session.agent.summarize();
+      } catch (error) {
+        if (owner.cancelled) return { stopReason: "cancelled" };
+        throw asBridgeError(error);
+      } finally {
+        if (session.starting === owner) session.starting = null;
+      }
+      return this.follow(sessionId, session, run, owner, true);
+    });
+  }
+
   /** A prompt while a run is going is a steer: the run takes it, or it waits and runs as the next prompt. */
   async prompt(sessionId: unknown, blocks: unknown): Promise<Record<string, unknown>> {
     if (typeof sessionId !== "string") throw unknownSession();
     const session = this.session(sessionId);
     const message = promptMessage(blocks);
+    if (message.text.trim() === "/compact" && !message.images?.length) return this.summarize(sessionId);
     const active = session.active;
-    if (active && !active.owner.cancelled && !message.images?.length && typeof active.run.steer === "function") {
+    if (active && !active.owner.summary && !active.owner.cancelled && !message.images?.length && typeof active.run.steer === "function") {
       let outcome: Awaited<ReturnType<NonNullable<Run["steer"]>>>;
       try {
         outcome = await active.run.steer(message.text);
@@ -569,10 +599,11 @@ export class AgentHost {
     } finally {
       if (session.starting === starting) session.starting = null;
     }
+
   }
 
   /** A run the SDK started from a queued message: only its stream reports it. */
-  private async follow(sessionId: string, session: Session, run: Run, parentOwner: TurnOwner): Promise<Record<string, unknown>> {
+  private async follow(sessionId: string, session: Session, run: Run, parentOwner: TurnOwner, summary = false): Promise<Record<string, unknown>> {
     if (this.sessions.get(sessionId) !== session) {
       void cancelRun(run);
       throw unknownSession();
@@ -582,7 +613,7 @@ export class AgentHost {
       this.checkSession(sessionId, session);
       return { stopReason: "cancelled" };
     }
-    const owner: TurnOwner = { cancelled: false };
+    const owner: TurnOwner = { cancelled: false, summary };
     session.turn = owner;
     const totals: Record<string, number> = {};
     const streamed = (async () => {

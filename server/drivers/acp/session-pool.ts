@@ -9,9 +9,11 @@ import { isOwnScreenToolName } from "../../mcp-tool-images.ts";
 import { redactSecretsInText } from "../../redact.ts";
 import { COMMAND_SUMMARY_MAX } from "../../tool-summary.ts";
 import { acpMayAnswerAlone } from "../auto-approve-gate.ts";
+import { deletePromptSplitReceipt } from "../prompt-split.ts";
 import { acpAnswersAlone, acpSessionOperationKey, acpShellRequest, permissionLaunchCwd } from "../permission-command.ts";
 import { acpToolOutput, acpToolProgress } from "../tool-progress.ts";
 import { AppliedConfig } from "./applied-config.ts";
+import { acpCompactionUpdate, advertisesCompact, grokCompactCompleted } from "./compact.ts";
 import { answerClientFileRequest } from "./client-file-request.ts";
 import { SignInRequests } from "./driver-hooks.ts";
 import { openAcpElicitation, refuseAcpElicitation } from "./elicitation.ts";
@@ -61,10 +63,11 @@ interface SessionPoolContext {
   base(threadId: string, turnId: string): Pick<RuntimeEvent, "eventId" | "provider" | "threadId" | "turnId" | "createdAt">;
   endBackground(threadId: string, session: AcpSession): void;
   settle(threadId: string, session: AcpSession, ok: boolean, stopReason: string | null): void;
+  noteManualCompaction(): void;
 }
 
 export function createAcpSessionPool(context: SessionPoolContext) {
-  const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle } = context;
+  const { support, input, sessions, active, clocks, sessionAllows, sessionCommands, emit, base, endBackground, settle, noteManualCompaction } = context;
   const { instanceId } = input;
   const nativeLogMessage = (msg: any): unknown => acpNativeLogMessage(msg, support.sanitizeToolPayload === true);
   const hosts = new Set<AcpHost>(), signIn = new SignInRequests(support, instanceId);
@@ -248,10 +251,12 @@ export function createAcpSessionPool(context: SessionPoolContext) {
     const filterUpdate = support.updateFilter?.(toolCalls);
     const handleNotification = (msg: any) => {
       // Vendor side-channels (grok's `_x.ai/*`) are only teed to the native log, beside a driver's lines for the chat.
+      if (grokCompactCompleted(msg)) { if (session.current?.state.promptSent) { session.current.state.usageCompacted = true; if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, session.current.turnId), type: "context.compacted" }); } return; }
       if (msg.method !== "session/update") { const message = session.current && support.chatNotice?.(msg); if (message) emit({ ...base(threadId, session.current!.turnId), type: "runtime.notice", message }); return; }
       const p = msg.params ?? {};
       if (p._meta?.isReplay === true) return;
-      if (sessionCommands.receive(threadId, session, p.sessionId, p.update, session.current?.turnId)) return;
+      if (acpCompactionUpdate(p.update)) { if (session.current?.state.promptSent) { session.current.state.usageCompacted = true; if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, session.current.turnId), type: "context.compacted" }); } return; }
+      if (sessionCommands.receive(threadId, session, p.sessionId, p.update, session.current?.turnId)) { if (advertisesCompact(session.commands)) noteManualCompaction(); return; }
       const updatedModeId = currentModeUpdateId(p.update); if (updatedModeId && (!p.sessionId || p.sessionId === session.sessionId)) { session.modeVersion += 1; session.appliedConfig.clear(); session.sessionConfigResult = { ...withSessionMode(session.sessionConfigResult, updatedModeId), notifiedModeId: updatedModeId }; return; }
       const current = session.current;
       if (p.update?.sessionUpdate === "config_option_update" && (support.modelVariants || (!current && support.selectModel))) {
@@ -330,7 +335,7 @@ export function createAcpSessionPool(context: SessionPoolContext) {
         case "session_info_update":
         case "plan": {
           const report = readSessionReport(u, p._meta, current.state, session);
-          if (report.compacted) { current.flushAssistantText(); emit({ ...base(threadId, current.turnId), type: "context.compacted" }); }
+          if (report.compacted) { current.flushAssistantText(); if (session.sessionId) deletePromptSplitReceipt(support.driverKind, JSON.stringify([threadId, session.sessionId])); emit({ ...base(threadId, current.turnId), type: "context.compacted" }); }
           if (report.context) emit({ ...base(threadId, current.turnId), type: "thread.token-usage.updated", input: 0, output: 0, ...report.context });
           if (!report.step) break;
           current.flushAssistantText();

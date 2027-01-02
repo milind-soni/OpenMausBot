@@ -24,7 +24,7 @@ reports one). With `context.compactAt` set, Compact now on Codex folds instead.
 OpenMausBot's own fold (below) is what compacts in every other case:
 
 - an engine with no compaction of its own that OpenMausBot is told of (the API
-  models, Pi, Muse Code, ACP agents);
+  models, Pi, Muse Code, and ACP agents that do not compact themselves);
 - a session its engine left uncompacted: the last measured prompt is within
   10,000 tokens or 5% (whichever is closer) of the model's window, or of
   `OMB_CLAUDE_AUTOCOMPACT` when that is lower (190,000 by default). Claude Code
@@ -385,6 +385,16 @@ and they are for the meter only: the ACP driver marks its reading
 the transcript estimate and the model's window, and a room keeps no reading
 for an ACP member (no mark, no automatic fresh session, 409 from the room's
 Compact now). The 1:1 header's warning and its button follow the shown figure.
+
+Grok CLI and Grok Build compact their own session (`nativeCompaction`).
+OpenMausBot does not fold those conversations first. Compact now asks the kept
+session: Grok CLI through `_x.ai/compact_conversation` (or `/compact` when that
+method is missing), Grok Build through the SDK's `summarize()`. An auto-compact
+notice from Grok, or a finished SDK summary, is shown as the engine's own
+compaction. The fold remains the fallback when no kept session can take the
+request. An ACP agent that only advertises `/compact` keeps automatic folding;
+Compact now may still ask that kept session (`manualCompaction`). ACP meter
+readings still do not time the fold.
 
 ```sh
 pnpm exec vitest run server/acp-context-reports.e2e.test.ts server/context-budget.test.ts

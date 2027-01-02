@@ -169,7 +169,10 @@ describe("AgentHost run updates", () => {
       return { requestId: "req-a", async wait() { return { status: "error", error: { code: "E", message: "failed" } }; } } as never;
     };
     await expect(agents.prompt(id, [])).rejects.toMatchObject({ data: { grokBuild: "run_error", code: "E", requestId: "req-a" } });
-    expect(notify.mock.calls).toEqual([[id, { sessionUpdate: "session_info_update", _meta: { grokBuild: { reconnecting: 1 } } }]]);
+    expect(notify.mock.calls).toEqual([
+      [id, { sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Summarize the conversation" }] }],
+      [id, { sessionUpdate: "session_info_update", _meta: { grokBuild: { reconnecting: 1 } } }],
+    ]);
   });
 
   it.each([true, false])("counts queued turn usage once with final usage present=%s", async (hasTotal) => {
