@@ -100,6 +100,7 @@ so each service bills you directly and OpenMausBot pays for none of it.
 | **Higgsfield**, AI images and videos | `https://mcp.higgsfield.ai/mcp` | Browser sign-in |
 | **Kling AI (Global)**, AI videos, images and audio | `https://kling.ai/mcp/plugin` | Browser sign-in |
 | **Kling AI (China)**, AI videos, images and audio | `https://klingai.com/mcp/plugin` | Browser sign-in |
+| **Mint**, free 3D models and 3D generation | `https://mcp.mint.gg/mcp` | Browser sign-in |
 | **Vapi**, phone calls | `https://mcp.vapi.ai/mcp` | A private API key from the Vapi dashboard |
 | **Telnyx**, numbers in many countries, texts and calls | `https://api.telnyx.com/v2/mcp` | An API key from the Telnyx portal |
 
@@ -192,6 +193,19 @@ account, so choose which bots get it under **Bot access**. See the [Kling AI MCP
 custom entries at these exact HTTP endpoints are recognized on their
 corresponding Kling AI card rather than duplicated; alternative paths stay in
 **Plugins → MCP servers**.
+
+### Mint
+
+In Plugins, find **Mint** and click **Connect**. The card uses Mint's official
+hosted MCP endpoint, `https://mcp.mint.gg/mcp`, and opens Mint's browser
+sign-in. No API key is needed. After sign-in and tool discovery it enables the
+connection, and **Disconnect** and **Bot access** work as they do for Whop.
+
+A bot that can use Mint can search more than 9,000 free CC0 3D models, which
+costs nothing. It can also start generations of 3D models, worlds, materials,
+images, audio and video that spend paid Mint Credits on your account, and
+create, rename or archive your Mint projects, so choose which bots get it under
+**Bot access**. See [Mint's MCP guide](https://docs.mint.gg/integrations/mcp).
 
 ### Servers that ask you to sign in
 

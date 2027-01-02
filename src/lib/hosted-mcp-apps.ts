@@ -3,6 +3,7 @@ import { Blocks, Clapperboard, CreditCard, Mail, PhoneCall, RadioTower, Smartpho
 import adplugLogo from "@/assets/adplug/logo.png";
 import bubblavLogo from "@/assets/bubblav/logo.png";
 import klingAiLogo from "@/assets/kling-ai/logo.png";
+import mintLogo from "@/assets/mint/logo.png";
 import poppyLogo from "@/assets/poppy/logo.png";
 import whopLogo from "@/assets/whop/logo.png";
 import type { LocaleKey } from "@/locales";
@@ -175,6 +176,15 @@ export const HOSTED_MCP_APPS = [
     description: "klingAiCn.description",
     notice: "klingAiCn.notice",
     keywords: "kling klingai kling-ai-cn china kling 4.5 preview 可灵 4.5 preview ai image video audio generate generation picture clip film omni motion control",
+  },
+  {
+    id: "mint",
+    label: "Mint",
+    url: "https://mcp.mint.gg/mcp",
+    icon: { image: mintLogo },
+    description: "mint.description",
+    notice: "mint.notice",
+    keywords: "mint mint.gg 3d model models glb gltf stl cc0 free library text to 3d image to 3d generate game assets worlds materials blender three.js 3d printing",
   },
   {
     id: "composio-connect",

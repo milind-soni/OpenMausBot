@@ -499,6 +499,8 @@
   "klingAi.notice": "Sign in with your Kling AI Global account (kling.ai). No API key needed. A bot that can use Kling AI can start video, image and audio generations that spend credits on your account, so choose which bots get it under Bot access.",
   "klingAiCn.description": "AI videos, images and audio your bots make with Kling AI (可灵) models, on your own klingai.com account.",
   "klingAiCn.notice": "Sign in with your Kling AI China account (klingai.com). No API key needed. A bot that can use Kling AI (China) can start video, image and audio generations that spend credits on your account, so choose which bots get it under Bot access.",
+  "mint.description": "Free CC0 3D models your bots can search, and 3D models, worlds and materials they make on your own Mint account.",
+  "mint.notice": "Sign in with your Mint account. No API key needed. Searching the free models costs nothing. A bot that can use Mint can also start generations that spend your paid Mint Credits, and create, rename or archive your Mint projects, so choose which bots get it under Bot access.",
   "composioConnect.description": "Your own Composio account over one MCP connection: the apps already authorized there, without signing in to each one again.",
   "composioConnect.notice": "Sign in with Composio. One connection carries every app authorized in your Composio account, so choose which bots can reach it under Bot access. It is separate from Connected apps: OpenMausBot's own Composio key and its per-app controls do not apply here.",
   "adplug.description": "Google Ads, Meta Ads (Facebook and Instagram), LinkedIn Ads, Microsoft Ads (Bing) and Reddit Ads in one connection: reports, campaigns, budgets, keywords and audiences.",
