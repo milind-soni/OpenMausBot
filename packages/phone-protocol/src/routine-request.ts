@@ -92,8 +92,8 @@ export interface RoutineRequestTargetBot {
 }
 
 export type RoutineRequestOperation =
-  | { action: "create"; routine: RoutineRequestDefinition; forBot?: RoutineRequestTargetBot }
-  | { action: "update"; routineId: string; expectedUpdatedAt: number; changes: RoutineRequestChanges; forBot?: RoutineRequestTargetBot }
+  | { action: "create"; routine: RoutineRequestDefinition; botIds?: string[]; forBot?: RoutineRequestTargetBot }
+  | { action: "update"; routineId: string; expectedUpdatedAt: number; changes: RoutineRequestChanges; botIds?: string[]; forBot?: RoutineRequestTargetBot }
   | { action: "pause"; routineId: string; expectedUpdatedAt: number; forBot?: RoutineRequestTargetBot }
   | { action: "resume"; routineId: string; expectedUpdatedAt: number; forBot?: RoutineRequestTargetBot }
   | { action: "run_now"; routineId: string; expectedUpdatedAt: number; forBot?: RoutineRequestTargetBot }
@@ -124,6 +124,8 @@ export interface RoutineRequestUndo {
   before?: RoutineRequestSnapshot;
   /** On a Cloud home: the routine was the owner's before the change. */
   ownersBefore?: boolean;
+  /** Group membership stays in the server receipt. */
+  groupBefore?: true;
 }
 
 export interface RoutineRequestCardData {

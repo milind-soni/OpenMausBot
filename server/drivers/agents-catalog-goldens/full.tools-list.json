@@ -2312,7 +2312,7 @@
     },
     {
       "name": "trigger_info",
-      "description": "List this bot's routines (schedules), app events and webhooks with ids, timing, status, problems and authoritative time and timezone. Give trigger_id for the last 10 fires. Use include_address only to configure the sending app. Before reporting completion, inspect related monitors and verify enabled=false and nextRunAt=null after stopping them with trigger. Use events before app_event for apps, accounts and events. Use script for the JavaScript API.",
+      "description": "List automations. Routines, app events and webhooks with IDs, timing, status, errors and current time/zone. trigger_id lists 10 latest fires. include_address only for sender setup. Before reporting completion, stop temporary monitors via trigger and verify enabled=false and nextRunAt=null. Use events before app_event and script for the JS API.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2359,7 +2359,7 @@
     },
     {
       "name": "trigger",
-      "description": "Set up or change an automation (a routine) for recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
+      "description": "Manage a routine. Set up or change an automation for recurring or event-based work. Create it in this turn, without asking to confirm. For a later look at this chat use check_back. Use schedule for timed runs (trigger_info first for current time) or type=event for code. Prefer app_event to polling (trigger_info action=events first). Paste a webhook's private address only into the sending app's setup. limit_reset follows AI usage resets. update, pause, resume and run_now take a trigger_id from trigger_info. Pause temporary monitors when done and verify. Use delete_trigger only at the person's request. For people, write name and instructions as they would say them.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -2601,6 +2601,13 @@
               "every_reset"
             ]
           },
+          "bot_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Schedule create/update: replace bot IDs (max 10, owner first). [] for owner only."
+          },
           "for_bot_id": {
             "type": "string",
             "description": "Another bot in your section from list_bots, with its own permissions."
@@ -2617,7 +2624,7 @@
     },
     {
       "name": "delete_trigger",
-      "description": "Delete a trigger for good, only when the person asks (was manage_trigger delete); to stop it for now, pause it with trigger. It applies at once, with an Undo. for_bot_id: ANOTHER bot's trigger in your section.",
+      "description": "Delete only on request. Permanently delete a trigger (was manage_trigger delete); to stop it for now, pause it with trigger. It applies at once, with an Undo. for_bot_id: ANOTHER bot's trigger in your section.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,

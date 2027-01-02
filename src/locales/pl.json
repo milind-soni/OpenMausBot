@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "Cofanie nie zostało zakończone. Właściciel musi sprawdzić i zapisać harmonogram.",
+  "server.routines.card.membersDenied": "Nie możesz już zarządzać wszystkimi botami w tym harmonogramie.",
+  "server.routines.card.clearComputer": "Usuń przypisanie komputera do harmonogramu przed dodaniem kolejnego bota.",
   "cloudSuggestion.result": "Chcesz uruchamiać to zadanie przy wyłączonym komputerze? Możesz przenieść tego bota i jego procedury do Cloud.",
   "cloudSuggestion.phone": "Telefon łączy się z tym komputerem. Dzięki Cloud możesz korzystać z botów nawet wtedy, gdy komputer jest wyłączony.",
   "server.routines.personalReset": "Team Cloud nie wykrywa momentu odnowienia Twojego osobistego limitu Claude. Wybierz godzinę.",

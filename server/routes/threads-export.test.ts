@@ -10,7 +10,7 @@ import { DATA_DIR } from "../config.ts";
 import type { ModelSelection } from "../contracts.ts";
 import { json, readBody } from "../harness/http.ts";
 import type { RequestAuth } from "../request-auth.ts";
-import { Store } from "../store.ts";
+import { Store, type Message } from "../store.ts";
 import { dispatchRoutes } from "./table.ts";
 import { createThreadRoutes, type ThreadRouteDeps } from "./threads.ts";
 
@@ -50,6 +50,20 @@ async function serve(store: Store): Promise<string> {
 }
 
 describe("GET /api/threads/:id/export", () => {
+  it("omits private proposal members from JSON without changing the saved card", async () => {
+    const store = new Store(() => sonnet);
+    const bot = store.createBot({ name: "Scout" }, { seedMessages: false });
+    const operation = { action: "create", routine: { name: "Run", instructions: "Check" }, botIds: ["private"] };
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", text: "Proposal",
+      card: { routineRequest: { operation } } as unknown as NonNullable<Message["card"]> });
+    const base = await serve(store);
+    const result = await fetch(`${base}/api/threads/${bot.threadId}/export?format=json`);
+    const body = await result.json();
+    expect(body).not.toHaveProperty("messages.0.card.routineRequest.operation.botIds");
+    expect(body).toMatchObject({ messages: [{ text: "Proposal", card: { routineRequest: { operation: { action: "create" } } } }] });
+    expect(store.messagesFor(bot.threadId)[0]).toHaveProperty("card.routineRequest.operation.botIds", ["private"]);
+  });
+
   it.each(["```js\nconst answer = 42;", "~~~js\nconst answer = 42;"])("keeps a follow-up outside an unfinished code block: %s", async (text) => {
     const store = new Store(() => sonnet);
     const bot = store.createBot({ name: "Coder" }, { seedMessages: false });

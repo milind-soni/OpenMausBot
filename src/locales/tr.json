@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "Geri alma tamamlanmadı. Sahibinin zamanlamayı gözden geçirip kaydetmesi gerekiyor.",
+  "server.routines.card.membersDenied": "Artık bu zamanlamadaki tüm botları yönetemezsiniz.",
+  "server.routines.card.clearComputer": "Başka bir bot eklemeden önce zamanlamanın bilgisayar ayarını kaldırın.",
   "cloudSuggestion.result": "Bilgisayarın kapalıyken de çalışsın mı? Bu botu ve rutinlerini Cloud’a taşıyabilirsin.",
   "cloudSuggestion.phone": "Telefonun bu bilgisayara bağlanıyor. Cloud ile bilgisayarın kapalıyken de botlarını kullanabilirsin.",
   "server.routines.personalReset": "Team Cloud kişisel Claude limitinizin ne zaman sıfırlandığını algılayamaz. Bir saat seçin.",

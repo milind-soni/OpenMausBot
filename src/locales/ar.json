@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "لم يكتمل التراجع. على المالك مراجعة الجدول وحفظه.",
+  "server.routines.card.membersDenied": "لم يعد بإمكانك إدارة كل الروبوتات في هذا الجدول.",
+  "server.routines.card.clearComputer": "أزل إعداد الكمبيوتر من الجدول قبل إضافة روبوت آخر.",
   "cloudSuggestion.result": "هل تريد تشغيل هذه المهمة عندما يكون الكمبيوتر مغلقًا؟ يمكنك نقل هذا البوت وإجراءاته المجدولة إلى Cloud.",
   "cloudSuggestion.phone": "يتصل هاتفك بهذا الكمبيوتر. مع Cloud يمكنك استخدام البوتات حتى عندما يكون الكمبيوتر مغلقًا.",
   "server.routines.personalReset": "لا يمكن لـ Team Cloud معرفة موعد تجدد حد Claude الشخصي. اختر وقتًا بدلاً من ذلك.",

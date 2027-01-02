@@ -5,10 +5,22 @@ import {
   ENGINE_ID, MAX_DATE_MS, TIME, intervalWindowMinutes, refineStoredInterval, storedCronScheduleSchema,
   storedIntervalWindowSchema, storedLimitResetDefinition, storedWeekdaysSchema,
 } from "../shared/routine-schedule-schema.ts";
+import { MAX_ROUTINE_BOTS } from "./routine-lanes.ts";
 import type { JsonValue } from "./schema.ts";
 
 export { ENGINE_ID, MAX_DATE_MS, TIME, intervalWindowMinutes };
 export const ROUTINE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
+const memberList = z.array(z.string().trim().min(1).max(128)).max(MAX_ROUTINE_BOTS);
+const storedMembers = memberList.min(1).refine(ids => new Set(ids).size === ids.length).optional();
+
+/** Omission keeps the current group. An explicit empty list keeps only the owner. */
+export function proposalMembers(owner: string) {
+  return memberList
+    .transform((ids) => [...new Set([owner, ...ids])])
+    .refine((ids) => ids.length <= MAX_ROUTINE_BOTS, `Choose at most ${MAX_ROUTINE_BOTS} bots including the owner`)
+    .optional();
+}
 
 export const jsonObjectSchema = z.record(z.string(), z.custom<JsonValue>());
 export const toolIntervalWindowSchema = z.object({
@@ -62,11 +74,7 @@ export const routineToolChangesSchema = routineToolDefinitionSchema
   .omit({ timeoutMinutes: true, script: true })
   .partial()
   .extend({ maxAiRunsPerDay: z.number().int().min(1).max(1_440).nullable().optional(), timeoutMinutes: z.number().nullable().optional(), script: toolScriptChangeSchema.nullable().optional() })
-  .strict()
-  .refine(
-  (changes) => Object.values(changes).some((value) => value !== undefined),
-  "Choose at least one routine field to update",
-);
+  .strict();
 
 /** Authorized by the harness route (existence + same section) before it gets here, and again at confirm time. */
 export const targetBotSchema = z.object({
@@ -74,13 +82,17 @@ export const targetBotSchema = z.object({
   name: z.string().min(1).max(80),
 }).strict();
 export const routineProposalSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("create"), routine: routineToolDefinitionSchema, forBot: targetBotSchema.optional() }).strict(),
-  z.object({ action: z.literal("update"), routineId: z.string().max(128), changes: routineToolChangesSchema, forBot: targetBotSchema.optional() }).strict(),
+  z.object({ action: z.literal("create"), routine: routineToolDefinitionSchema, botIds: memberList.optional(), forBot: targetBotSchema.optional() }).strict(),
+  z.object({ action: z.literal("update"), routineId: z.string().max(128), changes: routineToolChangesSchema, botIds: memberList.optional(), forBot: targetBotSchema.optional() }).strict(),
   z.object({ action: z.literal("pause"), routineId: z.string().max(128), forBot: targetBotSchema.optional() }).strict(),
   z.object({ action: z.literal("resume"), routineId: z.string().max(128), forBot: targetBotSchema.optional() }).strict(),
   z.object({ action: z.literal("run_now"), routineId: z.string().max(128), forBot: targetBotSchema.optional() }).strict(),
   z.object({ action: z.literal("delete"), routineId: z.string().max(128), forBot: targetBotSchema.optional() }).strict(),
-]);
+]).refine(operation =>
+  operation.action !== "update" || operation.botIds !== undefined ||
+  Object.values(operation.changes).some(value => value !== undefined),
+  "Choose at least one routine field to update",
+);
 
 export const storedScheduleSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("event") }).strict(),
@@ -143,24 +155,24 @@ export const storedChangesSchema = storedDefinitionSchema
     maxAiRunsPerDay: z.number().int().min(1).max(1_440).nullable().optional(),
     timeoutMinutes: z.number().int().min(5).max(1_440).nullable().optional(),
   })
-  .strict()
-  .refine(
-  (changes) => Object.values(changes).some((value) => value !== undefined),
-  "Stored routine update must change at least one field",
-);
+  .strict();
 export const storedManageBase = {
   routineId: z.string().regex(ROUTINE_ID),
   expectedUpdatedAt: z.number().int().nonnegative(),
   forBot: targetBotSchema.optional(),
 };
 export const storedOperationSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("create"), routine: storedDefinitionSchema, forBot: targetBotSchema.optional() }).strict(),
-  z.object({ action: z.literal("update"), ...storedManageBase, changes: storedChangesSchema }).strict(),
+  z.object({ action: z.literal("create"), routine: storedDefinitionSchema, botIds: storedMembers, forBot: targetBotSchema.optional() }).strict(),
+  z.object({ action: z.literal("update"), ...storedManageBase, changes: storedChangesSchema, botIds: storedMembers }).strict(),
   z.object({ action: z.literal("pause"), ...storedManageBase }).strict(),
   z.object({ action: z.literal("resume"), ...storedManageBase }).strict(),
   z.object({ action: z.literal("run_now"), ...storedManageBase }).strict(),
   z.object({ action: z.literal("delete"), ...storedManageBase }).strict(),
-]);
+]).refine(operation =>
+  operation.action !== "update" || operation.botIds !== undefined ||
+  Object.values(operation.changes).some(value => value !== undefined),
+  "Stored routine update must change at least one field",
+);
 export const storedSnapshotSchema = storedDefinitionSchema.extend({
   enabled: z.boolean(),
   pushLine: z.string().max(400).optional(),
@@ -174,6 +186,7 @@ export const storedUndoSchema = z.object({
   appliedUpdatedAt: z.number().int().nonnegative().optional(),
   before: storedSnapshotSchema.optional(),
   ownersBefore: z.boolean().optional(),
+  groupBefore: z.literal(true).optional(),
 }).strict();
 export const routineRequestCardDataSchema = z.object({
   version: z.literal(1),
@@ -185,7 +198,10 @@ export const routineRequestCardDataSchema = z.object({
   appliedAt: z.number().int().nonnegative().optional(),
   resultId: z.string().min(1).max(128).optional(),
   undo: storedUndoSchema.optional(),
-}).strict();
+}).strict().refine(({ botId, operation }) =>
+  (operation.action !== "create" && operation.action !== "update") ||
+  !operation.botIds || operation.botIds[0] === (operation.forBot?.botId ?? botId),
+);
 
 export type RoutineToolScheduleInput = z.infer<typeof routineToolScheduleSchema>;
 export type RoutineToolDefinitionInput = z.infer<typeof routineToolDefinitionSchema>;

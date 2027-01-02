@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "復原尚未完成。擁有者需要檢查並儲存排程。",
+  "server.routines.card.membersDenied": "你已無法管理此排程中的所有機器人。",
+  "server.routines.card.clearComputer": "新增其他機器人前，請先清除此排程的電腦設定。",
   "cloudSuggestion.result": "想在電腦關機後也能執行嗎？你可以將這個機器人和它的排程移到雲端。",
   "cloudSuggestion.phone": "手機連線到這台電腦。使用雲端後，即使電腦關機，你也能使用機器人。",
   "server.routines.personalReset": "Team Cloud 無法偵測個人 Claude 用量上限何時重設。請選擇具體時間。",

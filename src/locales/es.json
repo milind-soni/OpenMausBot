@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "No se terminó de deshacer el cambio. El propietario debe revisar y guardar la programación.",
+  "server.routines.card.membersDenied": "Ya no puedes gestionar todos los bots de esta programación.",
+  "server.routines.card.clearComputer": "Quita el equipo asignado antes de añadir otro bot.",
   "cloudSuggestion.result": "¿Quieres que se ejecute con el ordenador apagado? Puedes mover este bot y sus rutinas a Cloud.",
   "cloudSuggestion.phone": "Tu teléfono se conecta a este ordenador. Con Cloud puedes usar tus bots incluso cuando esté apagado.",
   "server.routines.personalReset": "Team Cloud no puede detectar cuándo se restablece tu límite personal de Claude. Elige una hora.",

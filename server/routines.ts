@@ -1,5 +1,7 @@
 import { enqueueAutomationEvent, eventReady, startEvent, dueTimeouts, consumeCheckpoint, validateEventRun, type EventOrigin, type EventRunFields } from "./routine-events.ts";
 import { randomUUID } from "node:crypto";
+import { forgetGroupProposals } from "./routine-group-proposal.ts";
+import { saveGroupChange } from "./routine-group-storage.ts";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -13,7 +15,7 @@ import type { GroupGoalRunStatus } from "../shared/group-goal-run.ts";
 import type { ModelSelection } from "../shared/wire.ts";
 import type { BackupRefusal } from "./host/limit-takeover.ts";
 import { intervalAllowsOccurrence, isSameLocalDay, latestIntervalOccurrence } from "./routine-intervals.ts";
-import { initialOccurrence, limitResetOccurrence, mergeScheduleUpdate, nextOccurrence, rescheduledLocalTimes, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts"; import { markRunsHandled, noteAlertOnce } from "./routine-alert-once.ts";
+import { initialOccurrence, limitResetOccurrence, nextOccurrence, rescheduledLocalTimes, RoutineScheduleError, type RoutineSchedule, type RoutineScheduleInput } from "./routine-schedules.ts"; import { markRunsHandled, noteAlertOnce } from "./routine-alert-once.ts";
 import { runsOnce } from "../shared/limit-reset.ts"; import { limitResetRunOwed } from "./limit-reset-owed.ts";
 import {
   isRoutineProblemRun, type RoutineAccess, type RoutineCheck, type RoutineCheckAccounts, type RoutineScript, type RoutineScriptRun, type RoutineContextAttachment, type RoutineDelivery, type RoutineIntervalWindow, type RoutineRetryCause,
@@ -39,13 +41,13 @@ import { clearSignedOut, markSignedOut, needsOtherApps, readingAs, replaceAccoun
 import { loadInstalledPackage, matchingRequestReceipt, rememberRequest } from "./routine-load.ts";
 import { applyHolds, holdCauses, type AppliedHolds } from "./routine-holds.ts"; import { BARRED_WHILE_RUNNING, barredRoutines, endRuns, switchOff, type EndedRuns } from "./routine-barred.ts"; import { dueFrom, postponedRoutines, waitsForResume } from "./routine-postponed.ts";
 import { cancelUnfinishedRuns, interruptRunTurns } from "./routine-stops.ts"; import { refuseKeptComputer } from "./routine-computer.ts";
-import { sanitizeInput, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, laneBusy, occurrenceRow, onLane, routineBots, updatedRoutineBots } from "./routine-lanes.ts"; import { BehindBusy } from "./routine-behind-busy.ts";
+import { sanitizeInput, sanitizeRoutineUpdate, turnOnOneConversation } from "./routine-input.ts"; import { dropRoutineBot, earliestLanePlan, occurrenceRoutineId, freeLaneBots, lanesPaused, laneBusy, occurrenceRow, onLane, routineBots } from "./routine-lanes.ts"; import { BehindBusy } from "./routine-behind-busy.ts";
 import { applyCheckResult, codedLine, keptRunOutput, nothingNewLine, routineLine, runLineFields, type RoutineLine, type RoutineLineCodes, type RoutineTroubleCode } from "./routine-lines.ts";
 import { checkHold, CHECK_BOOT_HOLD_MS, codeFirst, recordCheckRun, type CheckHold } from "./routine-check-pacing.ts";
 import type { RoutineScriptInput } from "./routine-script.ts";
 import type { RoutineCheckResult, RoutineChecks } from "./routine-check-types.ts";
 import { lastTick, scriptLostRun, scriptIdentity, scriptRanFor, scriptResultKept } from "./routine-script-runs.ts"; import { assertArgsRun, clearScriptArgs, heldArgsRoutines, holdArgsRun, spentScriptArgs, startScriptArgs, type ScriptArgsFields } from "./routine-run-args.ts";
-import { reachableRoutineReceipts, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
+import { groupUpdateReceipt, recoverPendingReceipts, restoredGroup, requestReceipt, deletedGroupReceipt, receiptOwners, reachableRoutineReceipts, type RoutineRequestCommit, type RoutineRequestCommitFor, type RoutineRequestOwner, type RoutineRequestReceipt } from "./routine-request-receipt.ts";
 import { allocateRun, applyResultsInput, clearQueuedLent, resolveRoutineResultsThread, routineRunDefinition, type ResultsThreadAllocation } from "./routine-run-definition.ts";
 
 export type { RoutineContextAttachment, RoutineIntervalWindow, RoutineRunStatus, RoutineRunTrigger };
@@ -271,6 +273,7 @@ export const ROUTINE_RESTARTED = "OpenMausBot restarted while this routine was r
 const MAX_RUNS = 2_000;
 const earliest = (...times: Array<number | null>): number | null => times.reduce<number | null>((first, at) => at === null ? first : first === null ? at : Math.min(first, at), null);
 export class RoutineManager {
+  get proposalStorageFile() { return this.file; }
   private readonly file: string; private readonly disk: AutomationFile;
   private readonly now: () => number;
   private readonly options: RoutineManagerOptions;
@@ -278,6 +281,7 @@ export class RoutineManager {
   /** Written back unchanged on every save, so unrelated work never deletes a repairable row. */
   private unloadedRoutines: Routine[] = [];
   private runs: RoutineRun[] = [];
+  private pendingGroupReceipts: RoutineRequestReceipt[] = [];
   private routineRequestReceipts: RoutineRequestReceipt[] = [];
   private webhookRunReceipts: EventRunReceipt[] = [];
   private timer: DueTimer | null = null;
@@ -313,7 +317,7 @@ export class RoutineManager {
     if (read.state === "unreadable" && !before) console.error(`routines: ${this.file} cannot be read (${read.reason}), so no routine runs until it can; it is left as it is, with a copy at ${keepUnreadableAside(this.file) ?? "no path (the copy failed)"}`);
     if (read.state === "missing") this.oneConversationDefaulted = true; if (read.state !== "ok") return read.state === "missing";
     ({ routines: this.routines, unloadedRoutines: this.unloadedRoutines, runs: this.runs, malformedAttachments: this.malformedAttachments, routineRequestReceipts: this.routineRequestReceipts,
-      webhookRunReceipts: this.webhookRunReceipts, frozenPending: this.frozenPending, ownerNotices: this.ownerNotices, holds: this.holds,
+      pendingGroupReceipts: this.pendingGroupReceipts, webhookRunReceipts: this.webhookRunReceipts, frozenPending: this.frozenPending, ownerNotices: this.ownerNotices, holds: this.holds,
       startupLaunchId: this.startupLaunchId, noStartOffsChecked: this.noStartOffsChecked, oneConversationDefaulted: this.oneConversationDefaulted } = read);
     this.disk.loaded(read.text);
     const cut = settleRestored(this.routines, this.runs, this.ledger.restoredThrough, this.now(), (routine, past) => this.advancePastOccurrence(routine, past, past)).map(cloneRun); this.ledger.restoredThrough = null; for (const run of read.spentArgs) cut.push(cloneRun(run));
@@ -429,38 +433,31 @@ export class RoutineManager {
     return run ? cloneRun(run) : null;
   }
 
+  recoverPendingGroups(confirmed: (row: RoutineRequestReceipt) => boolean | "unresolved"): void {
+    if (!this.unreadable) recoverPendingReceipts(this.pendingGroupReceipts, this.routineRequestReceipts, this.routines, this.unloadedRoutines, confirmed);
+  }
+
   checkInProgress(id: string): boolean { return this.checking.has(id); }
   routineRequestReceipt(requestId: string): RoutineRequestReceipt | null {
-    const receipt = this.routineRequestReceipts.find((candidate) => candidate.requestId === requestId);
-    return receipt ? { ...receipt } : null;
+    return requestReceipt(this.routineRequestReceipts, requestId);
   }
   routineRequestReceiptOwners(): RoutineRequestOwner[] {
-    return this.routineRequestReceipts.map(({ requestId, messageId, botId, threadId }) => ({
-      requestId,
-      messageId,
-      botId,
-      threadId,
-    }));
+    return receiptOwners(this.routineRequestReceipts);
   }
 
   /** Unsettled receipts are never count-evicted: an open card keeps its exactly-once recovery for its whole life. */
   forgetRoutineRequestReceipt(request: RoutineRequestCommit): boolean {
     const receipt = this.matchingRoutineRequestReceipt(request);
     if (!receipt) return false;
-    const index = this.routineRequestReceipts.indexOf(receipt);
-    this.commitMutation(() => {
-      this.routineRequestReceipts.splice(index, 1);
-    });
+    this.commitMutation(() => { this.routineRequestReceipts.splice(this.routineRequestReceipts.indexOf(receipt), 1); });
     return true;
   }
 
   forgetRoutineRequestReceiptsForThread(threadId: string): number {
+    forgetGroupProposals(this.file, threadId);
     const kept = this.routineRequestReceipts.filter((receipt) => receipt.threadId !== threadId);
     const removed = this.routineRequestReceipts.length - kept.length;
-    if (removed === 0) return 0;
-    this.commitMutation(() => {
-      this.routineRequestReceipts = kept;
-    });
+    if (removed) this.commitMutation(() => { this.routineRequestReceipts = kept; });
     return removed;
   }
 
@@ -507,6 +504,16 @@ export class RoutineManager {
   }
 
   create(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, reservedId?: string): Routine {
+    return this.createRoutine(input, request, undefined, reservedId);
+  }
+
+  restoreDeletedRoutine(input: RoutineInput, groupRequestId?: string): Routine {
+    const receipt = groupRequestId ? deletedGroupReceipt(this.routineRequestReceipts, groupRequestId, input.botId) : undefined;
+    const restored = restoredGroup(this.routines, receipt, input.botId);
+    return restored ? this.routineWithHealth(restored) : this.createRoutine(input, undefined, receipt);
+  }
+
+  private createRoutine(input: RoutineInput, request?: RoutineRequestCommitFor<"create">, restore?: RoutineRequestReceipt, reservedId?: string): Routine {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -527,9 +534,9 @@ export class RoutineManager {
       throw new Error("This interval has no future runs. Choose a later end date or turn it off.");
     }
     const routine: Routine = { ...clean, id: reservedId ?? randomUUID(),
-      ...(request ? { useLentComputer: undefined } : {}),
-      // Only a confirmed chat card supplies `request`: the calendar API cannot pick an arbitrary transcript.
-      sourceThreadId: request?.threadId,
+      ...(request || restore?.previousSourceThreadId ? { useLentComputer: undefined } : {}),
+      // Only a confirmed chat card or its private Undo receipt can supply a transcript.
+      sourceThreadId: request?.threadId ?? restore?.previousSourceThreadId,
       nextRunAt,
       createdAt: at, editedAt: at,
       updatedAt: at,
@@ -537,6 +544,7 @@ export class RoutineManager {
     const discardResults = applyResultsInput(this.options, routine, input.resultsThreadId);
     this.commitMutation(() => {
       this.routines.unshift(routine);
+      if (restore) restore.restoredId = routine.id;
       if (request) this.rememberRoutineRequest(request, routine.id, at);
     }, discardResults);
     this.emitRoutine(routine);
@@ -546,7 +554,7 @@ export class RoutineManager {
   /** Routines and runs another server holds, under their own ids: `apply` edits the lists, which are saved whole or not at all. */
   adopt(apply: (held: { routines: Routine[]; runs: RoutineRun[] }) => Routine[]): void { this.assertWritable(); let changed: Routine[] = []; this.commitMutation(() => { changed = apply({ routines: this.routines, runs: this.runs }); }); for (const routine of changed) this.emitRoutine(routine); }
 
-  update(id: string, patch: Partial<RoutineInput>, request?: RoutineRequestCommitFor<"update" | "pause" | "resume">, undo = false): Routine | null {
+  update(id: string, patch: Partial<RoutineInput>, request?: RoutineRequestCommitFor<"update" | "pause" | "resume">, undo = false, undoRequestId?: string): Routine | null {
     this.assertWritable();
     if (request) {
       const receipt = this.matchingRoutineRequestReceipt(request);
@@ -558,28 +566,9 @@ export class RoutineManager {
     const routine = this.routines.find((r) => r.id === id);
     if (!routine) return null;
     const now = this.now();
-    const clean = sanitizeInput({
-      name: patch.name ?? routine.name,
-      prompt: patch.prompt ?? routine.prompt,
-      target: patch.target ?? routine.target,
-      botId: patch.botId ?? routine.botId, botIds: updatedRoutineBots(routine, patch),
-      groupId: Object.hasOwn(patch, "groupId") ? patch.groupId : routine.groupId, mentions: Object.hasOwn(patch, "mentions") ? patch.mentions : patch.prompt != null && patch.prompt !== routine.prompt ? null : routine.mentions,
-      runOn: patch.runOn ?? routine.runOn, useLentComputer: Object.hasOwn(patch, "useLentComputer") && !request ? patch.useLentComputer : routine.useLentComputer, // Security: a chat card never changes it.
-      enabled: patch.enabled ?? routine.enabled,
-      schedule: patch.schedule ? mergeScheduleUpdate(routine.schedule, patch.schedule) : routine.schedule,
-      durationMinutes: patch.durationMinutes ?? routine.durationMinutes,
-      maxAiRunsPerDay: Object.hasOwn(patch, "maxAiRunsPerDay") ? patch.maxAiRunsPerDay : routine.maxAiRunsPerDay,
-      timeoutMinutes: Object.hasOwn(patch, "timeoutMinutes") ? patch.timeoutMinutes : routine.timeoutMinutes,
-      attachments: patch.attachments ?? routine.attachments,
-      continuity: patch.continuity ?? routine.continuity, sameConversation: patch.sameConversation ?? routine.sameConversation, pauseAfterFiring: Object.hasOwn(patch, "pauseAfterFiring") ? patch.pauseAfterFiring : routine.pauseAfterFiring,
-      modelSelection: Object.hasOwn(patch, "modelSelection") ? patch.modelSelection : routine.modelSelection,
-      overlap: Object.hasOwn(patch, "overlap") ? patch.overlap : routine.overlap,
-      runOnStartup: patch.runOnStartup ?? routine.runOnStartup, misfire: Object.hasOwn(patch, "misfire") ? patch.misfire : routine.misfire, catchUpMaxMinutes: Object.hasOwn(patch, "catchUpMaxMinutes") ? patch.catchUpMaxMinutes : routine.catchUpMaxMinutes, pushLine: Object.hasOwn(patch, "pushLine") ? patch.pushLine : routine.pushLine,
-      checks: Object.hasOwn(patch, "checks") ? patch.checks : routine.checks, accounts: Object.hasOwn(patch, "accounts") ? patch.accounts : routine.accounts,
-      script: Object.hasOwn(patch, "script") ? patch.script : undefined,
-      access: Object.hasOwn(patch, "access") ? patch.access : routine.access,
-      deliver: Object.hasOwn(patch, "deliver") ? patch.deliver : routine.deliver, computer: Object.hasOwn(patch, "computer") ? patch.computer : routine.computer,
-    }, now, Object.hasOwn(patch, "script") ? undefined : routine.script);
+    const restore = undoRequestId ? groupUpdateReceipt(this.routineRequestReceipts, undoRequestId, id, routine.updatedAt) : undefined;
+    if (undoRequestId && !restore) return null;
+    const clean = sanitizeRoutineUpdate(routine, patch, now, Boolean(request));
     if (patch.schedule || patch.enabled) this.checkReset(clean.schedule);
     clean.schedule = this.timedSchedule(clean.schedule, routine.id);
     if (routineBots(clean).some((botId) => this.targetMissing({ ...clean, botId }))) throw new Error(this.missingTargetMessage(clean.target)); if (patch.computer || clean.botId !== routine.botId || patch.botIds) for (const botId of routineBots(clean)) refuseKeptComputer({ ...clean, botId }, this.options.teamComputer);
@@ -615,7 +604,8 @@ export class RoutineManager {
       if (Object.hasOwn(patch, "timeoutMinutes") && patch.timeoutMinutes == null) delete routine.timeoutMinutes;
       if (enabledChanged && clean.enabled) markRunsHandled(this.runs, routine.id);
       if (patch.enabled === false) stopped = cancelUnfinishedRuns(this.runs, routine.id, this.now(), "paused");
-      if (request) this.rememberRoutineRequest(request, routine.id, now);
+      if (restore) restore.restoredRevision = routine.updatedAt;
+      if (request) this.rememberRoutineRequest(request.groupSnapshot ? { ...request, groupRevision: routine.updatedAt } : request, routine.id, now);
     }, discardResults);
     for (const run of stopped?.cancelled ?? []) this.emitRun(run); for (const run of clearedLent) if (run.status === "queued") this.emitRun(run);
     interruptRunTurns(stopped?.waited ?? [], this.options);
@@ -649,7 +639,16 @@ export class RoutineManager {
   /** A deleted bot's schedules go with it, or with `routineId` that one only (one person's alone, gone as they leave a team): each is removed, its unfinished runs stop, and its run history is dropped. */
   removeForBot(botId: string, routineId?: string) {
     for (const routine of this.routines.filter((candidate) => candidate.botId === botId && (routineId === undefined || candidate.id === routineId))) this.remove(routine.id);
-    const dropped = routineId === undefined ? this.routines.filter((routine) => routine.botId !== botId && routine.botIds?.includes(botId)) : []; if (dropped.length) { this.commitMutation(() => dropRoutineBot(dropped, botId)); for (const routine of dropped) this.emitRoutine(routine); }
+    const dropped = routineId === undefined ? this.routines.filter((routine) => routine.botId !== botId && routine.botIds?.includes(botId)) : [];
+    if (dropped.length) {
+      this.commitMutation(() => {
+        const now = this.now();
+        for (const routine of dropRoutineBot(dropped, botId)) {
+          routine.updatedAt = Math.max(now, routine.updatedAt + 1);
+        }
+      });
+      for (const routine of dropped) this.emitRoutine(routine);
+    }
     for (const run of this.runs) {
       if (run.botId !== botId || (routineId !== undefined && run.routineId !== routineId) || !["queued", "running", "waiting"].includes(run.status)) continue;
       run.status = "cancelled";
@@ -1473,7 +1472,7 @@ export class RoutineManager {
     };
     try {
       mutate();
-      this.save();
+      saveGroupChange(this.file, before.receipts, this.routineRequestReceipts, stage => this.save(stage), this.pendingGroupReceipts);
     } catch (error) {
       this.routines = before.routines;
       this.runs = before.runs;
@@ -1485,7 +1484,7 @@ export class RoutineManager {
   }
 
   /** Lands at the end of the running save batch (server/save-batch.ts); what a caller rolls back on failure uses save. */ private saveLater() { saveSoon(this, () => this.save()); }
-  private save() {
+  private save(stage?: (tmp: string) => void) {
     if (this.unreadable) { this.progress.written(); return; }
     evictRuns(this.runs, MAX_RUNS); const recordOccurrences = this.ledger.observe(this.routines, this.runs.map(occurrenceRow));
     mkdirSync(dirname(this.file), { recursive: true });
@@ -1499,7 +1498,7 @@ export class RoutineManager {
       ...(this.startupLaunchId === undefined ? {} : { startupLaunchId: this.startupLaunchId }), ...(this.noStartOffsChecked ? { noStartOffsChecked: true } : {}), ...(this.oneConversationDefaulted ? { oneConversationDefaulted: true } : {}),
       ...(this.ownerNotices.length ? { ownerNotices: this.ownerNotices } : {}),
       ...(this.holds.length ? { holds: this.holds } : {}),
-    } satisfies RoutineFile);
+    } satisfies RoutineFile, stage);
     this.progress.written(); recordOccurrences();
   }
 }

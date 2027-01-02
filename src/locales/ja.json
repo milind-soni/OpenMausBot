@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "取り消しが完了していません。所有者がスケジュールを確認して保存する必要があります。",
+  "server.routines.card.membersDenied": "このスケジュールのすべてのボットを管理する権限がありません。",
+  "server.routines.card.clearComputer": "別のボットを追加する前に、スケジュールのコンピューター設定を解除してください。",
   "cloudSuggestion.result": "パソコンの電源を切っても実行したいですか？このボットとルーチンをクラウドに移せます。",
   "cloudSuggestion.phone": "スマートフォンはこのパソコンに接続します。クラウドなら、パソコンの電源を切ってもボットを使えます。",
   "server.routines.personalReset": "Team Cloud では個人の Claude の利用上限がリセットされる時刻を検出できません。時刻を指定してください。",

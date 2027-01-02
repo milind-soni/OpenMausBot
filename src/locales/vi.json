@@ -1,4 +1,7 @@
 {
+  "server.routines.card.undoIncomplete": "Chưa hoàn tác xong. Chủ sở hữu cần xem lại và lưu lịch.",
+  "server.routines.card.membersDenied": "Bạn không còn có thể quản lý tất cả bot trong lịch này.",
+  "server.routines.card.clearComputer": "Hãy xóa cài đặt máy tính của lịch trước khi thêm bot khác.",
   "cloudSuggestion.result": "Bạn muốn tác vụ này chạy ngay cả khi máy tính tắt? Bạn có thể chuyển bot này và các tác vụ định kỳ sang Cloud.",
   "cloudSuggestion.phone": "Điện thoại kết nối với máy tính này. Với Cloud, bạn có thể dùng bot ngay cả khi máy tính tắt.",
   "server.routines.personalReset": "Team Cloud không thể xác định khi nào hạn mức Claude cá nhân của bạn được đặt lại. Hãy chọn giờ.",

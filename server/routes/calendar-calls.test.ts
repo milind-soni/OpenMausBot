@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CalendarCall } from "../calendar-calls.ts";
 import { json, readBody } from "../harness/http.ts";
 import { requiredScope } from "../request-auth.ts";
-import type { GroupRecord } from "../store.ts";
+import type { GroupRecord, Message } from "../store.ts";
 import { createCalendarCallRoutes, type CalendarCallRouteDeps } from "./calendar-calls.ts";
 import { dispatchRoutes } from "./table.ts";
 
@@ -34,7 +34,7 @@ async function serve(deps: Partial<CalendarCallRouteDeps> = {}, state: { exists?
     audienceConflict: () => state.conflict ?? null,
     ensureRoom,
     roomView: () => ({ id: "room" }),
-    messages: () => [{ id: "m1" }],
+    messages: () => [{ id: "m1", role: "bot", kind: "text", at: 1, text: "" }],
     ...deps,
   })];
   const server = createServer(async (req, res) => {
@@ -87,11 +87,22 @@ describe("the calendar-calls module through the route table", () => {
     expect(await failed.json()).toEqual({ error: "bad input" });
   });
 
+  it("keeps proposed automation members private when reopening a room", async () => {
+    const operation = { action: "update", botIds: ["private"] };
+    const message = { id: "card", card: { routineRequest: { operation } } } as unknown as Message;
+    const { base } = await serve({ messages: () => [message] });
+    const opened = await post(base, "/api/calendar-calls/c1/room");
+    expect(await opened.json()).toEqual({ group: { id: "room", messages: [
+      { id: "card", card: { routineRequest: { operation: { action: "update" } } } },
+    ] } });
+    expect(operation.botIds).toEqual(["private"]);
+  });
+
   it("opens a room only for a multi-bot call that exists", async () => {
     const { base, ensureRoom } = await serve();
     const opened = await post(base, "/api/calendar-calls/c1/room");
     expect(opened.status).toBe(200);
-    expect(await opened.json()).toEqual({ group: { id: "room", messages: [{ id: "m1" }] } });
+    expect(await opened.json()).toEqual({ group: { id: "room", messages: [{ id: "m1", role: "bot", kind: "text", at: 1, text: "" }] } });
     expect(ensureRoom).toHaveBeenCalledWith(call);
     await serve({}, { exists: false }).then(async ({ base: missing }) => {
       const none = await post(missing, "/api/calendar-calls/c1/room");
