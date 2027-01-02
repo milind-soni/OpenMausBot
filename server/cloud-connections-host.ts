@@ -18,6 +18,7 @@ import type { McpOAuthManager } from "./mcp-oauth.ts";
 import type { RequestAuth } from "./request-auth.ts";
 import { isRemoteMcpServer, parseStoredMcpServer, type McpRunsOn } from "./mcp-registry.ts";
 import { personalConnectionRefusal, type CloudTeam } from "./cloud-team.ts";
+import { collectPortableProviderKeys } from "./provider-keys-sync.ts";
 import { createCloudConnectionRoutes } from "./routes/cloud-connections.ts";
 
 export interface CloudConnectionsHostDeps {
@@ -70,9 +71,11 @@ export function createCloudConnectionsHost(deps: CloudConnectionsHostDeps) {
       ...(deps.ownHome ? { ownHome: deps.ownHome } : {}),
       ...(deps.cloudHome?.team ? { personalRefusal: (what: string) => personalConnectionRefusal(deps.cloudHome!.team!, what) } : {}),
       async list() {
-        return { computer, connections: await connections(), heldKeys: heldKeys(deps.config()), engines: await deps.engines().catch((): string[] => []), commands: programs(), ...(deps.cloudHome?.team ? {} : { vaultKeys: true as const, mcpAccess: true as const, mcpAccessReplace: true as const }),
+        const cfg = deps.config();
+        return { computer, connections: await connections(), heldKeys: heldKeys(cfg), providerDigests: collectPortableProviderKeys(cfg).digests, engines: await deps.engines().catch((): string[] => []), commands: programs(), ...(deps.cloudHome?.team ? {} : { vaultKeys: true as const, mcpAccess: true as const, mcpAccessReplace: true as const }),
           ...(deps.cloudHome === null && !managedService() ? { managedApps: false as const } : {}) };
       },
+      providerKeys: () => collectPortableProviderKeys(deps.config()),
       adoptShare: (code) => adoptComposioShare(deps.config(), code),
       adoptOwn: (apiKey, userId) => adoptOwnComposio(deps.config(), apiKey, userId),
       composioConnected,
@@ -97,6 +100,9 @@ export function createCloudConnectionsHost(deps: CloudConnectionsHostDeps) {
       if (what.kind === "connection-fingerprints") return { ok: true, secrets: connectionFingerprints(what.nonce, sources()) };
       if (what.kind === "connection-release") {
         return releaseConnection(what.id, what.digest, { ...sources(), forgetSignIn: (name) => deps.mcpOAuth.forget(name, true) });
+      }
+      if (what.kind === "provider-keys") {
+        return { ok: true, providerKeys: collectPortableProviderKeys(deps.config()) };
       }
       return answerConnection(what.id, sources());
     },
