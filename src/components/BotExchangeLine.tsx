@@ -40,6 +40,20 @@ export function BotExchangeLine() {
   const visible = expanded || !collapsible ? exchanges : exchanges.slice(0, MAX_VISIBLE);
   const hidden = exchanges.length - visible.length;
   const botOf = (id: string | undefined) => id ? bots.find((candidate) => candidate.id === id) : undefined;
+  const toggleButton = collapsible ? (
+    <button
+      type="button"
+      data-bot-exchange-toggle
+      aria-expanded={expanded}
+      onClick={() => setExpanded((openNow) => !openNow)}
+      className={cn(
+        "pointer-events-auto flex h-8 shrink-0 items-center rounded-full px-3 text-[13px] leading-[18px] font-medium text-ink-secondary hover:text-ink",
+        ELEVATED_FLOAT, ELEVATED_TINT,
+      )}
+    >
+      {expanded ? t("chat.showLess") : t("chat.run.more", { count: hidden })}
+    </button>
+  ) : null;
   return (
     <div
       role="status"
@@ -48,85 +62,80 @@ export function BotExchangeLine() {
       className="pointer-events-none mx-5 mb-2 flex justify-center"
     >
       <div
-        data-bot-exchange-track
         className={cn(
-          "pointer-events-auto flex max-w-full items-center gap-2",
-          expanded && collapsible
-            ? "flex-wrap justify-center"
-            : "flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          "flex max-w-full items-center gap-2",
+          expanded && collapsible ? "flex-wrap justify-center" : "flex-nowrap",
         )}
       >
-        {visible.map((entry) => {
-          const state = lineState(entry);
-          if (entry.kind === "self") {
-            const bot = botOf(entry.bot.botId);
-            const title = entry.title ?? entry.bot.name;
-            const label = t("chat.openThread", { title });
+        <div
+          data-bot-exchange-track
+          className={cn(
+            "pointer-events-auto flex min-w-0 items-center gap-2",
+            expanded && collapsible
+              ? "flex-wrap justify-center"
+              : "flex-nowrap overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+          )}
+        >
+          {visible.map((entry) => {
+            const state = lineState(entry);
+            if (entry.kind === "self") {
+              const bot = botOf(entry.bot.botId);
+              const title = entry.title ?? entry.bot.name;
+              const label = t("chat.openThread", { title });
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  data-bot-exchange={entry.id}
+                  data-exchange-kind="self"
+                  data-state={entry.state}
+                  aria-label={`${label} · ${state}`}
+                  title={`${title} · ${state}`}
+                  onClick={() => {
+                    if (store) openThread(store.dispatch, { botId: entry.bot.botId, threadId: entry.threadId }, store.state(), showThreads);
+                  }}
+                  className={cn("pointer-events-auto flex h-8 shrink-0 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-1.5 pe-3 text-[13px] leading-[18px] text-ink",
+                    ELEVATED_FLOAT, ELEVATED_TINT)}
+                >
+                  <Face bot={bot} name={entry.bot.name} />
+                  <span dir="auto" className="min-w-0 max-w-[200px] truncate font-medium">{title}</span>
+                  <span aria-hidden="true" className="shrink-0 text-ink-tertiary">·</span>
+                  <span className={cn("shrink-0 tabular-nums", entry.state === "needs-you" ? "font-medium text-ink" : "text-ink-secondary")}>{state}</span>
+                </button>
+              );
+            }
+            const asker = botOf(entry.asker.botId), helper = botOf(entry.helper.botId);
+            const label = t("chat.botExchange.open", { asker: entry.asker.name, helper: entry.helper.name });
             return (
               <button
                 key={entry.id}
                 type="button"
                 data-bot-exchange={entry.id}
-                data-exchange-kind="self"
+                data-exchange-kind="handoff"
                 data-state={entry.state}
                 aria-label={`${label} · ${state}`}
-                title={`${title} · ${state}`}
-                onClick={() => {
-                  if (store) openThread(store.dispatch, { botId: entry.bot.botId, threadId: entry.threadId }, store.state(), showThreads);
-                }}
+                title={`${entry.asker.name} ⇄ ${entry.helper.name} · ${state}`}
+                onClick={() => open({
+                  id: entry.id, threadId: entry.threadId,
+                  asker: { botId: entry.asker.botId ?? "", name: entry.asker.name, color: asker?.color },
+                  helper: { botId: entry.helper.botId, name: entry.helper.name, color: helper?.color },
+                })}
                 className={cn("pointer-events-auto flex h-8 shrink-0 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-1.5 pe-3 text-[13px] leading-[18px] text-ink",
                   ELEVATED_FLOAT, ELEVATED_TINT)}
               >
-                <Face bot={bot} name={entry.bot.name} />
-                <span dir="auto" className="min-w-0 max-w-[200px] truncate font-medium">{title}</span>
+                <Face bot={asker} name={entry.asker.name} />
+                <span dir="auto" className="min-w-0 max-w-[160px] truncate font-medium">{entry.asker.name}</span>
+                <ArrowLeftRight size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
+                <Face bot={helper} name={entry.helper.name} />
+                <span dir="auto" className="min-w-0 max-w-[160px] truncate font-medium">{entry.helper.name}</span>
                 <span aria-hidden="true" className="shrink-0 text-ink-tertiary">·</span>
                 <span className={cn("shrink-0 tabular-nums", entry.state === "needs-you" ? "font-medium text-ink" : "text-ink-secondary")}>{state}</span>
               </button>
             );
-          }
-          const asker = botOf(entry.asker.botId), helper = botOf(entry.helper.botId);
-          const label = t("chat.botExchange.open", { asker: entry.asker.name, helper: entry.helper.name });
-          return (
-            <button
-              key={entry.id}
-              type="button"
-              data-bot-exchange={entry.id}
-              data-exchange-kind="handoff"
-              data-state={entry.state}
-              aria-label={`${label} · ${state}`}
-              title={`${entry.asker.name} ⇄ ${entry.helper.name} · ${state}`}
-              onClick={() => open({
-                id: entry.id, threadId: entry.threadId,
-                asker: { botId: entry.asker.botId ?? "", name: entry.asker.name, color: asker?.color },
-                helper: { botId: entry.helper.botId, name: entry.helper.name, color: helper?.color },
-              })}
-              className={cn("pointer-events-auto flex h-8 shrink-0 min-w-0 max-w-full items-center gap-1.5 rounded-full ps-1.5 pe-3 text-[13px] leading-[18px] text-ink",
-                ELEVATED_FLOAT, ELEVATED_TINT)}
-            >
-              <Face bot={asker} name={entry.asker.name} />
-              <span dir="auto" className="min-w-0 max-w-[160px] truncate font-medium">{entry.asker.name}</span>
-              <ArrowLeftRight size={14} aria-hidden="true" className="shrink-0 text-ink-tertiary" />
-              <Face bot={helper} name={entry.helper.name} />
-              <span dir="auto" className="min-w-0 max-w-[160px] truncate font-medium">{entry.helper.name}</span>
-              <span aria-hidden="true" className="shrink-0 text-ink-tertiary">·</span>
-              <span className={cn("shrink-0 tabular-nums", entry.state === "needs-you" ? "font-medium text-ink" : "text-ink-secondary")}>{state}</span>
-            </button>
-          );
-        })}
-        {collapsible && (
-          <button
-            type="button"
-            data-bot-exchange-toggle
-            aria-expanded={expanded}
-            onClick={() => setExpanded((openNow) => !openNow)}
-            className={cn(
-              "pointer-events-auto flex h-8 shrink-0 items-center rounded-full px-3 text-[13px] leading-[18px] font-medium text-ink-secondary hover:text-ink",
-              ELEVATED_FLOAT, ELEVATED_TINT,
-            )}
-          >
-            {expanded ? t("chat.showLess") : t("chat.run.more", { count: hidden })}
-          </button>
-        )}
+          })}
+          {expanded && toggleButton}
+        </div>
+        {!expanded && toggleButton}
       </div>
     </div>
   );

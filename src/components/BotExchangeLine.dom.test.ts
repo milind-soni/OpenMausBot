@@ -237,16 +237,19 @@ describe("the bot exchange line", () => {
     const toggle = () => host.querySelector<HTMLButtonElement>("[data-bot-exchange-toggle]")!;
     expect(toggle().textContent).toBe("+2 more");
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(track.contains(toggle())).toBe(false);
 
     flushSync(() => toggle().click());
     expect(visibleIds()).toEqual(["s5", "s1", "s2", "s3", "s4"]);
     expect(toggle().textContent).toBe("Show less");
     expect(toggle().getAttribute("aria-expanded")).toBe("true");
     expect(track.className).toContain("flex-wrap");
+    expect(track.contains(toggle())).toBe(true);
 
     flushSync(() => toggle().click());
     expect(visibleIds()).toEqual(["s5", "s1", "s2"]);
     expect(toggle().textContent).toBe("+2 more");
+    expect(track.contains(toggle())).toBe(false);
   });
 });
 
