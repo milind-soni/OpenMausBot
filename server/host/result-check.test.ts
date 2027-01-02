@@ -44,6 +44,9 @@ describe("tool result receipts", () => {
     expect(toolReceipt({ name: "verify", output: toolDetailPreview({ ...receipt, note: "[additional data omitted]" }) })).toBeUndefined();
     expect(toolResult({ exitCode: 1, output: JSON.stringify({ status: "unknown" }) })).toBe("uncertain");
     expect(toolResult({ exitCode: 1, output: "not JSON" })).toBe("failed");
+    expect(toolResult({ result: "partial", verified: false })).toBe("partial");
+    expect(toolResult({ exitCode: 1, output: JSON.stringify({ result: "partial", verified: false }) })).toBe("failed");
+    expect(toolResult({ result: "partial", verified: false, error: "Source failed" })).toBe("failed");
   });
 
   it("keeps only a compact verdict when a command preview is shortened", () => {
