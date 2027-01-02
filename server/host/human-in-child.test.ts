@@ -16,6 +16,12 @@ describe("human-in-child detection", () => {
     expect(hasHumanInterventionInChild([msg({ at: 1_500 })], 1_000)).toBe(true);
   });
 
+  it("keeps the parent waiting for the result when a person answers a question or sign-in", () => {
+    const answer = msg({ answersRequest: true });
+    expect(hasHumanInterventionInChild([answer], 500)).toBe(false);
+    expect(hasHumanInterventionInChild([answer, msg({ at: 1_001 })], 500)).toBe(true);
+  });
+
   it("ignores messages from before the handoff started (standing thread history)", () => {
     expect(hasHumanInterventionInChild([msg({ at: 999 })], 1_000)).toBe(false);
   });

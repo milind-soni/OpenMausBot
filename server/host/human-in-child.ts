@@ -2,7 +2,7 @@ import type { Message } from "../store.ts";
 
 export type ChildThreadMessage = Pick<
   Message,
-  "role" | "kind" | "at" | "peerAsk" | "automated" | "aside" | "relayed" | "via" | "fromApp" | "reaction"
+  "role" | "kind" | "at" | "peerAsk" | "automated" | "aside" | "relayed" | "via" | "fromApp" | "reaction" | "answersRequest"
 >;
 
 /** True when a person sent a direct message in the child conversation (excluding bot/peer asks, automations,
@@ -16,6 +16,7 @@ export function isDirectPersonMessage(message: ChildThreadMessage): boolean {
     && !message.relayed
     && message.via !== "api"
     && !message.fromApp
+    && !message.answersRequest
     && !message.reaction;
 }
 
