@@ -1556,6 +1556,19 @@ describe("structured tool execution boundaries", () => {
     expect(f.recorder.events.some((event) => event.type === "runtime.error")).toBe(false);
   });
 
+  it.each<Provider>(["cerebras", "minimax", ...Object.keys(KEYED_DRIVERS) as Array<keyof typeof KEYED_DRIVERS>])("asks %s again when it is busy for a moment", async (provider) => {
+    const f = await fixture((_body, response, round) => {
+      if (round > 1) return answer(response);
+      response.writeHead(429, { "retry-after": "0" });
+      response.end('{"error":{"message":"Rate limit reached"}}');
+    }, provider);
+    await f.start();
+    expect(await f.completed()).toMatchObject({ ok: true });
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests[1]).toEqual(f.requests[0]);
+    expect(f.recorder.events.filter((event) => event.type === "turn.retrying")).toEqual([expect.objectContaining({ attempt: 1, reason: "rate_limited" })]);
+  });
+
   it("ends the turn once, after three tries, when the service stays down after a step ran", async () => {
     const f = await fixture((_body, response, round) => {
       if (round === 1) sse(response, [chunk({ tool_calls: [toolCall()] }, "tool_calls")]);
