@@ -155,6 +155,22 @@ describe("CI concurrency", () => {
     expect(delegated).not.toContain("/tasks/${peerThread.threadId}`");
   });
 
+  it("mirrors the exact release inventory including the versioned AppImage sidecar", () => {
+    const inventory = (name: string) => {
+      const source = readFileSync(new URL(`../.github/workflows/${name}.yml`, import.meta.url), "utf8");
+      const list = source.match(/required=\(([^)]+)\)/)?.[1];
+      return list?.replaceAll("$VERSION", "$version").replaceAll('"', "").trim().split(/\s+/).sort();
+    };
+    const release = inventory("release");
+    expect(release).toContain("OpenMausBot-$version-x86_64.AppImage.zsync");
+    expect(inventory("sync-published-release")).toEqual(release);
+  });
+
+  it("directs recovery of pre-zsync releases to their own tag", () => {
+    const mirror = parse(readFileSync(new URL("../.github/workflows/sync-published-release.yml", import.meta.url), "utf8"));
+    expect(mirror.on.workflow_dispatch.inputs.tag.description).toMatch(/\.AppImage\.zsync.*from that tag/);
+  });
+
   it("makes a release wait for its commit's CI gate before any draft", () => {
     const release = parse(readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8"));
     expect(release.jobs.assemble.needs).toContain("ci");
