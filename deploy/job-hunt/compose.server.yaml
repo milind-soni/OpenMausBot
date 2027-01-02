@@ -1,0 +1,5 @@
+# Puts the browsers on the network of a MausBot server that runs in Docker, which stays as it is (docs/job-hunting.md).
+networks:
+  default:
+    name: ${MAUSBOT_NETWORK:-openmausbot_default}
+    external: true
