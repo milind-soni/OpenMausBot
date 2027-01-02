@@ -44,6 +44,8 @@ export interface CalDavDeps {
   /** Which addresses may get the Apple ID and password. */
   trusted?: (url: URL) => boolean;
   send?: (request: CalDavRequest, redirects: { redirectRefusal(next: URL): string | null }) => Promise<{ status: number; body: string }>;
+  /** An opt-in HTTP(S) proxy for iCloud only. When omitted, HTTPS_PROXY is used for the real iCloud origin. */
+  proxy?: string;
 }
 
 export interface ICloudCalendar {
@@ -55,6 +57,58 @@ export interface ICloudCalendar {
 }
 
 export const isICloudAddress = (url: URL) => url.protocol === "https:" && (url.hostname === "icloud.com" || url.hostname.endsWith(".icloud.com"));
+
+const proxyHeaders = (headers: Record<string, string>, names: readonly string[]) =>
+  Object.fromEntries(Object.entries(headers).filter(([name]) => !names.includes(name.toLowerCase())));
+
+/** Sends only this connector's request through an explicit proxy. `publicFetch` deliberately remains unchanged for
+ * routine scripts: the proxy is an iCloud-specific escape hatch, not a way to bypass their address policy. */
+async function throughProxy(input: CalDavRequest, proxyUrl: string, redirects: { redirectRefusal(next: URL): string | null }): Promise<{ status: number; body: string }> {
+  const { ProxyAgent, request: proxyRequest } = await import("undici");
+  const dispatcher = new ProxyAgent(proxyUrl);
+  let url = new URL(input.url);
+  let method = input.method;
+  let body: string | undefined = input.body;
+  let headers = input.headers;
+  try {
+    for (let hop = 0; ; hop++) {
+      const response = await proxyRequest(url, { dispatcher, method, headers, body, signal: input.signal });
+      const status = response.statusCode;
+      const locationHeader = response.headers.location;
+      const location = Array.isArray(locationHeader) ? locationHeader[0] : locationHeader;
+      if (status >= 300 && status < 400 && location) {
+        response.body.once("error", () => {});
+        response.body.destroy();
+        if (hop >= 5) throw new Error("fetch followed 5 redirects and stopped.");
+        const next = new URL(location, url);
+        const refused = redirects.redirectRefusal(next);
+        if (refused) throw new Error(refused);
+        if (next.origin !== url.origin) headers = proxyHeaders(headers, ["authorization", "cookie", "proxy-authorization"]);
+        if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
+          method = "GET";
+          body = undefined;
+          headers = proxyHeaders(headers, ["content-type", "content-length"]);
+        }
+        url = next;
+        continue;
+      }
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of response.body) {
+        const bytes = Buffer.from(chunk);
+        size += bytes.length;
+        if (size > ANSWER_BYTES) {
+          response.body.destroy();
+          throw new Error("The response is over 8 MB.");
+        }
+        chunks.push(bytes);
+      }
+      return { status, body: Buffer.concat(chunks).toString("utf8") };
+    }
+  } finally {
+    await dispatcher.close();
+  }
+}
 
 const DAV = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"';
 const propfind = (props: string) => `<?xml version="1.0" encoding="utf-8"?><d:propfind ${DAV} xmlns:a="http://apple.com/ns/ical/"><d:prop>${props}</d:prop></d:propfind>`;
@@ -85,7 +139,10 @@ const within = (url: URL, base: URL) => url.origin === base.origin && url.pathna
 export function createCalDavClient(login: CalDavLogin, deps: CalDavDeps = {}) {
   const trusted = deps.trusted ?? isICloudAddress;
   const notICloud = (url: URL) => `The iCloud calendar server pointed to ${url.origin}, which isn't iCloud, so the Apple ID wasn't sent there.`;
-  const send = deps.send ?? ((request: CalDavRequest, redirects: { redirectRefusal(next: URL): string | null }) => publicFetch(request, { maxBytes: ANSWER_BYTES, ...redirects }));
+  const configuredProxy = deps.proxy ?? (deps.origin === undefined ? process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? process.env.http_proxy : undefined);
+  const send = deps.send ?? ((request: CalDavRequest, redirects: { redirectRefusal(next: URL): string | null }) => configuredProxy
+    ? throughProxy(request, configuredProxy, redirects)
+    : publicFetch(request, { maxBytes: ANSWER_BYTES, ...redirects }));
   const redirects = { redirectRefusal: (next: URL) => (trusted(next) ? null : notICloud(next)) };
   const authorization = `Basic ${Buffer.from(`${login.appleId}:${login.password}`).toString("base64")}`;
 
