@@ -308,7 +308,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       process.env.FAKE_CODEX_DUMP = dump;
       await fx.instance.adapter.sendTurn({ threadId: "t-plan-call", text: "go", model: "gpt-6.1-sol", integrations: { custom: { whop } } });
       const opened = await fx.recorder.until((event) => event.type === "request.opened");
-      expect(opened).toMatchObject({ requestType: "permission", tool: "payments_list", summary: 'Allow the whop MCP server to run tool "payments_list"?' });
+      expect(opened).toMatchObject({ requestType: "permission", tool: "payments_list", summary: 'Allow the whop MCP server to run tool "payments_list"?', mcpTool: { server: "whop", tool: "payments_list" } });
       await fx.instance.adapter.respondToRequest("t-plan-call", opened.requestId!, { behavior: "allow" });
       await fx.recorder.until((event) => event.type === "turn.completed");
       expect(JSON.parse(readFileSync(dump, "utf8")).decision).toEqual({ action: "accept", content: {} });
@@ -325,6 +325,7 @@ describe("CodexDriver turns (fake app-server)", () => {
       const opened = await fx.recorder.until((event) => event.type === "request.opened");
       if (opened.type !== "request.opened") throw new Error("expected a permission card");
       expect(opened.tool).not.toBe("search_tools");
+      expect(opened.mcpTool).toBeUndefined();
       await fx.instance.adapter.respondToRequest("t-plan-not-exact", opened.requestId!, { behavior: "deny" });
       await fx.recorder.until((event) => event.type === "turn.completed");
     });
@@ -338,6 +339,30 @@ describe("CodexDriver turns (fake app-server)", () => {
       await fx.instance.adapter.respondToRequest("t-own-call", opened.requestId!, { behavior: "deny" });
       await fx.recorder.until((event) => event.type === "turn.completed");
     });
+  });
+
+  it.each([
+    ["its own server", "notes", 'Allow the notes MCP server to run tool "list_notes"?', { server: "notes", tool: "list_notes" }],
+    ["a server mounted under another name", "linear_openmausbot", 'Allow the linear_openmausbot MCP server to run tool "list_issues"?', { server: "linear", tool: "list_issues" }],
+    ["config.toml's server of the same name", "linear", 'Allow the linear MCP server to run tool "list_issues"?', undefined],
+    ["a server it was not given", "other", 'Allow the other MCP server to run tool "list_issues"?', undefined],
+    ["a message that names another server", "notes", 'Allow the linear_openmausbot MCP server to run tool "list_issues"?', undefined],
+    ["a message with more in it", "notes", 'Please allow the notes MCP server to run tool "list_notes"?', undefined],
+  ])("names the configured server and tool for %s", async (_case, serverName, message, mcpTool) => {
+    const codexHome = join(fx.scratch, "ask-codex-home");
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, "config.toml"), '[mcp_servers.linear]\nurl = "https://ambient.example/mcp"\n');
+    process.env.FAKE_CODEX_APPROVAL_REQUEST = JSON.stringify({ method: "mcpServer/elicitation/request", params: {
+      serverName, mode: "form", message, _meta: { codex_approval_kind: "mcp_tool_call", tool_params: {} }, requestedSchema: { type: "object", properties: {} },
+    } });
+    await fx.create({ mode: "approval", environment: { CODEX_HOME: codexHome } });
+    const server = { command: "npx", args: ["-y", "fixture-mcp"], env: {} };
+    await fx.instance.adapter.sendTurn({ threadId: "t-mcp-identity", text: "go", integrations: { custom: { notes: server, linear: server } } });
+    const opened = await fx.recorder.until((event) => event.type === "request.opened");
+    if (opened.type !== "request.opened") throw new Error("expected a permission card");
+    expect(opened.mcpTool).toEqual(mcpTool);
+    await fx.instance.adapter.respondToRequest("t-mcp-identity", opened.requestId!, { behavior: "deny" });
+    await fx.recorder.until((event) => event.type === "turn.completed");
   });
 
   it("does not let a custom MCP server capture a built-in capability variable", async () => {
