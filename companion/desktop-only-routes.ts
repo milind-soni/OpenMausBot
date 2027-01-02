@@ -30,6 +30,8 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/usage/caps/customers": "Self-hosted SDK customer budget administration",
   "/api/sidebar-sections/empty": "Empty section creation is currently desktop-only",
   // Not on the phone yet
+  "/api/bots/:/channels": NOT_YET,
+  "/api/bots/:/channels/discord": NOT_YET,
   "/api/groups/:/meetings/:/blockers": NOT_YET,
   "/api/mcp/servers/:/bots": NOT_YET,
   "/api/mcp/servers/:/bots/undo": NOT_YET,
@@ -334,5 +336,6 @@ export const DESKTOP_ONLY: Readonly<Record<string, string>> = {
   "/api/tags": NOT_A_ROUTE,
   "/api/v1/key": NOT_A_ROUTE,
   "/api/v1/models": NOT_A_ROUTE,
+  "/api/v10": NOT_A_ROUTE,
   "/api/version": NOT_A_ROUTE,
 };

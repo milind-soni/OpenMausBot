@@ -78,6 +78,7 @@ const SECTION_TARGET: Record<BotSettingsSection, PanelTarget> = {
   overview: { tab: "details" },
   identity: { tab: "details" },
   slack: { tab: "details", page: "settings", anchor: "manage", popup: "connect" },
+  channels: { tab: "details", page: "settings", anchor: "manage", popup: "connect" },
   soul: { tab: "details", page: "settings", anchor: "model", popup: "instructions" },
   skills: { tab: "details", page: "skills" },
   memory: { tab: "details", page: "memory" },
