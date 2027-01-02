@@ -13,6 +13,7 @@ describe("voice defaults", () => {
     const bots = [{ name: "Atlas", liveVoice: "cedar" }, { name: "Pepper", liveVoice: "Kore" }, { name: "Salt", liveVoice: "" }, { name: "Echo" }];
     expect(botsWithOwnLiveVoice(bots, false).map((bot) => bot.name)).toEqual(["Atlas"]);
     expect(botsWithOwnLiveVoice(bots, true).map((bot) => bot.name)).toEqual(["Pepper"]);
+    expect(botsWithOwnLiveVoice([{ name: "Atlas", liveVoice: "cove" }, { name: "Pepper", liveVoice: "cedar" }], "codex").map((bot) => bot.name)).toEqual(["Atlas"]);
   });
 
   it("reads the Live call default from the voice of the service in use", () => {
@@ -22,15 +23,20 @@ describe("voice defaults", () => {
     expect(gemini).toMatchObject({ voice: "Kore", gemini: true });
     expect(gemini.options.some((option) => option.id === "Kore")).toBe(true);
     expect(liveDefaultVoice({ provider: "gemini", voice: "cedar" }).voice).toBe("Puck");
+    const codex = liveDefaultVoice({ provider: "codex", voice: "cedar", geminiVoice: "Kore", codexVoice: "cove" });
+    expect(codex).toMatchObject({ voice: "cove", gemini: false, codex: true });
+    expect(codex.options.some((option) => option.id === "cove")).toBe(true);
+    expect(codex.options.some((option) => option.id === "marin")).toBe(false);
+    expect(liveDefaultVoice({ provider: "codex", voice: "cedar" }).voice).toBe("juniper");
   });
 
-  it("has no Live call voice to pick when the call speaks in its agent's or Codex's voice", () => {
+  it("has no Live call voice to pick when the call speaks in its agent's voice", () => {
     expect(livePicksVoice(undefined)).toBe(true);
     expect(livePicksVoice("openai")).toBe(true);
     expect(livePicksVoice("gemini")).toBe(true);
+    expect(livePicksVoice("codex")).toBe(true);
     expect(livePicksVoice("fish")).toBe(false);
     expect(livePicksVoice("elevenlabs")).toBe(false);
-    expect(livePicksVoice("codex")).toBe(false);
   });
 
   it("names the default by its voice when the list has it, else by the service", () => {

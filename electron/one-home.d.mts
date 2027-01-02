@@ -43,6 +43,8 @@ export interface OneHomeCounts { bots: number; skills: number; logins: number; o
 
 export interface OneHomeCloud {
   origin: string | null; account: string; machine: string | null; ready: boolean; moves: boolean; ended: boolean; paid: boolean;
+  /** Single bots may move to it (one-home-main.mjs `cloudTakesBots`); `moves` alone is the move of everything. */
+  botMoves?: true;
   /** A server of the person's own, by the name they know it by: the move's line and the frozen copy say it. */
   name?: string;
   /** The computer an ended Cloud's things come home to, by installation (one-home-main.mjs `installationOf`). */

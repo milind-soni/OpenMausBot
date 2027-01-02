@@ -29,6 +29,7 @@ export function appWhen(trigger: Pick<AppTrigger, "app" | "appName" | "event" | 
 }
 
 export function appProblem(trigger: Pick<AppTrigger, "appName" | "problem">): { reason: string; fix: "reconnect" | "edit" } | null {
+  if (trigger.problem?.kind === "reconnect" && trigger.problem.chooseAccount) return { reason: t("automations.reason.chooseAccount", { app: trigger.appName }), fix: "edit" };
   if (trigger.problem?.kind === "reconnect") return { reason: t("automations.reason.reconnect", { app: trigger.appName }), fix: "reconnect" };
   if (trigger.problem?.kind === "error") return { reason: t("automations.reason.appError", { app: trigger.appName, error: trigger.problem.text }), fix: "edit" };
   return null;

@@ -892,7 +892,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       openThread(dispatch, { botId: "runner", threadId: "detached-thread" }, { bots: [...named, { id: "runner", name: "Runner", threadId: "runner-thread", tasks: [] }], groups }, true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -912,7 +912,7 @@ describe("notification routing", () => {
       const dispatch = vi.fn();
       expect(openThread(dispatch, { botId: "bot-1", threadId: "detached-thread" }, { bots: named, groups }, true)).toBe(true);
       expect(dispatch.mock.calls.map(([action]) => action)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "detached-thread" },
         { type: "revealThread", threadId: "detached-thread" },
       ]);
@@ -1007,7 +1007,7 @@ describe("notification routing", () => {
 
     it("opens a thread a notification names as before while threads are shown", () => {
       expect(followed("later-chat", true)).toEqual([
-        { type: "select", id: "bot-1" },
+        { type: "select", id: "bot-1", keepPanel: true },
         { type: "switchTask", botId: "bot-1", threadId: "later-chat" },
       ]);
     });
@@ -2693,9 +2693,11 @@ describe("live config frames", () => {
 
   it("keeps an OMB Cloud home's flag through live config refreshes, and adds none elsewhere", () => {
     expect(configStatusFromFrame({ ...baseFrame, cloudHome: true }).cloudHome).toBe(true);
+    expect(configStatusFromFrame({ ...baseFrame, mcpLink: true }).mcpLink).toBe(true);
     expect(configStatusFromFrame({ ...baseFrame, awakeLimit: 3, pausedBots: ["scout"] })).toMatchObject({ awakeLimit: 3, pausedBots: ["scout"] });
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("pausedBots");
     expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("cloudHome");
+    expect(configStatusFromFrame(baseFrame)).not.toHaveProperty("mcpLink");
   });
 
   it("preserves edition, budgets and billing through configStatusFromFrame", () => {

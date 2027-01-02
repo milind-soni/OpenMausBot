@@ -4,14 +4,20 @@
 // is stopped, and once the chat has gone idle the new AI is set (wherever the person is by then). The same message is
 // sent again on it only while the row is still on screen, the message is still the conversation's last word from the
 // person, no other turn has run since, and a resend would carry all of it; otherwise Retry stays theirs to press.
+// A room has no picker of its own and opening the bot's panel leaves it, so there the row picks in place
+// (switchRoomAi). A room runs on the bot's own model: that is what changes. The server is asked first whether it would
+// take the new AI, so a refusal stops nothing. The message goes again to that bot and to whoever was still waiting
+// behind it, @-tagged when someone else in the room would answer it a second time.
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import { saveOrChatAlone } from "@/lib/chat-alone";
 import { askResetBridge } from "@/lib/desktop";
 import { t } from "@/lib/i18n";
+import { roomThreadWorking } from "@/lib/room-threads";
 import { api } from "@/state/api";
-import { currentTaskBot, type Action, type Bot, type Message } from "@/state/store";
+import { currentTaskBot, type Action, type Bot, type Group, type Message } from "@/state/store";
 import { approvalModeFor } from "../../shared/approval-mode";
+import { resolveMentions } from "../../shared/room-mentions";
 import { turnStartCount } from "./stop-turn";
 
 /** How long the chat must stay idle before the switch lands: a queued message starts its turn right after the stop. */
@@ -26,13 +32,16 @@ export interface AiSwitchIntent {
   place: "panel" | "header";
 }
 
+/** The turn a pick stops. `room`: the room it runs in, and the bots to send the message to again. */
+type SwitchedTurn = Omit<AiSwitchIntent, "place"> & { room?: { groupId: string; askIds: string[] } };
+
 type SetModel = Extract<Action, { type: "setModel" }>;
 /** `opened`: its picker has opened for it once; a picker that mounts again does not open again. */
 type Held = AiSwitchIntent & { nonce: number; opened: boolean };
 /** A pick waiting for its turn to end: `stopped` is null until the Stop is answered, false when the turn was over.
  * `starts`: how many turns this client had seen start in the thread when the pick was made. `refused`: how many
  * times the server said the chat was working when the switch landed (a turn began just before it). */
-type Pending = { intent: Held; action: SetModel; stopped: boolean | null; starts: number; refused: number; version?: number };
+type Pending = { intent: SwitchedTurn; action: SetModel; stopped: boolean | null; starts: number; refused: number; version?: number };
 
 /** After this many refusals the switch gives up and says why. */
 const MAX_REFUSALS = 8;
@@ -83,14 +92,14 @@ export function resetAiSwitch(): void {
 
 const sameAi = (a: SetModel["selection"], b: SetModel["selection"]) => a.instanceId === b.instanceId && a.model === b.model;
 
-function beginSwitch(held: Held, action: SetModel, showError: (message: string) => void): void {
+function beginSwitch(held: SwitchedTurn, action: SetModel, showError: (message: string) => void): void {
   intent = null;
   const key = pendingKey(held);
   const starts = turnStartCount(held.threadId);
   setPending(key, { intent: held, action, stopped: null, starts, refused: 0 });
   const mine = () => pending.get(key)?.intent === held;
   // The Stop names the row's turn: if another turn runs by now, the server stops nothing.
-  api(`/api/bots/${held.botId}/interrupt`, { method: "POST", body: JSON.stringify({ threadId: held.threadId, turnId: held.turnId }) })
+  api(held.room ? `/api/groups/${held.room.groupId}/interrupt` : `/api/bots/${held.botId}/interrupt`, { method: "POST", body: JSON.stringify({ threadId: held.threadId, turnId: held.turnId }) })
     .then((result: { outcome?: unknown } | null) => {
       if (mine()) setPending(key, { intent: held, action, stopped: result?.outcome !== "already-stopped", starts, refused: 0 });
     })
@@ -98,6 +107,18 @@ function beginSwitch(held: Held, action: SetModel, showError: (message: string) 
       if (mine()) setPending(key, null);
       showError(error instanceof Error ? error.message : String(error));
     });
+}
+
+/** The rescue row's own pick in a room, for the bot that stayed quiet. The turn is stopped only once the server says it
+ * would take the new AI after that. */
+export function switchRoomAi(turn: Required<SwitchedTurn>, bot: Bot, selection: SetModel["selection"], showError: (message: string) => void): void {
+  if (sameAi(bot.modelSelection, selection)) return;
+  const action: SetModel = { type: "setModel", botId: bot.id, threadId: bot.threadId, updateBotDefault: true, selection };
+  patchModel(action, { checkBeforeStopping: turn.threadId }).then(() => beginSwitch(turn, action, showError), (error: unknown) => {
+    const { errorKey } = (error as { body?: { errorKey?: unknown } }).body ?? {};
+    const elsewhere = errorKey === "serverError.model.botBusy";
+    showError(elsewhere ? t("room.memberWorkingElsewhere", { name: bot.name }) : error instanceof Error ? error.message : String(error));
+  });
 }
 
 /** The conversation a "Switch AI" asked the bot panel's picker to switch, while that intent waits for a pick. */
@@ -162,23 +183,59 @@ export function useAiSwitchRow(input: { threadId: string; turnId: string; live: 
   }, [live, threadId, turnId]);
 }
 
-const threadBusy = (bot: Bot | undefined, threadId: string) => {
+/** `sidePanel`: a room's thread opened beside its feed, which holds that thread's messages. */
+type Chats = { bots: readonly Bot[]; groups: readonly Group[]; sidePanel: Transcript | null };
+type Transcript = Pick<Bot | Group, "threadId" | "messages">;
+const botOf = ({ bots }: Chats, { botId }: SwitchedTurn) => bots.find((candidate) => candidate.id === botId);
+const roomOf = ({ groups }: Chats, { room }: SwitchedTurn) => groups.find((candidate) => candidate.id === room?.groupId);
+
+const chatOf = (chats: Chats, turn: SwitchedTurn): Transcript | undefined =>
+  !turn.room ? botOf(chats, turn) : chats.sidePanel?.threadId === turn.threadId ? chats.sidePanel : roomOf(chats, turn);
+
+const threadBusy = (chats: Chats, { intent: held }: Pending) => {
+  const { threadId } = held;
+  if (held.room) {
+    const room = roomOf(chats, held);
+    return Boolean(room && roomThreadWorking(room, threadId));
+  }
+  const bot = botOf(chats, held);
   const task = bot?.tasks?.find((candidate) => candidate.threadId === threadId);
   return task ? Boolean(task.busy) : Boolean(bot && bot.threadId === threadId && bot.busy);
 };
 
-/** What is sent again, or nothing: the request must still be the person's last word in the conversation on screen,
- * and all of it must ride in its words (images and files do, as tags). */
-function resendable(waiting: Pending, bot: Bot | undefined): Message | undefined {
-  const { threadId, turnId, requestMessageId } = waiting.intent;
-  if (!waiting.stopped || !requestMessageId || !bot || bot.threadId !== threadId) return undefined;
-  if (!rowsOnScreen.has(rowKey({ threadId, turnId })) || turnStartCount(threadId) !== waiting.starts) return undefined;
-  const last = bot.messages.findLast((message) => message.role === "user");
+/** What is sent again, or nothing. In a room the person who picked may have gone to another chat meanwhile: a room has
+ * no Retry, so its message still goes. */
+function resendable(waiting: Pending, chat: Transcript | undefined): Message | undefined {
+  const { threadId, turnId, requestMessageId, room } = waiting.intent;
+  if (!waiting.stopped || turnStartCount(threadId) !== waiting.starts) return undefined;
+  if (!room && !rowsOnScreen.has(rowKey({ threadId, turnId }))) return undefined;
+  return wholeRequest(chat, threadId, requestMessageId);
+}
+
+/** The person's message, while it is still their last word in the conversation and all of it rides in its words (images
+ * and files do, as tags). */
+export function wholeRequest(chat: Transcript | null | undefined, threadId: string, requestMessageId: string | undefined): Message | undefined {
+  if (!requestMessageId || !chat || chat.threadId !== threadId) return undefined;
+  const last = chat.messages.findLast((message) => message.role === "user");
   if (!last || last.id !== requestMessageId || last.kind !== "text" || !last.text?.trim()) return undefined;
   // The wire carries a data-context row on the message even where this client's type leaves it out.
   const { dataContext } = last as Message & { dataContext?: unknown };
   const carried = !last.attachments?.length && !last.pointed?.length && !dataContext && !last.fromApp && last.via !== "call";
   return carried ? last : undefined;
+}
+
+function resend(chats: Chats, turn: SwitchedTurn, { id, text = "", replyToId }: Message): Action {
+  const { botId, threadId, room } = turn;
+  if (!room) return { type: "editMessage", botId, threadId, messageId: id, text };
+  const members = (roomOf(chats, turn)?.memberIds ?? []).flatMap((memberId) => chats.bots.find((bot) => bot.id === memberId) ?? []);
+  const asked = members.filter((bot) => room.askIds.includes(bot.id));
+  const omit = new Set<number>();
+  const tagged = resolveMentions(text, members, room.askIds, (at, targets) => {
+    if (!targets.some((target) => room.askIds.includes(target.id))) omit.add(at);
+  }).bots;
+  const message = omit.size ? text.replace(/@/g, (mark, at) => omit.has(at) ? "" : mark) : text;
+  const tags = asked.length === members.length ? [] : asked.filter((bot) => !tagged.includes(bot)).map((bot) => `@${bot.name} `);
+  return { type: "sendGroup", groupId: room.groupId, threadId, text: `${tags.join("")}${message}`, mentions: room.askIds, ...(replyToId ? { replyToId } : {}) };
 }
 
 /** A switch that resets Custom approval to Ask, from a client without the trusted desktop bridge: the server refuses it. */
@@ -203,9 +260,12 @@ async function saveOnce(action: Omit<SetModel, "orChatAlone">): Promise<unknown>
   if (askBridge) {
     return askBridge.setMode(action.botId, "ask", { threadId, modelSelection, updateBotDefault: Boolean(updateBotDefault) });
   }
-  const body = { modelSelection, ...(updateBotDefault ? { updateBotDefault: true } : {}), ...(resetApprovalToAsk ? { resetApprovalToAsk: true } : {}) };
-  const result = await api(`/api/bots/${action.botId}/tasks/${threadId}`, { method: "PATCH", body: JSON.stringify(body) }) as { bot?: unknown } | null;
-  return result?.bot;
+  return (await patchModel(action))?.bot;
+}
+
+function patchModel({ botId, threadId, selection: modelSelection, updateBotDefault, resetApprovalToAsk }: Omit<SetModel, "orChatAlone">, extra?: { checkBeforeStopping: string }): Promise<{ bot?: unknown } | null> {
+  const body = { modelSelection, ...(updateBotDefault ? { updateBotDefault: true } : {}), ...(resetApprovalToAsk ? { resetApprovalToAsk: true } : {}), ...extra };
+  return api(`/api/bots/${botId}/tasks/${threadId}`, { method: "PATCH", body: JSON.stringify(body) });
 }
 
 /** The server refuses a model change while the conversation works: a turn began just before the switch landed. */
@@ -214,14 +274,12 @@ const refusedAsWorking = (error: unknown) =>
 
 /** For the app shell, always mounted: once a stopped turn's chat has stayed idle, sets the new AI, and sends the same
  * message again when it still can. A refusal because a turn began just before keeps the switch for the next idle. */
-export function useAiSwitchKeeper(input: { bots: readonly Bot[]; dispatch: (action: Action) => void }): void {
-  const { bots, dispatch } = input;
+export function useAiSwitchKeeper(input: Chats & { dispatch: (action: Action) => void }): void {
   const waiting = useSyncExternalStore(subscribe, () => pending, () => pending);
-  const latest = useRef({ bots, dispatch });
-  latest.current = { bots, dispatch };
-  const botOf = (entry: Pending) => latest.current.bots.find((candidate) => candidate.id === entry.intent.botId);
+  const latest = useRef(input);
+  latest.current = input;
   // Only what decides the wait: each pick, its Stop's answer and its refusals, and whether its chat works.
-  const ready = Array.from(waiting, ([key, entry]) => ({ key, entry, busy: threadBusy(bots.find((candidate) => candidate.id === entry.intent.botId), entry.intent.threadId) }))
+  const ready = Array.from(waiting, ([key, entry]) => ({ key, entry, busy: threadBusy(input, entry) }))
     .filter(({ entry, busy }) => entry.stopped !== null && !busy);
   const signature = ready.map(({ key, entry }) => `${key}\t${entry.version}`).join("\n");
   // One wait per pick, kept across renders: a pick landing or a new one elsewhere never restarts another's wait.
@@ -229,23 +287,27 @@ export function useAiSwitchKeeper(input: { bots: readonly Bot[]; dispatch: (acti
   useEffect(() => {
     const land = (key: string, entry: Pending) => {
       if (pending.get(key) !== entry) return;
-      const bot = botOf(entry);
-      if (threadBusy(bot, entry.intent.threadId)) return;
-      const again = resendable(entry, bot);
+      if (threadBusy(latest.current, entry)) return;
+      const again = resendable(entry, chatOf(latest.current, entry.intent));
       void saveSwitch(entry.action).then(({ saved, kept }) => {
         if (pending.get(key) !== entry) return;
         setPending(key, null);
         if (saved) latest.current.dispatch({ type: "botPatched", bot: saved as never });
         if (kept) latest.current.dispatch(kept);
-        if (again?.text) latest.current.dispatch({ type: "editMessage", botId: entry.intent.botId, threadId: entry.intent.threadId, messageId: again.id, text: again.text });
+        const current = entry.intent.room ? resendable(entry, chatOf(latest.current, entry.intent)) : again;
+        if (again && current && current.text === again.text && !threadBusy(latest.current, entry)) {
+          latest.current.dispatch(resend(latest.current, entry.intent, current));
+        }
       }, (error: unknown) => {
         if (pending.get(key) !== entry) return;
-        if (refusedAsWorking(error) && entry.refused + 1 < MAX_REFUSALS) {
+        if (!entry.intent.room && refusedAsWorking(error) && entry.refused + 1 < MAX_REFUSALS) {
           setPending(key, { ...entry, refused: entry.refused + 1 });
           return;
         }
         setPending(key, null);
         latest.current.dispatch({ type: "error", message: error instanceof Error ? error.message : String(error) });
+        // Something took the bot after the check: the room's message goes again on the AI it had, never dropped.
+        if (entry.intent.room && again) latest.current.dispatch(resend(latest.current, entry.intent, again));
       });
     };
     const keep = new Set<string>();

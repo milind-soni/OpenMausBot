@@ -21,6 +21,7 @@ import { rankSkills } from "../shared/skill-fit.ts";
 import { disableModelInvocationFromSkillMd, isSkillName } from "../shared/skill-md.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
+import { currentDisabledEngines, isEngineDisabled, isSetupSourceDisabled } from "./disabled-engines.ts";
 import { directoryEntryState, entryExistsWithoutFollowing } from "./skill-storage.ts";
 import { INDEX_MAX_BYTES, INDEX_MAX_SKILLS, type SkillListing } from "./skills.ts";
 
@@ -107,6 +108,7 @@ function writeRemoved(botId: string, removed: readonly string[]): void {
  * source is only asked whether its SKILL.md is a file; it is never read. */
 export function sourceFolderGone(entry: ImportedSkillEntry): boolean {
   if (!entry.origin) return true;
+  if (isSetupSourceDisabled(entry.source, currentDisabledEngines())) return false;
   // A workspace moved to another computer (a Cloud) never had the folder it was read from: that proves nothing gone.
   try {
     if (!statSync(entry.root).isDirectory()) return false;
@@ -518,7 +520,7 @@ export function nativeSkillFolders(
   engine: SkillTurnEngine | undefined,
   options: { claudeUserSkills: boolean; codexUserSkills?: boolean; home?: string; env?: Record<string, string | undefined> },
 ): string[] {
-  if (!engine) return [];
+  if (!engine || isEngineDisabled(engine.driverKind, undefined, options.env)) return [];
   const env = { ...(options.env ?? process.env), ...engine.environment };
   const absolute = (value: string | undefined) => (value && isAbsolute(value) ? value : null);
   const home = absolute(engine.environment?.HOME) ?? options.home ?? homedir();

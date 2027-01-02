@@ -7,6 +7,7 @@ import { limitBackupAllowed } from "../limit-failover.ts";
 import { turnLimitScope, type QuotaSwitchDeps, type SettledTurn } from "../quota-switch.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import { nothingRan, type TurnStops } from "../turn-outcome.ts";
+import { pickedHandoffOnChosenModel } from "./coordinate-model.ts";
 import type { LimitTakeover, TakeoverScope } from "./limit-takeover.ts";
 
 /** The start options a bot-to-bot turn keeps when it is resent: all of them, so it never gains authority. */
@@ -144,6 +145,8 @@ export function createPeerLimitResend<Opts extends PeerTurnOpts<Outcome>, Outcom
     running.delete(event.threadId);
     unbound.delete(event.threadId);
     const settled = settledEarly.delete(generation);
+    // A hand-off on a model chosen for it fails with the limit: no backup answers in its place.
+    if (turn.opts.coordination && pickedHandoffOnChosenModel(store.taskByThread(turn.botId, event.threadId))) return;
     // Held only where the bot's own turn end resends it or reports the failure (never a room's thread).
     const stop = event.ok || capped || !store.botByThread(event.threadId) || !deps.quotaSwitchEnabled() ? undefined : deps.turnStops.read(event.threadId, event.turnId);
     const scope = stop && turnLimitScope(event, stop.flags, deps.turnStops.failureCause(event));

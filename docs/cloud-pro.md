@@ -1745,10 +1745,17 @@ credit, the Admin also sets:
   person reads the relay's own sentence, its renewal date included. The same
   token pays again next period, so the first two are never kept: the engine
   stops offering itself for one minute, then the next turn tries the credit
-  again, so a routine that runs one bot runs at its first slot after the
-  credit returns. Known limit: a routine that posts in a room or starts a room
-  goal does not. After its third failed run its scheduled runs are skipped for
+  again, so a routine runs at its first slot after the credit returns (the
+  second, when the first falls within that minute), whether
+  it runs one bot, posts in a room or starts a goal. Known limit: a run where
+  another of the room's bots failed for a reason of its own, or whose goal had
+  already had a turn answered, counts as an ordinary failure. After the
+  third of those in a row the routine's scheduled runs are skipped for
   an hour, then for four hours after each further failure.
+  After `plan_credit_unavailable` (a first month's credit, once it is over)
+  `GET /api/instances` goes on listing the engine as `ended`, also after that
+  minute and across restarts, until the relay answers a turn: that refusal may
+  never lift, and it stops no turn from trying.
   Meanwhile My Cloud keeps its chats on screen instead of its
   engine sign-in, with **Connect your own AI** on the failed turn. A moved AI
   key held while the credit lasts is released the first time it runs out and is
@@ -2960,6 +2967,13 @@ all arrived, and freezes this computer's copy so nothing runs in two places
 Import & export. [docs/verification/cloud-send.md](verification/cloud-send.md) has the
 tests.
 
+Single bots have a permission of their own, the session's `cloud.botMoves`: with
+it, or with `moves`, **Move to**, the chooser and a bot asked in its chat may take
+a bot from this computer to My Cloud (`electron/one-home-main.mjs`
+`cloudTakesBots`). With `botMoves` alone the move of everything never asks, starts
+or freezes anything. With neither, My Cloud isn't offered for a bot that lives on
+this computer, and one that already lives on My Cloud can still come back.
+
 A bot that lived on My Cloud before and came back left its line there. The move
 holds that line as coming back, brings it up to date, and makes the bot live
 there again once this computer is frozen (`electron/one-home-lines.mjs`); a move
@@ -2993,8 +3007,8 @@ writes down (`move-files/<bot>.ndjson`, `server/move-files-came.ts`). What it
 left with is written down once the check has passed, and only for files that
 stand under their own name in the other place: one kept beside another there is
 not among them. No time or
-date is ever asked. The older one is set aside in `move-back-kept/`, one a second
-pass finds there under the next number. A file changed in the place the bot was
+date is ever asked. The original stays in `move-back-kept/`. Later passes keep edited
+copies under the next number and discard unchanged intermediate copies. A file changed in the place the bot was
 away from, or one from before this was written down, keeps its name, and the one
 that arrives lies beside it as "notes (My Cloud).md". Where one of the two disks
 takes "Notes.md" and "notes.md" for one name, or the two ways to write an

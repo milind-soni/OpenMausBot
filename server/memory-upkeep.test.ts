@@ -13,7 +13,7 @@ import { createMemoryUpkeep, MAX_PENDING_THREADS, NO_TEXT_ENGINE, type UpkeepBot
 import { closeMessageDb } from "./message-db.ts";
 import { aboutMeLine, appendAboutMe, clearForgotten, commitLearned, listLearnedFacts, planLearned, rememberForgotten, removeLearned } from "./profile-learned.ts";
 import { USUAL_ASKS_FILE } from "./usual-asks.ts";
-import { ensureWorkspace, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
+import { ensureWorkspace, MEMORY_MAX_BYTES, MEMORY_MAX_LINES, memoryOverBudget, readMemoryTopic, workspaceDir, writeMemoryFile, writeMemoryTopic, WORKSPACES_DIR } from "./workspace.ts";
 
 const TODAY = "2026-09-25";
 
@@ -971,6 +971,69 @@ describe("the upkeep loop", () => {
     expect(memory()).toContain("Balance is 10");
     engine = null;
     expect((await upkeep().tidy(BOT.id)).note).toBe(NO_TEXT_ENGINE);
+  });
+
+  it("trims an over-budget MEMORY.md into memory/archive.md during tidy, even without expired or duplicate notes", async () => {
+    ensureWorkspace(BOT.id);
+    const big = Array.from({ length: 40 }, (_, i) => `- 2026-09-${String(1 + (i % 20)).padStart(2, "0")} · entry ${i} ${"x".repeat(700)}`);
+    const before = `${big.join("\n")}\n`;
+    expect(Buffer.byteLength(before, "utf8")).toBeGreaterThan(MEMORY_MAX_BYTES);
+    writeMemoryFile(BOT.id, before);
+    engine = null;
+    const report = await upkeep().tidy(BOT.id);
+    expect(report.archived).toBeGreaterThan(0);
+    expect(report.overBudget).toBeUndefined();
+    const after = memory();
+    expect(memoryOverBudget(after)).toBe(false);
+    const archived = readMemoryTopic(BOT.id, "archive.md") ?? "";
+    expect(archived).toContain(` · moved ${TODAY}`);
+    await flushMemoryJournal(BOT.id);
+    const rows = readMemoryJournal(BOT.id, 10).filter((row) => row.actor === "upkeep" && row.via === "tidy");
+    expect(rows.slice(0, 2).map((row) => row.path)).toEqual(["MEMORY.md", "memory/archive.md"]);
+    expect(revertMemoryChange(BOT.id, rows[0]!.id).ok).toBe(true);
+    expect(memory()).toBe(before);
+  });
+
+  it("reports overBudget and explains why when undated lines block auto-archiving during tidy", async () => {
+    ensureWorkspace(BOT.id);
+    const hand = Array.from({ length: MEMORY_MAX_LINES + 5 }, (_, i) => `- hand-written note ${i}`);
+    writeMemoryFile(BOT.id, `${hand.join("\n")}\n`);
+    engine = null;
+    const report = await upkeep().tidy(BOT.id);
+    expect(report.archived).toBeUndefined();
+    expect(report.overBudget).toBe(true);
+    expect(report.note).toContain("undated lines");
+    expect(readMemoryTopic(BOT.id, "archive.md")).toBeNull();
+  });
+
+  it("skips archiving and rewriting MEMORY.md when a concurrent write commits before tidy's queued write", async () => {
+    ensureWorkspace(BOT.id);
+    const big = Array.from({ length: 40 }, (_, i) => `- 2026-09-${String(1 + (i % 20)).padStart(2, "0")} · entry ${i} ${"x".repeat(700)}`);
+    const before = `${big.join("\n")}\n`;
+    const concurrent = `${before}- 2026-09-26 · Saved while tidy waited\n`;
+    writeMemoryFile(BOT.id, before);
+    const loop = createMemoryUpkeep({
+      bots: () => [BOT],
+      bot: (id) => (id === BOT.id ? BOT : undefined),
+      engine: () => null,
+      busy: () => false,
+      addToAboutMe: () => 0,
+      sourceLabel: () => 'chat "Plans"',
+      writing: (_id, write) => {
+        writeMemoryFile(BOT.id, concurrent);
+        return write();
+      },
+      quietMs: () => 60_000,
+      tidyHour: () => 3,
+      now: () => clock,
+    });
+    const report = await loop.tidy(BOT.id);
+    expect(memory()).toBe(concurrent);
+    expect(readMemoryTopic(BOT.id, "archive.md")).toBeNull();
+    expect(report.archived).toBeUndefined();
+    expect(report.overBudget).toBe(true);
+    expect(report.note).toContain("notes changed while tidy-up waited to write");
+    expect(report.note).not.toContain("protected notes");
   });
 
   it("runs the nightly tidy once a day after the hour, never while the bot is busy", async () => {

@@ -161,6 +161,16 @@ function jsonRecord(value: unknown): value is Json {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function modelSelectionArgument(raw: unknown, tool: string): { selection: Record<string, string> } | { error: string } {
+  const fields = jsonRecord(raw) ? raw : null;
+  if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
+    || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
+    || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
+    return { error: `${tool} model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model. Copy the ids from list_models, for example: {"model_selection":{"instanceId":"codex","model":"gpt-5"}}` };
+  }
+  return { selection: { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) } };
+}
+
 function confirmationResult(r: Json, fallback: string, noun = "routine"): { text: string; isError?: boolean } {
   const completed = completedProposalResult(r, fallback);
   if (completed) return completed;
@@ -297,12 +307,19 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
         isError: true,
       };
     }
+    let modelSelection: Record<string, string> | undefined;
+    if (args.model_selection !== undefined && args.model_selection !== null && args.model_selection !== "") {
+      const parsed = modelSelectionArgument(args.model_selection, "coordinate_bots");
+      if ("error" in parsed) return { text: parsed.error, isError: true };
+      modelSelection = parsed.selection;
+    }
     const answer = await apiResponse("/api/internal/coordinate-bots", { method: "POST", body: JSON.stringify({
       groupId: typeof canonical.group_id === "string" && canonical.group_id.trim() ? canonical.group_id.trim() : undefined, botIds: ids, message: canonical.message,
       reason: typeof canonical.reason === "string" && canonical.reason.trim() ? canonical.reason.trim() : undefined,
       rework: canonical.rework,
       thread: canonical.thread, reply: canonical.reply,
       title: typeof canonical.title === "string" && canonical.title.trim() ? canonical.title.trim() : undefined, consult: canonical.consult, inMyFolder: canonical.in_my_folder,
+      ...(modelSelection ? { modelSelection } : {}),
       done_when: typeof canonical.done_when === "string" && canonical.done_when.trim() ? canonical.done_when.trim() : undefined,
       amend: canonical.amend === true ? true : undefined,
       answers: typeof canonical.answers === "string" && canonical.answers.trim() ? canonical.answers.trim() : undefined, files: Array.isArray(canonical.files) && canonical.files.some((path) => path.trim()) ? canonical.files.filter((path) => path.trim()) : undefined,
@@ -448,13 +465,9 @@ export async function callTool(called: string, input: Json, context: ToolCallCon
     if (toBotId) body.toBotId = toBotId;
     if (folder) body.folder = folder;
     if (args.model_selection !== undefined) {
-      const fields = jsonRecord(args.model_selection) ? args.model_selection : null;
-      if (!fields || typeof fields.instanceId !== "string" || !fields.instanceId.trim() || typeof fields.model !== "string" || !fields.model.trim()
-        || (fields.effort !== undefined && (typeof fields.effort !== "string" || !fields.effort.trim()))
-        || (fields.variant !== undefined && (typeof fields.variant !== "string" || !fields.variant.trim()))) {
-        return { text: "start_thread model_selection needs instanceId and model, as list_models gives them, and an optional effort or variant offered for that model.", isError: true };
-      }
-      body.modelSelection = { instanceId: fields.instanceId.trim(), model: fields.model.trim(), ...(typeof fields.effort === "string" ? { effort: fields.effort.trim() } : {}), ...(typeof fields.variant === "string" ? { variant: fields.variant.trim() } : {}) };
+      const parsed = modelSelectionArgument(args.model_selection, "start_thread");
+      if ("error" in parsed) return { text: parsed.error, isError: true };
+      body.modelSelection = parsed.selection;
     }
     if (args.report_back === true) body.reportBack = true;
     if (args.helper === true) {

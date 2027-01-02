@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { createServer, get, type ServerResponse } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RelayAnswer } from "./browser-relay.ts";
 import { BrowserRuntime } from "./browser-runtime.ts";
 import { HOLD_LIMITS } from "./browser/hold.ts";
 import { BrowserActionFailedError, BrowserLive, browserRestartRefusal, browserStreamPort, normalizeBrowserLiveMessage, parseBrowserLiveAction } from "./browser-live.ts";
@@ -9,7 +10,9 @@ import { LONG_TABS, slowStream } from "./testing/slow-stream.ts";
 
 const execute = vi.hoisted(() => vi.fn());
 const nativeClose = vi.hoisted(() => vi.fn());
-const nativeInput = vi.fn();
+const nativeInput = vi.hoisted(() => vi.fn<typeof import("./browser-relay.ts").relay>());
+const relayReply = (success: boolean, error?: string): RelayAnswer => ({ success, data: success ? { dispatched: true } : null, launched: false, error });
+vi.mock("./browser-relay.ts", async (original) => ({ ...await original<typeof import("./browser-relay.ts")>(), relay: nativeInput }));
 vi.mock("./browser-engine.ts", () => ({ closeBrowserSession: nativeClose }));
 vi.mock("node:child_process", async (original) => {
   const actual = await original<typeof import("node:child_process")>();
@@ -88,8 +91,7 @@ beforeEach(() => {
   SocketFixture.instances = [];
   SocketFixture.initialMessages = []; SocketFixture.failOpen = false;
   vi.stubGlobal("WebSocket", SocketFixture);
-  vi.stubGlobal("fetch", nativeInput);
-  nativeInput.mockReset().mockImplementation(async () => Response.json({ success: true, data: { dispatched: true } }));
+  nativeInput.mockReset().mockResolvedValue(relayReply(true));
   nativeClose.mockReset().mockResolvedValue(true);
   execute.mockReset().mockResolvedValue(output(ready));
 });
@@ -494,7 +496,7 @@ describe("authenticated browser viewer relay", () => {
       { type: "input_keyboard", eventType: "keyUp", key: "a", code: "KeyA" },
       move(4), { type: "input_keyboard", eventType: "char", text: "bc" },
     ] });
-    const sent = nativeInput.mock.calls.map((call) => JSON.parse(call[1].body));
+    const sent = nativeInput.mock.calls.map((call) => call[1]);
     expect(sent.map((command) => [command.action, command.type ?? command.subaction, command.x ?? command.key ?? command.text])).toEqual([
       ["input_mouse", "mouseMoved", 3], ["input_keyboard", "keyDown", "a"], ["input_keyboard", "keyUp", "a"],
       ["input_mouse", "mouseMoved", 4], ["keyboard", "insertText", "bc"],
@@ -503,25 +505,25 @@ describe("authenticated browser viewer relay", () => {
   it("goes on with a batch past an input the browser refused, and tells the person", async () => {
     const a = await open();
     await a.action({ type: "take" });
-    nativeInput.mockImplementation(async (_url: string, init: { body: string }) => Response.json({ success: !JSON.parse(init.body).text?.includes("b") }));
+    nativeInput.mockImplementation(async (_port, command) => relayReply(!String(command.text ?? "").includes("b")));
     await expect(a.action({ type: "input_batch", events: [
       { type: "input_keyboard", eventType: "char", text: "a" },
       { type: "input_keyboard", eventType: "char", text: "b" },
       { type: "input_keyboard", eventType: "char", text: "c" },
     ] })).resolves.toEqual({ ok: true, notice: expect.stringContaining("did not take") });
-    expect(nativeInput.mock.calls.map((call) => JSON.parse(call[1].body).text)).toEqual(["a", "b", "b", "c"]);
+    expect(nativeInput.mock.calls.map((call) => call[1].text)).toEqual(["a", "b", "b", "c"]);
   });
   it("stops a batch at the first release the browser does not confirm, and sends nothing after it", async () => {
     const a = await open();
     await a.action({ type: "take" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", code: "KeyA" });
-    nativeInput.mockReset().mockImplementation(async (_url: string, init: { body: string }) => Response.json({ success: JSON.parse(init.body).type !== "keyUp" }));
+    nativeInput.mockReset().mockImplementation(async (_port, command) => relayReply(command.type !== "keyUp"));
     await expect(a.action({ type: "input_batch", events: [
       { type: "input_keyboard", eventType: "char", text: "x" },
       { type: "input_keyboard", eventType: "keyUp", key: "a", code: "KeyA" },
       { type: "input_keyboard", eventType: "char", text: "y" },
     ] })).rejects.toThrow();
-    expect(nativeInput.mock.calls.map((call) => JSON.parse(call[1].body).text ?? JSON.parse(call[1].body).type)).toEqual(["x", "keyUp", "keyUp"]);
+    expect(nativeInput.mock.calls.map((call) => call[1].text ?? call[1].type)).toEqual(["x", "keyUp", "keyUp"]);
   });
   it.each([
     ["no inputs", []],
@@ -542,9 +544,8 @@ describe("authenticated browser viewer relay", () => {
     b.socket.close();
     expect(held.get("profile-a")).toBe("admin-a");
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", text: "a" });
-    expect(nativeInput.mock.calls[0]?.[0]).toBe("http://127.0.0.1:43210/api/command");
-    expect(nativeInput.mock.calls[0]?.[1]).toMatchObject({ method: "POST", redirect: "error", headers: { Origin: "http://127.0.0.1:43210" } });
-    expect(JSON.parse(nativeInput.mock.calls[0]?.[1].body)).toEqual({ action: "input_keyboard", type: "keyDown", key: "a", text: "a" });
+    expect(nativeInput.mock.calls[0]?.[0]).toBe(43210);
+    expect(nativeInput.mock.calls[0]?.[1]).toEqual({ action: "input_keyboard", type: "keyDown", key: "a", text: "a" });
     expect(a.socket.messages).toHaveLength(0);
     a.socket.close(); expect(held.has("profile-a")).toBe(false);
     expect(execute).toHaveBeenCalledTimes(2); // No close command: logins/browser survive viewers.
@@ -601,8 +602,8 @@ describe("authenticated browser viewer relay", () => {
     await a.action({ type: "take" });
     const reply = await a.action({ type: "input_keyboard", eventType: "char", text: secret });
     expect(reply).toEqual({ ok: true });
-    expect(nativeInput.mock.calls.map((call) => JSON.parse(call[1].body))).toEqual([{ action: "keyboard", subaction: "insertText", text: secret }]);
-    nativeInput.mockImplementationOnce(async () => Response.json({ success: false, error: `bad input ${secret}` }));
+    expect(nativeInput.mock.calls.map((call) => call[1])).toEqual([{ action: "keyboard", subaction: "insertText", text: secret }]);
+    nativeInput.mockImplementationOnce(async () => relayReply(false, `bad input ${secret}`));
     const failure = await a.action({ type: "input_keyboard", eventType: "char", text: secret }).catch((error: Error) => error);
     expect(String(failure)).not.toContain(secret);
     for (const log of logs) expect(JSON.stringify(log.mock.calls)).not.toContain(secret);
@@ -627,7 +628,7 @@ describe("authenticated browser viewer relay", () => {
     await a.action({ type: "input_keyboard", eventType: "char", text: "--cdp=secret\nhello" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", modifiers: 2 });
     await a.action({ type: "input_keyboard", eventType: "keyUp", key: "a", modifiers: 2 });
-    expect(nativeInput.mock.calls.map((call) => JSON.parse(call[1].body))).toEqual([
+    expect(nativeInput.mock.calls.map((call) => call[1])).toEqual([
       { action: "keyboard", subaction: "insertText", text: "--cdp=secret\nhello" }, { action: "press", key: "Control+a" },
     ]);
   });
@@ -635,7 +636,7 @@ describe("authenticated browser viewer relay", () => {
     const a = await open(); await a.action({ type: "take" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key, code: key });
     await a.action({ type: "input_keyboard", eventType: "keyUp", key, code: key });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([{ action: "press", key }]);
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([{ action: "press", key }]);
     await a.action({ type: "release" });
     expect(runtime.abandonHumanInput).not.toHaveBeenCalled();
   });
@@ -648,7 +649,7 @@ describe("authenticated browser viewer relay", () => {
     const a = await open(); await a.action({ type: "take" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key, code, modifiers });
     await a.action({ type: "input_keyboard", eventType: "keyUp", key, code, modifiers: 0 });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([{ action: "press", key: chord }]);
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([{ action: "press", key: chord }]);
   });
   it("preserves printable text and releases raw held keys even if modifiers change", async () => {
     const a = await open(); await a.action({ type: "take" });
@@ -656,7 +657,7 @@ describe("authenticated browser viewer relay", () => {
     await a.action({ type: "input_keyboard", eventType: "keyUp", key: "=", code: "Equal", modifiers: 2 });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", code: "KeyA", text: "a" });
     await a.action({ type: "input_keyboard", eventType: "keyUp", key: "a", code: "KeyA" });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([
       { action: "input_keyboard", type: "keyDown", key: "+", code: "Equal", text: "+" },
       { action: "input_keyboard", type: "keyUp", key: "=", code: "Equal" },
       { action: "input_keyboard", type: "keyDown", key: "a", code: "KeyA", text: "a" },
@@ -668,7 +669,7 @@ describe("authenticated browser viewer relay", () => {
   it("keeps unknown raw key names literal instead of interpreting them as chords or commands", async () => {
     const a = await open(); await a.action({ type: "take" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "Control+a", command: "eval", script: "private" });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([
       { action: "input_keyboard", type: "keyDown", key: "Control+a" },
     ]);
   });
@@ -677,7 +678,7 @@ describe("authenticated browser viewer relay", () => {
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "Backspace", code: "Backspace" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "Backspace", code: "Backspace" });
     await a.action({ type: "release" });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([
       { action: "press", key: "Backspace" }, { action: "press", key: "Backspace" },
     ]);
     expect(runtime.abandonHumanInput).not.toHaveBeenCalled();
@@ -688,7 +689,7 @@ describe("authenticated browser viewer relay", () => {
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", code: "KeyA", modifiers: 2 });
     await a.action({ type: "input_keyboard", eventType: "keyUp", key: "a", code: "KeyA", modifiers: 0 });
     await a.action({ type: "release" });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([
       { action: "input_keyboard", type: "keyDown", key: "a", code: "KeyA", text: "a" }, { action: "press", key: "Control+a" },
     ]);
     expect(runtime.abandonHumanInput).not.toHaveBeenCalled();
@@ -755,11 +756,11 @@ describe("authenticated browser viewer relay", () => {
   it("restarts the browser for the person when a discrete key press is not confirmed, keeping its profile, and hides raw failures", async () => {
     runtime = new BrowserRuntime(); live = new BrowserLive({ runtime });
     const a = await open(); await a.action({ type: "take" });
-    nativeInput.mockImplementationOnce(async () => Response.json({ success: false, error: "password=private" }));
+    nativeInput.mockImplementationOnce(async () => relayReply(false, "password=private"));
     const failure = await a.action({ type: "input_keyboard", eventType: "keyDown", key: "Enter" }).catch((error: Error) => error);
     expect(failure).toMatchObject({ message: "The page stopped responding, so the browser was restarted. Your sign-ins are kept; open the page again." });
     expect(String(failure)).not.toContain("private");
-    expect(JSON.parse(nativeInput.mock.calls[0]![1].body)).toEqual({ action: "press", key: "Enter" });
+    expect(nativeInput.mock.calls[0]![1]).toEqual({ action: "press", key: "Enter" });
     expect(nativeClose).toHaveBeenCalledOnce();
     expect(a.res.events("error").at(-1)).toMatchObject({ retryable: true, message: expect.stringContaining("restarted") });
     expect(a.res.writableEnded).toBe(true);
@@ -769,7 +770,7 @@ describe("authenticated browser viewer relay", () => {
     runtime = new BrowserRuntime(); live = new BrowserLive({ runtime });
     const a = await open(); await a.action({ type: "take" });
     nativeClose.mockResolvedValue(false);
-    nativeInput.mockImplementationOnce(async () => Response.json({ success: false }));
+    nativeInput.mockResolvedValueOnce(relayReply(false));
     await expect(a.action({ type: "input_keyboard", eventType: "keyDown", key: "Enter" })).rejects.toThrow("could not confirm this input");
     await expect(a.action({ type: "back" })).rejects.toThrow("Choose Restart browser… in the browser menu");
     await a.action({ type: "release" });
@@ -779,16 +780,16 @@ describe("authenticated browser viewer relay", () => {
     runtime = new BrowserRuntime(); live = new BrowserLive({ runtime });
     const a = await open(); await a.action({ type: "take" });
     const click = { type: "input_mouse", eventType: "mousePressed", x: 10, y: 20, button: "left", clickCount: 1 };
-    nativeInput.mockImplementationOnce(async () => Response.json({ success: false }));
+    nativeInput.mockResolvedValueOnce(relayReply(false));
     await expect(a.action(click)).resolves.toEqual({ ok: true });
-    expect(nativeInput.mock.calls.map(([, init]) => JSON.parse(init.body).type)).toEqual(["mousePressed", "mousePressed"]);
+    expect(nativeInput.mock.calls.map(([, command]) => command.type)).toEqual(["mousePressed", "mousePressed"]);
     expect(runtime.interrupted("profile-a")).toBe(false);
     await a.action({ ...click, eventType: "mouseReleased" });
-    nativeInput.mockImplementationOnce(async () => Response.json({ success: false })).mockImplementationOnce(async () => Response.json({ success: false }));
+    nativeInput.mockResolvedValueOnce(relayReply(false)).mockResolvedValueOnce(relayReply(false));
     await expect(a.action({ type: "input_keyboard", eventType: "char", text: "ada" })).resolves.toEqual({ ok: true, notice: expect.stringContaining("did not take") });
     expect(runtime.interrupted("profile-a")).toBe(false);
     // A refused key-down never counts as held.
-    nativeInput.mockImplementationOnce(async () => Response.json({ success: false })).mockImplementationOnce(async () => Response.json({ success: false }));
+    nativeInput.mockResolvedValueOnce(relayReply(false)).mockResolvedValueOnce(relayReply(false));
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", code: "KeyA" });
     const sent = nativeInput.mock.calls.length;
     await a.action({ type: "input_keyboard", eventType: "keyUp", key: "a", code: "KeyA" });
@@ -800,7 +801,7 @@ describe("authenticated browser viewer relay", () => {
     const a = await open(); await a.action({ type: "take" });
     nativeInput.mockImplementationOnce(async () => { throw new Error("relay timed out"); });
     await expect(a.action({ type: "input_keyboard", eventType: "char", text: "ada" })).rejects.toMatchObject({ settled: true, message: expect.stringContaining("slow to take") });
-    expect(JSON.parse(nativeInput.mock.calls[1]![1].body)).toEqual({ action: "stream_status" });
+    expect(nativeInput.mock.calls[1]![1]).toEqual({ action: "stream_status" });
     expect(runtime.interrupted("profile-a")).toBe(false);
     execute.mockRejectedValueOnce(Object.assign(new Error("Command failed"), { killed: true, signal: "SIGKILL", code: null, stdout: "", stderr: "" }));
     await expect(a.action({ type: "reload" })).rejects.toMatchObject({ settled: true, message: expect.stringContaining("slow to take") });
@@ -850,7 +851,7 @@ describe("authenticated browser viewer relay", () => {
       tools.emit("Target.attachedToTarget", { sessionId: "page-1", targetInfo: { type: "page" } });
       expect(tools.sent.at(-1)).toEqual({ method: "Page.enable", params: {}, sessionId: "page-1" });
       await a.action({ type: "take" });
-      nativeInput.mockImplementation(async () => { await tools.answer; return Response.json({ success: true }); });
+      nativeInput.mockImplementation(async () => { await tools.answer; return relayReply(true); });
       const click = a.action({ type: "input_mouse", eventType: "mouseReleased", x: 5, y: 5, button: "left", clickCount: 1 });
       tools.emit("Page.javascriptDialogOpening", confirm, "page-1");
       expect(a.res.events("control").at(-1)).toMatchObject({ owned: true, dialog: { type: "confirm", message: "Leave this page?", defaultValue: "" } });
@@ -944,7 +945,7 @@ describe("authenticated browser viewer relay", () => {
         { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 0, text: "\r", unmodifiedText: "\r", sessionId: "page-1" },
         { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, modifiers: 0, sessionId: "page-1" },
       ]);
-      expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([{ action: "input_keyboard", type: "keyDown", key: "F7", code: "F7" }]);
+      expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([{ action: "input_keyboard", type: "keyDown", key: "F7", code: "F7" }]);
     });
 
     it("sends keys through the engine when the active tab is not one its DevTools client is attached to", async () => {
@@ -954,7 +955,7 @@ describe("authenticated browser viewer relay", () => {
       nativeInput.mockClear();
       await a.action({ type: "input_keyboard", eventType: "keyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, text: "a" });
       expect(keyEvents(tools)).toEqual([]);
-      expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([{ action: "input_keyboard", type: "keyDown", key: "a", code: "KeyA", text: "a" }]);
+      expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([{ action: "input_keyboard", type: "keyDown", key: "a", code: "KeyA", text: "a" }]);
     });
 
     it("draws a dropdown list for a press on one, keeps that press and its release from the page, and applies the option chosen", async () => {
@@ -975,7 +976,7 @@ describe("authenticated browser viewer relay", () => {
       await a.action({ type: "input_mouse", eventType: "mouseMoved", x: 140, y: 175, button: "none" });
       await a.action({ type: "input_mouse", eventType: "mousePressed", x: 140, y: 175, button: "left", clickCount: 1 });
       await a.action({ type: "input_mouse", eventType: "mouseReleased", x: 140, y: 175, button: "left", clickCount: 1 });
-      expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body).type)).toEqual(["mouseMoved"]);
+      expect(nativeInput.mock.calls.map(([, command]) => command.type)).toEqual(["mouseMoved"]);
       const [popup] = a.res.events("selectPopup");
       expect(popup).toMatchObject({ options: [{ label: "Alpha" }, { label: "Beta" }], selectedIndex: 0, rect: { x: 40, y: 160, width: 200, height: 30 } });
       expect(tools.sent.filter((call) => call.method === "Runtime.evaluate").every((call) => call.params?.contextId === 7 && call.sessionId === "page-1")).toBe(true);
@@ -995,7 +996,7 @@ describe("authenticated browser viewer relay", () => {
       const a = await attachedView(tools, false);
       nativeInput.mockClear();
       await a.action({ type: "input_mouse", eventType: "mousePressed", x: 5, y: 5, button: "left", clickCount: 1 });
-      expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body).type)).toEqual(["mousePressed"]);
+      expect(nativeInput.mock.calls.map(([, command]) => command.type)).toEqual(["mousePressed"]);
       expect(a.res.events("selectPopup")).toEqual([]);
       expect(tools.sent.some((call) => call.method === "Runtime.evaluate")).toBe(false);
     });
@@ -1006,7 +1007,7 @@ describe("authenticated browser viewer relay", () => {
       nativeInput.mockClear();
       await a.action({ type: "input_mouse", eventType: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
       await a.action({ type: "input_mouse", eventType: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
-      expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body).type)).toEqual(["mousePressed", "mouseReleased"]);
+      expect(nativeInput.mock.calls.map(([, command]) => command.type)).toEqual(["mousePressed", "mouseReleased"]);
       expect(a.res.events("selectPopup")).toEqual([]);
     });
 
@@ -1044,7 +1045,7 @@ describe("authenticated browser viewer relay", () => {
     const a = await open(); await a.action({ type: "take" });
     await a.action({ type: "input_keyboard", eventType: "keyDown", key: "A", code: "KeyA", text: "A", modifiers: 8 });
     await a.action({ type: "input_keyboard", eventType: "keyUp", key: "A", code: "KeyA", modifiers: 8 });
-    expect(nativeInput.mock.calls.map(([, options]) => JSON.parse(options.body))).toEqual([
+    expect(nativeInput.mock.calls.map(([, command]) => command)).toEqual([
       { action: "input_keyboard", type: "keyDown", key: "A", code: "KeyA", text: "A" },
       { action: "input_keyboard", type: "keyUp", key: "A", code: "KeyA" },
     ]);
@@ -1076,13 +1077,13 @@ describe("authenticated browser viewer relay", () => {
   ]))("does not admit bot work on $ending until native $name is confirmed", async ({ ending, body }) => {
     runtime = new BrowserRuntime(); live = new BrowserLive({ runtime });
     const a = await open(); await a.action({ type: "take" });
-    let finish!: (value: Response) => void;
-    nativeInput.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    let finish!: (value: RelayAnswer) => void;
+    nativeInput.mockImplementationOnce(() => new Promise<RelayAnswer>((resolve) => { finish = resolve; }));
     const input = a.action(body);
     await vi.waitFor(() => expect(nativeInput).toHaveBeenCalled());
     if (ending === "release") await a.action({ type: "release" }); else a.socket.close();
     await expect(runtime.withAgentAction("profile-a", async () => true)).rejects.toThrow("paused");
-    finish(Response.json({ success: true })); await input;
+    finish(relayReply(true)); await input;
     await expect(runtime.withAgentAction("profile-a", async () => true)).resolves.toBe(true);
   });
   it("restarts only through exclusive recovery and closes all views after native close succeeds", async () => {
@@ -1115,7 +1116,7 @@ describe("authenticated browser viewer relay", () => {
 });
 
 describe("a person's view whose stream drops while they hold the browser", () => {
-  const bodies = () => nativeInput.mock.calls.map(([, init]) => JSON.parse(init.body));
+  const bodies = () => nativeInput.mock.calls.map(([, command]) => command);
   const botWorks = () => runtime.withAgentAction("profile-a", async () => true);
   beforeEach(() => { runtime = new BrowserRuntime(); live = new BrowserLive({ runtime }); });
 
@@ -1177,15 +1178,15 @@ describe("a person's view whose stream drops while they hold the browser", () =>
 
   it("finishes an input that was on its way before letting go of what it pressed", async () => {
     const a = await open(); await a.action({ type: "take" });
-    let finish!: (value: Response) => void;
-    nativeInput.mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    let finish!: (value: RelayAnswer) => void;
+    nativeInput.mockImplementationOnce(() => new Promise<RelayAnswer>((resolve) => { finish = resolve; }));
     const typing = a.action({ type: "input_keyboard", eventType: "keyDown", key: "m", code: "KeyM", text: "m" });
     await vi.waitFor(() => expect(nativeInput).toHaveBeenCalledOnce());
     a.res.destroy();
     const reopening = open({ resume: a.res.id });
     await Promise.resolve();
     expect(bodies()).toHaveLength(1);
-    finish(Response.json({ success: true })); await typing;
+    finish(relayReply(true)); await typing;
     const b = await reopening;
     expect(bodies().at(-1)).toEqual({ action: "input_keyboard", type: "keyUp", key: "m", code: "KeyM" });
     expect(b.res.events("control").at(-1)).toEqual({ held: true, owned: true, controlling: true });
@@ -1251,7 +1252,7 @@ describe("a person's view whose stream drops while they hold the browser", () =>
 });
 
 describe("one person's hold, across their views and devices", () => {
-  const bodies = () => nativeInput.mock.calls.map(([, init]) => JSON.parse(init.body));
+  const bodies = () => nativeInput.mock.calls.map(([, command]) => command);
   const botWorks = () => runtime.withAgentAction("profile-a", async () => true);
   const control = (view: { res: ResponseFixture }) => view.res.events("control").at(-1);
   beforeEach(() => { runtime = new BrowserRuntime(); live = new BrowserLive({ runtime }); });
@@ -1509,7 +1510,7 @@ describe("opening a view while the bot holds the browser", () => {
     execute.mockRejectedValueOnce(busy());
     nativeInput.mockRejectedValueOnce(new Error("relay timed out"));
     await expect(a.action({ type: "reload" })).rejects.toThrow(/busy with another action/);
-    expect(JSON.parse(nativeInput.mock.calls.at(-1)![1].body)).toEqual({ action: "stream_status" });
+    expect(nativeInput.mock.calls.at(-1)![1]).toEqual({ action: "stream_status" });
     execute.mockRejectedValueOnce(Object.assign(new Error("spawn /engine ENOENT"), { code: "ENOENT" }));
     await expect(a.action({ type: "reload" })).rejects.toThrow(/browser engine is installed/);
   });

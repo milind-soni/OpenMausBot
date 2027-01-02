@@ -17,7 +17,7 @@ import { ModelTriggerLook } from "../ModelPickerTrigger";
 import { InstanceProviderMark } from "../ProviderIcons";
 import type { BotPageContext } from "./BotPanelHome";
 import type { BotReach } from "./BotPages";
-import { PanelRow, MenuRow, ROW_BUTTON, ROW_VALUE, RowGroup, RowNote, StillRow, type Choice } from "./PanelRows";
+import { PanelRow, MenuRow, ROW_BUTTON, ROW_VALUE, RowGroup, RowNote, StillRow, SwitchRow, type Choice } from "./PanelRows";
 import { ownConversationOpen } from "./conversations";
 import { COLUMN_ROW } from "./look";
 
@@ -125,6 +125,8 @@ export function ModelPage({ bot, derived, reach }: BotPageContext) {
         {threadId && <RowNote>{t("botPanel.thisConversation")}</RowNote>}
         {member && !threadId ? <BotsOwnPickerRow bot={bot} /> : <PickerRow bot={shown} threadId={threadId} />}
         <ReasoningRow bot={shown} threadId={threadId} />
+        {edits && !threadId && <SwitchRow data-bot-item="task-routing" label={t("botPanel.model.taskRouting")} line={t("botPanel.model.taskRoutingLine")} checked={bot.taskRouting === true} onChange={() => derived.patch({ taskRouting: bot.taskRouting !== true })} />}
+        {edits && !threadId && bot.taskRouting && ([["free", "botPanel.model.taskRouting.free"], ["daily", "botPanel.model.taskRouting.daily"], ["advanced", "botPanel.model.taskRouting.advanced"]] as const).map(([tier, key]) => { const current = bot.taskRoutingTiers?.[tier] ?? null; return <div key={tier} className="flex min-w-0 items-center"><BackupChooser bot={bot} current={current} exclude={new Set()} label={t(key)} className={cn(COLUMN_ROW, "min-w-0 flex-1")} onPick={(selection) => derived.patch({ taskRoutingTiers: { ...bot.taskRoutingTiers, [tier]: selection } })}><span className="min-w-24 flex-1">{t(key)}</span><span className={cn(ROW_VALUE, "max-w-[65%]")}>{current ? current.model : t("botPanel.model.taskRoutingEmpty")}</span><End /></BackupChooser>{current && <button type="button" aria-label={t("botPanel.model.taskRoutingClear", { tier: t(key) })} className={ROW_BUTTON} onClick={() => derived.patch({ taskRoutingTiers: { ...bot.taskRoutingTiers, [tier]: null } })}><X size={16} aria-hidden="true" /></button>}</div>; })}
         {shown.busy && <RowNote>{t("botPanel.model.wait", { name: bot.name })}</RowNote>}
         {edits && threadId && !shown.busy && !sameModel(shown.modelSelection, bot.modelSelection) && (
           <PanelRow data-bot-action="model-everywhere" label={t("botPanel.model.everywhere")} opens={false} onClick={() => dispatch({ type: "setModel", botId: bot.id, selection: shown.modelSelection })} />

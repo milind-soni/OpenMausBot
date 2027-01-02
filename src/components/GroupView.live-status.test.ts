@@ -77,4 +77,12 @@ describe("a room's speaker through a long turn", () => {
     fixture.bots = [{ ...ada, activity: "working" }];
     expect(draw([ask, said]), "a member that is only silent still says so").toContain("nothing new for 3 min");
   });
+
+  it("names a tool call that does not return and says how long it has run, but not while the person is asked", () => {
+    vi.useFakeTimers({ now: at + 5 * 60_000 });
+    const call: Message = { id: "call", role: "bot", kind: "activity", at: at + 60_000, from: said.from!, tool: { name: "mcp__linear__list_issues", itemId: "linear" } };
+    expect(draw([ask, said, call])).toMatch(/List issues.*still running, 4 min/);
+    fixture.bots = [{ ...ada, activity: "waiting-on-you" }];
+    expect(draw([ask, said, call])).not.toContain("still running");
+  });
 });

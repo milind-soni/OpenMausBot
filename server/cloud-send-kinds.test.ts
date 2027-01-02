@@ -68,6 +68,16 @@ describe("what a move compares", () => {
     expect([ranAgain.parts.def, ranAgain.parts.runs === mine!.parts.runs]).toEqual([mine!.parts.def, false]);
   });
 
+  it("moves Pause after firing once with the routine, and counts a change to it", async () => {
+    const sent = kindRecord(deps(HERE, { routines: () => routinesHeld([routine({ pauseAfterFiring: true })]) }), "routine", "r1")!.record;
+    expect(sent).toMatchObject({ pauseAfterFiring: true });
+    const held = routinesHeld();
+    expect((await take(deps(mkdtempSync(join(tmpdir(), "omb-kinds-")), { routines: () => held }), itemKey.moved("routine", "r1"), sent)).status).toBe(200);
+    expect(held.routines[0]!.pauseAfterFiring).toBe(true);
+    const hash = (fields: Partial<Routine>) => moveItems(deps(HERE, { routines: () => routinesHeld([routine(fields)]) }), new Set(["b1"]))[0]!.parts.def;
+    expect(hash({ pauseAfterFiring: true })).not.toBe(hash({}));
+  });
+
   it("tells the move whether a routine is on here, for the switch that turns it on there", () => {
     const record = (enabled: boolean) => kindRecord(deps(HERE, { routines: () => routinesHeld([routine({ enabled })]) }), "routine", "r1")!.record as { enabled?: boolean };
     expect([record(true).enabled, record(false).enabled]).toEqual([true, false]);

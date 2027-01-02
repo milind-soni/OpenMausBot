@@ -13,11 +13,12 @@ const drivers: Record<string, string> = { claude: "claudeAgent", codex: "codex" 
 const REQUEST = "123e4567-e89b-42d3-a456-426614174000";
 
 /** The host's wiring (index.ts): a turn's level has its floors applied, and only the owner may raise one. */
-function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string> } = {}) {
+function host(options: { floored?: Set<string>; owner?: boolean; bridged?: Set<string>; givesWay?: (selection: ModelSelection, botModel: ModelSelection) => "unavailable" | "signed-out" | null; unavailable?: (selection: ModelSelection) => "unavailable" | "signed-out" | null } = {}) {
   const store = new Store(claude);
   const own = createOwnThreads({
     store, registry: { instances: () => [], cliTarget: (id) => ({ driverKind: drivers[id]! }) }, node: () => undefined,
-    current: () => undefined, proposalRefusal: () => null, givesWay: () => null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
+    current: () => undefined, proposalRefusal: () => null, givesWay: (selection, botModel) => options.givesWay?.(selection, botModel) ?? null,
+    unavailable: (selection) => options.unavailable?.(selection) ?? null, modelName: (one) => one.model, hint: () => ({ why: "", connect: "" }),
     // sourceApprovalMode: a guest's or a fenced turn (`floored`) and a Bot API thread run at Ask, whatever the thread says.
     sourceLevel: (botId, threadId) => options.floored?.has(threadId) || store.taskByThread(botId, threadId)?.botApi
       ? "ask" : approvalModeFor(store.projectBotForTask(botId, threadId)!),
@@ -206,5 +207,84 @@ describe("a thread a bot opens from a conversation takes that conversation's lev
     const spawned = spawnAll(h, bot, api.threadId, teammate);
     expect(spawned.own).toEqual(["ask", "ask", "ask"]);
     expect(spawned.teammate).toEqual(["ask", "ask"]);
+  });
+});
+
+describe("a model picked for a coordinate_bots thread is not swapped out", () => {
+  beforeEach(() => {
+    rmSync(DATA_DIR, { recursive: true, force: true });
+  });
+
+  it("fails an explicitly picked thread when its model cannot run, while default threads keep falling back", () => {
+    const h = host({ givesWay: (selection) => selection.instanceId === "codex" ? "unavailable" : null });
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    const fallback = h.store.createTask(bot.id, "Default", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true }, undefined, codex)!;
+    const own = h.store.createTask(bot.id, "Own", false, undefined, { botId: bot.id, name: bot.name, at: 1 }, undefined, codex)!;
+
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBe("gpt-5 can't run now: its engine is unavailable. Nothing ran on another model in its place; open it again on a model list_models offers.");
+    expect(h.own.swapRefusal(bot, fallback.threadId, false)).toBeNull();
+    expect(h.own.swapRefusal(bot, own.threadId)).toContain("Nothing ran on another model in its place");
+    const reloaded = new Store(claude);
+    expect(reloaded.taskByThread(bot.id, picked.threadId)?.openedBy?.pickedModel).toEqual(codex);
+    expect(reloaded.taskByThread(bot.id, fallback.threadId)?.openedBy?.pickedModel).toBeUndefined();
+  });
+
+  it("refuses an explicit choice whose own engine is disabled or signed out, even when givesWay is null", () => {
+    const h = host({ givesWay: () => null, unavailable: (selection) => selection.instanceId === "codex" ? "signed-out" : null });
+    const bot = botAt(h.store, "ask", "Helper");
+    h.store.patchBot(bot.id, { modelSelection: codex });
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    expect(h.own.pickedRefusal(codex, h.store.bot(bot.id)!)).toContain("its engine is signed out");
+    expect(h.own.refusal(codex, h.store.bot(bot.id)!)).toBeNull();
+    expect(h.own.swapRefusal(h.store.bot(bot.id)!, picked.threadId, false)).toContain("its engine is signed out");
+  });
+
+  it("fails a picked thread that was moved off its choice before it answered, and lets one moved later run", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toContain("no longer runs on gpt-5, the model chosen for it. Nothing ran on another model in its place");
+    h.store.appendMessage(picked.threadId, { role: "bot", kind: "text", text: "Reviewed." });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
+  });
+
+  it("refuses a moved picked thread that only has the hand-off's own request row", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    h.store.appendMessage(picked.threadId, {
+      role: "bot", kind: "text", text: "@Helper Review",
+      roomRequest: { id: REQUEST, phase: "request" }, from: { botId: "chief", name: "Chief", color: "blue" },
+    });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toContain("no longer runs on gpt-5, the model chosen for it");
+  });
+
+  it("lets a moved picked thread run once the teammate's own answer is present after the request row", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    h.store.appendMessage(picked.threadId, {
+      role: "bot", kind: "text", text: "@Helper Review",
+      roomRequest: { id: REQUEST, phase: "request" }, from: { botId: "chief", name: "Chief", color: "blue" },
+    });
+    h.store.appendMessage(picked.threadId, { role: "bot", kind: "text", text: "Reviewed." });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toBeNull();
+  });
+
+  it("refuses a moved picked thread whose only text is another bot's", () => {
+    const h = host({});
+    const bot = botAt(h.store, "ask", "Helper");
+    const picked = h.store.createTask(bot.id, "Review", false, undefined, { botId: "chief", name: "Chief", at: 1, oneShot: true, pickedModel: codex }, undefined, codex)!;
+    h.store.followBotModel(bot.id, [picked.threadId]);
+    h.store.appendMessage(picked.threadId, {
+      role: "bot", kind: "text", text: "Another bot's line.",
+      from: { botId: "other", name: "Other", color: "red" },
+    });
+    expect(h.own.swapRefusal(bot, picked.threadId, false)).toContain("no longer runs on gpt-5, the model chosen for it");
   });
 });

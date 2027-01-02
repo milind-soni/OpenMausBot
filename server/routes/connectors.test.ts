@@ -9,10 +9,11 @@ import type { RouteContext } from "./table.ts";
 
 const auth = { kind: "session", session: { email: "ada@acme.test" }, scopes: ["admin"] } as unknown as RequestAuth;
 
-function setup(own: { status: number; body: unknown } | null = null) {
-  const record = vi.fn(), known = new Set<string>(), gone = vi.fn();
+function setup(own: { status: number; body: unknown } | null = null, signedOut?: readonly string[]) {
+  const record = vi.fn(), known = new Set<string>(), gone = vi.fn(), holds = vi.fn(), signingIn = vi.fn();
   const route = createConnectorRoutes({
-    cfg: () => ({}), appRefusal: () => null, routineHoldsConnections: () => {}, accountsRemoved: gone, record,
+    cfg: () => ({}), appRefusal: () => null, routineHoldsConnections: holds, accountsRemoved: gone, record,
+    ...(signedOut ? { signedOut: { removed: (_app: string, id: string) => signedOut.includes(id), signingIn } } : {}),
     composio: { connectionsOwner: () => "ada", ownerChanges: () => 0, removeAccount: async () => ({ removed: 1 }), authorizeService: async () => ({ url: "https://sign-in.example" }), removeService: async () => ({ removed: 1 }) },
     settingsApps: { authorize: async () => own, remove: async () => own },
     connectionHealth: { added: (_kind: "app", slug: string) => !known.has(slug) && Boolean(known.add(slug)), removed: (_kind: "app", slug: string) => { known.delete(slug); } },
@@ -22,7 +23,7 @@ function setup(own: { status: number; body: unknown } | null = null) {
     await route({ req: {} as IncomingMessage, res: {} as ServerResponse, path, method, auth, json, readBody: async () => ({}), url: new URL(`http://localhost${path}`) } as unknown as RouteContext);
     return json.mock.calls[0]![1] as number;
   };
-  return { record, call, gone };
+  return { record, call, gone, holds, signingIn };
 }
 
 it("tells which accounts are gone, and nothing of a person's own", async () => {
@@ -33,6 +34,26 @@ it("tells which accounts are gone, and nothing of a person's own", async () => {
   const own = setup({ status: 200, body: {} });
   await own.call("DELETE", "/api/connectors/gmail");
   expect(own.gone).not.toHaveBeenCalled();
+});
+
+it("keeps what rests on a signed-out account when it is removed: the person may be signing in again", async () => {
+  const { call, gone, holds } = setup(null, ["ca_1"]);
+  await call("DELETE", "/api/connectors/gmail/accounts/ca_1");
+  expect(gone).not.toHaveBeenCalled();
+  expect(holds).not.toHaveBeenCalled();
+  await call("DELETE", "/api/connectors/gmail/accounts/ca_2");
+  expect(gone.mock.calls).toEqual([["gmail", "ca_2"]]);
+  expect(holds.mock.calls).toEqual([["removed"]]);
+});
+
+it("tells that a sign-in to an app began, and nothing of a person's own", async () => {
+  const { call, signingIn } = setup(null, ["ca_1"]), own = setup({ status: 200, body: {} }, []);
+  await call("DELETE", "/api/connectors/gmail/accounts/ca_1");
+  expect(signingIn).not.toHaveBeenCalled();
+  await call("POST", "/api/connectors/gmail/authorize");
+  expect(signingIn.mock.calls).toEqual([["gmail"]]);
+  await own.call("POST", "/api/connectors/gmail/authorize");
+  expect(own.signingIn).not.toHaveBeenCalled();
 });
 
 it("records an app when it is first connected for the team, and again when it is removed", async () => {
@@ -53,11 +74,11 @@ it("records nothing when a person connects their own", async () => {
   expect(record).not.toHaveBeenCalled();
 });
 
-function cardSetup(connector: Partial<ConnectorCardData> = {}) {
+function cardSetup(connector: Partial<ConnectorCardData> = {}, signedOut?: ConnectorRouteDeps["signedOut"]) {
   let card: ConnectorCardData | null = { slug: "gmail", label: "Gmail", description: "", status: "authorizing", resumeKey: "request-1", ...connector };
-  const asked: Array<{ answer(status: string): void; refuse(): void }> = [];
+  const asked: Array<{ answer(status: string, accounts?: unknown[]): void; refuse(): void }> = [];
   const composioAnswer = () => new Promise<any>((resolve, reject) => {
-    asked.push({ answer: (status) => resolve({ gmail: { connected: status === "ACTIVE", pending: status === "INITIATED", status } }), refuse: () => reject(new Error("refused")) });
+    asked.push({ answer: (status, accounts) => resolve({ gmail: { connected: status === "ACTIVE", pending: status === "INITIATED", status, accounts } }), refuse: () => reject(new Error("refused")) });
   });
   const change = (patch: Partial<ConnectorCardData>) => { card = { ...card!, ...patch }; };
   const patchMessage = vi.fn((_thread: string, _id: string, patch: Partial<WireMessage>) => { card = patch.connector!; });
@@ -65,7 +86,7 @@ function cardSetup(connector: Partial<ConnectorCardData> = {}) {
   const route = createConnectorRoutes({
     cfg: () => ({}), appRefusal: () => null,
     composio: { connectionStatus: composioAnswer, authorizeService: composioAnswer, normalizeAccountAlias: (alias?: string) => alias, connectionsOwner: () => "ada", ownerChanges: () => 0 },
-    mayCarryOn: () => false,
+    mayCarryOn: () => false, signedOut,
     connectorMessage: () => card && { id: "card-1", kind: "connector", connector: card } as WireMessage,
     patchMessage, connectCardSettle: { card: settled },
     maybeResumeConnectors: () => { if (card?.status === "connected" && !card.dismissed && !card.stopped) change({ resumed: true }); return true; },
@@ -160,6 +181,42 @@ it("gives a connect card its earlier account label back when the sign-in under a
   asked[0]!.refuse();
   await expect(authorizing).rejects.toThrow("refused");
   expect(card()).toMatchObject({ status: "failed", alias: "work", error: "refused" });
+});
+
+describe("Reconnect on the card of an app that was signed out", () => {
+  const reconnect = (makeRoom: () => Promise<boolean>) => {
+    const made = vi.fn(makeRoom), began = vi.fn();
+    return { made, began, ...cardSetup({ status: "required", signedOut: true, alias: "Work" }, { makeRoom: made, removed: () => false, signingIn: began }) };
+  };
+
+  it("makes room for the new sign-in before it starts it", async () => {
+    const { made, began, asked, call, card } = reconnect(async () => true);
+    const pressing = call("POST", "authorize");
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    expect(made).toHaveBeenCalledWith(expect.objectContaining({ slug: "gmail", alias: "Work" }));
+    expect(began).toHaveBeenCalledWith("gmail");
+    expect(card()).toMatchObject({ status: "authorizing", signedOut: true });
+    asked[0]!.refuse();
+    await expect(pressing).rejects.toThrow("refused");
+  });
+
+  it("starts none when the account works again, and shows it connected", async () => {
+    const { asked, call, card, settled } = reconnect(async () => false);
+    const pressing = call("POST", "authorize");
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    asked[0]!.answer("ACTIVE", [{ alias: "Work", status: "ACTIVE" }]);
+    expect(await pressing).toEqual({ connected: true });
+    expect(asked).toHaveLength(1);
+    expect(card()).toMatchObject({ status: "connected" });
+    expect(settled).toHaveBeenCalledWith("gmail", "Work");
+  });
+
+  it("says on the card why it could not", async () => {
+    const { asked, call, card } = reconnect(async () => { throw new Error("The connected apps could not be read."); });
+    await expect(call("POST", "authorize")).rejects.toThrow("could not be read");
+    expect(asked).toEqual([]);
+    expect(card()).toMatchObject({ status: "failed", error: "The connected apps could not be read.", alias: "Work" });
+  });
 });
 
 describe("a sign-in finished with nobody looking at its card", () => {

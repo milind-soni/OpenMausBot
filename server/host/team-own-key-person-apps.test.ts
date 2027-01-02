@@ -41,7 +41,7 @@ beforeAll(async () => {
     requests.push(`${req.method} ${req.url}`);
     res.writeHead(200, { "content-type": "application/json" });
     if (req.url === "/v1/installations") return res.end(JSON.stringify({ installationId: `inst-${++installs}`, token: String(installs).repeat(64).slice(0, 64) }));
-    if (req.url?.endsWith("/authorize")) return res.end(JSON.stringify({ url: "https://backend.composio.dev/link/lk_service" }));
+    if (req.url?.split("?")[0]!.endsWith("/authorize")) return res.end(JSON.stringify({ url: "https://backend.composio.dev/link/lk_service" }));
     return res.end(JSON.stringify({ services: {} }));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -307,7 +307,7 @@ describe("a team that changes where its apps connect", () => {
     const { as, host, dataDir } = setup({ key: null });
     const started = await as(EMAILS.ada, "POST", "/api/team/my-connections/apps/gmail/connect");
     expect(started).toEqual({ status: 200, body: { url: "https://backend.composio.dev/link/lk_service" } });
-    expect(service.requests).toEqual(["POST /v1/installations", "POST /v1/connectors/gmail/authorize"]);
+    expect(service.requests).toEqual(["POST /v1/installations", "POST /v1/connectors/gmail/authorize?usable=1"]);
     expect(host.people.appsAccess(ADA)).toMatchObject({ url: service.url });
     expect((await as(EMAILS.ada, "GET", "/api/team/my-connections")).body).not.toHaveProperty("ownApps");
     expect(() => readFileSync(join(dataDir, "people-connections", "project-apps.json"))).toThrow();

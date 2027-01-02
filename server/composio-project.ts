@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 
+import { SIGN_IN_SCHEMES } from "../shared/connector-accounts.ts";
 import { AUTH_CONFIG_ID } from "../shared/connector-availability.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import { DATA_DIR } from "./config.ts";
@@ -341,6 +342,8 @@ const connectedAccountResponseSchema = z.object({
   updated_at: z.string().optional(),
   toolkit: z.object({ slug: z.string().optional() }).optional(),
   auth_config: z.object({ id: z.string().optional(), is_composio_managed: z.boolean().optional() }).nullable().optional(),
+  // Security: `state` holds the account's credentials as well. Only its name in the app is ever taken from it.
+  state: z.object({ authScheme: z.enum(SIGN_IN_SCHEMES), val: z.object({ displayName: z.string() }) }).optional().catch(undefined),
 });
 export type ConnectedAccountResponse = z.infer<typeof connectedAccountResponseSchema>;
 
@@ -393,9 +396,10 @@ export async function listConnectedAccounts(
   throw new Error("Composio account inventory exceeded the pagination safety limit");
 }
 
-export async function deleteConnectedAccount(apiKey: string, id: string) {
+/** `revoke`: the provider also takes back what the person allowed. */
+export async function deleteConnectedAccount(apiKey: string, id: string, revoke: boolean) {
   const removed = await fetch(
-    `${apiBase()}/connected_accounts/${encodeURIComponent(id)}?revoke_on_delete=true`,
+    `${apiBase()}/connected_accounts/${encodeURIComponent(id)}${revoke ? "?revoke_on_delete=true" : ""}`,
     { method: "DELETE", headers: projectHeaders(apiKey), redirect: "error", signal: AbortSignal.timeout(30_000) },
   );
   if (!removed.ok) throw new Error(await responseError(removed, `Composio disconnect: HTTP ${removed.status}`));
@@ -407,6 +411,6 @@ export async function removeUserConnections(apiKey: string, userId: string): Pro
   // Security: only an account Composio names as this user's is deleted.
   if (accounts.some((account) => account.user_id !== userId)) throw new Error("Composio listed a connected account without naming this user as its owner");
   let removed = 0;
-  for (const { id } of accounts) if (id) { await deleteConnectedAccount(apiKey, id); removed += 1; }
+  for (const { id } of accounts) if (id) { await deleteConnectedAccount(apiKey, id, true); removed += 1; }
   return removed;
 }

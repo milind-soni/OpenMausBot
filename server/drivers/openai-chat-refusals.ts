@@ -178,6 +178,9 @@ export function completionError(json: ProviderBody, label: string): ChatProtocol
   const message = providerError(json);
   if (!message) return null;
   const text = `provider returned a ${label}: ${message.slice(0, 200)}`;
+  if (classifyError({ text: message }).reason === "provider_safety") {
+    return new ChatProtocolError(`Request blocked by the provider's safety systems. ${text}`);
+  }
   const refusal = toolCallRefusal(json.error);
   if (refusal) return new RejectedToolCallError(text, refusal);
   const code = object(json.error)?.code;

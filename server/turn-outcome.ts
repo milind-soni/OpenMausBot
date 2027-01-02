@@ -16,7 +16,7 @@ export interface TurnStop {
   cause?: string;
   error?: string;
   /** The engine's own flags on that error (a setup or credit refusal, a stall, a usage limit and its reset). */
-  flags?: Pick<RuntimeError, "setup" | "stalled" | "trialCredit" | "limitResetsAt" | "limit">;
+  flags?: Pick<RuntimeError, "setup" | "accountRefused" | "stalled" | "trialCredit" | "limitResetsAt" | "limit">;
   handoffPath?: string;
 }
 
@@ -35,8 +35,8 @@ export class TurnStops {
     if (event.type === "cap.exhausted") stop.handoffPath = event.handoffPath;
     else stop.error = error;
     if (event.type === "runtime.error") {
-      const { setup, stalled, trialCredit, limitResetsAt, limit } = event;
-      if (setup || stalled || trialCredit || limitResetsAt || limit) stop.flags = { setup, stalled, trialCredit, limitResetsAt, limit };
+      const { setup, accountRefused, stalled, trialCredit, limitResetsAt, limit } = event;
+      if (setup || stalled || trialCredit || limitResetsAt || limit) stop.flags = { setup, accountRefused, stalled, trialCredit, limitResetsAt, limit };
     }
   }
 
@@ -160,5 +160,10 @@ export function nothingRan(rows: readonly Message[], since: number, turnId: stri
 /** Security invariant: the server log gets the failure's class and HTTP status, never the provider's words, which can name the account. */
 export function logFailedTurn(event: { threadId: string; turnId?: string; message: string }): void {
   const status = httpStatusOf(event.message);
-  console.warn(`[omb-turn] thread=${event.threadId} turn=${event.turnId ?? "none"} failed: ${classifyError({ text: event.message }).reason}${status ? ` HTTP ${status}` : ""}`);
+  let { reason } = classifyError({ text: event.message });
+  if (reason === "unknown" && status === null) {
+    if (/\bupstream model is rate limited\b/i.test(event.message)) reason = "rate_limited";
+    else if (/\b(?:upstream model|provider|service) is temporarily unavailable\b/i.test(event.message)) reason = "server_error";
+  }
+  console.warn(`[omb-turn] thread=${event.threadId} turn=${event.turnId ?? "none"} failed: ${reason}${status ? ` HTTP ${status}` : ""}`);
 }

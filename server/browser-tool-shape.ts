@@ -1,7 +1,8 @@
 // agent-browser 0.37.0's core profile advertises 29 tools at ~12.5k tokens, mostly fifteen launch/session parameters
 // repeated on every tool, and every result arrives twice (text plus a 3-5x larger structuredContent that Codex keeps in history).
 import { BrowserHostError, loaderMissingLibrary, sandboxRefused } from "./browser/chrome/host-setup.ts";
-import { trimResultText } from "./mcp-trim.ts";
+import { trimResultText, TRUNCATION_MARK } from "./mcp-trim.ts";
+import { fitSnapshotRefs } from "./browser/snapshot-budget.ts";
 
 /** A model must never set these: `session` reaches another bot's browser, `extraArgs`/`caCert`/`headed`/`webgpu`/`webmcp`
  * change the launch (`headed` overrides AGENT_BROWSER_HEADED), `all` on close closes every bot's browser, and a
@@ -23,16 +24,59 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-export function verifiedBrowserNavigation(args: unknown, observation: unknown): boolean {
+export function timedOutNavigation(args: unknown, result: unknown, startedAt?: number) {
+  if (!isRecord(result) || result.isError !== true || !isRecord(result.structuredContent)) return null;
+  const response = result.structuredContent.response;
+  if (!isRecord(response) || response.success !== false || typeof response.error !== "string") return null;
+  const match = /^Timed out after ([1-9]\d*)ms waiting for load state 'load'$/u.exec(response.error);
+  if (!isRecord(args) || typeof args.url !== "string") return null;
+  const url = URL.parse(args.url);
+  if (!url || !["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+  if (match) return { url: url.href, timeoutMs: Number(match[1]) };
+  const details = response.data;
+  if (response.code !== "page_wedged" || !response.error.startsWith("page_wedged:") || startedAt === undefined || !Number.isFinite(startedAt) ||
+      !isRecord(details) || details.replaced !== false || details.newTargetId !== undefined ||
+      typeof details.targetId !== "string" || !details.targetId) return null;
+  return { url: url.href, timeoutMs: 0, stalled: { tab: details.targetId, startedAt } };
+}
+
+export function verifiedBrowserNavigation(args: unknown, observation: unknown, incompleteUrl?: string): boolean {
   if (!isRecord(observation) || observation.isError === true || !Array.isArray(observation.content)) return false;
   const structured = observation.structuredContent;
   const response = isRecord(structured) ? structured.response : undefined;
   const data = isRecord(response) ? response.data : undefined;
   const url = isRecord(args) ? args.url : undefined;
+  if (incompleteUrl) {
+    if (!isRecord(response) || response.success !== true || !isRecord(data) || data.origin !== incompleteUrl || !isRecord(data.refs)) return false;
+    const refs = data.refs;
+    return observation.content.some(item => isRecord(item) && item.type === "text" && typeof item.text === "string" &&
+      Array.from(item.text.matchAll(/\bref=(e\d+)\]/gu)).some(match => Object.hasOwn(refs, match[1]!)));
+  }
   if (typeof url === "string" && /^https?:\/\//i.test(url.trim()) &&
       isRecord(data) && data.origin === "about:blank") return false;
   return observation.content.some((item) => isRecord(item) && item.type === "text" &&
     typeof item.text === "string" && item.text.trim().length > 0);
+}
+
+export function navigationResult(args: unknown, navigation: { content?: unknown; structuredContent?: unknown }, observation: unknown, incompleteUrl?: string) {
+  const observed = verifiedBrowserNavigation(args, observation, incompleteUrl);
+  if (incompleteUrl && !observed) return navigation;
+  const page = isRecord(observation) ? observation : {};
+  const lead = incompleteUrl
+    ? [{ type: "text", text: "Page load timed out. The page may be incomplete. Check its controls before acting." }]
+    : Array.isArray(navigation.content) ? navigation.content : [];
+  const structuredContent = incompleteUrl ? page.structuredContent : navigation.structuredContent;
+  return {
+    content: [
+      ...lead,
+      { type: "text", text: !observed
+        ? "Navigation returned, but page verification failed. Do not claim the requested page loaded and do not blindly repeat navigation."
+        : "Page observed after navigation. Its refs are current, so act on them without another snapshot. Check this result for redirects, sign-in requirements or page errors before reporting task success:" },
+      ...(Array.isArray(page.content) ? page.content : []),
+    ],
+    ...(structuredContent !== undefined ? { structuredContent } : {}),
+    ...(!observed ? { isError: true } : {}),
+  };
 }
 
 /** agent-browser 0.37.0 fetches a `url` given to agent_browser_read with its own HTTP client, around the browser and its
@@ -100,8 +144,13 @@ export const OBSERVE_PAGE_SCRIPT =
 export function parsePageState(result: unknown): PageState | null {
   if (!isRecord(result) || result.isError === true || !Array.isArray(result.content)) return null;
   const text = (result.content as unknown[]).find((part) => isRecord(part) && part.type === "text" && typeof part.text === "string") as { text: string } | undefined;
+  return parsePageText(text?.text);
+}
+
+export function parsePageText(text: unknown): PageState | null {
+  if (typeof text !== "string") return null;
   try {
-    let value: unknown = JSON.parse(text?.text ?? "");
+    let value: unknown = JSON.parse(text);
     if (typeof value === "string") value = JSON.parse(value);
     if (isRecord(value) && typeof value.url === "string" && typeof value.title === "string" && typeof value.text === "string") {
       return { url: value.url, title: value.title, text: value.text };
@@ -210,7 +259,17 @@ export function shapeBrowserToolResult(result: unknown, options: { toolName?: st
     if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return part;
     textParts++;
     if (result.isError === true && process.platform === "linux") host ??= launchHostError(part.text);
-    const outcome = trimResultText({ text: withoutLifecycle(part.text), budget, toolName: options.toolName });
+    const snapshot = options.toolName === "agent_browser_snapshot" || options.toolName === "agent_browser_open";
+    const text = snapshot
+      ? part.text.replace(/^([ \t]*- [\w-]+ )"((?:[^"\\\n]|\\.)*)"(?= \[[^\n]*\bref=e\d+\])/gmu, (_match, prefix: string, label: string) => `${prefix}"${label.trim()}"`)
+      : part.text;
+    const body = withoutLifecycle(text);
+    const outcome = trimResultText({ text: body, budget, toolName: options.toolName });
+    if (snapshot && outcome.trimmed) {
+      const note = TRUNCATION_MARK + ". Some lines are omitted below.\n";
+      const compact = fitSnapshotRefs(body, budget - note.length, line => line.length, outcome.text);
+      if (compact) return { ...part, text: note + compact + BROWSER_NARROWING_HINT };
+    }
     return { ...part, text: outcome.trimmed ? outcome.text + BROWSER_NARROWING_HINT : outcome.text };
   });
   if (!textParts) return { ...result, content };

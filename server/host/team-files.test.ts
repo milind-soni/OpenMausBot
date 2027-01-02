@@ -74,6 +74,13 @@ describe("the folder", () => {
     files.folder("shared", MIRA);
     await files.upload("shared", "ben.txt", body("b"), 1, BEN);
     expect(await refused(() => files.remove("shared", MIRA)), "her folder holds Ben's file").toEqual({ status: 403, code: "forbidden" });
+    expect(await refused(() => files.rename("shared", "moved", MIRA)), "nor may she move Ben's file").toEqual({ status: 403, code: "forbidden" });
+    expect(files.list("", MIRA).entries.map((entry) => entry.name)).toEqual(["shared", "brief.md"]);
+    files.folder("mine", MIRA);
+    await files.upload("mine", "notes.txt", body("n"), 1, MIRA);
+    files.rename("mine", "mine-renamed", MIRA);
+    expect(files.list("mine-renamed", MIRA).entries.map((entry) => entry.name)).toEqual(["notes.txt"]);
+    files.remove("mine-renamed", MIRA);
     files.remove("shared", ADA);
     files.remove("brief.md", ADA);
     expect(files.list("", ADA).entries).toEqual([]);

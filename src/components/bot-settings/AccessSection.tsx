@@ -32,6 +32,7 @@ import { BulkAccessDialog } from "./BulkAccessDialog";
 import { useCloudPlan } from "../ProIntroduction";
 import { xResearchAction } from "@/lib/cloud-plan";
 import { useOwnerOrAdmin } from "@/lib/use-owner-or-admin";
+import { useOpenWorkingFolder } from "@/lib/working-folder";
 import { useBotApps } from "./useBotApps";
 import { connectAppFromBot } from "../AppGrantPrompt";
 import {
@@ -42,8 +43,10 @@ import {
 } from "@/lib/connector-grants";
 import { inputCls } from "./field";
 import { openKeySettings } from "../keys/key-focus";
+import { accountTitle } from "../../../shared/connector-account-link";
+import { accountWorks } from "../../../shared/connector-accounts";
 import type { ConnectorScope, ConnectorScopes } from "../../../shared/connector-scopes";
-import type { ConnectorAccount } from "@/lib/connector-status";
+import { accountStatusLabel, type ConnectorAccount } from "@/lib/connector-status";
 import type { useBotSettingsDerived } from "./useBotSettingsDerived";
 import { sameFields, useStoreDispatch, useStoreSelector } from "@/state/store-select";
 import { isPlaceId } from "@/lib/place-chat";
@@ -83,6 +86,7 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
   const { capabilities } = useDesktopCapabilities();
   const home = capabilities.host.homeDir;
   const { draft, setDraft, error, saving, canPick, save, pick } = useWorkingFolder(bot);
+  const opening = useOpenWorkingFolder(bot);
   const task = bot.tasks?.find((t) => t.threadId === bot.threadId);
   const pinned = task?.cwd;
   const pinnedElsewhere = pinned !== undefined && (pinned ?? undefined) !== bot.cwd && !isOwnThreadFolder(pinned, bot.id, bot.threadId);
@@ -100,6 +104,11 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
           <button onClick={() => void pick()} disabled={saving} className="flex shrink-0 items-center gap-1.5 rounded-lg bg-control px-3 py-2 text-[13px] text-ink hover:bg-raised-hover disabled:opacity-50">
             <FolderOpen size={14} /> {t("botAccess.folder.choose")}
           </button>
+          {opening.shown && (
+            <button onClick={() => void opening.open()} disabled={opening.opening} className="shrink-0 rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
+              {t("botAccess.folder.open")}
+            </button>
+          )}
           {bot.cwd && (
             <button onClick={() => void save(null)} disabled={saving} className="shrink-0 rounded-lg px-2 py-2 text-[13px] text-ink-secondary hover:text-ink disabled:opacity-50">
               {t("botAccess.folder.clear")}
@@ -126,7 +135,7 @@ export function WorkingFolder({ bot }: { bot: Bot }) {
           </button>
         </form>
       )}
-      {error && <div className="mt-2 text-[12px] text-danger">{error}</div>}
+      {(opening.problem || error) && <div className="mt-2 text-[12px] text-danger">{opening.problem || error}</div>}
       {pinnedElsewhere && (
         <div className="mt-2 text-[12px] text-ink-secondary">
           {t("botAccess.folder.pinned", { path: pinned ? shortPath(pinned, home) : t("botAccess.folder.home") })}
@@ -786,7 +795,7 @@ export function AccessSection({
           <div>
             <div className="text-[15px] font-medium text-ink">{t("botAccess.browser.title")}</div>
             <div className="mt-0.5 text-[13px] text-ink-secondary">
-              {!desktopBrowser
+              {!desktopBrowser && browserEnabled
                 ? browserBlockedOnWindows && !browserInstallable
                   ? t("botAccess.browser.windowsUnavailable")
                   : browserUnavailableReason(state.config)
@@ -942,7 +951,7 @@ export function ConnectorScopesControl({ connectedSlugs, labels = {}, accounts =
             const on = allowed.includes(account.id);
             return <label key={account.id} className="flex items-center gap-1.5 text-[12px] text-ink">
               <input type="checkbox" checked={on} disabled={on && allowed.length === 1} onChange={(event) => setAccount(slug, account.id, event.target.checked)} />
-              {account.alias ?? account.id}
+              <span>{accountTitle(account, accounts[slug]!)}{!accountWorks(account.status) && <span className="text-ink-secondary"> · {accountStatusLabel(account.status)}</span>}</span>
             </label>;
           })}
         </fieldset>}

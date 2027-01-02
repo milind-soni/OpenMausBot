@@ -643,6 +643,9 @@ test("one home reads the Admin's word: a ready Cloud the account may move to, an
   assert.equal(oneHomeCloud({ status: "signed-out" }), null);
   assert.deepEqual(oneHomeCloud(state({ status: "ready", origin: CLOUD, moves: true })), { origin: CLOUD, account: "acct-1", machine: CLOUD, ready: true, moves: true, ended: false, paid: true, verified: true });
   assert.equal(oneHomeCloud(state({ status: "ready", origin: CLOUD })).moves, false, "no move unless the Admin lets this account move");
+  const single = oneHomeCloud(state({ status: "ready", origin: CLOUD, botMoves: true }));
+  assert.deepEqual([single.moves, single.botMoves], [false, true], "single bots may go, and the move of everything still has no word for it");
+  assert.equal(oneHomeCloud({ ...state({ status: "ready", origin: CLOUD, botMoves: true }), status: "unavailable" }).botMoves, undefined);
   assert.equal(oneHomeCloud(state({ status: "stopped", hold: { until: 5 } })).ended, true);
   assert.equal(oneHomeCloud(state({ status: "stopped" })).ended, false, "stopped alone is not ended");
   assert.equal(oneHomeCloud(state({ status: "ready", origin: CLOUD }, { trial: { state: "active" } })).paid, false);

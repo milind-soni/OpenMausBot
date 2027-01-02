@@ -62,14 +62,15 @@ instance, and in Cloudflare's cache of its data center (`src/kept.ts`), which al
 
 | | In a data center | In one instance |
 | --- | --- | --- |
-| An installation's Session: id, MCP address, Composio user, account cap, and the auth configs it was accepted under | 60 minutes after Composio confirmed it | 5 minutes, never past those 60 |
+| An installation's Session: id, MCP address, Composio user, account cap, the auth configs it names, and the project's own ones it was accepted under | 60 minutes after Composio confirmed it | 5 minutes, never past those 60 |
 | The project's own auth configs | 10 minutes. While Composio refuses the list, the last good one serves for up to a day, and one request a minute asks again | The same |
 
 - The installation's D1 row, read on every request, says which Session it has and for which Composio user. A kept
   Session counts only if it names both, carries the Worker's signature (an HMAC with the project key over the entry and
   its address) and is young enough. A disabled or erased installation is refused before anything is looked up.
 - Never in the data center's cache: a token, the project key, a header of Composio's answer (a Session that comes with
-  headers of its own stays in its instance), or a Session that may still have the apps' sandbox.
+  headers of its own stays in its instance), a Session that may still have the apps' sandbox, or one that Composio could
+  not replace just then.
 - A 404 or 410 from Composio drops the Session: it is looked up again and the request sent once more. A 408 or 429 says
   nothing about a Session. After a 5xx or a broken connection an instance looks it up again at most once in five
   minutes, after any other refusal on the next request.
@@ -77,6 +78,80 @@ instance, and in Cloudflare's cache of its data center (`src/kept.ts`), which al
   installation without one gets 503. A project key that may not read them counts as a project that has none.
 - Cloudflare promises this cache for custom domains only. Without it, or when it fails or takes longer than 300 ms, each
   instance asks Composio itself. Changing `VERSION` in `src/kept.ts` makes everything kept before count as nothing.
+
+## Which auth configs a Session names
+
+For an app whose auth config it names, a Session uses only the accounts made under that one
+([Composio](https://docs.composio.dev/docs/authentication/session-cant-find-account)). The project can get an auth
+config of its own for an app long after people signed in to it under another one. So each time a Session is checked, the
+Worker lists the person's accounts of the apps the project has its own auth config for, in one request, and chooses for
+each app (`src/session-auth-configs.ts`):
+
+1. The project's own, when a working account is under it or no account of the app works.
+2. Otherwise the one a working account is under: the one the Session names already, else that of the account updated last.
+
+An account that is switched off, or whose auth config is, does not count as working here: nobody can sign in under an auth
+config that is switched off.
+
+- A Session that names anything else, or nothing, for such an app is replaced once. For a project without auth configs of
+  its own nothing is listed and nothing replaced.
+- While Composio does not list the accounts, or takes more than two seconds for it, no Session moves from one auth config
+  to another, and a Session that has to be made names what the one before it named. A list for the app that shows the
+  Session names the wrong one has it checked again at the next request, for which an instance asks at most once in five
+  minutes.
+- When a Session moves, the other installations of the same Composio user (a desktop and its My Cloud) get a new one at
+  their next request, so that an account the person just signed in to works there too.
+- While Composio cannot make the new Session, the old one serves, and an instance tries again after five minutes. When
+  Composio refuses it for good, as it can when an account is under an auth config that was deleted, the next try is an
+  hour later, and an installation without a Session gets one that names the project's own.
+- Before a sign-in link is made, the Session is checked again when the accounts call for another auth config than it
+  names: whoever signs in again after an old account ran out does so under the project's own. That check goes by the list
+  the sign-in has just read, so it does not wait for another one.
+- An account that works at Composio although the Session cannot use it gives its label up to a new sign-in, and is deleted,
+  only when the app asks for the link with `usable=1`: it was told that the account is signed out. While Composio is too
+  busy to move the Session to the auth config it should name, no account is taken for signed out. For an app up to 0.1.227
+  the label is taken (409), as its automations on that account go on.
+- A Session goes on naming an auth config that the project switched off or deleted without a newer one for the same app,
+  and nobody can then sign in to that app again. Add the new auth config before you take the old one away.
+- Keep an old auth config for as long as accounts are under it. Once it is deleted, the Session of someone whose account
+  still works under it goes on naming it, and Composio may refuse them another account of that app until they disconnect
+  the first.
+
+## What an app is told about connected accounts
+
+`GET /v1/connectors/connected` and `GET /v1/connectors?services=a,b` give every account the status it has at Composio. With
+`usable=1` there is one exception: an account that is `ACTIVE` there although the Session cannot use it (it is under another
+auth config, or it is switched off) is `INACTIVE`, so that the app offers to connect it again. No account is judged while it
+is not known which auth configs the Session names, or in a project without auth configs of its own. Apps up to 0.1.227 do
+not send `usable=1`: they would offer a reconnect and then leave an automation on the old account.
+
+`name` is what the app itself calls the account, such as an address or a login, so that a person can tell two accounts
+without a label apart. It is Composio's `state.val.displayName`, which Composio fills in once the account works and can leave
+out. It is read only for an account where the person signed in at the app (OAuth), because Composio does not document what it is
+for a key. The same `state` holds the account's credentials: nothing else of it is read, and the broker neither stores nor logs
+a name. It is for display only: a call and a sign-in link take an id or a label (`alias`), and bots go by those.
+
+`complete` says whether Composio listed the person's accounts. When it did not, the answer is still a 200 with what the
+Session itself knows, and `complete: false` says that an account missing from it is not a sign-out. A sign-in link is then
+refused with a 503, because it could replace an account that works. Only a project key that may never list accounts gets
+links without that check.
+
+A 429 says in `Retry-After` how long to wait: what Composio asked for on an MCP call, and the 60 seconds of
+`SESSION_LIMITER` when one installation asks too often.
+
+## Disconnecting an account
+
+Deleting a connected account also withdraws the person's permission at the provider (`revoke_on_delete=true`), unless:
+
+- the account does not work, so there is nothing left to withdraw; or
+- it is a Google account, and another Google account of the person works or their accounts cannot be listed. Google
+  withdraws everything the person allowed the same project at once
+  ([Google](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)), which would sign the other
+  apps out too.
+
+The same goes for the account that a new sign-in with its label replaces. An account is disconnected by its id only while
+Composio lists the person's accounts, since nothing else says whose it is. Erasing an installation withdraws every
+permission (see [below](#erasing-an-installation-and-what-the-broker-keeps)).
 
 ## App events (Composio triggers)
 

@@ -53,7 +53,8 @@ carried, not yet checked.
 `tenants` is how many tenants the embedded platform may hold
 ([operations](../docs/platform-operations.md#tenants-and-the-licence)); all
 installations without a tenant count as one. One tenant is free; a second
-needs a licence in force that carries `tenants`. The SDK plan includes 25.
+needs a licence in force that carries `tenants`. MausBot SDK Starter includes
+5 and MausBot SDK includes 75.
 When the licence lapses or allows fewer, the tenants already there keep
 working; only a new tenant is refused, and a tenant whose last installation
 goes gives up its place. A malformed `tenants` is logged once and reported as
@@ -61,7 +62,7 @@ the licence's `notice`.
 
 ## Automatic renewal
 
-A licence that carries `refresh` (the SDK plan's do) can renew itself:
+A licence that carries `refresh` (the SDK plans' do) can renew itself:
 when the subscription is paid again, the new licence reaches the server
 without anyone installing a file. Only on a server that reads `license.key`
 (a Docker or Podman server install, a checkout, npm). Never on a desktop, a

@@ -183,6 +183,20 @@ describe("LiveCallSettings", () => {
     expect(withLive({ ...base, geminiVoice: "Kore" })).toMatch(/<option value="Kore" selected="">/);
   });
 
+  it("offers Codex's own voices for Codex calls, not GPT-Live's", () => {
+    const withLive = (live: LiveSettings) => {
+      const value = { state: { ...initialState, config: { live } as AppState["config"] }, dispatch: vi.fn(), flushBotPatches: async () => null, refreshInstances: async () => {}, refreshModels: async () => {} };
+      return renderToStaticMarkup(createElement(BotEditorStore, { value, children: createElement(LiveCallSettings, { onClose: vi.fn() }) }));
+    };
+    const base = { configured: true, provider: "codex" as const, voice: "marin", readTypedReplies: true, idleMinutes: 5 };
+    const plain = withLive(base);
+    expect(plain).toMatch(/<option value="juniper" selected="">Juniper \(default\)<\/option>/);
+    expect(plain).toContain("Cove");
+    expect(plain).not.toContain("Marin (default)");
+    expect(plain).not.toContain("Cedar");
+    expect(withLive({ ...base, codexVoice: "sol" })).toMatch(/<option value="sol" selected="">/);
+  });
+
   it("offers the bot on the call a voice of its own beside the default for every other bot", () => {
     const withBot = (liveVoice?: string) => render(createElement(LiveCallSettings, { bot: { id: "atlas", name: "Atlas", liveVoice }, onClose: vi.fn() }));
     const unset = withBot();

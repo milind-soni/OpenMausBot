@@ -1,4 +1,5 @@
 import type { ProviderAdapter } from "./contracts.ts";
+import { sameModelSelection } from "../shared/thread-model.ts";
 import { recoveryCapabilityProblem, supportsWorkspaceFiles } from "../shared/recovery-compatibility.ts";
 import { offeredEffortLevels, type ModelSelection } from "../shared/wire.ts";
 
@@ -56,4 +57,16 @@ export function recoveryAttempts(previous: Backup[] = [], failed: Backup, select
 
 export function waitForStartupAck(backups: Backup[], current: Backup, attempted?: Backup[]): boolean {
   return attempted?.length ? untriedBackups(backups, current, attempted).length > 0 : backups.length > 0;
+}
+
+export function projectTurnBot<T extends { modelSelection: Backup }>(
+  attempted: Backup[] | undefined, restore: () => void, project: () => T | null,
+): T | null {
+  const selected = attempted?.at(-1);
+  if (!selected) restore();
+  const bot = project();
+  if (selected && bot && !sameModelSelection(bot.modelSelection, selected)) {
+    throw Object.assign(new Error("The thread’s model changed before recovery could start."), { status: 409 });
+  }
+  return bot;
 }

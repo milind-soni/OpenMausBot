@@ -85,6 +85,9 @@ const MAX_RETRY_AFTER_MS = 24 * 60 * 60 * 1_000;
 const RELAY_ONLY_REASONS = new Set(["retired", "full"]);
 
 export class ControlPlaneError extends Error {
+  /** This computer stopped waiting: the service may be up, and may have done what was asked. */
+  timedOut = false;
+
   constructor(code, status = 0, requestId = "", retryAfterMs = 0, tunnel = null) {
     super(code);
     this.name = "ControlPlaneError";
@@ -237,18 +240,20 @@ export function createControlPlaneClient({
     if (body !== undefined) {
       headers.set("content-type", "application/json");
     }
+    const signal = timeoutSignal(deadlineMs);
+    const noAnswer = () => Object.assign(new ControlPlaneError("network_unavailable"), { timedOut: signal.aborted });
     let response;
     try {
       const init = {
         method,
         headers,
         redirect: "error",
-        signal: timeoutSignal(deadlineMs),
+        signal,
       };
       if (body !== undefined) init.body = JSON.stringify(body);
       response = await fetchImpl(`${origin}${path}`, init);
     } catch {
-      throw new ControlPlaneError("network_unavailable");
+      throw noAnswer();
     }
 
     let payload = null;
@@ -269,6 +274,7 @@ export function createControlPlaneClient({
       );
     }
     if (!allowEmpty && !plainObject(payload)) {
+      if (signal.aborted) throw noAnswer();
       throw new ControlPlaneError("invalid_response", response.status);
     }
     return { response, payload };

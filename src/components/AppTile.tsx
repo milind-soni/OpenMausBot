@@ -15,6 +15,7 @@ import {
   type ConnectorStatus,
 } from "@/lib/connector-status";
 import type { AppState, Bot } from "@/state/store";
+import { accountTitle } from "../../shared/connector-account-link";
 import { managedConnectorUnavailableReason } from "../../shared/connector-availability";
 import { BotAvatar } from "./Avatar";
 import { ServiceIcon, type ToolkitCard } from "./ServiceIcon";
@@ -113,36 +114,43 @@ export function AppTileView({ card, serviceStatus, pendingUrl, aliasDraft, busy,
   const accountRow = (account: ConnectorAccount) => {
     const active = /^active$/i.test(account.status);
     const reconnectable = needsReconnect(account) && account.id !== reconnect?.id;
+    const title = accountTitle(account, accounts), status = accountStatusLabel(account.status);
     return (
-      <div key={account.id} className="flex min-w-0 items-center gap-2 text-[12px] leading-5">
-        {active ? <Check size={12} className="shrink-0 text-success" /> : <span className="size-3 shrink-0" />}
-        <span className="min-w-0 truncate text-ink" title={`${account.alias ? `${account.id} · ` : ""}${accountStatusLabel(account.status)}`}>
-          {account.alias || account.id}
-          <span className="text-ink-secondary"> · {accountStatusLabel(account.status)}</span>
+      // The buttons go below an address that doesn't fit beside them, so that it is not broken in the middle.
+      <div key={account.id} className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-5">
+        <span className="flex min-w-0 grow basis-[min-content] items-center gap-2">
+          {active ? <Check size={12} className="shrink-0 text-success" /> : <span className="size-3 shrink-0" />}
+          {/* Never cut short: two accounts can have the same beginning, and a touch screen shows no title. */}
+          <span className="min-w-0 break-words text-ink" title={[...new Set([accountTitle(account, []), account.name, account.id, status])].filter(Boolean).join(" · ")}>
+            {title}{" "}
+            <span className="whitespace-nowrap text-ink-secondary">· {status}</span>
+          </span>
         </span>
-        {reconnectable && (
+        <span className="ms-auto flex shrink-0 items-center gap-2">
+          {reconnectable && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => actions.connect(card.slug, account.alias, account)}
+              className="rounded-full px-2 text-[12px] font-medium leading-5 text-accent-text transition-colors hover:bg-raised-hover disabled:opacity-40"
+              aria-label={t("connectors.reconnectAria", { account: title, service: card.label })}
+            >
+              {t("connectors.action.reconnect")}
+            </button>
+          )}
           <button
             type="button"
             disabled={busy}
-            onClick={() => actions.connect(card.slug, account.alias, account)}
-            className="ms-auto shrink-0 rounded-full px-2 text-[12px] font-medium leading-5 text-accent-text transition-colors hover:bg-raised-hover disabled:opacity-40"
-            aria-label={t("connectors.reconnectAria", { account: account.alias || account.id, service: card.label })}
+            onClick={() => actions.disconnect({ slug: card.slug, label: card.label, account })}
+            className="rounded-full px-2 text-[12px] font-medium leading-5 text-ink-secondary transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-40"
+            aria-label={t("connectors.disconnectAria", {
+              account: title,
+              service: card.label,
+            })}
           >
-            {t("connectors.action.reconnect")}
+            {t("connectors.disconnect")}
           </button>
-        )}
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => actions.disconnect({ slug: card.slug, label: card.label, account })}
-          className={cn("shrink-0 rounded-full px-2 text-[12px] font-medium leading-5 text-ink-secondary transition-colors hover:bg-danger/10 hover:text-danger disabled:opacity-40", !reconnectable && "ms-auto")}
-          aria-label={t("connectors.disconnectAria", {
-            account: account.alias || account.id,
-            service: card.label,
-          })}
-        >
-          {t("connectors.disconnect")}
-        </button>
+        </span>
       </div>
     );
   };

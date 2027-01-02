@@ -43,6 +43,8 @@ export const CHAT_NOTICE = {
   "chat.notice.part.switchAccount": "switch this bot to another AI or Claude account",
   "chat.notice.webhookHome":
     "I'm back on this computer, so my webhook \"{name}\" has an address here again. Open Automations, choose Copy address on \"{name}\", and paste it into the app that sends to it.",
+  "chat.notice.webhookHomeLocal":
+    "I'm back on this computer, so my webhook \"{name}\" has an address here again, but an outside service such as GitHub or Stripe can't reach it here. For an app on this computer, open Automations, choose Copy address on \"{name}\", and paste it into that app.",
   "chat.notice.acpRestarted": "{provider} was restarted because a session sharing its process ignored Stop",
   "chat.notice.acpStopFailed": "{provider} ignored Stop and its process could not be ended",
   "chat.notice.toolCount": "{provider} refused this turn because this model takes at most {limit} tools and this bot offers more, even with its tool lists trimmed, so nothing ran. Turn off some of this bot's apps or MCP servers, or switch the bot to another model.",
@@ -124,7 +126,7 @@ export const CHAT_NOTICE = {
   "chat.notice.codexUnsupportedMany": "Codex could not run the tools {tools} (\"unsupported call\"): the AI provider sent the call back without the tool's app name, so it never reached the tool. Pick a model for this bot whose provider handles tool calls fully.",
   "chat.notice.codexUnsupportedMore": "Codex could not run the tools {tools} and {count} more (\"unsupported call\"): the AI provider sent the call back without the tool's app name, so it never reached the tool. Pick a model for this bot whose provider handles tool calls fully.",
 
-  "chat.notice.copilotAccountRefused": "GitHub Copilot refused this request for the signed-in account. Check its Copilot plan and premium request allowance, then try again.",
+  "chat.notice.copilotAccountRefused": "GitHub Copilot refused this request for the signed-in account. Check its Copilot plan, premium request allowance and organization policies, then try again.",
   "chat.notice.commandCodeAccountRefused": "Command Code refused this request for the signed-in account. Check its plan and credits on commandcode.ai, then try again.",
   "chat.notice.kiroAccountRefused": "Kiro refused this request for the signed-in account. Check its Kiro plan and credits, then try again.",
   "chat.notice.devinAccountRefused": "Devin refused this request for the signed-in account. Check its Devin plan and credits, then try again.",
@@ -165,6 +167,7 @@ export const CHAT_NOTICE = {
   "chat.notice.backupAlreadyRan": "switched to {name}. Part of your request had already run, so it was not sent again. Send what is still to do.",
   "chat.notice.backupContinuingLimit": "continuing on {name} after hitting the usage limit",
   "chat.notice.backupContinuingSignedOut": "continuing on {name} while {engine} is signed out",
+  "chat.notice.backupAccountRefused": "{from} refused the signed-in account, so {to} took over.",
   "chat.notice.backupCouldNotContinue": "could not continue on {name}: {error}",
   "chat.notice.waitDone.urlContains": "{label}: done. {url} now says “{text}”.",
   "chat.notice.waitDone.urlMissing": "{label}: done. {url} no longer says “{text}”.",

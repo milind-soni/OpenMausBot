@@ -2,6 +2,7 @@ import { createServer } from "node:net";
 
 import { commandFor, type ServerPlace } from "./cli-invocation.ts";
 import { api } from "./cli-local-server.ts";
+import { checkReach } from "./cli-reach.ts";
 import { DISCOVERY_PORTS, readListenUrl } from "./listen-url.ts";
 
 interface PortOptions {
@@ -52,4 +53,13 @@ export async function runningElsewhere<T extends PortOptions & ServerPlace>(opti
   const running = await atRunningServer({ ...options, portChosen: false }, answers), nobody = `No MausBot server answers on port ${options.port}`;
   if (running.port !== options.port) return { running, text: `${nobody}. The one in this data folder runs on port ${running.port}` };
   return { running: null, text: `${nobody} or from the data folder ${options.dataDir}. If yours runs on another port or in another folder, add its --port or --data-dir. To start one: ${commandFor(options)("serve")}` };
+}
+
+/** For a named port that is a proxy: this folder's server at its own port, unless the proxy leads to another one, and what to tell the person. */
+export async function runningBehindProxy<T extends PortOptions & ServerPlace>(options: T, isFolders: (port: number) => Promise<boolean>): Promise<{ running: T | null; text: string }> {
+  const running = await atRunningServer({ ...options, portChosen: false }, isFolders), proxy = `Port ${options.port} is a proxy in front of a MausBot server, which makes codes only on its own port`;
+  if (running.port === options.port) return { running: null, text: `${proxy}. No server answers from the data folder ${options.dataDir}. Use the server's own --port, or add its --data-dir.` };
+  const reach = await checkReach(running.port, `http://127.0.0.1:${options.port}`);
+  if (!reach.ok && reach.kind === "other-server") return { running: null, text: `${proxy}. This data folder's server is a different one, on port ${running.port}. Use the --port of the one behind the proxy, or add its --data-dir.` };
+  return { running, text: `${proxy}. The one in this data folder runs on port ${running.port}` };
 }

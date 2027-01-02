@@ -2,7 +2,7 @@
 // to answer words it never saw.
 
 import { newId } from "./contracts.ts";
-import { chatFollowups, saveChatFollowup, settleChatFollowups } from "./message-db.ts";
+import { chatFollowups, saveChatFollowup, settleChatFollowups, type FollowupPayload } from "./message-db.ts";
 import { drainCoalesceHead, DRAIN_COALESCE_MAX_ITEMS } from "./admission.ts";
 import type { ResolvedSender } from "../shared/wire.ts";
 import type { UsageTrigger } from "./usage-ledger.ts";
@@ -11,6 +11,7 @@ import type { Message } from "./store.ts";
 
 export interface ChannelQueueItem {
   id: string;
+  roomResume?: FollowupPayload["roomResume"];
   text: string;
   replyToId?: string;
   sendId?: string;
@@ -68,7 +69,9 @@ export function restoreChannelMessages(): void {
   unrecordedSteers.clear();
   unsettledChannelHeads.clear();
   unsettledHeadsWarned = false;
-  for (const row of chatFollowups("channel")) {
+  const rows = chatFollowups("channel");
+  // A line already on the transcript precedes words queued while it was being answered.
+  for (const row of rows.sort((a, b) => Number(!!b.payload.roomResume) - Number(!!a.payload.roomResume))) {
     if (row.status !== "pending") continue;
     const entry = queues.get(row.threadId) ?? { groupId: row.ownerId, items: [] };
     if (entry.groupId !== row.ownerId) throw new Error("queued task belongs to another channel");
@@ -190,7 +193,7 @@ export function holdChannelQueue(groupId: string, threadId: string, queueId: str
   const key = heldQueueKey(groupId, threadId);
   if (heldQueues.has(key)) return null;
   const entry = queues.get(threadId);
-  if (!entry || entry.groupId !== groupId || entry.items[0]?.id !== queueId) return null;
+  if (!entry || entry.groupId !== groupId || entry.items[0]?.id !== queueId || entry.items[0].roomResume) return null;
   queues.delete(threadId);
   const held = { groupId, threadId, items: entry.items };
   heldQueues.set(key, held);
@@ -397,6 +400,7 @@ export function headChannelGroup(items: readonly ChannelQueueItem[]): ChannelQue
 }
 
 function coalesceIdentity(item: ChannelQueueItem): string {
+  if (item.roomResume) return `resume:${item.id}`;
   if (item.via === "api") return `api:${item.id}`;
   if (item.meetingId) return `meeting:${item.id}`;
   if (item.mode !== "chat") return `mode:${item.mode}:${item.id}`;

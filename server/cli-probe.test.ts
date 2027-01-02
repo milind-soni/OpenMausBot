@@ -45,7 +45,7 @@ it("says a data-folder path outside the mounted tool folders cannot start a boxe
 it("offers the install steps for a CLI that is missing, without the server-only download pins", async () => {
   const result = await testCliBinary("omb-missing-cli-for-this-test", OpenCodeDriver);
   expect(result.ok).toBe(false);
-  expect(result.install?.command).toEqual(OpenCodeDriver.install?.command);
+  expect(result.install?.command).toEqual({ ...OpenCodeDriver.install?.command, win32: "npm.cmd install -g @opencode/cli" });
   expect(result.messageCode).toEqual({ code: "cli-not-installed-recheck", params: { cli: "omb-missing-cli-for-this-test" } });
   expect(OpenCodeDriver.install?.standalone).toBeDefined();
   expect(result.install).not.toHaveProperty("standalone");

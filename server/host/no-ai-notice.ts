@@ -34,6 +34,9 @@ export interface NoAiNoticeDeps {
   language: LineLanguage;
   /** The language of a line in this conversation. */
   threadLanguage(threadId: string): string | undefined;
+  /** The AI saved for new bots, while it can't run, for the bot of this conversation: both names, and whether signing in
+   * to the AI is all it needs. */
+  waitingDefault?(threadId: string): { bot: string; name: string; signedOut: boolean } | null;
   now?: () => number;
 }
 
@@ -94,10 +97,16 @@ export function createNoAiNotice(deps: NoAiNoticeDeps) {
       if (instanceId) return null;
       const language = deps.threadLanguage(threadId);
       const refused = (line: string) => Object.assign(new Error(line), { status: 409, code: "no_ai" as const });
-      if (!deps.team) return refused(serverLine(language, "server.noAi.admin"));
+      const connect = () => {
+        const waiting = deps.waitingDefault?.(threadId);
+        if (!waiting) return refused(serverLine(language, "server.noAi.admin"));
+        const { signedOut, ...names } = waiting;
+        return refused(serverLine(language, signedOut ? "server.noAi.defaultSignedOut" : "server.noAi.defaultNotReady", names));
+      };
+      if (!deps.team) return connect();
       const asker = sender?.id ? deps.people().find((person) => keyOf(person.email) === sender.id) : undefined;
       if (!asker) return refused(serverLine(language, "server.noAi.nobodyHere"));
-      if (asker.role !== "member") return refused(serverLine(language, "server.noAi.admin"));
+      if (asker.role !== "member") return connect();
       const owner = teamAiOwner(deps.people(), deps.personName);
       const key = keyOf(asker.email), last = told[key], recently = last !== undefined && now() - last < DAY_MS;
       if (owner && (recently || tellOwner(asker.email))) {

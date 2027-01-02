@@ -157,9 +157,10 @@ const resumeFields = z.object({
 const canResume = (value: z.infer<typeof resumeFields>) => value.types.length > 0 || value.at !== undefined;
 export const resumeSchema = resumeFields.refine(canResume);
 export const savedResume = resumeFields.extend({ token: z.string().uuid(), external: z.boolean().optional() }).refine(canResume);
+export const scriptResultSchema = z.enum(["verified", "partial", "pending", "needs_input", "unknown"]);
 
 export type ScriptOutcome =
-  | { ok: true; resume?: z.infer<typeof resumeSchema>; state?: RoutineScriptJson; done?: true; send?: { prompt: string }; output?: string }
+  | { ok: true; result?: z.infer<typeof scriptResultSchema>; resume?: z.infer<typeof resumeSchema>; state?: RoutineScriptJson; done?: true; send?: { prompt: string }; output?: string }
   | { ok: false; error: string; output?: string };
 
 const text = (value: unknown): string | undefined => (typeof value === "string" ? value : undefined);
@@ -174,10 +175,10 @@ export function boundedOutput(value: string): string {
 /** What a program returned, as the contract reads it; an error string for anything else. */
 export function readResult(value: unknown): Exclude<ScriptOutcome, { ok: false }> | string {
   if (value === null || value === undefined) return { ok: true };
-  if (typeof value !== "object" || Array.isArray(value)) return "A routine script must return nothing or { state?, done?, send?, resume? }.";
+  if (typeof value !== "object" || Array.isArray(value)) return "A routine script must return nothing or { state?, done?, send?, resume?, result? }.";
   const result = value as Record<string, unknown>;
-  const extra = Object.keys(result).find((key) => !["state", "done", "send", "resume"].includes(key));
-  if (extra) return `A routine script returns only state, done, send and resume; it returned ${extra}.`;
+  const extra = Object.keys(result).find((key) => !["state", "done", "send", "resume", "result"].includes(key));
+  if (extra) return `A routine script returns only state, done, send, resume and result. It returned ${extra}.`;
   const out: Exclude<ScriptOutcome, { ok: false }> = { ok: true };
   if (result.resume !== undefined) {
     const parsed = resumeSchema.safeParse(result.resume);
@@ -198,6 +199,15 @@ export function readResult(value: unknown): Exclude<ScriptOutcome, { ok: false }
     const prompt = text(send.prompt)?.trim();
     if (!prompt) return "send needs a prompt: the text the bot is woken with.";
     out.send = { prompt: prompt.length > SEND_CHARS ? `${prompt.slice(0, SEND_CHARS)}… (${prompt.length - SEND_CHARS} more characters)` : prompt };
+  }
+  if (result.result !== undefined) {
+    const parsed = scriptResultSchema.safeParse(result.result);
+    if (!parsed.success) return "Use verified, partial, pending, needs_input or unknown for result.";
+    if (out.send || (out.done && parsed.data !== "verified")) return "A result cannot send. Only a verified result can end the routine.";
+    if (parsed.data === "pending") {
+      if (!out.resume?.types.length || !out.resume.key?.trim() || !out.resume.at) return "A pending result needs resume types, a key and a deadline.";
+    } else if (out.resume) return "Only a pending result can resume.";
+    out.result = parsed.data;
   }
   return out;
 }

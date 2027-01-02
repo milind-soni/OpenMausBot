@@ -3,7 +3,7 @@ import { useId, useRef, type FormEvent, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { t } from "@/lib/i18n";
 import { useKeepFocus } from "@/hooks/use-keep-focus";
-import { useModalDialog } from "@/hooks/use-modal-dialog";
+import { useModalDialog, useScrimClose } from "@/hooks/use-modal-dialog";
 import { Layer } from "../Layer";
 import { DIALOG_PRIMARY } from "./look";
 
@@ -26,6 +26,7 @@ export function Sheet({ title, onClose, action, children, className, data }: {
   const dialog = useRef<HTMLFormElement>(null);
   const titleId = useId();
   useModalDialog(dialog, onClose);
+  const scrim = useScrimClose(onClose);
   useKeepFocus(dialog);
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -35,7 +36,7 @@ export function Sheet({ title, onClose, action, children, className, data }: {
   return (
     <Layer modal>
       <div className="ui-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
-        onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+        onInput={action && scrim.onInput} onMouseDown={scrim.onMouseDown}>
         <form ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby={titleId} data-look="dialog" data-sheet="" {...data}
           onSubmit={submit} className={cn("ui-modal flex max-h-full w-full max-w-[440px] flex-col text-ink outline-none!", className)}>
           <h2 id={titleId} title={title} className="line-clamp-2 shrink-0 text-balance px-[30px] pt-[18px] text-center text-[17px] font-medium leading-5 [overflow-wrap:anywhere]">{title}</h2>

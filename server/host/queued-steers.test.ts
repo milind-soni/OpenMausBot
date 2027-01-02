@@ -46,6 +46,17 @@ it("queues a steered message again in its place, with what was stopped after its
     ["use euros", "[From Ada]\nuse euros\n\n[note]", "row-use euros"], ["/swarm two shops", "/swarm two shops", undefined]]);
 });
 
+it("keeps the original request when a confirmed but unread change goes back into the queue", () => {
+  const h = harness();
+  queue("change", { modification: true, originalRequestId: "request" });
+  const id = queue("/swarm two shops");
+  h.steer();
+  h.waits[0]!.requeue!("");
+  const held = holdSteeredQueue(B, T, id)!;
+  expect(held.items[0]).toMatchObject({ modification: true, originalRequestId: "request" });
+  settleHeldSteeredQueue(held);
+});
+
 it("waits only for the person's own lines, and never replays one the engine may have read", () => {
   const h = harness();
   queue("mine");

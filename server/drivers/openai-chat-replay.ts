@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { withoutAttachmentContents } from "../attachment-contents.ts";
 import type { ChatToolDefinition } from "./chat-mcp-tools.ts";
 import type { OpenAIChatMessage } from "./openai-chat.ts";
 import type { TextHistoryTrim } from "./chat-size-limit.ts";
@@ -7,6 +8,7 @@ type TranscriptEntry = { role: "user" | "assistant"; text: string };
 
 export interface DeliveredUserMessage {
   text: string;
+  originalDigest?: string;
   sent: string;
   volatile?: string;
   after: string;
@@ -50,7 +52,8 @@ function replayDelivered(
     const after = index > 0 ? fingerprint(transcript[index - 1]!.text) : undefined;
     for (let at = next; at >= 0; at--) {
       const record = records[at]!;
-      if (record.text !== message.text && !record.text.endsWith("\n\n" + message.text)) continue;
+      if (record.text !== message.text && !record.text.endsWith("\n\n" + message.text) &&
+          (!record.originalDigest || record.originalDigest !== fingerprint(message.text))) continue;
       if (after !== undefined && record.after !== after) continue;
       found.unshift({ index, record });
       next = at - 1;
@@ -88,7 +91,8 @@ export function createChatReplay() {
       const trim = found.matched.at(-1)?.trim;
       const record = (request: Pick<DeliveredUserMessage, "text" | "sent" | "volatile">): DeliveredUserMessage => {
         for (const earlier of found.matched) delete earlier.trim;
-        const kept = { ...request, after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "" };
+        const text = withoutAttachmentContents(request.text);
+        const kept = { ...request, text, ...(text !== request.text ? { originalDigest: fingerprint(request.text) } : {}), after: transcript.length ? fingerprint(transcript.at(-1)!.text) : "" };
         keepRecent(delivered, conversation, [...found.matched, kept]);
         return kept;
       };

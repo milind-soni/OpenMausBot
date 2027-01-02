@@ -10,6 +10,7 @@
 //
 // The person sees it the way they see compaction today: one activity line for Claude Code's summary, the summary note for
 // OpenMausBot's fold.
+import { STANDING_RULES_LINE } from "../compaction-summary.ts";
 import type { EngineCompactResult, IdleCompactResult } from "../contracts.ts";
 import { isContextMessage, type HandedState } from "../delta-context.ts";
 import { sinceFreshStart } from "../fresh-start.ts";
@@ -90,7 +91,7 @@ export interface WarmSummaryHostDeps {
   log?(line: string): void;
 }
 
-/** What the summary must keep: questions still waiting and the person's own words for what is current. */
+/** What the summary must keep: questions still waiting, the person's own words for what is current, and their standing rules. */
 export function summaryInstructions(messages: readonly Message[]): string {
   const open = messages.filter((m) => m.kind === "options" && m.card?.requestType === "question" && !m.card.answered &&
     !m.card.dismissed && !m.card.expired && !m.card.stopped)
@@ -99,6 +100,7 @@ export function summaryInstructions(messages: readonly Message[]): string {
   return [
     "Keep the person's latest requests, corrections and decisions in their own words, and every question still waiting for an answer, theirs and yours.",
     "Say which work is finished and which is still open.",
+    STANDING_RULES_LINE,
     ...(open.length ? [`Questions waiting for the person: ${open.map((q) => `"${q}"`).join("; ")}.`] : []),
   ].join(" ");
 }

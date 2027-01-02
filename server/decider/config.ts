@@ -1,6 +1,7 @@
 // The decision model's settings in config.json (server/decider): schema and type, kept out of server/config.ts.
 import { z } from "zod";
 import { MAX_DECIDER_TIMEOUT_MS, MIN_DECIDER_TIMEOUT_MS } from "../../shared/decider-timeouts.ts";
+import { DECIDER_REASONING_LEVELS, type DeciderReasoning } from "./types.ts";
 
 /** What a saved `decider.openrouterModel` must look like; the model picker
  * offers only ids that match it. */
@@ -23,7 +24,8 @@ export const CUSTOM_MODEL_ID_MAX = 128;
  * server instead of the vendor's (operator settings with no UI);
  * `openrouterModel` is an OpenRouter model id and `openrouterApi` says
  * whether it is a chat model or one of OpenRouter's decisions models
- * (`chat` when absent); `jobs` switches each
+ * (`chat` when absent); `reasoning` is the level a chat model is asked to think at, sent only when one is chosen;
+ * `jobs` switches each
  * decision on or off. Not `decisions`: that section is the authorization
  * log's retention. */
 export const deciderConfigSchema = z.object({
@@ -55,6 +57,7 @@ export const deciderConfigSchema = z.object({
     .regex(OPENROUTER_MODEL_ID, "an OpenRouter model id looks like vendor/model")
     .optional(),
   openrouterApi: z.enum(["chat", "decisions"]).optional(),
+  reasoning: z.enum(DECIDER_REASONING_LEVELS).optional(),
   baseUrl: z
     .string()
     .trim()
@@ -67,7 +70,7 @@ export const deciderConfigSchema = z.object({
     .max(2048)
     .refine((value) => !value || /^https?:\/\//i.test(value), "the OpenRouter address must start with http:// or https://")
     .optional(),
-  jobs: z.object({ roomRouting: z.boolean().optional(), inboxTriage: z.boolean().optional(), turnEffort: z.boolean().optional(), meetingRouting: z.boolean().optional() }).optional(),
+  jobs: z.object({ roomRouting: z.boolean().optional(), inboxTriage: z.boolean().optional(), turnEffort: z.boolean().optional(), turnModel: z.boolean().optional(), meetingRouting: z.boolean().optional() }).optional(),
   timeouts: z.object({ roomRoutingMs: optionalTimeout, turnEffortMs: optionalTimeout }).optional(),
 });
 
@@ -89,13 +92,15 @@ export interface DeciderConfig {
   openrouterModel?: string;
   /** Which OpenRouter API `openrouterModel` is served by: absent is `chat`. */
   openrouterApi?: "chat" | "decisions";
+  /** The level a chat model is asked to think at, on OpenRouter or a custom gateway. Absent or `default`: nothing is sent. */
+  reasoning?: DeciderReasoning;
   openrouterBaseUrl?: string;
   workersAiToken?: string;
   workersAiAccountId?: string;
   /** An operator setting with no UI, like `baseUrl`: Workers AI's REST root, `/client/v4` included. */
   workersAiBaseUrl?: string;
   /** `meetingRouting`: who answers in a room meeting. Absent: on with an own Jev key once `roomRouting` was switched on, off with a plan's. */
-  jobs?: { roomRouting?: boolean; inboxTriage?: boolean; turnEffort?: boolean; meetingRouting?: boolean };
+  jobs?: { roomRouting?: boolean; inboxTriage?: boolean; turnEffort?: boolean; turnModel?: boolean; meetingRouting?: boolean };
   /** Job budgets in milliseconds. Absent fields use the effective provider's default. */
   timeouts?: { roomRoutingMs?: number; turnEffortMs?: number };
 }

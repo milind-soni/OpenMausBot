@@ -23,10 +23,13 @@ export function normalizeApiUrl(value: string): string {
 }
 
 class SetupApiError extends Error {}
+export class ApiKeyDoubted extends SetupApiError {}
+export class ApiKeyRefused extends ApiKeyDoubted {}
 
 function httpFailure(status: number, completion: boolean): SetupApiError {
   const prefix = `API returned HTTP ${status}.`;
-  if (status === 401 || status === 403) return new SetupApiError(`${prefix} Check the API key and its access permissions.`);
+  if (status === 401) return new ApiKeyRefused("The provider did not accept this API key (HTTP 401). Check the key and its access permissions.");
+  if (status === 403) return new ApiKeyDoubted(`${prefix} Check the API key and its access permissions.`);
   if (status === 402) return new SetupApiError(`${prefix} Check the provider's credits and billing settings.`);
   if (status === 429) return new SetupApiError(`${prefix} A rate or quota limit was reached. Check credits and limits, then try again later.`);
   if (status >= 300 && status < 400) return new SetupApiError(`${prefix} Redirects are not followed. Use the provider's direct API base URL.`);
@@ -42,7 +45,7 @@ async function setupJson(url: string, key: string, body?: Record<string, unknown
   const token = key;
   // Header credentials must not contain control characters or whitespace.
   // eslint-disable-next-line no-control-regex
-  if (!token || /[\u0000-\u0020\u007f]/u.test(token)) throw new SetupApiError("Enter a non-empty API key without spaces or line breaks.");
+  if (!token || /[\u0000-\u0020\u007f]/u.test(token)) throw new ApiKeyRefused("Enter a non-empty API key without spaces or line breaks.");
   const completion = body !== undefined;
   const operation = completion ? "The test reply" : "The model list";
   const timeoutMs = completion ? 30_000 : 8_000;
@@ -59,6 +62,8 @@ async function setupJson(url: string, key: string, body?: Record<string, unknown
           redirect: "error",
         });
         if (!response.ok) {
+          // xAI and Gemini answer a wrong key with 400. An error body can repeat the key: match it, never show it.
+          if (!completion && response.status === 400 && /api[ _-]?key/iu.test(await response.text())) throw new ApiKeyDoubted(httpFailure(400, false).message);
           void response.body?.cancel().catch(() => {});
           throw httpFailure(response.status, completion);
         }
