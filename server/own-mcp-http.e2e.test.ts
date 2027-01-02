@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -86,6 +87,23 @@ it("gives an engine that takes MCP servers by URL OpenMausBot's own tools as end
     expect(called).toMatch(/data_sql: .*42/s);
     expect((JSON.parse(readFileSync(`${dump}.mcp.json`, "utf8")) as Sent).filter(ownProxy)).toEqual([]);
     evidence.push({ called });
+
+    // The app gives every message an id, and with one a follow-up is checked for feedback before the bot may save. This
+    // engine has no one-off text call for that check: what the person asks it to keep is saved at the first try.
+    writeFileSync(calls, JSON.stringify([
+      { server: "agents", name: "memory_update", arguments: { action: "append", text: "The person's sister is called Ana." } },
+    ]));
+    const asked = "Remember that my sister is called Ana.";
+    const posted = await fetch(`${url}/api/bots/${bot.id}/messages`, { method: "POST", headers: { "content-type": "application/json", origin: url },
+      body: JSON.stringify({ threadId, text: asked, sendId: randomUUID() }), signal: AbortSignal.timeout(30_000) });
+    expect(posted.ok, await posted.text()).toBe(true);
+    expect((await cli("wait", "--bot", bot.id, "--task", threadId, "--timeout", "40")).status).toBe("settled");
+    const rows = (await api("GET", `/api/threads/${threadId}/messages?limit=20`)).messages as Array<{ role: string; kind: string; text?: string; skipMemoryCapture?: boolean }>;
+    const last = rows.filter((row) => row.kind === "text").slice(-2);
+    expect(last.map((row) => row.role)).toEqual(["user", "bot"]);
+    expect(last[0]!.text).toBe(asked);
+    expect(last[1]!.text).toContain("Memory updated");
+    expect(last.some((row) => row.skipMemoryCapture)).toBe(false);
   } finally {
     const evidencePath = `${logPath}.own-mcp.json`;
     writeFileSync(evidencePath, JSON.stringify(evidence, null, 2));
