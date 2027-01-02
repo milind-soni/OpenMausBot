@@ -24,6 +24,7 @@ export const ttsConfigSchema = z.object({
   fishModel: z.enum(FISH_TTS_MODELS).optional(),
   fishSynthesis: fishSynthesisSchema.optional(),
   everyReply: z.boolean().optional(),
+  speakOnlyFinal: z.boolean().optional(),
   playbackRate: z.number().refine((value): value is VoicePlaybackRate => VOICE_PLAYBACK_RATES.includes(value as VoicePlaybackRate), "playbackRate must be a supported voice speed").optional(),
   callPauseMs: z.number().int().min(CALL_PAUSE_MS_MIN).max(CALL_PAUSE_MS_MAX).optional(),
 });

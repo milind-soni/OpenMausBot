@@ -7,6 +7,7 @@ import { scrollParent, scrollWithin } from "@/lib/scroll-within";
 import { t } from "@/lib/i18n";
 import { LiveProviderSettings } from "../LiveProviderSettings";
 import { VoiceCallPauseSetting } from "../VoiceCallPauseSetting";
+import { VoiceFinalOnlySetting } from "../VoiceFinalOnlySetting";
 import { LiveDefaultVoiceSetting, ReadAloudDefaultVoiceSetting } from "../VoiceDefaultsSetting";
 import { VoiceEveryReplySetting } from "../VoiceEveryReplySetting";
 import { VoicePlaybackRateSetting } from "../VoicePlaybackRateSetting";
@@ -120,6 +121,7 @@ function KeySection({ id, rows, open, onToggle }: { id: KeySectionId; rows: KeyE
         {id === "voice" && <LiveDefaultVoiceSetting />}
         {id === "voice" && <VoicePlaybackRateSetting />}
         {id === "voice" && <VoiceCallPauseSetting />}
+        {id === "voice" && <VoiceFinalOnlySetting />}
         {id === "voice" && <VoiceEveryReplySetting />}
         {id === "voice" && <VoiceHearingSetting />}
         {id === "voice" && <MicrophoneSetting />}
@@ -199,6 +201,7 @@ export function KeysPage({ bare = false, exclude = [] }: { bare?: boolean; exclu
                   {id === "voice" && <LiveDefaultVoiceSetting />}
                   {id === "voice" && <VoicePlaybackRateSetting />}
                   {id === "voice" && <VoiceCallPauseSetting />}
+                  {id === "voice" && <VoiceFinalOnlySetting />}
                   {id === "voice" && <VoiceEveryReplySetting />}
                   {id === "voice" && <VoiceHearingSetting />}
                   {id === "voice" && <MicrophoneSetting />}

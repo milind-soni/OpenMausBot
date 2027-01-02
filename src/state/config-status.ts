@@ -139,6 +139,8 @@ export interface ConfigStatus {
     model?: string;
     /** Voice note with every reply, for every bot without its own choice. Absent from older servers. */
     everyReply?: boolean;
+    /** Take turns calls speak only each turn's final answer. Absent from older servers. */
+    speakOnlyFinal?: boolean;
     playbackRate?: VoicePlaybackRate;
     /** Quiet after the person stops speaking, in milliseconds, before a Take turns call ends their turn. Absent from older
      * servers, where the 1.7 s default applies. */
