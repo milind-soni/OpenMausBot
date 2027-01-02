@@ -15435,5 +15435,6 @@
   "watch.card.sendFromGone": "Saya tidak bisa lagi mengirim dari {account}.",
   "watch.card.offerUnchecked": "Aplikasi Anda tidak dapat diperiksa. Coba lagi dalam satu menit.",
   "settings.externalMemory.hindsight.allChats": "Simpan dari semua obrolan satu-satu",
-  "settings.externalMemory.hindsight.allChatsHint": "Untuk obrolan satu-satu. Mati: hanya percakapan utama setiap bot yang disimpan otomatis. Hidup: setiap obrolan satu-satu juga disimpan, dan yang disimpan dapat diingat di obrolan lain."
+  "settings.externalMemory.hindsight.allChatsHint": "Untuk obrolan satu-satu. Mati: hanya percakapan utama setiap bot yang disimpan otomatis. Hidup: setiap obrolan satu-satu juga disimpan, dan yang disimpan dapat diingat di obrolan lain.",
+  "settings.taskRouting.title": "Setelan perutean otomatis bawaan"
 }

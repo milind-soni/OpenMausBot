@@ -15825,5 +15825,6 @@
   "watch.card.sendFromGone": "더 이상 {account}에서 보낼 수 없습니다.",
   "watch.card.offerUnchecked": "앱을 확인하지 못했어요. 1분 뒤에 다시 시도하세요.",
   "settings.externalMemory.hindsight.allChats": "모든 1:1 채팅에서 저장",
-  "settings.externalMemory.hindsight.allChatsHint": "1:1 채팅용입니다. 끔: 각 봇의 메인 대화만 자동으로 저장됩니다. 켬: 모든 1:1 채팅도 저장되며, 저장된 내용은 다른 채팅에서도 떠올릴 수 있습니다."
+  "settings.externalMemory.hindsight.allChatsHint": "1:1 채팅용입니다. 끔: 각 봇의 메인 대화만 자동으로 저장됩니다. 켬: 모든 1:1 채팅도 저장되며, 저장된 내용은 다른 채팅에서도 떠올릴 수 있습니다.",
+  "settings.taskRouting.title": "자동 라우팅 기본 설정"
 }

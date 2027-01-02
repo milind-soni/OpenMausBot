@@ -8707,5 +8707,6 @@
   "watch.card.sendFromGone": "Ya no puedo enviar desde {account}.",
   "watch.card.offerUnchecked": "No se han podido comprobar tus apps. Inténtalo de nuevo en un minuto.",
   "settings.externalMemory.hindsight.allChats": "Guardar de todos los chats individuales",
-  "settings.externalMemory.hindsight.allChatsHint": "Para chats individuales. Desactivado: solo se guarda automáticamente la conversación principal de cada bot. Activado: también se guarda cada chat individual, y lo guardado se puede recuperar en los demás."
+  "settings.externalMemory.hindsight.allChatsHint": "Para chats individuales. Desactivado: solo se guarda automáticamente la conversación principal de cada bot. Activado: también se guarda cada chat individual, y lo guardado se puede recuperar en los demás.",
+  "settings.taskRouting.title": "Valores predeterminados del enrutamiento automático"
 }

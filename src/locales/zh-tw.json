@@ -15222,5 +15222,6 @@
   "watch.card.sendFromGone": "我無法再從 {account} 寄出。",
   "watch.card.offerUnchecked": "無法檢查你的應用程式。請一分鐘後再試一次。",
   "settings.externalMemory.hindsight.allChats": "儲存所有一對一會話",
-  "settings.externalMemory.hindsight.allChatsHint": "適用於一對一會話。關閉：只自動儲存每個機器人的主要對話。開啟：每個一對一會話也會儲存，儲存的內容可以在其他會話中被回憶。"
+  "settings.externalMemory.hindsight.allChatsHint": "適用於一對一會話。關閉：只自動儲存每個機器人的主要對話。開啟：每個一對一會話也會儲存，儲存的內容可以在其他會話中被回憶。",
+  "settings.taskRouting.title": "自動路由預設值"
 }

@@ -15357,5 +15357,6 @@
   "watch.card.sendFromGone": "Não posso mais enviar de {account}.",
   "watch.card.offerUnchecked": "Não foi possível verificar seus apps. Tente de novo em um minuto.",
   "settings.externalMemory.hindsight.allChats": "Salvar de todas as conversas individuais",
-  "settings.externalMemory.hindsight.allChatsHint": "Para conversas individuais. Desativado: só a conversa principal de cada bot é salva automaticamente. Ativado: cada conversa individual também é salva, e o que foi salvo pode ser lembrado nas outras."
+  "settings.externalMemory.hindsight.allChatsHint": "Para conversas individuais. Desativado: só a conversa principal de cada bot é salva automaticamente. Ativado: cada conversa individual também é salva, e o que foi salvo pode ser lembrado nas outras.",
+  "settings.taskRouting.title": "Padrões de roteamento automático"
 }

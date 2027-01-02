@@ -6900,5 +6900,6 @@
   "watch.card.sendFromGone": "Von {account} kann ich nicht mehr senden.",
   "watch.card.offerUnchecked": "Deine Apps ließen sich nicht prüfen. Versuch es in einer Minute noch einmal.",
   "settings.externalMemory.hindsight.allChats": "Aus allen Einzelgesprächen speichern",
-  "settings.externalMemory.hindsight.allChatsHint": "Für Einzelgespräche. Aus: Nur das Hauptgespräch jedes Bots wird automatisch gespeichert. An: Jedes Einzelgespräch wird ebenfalls gespeichert, und das Gespeicherte kann in den anderen abgerufen werden."
+  "settings.externalMemory.hindsight.allChatsHint": "Für Einzelgespräche. Aus: Nur das Hauptgespräch jedes Bots wird automatisch gespeichert. An: Jedes Einzelgespräch wird ebenfalls gespeichert, und das Gespeicherte kann in den anderen abgerufen werden.",
+  "settings.taskRouting.title": "Standardeinstellungen für automatisches Routing"
 }

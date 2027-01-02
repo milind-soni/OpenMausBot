@@ -14420,5 +14420,6 @@
   "settings.externalMemory.hindsight.allChatsHint": "适用于一对一会话。关闭：只自动保存每个机器人的主对话。开启：每个一对一会话也会保存，保存的内容可以在其他会话中被回忆。",
   "routines.pauseAfterFiringLabel": "触发一次后暂停",
   "routines.pauseAfterFiringHelp": "定时运行发布报告后，此自动化会暂停，直到你重新开启。没有新内容时不会暂停。",
-  "routines.pausedAfterFiring": "已于 {date} 触发后暂停"
+  "routines.pausedAfterFiring": "已于 {date} 触发后暂停",
+  "settings.taskRouting.title": "自动路由默认设置"
 }
